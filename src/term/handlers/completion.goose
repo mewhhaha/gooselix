@@ -22,7 +22,7 @@ fn trigger_completion(e: Editor&) {
         e.completion_fast = true;
         return;
     }
-    if !follows_word(active_text(e),at,e.config.trigger_len) { return; }
+    if !svc::typed_letters(active_text(e),at,e.config.trigger_len) { return; }
     if e.completion_due < 0 {
         if svc::awaiting_completion() || svc::awaiting_local_completion() { return; }
         e.completion_pos = at;
@@ -49,15 +49,4 @@ fn filters(e: Editor&, key: const u8[:]) -> bool {
     let bound,_ = input_binding(e,key,command);
     if !bound { return keys::printable(key) >= 0; }
     command == "delete_char_backward" || command == "delete_char_forward" || command == "delete_word_forward"
-}
-
-// The start of the document satisfies any length.
-fn follows_word(text: const u8[:], at: i64, length: i64) -> bool {
-    var p = at;
-    for _ in length {
-        if p == 0 { return true; }
-        p = hx::prev_char(text,p);
-        if !hx::char_is_word(hx::char_at(text,p)) { return false; }
-    }
-    true
 }

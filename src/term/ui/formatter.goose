@@ -435,7 +435,17 @@ fn follow_wrapped(text: const u8[:], vp: Viewport&, opts: const Options&,
                   cursor: i64, current: i64, hints: const Inlay[:] = []) {
     var rows: VisualLine[>..] = [];
     let first = wrapped_anchor(rows,text,vp,opts,cursor,current,hints,1);
-    if first < rows.len { remember_anchor(text,vp,opts,rows[first]); }
+    if first < rows.len && rows[first].part == vp.wrap_offset {
+        remember_anchor(text,vp,opts,rows[first]);
+        return;
+    }
+    // The top row lies above the rows formatted around the cursor. Its
+    // first byte still has to survive the next resize or edit.
+    let a = vp.anchor;
+    if a.line == vp.top && a.part == vp.wrap_offset && a.revision == opts.revision { return; }
+    let start = hx::line_pos(text,vp.top,opts.revision);
+    let end = visible_line_end(text,vp.top,start,opts.revision);
+    remember_anchor(text,vp,opts,seek_part(text,vp.top,start,end,vp.width,opts,hints,vp.wrap_offset,start));
 }
 
 // Retain the top line's breaks for the drawing pass. When the current

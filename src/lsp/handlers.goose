@@ -125,7 +125,7 @@ fn language_response(c: Connection, r: rpc::Request, value: json::WireNode?) {
     let method = r.method;
     if multiple(method) && method != req::Completion { present_answer(c, r, value); return; }
     if method == req::Initialize {
-        if !lsp::initialized(c.client, c.wire, value) { c.wire.failed = true; return; }
+        if !lsp::initialized(c.client, c.wire, value) { c.client.rejected = true; return; }
         open_associated(c);
     } else if method == req::SignatureHelpRequest {
         if r.context == 1 && (signature.provider != c.client.id || signature.cursor != r.cursor ||
@@ -162,6 +162,8 @@ fn language_response(c: Connection, r: rpc::Request, value: json::WireNode?) {
 }
 
 // helix-lsp/src/jsonrpc.rs::ErrorCode and lib.rs::Error.
+let STREAM_CLOSED = "server closed the stream";
+
 fn protocol_error(error: json::WireNode?, out: u8[>..]&) {
     let code = rpc::integer(error, "code");
     out.append("protocol error: ");
@@ -203,7 +205,7 @@ fn request_failed(c: Connection, r: rpc::Request, reason: const u8[:]) {
     if multiple(r.method) && r.method != req::Completion { present_answer(c, r, null); return; }
     if r.method == req::DocumentLinkResolve { resolved_link(r, ""); return; }
     if r.method == req::ResolveCompletionItem { resolved_preview(c, r, null); return; }
-    if r.method == req::Initialize { c.wire.failed = true; return; }
+    if r.method == req::Initialize { c.client.rejected = true; return; }
     if r.method == req::Completion && r.context != 2 { complete(null, r.cursor, r.context == 1); return; }
     if r.method == req::PrepareRenameRequest && !preparing_rename(c) { return; }
     if explicit || r.method == req::Rename || r.method == req::PrepareRenameRequest {
@@ -227,7 +229,12 @@ fn dispatch_parsed(c: Connection, root: json::WireNode?) {
     let id .= json::member(root, "id");
     if kind == rpc::Kind.Success || kind == rpc::Kind.Failure {
         let r = rpc::take_request(c.wire, rpc::number(id));
-        if r.save { queue_save_reply(c, r.id, json::member(root, "result")); }
+        if r.save && kind == rpc::Kind.Success { queue_save_reply(c, r.id, json::member(root, "result")); }
+        else if r.save {
+            var reason: u8[>..] = [];
+            protocol_error(json::member(root, "error"), reason);
+            save_error(r.id, reason);
+        }
         else if kind == rpc::Kind.Success { language_response(c, r, json::member(root, "result")); }
         else { language_error(c, r, json::member(root, "error")); }
     } else {
@@ -365,9 +372,17 @@ fn next_frame(c: Connection, deadline_ns: i64) -> bool {
 }
 
 fn abandon_reply(c: Connection, r: rpc::Request, reason: const u8[:]) {
-    if r.save { save_expired(r.id); }
+    if r.save { save_error(r.id, reason); }
     else if r.method == req::DocumentDiagnosticRequest { pull_diagnostics(c, r, null, null); }
     else { request_failed(c, r, reason); }
+}
+
+// Every request ends when its server goes away, also through :lsp-stop.
+fn abandon_replies(c: Connection) {
+    while c.wire.pending.len > 0 {
+        let r = rpc::take_request(c.wire, rpc::pending(c.wire)[0].id);
+        abandon_reply(c, r, STREAM_CLOSED);
+    }
 }
 
 fn poll_connection(c: Connection) {
@@ -388,13 +403,11 @@ fn poll_connection(c: Connection) {
         if busy() || !next_frame(c, deadline_ns) || clock_ns() >= deadline_ns { break; }
     }
     if c.wire.failed || (c.wire.eof && c.wire.consumed == c.wire.input.len) {
-        while c.wire.pending.len > 0 {
-            let r = rpc::take_request(c.wire, rpc::pending(c.wire)[0].id);
-            abandon_reply(c, r, "server closed the stream");
-        }
+        abandon_replies(c);
         var message: u8[>..] = [];
         format(message, "Language server exited: ", svc_pool::bytes(c.client.name));
         status(message);
+        if c.client.focused { show_action_hint(false); }
         close_connection(c);
     } else if rpc::queued(c.wire) && clock_ns() < deadline_ns { let _ = rpc::flush(c.wire, deadline_ns); }
 }

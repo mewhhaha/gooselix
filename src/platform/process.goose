@@ -68,18 +68,20 @@ fn which(program: const u8[:], out: u8[>..]&) -> bool {
 }
 
 fn spawn(program: const u8[:], arguments: const u8[:], cwd: const u8[:],
-         group: bool = false, mode: Mode = Mode.Program) -> i64 {
+         group: bool = false, mode: Mode = Mode.Program, variables: const u8[:] = "") -> i64 {
     let streams = if mode == Mode.Program { 0 } else if mode == Mode.Filter { 6 } else { 2 };
-    let flags = streams | (if group { 1 } else { 0 });
+    let flags = streams | (if group { 1 } else { 0 }) | (if variables.len > 0 { 8 } else { 0 });
     let launched = search(program,mode != Mode.Program) { path =>
-        spawn_at(path,program,arguments,cwd,flags)
+        spawn_at(path,program,arguments,cwd,flags,variables)
     };
     return launched;
 }
 
 fn spawn_at(path: const u8[:], program: const u8[:], arguments: const u8[:],
-            cwd: const u8[:], flags: i64) -> i64 {
+            cwd: const u8[:], flags: i64, variables: const u8[:] = "") -> i64 {
     var cmd: u8[>..] = [];
+    // Each assignment ends in NUL, the list in another one.
+    if variables.len > 0 { cmd.append(variables); cmd.push(0); }
     cmd.append(path);
     // execve receives the resolved filename separately from argv[0].
     // Scripts, shell diagnostics and programs with multiple names use
@@ -140,7 +142,8 @@ fn send(handle: i64, data: const u8[:], cancel_fd: i64 = -1) -> bool {
     var errors: u8[>..] = [];
     let until = clock_ns()+5000000000;
     while pos < data.len {
-        let n = unix::hx_send(data[pos..],c.io);
+        // A forked child has a packet socket, and reads no more than this.
+        let n = unix::hx_send(data[pos..min(pos+32768,data.len)],c.io);
         if n > 0 { pos += n; continue; }
         if n != -11 || clock_ns() >= until { return false; }
         errors.clear();

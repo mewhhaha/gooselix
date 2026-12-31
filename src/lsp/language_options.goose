@@ -3,7 +3,6 @@
 namespace svc;
 
 import core.diagnostic;
-import loader.language_services;
 import loader.toml_tree;
 import loader.toml_value;
 import lsp.config;
@@ -18,11 +17,16 @@ fn completion_options(user: const toml::Tree&, lang: const u8[:]) -> i64, i64, i
     return words,path,max(trigger,0);
 }
 
+// Deserializing a TOML unit variant accepts both "hint" and {hint={}}.
+fn severity(t: const toml::Tree&, id: i64) -> const u8[:] {
+    if toml::is_table(t,id) { toml::name(t,toml::first(t,id)) } else { toml::text(t,id) }
+}
+
 fn diagnostic_options(user: const toml::Tree&, lang: const u8[:], persistent: u8[>..]&) -> i64 {
     let sources = lsp::language_option(user,lang,"persistent-diagnostic-sources");
     if sources < 0 { persistent.append(lsp::language(lang).persistent_diagnostics); }
     else { let _ = toml::tokens(user,sources,persistent); }
-    let severity = langconfig::severity(user,lsp::language_option(user,lang,"diagnostic-severity"));
+    let severity = severity(user,lsp::language_option(user,lang,"diagnostic-severity"));
     for level in 1..5 { if severity == diagnostic::label(level) { return level; } }
     4
 }

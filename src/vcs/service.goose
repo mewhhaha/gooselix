@@ -1,8 +1,8 @@
 // Editor integration for helix-vcs and the change motions in commands.rs.
 namespace svc;
 
-import vcs.lib;
-import vcs.jobs;
+import vcs.baseline;
+import vcs.diff.worker;
 import vcs.status_task;
 import platform.linux;
 import lsp.state;
@@ -14,21 +14,20 @@ import lsp.documents;
 // Two independently pumped lookups let a slow filter or large object make
 // progress in a hidden split while the foreground buffer starts immediately.
 // Replies are tied to the open document's ticket, never to the current view.
-struct Lookup { job: vcs::GitJob& }
-var base_job = vcs::GitJob {};
-var background_job = vcs::GitJob {};
+struct Lookup { job: vcs::BaseJob& }
+var base_job = vcs::BaseJob {};
+var background_job = vcs::BaseJob {};
 var lookups = [ Lookup { base_job }, Lookup { background_job } ];
 var next_ticket: i64 = 1;
 var git_diff = vcs::DiffWorker {};
 var git_async = true;
-var status_job = vcs::GitJob {};
 var status_task = vcs::StatusTask {};
 var status_version: i64 = -1;
 
 fn set_git_async(enabled: bool) { git_async = enabled; }
 
 fn git_pending() -> bool {
-    if status_job.step != vcs::Step.Idle || vcs::running_diffs > 0 || vcs::retiring.len > 0 { return true; }
+    if status_task.pid > 0 || vcs::running_diffs > 0 || vcs::retiring.len > 0 { return true; }
     for lookup in lookups { if lookup.job.ticket != 0 { return true; } }
     for &doc in documents { if doc.git.queued >= 0 || doc.git.diff.pending.deadline >= 0 { return true; } }
     false
@@ -65,8 +64,7 @@ fn suspend_git() {
 }
 
 fn stop_git() {
-    for lookup in lookups { vcs::cancel_job(lookup.job); }
-    vcs::cancel_job(status_job);
+    for lookup in lookups { vcs::cancel_base(lookup.job); }
     vcs::cancel_status(status_task);
     vcs::reset(git_diff);
     for &doc in documents { vcs::release_cache(doc.git); }
@@ -78,19 +76,19 @@ fn ensure_git(index: i64, encoding_name: const u8[:], allow: bool, force: bool =
     let old = documents[index].git;
     if !force && old.ticket > 0 && old.trusted == allow && vcs::bytes(old.encoding) == encoding_name { return; }
     for lookup in lookups {
-        if lookup.job.document == index { vcs::cancel_job(lookup.job); }
+        if lookup.job.document == index { vcs::cancel_base(lookup.job); }
     }
     vcs::queue_cache(documents[index].git, encoding_name, allow, next_ticket, rpc::now());
     next_ticket++;
     event::request_redraw(redraw);
 }
 
-fn matches_lookup(job: const vcs::GitJob&) -> bool {
+fn matches_lookup(job: const vcs::BaseJob&) -> bool {
     let i = job.document;
     return i >= 0 && i < documents.len && job.ticket != 0 && job.ticket == documents[i].git.ticket;
 }
 
-fn start_lookup(job: vcs::GitJob&, index: i64) {
+fn start_lookup(job: vcs::BaseJob&, index: i64) {
     let doc .= documents[index];
     vcs::start_base(job, stored(doc.file), doc.git.trusted);
     job.document = index;
@@ -100,7 +98,7 @@ fn start_lookup(job: vcs::GitJob&, index: i64) {
 
 fn dispatch_lookups(now: i64, flush: bool) {
     for lookup in lookups {
-        if lookup.job.ticket != 0 && !matches_lookup(lookup.job) { vcs::cancel_job(lookup.job); }
+        if lookup.job.ticket != 0 && !matches_lookup(lookup.job) { vcs::cancel_base(lookup.job); }
     }
     if foreground >= 0 {
         let due = documents[foreground].git.queued;
@@ -135,12 +133,12 @@ fn load_base(cache: vcs::Cache&, bytes: const u8[:]) {
     }
 }
 
-fn finish_lookup(job: vcs::GitJob&) {
-    if !matches_lookup(job) { vcs::cancel_job(job); return; }
+fn finish_lookup(job: vcs::BaseJob&) {
+    if !matches_lookup(job) { vcs::cancel_base(job); return; }
     let cache .= documents[job.document].git;
     vcs::set_branch(cache, job.branch);
     if job.success { load_base(cache, job.data); }
-    vcs::cancel_job(job);
+    vcs::cancel_base(job);
     event::request_redraw(redraw);
 }
 
@@ -150,7 +148,7 @@ fn poll_git(flush: bool) {
     for lookup in lookups {
         let job .= lookup.job;
         if job.ticket == 0 { continue; }
-        if job.step == vcs::Step.Idle || vcs::pump_job(job, flush && job.document == foreground) {
+        if vcs::pump_base(job, flush && job.document == foreground) {
             finish_lookup(job);
         }
     }
@@ -166,14 +164,12 @@ fn poll_git(flush: bool) {
             }
         }
     }
-    if status_job.step == vcs::Step.Idle { return; }
+    if status_task.pid <= 0 && !status_task.complete { return; }
     if status_version != buffer.version || (git_async && !menu.changed_files) {
         vcs::cancel_status(status_task);
-        vcs::cancel_job(status_job);
-    } else if vcs::pump_job(status_job, !git_async) && !busy() && status_ready() {
+    } else if vcs::collect_status(status_task,!git_async) && !busy() {
         show_changed_files();
         vcs::cancel_status(status_task);
-        vcs::cancel_job(status_job);
     }
 }
 
@@ -287,7 +283,10 @@ fn reset_change(start: i64, end: i64) {
 }
 
 fn changed_file_picker() {
-    vcs::cancel_status(status_task);
+    if !path::directory(buffer.cwd) {
+        status("Current working directory does not exist",event::Severity.Error);
+        return;
+    }
     status_version = buffer.version;
     if git_async {
         begin_menu("Changed files", buffer.version);
@@ -295,38 +294,23 @@ fn changed_file_picker() {
         result.empty_menu = true;
         result.preview = true;
     }
-    vcs::start_status(status_job, buffer.cwd);
-}
-
-fn status_ready() -> bool {
-    if status_task.pid > 0 { return vcs::collect_status(status_task, status_job.deadline); }
-    if !git_async || !status_job.success || status_task.complete { return true; }
-    // A worktree move can require reading untracked files even if the
-    // status itself is small. A large listing also needs sorting.
-    if status_job.output.len == 0 && status_job.data.len < 256 * 1024 && status_job.move_attrs.len == 0 { return true; }
-    !vcs::submit_status(status_task, status_job.cwd, status_job.data, status_job.output,
-                        status_job.move_attrs, status_job.moves, status_job.tracked,
-                        vcs::module_failure(status_job.modules))
+    vcs::start_status(status_task,buffer.cwd,workspace_trusted);
 }
 
 fn changed_file_row(change: vcs::FileChange) -> bool {
-    var name: u8[>..] = [];
-    path::join(status_job.cwd, change.path, name);
     var label: u8[>..] = [];
+    var name: u8[>..] = [];
+    for source in [change.from,change.via] {
+        if source.len == 0 { continue; }
+        name.clear();
+        path::join(status_task.root,source,name);
+        format(label,path::relative(name,buffer.cwd)," -> ");
+    }
+    name.clear();
+    path::join(status_task.root,change.path,name);
+    label.append(path::relative(name,buffer.cwd));
     let staged = vcs::label(change.staged);
     let unstaged = vcs::label(change.unstaged);
-    if change.from.len > 0 {
-        var original: u8[>..] = [];
-        path::join(status_job.cwd, change.from, original);
-        format(label, path::relative(original, buffer.cwd), " -> ");
-    }
-    if change.via.len > 0 {
-        var intermediate: u8[>..] = [];
-        path::join(status_job.cwd, change.via, intermediate);
-        format(label, path::relative(intermediate, buffer.cwd), " -> ");
-    }
-    label.append(path::relative(name, buffer.cwd));
-
     let limit = unix::document_limit();
     if menu.items.len >= limit / 128 || name.len > limit - menu.data.len ||
        staged.len + unstaged.len + label.len + 3 > limit - result.menu.len {
@@ -338,27 +322,13 @@ fn changed_file_row(change: vcs::FileChange) -> bool {
 }
 
 fn show_changed_files() {
-    if !status_job.success {
-        if status_job.cwd.len == 0 { status("No Git repository found"); }
-        else { status("Unable to read Git status", event::Severity.Error); }
-        return;
-    }
     begin_menu("Changed files", buffer.version);
     result.refresh_menu = git_async;
     result.preview = true;
-    let blobs = if !status_task.complete { status_job.output[..] } else { status_job.output[..0] };
-    var ok = false;
-    if status_task.valid {
-        ok = vcs::status_rows(status_task.rows) { change => changed_file_row(change) };
-    } else {
-        let attrs = if !status_task.complete { status_job.move_attrs[..] } else { status_job.move_attrs[..0] };
-        ok = vcs::merged_status(status_job.cwd, status_job.data, blobs, status_task.failure,
-                                attrs, status_job.moves, status_job.tracked,
-                                vcs::module_failure(status_job.modules)) { change => changed_file_row(change) };
-    }
-    if ok && status_task.failure.len > 0 { status(status_task.failure, event::Severity.Error); }
-    if !ok { status("Unable to read Git status"); }
-    else if menu.items.len == 0 { result.empty_menu = true; result.preview = true; }
+    vcs::status_rows(status_task.rows) { change => changed_file_row(change) };
+    result.empty_menu = menu.items.len == 0;
+    if !status_task.valid { status("Unable to read Git status",event::Severity.Error); }
+    else if status_task.failure.len > 0 { status(status_task.failure,event::Severity.Error); }
 }
 
 fn git_command(name: const u8[:], cursor: i64, start: i64, end: i64) -> bool {

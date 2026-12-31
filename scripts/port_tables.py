@@ -279,6 +279,7 @@ def language_table(root):
         types = lang.get("file-types", [])
         extensions = [ext for ext in types if isinstance(ext, str)]
         globs = [obj["glob"] for obj in types if isinstance(obj, dict)]
+        # toml::Table is a BTreeMap, so the loader sees sorted keys too.
         pairs = lang.get("auto-pairs")
         settings.append((lang["name"], lang["scope"], tokens(extensions),
                          tokens(globs), tokens(lang.get("shebangs", [])),
@@ -289,7 +290,7 @@ def language_table(root):
                          "block-comment-tokens" in lang, lang.get("text-width", -1),
                          formatter.get("command", ""), "".join(arg + "\0" for arg in formatter.get("args", [])),
                          lang.get("auto-format", False),
-                         "".join(k + v for k, v in pairs.items()) if isinstance(pairs, dict)
+                         "".join(k + v for k, v in sorted(pairs.items())) if isinstance(pairs, dict)
                          else ("default" if pairs is True else "inherit"),
                          lang.get("grammar", lang["name"]), lang.get("injection-regex", ""),
                          int(wrap.get("enable", -1)), int(wrap.get("wrap-at-text-width", -1)),

@@ -19,6 +19,7 @@ BLOCK_SPACES = "39aa733e6b43778be00efe2dac051a901867ef98b18096d8f486eed5d3886fe9
 REFERENCE_BLOCKS = "ae2b7a55ce2759e0c1dd9ffddb709f6d789f069b0d4f0112d3eb2236b5f04e6e"
 LABELS = "516f6a32e8d422ba31ee1210af156335888425954749653540a34601a53d0200"
 FOLDS = "3419fd220bb21a0b1099a43d2a914e230a2dba1cf61186e0a8039ea9af718985"
+CARRIAGE_RETURNS = "7b5488e0cf35059e3285f93a79dcb2246d63bc92a9b1b0184ebd9d5c0367f083"
 INLINE_LINKS = "6d5fa3e93c110805758e9e89991cf1e1e2827d9834018be30afcf835b55078b4"
 REFERENCE = r"""
 use arc_swap::ArcSwap;
@@ -316,6 +317,20 @@ def link_emphasis():
                         yield side + ("\n\n[key]: /target" if "key" in close else "")
 
 
+def carriage_returns():
+    """Some of the documents above with CRLF, whose line feed is an event of its own in code"""
+    sources = itertools.chain(html_code(), indented_lists(), nested(), nested_inline())
+    yield from (source.replace("\n", "\r\n") for source in sources if "\n" in source)
+    lines = ("", " ", "a", "  b", "\tc", "`d", "e`")
+    for rows in itertools.product(lines, repeat=3):
+        body = "\r\n".join(rows)
+        yield f"~~~css\r\n{body}\r\n~~~\r\nx"
+        yield f"``{body}``"
+    for ends in itertools.product(("\n", "\r\n"), repeat=4):
+        yield "~~~\n%s~~~" % "".join(map("".join, zip("wxyz", ends)))
+        yield "`%s`" % "".join(map("".join, zip("wxyz", ends)))
+
+
 def documents(helix):
     paths = subprocess.check_output(["git", "-C", helix, "ls-files", "-z", "*.rs", "*.md"])
     seen = set()
@@ -395,6 +410,7 @@ def main():
             ("heading and block whitespace", itertools.chain(block_spaces(), heading_tails()), BLOCK_SPACES),
             ("reference and nested inline", itertools.chain(reference_blocks(), nested_inline()), REFERENCE_BLOCKS),
             ("reference label", reference_labels(), LABELS),
+            ("CRLF", carriage_returns(), CARRIAGE_RETURNS),
             ("inline links", itertools.chain(inline_links(), link_emphasis()), INLINE_LINKS),
         )
         for name, sources, expected in groups:
@@ -407,6 +423,7 @@ def main():
             extra = examples(args.spec)
             if args.helix:
                 extra.extend(documents(args.helix))
+            extra.extend([(f"{name} CRLF", source.replace("\n", "\r\n")) for name, source in extra])
             compare(extra, ref)
             print(f"{len(extra)} additional Markdown text and emphasis comparisons passed")
 

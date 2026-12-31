@@ -4,6 +4,7 @@ namespace svc;
 import lsp.diagnostics;
 import lsp_types.document_symbols;
 import lsp.tags;
+import core.syntax.recognized;
 
 fn encoding_id(enc: lsp::OffsetEncoding) -> i64 {
     match enc { Utf8 => 8, Utf16 => 16, Utf32 => 32, }
@@ -135,8 +136,12 @@ fn finish_symbols() {
     result.empty_menu = true;
 }
 
-fn syntax_picker(workspace: bool, unavailable: const u8[:]) {
+fn syntax_picker(workspace: bool, missing: const u8[:]) {
     stop_tags();
+    if !workspace && !syntax::recognized(syntax::language_id(buffer.language)) {
+        status(missing, event::Severity.Error);
+        return;
+    }
     if workspace {
         symbol_generation++;
         symbol_pending = false;
@@ -146,7 +151,7 @@ fn syntax_picker(workspace: bool, unavailable: const u8[:]) {
         let _ = scan_tags(buffer.path, snapshot_text(), buffer.language, false);
         if scan.rows.len == 0 && !ts::available(buffer.language) {
             stop_tags();
-            status(unavailable, event::Severity.Error);
+            status(missing, event::Severity.Error);
             return;
         }
     }

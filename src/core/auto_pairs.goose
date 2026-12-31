@@ -143,7 +143,7 @@ fn auto_pair_delete(text: const u8[:], r: Range) -> Range, Range, bool {
     return auto_pair_delete(text, r, DEFAULT_PAIRS);
 }
 
-// Editor::insert_char sees every key. Only ask the native grammar for a
+// Editor::insert_char sees every key. Only ask the grammar for a
 // language when the key could be a delimiter or a space between two.
 var pair_generation = -1;
 var pair_keys: i64[>..] = [];

@@ -104,6 +104,8 @@ def main():
             config.write_text(f"""
 [[language]]
 name = "roots"
+scope = "source.roots"
+file-types = []
 roots = ["ROOT"]
 language-servers = ["session"]
 

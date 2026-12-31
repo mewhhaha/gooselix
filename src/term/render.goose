@@ -106,7 +106,10 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
             let selected = svc::completion_preview(e.completion_selected,replacement,edits,ranges);
             if edits.len > 0 {
                 // The fork edits the document for a preview.
-                tui::draw_completion_view(f,node.area,e.tree.nodes[view].vp,active_text(e),e.ranges,e.primary,
+                let moved = e.menu_ranges.len > 0;
+                let from = if moved { e.menu_ranges[..] } else { e.ranges[..] };
+                tui::draw_completion_view(f,node.area,e.tree.nodes[view].vp,active_text(e),from,
+                                           if moved { e.menu_primary } else { e.primary },
                                            file,mode_name(e.mode),true,true,opts,edits,replacement,ranges,selected,doc.path);
                 return;
             }
@@ -133,12 +136,31 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
 
 fn render_info(e: const Editor&, f: tui::Frame&) {
     if !e.config.auto_info { return; }
-    if e.pending.len > 0 && tui::has_callback_info(e.pending) {
+    if e.pending.len > 0 && !e.callback_help_hidden && tui::has_callback_info(e.pending) {
         tui::pending_info(f,e.pending,e.pending_ch,e.registers);
     } else if e.prefix.len != 0 && !e.sticky_help_hidden {
         let mode = if e.sticky.len > 0 { e.sticky_mode } else { e.mode };
         tui::key_info(f,mode_name(mode),e.prefix,e.config);
     }
+}
+
+// Popups refer to the cursor of the focused view, also while a prompt or a
+// picker has the terminal cursor.
+fn render_popup(e: Editor&, f: tui::Frame&, anchor: tui::Cursor) {
+    let actual = f.cursor;
+    f.cursor = anchor;
+    if e.popup_title == "Signature help" {
+        let a,b = svc::signature_parameter();
+        let index,count = svc::signature_index();
+        tui::signature_help(f,e.popup,syntax::language_name(e.docs[e.doc].language),
+                            a,b,index,count,e.popup_offset);
+        if e.completion && !f.popup_attached { e.popup.clear(); }
+    } else if e.popup_title == "Hover" {
+        let index,count = svc::hover_index();
+        tui::hover(f,e.popup,e.popup_offset,svc::hover_server(),index,count);
+    } else { tui::popup(f,e.popup_title,e.popup,e.popup_offset); }
+    f.cursor = actual;
+    if f.popup_pages >= 0 { e.popup_offset = f.popup_pages; }
 }
 
 fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
@@ -154,7 +176,8 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
     if e.center_startup {
         e.center_startup = false;
         tui::resize(e.tree,tui::screen(cols,rows));
-        let _ = scroll(e,"align_view_center");
+        center_jump(e);
+        e.tree.nodes[e.tree.focus].vp.refresh = tui::ViewRefresh.Preserve;
     }
     let viewport = tui::bufferline(f,e.docs,e.doc,e.config.view.bufferline);
     tui::resize(e.tree,viewport);
@@ -163,6 +186,7 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
         if tui::is_view(e.tree,id) && id != e.tree.focus { render_pane(e,f,id); }
     }
     render_pane(e,f,e.tree.focus);
+    let anchor = f.cursor;
     svc::end_views();
     render_info(e,f);
     if e.prompt_kind.len > 0 {
@@ -186,6 +210,8 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
         if e.status.len > 0 { tui::message(f,e.status,e.error,pending,restricted,e.recording); }
         else { tui::message(f,"",false,pending,restricted,e.recording); }
     }
+    let beneath = !e.popup_over && e.picker.len > 0;
+    if e.popup.len > 0 && beneath { render_popup(e,f,anchor); }
     if e.service_dialog {
         tui::select_dialog(f,e.title,e.choices,e.choice);
         e.picker_page = max(1,f.list_area.height);
@@ -198,6 +224,11 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
         let options = picker_preview_options(e);
         let id = picker_preview_doc(e);
         if id >= 0 { svc::decorate_diagnostics(f,e.docs[id].path); }
+        // Column widths only grow, and a reopened picker keeps them.
+        if f.picker_opened != e.picker_opened {
+            f.picker_opened = e.picker_opened;
+            f.picker_table.clear();
+        }
         tui::picker(f,e.title,e.query,e.filtered,e.choice,e.picker_total,e.picker_pos,
                     picker_preview_text(e),e.preview_name,e.preview_line,options,e.candidates.len,
                     e.picker == "global_search",e.picker_busy && e.picker_due < 0,e.picker_path,e.preview_last_line,
@@ -221,19 +252,8 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
         }
         e.completion_height = max(1,f.list_area.height);
     }
-    if e.picker.len == 0 && !e.service_dialog && e.popup.len > 0 &&
-       (!e.completion || e.popup_title == "Signature help") {
-        if e.popup_title == "Signature help" {
-            let a,b = svc::signature_parameter();
-            let index,count = svc::signature_index();
-            tui::signature_help(f,e.popup,syntax::language_name(e.docs[e.doc].language),
-                                a,b,index,count,e.popup_offset);
-            if e.completion && !f.popup_attached { e.popup.clear(); }
-        } else if e.popup_title == "Hover" {
-            let index,count = svc::hover_index();
-            tui::hover(f,e.popup,e.popup_offset,svc::hover_server(),index,count);
-        } else { tui::popup(f,e.popup_title,e.popup,e.popup_offset); }
-        if f.popup_pages >= 0 { e.popup_offset = f.popup_pages; }
+    if e.popup.len > 0 && !beneath && (!e.completion || e.popup_title == "Signature help") {
+        render_popup(e,f,anchor);
     }
     if e.ask_trust { tui::workspace_trust(f,e.trust_selection); }
     tui::end_frame(f,out);

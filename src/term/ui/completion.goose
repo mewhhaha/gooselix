@@ -23,7 +23,8 @@ fn completion(f: Frame&, items: const u8[:], selected: i64, documentation: const
     // On a very short terminal the menu can have zero rows while
     // documentation still fits below the cursor.
     if documentation.len == 0 || f.bounds.width <= 2 { return; }
-    let available = clip_bottom(f.bounds,1);
+    // Documentation may cover the command line, as in Helix.
+    let available = f.bounds;
     let right_space = right(available) - right(a);
     var doc = Markdown {};
     var rows: TextLine[>..] = [];

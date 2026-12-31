@@ -13,6 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 EXPECTED = {
+    "limits": "492d1d72b51979cbbca86f7c1b6c48dc818c8adc4d79fc71abaf13bc9d0b4592",
     "repeated_classes": "c98837dbf613be5d3144c70bd195658c202a6b880a50a8f6cb6e8c4ff51106bb",
     "workspace": "16ba138be68a0a405e7b5910f8daa2f2013a8712adf20f1c6dc628089960d031",
     "greedy": "dc7b9be135c163a21d4aa68fa2bf837fff84b9cb249d8c274e2436ab470e3f2c",
@@ -212,6 +213,17 @@ def repeated_classes():
     ]
     text = "a"*600+"\n"+"ſ5"*600+"\n"
     yield from (f"0\t{pat}\t{text}" for pat in pats)
+
+
+def limits():
+    # The largest repetition that grep-regex accepts, and one more.
+    for pat, n in [
+        ("x{%d}", 3276793), ("(?:abc|abd){%d}", 270251), (r"\w{%d}", 2098), (r"(?-u:\xff){%d}", 3276793),
+        ("(a|b){%d}", 771010), (r"(?-u:\w|\xff){%d}", 524286), ("(?i)(?:ka|ks){%d}", 204799),
+        ("(?:x.a|x.b){%d}", 94979), ("(?-u:.){%d}", 1310717), ("(?-u:[^a]){%d}", 1310717),
+    ]:
+        for i in [0, 1]:
+            yield f"0\t{pat % (n + i)}\tq"
 
 
 def random_cases(count=2500):
@@ -820,6 +832,7 @@ def main():
         for name, source in [
             ("workspace", cases()),
             ("repeated_classes", repeated_classes()),
+            ("limits", limits()),
             ("greedy", random_cases()),
             ("byte_workspace", byte_cases()),
             ("multi", multiline()),

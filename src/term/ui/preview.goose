@@ -19,8 +19,10 @@ import platform.linux;
 const PREVIEW_FILE = -1;
 const PREVIEW_DIRECTORY = -2;
 const PREVIEW_PLACEHOLDER = -3;
+const PREVIEW_LOADING = -4;
 const MAX_FILE_SIZE_FOR_PREVIEW = 10485760;
 const PREVIEW_PREFIX = 65536;
+let LOADING_PREVIEW: const u8[:] = "<Loading preview…>";
 const MAX_CACHED_PREVIEWS = 32;
 const MAX_CACHED_PREVIEW_BYTES = 33554432;
 const MAX_DIRECTORY_PREVIEW_ROWS = 256;
@@ -110,6 +112,15 @@ fn directory_preview(dir: const u8[:], out: u8[>..]&, options: walk::Options) ->
     true
 }
 
+// Control characters take no room in the listing.
+fn drop_placeholders(out: u8[>..]&, from: i64) {
+    var end = from;
+    for i in from..out.len {
+        if out[i] != 1 { out[end] = out[i]; end += 1; }
+    }
+    out.pop_n(out.len-end);
+}
+
 fn directory_rows(entries: const u8[:], out: u8[>..]&, separator: u8 = '\n') {
     var n = 0;
     var start = 0;
@@ -124,6 +135,7 @@ fn directory_rows(entries: const u8[:], out: u8[>..]&, separator: u8 = '\n') {
         }
         let before = out.len;
         let _ = encoding::path_label(entries[start..end],out);
+        drop_placeholders(out,before);
         if out.len+reserve > MAX_DIRECTORY_PREVIEW_BYTES {
             out.pop_n(out.len-before);
             out.append(TRUNCATED_DIRECTORY_PREVIEW);
@@ -218,7 +230,7 @@ fn request_preview(file: const u8[:], out: u8[>..]&, line: i64, cfg: const edito
                                    syntax: cfg.view.syntax, rainbow: rainbow, generation: ts::generation, .. };
     request.file.append(file);
     if (preview_job.due >= 0 || (preview_job.child > 0 && !preview_job.cancelled)) &&
-       preview_job.request == request { return PREVIEW_FILE; }
+       preview_job.request == request { out.append(LOADING_PREVIEW); return PREVIEW_LOADING; }
     cancel_preview();
     preview_clock += 1;
     for &entry,i in previews {
@@ -243,7 +255,8 @@ fn request_preview(file: const u8[:], out: u8[>..]&, line: i64, cfg: const edito
     }
     preview_job.request = request;
     preview_job.due = clock_ns()+PREVIEW_DELAY;
-    PREVIEW_FILE
+    out.append(LOADING_PREVIEW);
+    PREVIEW_LOADING
 }
 
 fn preview_tick() -> bool {
@@ -304,13 +317,12 @@ fn preview_worker() -> i32 {
     ts::cancel_fd = 0;
     if ts::cancelled() { return 0; }
     let meta = path::metadata(request.file);
-    let native = request.syntax && ts::installed();
     let prefix = request.line < 0 && path::regular(meta) && meta.size > PREVIEW_PREFIX;
     var text: u8[>..] = [];
-    let kind = read_preview(request.file,meta,text,prefix && !native,request.options);
+    let kind = read_preview(request.file,meta,text,prefix && !request.syntax,request.options);
     var marks: u8[>..] = [];
     var info = PreviewSyntax {};
-    if native && kind == PREVIEW_FILE && text.len > 0 && !ts::cancelled() {
+    if request.syntax && kind == PREVIEW_FILE && text.len > 0 && !ts::cancelled() {
         info = worker_highlights(request,text,name,marks);
         ts::shutdown();
     }

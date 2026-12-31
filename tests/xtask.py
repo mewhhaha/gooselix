@@ -175,7 +175,7 @@ ink="#001122"
         self.assertIn("rust/example.rs:1:4: expected not function but got function", output)
         self.assertIn("3 of 3 assertion(s) wrong", output)
 
-    @unittest.skipUnless(RUNTIME and (Path(RUNTIME) / "grammars/markdown_inline.so").exists(),
+    @unittest.skipUnless(RUNTIME and (Path(RUNTIME) / "grammars/markdown_inline.tsg").exists(),
                          "needs Markdown grammars")
     def test_dump_complete_document(self):
         (self.queries.parent / "markdown").mkdir()

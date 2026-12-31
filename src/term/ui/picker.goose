@@ -46,35 +46,33 @@ fn render_picker(f: Frame&, a: Rect, title: const u8[:], query: const u8[:],
                  global_search: bool, running: bool, path_query: const u8[:],
                  suggestion: const u8[:], kind: i64, selected_byte: i64) {
     if area(a) == 0 { return; }
-    let border = f.background;
     let tabular = title == "Buffers" || title == "Jumps" || pick::service_columns(title);
     let paths = global_search || starts_with(title,"Files") || starts_with(title,"Explorer");
-    let label = if paths || tabular { "" } else { title };
-    let list = if a.width >= 6 && a.height >= 5 { bordered(f,a,label,f.base,border) } else { a };
-    // The table uses ui.text across its full area. The prompt and
-    // separator above it start with the surface background alone.
-    fill(f,rect(list.x,list.y,list.width,min(2,list.height)),f.background);
-    let body = clip_top(list,if global_search || (tabular && pick::columns(title).len > 1) { 3 } else { 2 });
+    let list = bordered(f,a,"",f.background,f.background);
     let n = if matched >= 0 { matched } else if items.len == 0 { 0 }
             else { hx::line_count(items) - (if ends_with(items,"\n") { 1 } else { 0 }) };
     var count: u8[>..] = [];
-    if running && list.width >= 20 { count.append("(running) "); }
+    if running { count.append("(running) "); }
     format(count,n,"/",max(n,total));
-    let padding = if list.width > 4 { 1 } else { 0 };
-    let input = rect(list.x+padding,list.y,list.width-2*padding,1);
-    let count_width = if input.width > count.len+2 { count.len } else { 0 };
-    prompt_line(f,clip_right(input,count_width),"",query,if cursor < 0 { query.len } else { cursor },
+    // The input and its count keep their row even in a box too short to
+    // hold them, where they cover the lower border or the status line.
+    let input = rect(min(list.x+1,right(list)),list.y,max(0,list.width-1),1);
+    prompt_line(f,clip_right(input,count.len+1),"",query,if cursor < 0 { query.len } else { cursor },
                 f.base,suggestion,false,kind);
-    if count_width > 0 { let _ = set_right(f,input,count,f.base); }
-    if list.height > 1 {
-        let bar = patch(border,get_style(f.theme,"ui.background.separator"));
-        horizontal_rule(f,list.x,list.y+1,list.width,bar);
+    let _ = set_string(f,max(0,right(input)-count.len-1),input.y,count,min(count.len,input.width),
+                       get_style(f.theme,"ui.text"),true);
+    let separator = get_style(f.theme,"ui.background.separator");
+    for x in list.x..right(list) {
+        put(f,x,list.y+1,PLAIN.horizontal,1,patch(cell_at(f,x,list.y+1).style,separator));
     }
     if global_search { path_header(f,clip_top(list,2),query,cursor); }
-    if area(body) == 0 { return; }
+    let body = clip_top(list,if global_search || (tabular && pick::columns(title).len > 1) { 3 } else { 2 });
     // Page matching remains O(visible rows) even with a very large file
     // list. Retain the absolute offset for mouse activation.
     let offset = list_bounds(f,body,n,selected,true);
+    f.picker_visible = true;
+    if area(body) == 0 { return; }
+    fill(f,body,f.base);
     var rows: TextLine[>..] = [];
     var p = line::row_start(items,offset,n,selected,selected_byte);
     while p < items.len && rows.len < body.height {
@@ -82,7 +80,6 @@ fn render_picker(f: Frame&, a: Rect, title: const u8[:], query: const u8[:],
         rows.push(TextLine { start: p, end: end, .. });
         p = hx::next_grapheme(items,end);
     }
-    f.picker_visible = true;
     if tabular {
         prepare_rows(f.picker_rows,title,query,pick::column_paths(title),rows.len,pick::columns(title).len);
         column_page(f,body,title,items,rows,selected,query,cursor);
@@ -208,8 +205,8 @@ fn render_preview(f: Frame&, a: Rect, path: const u8[:], text: const u8[:],
     let content = clip_left(clip_right(inner,1),1);
     if area(content) == 0 { return; }
     if line == pick::PREVIEW_DIRECTORY { directory_preview(f,content,text); return; }
-    if line == pick::PREVIEW_PLACEHOLDER { preview_message(f,content,text); return; }
-    if text.len == 0 && (line < 0 || pick::preview_timeout() >= 0) { return; }
+    if line == pick::PREVIEW_PLACEHOLDER || line == pick::PREVIEW_LOADING { preview_message(f,content,text); return; }
+    if path.len == 0 && text.len == 0 { return; }
     var opts = options;
     opts.cursor_smear = false;
     opts.follow_cursor = false;
@@ -285,8 +282,7 @@ fn render_preview(f: Frame&, a: Rect, path: const u8[:], text: const u8[:],
         diagnostic_overlays(f.theme,f.diagnostics,f.syntax_spans,rows[first].start,past);
         sort(f.syntax_spans) { a,b => a.start < b.start };
     }
-    var highlight = get_style(f.theme,"ui.highlight");
-    if highlight == (Style {}) { highlight = get_style(f.theme,"ui.selection"); }
+    let highlight = get_style(f.theme,if scope_index(f.theme,"ui.highlight") >= 0 { "ui.highlight" } else { "ui.selection" });
     for visual,i in rows[first..last] {
         if line >= 0 && visual.line >= line && visual.line <= stop {
             set_style(f,rect(content.x,content.y+i,content.width,1),highlight);
@@ -378,23 +374,14 @@ fn column_page(f: Frame&, body: Rect, title: const u8[:], items: const u8[:],
         }
     }
     for w,i in f.picker_columns { widths[i] = w; }
-    // Reduce wide contents or paths first so short id and flag columns
-    // survive on narrow screens. Account for the row marker and spaces.
-    var budget = max(0,body.width-3-(fields.len-1));
-    for field,i in fields {
-        if field == pick::ID || field == pick::FLAGS { budget = max(0,budget-widths[i]); }
-    }
-    if title == "Jumps" && widths[1]+widths[3] > budget {
-        let keep = min(widths[3],max(budget/2,budget-widths[1]));
-        widths[1] = min(widths[1],budget-keep);
-        widths[3] = keep;
-    }
-    if title == "Buffers" { widths[2] = min(widths[2],budget); }
     var x = body.x+3;
     var matcher = fuzzy::Matcher {};
     var positions: i64[>..] = [];
+    // The layout solver satisfies fixed lengths from left to right. The
+    // last column takes the remaining cells, which can be none at all.
     for field,j in fields {
-        let width = min(widths[j],right(body)-x);
+        let room = right(body)-x;
+        let width = if j == fields.len-1 { room } else { min(widths[j],room) };
         if width <= 0 { break; }
         let name = pick::COLUMN_NAMES[field];
         let scope = if columns.active == field { "ui.picker.header.column.active" }
@@ -417,11 +404,7 @@ fn column_page(f: Frame&, body: Rect, title: const u8[:], items: const u8[:],
             let style = if field == pick::SEVERITY { diagnostic_column_style(f,value) }
                         else if field == pick::STAGED || field == pick::UNSTAGED { change_column_style(f,value) }
                         else if active { focus } else { f.base };
-            // Both command documentation and diagnostic messages can have
-            // more searchable lines than the single visible table row.
-            let newline = if field == pick::DOC || field == pick::MESSAGE { find(value,"\r") } else { -1 };
-            let display = value[..if newline < 0 { value.len } else { newline }];
-            table_row(f,cell,display,widths[j..j+1],style,positions,truncate,
+            table_row(f,cell,value,widths[j..j+1],style,positions,truncate,
                       !service && field == pick::PATH,title == "Jumps",if active { overlay } else { Style {} },measured);
         }
         x += width+1;

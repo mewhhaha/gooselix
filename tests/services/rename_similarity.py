@@ -2,7 +2,6 @@
 
 import argparse
 from hashlib import sha1, sha256
-import os
 from pathlib import Path
 import random
 import struct
@@ -11,7 +10,6 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-SERVICES = Path(os.environ.get("GOOSELIX_TEST_SERVICES", ROOT / "build/test_services")).resolve()
 sys.path.insert(0, str(ROOT / "tests"))
 from core_reference import compile_adapter
 
@@ -88,13 +86,13 @@ def cases():
             yield new, old
 
 
-def check_blob_names():
+def check_blob_names(binary):
     # Boundaries in both the payload and the decimal length in Git's header.
     rng = random.Random(7382)
     sizes = [*range(512), 999, 1000, 1001, 4095, 4096, 4097, 9999, 10000, 10001, 65535]
     payloads = [rng.randbytes(n) for n in sizes]
     data = b"".join(struct.pack("<H", len(v)) + v for v in payloads)
-    output = subprocess.check_output([SERVICES, "--", "--blob-name"], input=data)
+    output = subprocess.check_output([binary, "--", "blob-name"], input=data)
     assert len(output) == len(sizes) * 52
     for i, payload in enumerate(payloads):
         blob = f"blob {len(payload)}\0".encode() + payload
@@ -105,12 +103,14 @@ def check_blob_names():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", type=Path, default=ROOT / "build/test_git")
     parser.add_argument("--reference-dir", type=Path, help="directory with Helix's compiled dependencies")
     args = parser.parse_args()
-    check_blob_names()
+    binary = args.binary.resolve()
+    check_blob_names(binary)
     pairs = list(cases())
     data = b"".join(struct.pack("<H", len(v)) + v for pair in pairs for v in pair)
-    output = subprocess.check_output([SERVICES, "--", "--similarity"], input=data)
+    output = subprocess.check_output([binary, "--", "similarity"], input=data)
     assert len(output) == len(pairs) * 6
     if args.reference_dir:
         with tempfile.TemporaryDirectory() as tmp:

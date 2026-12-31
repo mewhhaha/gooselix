@@ -7,7 +7,9 @@ import loader.toml_tree;
 import stdx.token_list;
 import lsp.language_options;
 
+import lsp.handlers;
 import lsp.requests;
+import lsp_types.responses;
 
 namespace req = lsp_request;
 
@@ -23,7 +25,9 @@ root struct SaveChain {
     request: SaveRequest = SaveRequest.Idle,
     actions: SaveAction[>..] = [], data: u8[>..] = [],
     resolve: i64 = 0, apply: i64 = 0, checked: bool = false,
-    deferred: u8[>..] = [], reply: u8[>..] = [],
+    deferred: u8[>..] = [], reply: u8[>..] = [], replied: bool = false,
+    // Why the last request for code actions failed.
+    failure: u8[>..] = [],
 }
 var saving = SaveChain {};
 
@@ -79,7 +83,20 @@ fn abandon_request() {
     saving.request = SaveRequest.Idle;
     saving.deferred.clear();
     saving.reply.clear();
+    saving.replied = false;
 }
+
+// A request for code actions that fails ends the save without writing. A
+// failed resolution or formatter only skips its step.
+fn save_failed(reason: const u8[:]) {
+    let fatal = saving.request == SaveRequest.Actions;
+    abandon_request();
+    if !fatal { return; }
+    cancel_save();
+    saving.failure.append(reason);
+}
+
+fn save_failure() -> const u8[:] { saving.failure }
 
 fn cancel_save() {
     abandon_request();
@@ -90,6 +107,7 @@ fn cancel_save() {
     saving.kind.clear();
     saving.next_kind = 0;
     saving.provider = 0;
+    saving.failure.clear();
     clear_save_actions();
 }
 
@@ -137,6 +155,14 @@ fn request_save_actions(c: Connection) -> bool {
 }
 
 fn prepare_save_actions(c: Connection, value: json::WireNode?) {
+    if rpc::nonnull(value) && !rpc::array(value) {
+        save_failed("failed to parse: invalid type, expected a sequence");
+        return;
+    }
+    if !save_actions(value) {
+        save_failed("failed to parse: data did not match any variant of untagged enum CodeActionOrCommand");
+        return;
+    }
     var item .= rpc::first(value);
     while item {
         let edit .= json::member(item, "edit");
@@ -157,6 +183,15 @@ fn prepare_save_actions(c: Connection, value: json::WireNode?) {
         }
         item .= item.next;
     }
+}
+
+fn save_actions(value: json::WireNode?) -> bool {
+    var item .= rpc::first(value);
+    while item {
+        if !lsp::code_action(item) { return false; }
+        item .= item.next;
+    }
+    true
 }
 
 fn save_response(c: Connection, value: json::WireNode?) {
@@ -180,11 +215,12 @@ fn queue_save_reply(c: Connection, id: i64, value: json::WireNode?) {
     if !saving.active || id != saving.waiting || c.client.id != saving.provider { return; }
     saving.reply.clear();
     rpc::value(saving.reply, value);
+    saving.replied = true;
     event::request_redraw(redraw);
 }
 
-fn save_expired(id: i64) {
-    if saving.active && id == saving.waiting { abandon_request(); }
+fn save_error(id: i64, reason: const u8[:]) {
+    if saving.active && id == saving.waiting { save_failed(reason); }
 }
 
 fn take_save_reply(c: Connection) {
@@ -193,6 +229,7 @@ fn take_save_reply(c: Connection) {
     let value, _ = json::parse(saving.reply, parsed, decoded);
     save_response(c, value);
     saving.reply.clear();
+    saving.replied = false;
     saving.waiting = 0;
     saving.request = SaveRequest.Idle;
 }
@@ -208,6 +245,12 @@ fn save_frame(c: Connection, bytes: const u8[:]) -> bool {
         let id = rpc::integer(root, "id", -1);
         if id == saving.waiting {
             let _ = rpc::take_request(c.wire, id);
+            if kind == rpc::Kind.Failure {
+                var reason: u8[>..] = [];
+                protocol_error(json::member(root, "error"), reason);
+                save_failed(reason);
+                return true;
+            }
             save_response(c, json::member(root, "result"));
             saving.waiting = 0;
             saving.request = SaveRequest.Idle;
@@ -235,7 +278,7 @@ fn await_save(c: Connection) {
         if save_frame(c, bytes) { break; }
     }
     if saving.waiting == 0 { rpc::restore_input(c.wire, saving.deferred); }
-    else if c.wire.failed || c.wire.eof { cancel_save(); }
+    else if c.wire.failed || c.wire.eof { save_failed(STREAM_CLOSED); }
     else if !busy() { sleep_ms(1); }
 }
 
@@ -261,16 +304,21 @@ fn save_step(blocking: bool = true) -> bool {
     if busy() { return true; }
     if saving.waiting > 0 {
         let i = save_client();
-        if i < 0 || !associated(documents[index], saving.provider) { cancel_save(); return false; }
-        // Each request has the server's own timeout. Continue without the
-        // answer so that a slow server cannot keep the file from being written.
-        if rpc::now() >= saving.deadline { abandon_request(); }
-        else if saving.version != documents[index].version {
+        if i < 0 || !associated(documents[index], saving.provider) {
+            save_failed(STREAM_CLOSED);
+            return saving.active;
+        }
+        // Each request has the server's own timeout.
+        if rpc::now() >= saving.deadline {
+            var reason: u8[>..] = [];
+            format(reason, "request ", saving.waiting, " timed out");
+            save_failed(reason);
+        } else if saving.version != documents[index].version {
             // Code actions for the next kind still apply to the latest
             // revision. Stale formatting is skipped but the write proceeds.
             abandon_request();
             clear_save_actions();
-        } else if saving.reply.len > 0 {
+        } else if saving.replied {
             take_save_reply(connections[i]);
             if busy() { return true; }
         } else {
@@ -278,6 +326,7 @@ fn save_step(blocking: bool = true) -> bool {
             return saving.active || busy();
         }
     }
+    if !saving.active { return false; }
     if saving.actions.len > 0 {
         let i = save_client();
         if i < 0 || !associated(documents[index], saving.provider) ||

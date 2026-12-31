@@ -271,13 +271,9 @@ fn query_regex(e: Editor&, kind: const u8[:], pattern: const u8[:], commit: bool
             e.regex.motion = hx::begin_motion(active_text(e),origin,direction,e.config.wrap_search);
         } else { e.regex.scan.action = action; }
     }
-    // Scripted input already has its next key. Keep short previews
-    // synchronous and yield on the first checkpoint for longer ones.
-    var deadline = 0;
-    if !commit && (!e.headless || e.more_keys) {
-        deadline = clock_ns();
-        if !e.more_keys { deadline += REGEX_SLICE_NS; }
-    }
+    // Keep short previews synchronous. The view follows every one of them,
+    // so scripted input waits for each preview to keep its result exact.
+    let deadline = if commit || e.headless { 0 } else { clock_ns()+REGEX_SLICE_NS };
     let _ = advance_regex_preview(e,deadline,commit);
 }
 

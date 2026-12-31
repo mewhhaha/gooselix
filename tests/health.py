@@ -247,7 +247,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=ROOT / "build/hx")
     parser.add_argument("--reference", type=Path, help="Interactive Helix executable")
-    parser.add_argument("--runtime", type=Path, help="Use installed native parsers in both editors")
+    parser.add_argument("--runtime", type=Path, help="Use installed grammars in both editors")
     parser.add_argument("--quick", action="store_true", help="Run the custom profiles only")
     args = parser.parse_args()
     if args.runtime and not args.reference:

@@ -1,5 +1,6 @@
 """Black-box checks against the installed launcher and wtime executable."""
 import codecs
+import itertools
 import json
 import os
 from pathlib import Path
@@ -71,6 +72,22 @@ class CLI(Sandbox):
         self.assertEqual(result["status"], "'~/outside.txt' written, 2L 6B")
         self.assertEqual(self.snapshot(":echo %{buffer_name}<ret>", "link/data.txt")["status"],
                          "link/data.txt")
+
+    def test_malformed_names_become_text(self):
+        folder = os.fsencode(self.root) + b"/d\xff"
+        os.mkdir(folder)
+        with open(folder + b"/a\xfe.txt", "wb") as stream:
+            stream.write(b"\n")
+        name = f"{self.root}/d\ufffd/a\ufffd.txt"
+        for keys, expected in [
+            ('"%P', "d\ufffd/a\ufffd.txt"), ("i<C-r>%<esc>", "d\ufffd/a\ufffd.txt"),
+            (":insert-output printf %%s '%{buffer_name}'<ret>", "d\ufffd/a\ufffd.txt"),
+            (":insert-output printf %%s '%{file_path_absolute}'<ret>", name),
+        ]:
+            state = self.snapshot(keys, b"d\xff/a\xfe.txt")
+            self.assertEqual(state["text"], expected + "\n", keys)
+        state = self.snapshot(":insert-output printf %%s '%{current_working_directory}'<ret>", "-w", b"d\xff")
+        self.assertEqual(state["text"].strip(), f"{self.root}/d\ufffd")
 
     def test_directory_commands(self):
         self.file("a/file.txt", b"hello\n")
@@ -203,6 +220,21 @@ class CLI(Sandbox):
         for args in [("--unknown",), ("-g", "missing"), ("-c",), ("-w", "missing"),
                      ("--hsplit", "--vsplit"), ("--keys",), ("-z",)]:
             self.assertIn(b"gooselix:", self.invoke(*args, rc=1))
+
+    def test_health_of_broken_files(self):
+        file = self.file("config/helix/config.toml", b"editor.x = 1\n")
+        out = self.invoke("--health", "clipboard").decode()
+        self.assertTrue(out.startswith("\x1b[0;31mConfiguration file malformed\x1b[m\nunknown field `x`,"), out)
+        self.assertTrue(out.endswith("\n\n"), out)
+        file.unlink()
+        # The report reads the same TOML values as the editor, but its
+        # message has the path within the file and not the language.
+        self.file("config/helix/languages.toml", b'[[language]]\nname = "x"\n')
+        command = [EXE, "--health", "toml"]
+        run = subprocess.run(command, env=self.env, cwd=self.root, capture_output=True, text=True, timeout=30)
+        self.assertEqual(run.stderr, "\x1b[0;31mError parsing user language config\x1b[m: missing field `scope`\n"
+                                     "in `language`\n\n\x1b[0;33mUsing default language config\x1b[m\n")
+        self.assertIn("Configured language servers", run.stdout)
 
     def test_health(self):
         self.assertIn(b"\x1b[0;31mLanguage 'unknown' not found\x1b[m", self.invoke("--health", "unknown"))
@@ -380,14 +412,17 @@ file-types = []
 
     def test_logging(self):
         path = self.root / "logs/sample.log"
-        for verbosity, last in enumerate(["WARN", "INFO", "DEBUG", "TRACE"]):
-            extra = ["-" + "v" * verbosity] if verbosity else []
-            keys = "iINSERTED-TEXT<esc>:echo my-argument<ret>:bogus<ret>"
-            self.snapshot(keys, "--log", str(path), *extra)
+        keys = "iINSERTED-TEXT<esc>:echo my-argument<ret>:bogus<ret>"
+        # Helix logs refused commands for debugging, not as warnings.
+        self.snapshot(keys, "--log", str(path))
+        self.assertEqual(path.read_text(), "")
+        for verbosity, last in enumerate(["INFO", "DEBUG", "TRACE"], 1):
+            self.snapshot(keys, "--log", str(path), "-" + "v" * verbosity)
             log = path.read_text()
             self.assertRegex(log, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3} helix_")
             self.assertIn(f"[{last}]", log)
-            self.assertEqual(log.count("[WARN]"), verbosity + 1)
+            self.assertNotIn("[WARN]", log)
+            self.assertEqual(log.count("bogus"), verbosity - 1)
             self.assertNotIn("my-argument", log)
             self.assertNotIn("INSERTED-TEXT", log)
             if verbosity < 3:
@@ -623,6 +658,55 @@ file-types = []
         self.assertTrue(self.snapshot(":w other<ret>", target.name)["error"])
         self.assertEqual((self.root / "other").read_bytes(), b"existing content")
 
+    def test_saving_over_an_open_buffer(self):
+        # Helix lets a forced save replace the file of another buffer, whose
+        # unsaved edits then belong to a stale file and a second document.
+        first, second = self.file("a.txt", b"a\n"), self.file("d/b.txt", b"b\n")
+        os.utime(second, (1600000000, 1600000000))
+        edited = ":o d/b.txt<ret>iY<esc>gaiX<esc>"
+        for cmd, name in itertools.product(("w", "w!", "wq!", "wbc!", "mv!"),
+                                           ("d/b.txt", "./d/b.txt", "d/../d/b.txt", second)):
+            keys = f"{edited}:{cmd} {name}<ret>"
+            with self.subTest(keys=keys):
+                state = self.snapshot(keys, "a.txt")
+                self.assertTrue(state["error"])
+                self.assertIn("A buffer for this file is already open", state["status"])
+                self.assertEqual((state["file"], state["text"], state["buffers"]), (str(first), "Xa\n", 2))
+                self.assertEqual((first.read_bytes(), second.read_bytes()), (b"a\n", b"b\n"))
+        # Both buffers keep their unsaved text and their own undo history.
+        refused = edited + ":w! d/b.txt<ret>"
+        self.assertEqual(self.snapshot(refused + "u", "a.txt")["text"], "a\n")
+        state = self.snapshot(refused + "ga", "a.txt")
+        self.assertEqual((state["file"], state["text"], state["modified"]), (str(second), "Yb\n", True))
+        self.assertEqual(self.snapshot(refused + "gau", "a.txt")["text"], "b\n")
+        # A change on disk still needs a forced save of the buffer that owns it.
+        outside = refused + "ga:sh printf outside <gt> d/b.txt<ret>:w<ret>"
+        self.assertIn("external process", self.snapshot(outside, "a.txt")["status"])
+        self.assertEqual(second.read_bytes(), b"outside")
+        self.assertFalse(self.snapshot(refused + "ga:w<ret>", "a.txt")["error"])
+        self.assertEqual((first.read_bytes(), second.read_bytes()), (b"a\n", b"Youtside\n"))
+
+    def test_saving_over_an_older_file(self):
+        # As in Helix only a file newer than the last save needs a forced one.
+        self.file("a.txt", b"a\n")
+        for name in ("old.txt", "link.txt"):
+            old = self.file("old.txt", b"old\n")
+            if name == "link.txt":
+                (self.root / name).symlink_to("old.txt")
+            os.utime(old, (4000000000, 4000000000))
+            state = self.snapshot(f"iX<esc>:w {name}<ret>", "a.txt")
+            self.assertEqual(state["status"], "file modified by an external process, use :w! to overwrite")
+            self.assertEqual((state["file"], state["text"], state["modified"]), (str(self.root / "a.txt"), "Xa\n", True))
+            self.assertEqual(self.snapshot(f"iX<esc>:w {name}<ret>u", "a.txt")["text"], "a\n")
+            self.assertEqual(old.read_bytes(), b"old\n")
+            for age, command in ((1600000000, "w"), (4000000000, "w!")):
+                old.write_bytes(b"old\n")
+                os.utime(old, (age, age))
+                state = self.snapshot(f"iX<esc>:{command} {name}<ret>", "a.txt")
+                self.assertEqual((state["file"], state["modified"]), (str(self.root / name), False))
+                self.assertEqual(old.read_bytes(), b"Xa\n")
+            self.assertTrue((self.root / "link.txt").is_symlink() or name != "link.txt")
+
     def test_explicit_empty_destination_does_not_save_or_close(self):
         path = self.file("original", b"before\n")
         os.utime(path, (1600000000, 1600000000))
@@ -683,7 +767,7 @@ file-types = []
         arg = '"target%u{0}more"'
         for cmd in ("open", "vsplit", "hsplit"):
             state = self.snapshot(f":{cmd} {arg}<ret>", source.name)
-            self.assertEqual(state["status"], f"'{cmd}': path must be a regular file, symlink, or directory")
+            self.assertEqual(state["status"], f"'{cmd}': file name contained an unexpected NUL byte")
             self.assertEqual((state["buffers"], state["views"], state["text"]), (1, 1, "original\n"))
         for cmd in ("w!", "mv!", "wq!", "wbc!"):
             state = self.snapshot(f"iX<esc>:{cmd} {arg}<ret>", source.name)
@@ -752,8 +836,12 @@ file-types = []
         self.assertEqual(path.read_bytes(), b"YXold\n")
         self.assertEqual((self.root / "alias").stat().st_ino, inode)
         path.chmod(0o444)
-        self.assertTrue(self.snapshot("iZ<esc>:w<ret>", "original")["error"])
-        self.assertEqual(path.read_bytes(), b"YXold\n")
+        # The mode does not bind root.
+        writable = os.access(path, os.W_OK)
+        result = self.snapshot("iZ<esc>:w<ret>", "original")
+        self.assertEqual(result["error"], not writable, result)
+        self.assertEqual(path.read_bytes(), b"ZYXold\n" if writable else b"YXold\n")
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o444)
         self.assertFalse(list(self.root.glob(".gooselix-*")))
 
     def test_save_link_chains_and_in_place(self):
@@ -815,6 +903,7 @@ file-types = []
                 self.assertEqual(proc.returncode, 0, proc.stderr)
                 result = json.loads(proc.stdout)
                 self.assertTrue(result["error"], result["status"])
+                self.assertEqual(result["status"], "File too large (os error 27)")
                 self.assertTrue(result["modified"])
                 self.assertGreater(len(result["text"]), 4096)
                 self.assertEqual(target.stat().st_ino, before.st_ino)
@@ -822,6 +911,12 @@ file-types = []
                 if linked:
                     self.assertEqual((self.root / (name + "-other")).read_bytes(), original)
                 self.assertFalse(list(self.root.glob(".gooselix-*")))
+
+    def test_failed_temporary_file(self):
+        # procfs lists writable files but cannot hold a temporary one.
+        result = self.snapshot(":w! /proc/self/comm<ret>".replace(" ", "<space>"))
+        self.assertTrue(result["error"])
+        self.assertRegex(result["status"], r'^No such file or directory \(os error 2\) at path "/proc/self/\.')
 
     def test_encoding(self):
         for codec, bom in [("utf-8", codecs.BOM_UTF8), ("utf-16-le", codecs.BOM_UTF16_LE),
@@ -1107,7 +1202,7 @@ file-types = []
             with self.subTest(body=body):
                 self.file("example.toml", body.encode())
                 message = self.invoke("--strict", "--headless", "-c", "example.toml", rc=1)
-                self.assertIn(b"Error loading", message)
+                self.assertIn(b"Bad config: ", message)
         self.file("example.toml", b'[editor]\njump-label-alphabet = "abc"\n[editor.cursor-smear]\nframe-rate = 0')
         self.assertEqual(self.snapshot(":get cursor-smear.frame-rate<ret>", "-c", "example.toml")["status"], "0")
 
@@ -1135,7 +1230,7 @@ scroll-lines = -9_223_372_036_854_775_808
         for value in ["00", "0_0", "0o9", "2__3", "0x-1", "9223372036854775808"]:
             with self.subTest(value=value):
                 file.write_text("editor.scrolloff=" + value)
-                self.assertIn(b"Error loading", self.invoke("--strict", "--headless", rc=1))
+                self.assertIn(b"Bad config: ", self.invoke("--strict", "--headless", rc=1))
 
     def test_integer_settings(self):
         largest = 2**64 - 1
@@ -1495,8 +1590,8 @@ comment-tokens = ["##"]
 
     def test_language_config_errors(self):
         self.file("config/helix/languages.toml", b'[[language]]\nname="rust"\nindent.tab-width=0\n')
-        self.assertIn(b"indent.tab-width", self.invoke("--strict", "--headless", "empty.rs", rc=1))
-        self.assertIn(b"indent.tab-width", self.invoke("--strict", "--health", "rust", rc=1))
+        self.assertIn(b"tab width must be a value from 1 to 16 inclusive\nin `indent.tab-width`", self.invoke("--strict", "--headless", "empty.rs", rc=1))
+        self.assertIn(b"tab width must be a value from 1 to 16 inclusive\nin `language.indent.tab-width`", self.invoke("--strict", "--health", "rust", rc=1))
 
         for override in (
             b'name="rust"\ncomment-token="!"',
@@ -1548,7 +1643,7 @@ language = [{name='custom', formatter=['cat'], block-comment-tokens=[['(*','*)']
         self.assertEqual(self.snapshot("%<space>C", "x.gx")["text"], "(* text *)\n")
         # A partial later indent replaces the entire previous group.
         self.file("config/gooselix/languages.toml", b"[[language]]\nname='custom'\nindent.unit=' '\n")
-        self.assertIn(b"indent.tab-width", self.invoke("--strict", "--headless", "x.gx", rc=1))
+        self.assertIn(b"missing field `tab-width`\nin `indent`", self.invoke("--strict", "--headless", "x.gx", rc=1))
 
     def test_search_messages(self):
         self.assertEqual(self.snapshot("/a<ret>n", data=b"a b a\n")["status"], "Wrapped around document")
@@ -1651,6 +1746,52 @@ paste-primary = { command = "tee", args = ["primary"] }
                                      data=b"cat"), b"catcat")
         self.assertEqual(clip.read_bytes(), b"")
 
+    def test_clipboard_provider_defaults(self):
+        # Without a primary command writes are dropped and reads use the
+        # ordinary clipboard. A command that cannot start reports why.
+        self.file("config/helix/config.toml", b'''
+[editor.clipboard-provider.custom]
+yank = { command = "cat", args = ["clip"] }
+paste = { command = "tee", args = ["clip"] }
+''')
+        self.file("clip", b"shared")
+        self.assertEqual(self.snapshot('%"*y"*R', data=b"x")["text"], "shared")
+        self.assertEqual((self.root / "clip").read_bytes(), b"shared")
+        self.file("config/helix/config.toml", b'''
+[editor.clipboard-provider.custom]
+yank = { command = "missing" }
+paste = { command = "missing" }
+''')
+        for keys in ('"+y', '"+/x<ret>'):
+            state = self.snapshot(keys, data=b"x")
+            self.assertEqual((state["status"], state["error"]), ("No such file or directory (os error 2)", True))
+        (self.root / "config/helix/config.toml").unlink()
+
+        def detect(programs, **env):
+            folder = self.root / "programs"
+            folder.mkdir()
+            # The launch script needs these two.
+            for name in ["readlink", "dirname"]:
+                (folder / name).symlink_to(shutil.which(name))
+            for name, status in programs.items():
+                (folder / name).write_text(f"#!/bin/sh\nexit {status}\n")
+                (folder / name).chmod(0o755)
+            self.env |= {"PATH": str(folder), **env}
+            state = self.snapshot(":show-clipboard-provider<ret>")
+            shutil.rmtree(folder)
+            for name in env:
+                del self.env[name]
+            return state["status"]
+
+        # An empty variable counts as set. xsel has to reach a display.
+        both = {"tmux": 0, "xsel": 0}
+        self.assertEqual(detect(both), "termcode")
+        self.assertEqual(detect(both, TMUX=""), "tmux (tmux)")
+        self.assertEqual(detect(both, DISPLAY=""), "x-sel (xsel)")
+        self.assertEqual(detect({"xsel": 1}, DISPLAY=":0"), "termcode")
+        self.assertEqual(detect({"xsel": 1, "xclip": 1}, DISPLAY=":0"), "x-clip (xclip)")
+        self.assertEqual(detect({"wl-copy": 0, "tmux": 0}, WAYLAND_DISPLAY="w"), "termcode")
+
     def test_theme_inheritance_and_reload(self):
         self.file("config/helix/themes/dusk.toml", b'inherits = "default"\n[palette]\nblue = "#abcd00"\n')
         self.file("config/helix/themes/child.toml", b'inherits = "dusk"\n')
@@ -1700,6 +1841,60 @@ undercurl = true
             state = self.snapshot(keys + "<F7>", "sample.txt")
             self.assertEqual(state["status"], expected)
             self.assertFalse(state["error"])
+
+    def test_clipboard_command_failures(self):
+        # The messages are those of helix_view::clipboard::ClipboardError.
+        def provider(yank, paste, extra=""):
+            self.file("config/helix/config.toml", f"""[editor.clipboard-provider.custom]
+yank = {{ command = "sh", args = ["-c", {json.dumps(yank)}] }}
+paste = {{ command = {json.dumps(paste)}, args = ["clip"] }}
+{extra}""".encode())
+
+        for paste, message in (("missing-program", "No such file or directory (os error 2)"),
+                               ("false", "clipboard provider command failed")):
+            provider("exit 3", paste)
+            for keys in ("<space>y", '"+y', '"*y', ":clipboard-yank-join ,<ret>"):
+                state = self.snapshot(keys, data=b"text\n")
+                # Without a command for the primary selection a write to it succeeds.
+                expected = ("yanked 1 selection to register *", False) if "*" in keys else (message, True)
+                self.assertEqual((state["status"], state["error"]), expected)
+            self.assertEqual(self.snapshot("<space>p", data=b"text\n")["text"], "text\n")
+        provider("printf '\\377'", "tee")
+        self.assertEqual(self.snapshot('/t<ret>"+*', data=b"text\n")["status"],
+                         "could not convert terminal output to UTF-8: invalid utf-8 sequence of 1 bytes from index 0")
+        # Without a command for the primary selection it reads the clipboard.
+        self.file("prim", b"P")
+        for extra, text in (("", "tCext\n"), ('yank-primary = { command = "cat", args = ["prim"] }', "tPext\n")):
+            provider("printf C", "tee", extra)
+            self.assertEqual(self.snapshot('"*p', data=b"text\n")["text"], text)
+
+    def test_directory_changes_and_trust(self):
+        user = b'keys.normal.F7 = ":echo user"\n[editor]\nscrolloff = 3\n'
+        self.file("config/helix/config.toml", user)
+        self.file(".helix/config.toml", b'[editor]\ntext-width = 33\n[keys.normal]\nF7 = ":echo trusted"\n')
+        self.file(".helix/languages.toml", b'[[language]]\nname = "local"\nscope = "source.local"\n'
+                  b'file-types = ["local"]\n')
+        self.file("untrusted/.helix/config.toml", b'[keys.normal]\nF7 = ":echo untrusted"\n')
+        self.file("a.local", b"text\n")
+        self.snapshot(":workspace-trust<ret>", "a.local")
+        dropped = ", settings of the previous project no longer apply"
+        for move, back in ((":cd untrusted<ret>", ":cd -- -<ret>"), (":pushd untrusted<ret>", ":popd<ret>")):
+            here = f"Current working directory is now {self.root}/untrusted"
+            state = self.snapshot(move, "a.local")
+            self.assertEqual((state["status"], state["language"]), (here + dropped, "text"))
+            for keys, action, width, language in (
+                    ("", "trusted", "33", "local"), (move, "user", "80", "text"),
+                    (move + ":config-reload<ret>", "user", "80", "text"),
+                    (move + back, "user", "80", "text"),
+                    (move + back + ":config-reload<ret>", "trusted", "33", "local")):
+                with self.subTest(keys=keys):
+                    state = self.snapshot(keys + "<F7>", "a.local")
+                    self.assertEqual((state["status"], state["language"]), (action, language))
+                    self.assertEqual(self.snapshot(keys + ":get text-width<ret>", "a.local")["status"], width)
+                    self.assertEqual(self.snapshot(keys + ":get scrolloff<ret>", "a.local")["status"], "3")
+            # A second change has no project settings left to drop.
+            state = self.snapshot(move + back, "a.local")
+            self.assertEqual(state["status"], f"Current working directory is now {self.root}")
 
     def test_workspace_config_merge(self):
         self.file("config/helix/config.toml", b"""[editor]

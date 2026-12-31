@@ -28,6 +28,7 @@ import term.ui.line;
 import term.ui.picker_match;
 import term.ui.preview;
 import lsp.commands;
+import lsp.last_menu;
 import lsp.symbols;
 
 fn picker_begin(e: Editor&, kind: const u8[:], title: const u8[:]) {
@@ -45,9 +46,11 @@ fn picker_begin(e: Editor&, kind: const u8[:], title: const u8[:]) {
     e.picker_published = 0;
     e.picker_refresh = 0;
     e.picker_pattern.clear();
+    e.picker_fields.clear();
     e.picker_path.clear();
     e.picker.clear();
     e.picker.append(kind);
+    e.popup_over = false;
     e.title.clear();
     e.title.append(title);
     e.picker_reg = e.register;
@@ -56,6 +59,7 @@ fn picker_begin(e: Editor&, kind: const u8[:], title: const u8[:]) {
         e.registers.last_search = e.picker_reg;
     }
     e.picker_count = e.count;
+    e.picker_opened += 1;
     e.picker_pos = 0;
     e.picker_total = 0;
     e.picker_split = 0;
@@ -180,13 +184,34 @@ fn refilter(e: Editor&, paste: bool = false) {
     publish_rows(e,true);
 }
 
+// Picker::handle_prompt_change keeps the selected row unless an edit
+// changes the parsed fields.
+fn query_edited(e: Editor&, paste: bool = false) {
+    var fields: u8[>..] = [];
+    pick::query_fields(e.title,e.query,fields);
+    if fields == e.picker_fields { return; }
+    e.picker_fields.clear();
+    e.picker_fields.append(fields);
+    e.choice = 0;
+    refilter(e,paste);
+}
+
 fn file_rows(e: Editor&, deadline: i64) -> bool {
     var names: u8[>..] = [];
     let pending = walk::next_files(names,deadline);
     for name in split(names,0) {
         if name.len == 0 { continue; }
         if e.choices.len > 0 { e.choices.push('\n'); }
+        let label = e.choices.len;
         if encoding::path_label(name,e.choices) {
+            // Directory entries are a single styled span. The explorer's
+            // plain file names split into lines, with the first one visible.
+            let line = find(name,"\n");
+            if line >= 0 && e.picker == "file_explorer" && !ends_with(name,"/") {
+                var decoded: u8[>..] = [];
+                encoding::append_lossy(name[..line],decoded);
+                e.choices[label+decoded.len] = '\r';
+            }
             let from = e.choice_data.len;
             e.choice_data.append(name);
             e.raw_paths.push(RawPath { index:e.file_rows,first:from,past:e.choice_data.len });
@@ -398,10 +423,18 @@ fn buffer_line(e: const Editor&, id: i64) -> i64 {
     return -1;
 }
 
+// Use the placeholder from encoding::path_label for control characters,
+// so they cannot split the row into further columns or lines.
 fn picker_field(out: u8[>..]&, text: const u8[:]) {
+    for ch in text { out.push(if ch >= 32 && ch != 127 { ch } else { 1 }); }
+}
+
+// A cell shows its first line and matches against all of them. The
+// carriage return separates that line from the hidden remainder.
+fn picker_lines(out: u8[>..]&, text: const u8[:], first: bool&) {
     for ch in text {
-        if ch == '\r' || ch == '\n' || ch == '\t' { out.push(' '); }
-        else { out.push(ch); }
+        if ch == '\n' { out.push(if first { '\r' } else { ' ' }); first = false; }
+        else { out.push(if ch >= 32 && ch != 127 { ch } else { 1 }); }
     }
 }
 
@@ -568,9 +601,10 @@ fn picker_jumps(e: Editor&) {
         var short: u8[>..] = [];
         picker_field(e.choices,if doc.path.len == 0 { "[scratch]" } else { path::display(doc.path,e.cwd,short) });
         format(e.choices,":",row.row+1,"\t",if current[i] { " (*)" } else { "" },"\t");
+        var first = true;
         for saved,k in e.picker_ranges[row.a..row.b] {
             if k > 0 { e.choices.push(' '); }
-            picker_field(e.choices,hx::fragment(data,saved.bytes));
+            picker_lines(e.choices,hx::fragment(data,saved.bytes),first);
         }
     }
     refilter(e);
@@ -611,7 +645,10 @@ fn picker_command(e: Editor&, cmd: const u8[:]) -> bool {
     } else if cmd == "buffer_picker" { picker_buffers(e); }
     else if cmd == "jumplist_picker" { picker_jumps(e); }
     else if cmd == "last_picker" {
-        if e.last_picker.len == 0 { fail(e,"no last picker"); return true; }
+        if e.last_picker.len == 0 || (e.last_picker == "service" && !svc::reopen_menu()) {
+            fail(e,"no last picker");
+            return true;
+        }
         e.picker.clear();
         e.picker.append(e.last_picker);
         e.title.clear();
@@ -623,9 +660,8 @@ fn picker_command(e: Editor&, cmd: const u8[:]) -> bool {
 }
 
 fn hide_picker(e: Editor&) {
+    let dialog = e.service_dialog;
     e.service_dialog = false;
-    e.service_preview = false;
-    e.dynamic_symbols = false;
     e.last_picker.clear();
     cancel_scan();
     pick::cancel_preview();
@@ -634,7 +670,8 @@ fn hide_picker(e: Editor&) {
     e.picker_accept = -1;
     e.picker_register = false;
     e.last_title.clear();
-    if e.picker != "service" && e.picker_total <= 1000000 {
+    if !dialog && e.picker_total <= 1000000 {
+        if e.picker == "service" { svc::keep_menu(); }
         e.last_picker.append(e.picker);
         e.last_title.append(e.title);
     }
@@ -665,6 +702,7 @@ fn accept_choice(e: Editor&, split: i64, action: u8[>..]&) {
     }
     let layout = if split == 3 || split == 0 { e.picker_default } else { split };
     var file: u8[>..] = [];
+    var reason: u8[>..] = [];
     picker_file(e,index,file);
     if e.picker == "file_explorer" && path::directory(file) { file_picker(e,file,true); return; }
     if e.picker == "command_palette" {
@@ -688,9 +726,12 @@ fn accept_choice(e: Editor&, split: i64, action: u8[>..]&) {
                 for saved in e.picker_ranges[row.a..row.b] { e.ranges.push(saved.bytes); }
                 e.primary = row.jump;
                 normalize(e);
-                let _ = scroll(e,"align_view_center");
+                let opts = display_options(e.config,e.docs[e.doc]);
+                var line = SearchLine {};
+                center_search_hit(e,opts,line);
+                e.follow = false;
             }
-        } else if open_path(e,file,hx::Position {},layout) {
+        } else if open_path(e,file,layout,reason) {
             let rev = e.docs[e.doc].revision;
             if row.row >= hx::line_count(active_text(e),rev) {
                 fail(e,"The line you jumped to does not exist anymore because the file has changed.");
@@ -698,10 +739,18 @@ fn accept_choice(e: Editor&, split: i64, action: u8[>..]&) {
                 let start = hx::line_pos(active_text(e),row.row,rev);
                 let end = hx::line_pos(active_text(e),row.last_row+1,rev);
                 select(e,hx::range(start,end));
-                let _ = scroll(e,"align_view_center");
+                center_jump(e);
             }
+        } else if reason.len > 0 {
+            var msg: u8[>..] = [];
+            format(msg,"Failed to open file '",file,"': ",reason);
+            fail(e,msg);
         }
-    } else if file.len > 0 { let _ = open_path(e,file,hx::Position {},layout); }
+    } else if file.len > 0 && !open_path(e,file,layout,reason) && reason.len > 0 {
+        var msg: u8[>..] = [];
+        format(msg,"unable to open \"",file,"\"");
+        fail(e,msg);
+    }
     if split != 3 { hide_picker(e); }
 }
 
@@ -728,7 +777,7 @@ fn picker_history(e: Editor&) -> bool {
         e.query.push(ch);
     }
     e.picker_pos = e.query.len;
-    refilter(e,true);
+    query_edited(e,true);
     return true;
 }
 
@@ -785,6 +834,6 @@ fn picker_key(e: Editor&, key: const u8[:], action: u8[>..]&) {
             read_register(e,ch,values,1);
             line::replace(e.query,e.picker_pos,e.picker_pos,e.picker_pos,reg::get(values,0));
         }
-        if e.query.len != previous { refilter(e); }
+        if e.query.len != previous { query_edited(e); }
     }
 }

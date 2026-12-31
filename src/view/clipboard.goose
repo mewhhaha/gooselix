@@ -4,10 +4,13 @@
 namespace clipboard;
 import os;
 import base64;
+import core.chars;
+import stdx.path;
 import stdx.string_list;
 import platform.process;
 import platform.linux;
 import view.encoding;
+import term.logging;
 
 struct Span { start: i64 = 0, end: i64 = -1 }
 struct Options {
@@ -25,20 +28,22 @@ fn available(bin: const u8[:]) -> bool {
     return proc::which(bin,path);
 }
 
-fn detect() -> const u8[:] {
+// An empty variable counts as set, as in helix_stdx::env::env_var_is_set.
+fn variable(name: const u8[:]) -> bool {
     var value: u8[>..] = [];
+    return env(name,value);
+}
+
+fn detect() -> const u8[:] {
     if available("termux-clipboard-get") && available("termux-clipboard-set") { return "termux"; }
-    if env("TMUX",value) && value.len > 0 && available("tmux") { return "tmux"; }
-    value.clear();
-    if env("WEZTERM_UNIX_SOCKET",value) && value.len > 0 && available("wezterm") { return "termcode"; }
-    value.clear();
-    if env("WAYLAND_DISPLAY",value) && value.len > 0 && available("wl-copy") && available("wl-paste") {
-        return "wayland";
-    }
-    value.clear();
-    if env("DISPLAY",value) && value.len > 0 {
+    if variable("TMUX") && available("tmux") { return "tmux"; }
+    if variable("WEZTERM_UNIX_SOCKET") && available("wezterm") { return "termcode"; }
+    if variable("WAYLAND_DISPLAY") && available("wl-copy") && available("wl-paste") { return "wayland"; }
+    if variable("DISPLAY") {
         if available("xclip") { return "x-clip"; }
-        if available("xsel") { return "x-sel"; }
+        // xsel can be installed without a reachable X server.
+        var out: u8[>..] = [];
+        if available("xsel") && proc::run("xsel","-o\0-b","","",out) == 0 { return "x-sel"; }
     }
     if available("win32yank.exe") { return "win32-yank"; }
     return "termcode";
@@ -122,11 +127,31 @@ fn valid(c: Options) -> bool {
     c.name != "custom" || (c.commands[0].end >= 0 && c.commands[1].end >= 0)
 }
 
-fn transfer(primary: bool, write: bool, src: const u8[:], out: u8[>..]&) -> bool {
+fn write_only() -> bool {
     let kind = provider();
-    if kind == "none" { return write; }
+    return kind == "none" || kind == "termcode";
+}
+
+fn execute(program: const u8[:], args: const u8[:], src: const u8[:], out: u8[>..]&, err: u8[>..]&) -> bool {
+    if program.len == 0 || !string_list::usable(args) {
+        err.append("nul byte found in provided data");
+        return false;
+    }
+    let status = proc::run(program,args,"",src,out);
+    if status < 0 { path::os_error(err,status); }
+    if status > 0 {
+        var message: u8[>..] = [];
+        format(message,"clipboard provider ",program," failed with stderr: \"\"");
+        hxlog::record(hxlog::ERROR,"helix_view::clipboard::external",message);
+        err.append("clipboard provider command failed");
+    }
+    return status == 0;
+}
+
+fn write(primary: bool, src: const u8[:], err: u8[>..]&) -> bool {
+    let kind = provider();
+    if kind == "none" { return true; }
     if kind == "termcode" {
-        if !write { return false; }
         // Never mix terminal controls into a noninteractive buffer stream.
         if tty < 0 { return true; }
         var packet: u8[>..] = [];
@@ -135,34 +160,60 @@ fn transfer(primary: bool, write: bool, src: const u8[:], out: u8[>..]&) -> bool
         packet.append("\x1b\\");
         return unix::write_all(tty,packet);
     }
+    var out: u8[>..] = [];
     if kind == "custom" {
-        let i = (if primary { 2 } else { 0 })+(if write { 1 } else { 0 });
-        let program = bytes(storage,selected.commands[i]);
-        if program.len == 0 { return write; }
-        let args = bytes(storage,selected.args[i]);
-        if !string_list::usable(args) { return false; }
-        return proc::run(program,args,"",src,out) == 0 && (write || encoding::valid_utf8(out));
+        let i = if primary { 3 } else { 1 };
+        if primary && selected.commands[i].end < 0 { return true; }
+        return execute(bytes(storage,selected.commands[i]),bytes(storage,selected.args[i]),src,out,err);
     }
     if kind == "wayland" {
-        if write { return proc::run("wl-copy",if primary { "-p\0--type\0text/plain" } else { "--type\0text/plain" },"",src,out) == 0; }
-        return proc::run("wl-paste",if primary { "-p\0--no-newline" } else { "--no-newline" },"","",out) == 0;
+        return execute("wl-copy",if primary { "-p\0--type\0text/plain" } else { "--type\0text/plain" },src,out,err);
     }
-    if kind == "x-clip" || kind == "x-sel" {
-        var args: u8[>..] = [];
-        args.append(if write { "-i" } else { "-o" });
-        if !primary { args.append(if kind == "x-clip" { "\0-selection\0clipboard" } else { "\0-b" }); }
-        return proc::run(if kind == "x-clip" { "xclip" } else { "xsel" },args,"",src,out) == 0;
+    if kind == "x-clip" { return execute("xclip",if primary { "-i" } else { "-i\0-selection\0clipboard" },src,out,err); }
+    if kind == "x-sel" { return execute("xsel",if primary { "-i" } else { "-i\0-b" },src,out,err); }
+    // The remaining providers have no primary selection.
+    if primary { return true; }
+    if kind == "tmux" { return execute("tmux","load-buffer\0-w\0-",src,out,err); }
+    if kind == "win32-yank" { return execute("win32yank.exe","-i\0--crlf",src,out,err); }
+    return execute(if kind == "pasteboard" { "pbcopy" } else { "termux-clipboard-set" },"",src,out,err);
+}
+
+fn read(primary: bool, out: u8[>..]&, err: u8[>..]&) -> bool {
+    let first = out.len;
+    if !read_command(primary,out,err) { return false; }
+    let at = hx::valid_bytes(out[first..]);
+    if at == out.len-first { return true; }
+    err.append("could not convert terminal output to UTF-8: ");
+    encoding::describe_invalid(out[first..],at,err);
+    out.pop_n(out.len-first);
+    return false;
+}
+
+fn read_command(primary: bool, out: u8[>..]&, err: u8[>..]&) -> bool {
+    let kind = provider();
+    if write_only() {
+        err.append("This clipboard provider does not support reading");
+        return false;
     }
-    if primary { return write; }
-    if kind == "tmux" {
-        return proc::run("tmux",if write { "load-buffer\0-w\0-" } else { "save-buffer\0-" },"",src,out) == 0;
+    if kind == "custom" {
+        let i = if primary && selected.commands[2].end >= 0 { 2 } else { 0 };
+        return execute(bytes(storage,selected.commands[i]),bytes(storage,selected.args[i]),"",out,err);
     }
-    if kind == "win32-yank" {
-        return proc::run("win32yank.exe",if write { "-i\0--crlf" } else { "-o\0--lf" },"",src,out) == 0;
+    if kind == "wayland" {
+        return execute("wl-paste",if primary { "-p\0--no-newline" } else { "--no-newline" },"",out,err);
     }
-    if kind == "pasteboard" { return proc::run(if write { "pbcopy" } else { "pbpaste" },"","",src,out) == 0; }
-    if kind == "termux" {
-        return proc::run(if write { "termux-clipboard-set" } else { "termux-clipboard-get" },"","",src,out) == 0;
-    }
-    false
+    if kind == "x-clip" { return execute("xclip",if primary { "-o" } else { "-o\0-selection\0clipboard" },"",out,err); }
+    if kind == "x-sel" { return execute("xsel",if primary { "-o" } else { "-o\0-b" },"",out,err); }
+    // Without a primary selection, reading it yields an empty string.
+    if primary { return true; }
+    if kind == "tmux" { return execute("tmux","save-buffer\0-","",out,err); }
+    if kind == "win32-yank" { return execute("win32yank.exe","-o\0--lf","",out,err); }
+    return execute(if kind == "pasteboard" { "pbpaste" } else { "termux-clipboard-get" },"","",out,err);
+}
+
+fn clear(primary: bool) {
+    var err: u8[>..] = [];
+    if write(primary,"",err) { return; }
+    hxlog::record(hxlog::ERROR,"helix_view::register",if primary { "Failed to clear primary clipboard: " }
+                  else { "Failed to clear system clipboard: " },err);
 }

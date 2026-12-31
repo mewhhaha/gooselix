@@ -92,6 +92,12 @@ fn persistent_popup(e: const Editor&) -> bool {
     e.popup_title == "shell" || e.popup_title == "Variables"
 }
 
+// A popup opened by a late answer covers an open picker or prompt and gets
+// each key first. One that was there before lies beneath them.
+fn popup_on_top(e: const Editor&) -> bool {
+    e.popup.len > 0 && (e.popup_over || (e.picker.len == 0 && e.prompt_kind.len == 0))
+}
+
 fn popup_input(e: Editor&, key: const u8[:]) -> bool {
     if key == "C-d" || key == "pagedown" { e.popup_offset += 1; return true; }
     if key == "C-u" || key == "pageup" { e.popup_offset = max(0,e.popup_offset-1); return true; }
@@ -107,19 +113,21 @@ fn handle_key(e: Editor&, key: const u8[:]) {
     if key.len == 0 || e.quit || e.doc < 0 { return; }
     ts::activate(syntax::language_name(e.docs[e.doc].language));
     e.follow = true;
+    if popup_on_top(e) && popup_input(e,key) { return; }
     if e.picker.len > 0 {
         var selected: u8[>..] = [];
         picker_key(e,key,selected);
         if selected.len > 0 { execute(e,selected); finish_action(e); }
         return;
     }
-    if e.popup.len > 0 && popup_input(e,key) { return; }
     if e.prompt_kind.len > 0 {
         prompt_key(e,key);
         finish_action(e);
         return;
     }
-    clear_status(e);
+    // The whole of dot is one key press, so a message from an event that
+    // it replays stays visible.
+    if !repeating_insert(e) { clear_status(e); }
     let mode = e.mode;
     // EditorView takes the selected register only for ordinary Normal
     // and Select commands. Insert events, next-key callbacks and dot
@@ -146,6 +154,9 @@ fn handle_key(e: Editor&, key: const u8[:]) {
         else { e.pending_keys.clear(); }
         return;
     }
+    // Looking up another replayed key hides the help of the callback, which
+    // still waits for the next key typed after the dot.
+    if e.pending.len > 0 { e.callback_help_hidden = true; }
     if mode == Mode.Insert && !repeating_insert(e) { keys::encode(key,e.last_insert); }
     if key == "esc" && e.prefix.len > 0 {
         if e.prefix.len > e.sticky.len {
@@ -216,7 +227,7 @@ fn handle_key(e: Editor&, key: const u8[:]) {
     if e.pending.len > 0 || e.labels.len > 0 {
         e.pending_keys.clear();
         if e.prefix.len > 0 { e.pending_keys.append(e.prefix); e.pending_keys.push(' '); }
-        e.pending_keys.append(key);
+        e.pending_keys.append(if repeating_insert(e) { "." } else { key });
     }
     e.prefix.clear();
     e.prefix.append(e.sticky);

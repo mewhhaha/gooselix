@@ -162,10 +162,7 @@ fn path_documentation(item: Item, label: const u8[:], out: u8[>..]&) -> bool {
         else { out.push('-'); }
     }
     out.append("]\x60\nfull path: \x60");
-    if env("HOME", home) && home.len > 0 && full.len > home.len && starts_with(full, home) && full[home.len] == '/' {
-        out.push('~');
-        out.append(full[home.len..]);
-    } else { out.append(full); }
+    out.append(path::fold_home_dir(full, home));
     out.push('\x60');
     true
 }

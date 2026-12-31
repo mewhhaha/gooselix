@@ -663,7 +663,9 @@ fn poll_highlights() {
 }
 
 fn initializing() -> bool {
-    for c in connections { if c.client.focused && c.wire.handle > 0 && !c.client.initialized { return true; } }
+    for c in connections {
+        if c.client.focused && c.wire.handle > 0 && !c.client.initialized && !c.client.rejected { return true; }
+    }
     false
 }
 
@@ -682,6 +684,9 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
             let id = token_list::next(selected,at);
             if restart { unblock_provider(id); }
             else { block_provider(id); }
+        }
+        for c in connections {
+            if matches_server(selected, svc_pool::bytes(c.client.name)) { abandon_replies(c); }
         }
         close_connections(connections, selected);
         if restart { start_servers(selected, true, arg.len > 0); }
@@ -725,8 +730,9 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
             discard_group(method);
             let auto = name == "auto_completion";
             let local = method == req::Completion && background_completion;
-            let words = local && words_enabled() &&
-                        enough_words(snapshot_text(), cursor, if auto { word_threshold() } else { 1 });
+            let words = local && words_enabled() && (if auto {
+                long_word(snapshot_text(), cursor, word_threshold())
+            } else { cursor > 0 && typed_letters(snapshot_text(), cursor, 1) });
             let paths = local && paths_enabled() && find(completion::path_prefix(snapshot_text(), cursor), "/") >= 0;
             var group = 0;
             if providers.len > 1 || words || paths { group = next_group; next_group++; }
@@ -739,7 +745,9 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
             return true;
         }
     }
-    if initializing() {
+    // As in Helix, a server that is still starting provides no completions.
+    // Words and paths are available at once.
+    if method != req::Completion && initializing() {
         deferred.name.clear();
         deferred.name.append(name);
         deferred.arg.clear();

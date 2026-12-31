@@ -1,0 +1,24 @@
+# Interface with every kind of member
+interface org.example.more-things
+
+# A record, an enum and nested containers
+type State (
+  start: ?bool,
+  progress: ?int,
+  end: ?bool
+)
+type Color (red, green, blue)
+type Tree (name: string, children: []Tree, meta: [string](key: string, value: ?[]object))
+
+method Ping(ping: string) -> (pong: string)
+method Test(n: int) -> (state: State)
+method Stop() -> () # nothing
+method Nested(a: (b: (c: (d: float)))) -> (e: ?[](f: Color))
+
+error Failed (reason: string, code: int)
+error Empty ()
+
+# Mistakes
+type Broken (a: , b int)
+method lower() -> (x: [int]string
+error

@@ -174,10 +174,8 @@ fn highlight_precedence() {
     marks.clear();
     let source = "interface T { foo(x: string): void; }\n";
     assert(ts::highlights("typescript",source,0,source.len,-1,0,marks));
-    if ts::subtree_sizes {
-        assert(scope_count(source,marks,"keyword.operator","void") == 1);
-        assert(scope_count(source,marks,"type.builtin","void") == 0);
-    }
+    assert(scope_count(source,marks,"keyword.operator","void") == 1);
+    assert(scope_count(source,marks,"type.builtin","void") == 0);
 }
 
 // Go inserts invisible terminators. A byte seek into one of these
@@ -270,10 +268,6 @@ fn injection_coordinates() {
     assert(layers.len == 3);
     let layer = layers[2];
     assert(layer.language == syntax::language_id("javascript") && layer.start == at-9);
-    if ts::document_coordinates {
-        assert(layers[1].origin.row == 420 && layers[1].origin.column == 9);
-        assert(layer.origin.row == 420 && layer.origin.column == 31);
-    }
     var branch: ts::Node[>..] = [];
     assert(ts::layer_branch(layer,spans,text,branch,at,53010));
     var name = false;
@@ -292,10 +286,9 @@ fn injection_coordinates() {
 // under the normal deadline. Test a separate absolute-offset injection.
 fn large_source() {
     ts::shutdown();
-    assert(ts::installed());
     let offset = ts::MAX_PAYLOAD+1024;
     let code = "function sample(x) { return x; }";
-    if ts::source_limit < offset+code.len { return; }
+    if ts::source_limit() < offset+code.len { return; }
     var text: u8[>..] = [];
     text.resize(offset,' ');
     text.append(code);
@@ -309,21 +302,21 @@ fn large_source() {
     }
     assert(found == 1);
     var injected: ts::Capture[>..] = [];
-    let origin = ts::Origin { row: 0, column: offset };
     assert(ts::query_ranges(syntax::language_id("javascript"),code,"highlights",0,code.len,injected,-1,spans,
-                            offset,-1,-1,true,origin));
+                            offset,-1,-1,true));
     assert(captures == injected);
     ts::shutdown();
 }
 
-// In a small build this 160 KiB file fits in the document and wire
+// In a small build this 200 KiB file fits in the document and wire
 // buffers, but its full tree and its highlight list both exceed the
 // decoded record budget. Narrower queries must still work on the tree.
+// Escapes take the least memory in the parser.
 fn decoded_limits() {
     var text: u8[>..] = [];
-    text.append("data = [");
-    for _ in 80000 { text.append("1,"); }
-    text.append("]\n");
+    text.append("a = 1 + '");
+    for _ in 100000 { text.append("\\n"); }
+    text.append("'\n");
     ts::activate("python");
     ts::bind_document(21,341);
     var nodes: ts::Node[>..] = [];
@@ -332,7 +325,7 @@ fn decoded_limits() {
     assert(ts::layers("python",text,0,20,341,layers,spans));
     assert(!ts::layer_nodes(layers[0],spans,text,nodes,0,text.len,341));
     assert(nodes.len == 0 && ts::last_error.len == 0);
-    assert(ts::layer_branch(layers[0],spans,text,nodes,8,341));
+    assert(ts::layer_branch(layers[0],spans,text,nodes,12,341));
     assert(nodes.len > 0 && nodes.len < 256);
     var caps: ts::Capture[>..] = [];
     assert(ts::query("python",text,"highlights",0,16,caps,341));
@@ -344,7 +337,7 @@ fn decoded_limits() {
     assert(caps.len == before*2);
     var marks: ts::Mark[>..] = [];
     assert(ts::highlights("python",text,0,16,341,3,marks));
-    assert(scope_count(text,marks,"constant.numeric.integer","1") == 4);
+    assert(scope_count(text,marks,"constant.numeric.integer","1") == 1);
     ts::shutdown();
     print("Tree-sitter record limits passed");
 }
@@ -389,7 +382,6 @@ fn main() {
     ts::activate("unknown");
     assert(ts::nodes("hello").len == 0);
     if arg_count() < 2 { print("Tree-sitter query tests passed"); return; }
-    assert(ts::installed());
     if mode == "limits" { decoded_limits(); return; }
     let macros = "macro_rules! current { ($editor:expr) => {{ let view = $crate::view_mut!($editor); }}; }";
     var macro_marks: ts::Mark[>..] = [];
@@ -448,7 +440,6 @@ fn rainbow_scopes() {
         assert(scope_count(html,marks,"rainbow.0","[") == 1);
         assert(scope_count(html,marks,"rainbow.1","(") == 1);
     }
-    if !ts::rainbow_parents { return; }
     let rust = "fn f() { if a < b && b > c { g((a,b)) } let flags = i | j; }";
     marks.clear();
     assert(ts::highlights("rust",rust,0,rust.len,1841,6,marks));
@@ -631,15 +622,15 @@ fn javascript_predicates() {
 
 fn scope_precedence() {
     var candidates: ts::Mark[>..] = [];
-    // The Rust highlighter sees a wrapper immediately, or only after
-    // the child when the query depends on a later sibling.
+    // In the order of the captures: a wrapper comes before its child, or
+    // after it when the query depends on a later sibling.
     ts::mark(candidates,0,1,"type.builtin",91,2);
     ts::mark(candidates,0,1,"keyword.operator",6,1);
     ts::mark(candidates,2,3,"variable.other.member",1,1);
     ts::mark(candidates,2,3,"variable",0,1);
     ts::mark(candidates,2,3,"namespace",3,2);
-    ts::mark(candidates,4,5,"function",21,1);
     ts::mark(candidates,4,5,"variable.other.member",17,2);
+    ts::mark(candidates,4,5,"function",21,1);
     var out: ts::Mark[>..] = [];
     assert(ts::resolve_marks(candidates,ts::no_ranges,out));
     assert(out.len == 3 && out[0].name == "keyword.operator");
@@ -944,7 +935,7 @@ fn compare_document(e: const editor::Editor&, edited: bool) {
     ts::bind_document(e.doc,revision);
     let parser = ts::parser_for("python",ts::DOCUMENT,revision);
     assert(parser >= 0);
-    if edited && ts::incremental {
+    if edited {
         let change = ts::parsers[parser].change;
         assert(change.revision == revision && change.size == source.len);
         assert(change.first + change.tail > 20);
@@ -1017,8 +1008,7 @@ fn document_changes() {
 
 fn parse_deadline() {
     ts::shutdown();
-    if !ts::installed() || !ts::incremental { return; }
-    // A name can cross the helper's 64 KiB input chunk boundary.
+    // A name can cross the boundary between two packets.
     var text: u8[>..] = [];
     text.push('#');
     text.resize(65530,'x');
@@ -1066,7 +1056,7 @@ fn interrupted_parser() {
     assert(ts::highlights("rust",first,0,first.len,101,0,marks));
     let parser = ts::parser_for("rust",ts::DOCUMENT,101);
     assert(parser >= 0);
-    // Simulate a helper that exits between requests. No clock sleeps or
+    // Simulate a worker that exits between requests. No clock sleeps or
     // deliberately slow grammar are required.
     proc::close(ts::parsers[parser].handle);
     marks.clear();

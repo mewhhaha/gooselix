@@ -254,7 +254,7 @@ def main():
         if args.runtime:
             grammars = args.runtime.resolve() / "grammars"
             for name in ("rust", "go"):
-                if not (grammars / f"{name}.so").is_file():
+                if not (grammars / f"{name}.tsg").is_file():
                     parser.error(f"missing grammar for {name}")
             (runtime / "grammars").symlink_to(grammars, target_is_directory=True)
         env = dict(

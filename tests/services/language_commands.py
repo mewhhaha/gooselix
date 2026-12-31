@@ -262,6 +262,61 @@ def action_hints(s):
         s.settle()
         requests.append(sum(m.get("method") == "textDocument/codeAction" for _, m in s.drain()))
     assert requests == [0, 1], requests
+    # Stopping the server keeps the marker until the selection changes.
+    d.press("h")
+    time.sleep(0.4)
+    s.settle()
+    assert marked(), s.text()
+    d.press(":lsp-stop\r")
+    time.sleep(0.4)
+    s.settle()
+    assert marked(), s.text()
+    d.press("l")
+    assert not marked(), s.text()
+
+
+def stopped(s):
+    """Stopping a server ends the requests that it has yet to answer."""
+    d = Session(s, hoverProvider=True)
+    for name, keys, status in (("hover", " k", "No hover results available."), ("definition", "gd", "No definition found."),
+                               ("rename", " rz\r", "server closed the stream"), ("codeAction", " a", "No code actions available")):
+        d.hold(name)
+        d.press(keys)
+        s.wait(lambda: d.held, name)
+        d.press(":lsp-stop\r")
+        s.wait(lambda: s.status == status, status)
+        d.press(":lsp-restart\r")
+        s.take("textDocument/didOpen")
+
+
+def rejected(s):
+    """A server that fails to initialize is unused, without a message."""
+    s.configure(LANGUAGES)
+    (s.base / "main.probe").write_text("one\n")
+    s.auto["initialize"] = failure
+    s.start(s.base / "main.probe")
+    time.sleep(0.5)
+    s.settle()
+    assert s.status == "Loaded 1 file.", s.text()
+    s.keys("gd")
+    s.settle()
+    assert s.status == "No definition found.", s.text()
+
+
+def covering_popups(s):
+    """A late hover opens at the text cursor, above a picker or prompt, and takes the next key first."""
+    d = Session(s, hoverProvider=True)
+    for keys, shown in ((" f", "│ >"), (":ab", ":ab"), ("/", "search:")):
+        d.reset()
+        d.hold("hover")
+        d.press("j k" + keys)
+        d.shows(shown)
+        d.release(dict(contents="explained"))
+        assert "explained" in s.screen.row(3), s.text()
+        d.press(ESC)
+        assert "explained" not in s.text(), s.text()
+        d.shows(shown)
+        d.press(ESC)
 
 
 def diagnostic_lines(s):
@@ -280,6 +335,30 @@ def diagnostic_lines(s):
     d.shows("\u2514\u2500first")
 
 
+def failed_save(s):
+    """A failed request for save actions leaves the file alone and the document modified."""
+    d = Session(s, languages=LANGUAGES.replace("[[language]]", '[[language]]\ncode-actions-on-save = ["source.x"]'),
+                codeActionProvider=dict(resolveProvider=True))
+    error = "protocol error: ServerError(-1): boom"
+    disk = (d.root / "main.probe").read_text
+    s.auto["textDocument/codeAction"] = failure
+    d.press("iq" + ESC)
+    d.press(":w\r", "Async job failed: " + error)
+    d.press(":wq\r", "'write-quit': " + error)
+    d.on("codeAction", [5])
+    d.press(":w\r")
+    assert s.status.startswith("Async job failed: failed to parse: data did not match any variant"), s.text()
+    assert disk().startswith("one two") and "[+]" in s.screen.row(22), s.text()
+    d.press(":w --no-code-actions\r")
+    assert disk().startswith("qone two"), s.text()
+    # An action that cannot be resolved is skipped.
+    s.auto["codeAction/resolve"] = failure
+    d.on("codeAction", [dict(title="x", kind="source.x", edit=d.edit("fixed "))])
+    d.press("iz" + ESC)
+    d.press(":w\r")
+    assert disk().startswith("qzone two"), disk()
+
+
 def slow_format(s):
     """Saving waits for a formatter as long as the server's own timeout allows."""
     d = Session(s, languages=LANGUAGES.replace("[[language]]", "[[language]]\nauto-format = true"),
@@ -292,7 +371,7 @@ def slow_format(s):
 
 
 CASES = [locations, late, renames, prepares, commands, exits, questions, documents, annotations,
-         action_hints, diagnostic_lines, slow_format]
+         action_hints, stopped, rejected, covering_popups, diagnostic_lines, failed_save, slow_format]
 
 
 def main():

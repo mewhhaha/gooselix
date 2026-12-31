@@ -115,6 +115,10 @@ struct SaveJob {
     writer: disk::Writer = disk::Writer {},
 }
 
+// Document::saved_file_times. A document that moved to another path knows
+// when it last read or wrote the earlier one.
+struct SaveTime { doc: i64, mtime: i64, path: u8[..4096] = "" }
+
 root struct Editor {
     config: Config&,
     history: hx::History&,
@@ -126,6 +130,7 @@ root struct Editor {
     tree: tui::Tree = tui::Tree {},
     views: ViewState[>..] = [],
     doc: i64 = -1,
+    save_times: SaveTime[>..] = [],
     saved_docs: SavedDocument[>..] = [],
     async_writes: bool = false,
     preparing: SavePreparation[>..] = [],
@@ -198,6 +203,7 @@ root struct Editor {
     sticky: u8[>..] = [],
     sticky_mode: Mode = Mode.Normal,
     sticky_help_hidden: bool = false,
+    callback_help_hidden: bool = false,
     last_motion: u8[>..] = [],
     last_char: i64 = -1,
     last_count: i64 = 1,
@@ -218,7 +224,6 @@ root struct Editor {
     prompt_ranges: hx::Range[>..] = [],
     regex: RegexPreview = RegexPreview {},
     scan_ranges: hx::PreviewRun[>..] = [],
-    more_keys: bool = false,
     prompt_primary: i64 = 0,
     prompt_top: i64 = 0,
     prompt_left: i64 = 0,
@@ -249,6 +254,7 @@ root struct Editor {
     picker_accept: i64 = -1,
     picker_register: bool = false,
     picker_pattern: u8[>..] = [],
+    picker_fields: u8[>..] = [],
     picker_path: u8[>..] = [],
     picker_published: i64 = 0,
     picker_anchor_row: i64 = -1,
@@ -280,8 +286,10 @@ root struct Editor {
     popup_title: u8[>..] = [],
     popup: u8[>..] = [],
     popup_offset: i64 = 0,
+    popup_over: bool = false,
     request: u8[>..] = [],
     request_arg: u8[>..] = [],
+    picker_opened: i64 = 0,
     last_picker: u8[>..] = [],
     last_title: u8[>..] = [],
     completion: bool = false,
@@ -296,9 +304,12 @@ root struct Editor {
     completion_primary: i64 = 0,
     completion_items: u8[>..] = [],
     completion_selected: i64 = -1,
-    drag_anchor: i64 = -1,
-    mouse_down: hx::Range = hx::Range { anchor:0, head:0, .. },
+    mouse_down: hx::Range = hx::Range { anchor:-1, head:-1, .. },
     completion_height: i64 = 10,
+    // Selections from before the mouse moved them below an open menu.
+    // A suggestion is previewed at the place it was requested for.
+    menu_ranges: hx::Range[>..] = [],
+    menu_primary: i64 = 0,
     labels: hx::Range[>..] = [],
     alphabet: i64[>..] = [],
     label_first: i64 = -1,
@@ -367,21 +378,9 @@ fn read_register(e: const Editor&, name: i64, out: reg::Values&, limit: i64 = -1
     reg::read(e.registers,name,active_text(e),e.ranges,file,out,limit);
 }
 
-fn register_write_error(e: const Editor&, name: i64, out: u8[>..]&) {
-    if e.registers.capacity_error { out.append(reg::SIZE_ERROR); }
-    else if name == '+' || name == '*' { out.append("No working clipboard provider"); }
-    else {
-        out.append("Register ");
-        push_utf8(out,name);
-        out.append(" does not support writing");
-    }
-}
-
 fn write_register(e: Editor&, name: i64, values: const reg::Values&) -> bool {
     if reg::write(e.registers,name,values) { return true; }
-    var error: u8[>..] = [];
-    register_write_error(e,name,error);
-    fail(e,error);
+    fail(e,e.registers.error);
     return false;
 }
 
@@ -442,6 +441,9 @@ fn new_buffer(e: Editor&, name: const u8[:], text: const u8[:], in_editor: bool 
     let id = e.docs.len;
     let workspace = remember_workspace(e,name);
     let doc .= e.docs.push(Document { workspace:workspace, reserved_bytes:text.len, .. });
+    // A document without a file counts as saved now, so an existing
+    // file only stops a save if it changes later.
+    doc.last_disk.mtime = time_ns();
     if name.len <= doc.path.cap { doc.path.append(name); }
     doc.branch = hx::new_history(e.history);
     advance_revision(e);
@@ -547,6 +549,7 @@ fn activate(e: Editor&, view: i64, doc: i64) {
         if old >= 0 && e.docs[old].active { store_text(e.docs[..],old,active_text(e)); }
         hx::load_window(e.text_bytes,e.window,stored_text(e.docs[doc]),unix::document_limit());
         release_text(e.docs[doc]);
+        e.restore_cursor = false;
     }
     e.tree.focus = view;
     e.tree.nodes[view].doc = doc;
@@ -556,8 +559,6 @@ fn activate(e: Editor&, view: i64, doc: i64) {
     e.docs[doc].last_access = e.serial;
     hxlog::record(hxlog::DEBUG,"helix_view::editor","Focused ",e.docs[doc].path);
     restore_view(e,view);
-    e.mode = Mode.Normal;
-    e.restore_cursor = false;
     e.follow = true;
     refresh_pairs(e);
 }
@@ -687,16 +688,19 @@ fn release(e: Editor&) {
     reg::clear(e.registers,-1);
 }
 
-fn changed(e: Editor&, replayed: i64 = -1) {
+// Forget what was derived from the text and language of the document.
+fn refresh(e: Editor&, replayed: i64 = -1) {
     if replayed < 0 { advance_revision(e); }
     else { e.revision = replayed; }
-    e.serial += 1;
     e.docs[e.doc].revision = e.revision;
     ts::bind_document(e.doc,e.revision);
-    e.docs[e.doc].last_edit = e.serial;
+    e.follow = true;
+}
+
+fn changed(e: Editor&, replayed: i64 = -1) {
+    refresh(e,replayed);
     e.docs[e.doc].modified_since_accessed = true;
     if e.config.save_after_delay { e.save_due = clock_ns()+e.config.save_timeout*1000000; }
-    e.follow = true;
 }
 
 // Growable arrays are independent in the sparse stack. A Range and an
@@ -844,13 +848,14 @@ fn jump_to(e: Editor&, state: ViewState) {
     e.follow = true;
 }
 
-fn jump(e: Editor&, delta: i64) {
+fn jump(e: Editor&, delta: i64) -> bool {
     // Backward may save the current selection. Forward only reads an
     // existing entry, even when invoked by a custom Insert binding.
     if delta < 0 { checkpoint(e); }
     let view = e.tree.focus;
     let index = next_jump(e.jumps[view],delta,view,e.doc,e.ranges,e.primary);
-    if index < 0 { return; }
+    if index < 0 { return false; }
     let state = e.jumps[view].entries[index];
     jump_to(e,state);
+    return true;
 }

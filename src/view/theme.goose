@@ -5,13 +5,18 @@ namespace tui;
 import std;
 import core.chars;
 import os;
+import stdx.debug;
 import stdx.path;
 import stdx.directory;
 import stdx.fs;
 import stdx.remove;
 import platform.linux;
+import term.logging;
 import view.graphics;
-import loader.toml;
+import loader.toml_display;
+import loader.toml_error;
+import loader.toml_tree;
+import loader.toml_value;
 import loader.runtime;
 import view.theme_data;
 
@@ -34,7 +39,6 @@ fn theme_index(name: const u8[:]) -> i64 {
 }
 
 struct ThemeDirectory { path: u8[..4096] = "" }
-struct ThemeLayer { name: u8[..256] = "", dir: i64, first: i64, past: i64 }
 
 fn theme_directory(out: ThemeDirectory[>..]&, root: const u8[:], subdir: const u8[:]) {
     if root.len == 0 || root.len+subdir.len > 4096 { return; }
@@ -47,10 +51,7 @@ fn theme_directory(out: ThemeDirectory[>..]&, root: const u8[:], subdir: const u
 
 fn theme_directories(out: ThemeDirectory[>..]&) {
     var config: u8[>..] = [];
-    if !env("XDG_CONFIG_HOME",config) || config.len == 0 || config[0] != '/' {
-        config.clear();
-        if env("HOME",config) && config.len > 0 { config.append("/.config"); }
-    }
+    let _ = path::config_base(config);
     theme_directory(out,config,"/helix/themes");
     theme_directory(out,config,"/gooselix/themes");
     for &entry in runtime::roots() { theme_directory(out,entry.path,"/themes"); }
@@ -58,7 +59,7 @@ fn theme_directories(out: ThemeDirectory[>..]&) {
 
 fn valid_theme(name: const u8[:]) -> bool {
     if name.len == 0 || name.len > 256 || name == "." || name == ".." { return false; }
-    !contains(name,0) && !contains(name,'/') && hx::valid_utf8(name)
+    !contains(name,0) && hx::valid_utf8(name)
 }
 
 fn has_theme(name: const u8[:]) -> bool {
@@ -130,283 +131,291 @@ fn set_style(theme: Theme&, key: const u8[:], style: Style) {
     theme.buckets[bucket] = theme.entries.len;
 }
 
-fn palette_color(palette: const Theme&, name: const u8[:]) -> i64 {
-    let i = scope_exact(palette, name);
-    if i >= 0 { return palette.entries[i].style.fg; }
-    if starts_with(name, "#") { return from_hex(name); }
+fn from_ansi(name: const u8[:]) -> i64 {
+    let digits = if starts_with(name,"+") { name[1..] } else { name };
+    let value, ok = parse_int(digits);
+    if ok && digits[0] != '-' && digits[0] != '+' && value <= 255 { return INDEXED+value; }
+    INHERIT
+}
+
+fn named_color(name: const u8[:]) -> i64 {
     if name == "default" { return RESET; }
     let names: const u8[:][16] = [
         "black", "red", "green", "yellow", "blue", "magenta", "cyan", "light-gray",
         "gray", "light-red", "light-green", "light-yellow", "light-blue", "light-magenta",
         "light-cyan", "white",
     ];
-    for n, index in names { if n == name { return INDEXED + index; } }
-    let value, ok = parse_int(name);
-    if ok && value >= 0 && value <= 255 { return INDEXED + value; }
+    for n, index in names { if n == name { return INDEXED+index; } }
     INHERIT
 }
 
-// Keep byte ranges into the layer source until all parent palettes have
-// been merged. Quoted scope names, dotted fields and [scope] tables then
-// use the same style decoder as inline TOML tables.
-struct ThemeRule {
-    key: u8[..128] = "",
-    prop: u8[..32] = "",
-    first: i64,
-    past: i64,
-    palette: bool = false,
-}
-let STYLE_PROPERTIES: const u8[:][6] = [
-    "fg","bg","modifiers","underline","underline.style","underline.color"
-];
-
-fn theme_rules(source: const u8[:], start: i64, rules: ThemeRule[>..]&,
-               parent: u8[..256]&) -> bool {
-    let src = source[start..];
-    var reader = toml::Reader {};
-    var fields = Theme {};
-    var colors = Theme {};
-    var full: u8[>..] = [];
-    var decoded: u8[>..] = [];
-    var at = 0;
-    while toml::next(src,reader) {
-        let line = toml::skip(src,at);
-        at = reader.pos;
-        if reader.header {
-            if reader.list { return false; }
-            continue;
-        }
-        let raw = src[reader.start..reader.end];
-        let string = raw[0] == '"' || raw[0] == 39;
-        if string && toml::string_end(raw,0) != raw.len { return false; }
-        if raw[0] == '{' && raw[raw.len-1] != '}' { return false; }
-        if raw[0] == '[' && raw[raw.len-1] != ']' { return false; }
-        if reader.section.len == 0 && reader.key == "inherits" {
-            if parent.len > 0 || !string || !toml::decode(raw,decoded) || !valid_theme(decoded) { return false; }
-            parent.append(decoded);
-            continue;
-        }
-        full.clear();
-        if reader.section.len > 0 { format(full,reader.section,"."); }
-        full.append(reader.key);
-        if full.len == 0 || rules.len >= 32768 { return false; }
-        var rule = ThemeRule { first: start + reader.start, past: start + reader.end, .. };
-        let eq = toml::key_end(src,line,'=');
-        let quoted = reader.section.len == 0 && (src[line] == '"' || src[line] == 39) &&
-            eq >= 0 && toml::string_end(src,line) == line + trim(src[line..eq]).len;
-        if (!quoted && starts_with(full,"palette.")) || full == "palette" {
-            rule.palette = true;
-            if full.len > 8 {
-                if full.len - 8 > rule.key.cap || scope_exact(colors,full[8..]) >= 0 { return false; }
-                rule.key.append(full[8..]);
-                set_style(colors,rule.key,Style {});
-            } else if !starts_with(raw,"{") { return false; }
-        } else {
-            var end = full.len;
-            var bit = 1;
-            if !quoted {
-                for prop,i in STYLE_PROPERTIES {
-                    let pos = full.len-prop.len-1;
-                    if pos > 0 && full[pos] == '.' && full[pos+1..] == prop {
-                        end = pos;
-                        rule.prop.append(prop);
-                        bit = 2 << i;
-                        break;
-                    }
-                }
-            }
-            if end > rule.key.cap { return false; }
-            rule.key.append(full[..end]);
-            let found = scope_exact(fields,rule.key);
-            let prior = if found < 0 { 0 } else { fields.entries[found].style.add };
-            if (prior & (1 | bit)) != 0 || (prior != 0 && bit == 1) { return false; }
-            set_style(fields,rule.key,Style { add: prior|bit, .. });
-        }
-        rules.push(rule);
-    }
-    !reader.error
+// ThemePalette::string_to_rgb accepts a hexadecimal color or the number of
+// a terminal color. Names are looked up in the palette before this.
+fn color_from_text(name: const u8[:], err: u8[>..]&) -> i64 {
+    let color = if starts_with(name,"#") { from_hex(name) } else { from_ansi(name) };
+    if color != INHERIT { return color; }
+    if name.len == 0 || name[0] != '#' { format(err,"Malformed ANSI: ",name); return color; }
+    let reason = if name.len != 4 && name.len != 7 { "Must be 12 or 24 bit RGB" }
+                 else { "One or more chars is not hex digit (nibble)" };
+    format(err,"Malformed hex color code: ",reason,": ",name);
+    color
 }
 
-fn add_modifiers(style: Style&, src: const u8[:]) {
-    var name: u8[>..] = [];
-    for part in toml::elements(src) {
-        name.clear();
-        if !toml::decode(part,name) { continue; }
-        if name == "bold" { style.add |= BOLD; }
-        else if name == "dim" { style.add |= DIM; }
-        else if name == "italic" { style.add |= ITALIC; }
-        else if name == "slow_blink" { style.add |= SLOW_BLINK; }
-        else if name == "rapid_blink" { style.add |= RAPID_BLINK; }
-        else if name == "reversed" { style.add |= REVERSED; }
-        else if name == "hidden" { style.add |= HIDDEN; }
-        else if name == "crossed_out" { style.add |= CROSSED_OUT; }
-        else if name == "underlined" { style.underline = 1; }
+// A date is not a string here, although it also keeps its spelling.
+fn is_text(t: const toml::Tree&, id: i64) -> bool { t.entries[id].kind == toml::Kind.Text }
+
+fn parse_color(palette: const Theme&, t: const toml::Tree&, id: i64, err: u8[>..]&) -> i64 {
+    if !is_text(t,id) { err.append("Unrecognized value: "); toml::display(t,id,err); return INHERIT; }
+    let name = toml::text(t,id);
+    let i = scope_exact(palette,name);
+    if i >= 0 { return palette.entries[i].style.fg; }
+    let color = named_color(name);
+    if color != INHERIT { return color; }
+    color_from_text(name,err)
+}
+
+fn modifier(name: const u8[:]) -> i64 {
+    let names: const u8[:][8] = ["bold","dim","italic","slow_blink","rapid_blink","reversed","hidden","crossed_out"];
+    let bits: i64[8] = [BOLD,DIM,ITALIC,SLOW_BLINK,RAPID_BLINK,REVERSED,HIDDEN,CROSSED_OUT];
+    for n,i in names { if n == name { return bits[i]; } }
+    0
+}
+
+fn underline_style(name: const u8[:]) -> i64 {
+    let names: const u8[:][5] = ["line","double_line","curl","dotted","dashed"];
+    for n,i in names { if n == name { return i+1; } }
+    0
+}
+
+fn parse_modifiers(s: Style&, t: const toml::Tree&, id: i64, err: u8[>..]&) {
+    if !toml::is_array(t,id) { err.append("Modifiers should be an array"); return; }
+    var item = toml::first(t,id);
+    while item >= 0 {
+        let name = if is_text(t,item) { toml::text(t,item) } else { "" };
+        let bit = modifier(name);
+        if name == "underlined" { s.underline = 1; }
+        else if bit > 0 { s.add |= bit; }
+        else { err.append("Invalid modifier: "); toml::display(t,item,err); return; }
+        item = t.entries[item].next;
     }
 }
 
-fn set_underline_style(style: Style&, value: const u8[:]) {
-    if value == "line" { style.underline = 1; }
-    if value == "double_line" { style.underline = 2; }
-    if value == "curl" { style.underline = 3; }
-    if value == "dotted" { style.underline = 4; }
-    if value == "dashed" { style.underline = 5; }
-}
-
-fn set_style_property(s: Style&, palette: const Theme&, k: const u8[:], raw: const u8[:]) {
-    var value: u8[>..] = [];
-    if k == "modifiers" { add_modifiers(s,raw); return; }
-    if k == "underline" {
-        if toml::decode(toml::field(raw,"color"),value) { s.underline_color = palette_color(palette,value); }
-        value.clear();
-        if toml::decode(toml::field(raw,"style"),value) { set_underline_style(s,value); }
-        return;
+fn parse_underline(s: Style&, palette: const Theme&, t: const toml::Tree&, id: i64, err: u8[>..]&) {
+    if !toml::is_table(t,id) { err.append("Underline must be table"); return; }
+    let color = toml::member(t,id,"color");
+    if color >= 0 {
+        let value = parse_color(palette,t,color,err);
+        if err.len > 0 { return; }
+        s.underline_color = value;
     }
-    if !toml::decode(raw,value) { return; }
-    if k == "fg" { s.fg = palette_color(palette,value); }
-    else if k == "bg" { s.bg = palette_color(palette,value); }
-    else if k == "underline.style" { set_underline_style(s,value); }
-    else if k == "underline.color" { s.underline_color = palette_color(palette,value); }
+    let line = toml::member(t,id,"style");
+    if line >= 0 {
+        let value = underline_style(toml::text(t,line));
+        if value == 0 { err.append("Invalid underline style: "); toml::display(t,line,err); return; }
+        s.underline = value;
+    }
+    var item = toml::first(t,id);
+    while item >= 0 {
+        if item != color && item != line { format(err,"Invalid underline attribute: ",toml::name(t,item)); return; }
+        item = t.entries[item].next;
+    }
 }
 
-fn parse_style(palette: const Theme&, value: const u8[:]) -> Style {
+// The attributes before a mistake stay in force.
+fn parse_style(palette: const Theme&, t: const toml::Tree&, id: i64, err: u8[>..]&) -> Style {
     var s = Style {};
-    if !starts_with(value,"{") { set_style_property(s,palette,"fg",value); return s; }
-    var name: u8[..512] = "";
-    for pair in toml::elements(value) {
-        let eq = toml::key_end(pair,0,'=');
-        name.clear();
-        if eq > 0 && toml::dotted(pair[..eq],name) {
-            set_style_property(s,palette,name,trim(pair[eq+1..]));
-        }
+    if !toml::is_table(t,id) { s.fg = parse_color(palette,t,id,err); return s; }
+    var item = toml::first(t,id);
+    while item >= 0 && err.len == 0 {
+        let key = toml::name(t,item);
+        if key == "fg" { s.fg = parse_color(palette,t,item,err); }
+        else if key == "bg" { s.bg = parse_color(palette,t,item,err); }
+        else if key == "underline" { parse_underline(s,palette,t,item,err); }
+        else if key == "modifiers" { parse_modifiers(s,t,item,err); }
+        else { format(err,"Invalid style attribute: ",key); }
+        item = t.entries[item].next;
     }
     s
 }
 
-fn define_color(palette: Theme&, key: const u8[:], raw: const u8[:]) {
-    var name: u8[>..] = [];
-    if toml::decode(raw,name) {
-        let color = if starts_with(name,"#") { from_hex(name) } else { palette_color(palette,name) };
-        set_style(palette,key,Style { fg: color, .. });
-    }
+// A name in one directory can inherit the same name from a directory with
+// a lower priority, so the search remembers files and not names.
+struct ThemeOrigin { name: u8[..256] = "", dir: i64 }
+
+fn visited(origins: const ThemeOrigin[:], name: const u8[:], dir: i64) -> bool {
+    for &old in origins { if old.dir == dir && old.name == name { return true; } }
+    false
 }
 
-fn collect_palette(palette: Theme&, source: const u8[:], rules: const ThemeRule[:]) {
-    var name: u8[>..] = [];
-    for &rule in rules {
-        if !rule.palette { continue; }
-        let raw = source[rule.first..rule.past];
-        if rule.key.len != 0 { define_color(palette,rule.key,raw); continue; }
-        for pair in toml::elements(raw) {
-            let eq = toml::key_end(pair,0,'=');
-            name.clear();
-            if eq > 0 && toml::decode(pair[..eq],name) { define_color(palette,name,pair[eq+1..]); }
+fn read_theme(file: const u8[:], text: u8[>..]&, err: u8[>..]&) -> bool {
+    let fd = unix::hx_open(file,0x800,0);
+    if fd < 0 { path::os_error(err,fd); return false; }
+    let _ = unix::hx_close(fd);
+    let meta = path::metadata(file);
+    if path::directory(meta) { path::os_error(err,-21); return false; }
+    if !disk::read(file,meta,text) { err.append("The file is too large"); return false; }
+    if hx::valid_utf8(text) { return true; }
+    err.append("stream did not contain valid UTF-8");
+    false
+}
+
+fn find_theme(name: const u8[:], dirs: const ThemeDirectory[:], origins: ThemeOrigin[>..]&,
+              text: u8[>..]&, err: u8[>..]&) -> bool {
+    var cycle = false;
+    if valid_theme(name) {
+        var origin = ThemeOrigin { dir: -1, .. };
+        origin.name.append(name);
+        var file: u8[>..] = [];
+        for &dir,i in dirs {
+            file.clear();
+            if name[0] != '/' { format(file,dir.path,"/"); }
+            format(file,name,".toml");
+            if !path::metadata(file).exists { continue; }
+            if visited(origins,name,i) { cycle = true; continue; }
+            origin.dir = i;
+            origins.push(origin);
+            return read_theme(file,text,err);
+        }
+        let index = theme_index(name);
+        if index >= 0 && visited(origins,name,-1) { cycle = true; }
+        else if index >= 0 {
+            origins.push(origin);
+            text.append(THEME_SOURCES[index].toml);
+            return true;
         }
     }
+    format(err,if cycle { "Cycle found in inheriting: " } else { "File not found for: " },name);
+    false
 }
 
-fn collect_styles(theme: Theme&, palette: const Theme&, source: const u8[:],
-                  rules: const ThemeRule[:], rainbow: ThemeRule&) {
-    var properties = Theme {};
-    for &rule in rules {
-        if rule.palette { continue; }
-        let value = source[rule.first..rule.past];
-        if rule.prop.len != 0 {
-            let prior = scope_exact(properties,rule.key);
-            var style = if prior < 0 { Style {} } else { properties.entries[prior].style };
-            set_style_property(style,palette,rule.prop,value);
-            set_style(properties,rule.key,style);
-            set_style(theme,rule.key,style);
-        } else if rule.key == "rainbow" { rainbow = rule; }
-        else { set_style(theme,rule.key,parse_style(palette,value)); }
-    }
-}
-
-// A file can inherit the theme with the same name from a lower-priority
-// directory. Detect cycles by tracking origins, not just theme names.
-fn theme_layers(name: const u8[:], src: const u8[:], provided: bool, dirs: const ThemeDirectory[:],
-                layers: ThemeLayer[>..]&, rules: ThemeRule[>..]&, source: u8[>..]&) -> bool {
-    if !valid_theme(name) { return false; }
-    var key: u8[..256] = "";
+// Collect a theme and the themes it inherits, the most specific one first.
+fn theme_layers(t: toml::Tree&, name: const u8[:], src: const u8[:], provided: bool,
+                dirs: const ThemeDirectory[:], layers: i64[>..]&, err: u8[>..]&) -> bool {
+    var origins: ThemeOrigin[>..] = [];
+    var key: u8[>..] = [];
     key.append(name);
-    while key.len > 0 {
-        if layers.len >= 128 || source.len > 4194304 { return false; }
-        var origin = -1;
-        let start = source.len;
-        if provided && layers.len == 0 {
-            origin = -2;
-            source.append(src);
-        } else {
-            if key != "default" && key != "base16_default" {
-                for &dir,i in dirs {
-                    var used = false;
-                    for &old in layers { if old.dir == i && old.name == key { used = true; break; } }
-                    if used { continue; }
-                    var file: u8[>..] = [];
-                    format(file,dir.path,"/",key,".toml");
-                    let meta = path::metadata(file);
-                    if !path::regular(meta) { continue; }
-                    if meta.size > 1048576 || !disk::prefix(file,1048577,source) ||
-                       source.len-start > 1048576 { return false; }
-                    origin = i;
-                    break;
-                }
-            }
-            if origin < 0 {
-                let index = theme_index(key);
-                if index < 0 { return false; }
-                for &old in layers { if old.dir == origin && old.name == key { return false; } }
-                source.append(THEME_SOURCES[index].toml);
-            }
+    loop {
+        var text: u8[>..] = [];
+        if provided && layers.len == 0 { text.append(src); }
+        else if key == "default" || key == "base16_default" { text.append(THEME_SOURCES[theme_index(key)].toml); }
+        else if !find_theme(key,dirs,origins,text,err) { return false; }
+        let root = toml::document(t,text);
+        if root < 0 { toml::explain_fault(t,text,err); return false; }
+        toml::sort_tables(t,root);
+        layers.push(root);
+        let parent = toml::member(t,root,"inherits");
+        if parent < 0 || key == "default" || key == "base16_default" { return true; }
+        if !is_text(t,parent) {
+            err.append("Expected 'inherits' to be a string: ");
+            toml::display(t,parent,err);
+            return false;
         }
-        var parent: u8[..256] = "";
-        let first = rules.len;
-        if source.len > 4194304 || !theme_rules(source,start,rules,parent) { return false; }
-        layers.push(ThemeLayer { name: key, dir: origin, first: first, past: rules.len });
         key.clear();
-        key.append(parent);
+        key.append(toml::text(t,parent));
     }
-    true
 }
 
+// Entries of an inherited table are only visible under keys that the more
+// specific tables leave out.
+fn inherited(t: const toml::Tree&, tables: const i64[:]) -> i64[>..] {
+    var ids: i64[>..] = [];
+    var seen = Theme {};
+    for table in tables {
+        var id = toml::first(t,table);
+        while id >= 0 {
+            let key = toml::name(t,id);
+            if key.len > 0 && scope_exact(seen,key) < 0 { set_style(seen,key,Style {}); ids.push(id); }
+            id = t.entries[id].next;
+        }
+    }
+    sort(ids) { a,b => compare(toml::name(t,a),toml::name(t,b)) < 0 };
+    ids
+}
+
+fn warn(warnings: u8[>..]&, text: const u8[:]) {
+    warnings.append(text);
+    warnings.push(0);
+}
+
+// One bad color makes Helix ignore the whole palette.
+fn read_palette(palette: Theme&, t: const toml::Tree&, layers: const i64[:], warnings: u8[>..]&) {
+    var tables: i64[>..] = [];
+    for root in layers {
+        let table = toml::member(t,root,"palette");
+        if table < 0 { continue; }
+        if !toml::is_table(t,table) { break; }
+        tables.push(table);
+    }
+    var err: u8[>..] = [];
+    for id in inherited(t,tables) {
+        var color = INHERIT;
+        if is_text(t,id) { color = color_from_text(toml::text(t,id),err); }
+        else { err.append("Unrecognized value: "); toml::display(t,id,err); }
+        if err.len > 0 {
+            warn(warnings,err);
+            palette.entries.clear();
+            for &bucket in palette.buckets { bucket = 0; }
+            return;
+        }
+        set_style(palette,toml::name(t,id),Style { fg: color, .. });
+    }
+}
+
+fn read_rainbow(theme: Theme&, palette: const Theme&, t: const toml::Tree&, id: i64, warnings: u8[>..]&) {
+    var styles: Style[>..] = [];
+    var err: u8[>..] = [];
+    if id >= 0 && !toml::is_array(t,id) {
+        err.append("Could not parse value as an array: '");
+        toml::display(t,id,err);
+        err.push('\'');
+    }
+    var item = if err.len > 0 { -1 } else { toml::first(t,id) };
+    while item >= 0 && err.len == 0 {
+        styles.push(parse_style(palette,t,item,err));
+        item = t.entries[item].next;
+    }
+    if err.len > 0 { warn(warnings,err); }
+    if id < 0 || err.len > 0 {
+        styles.clear();
+        for color in [1,3,2,4,6,5] { styles.push(Style { fg: INDEXED+color, .. }); }
+    }
+    var name: u8[>..] = [];
+    for style,i in styles {
+        name.clear();
+        format(name,"rainbow.",i);
+        set_style(theme,name,style);
+    }
+    theme.rainbow_length = styles.len;
+}
+
+// Replace the theme unless the named one cannot be loaded. The warnings
+// are separated by zero bytes.
 fn resolve_theme(theme: Theme&, name: const u8[:], src: const u8[:], provided: bool,
-                 dirs: const ThemeDirectory[:]) -> bool {
-    var layers: ThemeLayer[>..] = [];
-    var rules: ThemeRule[>..] = [];
-    var source: u8[>..] = [];
-    if !theme_layers(name,src,provided,dirs,layers,rules,source) { return false; }
+                 dirs: const ThemeDirectory[:], warnings: u8[>..]&, err: u8[>..]&) -> bool {
+    var t = toml::Tree {};
+    var layers: i64[>..] = [];
+    if !theme_layers(t,name,src,provided,dirs,layers,err) { return false; }
     theme.entries.clear();
     for &bucket in theme.buckets { bucket = 0; }
     theme.name.clear();
     theme.name.append(name);
-    theme.rainbow_length = 0;
     var palette = Theme {};
-    for i in layers.len {
-        let layer .= layers[layers.len-i-1];
-        collect_palette(palette,source,rules[layer.first..layer.past]);
-    }
-    var rainbow = ThemeRule { first: 0, past: 0, .. };
-    for i in layers.len {
-        let layer .= layers[layers.len-i-1];
-        collect_styles(theme,palette,source,rules[layer.first..layer.past],rainbow);
-    }
-    if rainbow.past > rainbow.first {
-        var name: u8[>..] = [];
-        for item,i in toml::elements(source[rainbow.first..rainbow.past]) {
-            name.clear();
-            format(name,"rainbow.",i);
-            set_style(theme,name,parse_style(palette,item));
-            theme.rainbow_length += 1;
-        }
-    }
-    if theme.rainbow_length == 0 {
-        let colors: i64[6] = [1,3,2,4,6,5];
-        var key: u8[>..] = [];
-        for c, i in colors {
-            key.clear();
-            format(key, "rainbow.", i);
-            set_style(theme, key, Style { fg: INDEXED + c, .. });
-        }
-        theme.rainbow_length = 6;
+    read_palette(palette,t,layers,warnings);
+    var rainbow = -1;
+    let ids = inherited(t,layers);
+    for id in ids { if toml::name(t,id) == "rainbow" { rainbow = id; } }
+    read_rainbow(theme,palette,t,rainbow,warnings);
+    var fault: u8[>..] = [];
+    for id in ids {
+        let key = toml::name(t,id);
+        if key == "rainbow" || key == "palette" || key == "inherits" { continue; }
+        fault.clear();
+        set_style(theme,key,parse_style(palette,t,id,fault));
+        if fault.len == 0 { continue; }
+        warnings.append("Failed to parse style for key ");
+        debug::quoted(warnings,key);
+        format(warnings,". ",fault);
+        warnings.push(0);
     }
     true
 }
@@ -414,14 +423,47 @@ fn resolve_theme(theme: Theme&, name: const u8[:], src: const u8[:], provided: b
 fn load_theme_source(theme: Theme&, name: const u8[:], src: const u8[:]) -> bool {
     var dirs: ThemeDirectory[>..] = [];
     theme_directories(dirs);
-    resolve_theme(theme,name,src,true,dirs)
+    var warnings: u8[>..] = [];
+    var err: u8[>..] = [];
+    resolve_theme(theme,name,src,true,dirs,warnings,err)
 }
 
-fn load_theme(theme: Theme&, name: const u8[:]) -> bool {
+// Loader::load and Editor::set_theme. The error is ready to be shown.
+fn load_theme(theme: Theme&, name: const u8[:], err: u8[>..]&) -> bool {
     if theme.name == name && name.len != 0 { return true; }
     var dirs: ThemeDirectory[>..] = [];
     theme_directories(dirs);
-    resolve_theme(theme,name,"",false,dirs)
+    var fresh = Theme {};
+    var warnings: u8[>..] = [];
+    var reason: u8[>..] = [];
+    if !resolve_theme(fresh,name,"",false,dirs,warnings,reason) {
+        format(err,"Could not load theme: ",reason);
+        return false;
+    }
+    var start = 0;
+    for c,i in warnings {
+        if c != 0 { continue; }
+        reason.clear();
+        format(reason,"Theme '",name,"': ",warnings[start..i]);
+        hxlog::record(hxlog::WARN,"helix_view::theme",reason);
+        start = i+1;
+    }
+    if scope_exact(fresh,"ui.selection") < 0 {
+        err.append("Invalid theme: `ui.selection` required");
+        return false;
+    }
+    theme.name.clear();
+    theme.name.append(fresh.name);
+    theme.rainbow_length = fresh.rainbow_length;
+    theme.buckets = fresh.buckets;
+    theme.entries.clear();
+    theme.entries.append(fresh.entries);
+    true
+}
+
+fn load_theme(theme: Theme&, name: const u8[:]) -> bool {
+    var err: u8[>..] = [];
+    load_theme(theme,name,err)
 }
 
 // helix-view/src/theme.rs Config::choose. Keep the configured fallback

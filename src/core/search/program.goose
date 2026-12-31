@@ -5,6 +5,7 @@ namespace hxre;
 
 import std;
 import core.chars;
+import platform.linux;
 
 const IGNORE_CASE = 1;
 const MULTILINE = 2;
@@ -19,11 +20,9 @@ const AUTO_CASE = 128;
 const BYTE_MATCH = 256;
 
 const NFA_LIMIT = 10*1024*1024;
-// A single byte consumes one 32-byte state. The search setup costs
-// 208 bytes. Include our own accept instruction in the storage bound.
-const MAX_NODES = (NFA_LIMIT-208)/32+1;
+const MAX_STATES = NFA_LIMIT/32;
+const MAX_RANGES = 8*MAX_STATES;
 const MAX_DEPTH = 250;
-const MAX_REPEAT = MAX_NODES;
 
 enum Kind { Literal, Dot, Class, Look, Sequence, Choice, Repeat, Group, Split, Save, Accept }
 
@@ -142,9 +141,6 @@ root struct Program {
     size_error: bool = false,
     entry: i64 = 0,
     work: i64 = 0,
-    // Empty states used by the fork for bounded repetitions. Our
-    // instructions jump directly to the target instead.
-    exits: i64 = 0,
     min_bytes: i64 = 0,
     end_window: i64 = -1,
     literal: u8[>..] = [],
@@ -200,20 +196,29 @@ fn fail_size(p: Program&) {
     }
 }
 
+// A state takes at least 32 bytes in the fork. It shares the prefixes of
+// literal alternatives, so an ordinary search can need a few instructions
+// for each state. The larger budget of a workspace search leaves room.
+fn has_room<T>(p: const Program&, items: const T[:]) -> bool {
+    if items.len < 4096 { return true; }
+    let most = (if p.workspace { 10 } else { 4 })*MAX_STATES;
+    return items.len < min(most,unix::document_limit()/bytes_of(items[..1]).len);
+}
+
 fn add_node(p: Program&, node: Node) -> i64 {
-    if p.nodes.len >= MAX_NODES { fail_size(p); return -1; }
+    if !has_room(p,p.nodes) { fail_size(p); return -1; }
     p.nodes.push(node);
     return p.nodes.len - 1;
 }
 
 fn member(p: Program&, item: Member) -> i64 {
-    if p.members.len >= MAX_NODES { fail_size(p); return -1; }
+    if !has_room(p,p.members) { fail_size(p); return -1; }
     p.members.push(item);
     return p.members.len - 1;
 }
 
 fn emit(p: Program&, op: Op) -> i64 {
-    if p.ops.len >= MAX_NODES { fail_size(p); return -1; }
+    if !has_room(p,p.ops) { fail_size(p); return -1; }
     p.ops.push(op);
     return p.ops.len - 1;
 }
@@ -274,7 +279,7 @@ fn name_index(p: const Program&, name: const u8[:]) -> i64 {
 }
 
 fn add_group(p: Program&, name: const u8[:]) -> i64 {
-    if p.groups.len >= MAX_NODES { fail_size(p); return -1; }
+    if !has_room(p,p.groups) { fail_size(p); return -1; }
     if name.len > 0 {
         if 2*(p.named+1) > p.name_slots.len {
             let size = max(8,p.name_slots.len*2);

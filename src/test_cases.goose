@@ -70,6 +70,11 @@ fn fixture(s: const u8[:]) {
     if e.service_active { let _ = editor::service_tick(e); }
     var out: u8[>..] = [];
     editor::snapshot_json(e,out);
+    if json::member(root,"scroll") {
+        let vp = e.tree.nodes[e.tree.focus].vp;
+        out.pop_n(out.len-rfind(out,"}"));
+        format(out,",\"scroll\":[",vp.top,",",vp.wrap_offset,",",vp.left,"]}\n");
+    }
     write_stdout(out);
     if e.service_active { svc::stop(); }
     editor::release(e);

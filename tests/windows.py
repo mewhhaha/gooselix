@@ -18,6 +18,8 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import differential as d
+from clipboard_commands import clipboard_commands, install as install_clipboard
+from command_mix import closed_views, command_mix, remembered_columns
 from registers import register_cases
 from search_commands import search_commands, search_selections, selection_previews, motion_previews, open_regex_prompts
 from settings import setting_groups
@@ -26,8 +28,14 @@ from transforms import (
     adjacent_pairs, argument_commands, command_previews, encoding_commands, insert_edges,
     language_commands, shell_filters, transforms,
 )
+from viewport_mix import viewport_mix
 
 EXPECTED = {
+    "viewport_mix": "415d86e3b3ce7f94438f4fe4a84182691503f637bdbf7bc6429e2408ab25f8d6",
+    "clipboard_commands": "9c4560015c1c71f1776c67b698d36ab7473219de7ccac3ac1e7b84a4dd116dd1",
+    "closed_views": "9ff15b807bbc88104bedb87be586fd5d8c38e22dd8caf7cd85077bb3177b839b",
+    "command_mix": "02367baa11d6077ce0e2e612ca6c698a0afb520dcb6686e1576f23db23d66a31",
+    "remembered_columns": "0606ffbdb8c5111384b734990d2bc9389fe33f5a1de4f28943641afc33781bf2",
     "history_positions": "0f58b98ea713dd35cd60b206a2ee85706ebafda345f03a5261ece2f6a3fb9fe5",
     "mapped_modes": "19fc21e877ddce50b19dafc9dbabd5adf76485defffda85b70dc8a16ce95e885",
     "last_edits": "4ae300e2b8ad133451848adb0b33b3f0fa6754903148b26e8acbb4502ae1dc01",
@@ -38,7 +46,7 @@ EXPECTED = {
     "selection_previews": "f387823e7de07e923e56af7b1adb047ed124183a2049e6ebbaa1768f3df75d13",
     "search_commands": "26179fc8e8754df8cbf9f803b5f9100674450baa8b4c6f7fa87263a44fa2eb09",
     "search_selections": "9c20fcd064f02f1b658f7ad83351ccc57e81a6f373c69dab745198e8aec7d711",
-    "argument_commands": "e227753cd20bde2c6fce7690b97848ceb37faf80d18932817c3d11855fa67a0b",
+    "argument_commands": "eaf6ba3994f35c06b215cc0b11e224678e2505b4fab3439c23bc706fb5266f4a",
     "language_commands": "28beb0c501c9eaeb3e2a1d902f72d7392ec3aada4208a9c0a66d75cc26f7ef8d",
     "typed_options": "21aea99a96642948d55b906eac2c84c2a404fdf3f554f2de45f7fd5620c1ea08",
     "group_options": "b71997388dab8ac69b1488be3dade9b173e0a9da27f47bfb7f1b955594e71f6a",
@@ -82,7 +90,7 @@ def viewport_cases():
         yield case(pos, "".join(rng.choices(actions, k=rng.randint(2, 7))))
 
 
-def check(work, name, cases, oracle, expected=None):
+def check(work, name, cases, oracle, expected=None, fields=d.EDITOR_FIELDS):
     binary = ROOT / "build/test_cases"
     output = subprocess.check_output(
         [binary, "--allow-files", "/", "--allow-env", "*", "--"],
@@ -90,7 +98,7 @@ def check(work, name, cases, oracle, expected=None):
     )
 
     def project(state):
-        return [state[field] for field in d.EDITOR_FIELDS]
+        return [state[field] for field in fields]
 
     rows = [project(json.loads(line)) for line in output.splitlines()]
     assert len(rows) == len(cases)
@@ -274,10 +282,13 @@ def main():
         check(work, "mapped_modes", list(mapped_modes()), oracle)
         # Theme previews need the same bundled runtime on both sides.
         os.environ["HELIX_RUNTIME"] = str(ROOT / "runtime")
-        for group in [transforms, command_previews, encoding_commands, shell_filters, insert_edges,
-                      adjacent_pairs, language_commands, argument_commands, search_commands, search_selections,
+        for group in [closed_views, command_mix, remembered_columns, transforms, command_previews, encoding_commands,
+                      shell_filters, insert_edges, adjacent_pairs, language_commands, argument_commands, search_commands, search_selections,
                       selection_previews, motion_previews, open_regex_prompts]:
             check(work, group.__name__, list(group()), oracle)
+        check(work, "viewport_mix", list(viewport_mix()), oracle, fields=(*d.EDITOR_FIELDS, "scroll"))
+        os.environ["PATH"] = install_clipboard(work) + ":" + os.environ["PATH"]
+        check(work, "clipboard_commands", list(clipboard_commands()), oracle)
 
 
 if __name__ == "__main__":

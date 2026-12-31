@@ -69,7 +69,8 @@ fn save_locked(path: const u8[:], s: const Store&, err: u8[>..]&) -> bool {
     if data.len > MAX_SIDECAR_BYTES { return fail(err, "Review sidecar is too large"); }
     var meta = path::metadata(path);
     meta.mode = 384;
-    if !disk::replace(path, data, meta) { format(err, "Cannot save ", path); return false; }
+    var cause: u8[>..] = [];
+    if !disk::replace(path, data, meta, cause) { format(err, "Cannot save ", path); return false; }
     true
 }
 

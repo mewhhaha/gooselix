@@ -32,6 +32,7 @@ fn path_string(ptr: i64, len: i64, buf: u8[:]) -> bool {
 
 export fn hx_close(fd: i64) -> i64 { host_syscall(sys::CLOSE, fd, 0, 0, 0, 0, 0) }
 export fn hx_read(ptr: i64, len: i64, fd: i64) -> i64 { call(sys::READ, fd, span(ptr, len), len) }
+export fn hx_pread(ptr: i64, len: i64, fd: i64, at: i64) -> i64 { call(sys::PREAD64, fd, span(ptr, len), len, at) }
 export fn hx_write(ptr: i64, len: i64, fd: i64) -> i64 { call(sys::WRITE, fd, span(ptr, len), len) }
 
 export fn hx_poll(fd: i64, other: i64, events: i64, timeout: i64) -> i64 {
@@ -101,6 +102,7 @@ export fn hx_affinity() -> i64 {
 }
 
 export fn hx_pid() -> i64 { call(sys::GETPID) }
+export fn hx_euid() -> i64 { call(sys::GETEUID) }
 export fn hx_getcwd(ptr: i64, len: i64) -> i64 { call(sys::GETCWD, span(ptr,len),len) }
 
 export fn hx_mkdir(ptr: i64, len: i64) -> i64 {
@@ -149,6 +151,22 @@ export fn hx_opendir_at(ptr: i64, len: i64, parent: i64) -> i64 {
     return call(sys::OPENAT,parent,host_address(path[..]),sys::DIR_NOFOLLOW | 0x80000);
 }
 
+// Files of a repository are opened below a directory descriptor. A name
+// that must not be a symlink fails with ELOOP. Never wait for a pipe.
+export fn hx_open_at(ptr: i64, len: i64, parent: i64, follow: i64) -> i64 {
+    var path: u8[4096] = [0;4096];
+    if !path_string(ptr,len,path[..]) { return -22; }
+    return call(sys::OPENAT,parent,host_address(path[..]),0x80800 | (if follow != 0 { 0 } else { sys::NOFOLLOW }));
+}
+
+// Refer to a directory without the permission to list it (O_PATH). Names
+// below it cannot leave the tree that the caller descends into.
+export fn hx_enter_at(ptr: i64, len: i64, parent: i64) -> i64 {
+    var path: u8[4096] = [0;4096];
+    if !path_string(ptr,len,path[..]) { return -22; }
+    return call(sys::OPENAT,parent,host_address(path[..]),sys::DIR_NOFOLLOW | 0x280000);
+}
+
 export fn hx_getdents(ptr: i64, len: i64, fd: i64) -> i64 {
     return call(sys::GETDENTS64,fd,span(ptr,len),len);
 }
@@ -177,9 +195,13 @@ export fn hx_fstat(fd: i64, out: i64, size: i64) -> i64 {
 }
 
 export fn hx_readlink(ptr: i64, len: i64, out: i64, size: i64) -> i64 {
+    return hx_readlink_at(ptr,len,out,size,-100);
+}
+
+export fn hx_readlink_at(ptr: i64, len: i64, out: i64, size: i64, parent: i64) -> i64 {
     var path: u8[4096] = [0;4096];
     if !path_string(ptr,len,path[..]) { return -22; }
-    return call(sys::READLINKAT,-100,host_address(path[..]),span(out,size),size);
+    return call(sys::READLINKAT,parent,host_address(path[..]),span(out,size),size);
 }
 
 export fn hx_access(ptr: i64, len: i64, mode: i64) -> i64 {

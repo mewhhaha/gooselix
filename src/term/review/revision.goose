@@ -2,7 +2,7 @@
 // Inspect repository objects instead of depending on localized Git stderr.
 namespace review;
 
-import vcs.git;
+import term.review.git;
 import stdx.path;
 
 fn object_prefix(target: const u8[:], out: u8[>..]&) -> bool {
@@ -26,12 +26,12 @@ fn traversal_error(dir: const u8[:], target: const u8[:], err: u8[>..]&) -> bool
         number = n;
     }
     var commit: u8[>..] = [];
-    if !vcs::resolve(dir, target[..pos - 1], commit) { return false; }
+    if !resolve(dir, target[..pos - 1], commit) { return false; }
     var args: u8[>..] = [];
     var result: u8[>..] = [];
     if target[pos - 1] == '~' {
         format(args, "rev-list\x00--count\x00--first-parent\x00", commit);
-        if !vcs::git_line(dir, args, result) { return false; }
+        if !git_line(dir, args, result) { return false; }
         let count, valid = parse_int(result);
         if !valid || count < 1 || number < count { return false; }
         format(err, "delegate.traverse(NthAncestor(", number, ")) failed: \"", target[pos - 1..],
@@ -39,7 +39,7 @@ fn traversal_error(dir: const u8[:], target: const u8[:], err: u8[>..]&) -> bool
                " ancestors along the first parent and ancestor number ", number, " is out of range");
     } else {
         format(args, "rev-list\x00--parents\x00-1\x00", commit);
-        if !vcs::git_line(dir, args, result) { return false; }
+        if !git_line(dir, args, result) { return false; }
         var count = 0;
         for c in result { if c == ' ' { count++; } }
         if number <= count { return false; }
@@ -55,11 +55,11 @@ fn unresolved(dir: const u8[:], target: const u8[:], err: u8[>..]&) {
     var args: u8[>..] = [];
     format(args, "rev-parse\x00--verify\x00--end-of-options\x00", target);
     var oid: u8[>..] = [];
-    if vcs::git_line(dir, args, oid) && (oid.len == 40 || oid.len == 64) {
+    if git_line(dir, args, oid) && (oid.len == 40 || oid.len == 64) {
         args.clear();
         format(args, "cat-file\x00-t\x00", oid);
         var kind: u8[>..] = [];
-        if vcs::git_line(dir, args, kind) && (kind == "tree" || kind == "blob") {
+        if git_line(dir, args, kind) && (kind == "tree" || kind == "blob") {
             format(err, "Git revision '", target, "' is not a commit: Last encountered object ",
                    oid[..7], " was ", kind, " while trying to peel to commit");
             return;
@@ -82,37 +82,37 @@ fn unresolved(dir: const u8[:], target: const u8[:], err: u8[>..]&) {
 fn revision_error(file: const u8[:], target: const u8[:], err: u8[>..]&) -> bool {
     var root: u8[>..] = [];
     var actual: u8[>..] = [];
-    if !vcs::real_file(file, actual) { actual.clear(); actual.append(file); }
+    if !real_file(file, actual) { actual.clear(); actual.append(file); }
     let dir = path::parent(actual);
-    if !vcs::get_root(dir, root) {
+    if !get_root(dir, root) {
         format(err, "failed to discover git repo: Could not find a git repository in '", dir, "' or in any of its parents");
         return false;
     }
     var head: u8[>..] = [];
-    if !vcs::get_head_commit(file, head) {
+    if !get_head_commit(file, head) {
         var branch: u8[>..] = [];
-        if vcs::git_line(dir, "symbolic-ref\x00HEAD", branch) {
+        if git_line(dir, "symbolic-ref\x00HEAD", branch) {
             format(err, "Branch '", branch, "' does not have any commits");
             return false;
         }
     }
     var commit: u8[>..] = [];
-    if !vcs::resolve(dir, target, commit) {
+    if !resolve(dir, target, commit) {
         unresolved(dir, target, err);
         return false;
     }
     var args: u8[>..] = [];
     var base: u8[>..] = [];
     format(args, "merge-base\x00", head, "\x00", commit);
-    if !vcs::git_line(dir, args, base) {
+    if !git_line(dir, args, base) {
         format(err, "No common ancestor between HEAD and '", target,
                "': Could not find a merge-base between commits ", head, " and ", commit);
         return false;
     }
     args.clear();
-    format(args, "ls-tree\x00-z\x00", base, "\x00--\x00", vcs::basename(actual));
+    format(args, "ls-tree\x00-z\x00", base, "\x00--\x00", basename(actual));
     var listing: u8[>..] = [];
-    if vcs::git(dir, args, listing) {
+    if git(dir, args, listing) {
         let entry_kind = if starts_with(listing, "040000 tree ") { "Tree" }
                          else if starts_with(listing, "120000 blob ") { "Link" }
                          else if starts_with(listing, "160000 commit ") { "Commit" } else { "" };
@@ -126,7 +126,7 @@ fn revision_error(file: const u8[:], target: const u8[:], err: u8[>..]&) -> bool
             var ignored: u8[>..] = [];
             args.clear();
             format(args, "cat-file\x00-e\x00", hash);
-            if !vcs::git(dir, args, ignored) {
+            if !git(dir, args, ignored) {
                 format(err, "An object with id ", hash, " could not be found");
                 return false;
             }

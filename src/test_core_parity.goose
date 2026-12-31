@@ -41,6 +41,13 @@ fn regex(pattern: const u8[:], text: const u8[:], crlf: bool, out: u8[>..]&) {
     }
 }
 
+// Report whether the parser or the program size rejects an expression.
+fn regex_error(pattern: const u8[:], crlf: bool, out: u8[>..]&) {
+    var p = hxre::Program {};
+    var err: u8[>..] = [];
+    if !hxre::compile(p,pattern,false,crlf,err) { out.append(if p.size_error { "size" } else { "parse" }); }
+}
+
 // Groups of four directions and endpoints for normal, long and subwords,
 // followed by horizontal, vertical and paragraph moves / extensions.
 fn movement(op: i64, data: const u8[:], text: const u8[:], out: u8[>..]&) {
@@ -170,6 +177,8 @@ fn main() {
         if kind == "W" { hx::reflow_hard_wrap(rest,n,out); }
         else if kind == "I" {
             let _ = hx::increment(rest,n,out);
+        } else if kind == "E" {
+            regex_error(rest,n != 0,out);
         } else if kind == "D" {
             format(out,hx::auto_detect_indent_style(rest));
         } else if kind == "K" {

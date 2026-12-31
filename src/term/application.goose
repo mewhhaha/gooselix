@@ -128,6 +128,7 @@ fn route_key(e: Editor&, key: const u8[:]) {
         }
         if key == "esc" || key == "C-c" { return; }
     }
+    if e.service_dialog && popup_on_top(e) && popup_input(e,key) { return; }
     if e.service_dialog {
         if select_move(key,e.choice,e.candidates.len,e.picker_page,supersede) { return; }
         let choice = e.choice;
@@ -154,6 +155,7 @@ fn route_key(e: Editor&, key: const u8[:]) {
             return;
         }
     }
+    if !e.completion { e.menu_ranges.clear(); }
     let before = e.revision;
     let inserting = e.mode == Mode.Insert;
     let commands = e.insert_commands;
@@ -163,6 +165,7 @@ fn route_key(e: Editor&, key: const u8[:]) {
     }
     let filter = (waiting || (e.completion && e.completion_selected < 0)) && e.mode == Mode.Insert && filters(e,key);
     if e.completion && !filter && completion_input(e,key) {
+        e.follow = true;
         if e.revision != before { sync_services(e); }
         return;
     }
@@ -176,15 +179,19 @@ fn route_key(e: Editor&, key: const u8[:]) {
             sync_services(e);
         }
     }
-    let editing = e.picker.len == 0 && e.prompt_kind.len == 0;
     if key.len == 0 && repeating_insert(e) { repeat_entry(e); }
     else { handle_key(e,key); }
-    if editing { ensure_cursor(e); }
+    ensure_cursor(e);
+    refresh_panes(e);
     if e.root_changed {
         e.root_changed = false;
         var status: u8[>..] = [];
         status.append(e.status);
-        if change_workspace(e) && e.status.len == 0 { message(e,status); }
+        let dropped = e.project_settings || e.project_profiles;
+        if change_workspace(e) && (e.status.len == 0 || e.status == status) {
+            if dropped { status.append(", settings of the previous project no longer apply"); }
+            message(e,status);
+        }
     }
     if before != e.revision && e.mode == Mode.Insert && e.doc >= 0 && e.ranges.len > 0 {
         svc::stage_completion(cursor(e),e.ranges,e.primary,e.tree.focus);
@@ -238,13 +245,8 @@ fn run_keys(e: Editor&, keys: const u8[:]) -> bool {
     while p < keys.len && !e.quit {
         p = keys::parse_macro(keys,p,key);
         if p < 0 { fail(e,"Invalid key sequence"); break; }
-        e.more_keys = e.headless && p < keys.len;
         dispatch(e,key);
     }
-    e.more_keys = false;
-    // A key stream can end with an open prompt or a cursor motion.
-    // The returned selection must reflect the last complete preview.
-    if e.headless { let _ = regex_preview_tick(e,0); }
     return p >= 0;
 }
 
@@ -254,7 +256,7 @@ fn pasted(e: Editor&, data: const u8[:]) {
     if !encoding::valid_utf8(data) { fail(e,"Pasted text is not UTF-8"); return; }
     if e.picker.len > 0 {
         line::replace(e.query,e.picker_pos,e.picker_pos,e.picker_pos,data);
-        refilter(e,true);
+        query_edited(e,true);
     } else if e.prompt_kind.len > 0 {
         line::replace(e.prompt,e.prompt_pos,e.prompt_pos,e.prompt_pos,data);
         update_prompt(e);

@@ -118,6 +118,12 @@ def preview(s):
     assert "[+]" in s.screen.row(22), s.text()
     d.press("\x03")
     d.line(0, "fo")
+    # The replacement and its removal stay behind as one change.
+    d.press(ESC)
+    assert "[+]" in s.screen.row(22), s.text()
+    d.press("u")
+    d.line(0, "fo")
+    assert "[+]" not in s.screen.row(22), s.text()
 
 
 def lists(s):

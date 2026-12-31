@@ -46,6 +46,7 @@ fn show_popup(e: Editor&, title: const u8[:], body: const u8[:]) {
     e.popup.clear();
     e.popup.append(body);
     e.popup_offset = 0;
+    e.popup_over = e.picker.len > 0 || e.prompt_kind.len > 0;
 }
 
 fn set_theme(e: Editor&, name: const u8[:], specified: bool, preview: bool) {
@@ -59,12 +60,9 @@ fn set_theme(e: Editor&, name: const u8[:], specified: bool, preview: bool) {
         return;
     }
     var theme = tui::Theme {};
-    if !tui::load_theme(theme,name) {
-        if !preview {
-            var err: u8[>..] = [];
-            format(err,"Could not load theme: File not found for: ",name);
-            command_error(e,"theme",err);
-        }
+    var err: u8[>..] = [];
+    if !tui::load_theme(theme,name,err) {
+        if !preview { command_error(e,"theme",err); }
         return;
     }
     if !e.config.view.true_color && !tui::is_16_color(theme) {
@@ -74,6 +72,7 @@ fn set_theme(e: Editor&, name: const u8[:], specified: bool, preview: bool) {
             return;
         }
     }
+    tui::refresh_views(e.tree);
     if preview {
         e.prompt_theme.clear();
         e.prompt_theme.append(name);
@@ -95,10 +94,12 @@ fn command_goto(e: Editor&, number: i64, preview: bool) {
         let _ = remember(e.jumps[view],view,e.doc,e.prompt_ranges,e.prompt_primary);
     } else { push_jump(e); }
     if number == 0 { return; }
+    // The view follows every digit, not only the final line number.
     let pos = hx::line_pos(active_text(e),min(number-1,last_row(e)),e.docs[e.doc].revision);
     for &r in e.ranges { r = hx::put_cursor(active_text(e),r,pos,e.mode == Mode.Select); }
     normalize(e);
     e.follow = true;
+    ensure_cursor(e);
 }
 
 fn set_buffer_language(e: Editor&, name: const u8[:], supplied: bool) {
@@ -113,16 +114,15 @@ fn set_buffer_language(e: Editor&, name: const u8[:], supplied: bool) {
     set_language(e.docs[e.doc],id);
     detect_indent_and_line_ending(e.docs[e.doc],active_text(e));
     refresh_pairs(e);
-    changed(e);
+    refresh(e);
     hx::index_lines(active_text(e),e.docs[e.doc].revision);
 }
 
 fn typed_register(e: Editor&, cmd: const u8[:], arg: const u8[:], value: const u8[:], n: i64) {
     var msg: u8[>..] = [];
     if cmd == "clear-register" && n == 0 {
-        var ignored: u8[>..] = [];
-        let _ = clipboard::transfer(false,true,"",ignored);
-        let _ = clipboard::transfer(true,true,"",ignored);
+        clipboard::clear(false);
+        clipboard::clear(true);
         reg::clear(e.registers,-1);
         message(e,"All registers cleared");
         return;
@@ -135,10 +135,8 @@ fn typed_register(e: Editor&, cmd: const u8[:], arg: const u8[:], value: const u
     }
     if cmd == "clear-register" {
         var found = ch == '*' || ch == '+';
-        if found {
-            var ignored: u8[>..] = [];
-            let _ = clipboard::transfer(ch == '*',true,"",ignored);
-        } else {
+        if found { clipboard::clear(ch == '*'); }
+        else {
             for entry in e.registers.list {
                 if entry.name == ch && entry.items.end > entry.items.start { found = true; break; }
             }
@@ -148,10 +146,7 @@ fn typed_register(e: Editor&, cmd: const u8[:], arg: const u8[:], value: const u
         if found { message(e,msg); } else { fail(e,msg); }
         return;
     }
-    if !reg::set(e.registers,ch,value) {
-        register_write_error(e,ch,msg);
-        command_error(e,cmd,msg);
-    }
+    if !reg::set(e.registers,ch,value) { command_error(e,cmd,e.registers.error); }
 }
 
 fn typed_clipboard(e: Editor&, cmd: const u8[:], separator: const u8[:], custom: bool) {

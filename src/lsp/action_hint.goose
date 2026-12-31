@@ -73,6 +73,20 @@ fn reports_changed() -> bool {
     changed
 }
 
+fn show_action_hint(visible: bool) {
+    if automatic_action.visible == visible { return; }
+    automatic_action.visible = visible;
+    event::request_redraw(redraw);
+}
+
+// True when a value of the first list is absent from the second.
+fn missing_provider(ids: const i64[:], from: const i64[:]) -> bool {
+    for id in ids {
+        if !contains(from, id) { return true; }
+    }
+    false
+}
+
 fn poll_action_hints() {
     if !automatic_action.enabled { return; }
     let now = rpc::now();
@@ -83,9 +97,15 @@ fn poll_action_hints() {
         }
     }
     let moved = automatic_action.version != buffer.version || automatic_action.start != focus_start ||
-                automatic_action.end != focus_end || hint_providers != servers;
-    let reported = reports_changed();
-    if moved || reported {
+                automatic_action.end != focus_end;
+    let stopped = missing_provider(hint_providers, servers);
+    let started = missing_provider(servers, hint_providers);
+    hint_providers.clear();
+    hint_providers.append(servers);
+    // Stopping a server takes its reports along, but asks nobody again.
+    // The marker then stays until the selection or the text changes.
+    let reported = reports_changed() && !stopped;
+    if moved || started || reported {
         if automatic_action.waiting { let _ = wait_action_hints(true); }
         automatic_action.waiting = false;
         automatic_action.context++;
@@ -93,26 +113,17 @@ fn poll_action_hints() {
         automatic_action.start = focus_start;
         automatic_action.end = focus_end;
         automatic_action.version = buffer.version;
-        hint_providers.clear();
-        hint_providers.append(servers);
-        if moved && automatic_action.visible {
-            automatic_action.visible = false;
-            event::request_redraw(redraw);
-        }
+        if moved { show_action_hint(false); }
         event::schedule(automatic_action.timer, now, 200);
         return;
     }
     if automatic_action.waiting {
         if wait_action_hints(false) { return; }
         automatic_action.waiting = false;
-        if automatic_action.visible != automatic_action.found {
-            automatic_action.visible = automatic_action.found;
-            event::request_redraw(redraw);
-        }
+        show_action_hint(automatic_action.found);
     }
     if !event::due(automatic_action.timer, now) || focus_start < 0 || focus_end > snapshot_text().len { return; }
     let method = lsp_request::CodeActionRequest;
-    if servers.len == 0 { return; }
     for c in connections {
         if !lsp::supports(c.client, method) { continue; }
         var params: u8[>..] = [];
@@ -121,4 +132,5 @@ fn poll_action_hints() {
         let meta = rpc::Request { version: buffer.version, cursor: focus_cursor, context: automatic_action.context, .. };
         if rpc::request(c.wire, method, params, meta) > 0 { automatic_action.waiting = true; }
     }
+    if !automatic_action.waiting { show_action_hint(false); }
 }

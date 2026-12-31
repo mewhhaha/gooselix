@@ -1,0 +1,91 @@
+"""A language server with fixed answers for the scenarios of frames.py."""
+
+import json
+import sys
+
+WARNING = "an error message that is long enough to go past the edge of the screen for sure, yes it does"
+DIAGNOSTICS = [
+    (0, 0, 0, 5, 1, WARNING), (0, 6, 0, 10, 2, "warn here"), (1, 4, 1, 4, 3, "info\nsecond line"),
+    (2, 2, 2, 8, 4, "hint text 漢字 wide"), (3, 0, 4, 3, 1, "over several lines"),
+    (5, 0, 5, 3, 1, "unnecessary"), (6, 10, 6, 14, 2, "deprecated"), (6, 0, 6, 3, 1, "first"),
+    (6, 3, 6, 6, 3, "second"),
+]
+COLORS = [(0, 2, 1, 0, 0), (1, 3, 0, .5, 1), (1, 8, .2, .9, .1), (4, 0, 1, 1, 1)]
+HOVER = (
+    "# Title\n\nSome *text* and `code` with **bold** words that wrap around the popup quite a lot, #ff0000.\n\n"
+    "```frames\nfn foo(a: u8) -> u8 {\n\t1\n}\n```\n\n- one\n- two\n  - nested\n\n1. a\n2. b\n\n---\n\n> quote\n"
+)
+CAPABILITIES = {
+    "textDocumentSync": 1, "colorProvider": True, "inlayHintProvider": True, "hoverProvider": True,
+    "completionProvider": {"triggerCharacters": ["."]}, "signatureHelpProvider": {"triggerCharacters": ["("]},
+    "documentSymbolProvider": True, "documentHighlightProvider": True,
+}
+
+
+def span(line, start, last, end):
+    return {"start": {"line": line, "character": start}, "end": {"line": last, "character": end}}
+
+
+def symbol(name, kind, *area, children=()):
+    return {"name": name, "kind": kind, "range": span(*area), "selectionRange": span(*area),
+            "children": list(children)}
+
+
+ANSWERS = {
+    "initialize": {"capabilities": CAPABILITIES, "serverInfo": {"name": "frames"}},
+    "textDocument/documentColor": [
+        {"range": span(line, at, line, at + 1), "color": {"red": r, "green": g, "blue": b, "alpha": 1}}
+        for line, at, r, g, b in COLORS],
+    "textDocument/inlayHint": [
+        {"position": {"line": 0, "character": 5}, "label": ": u8", "kind": 1, "paddingLeft": True},
+        {"position": {"line": 2, "character": 3}, "label": "param:", "kind": 2, "paddingRight": True},
+        {"position": {"line": 2, "character": 5}, "label": "other 漢"}],
+    "textDocument/hover": {"contents": {"kind": "markdown", "value": HOVER}},
+    "textDocument/completion": [
+        {"label": "alpha", "kind": 3, "documentation": {"kind": "markdown", "value": "Doc of **alpha**"}},
+        {"label": "alphabet", "kind": 6, "detail": "detail text"},
+        {"label": "color", "kind": 16, "documentation": "#ff8800"},
+        {"label": "a_long_name_that_is_shortened_somewhere", "kind": 5, "deprecated": True}],
+    "textDocument/signatureHelp": {
+        "signatures": [
+            {"label": "fn foo(a: u8, b: u8)", "documentation": "Docs",
+             "parameters": [{"label": "a: u8"}, {"label": "b: u8"}]},
+            {"label": "fn foo(c: u8)"}],
+        "activeSignature": 0, "activeParameter": 1},
+    "textDocument/documentSymbol": [
+        symbol("alpha", 12, 0, 0, 2, 0, children=[symbol("beta", 13, 1, 0, 1, 3)])],
+    "textDocument/documentHighlight": [{"range": span(0, 0, 0, 5)}, {"range": span(3, 0, 3, 5)}],
+    "shutdown": None,
+}
+
+
+def send(message):
+    body = json.dumps({"jsonrpc": "2.0", **message}).encode()
+    sys.stdout.buffer.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+    sys.stdout.buffer.flush()
+
+
+def diagnostics():
+    for *area, severity, message in DIAGNOSTICS:
+        tags = {"unnecessary": [1], "deprecated": [2]}.get(message, [])
+        yield {"range": span(*area), "severity": severity, "message": message, "source": "frames", "tags": tags}
+
+
+def main():
+    source = sys.stdin.buffer
+    while header := source.readline():
+        while (line := source.readline()) != b"\r\n":
+            header = line if line.lower().startswith(b"content-length") else header
+        message = json.loads(source.read(int(header.split(b":")[1])))
+        method = message.get("method")
+        if method == "textDocument/didOpen":
+            send({"method": "textDocument/publishDiagnostics", "params": {
+                "uri": message["params"]["textDocument"]["uri"], "diagnostics": list(diagnostics())}})
+        elif method in ANSWERS:
+            send({"id": message["id"], "result": ANSWERS[method]})
+        elif method == "exit":
+            return
+
+
+if __name__ == "__main__":
+    main()

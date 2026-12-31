@@ -89,7 +89,7 @@ fn show_document(e: Editor&) -> bool {
     let r = svc::result.selections[0];
     if id == e.doc {
         select(e,r);
-        if replace { let _ = scroll(e,"align_view_center"); }
+        if replace { center_jump(e); }
     } else {
         let view = e.tree.focus;
         var index = state_index(e,view,id);
@@ -106,7 +106,7 @@ fn show_document(e: Editor&) -> bool {
     return true;
 }
 
-fn service_result(e: Editor&) {
+fn service_result(e: Editor&, late: bool = false) {
     defer { svc::clear_result(); }
     if svc::result.show_document {
         let success = show_document(e);
@@ -136,11 +136,16 @@ fn service_result(e: Editor&) {
     }
     if svc::has_workspace_edits() || svc::result.selections.len > 0 {
         if svc::result.push_jump { push_jump(e); }
+        let selecting = late && !svc::has_workspace_edits() && e.mode != Mode.Insert;
         let ok = service_edits(e);
         svc::edits_applied(ok);
         if !ok { return; }
-        if svc::result.center { let _ = scroll(e,"align_view_center"); }
+        // Selected references replace the selection when the answer
+        // arrives. The view follows them on the next key.
+        if selecting { e.follow = false; }
     }
+    // Every goto, picker and stack frame lands in the middle of the view.
+    if svc::result.center { center_jump(e); }
     if svc::result.show_diagnostic && (svc::result.path.len > 0 || svc::result.selections.len > 0) {
         let view = e.tree.focus;
         let at = cursor(e);
@@ -155,10 +160,7 @@ fn service_result(e: Editor&) {
             format(msg,"Yanked ",count,if count == 1 { " diagnostic" } else { " diagnostics" }," to register ");
             push_utf8(msg,name);
             message(e,msg);
-        } else {
-            register_write_error(e,name,msg);
-            command_error(e,"yank-diagnostic",msg);
-        }
+        } else { command_error(e,"yank-diagnostic",e.registers.error); }
     }
     if svc::result.prompt_kind.len > 0 || svc::result.prompt.len > 0 {
         let kind = if svc::result.prompt_kind.len > 0 { svc::result.prompt_kind[..] } else { "command_mode" };
@@ -232,8 +234,14 @@ fn invoke_service(e: Editor&, cmd: const u8[:], arg: const u8[:]) -> bool {
     }
     let handled = svc::command(cmd,arg,cursor(e),hx::lo(primary),hx::hi(primary));
     svc::prompt_active(e.prompt_kind.len > 0);
-    if svc::poll() { service_result(e); }
+    let immediate = svc::busy();
+    if svc::poll() { service_result(e,!immediate); }
     return handled;
+}
+
+fn completion_wait(e: const Editor&, timeout: i64) -> i64 {
+    if e.completion_due < 0 { return timeout; }
+    clamp((e.completion_due-clock_ns()+999999)/1000000,0,timeout)
 }
 
 fn service_tick(e: Editor&) -> bool {
@@ -255,7 +263,7 @@ fn service_tick(e: Editor&) -> bool {
     }
     svc::prompt_active(e.prompt_kind.len > 0);
     let changed = svc::poll();
-    if changed { service_result(e); sync_services(e); }
+    if changed { service_result(e,true); sync_services(e); }
     if save_tick(e) { sync_services(e); return true; }
     return changed;
 }
@@ -267,6 +275,22 @@ fn dismiss_completion(e: Editor&) {
     e.completion_items.clear();
     e.completion_selected = -1;
     svc::dismiss();
+}
+
+// The fork edits the document for a preview and edits it back when C-c
+// cancels it. A replacement leaves both in the history: the document stays
+// modified and the next undo has nothing visible to revert. A pure insertion
+// and its removal cancel out.
+fn record_cancelled_preview(e: Editor&) {
+    var edits: svc::Edit[>..] = [];
+    var replacement: u8[>..] = [];
+    if svc::completion_preview(e.completion_selected,replacement,edits) < 0 { return; }
+    let text = active_text(e);
+    var t = hx::Transaction {};
+    for edit in edits {
+        if edit.end > edit.start { hx::change(t,edit.start,edit.end,text[edit.start..edit.end]); }
+    }
+    if hx::prepare(t,text.len) { hx::record(e.history,e.docs[e.doc].branch,text,e.ranges,e.primary,t); }
 }
 
 // Keys that the open menu consumes before the editor sees them.
@@ -294,6 +318,7 @@ fn completion_move(e: Editor&, key: const u8[:]) -> bool {
         return true;
     }
     if key == "C-c" {
+        record_cancelled_preview(e);
         dismiss_completion(e);
         // Restoring the original selection retriggers any open signature
         // session, even when the completion had displaced its popup.

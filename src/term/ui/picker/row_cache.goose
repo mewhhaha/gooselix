@@ -28,10 +28,16 @@ fn prepare_rows(cache: RowCache&, title: const u8[:], pattern: const u8[:],
     }
 }
 
+// Only the first line of a cell is visible. See picker_lines.
+fn cell_width(value: const u8[:]) -> i64 {
+    let end = find(value,"\r");
+    span_width(value[..if end < 0 { value.len } else { end }])
+}
+
 // One slot per absolute result index and column. The stream may reorder
 // during a query, so always compare source text as well as coordinates.
 fn measure_item(cache: RowCache&, item: i64, column: i64, value: const u8[:]) -> i64,i64 {
-    if !cache.enabled || value.len > ROW_SOURCE_BYTES { return -1,text_width(value); }
+    if !cache.enabled || value.len > ROW_SOURCE_BYTES { return -1,cell_width(value); }
     cache.clock += 1;
     var replace = -1;
     // Every distinct item on a page maps to a distinct bucket. Adjacent
@@ -76,7 +82,7 @@ fn measure_item(cache: RowCache&, item: i64, column: i64, value: const u8[:]) ->
     entry.generation = -1;
     entry.source.clear();
     entry.source.append(value);
-    entry.width = text_width(value);
+    entry.width = cell_width(value);
     return replace,entry.width;
 }
 

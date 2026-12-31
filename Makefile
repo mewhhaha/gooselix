@@ -23,11 +23,11 @@ HOST_FLAGS = --library --target wasm-direct --wasm-memory64 --wasm-max-pages 128
 LINK_FLAGS = --backend $(BACKEND) --host $(BUILD)/host.wasm
 SRC := $(BUILD)/host-src/entry.goose $(shell find src -name '*.goose' ! -name 'test_*.goose') \
        theme.toml base16_theme.toml $(wildcard runtime/themes/*.toml) languages.toml \
-       $(wildcard runtime/queries/*/*.scm src/core/syntax/*.c) \
+       $(wildcard runtime/queries/*/*.scm src/tree_sitter/cc/*.txt) \
        runtime/tutor src/view/whatwg.bin src/view/chardetng.bin src/tui/goose_highlights.scm src/term/usage.txt Makefile
 UNITS := platform encoding transaction history snapshot languages core core_lines core_command_line core_fuzzy core_loader core_syntax \
          editor tui tui_color tui_preview tui_cursor grammar tree_sitter
-TESTS := $(addprefix $(BUILD)/test_,$(UNITS) keys codecs detector paths core_walk core_parity core_workspace cases config language_config services words writer lsp_types dap_types)
+TESTS := $(addprefix $(BUILD)/test_,$(UNITS) keys codecs detector paths core_walk core_parity core_workspace cases config language_config parser_core scanner query worker services words writer lsp_types dap_types store git)
 RUN_FLAGS := --allow-files / --allow-env '*' --
 PGO := $(BUILD)/pgo
 VARIANTS := $(BUILD)/native $(PGO)/instrumented $(PGO)
@@ -101,16 +101,22 @@ test: check all $(TESTS) $(BUILD)/xtask
 	$(PYTHON) -B tests/workspace_trust.py --binary $(BUILD)/test_core_walk
 	$(PYTHON) -B tests/core_parity.py
 	$(PYTHON) -B tests/core_branch_search.py
+	$(PYTHON) -B tests/search_commands.py
 	$(PYTHON) -B tests/core_prompt.py
 	$(PYTHON) -B tests/core_workspace.py
 	$(PYTHON) -B tests/windows.py
 	$(PYTHON) -B tests/unicode_editing.py
 	$(PYTHON) -B tests/configuration.py --binary $(BUILD)/test_config
+	$(PYTHON) -B tests/config_errors.py
 	$(PYTHON) -B tests/language_config.py --binary $(BUILD)/test_language_config
 	$(PYTHON) -B tests/grammar_config.py --binary $(BUILD)/test_grammar
 	$(PYTHON) -B tests/lsp_roots.py --binary $(BUILD)/test_language_config
 	$(PYTHON) -B tests/language_detection.py --binary $(BUILD)/test_languages
 	$(PYTHON) -B tests/query_inheritance.py --binary $(BUILD)/test_tree_sitter
+	$(PYTHON) -B tests/tree_sitter_core.py --binary $(BUILD)/test_parser_core
+	$(PYTHON) -B tests/tree_sitter_scanner.py --binary $(BUILD)/test_scanner
+	$(PYTHON) -B tests/tree_sitter_query.py --binary $(BUILD)/test_query
+	$(PYTHON) -B tests/tree_sitter_worker.py --binary $(BUILD)/test_worker
 	$(PYTHON) -B tests/keys.py
 	$(PYTHON) -B tests/debug_text.py
 	$(PYTHON) -B tests/codecs.py
@@ -135,11 +141,14 @@ test: check all $(TESTS) $(BUILD)/xtask
 	$(PYTHON) -B tests/picker_paths.py
 	GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/test_services)" $(PYTHON) -B tests/path_completion.py
 	$(PYTHON) -B tests/buffers.py --quick
+	$(PYTHON) -B tests/permissions.py
 	$(PYTHON) -B tests/repeat.py
 	$(PYTHON) -B tests/language_editing.py
 	GOOSELIX_WRITER_BIN="$(abspath $(BUILD)/test_writer)" $(PYTHON) -B tests/writes.py
 	$(PYTHON) -B tests/terminal.py
 	$(PYTHON) -B tests/tui_protocol.py
+	$(PYTHON) -B tests/frames.py
+	$(PYTHON) -B tests/prompt_paths.py
 	$(PYTHON) -B tests/lsp_types.py
 	$(PYTHON) -B tests/dap_types.py --binary $(BUILD)/test_dap_types
 	$(PYTHON) -B tests/lsp_arguments.py --binary $(BUILD)/test_services
@@ -157,9 +166,11 @@ test: check all $(TESTS) $(BUILD)/xtask
 	$(PYTHON) -B tests/services/words.py
 	$(PYTHON) -B tests/services/hunks.py
 	$(PYTHON) -B tests/services/diagnostic_sources.py
-	GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/test_services)" $(PYTHON) -B tests/services/git_filters.py
-	GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/test_services)" $(PYTHON) -B tests/services/git_clean.py
-	GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/test_services)" $(PYTHON) -B tests/services/rename_similarity.py
+	$(PYTHON) -B tests/services/git_filters.py --binary $(BUILD)/test_store
+	$(PYTHON) -B tests/services/git_store.py --binary $(BUILD)/test_store
+	$(PYTHON) -B tests/services/git_library.py --binary $(BUILD)/test_git
+	$(PYTHON) -B tests/services/git_clean.py --binary $(BUILD)/test_git
+	$(PYTHON) -B tests/services/rename_similarity.py --binary $(BUILD)/test_git
 	$(PYTHON) -B tests/services/snippets.py
 	$(PYTHON) -B tests/services/integration.py
 	$(PYTHON) -B tests/services/debug_sessions.py
@@ -207,16 +218,16 @@ bench-latency: all
 test-large: all test-limits
 	GOOSELIX_TEST_BIN="$(abspath $(BUILD)/hx)" $(PYTHON) -B tests/large.py --size-mib $(LARGE_MIB)
 
-# Networked, optional tests with pinned native grammars.
+# Networked, optional tests with pinned grammars.
 test-grammars test-grammars-extended: all $(BUILD)/test_cases $(BUILD)/test_core_indent $(BUILD)/xtask
 	tests/tui_tree_sitter.sh $(if $(filter test-grammars-extended,$@),extended)
-	GOOSELIX_TEST_GRAMMAR_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(PYTHON) -B tests/grammars.py
 	GOOSELIX_XTASK="$(abspath $(BUILD)/xtask)" GOOSELIX_TEST_GRAMMAR_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(PYTHON) -B tests/xtask.py
 	GOOSELIX_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(BUILD)/xtask $(RUN_FLAGS) query-check
 	GOOSELIX_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(BUILD)/xtask $(RUN_FLAGS) indent-check rust python javascript jsx $(if $(filter test-grammars-extended,$@),bash css go html json jsonc lua toml tsx typescript yaml)
 	GOOSELIX_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(BUILD)/xtask $(RUN_FLAGS) highlight-check rust python javascript jsx $(if $(filter test-grammars-extended,$@),bash go lua tsx typescript)
 	GOOSELIX_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(BUILD)/test_core_indent $(RUN_FLAGS)
 	GOOSELIX_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(PYTHON) -B tests/helix.py
+	$(PYTHON) -B tests/reference_spans.py --goose "$(BUILD)/xtask" --runtime "$(CURDIR)/build/ts_check/runtime"
 	if [ "$@" = test-grammars-extended ]; then $(PYTHON) -B tests/language_editing.py --runtime "$(CURDIR)/build/ts_check/runtime"; fi
 	+if [ "$@" = test-grammars-extended ]; then $(PYTHON) -B tests/core_syntax.py && $(PYTHON) -B tests/core_newlines.py && $(PYTHON) -B tests/core_editor.py && $(PYTHON) -B tests/core_inspect.py; fi
 
@@ -230,6 +241,7 @@ test-grammars-all: all $(BUILD)/xtask $(BUILD)/test_cases
 	$(BUILD)/hx --strict -g build
 	$(BUILD)/xtask $(RUN_FLAGS) query-check
 	$(PYTHON) -B tests/grammar_corpus.py --goose "$(BUILD)/xtask" --runtime "$(ALL_RUNTIME)"
+	$(PYTHON) -B tests/reference_spans.py --goose "$(BUILD)/xtask" --runtime "$(ALL_RUNTIME)"
 	$(PYTHON) -B tests/grammar_editing.py --runtime "$(ALL_RUNTIME)"
 	+$(PYTHON) -B tests/grammar_nodes.py --runtime "$(ALL_RUNTIME)"
 

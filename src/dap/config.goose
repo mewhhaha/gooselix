@@ -9,7 +9,7 @@ import stdx.string_list;
 import stdx.path;
 import loader.language_config;
 import loader.language_snapshot;
-import loader.language_debugger;
+import loader.language_schema;
 import loader.toml_tree;
 import loader.toml_json;
 import loader.toml_value;
@@ -81,7 +81,7 @@ fn configure(c: Config&, language: const u8[:], t: const toml::Tree&) {
         c.has_port_arg = builtin.port_arg.len > 0;
         c.absolute_paths = builtin.absolute_paths;
     } else {
-        if !langconfig::valid_debugger(t,id) { c.error.append("Invalid debug adapter configuration"); return; }
+        if !langconfig::validate(t,c.error) { return; }
         c.configured = true;
         c.name.append(toml::text(t,toml::field(t,id,"name",0)));
         c.transport.append(toml::text(t,toml::field(t,id,"transport",1)));

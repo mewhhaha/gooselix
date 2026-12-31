@@ -14,7 +14,7 @@ build/hx --tutor
 
 `make bootstrap` downloads checksum-pinned releases of `goosew` and [`wtime-aot`](https://github.com/mewhhaha/wtime) into `.tools/`. Skip it if both tools are already on your PATH. Normal builds and tests use the checked-in Goose sources and runtime data. Cargo is only needed for optional comparisons against the original editor.
 
-The build compiles the editor and its Linux host to memory64 WebAssembly, then uses wtime to link a standalone ELF. `build/hx` links to the `build/gooselix` launcher. Keep the launcher and `gooselix.elf` together. The launcher grants the editor access to files and environment variables with the caller’s permissions. Shell commands, formatters, language servers, debug adapters and native grammars run as the current user.
+The build compiles the editor and its Linux host to memory64 WebAssembly, then uses wtime to link a standalone ELF. `build/hx` links to the `build/gooselix` launcher. Keep the launcher and `gooselix.elf` together. The launcher grants the editor access to files and environment variables with the caller’s permissions. Shell commands, formatters, language servers and debug adapters run as the current user.
 
 ```sh
 build/gooselix src/main.goose:20:3
@@ -55,7 +55,7 @@ To override the built-in languages, add a `languages.toml` file under `$XDG_CONF
 
 The distribution includes the fork’s language definitions, themes, Tree-sitter queries and tutor. Both `hx --tutor` and `:tutor` look for a file named `tutor` in the runtime directories before using the bundled copy. The lesson opens in a scratch buffer. Use `:write my-lesson.txt` to keep your edits.
 
-For structural syntax features, fetch and compile the grammars you use. This requires Git, curl, tar and a C/C++ toolchain.
+For structural syntax features, fetch and compile the grammars you use. Fetching requires Git. The editor compiles grammars itself, without a C toolchain.
 
 ```sh
 export GOOSELIX_GRAMMARS=rust,python,html,javascript
@@ -63,9 +63,9 @@ build/hx -g fetch
 build/hx -g build
 ```
 
-Use `--strict` with either grammar command to fail the command if any grammar fails. Grammar sources can run native code. These commands skip a project's `.helix/languages.toml` unless its current contents have been approved with `:workspace-trust`.
+Use `--strict` with either grammar command to fail the command if any grammar fails. These commands skip a project's `.helix/languages.toml` unless its current contents have been approved with `:workspace-trust`.
 
-The default native grammar directory is under `$XDG_CONFIG_HOME/gooselix/runtime` (normally `~/.config/gooselix/runtime`). Set `GOOSELIX_RUNTIME` to choose another location. `HELIX_RUNTIME` is the secondary installation override. The editor can [combine runtime files](docs/terminal.md#optional-native-grammars) from multiple locations, including your Helix configuration directory. Omitting the filter selects the grammar set in `languages.toml`. The grammar build compiles a small C bridge for the native Tree-sitter ABI. It runs in a separate process. Without installed grammars the editor uses fallback highlighting and text-based editing.
+The default grammar directory is under `$XDG_CONFIG_HOME/gooselix/runtime` (normally `~/.config/gooselix/runtime`). Set `GOOSELIX_RUNTIME` to choose another location. `HELIX_RUNTIME` is the secondary installation override. The editor can [combine runtime files](docs/terminal.md#optional-grammars) from multiple locations, including your Helix configuration directory. Omitting the filter selects the grammar set in `languages.toml`. The Tree-sitter parser and query engine are ported to Goose and run in separate worker processes. Without installed grammars the editor uses fallback highlighting and text-based editing.
 
 ## Noninteractive editing
 
@@ -109,11 +109,11 @@ The offline suite uses Git, a shell, a pseudo-terminal, and local loopback socke
 ### Implementation guides
 
 - [Editing core and differential testing](docs/core.md)
-- [Terminal, themes, and native syntax support](docs/terminal.md)
+- [Terminal, themes, and syntax support](docs/terminal.md)
 - [Language servers, debugging, Git and local review](docs/services.md)
 
 ## Compatibility
 
 This is a working port under development. The Linux hosts target x86-64 and AArch64. macOS and Windows backends are outside the current build. The editor uses UTF-8 buffers with an incremental line index and transaction history. Performance on very large documents can differ from Helix’s Ropey implementation. The [build settings](docs/porting.md#building-and-debugging) determine the size limits for open buffers and undo history. Configuration, terminal protocols, syntax fallbacks, external tools and language-server extensions can also differ. Run `--health` to see which tools are available locally.
 
-The code and Helix-derived assets retain the [Mozilla Public License 2.0](LICENSE). Additional notices accompany the [themes](runtime/themes/licenses), [Unicode data](src/core/LICENSE.unicode), [encoding tables](src/view/LICENSE-encoding_rs), [encoding detection](src/view/LICENSE-chardetng), [regex data](src/core/search/LICENSE.regex), [diff algorithms](src/core/diff/LICENSE-APACHE), [CSS color parser](src/term/ui/color/LICENSE-MIT), [polar color math](src/term/ui/color/LICENSE-Arm), [LSP types](src/lsp_types/LICENSE-MIT), [Goose JSON tree](src/stdx/LICENSE-goose), and [wtime digest implementation](src/stdx/wtime/LICENSE-MIT).
+The code and Helix-derived assets retain the [Mozilla Public License 2.0](LICENSE). Additional notices accompany the [themes](runtime/themes/licenses), [Unicode data](src/core/LICENSE.unicode), [encoding tables](src/view/LICENSE-encoding_rs), [encoding detection](src/view/LICENSE-chardetng), [regex data](src/core/search/LICENSE.regex), [diff algorithms](src/core/diff/LICENSE-APACHE), [Git library](src/git/LICENSE-gitoxide), [CSS color parser](src/term/ui/color/LICENSE-MIT), [polar color math](src/term/ui/color/LICENSE-Arm), [TOML grammar](src/loader/LICENSE-toml_parser), [LSP types](src/lsp_types/LICENSE-MIT), [Goose JSON tree](src/stdx/LICENSE-goose), [Tree-sitter](src/tree_sitter/LICENSE-tree-sitter) and the [grammars of its tests](tests/tree_sitter_core), and [wtime digest implementation](src/stdx/wtime/LICENSE-MIT).

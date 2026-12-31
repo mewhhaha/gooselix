@@ -1,6 +1,7 @@
 namespace sys;
 
 let READ: i64 = 0;
+let PREAD64: i64 = 17;
 let WRITE: i64 = 1;
 let CLOSE: i64 = 3;
 let IOCTL: i64 = 16;
@@ -10,11 +11,13 @@ let MKDIRAT: i64 = 258;
 let OPENAT: i64 = 257;
 let GETDENTS64: i64 = 217;
 let DIR_NOFOLLOW: i64 = 0x30000; // O_DIRECTORY | O_NOFOLLOW
+let NOFOLLOW: i64 = 0x20000; // O_NOFOLLOW
 let GETCWD: i64 = 79;
 let CHDIR: i64 = 80;
 let SCHED_GETAFFINITY: i64 = 204;
 let GETPID: i64 = 39;
 let GETUID: i64 = 102;
+let GETEUID: i64 = 107;
 let SETPGID: i64 = 109;
 let KILL: i64 = 62;
 let PIPE2: i64 = 293;

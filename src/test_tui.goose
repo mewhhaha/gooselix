@@ -322,8 +322,8 @@ fn test_input() {
     assert(tui::decode("\x1b[4",false,key) == 0);
     assert(tui::decode("\x1b[At",false,key) == 3 && key == "up");
     assert(tui::decode("\xe2\x82",false,key) == 0);
-    assert(tui::decode("\xe2\x82x",false,key) == 2 && key == "�");
-    assert(tui::decode("\x1b\x1b",true,key) == 1 && key == "esc");
+    assert(tui::decode("\xe2\x82x",false,key) == 2 && key.len == 0);
+    assert(tui::decode("\x1b\x1b",true,key) == 2 && key == "esc");
     var decoder = tui::InputDecoder {};
     for event in [paste,"\x1b]10;rgb:0/1/aA23\x07","\x1b]4;1;rgb:0/1/2\x1b\\",
                   "\x1bP>|WezTerm 20240402\x1b\\","\x1bP1+r544e=787465726d\x1b\\",
@@ -2693,8 +2693,11 @@ fn test_disjoint_views() {
 fn dump_themes() {
     var theme = tui::Theme {};
     let none: tui::ThemeDirectory[0] = [];
+    var warnings: u8[>..] = [];
+    var err: u8[>..] = [];
     for source in tui::THEME_SOURCES {
-        assert(tui::resolve_theme(theme,source.name,"",false,none));
+        assert(tui::resolve_theme(theme,source.name,"",false,none,warnings,err));
+        assert(warnings.len == 0);
         for &entry in theme.entries {
             let style = entry.style;
             print(source.name,"|",entry.name,"|",style.fg,"|",style.bg,"|",

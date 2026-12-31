@@ -1,6 +1,6 @@
-// Wtime cannot dlopen native libraries. A bounded pool of children owns
-// the native parser handles. Each receives only text and query byte strings,
-// and returns serialized syntax data. No helper is needed for plain editing.
+// A bounded pool of forked children owns the parsers, one grammar each. A
+// child receives only text and query byte strings, and returns serialized
+// syntax data. Plain editing needs none.
 namespace ts;
 import os;
 import core.syntax;
@@ -11,6 +11,7 @@ import platform.linux;
 import stdx.path;
 import loader.grammar;
 import loader.runtime;
+import tree_sitter.worker;
 
 const MAX_PAYLOAD = 33554432;
 const MAX_SOURCE = 1073741824;
@@ -100,7 +101,7 @@ fn document_for(revision: i64) -> i64 {
     -1
 }
 
-// Each helper retains one incremental tree. Macro token trees, fenced
+// Each worker retains one incremental tree. Macro token trees, fenced
 // examples and picker previews can have the same language as the open
 // buffer. Keep them from replacing the document's tree on every scroll.
 fn parser_role(revision: i64, injected: bool = false) -> i64 {
@@ -134,16 +135,6 @@ struct Parser {
 }
 
 var parsers: Parser[>..] = [];
-var helper: u8[>..] = [];
-var checked: bool = false;
-struct Origin { row: i64 = 0, column: i64 = 0 }
-var source_limit: i64 = 0;
-var incremental: bool = false;
-var capture_order: bool = false;
-var document_coordinates: bool = false;
-var subtree_sizes: bool = false;
-var rainbow_parents: bool = false;
-var legacy_node_seek: bool = false;
 var reply: u8[>..] = [];
 var last_error: u8[>..] = [];
 var generation: i64 = 0;
@@ -178,58 +169,20 @@ fn shutdown() {
     invalidate();
     for p in parsers { if p.handle > 0 { proc::close(p.handle); } }
     parsers.clear();
-    helper.clear();
-    checked = false;
-    source_limit = 0;
 }
 
-fn installed() -> bool {
-    if !checked {
-        checked = true;
-        incremental = false;
-        capture_order = false;
-        document_coordinates = false;
-        rainbow_parents = false;
-        subtree_sizes = false;
-        legacy_node_seek = false;
-        for &root in runtime::roots() {
-            helper.clear();
-            helper.append(root.path);
-            let base = helper.len;
-            // Older parsers remain usable until the next -g build.
-            for name in [grammar::EXECUTABLE,grammar::EDIT_EXECUTABLE,grammar::CAPTURE_EXECUTABLE,
-                         grammar::POSITION_EXECUTABLE,grammar::PARENT_EXECUTABLE,
-                         grammar::PREVIOUS_EXECUTABLE,grammar::LEGACY_EXECUTABLE] {
-                helper.pop_n(helper.len-base);
-                format(helper,"/grammars/",name);
-                if unix::hx_access(helper,1) == 0 {
-                    let current = name == grammar::EXECUTABLE;
-                    source_limit = min(unix::document_limit(),if current { MAX_SOURCE } else { MAX_PAYLOAD });
-                    incremental = current || name == grammar::EDIT_EXECUTABLE;
-                    capture_order = incremental || name == grammar::CAPTURE_EXECUTABLE;
-                    document_coordinates = capture_order || name == grammar::POSITION_EXECUTABLE;
-                    rainbow_parents = document_coordinates || name == grammar::PARENT_EXECUTABLE;
-                    subtree_sizes = name != grammar::LEGACY_EXECUTABLE;
-                    legacy_node_seek = !rainbow_parents;
-                    return true;
-                }
-            }
-        }
-        helper.clear();
-    }
-    helper.len > 0
-}
+fn source_limit() -> i64 { min(unix::document_limit(),MAX_SOURCE) }
 
 fn resolve_grammar(id: i64) -> const u8[:] {
     let profile = syntax::language(id);
     return if profile.grammar.len > 0 { profile.grammar } else { profile.name };
 }
 
-fn library_path(name: const u8[:], args: u8[>..]&) -> bool {
-    if !grammar::identifier(name) || !installed() { return false; }
+fn grammar_path(name: const u8[:], out: u8[>..]&) -> bool {
+    if !grammar::identifier(name) { return false; }
     var relative: u8[>..] = [];
-    format(relative,"grammars/",name,".so");
-    runtime::locate(relative,args)
+    format(relative,"grammars/",name,".tsg");
+    runtime::locate(relative,out)
 }
 
 // Finding injection candidates should not evict the host parser before
@@ -246,7 +199,7 @@ fn available(language: i64) -> bool {
     }
     if failed { return false; }
     var path: u8[>..] = [];
-    if library_path(resolve_grammar(language),path) { return true; }
+    if grammar_path(resolve_grammar(language),path) { return true; }
     if parsers.len < 512 {
         parsers.push(Parser { language: language, handle: -1, .. });
     }
@@ -254,12 +207,13 @@ fn available(language: i64) -> bool {
 }
 
 fn start(language: i64) -> i64 {
-    let name = resolve_grammar(language);
-    var args: u8[>..] = [];
-    if !library_path(name,args) { return -1; }
-    args.append("\0tree_sitter_");
-    for ch in name { args.push(if ch == '-' { '_' } else { ch }); }
-    return proc::spawn(helper,args,"");
+    var file: u8[>..] = [];
+    if !grammar_path(resolve_grammar(language),file) { return -1; }
+    var fd: i32[1] = [-1];
+    let pid = unix::hx_writer_start(fd[..]);
+    if pid < 0 { return pid; }
+    if pid == 0 { tsworker::run(fd[0],file); }
+    return proc::track(proc::Child { pid: pid, io: fd[0], err: -1, .. });
 }
 
 fn parser_for(language: const u8[:], role: i64 = DOCUMENT, revision: i64 = -1) -> i64 {
@@ -267,7 +221,7 @@ fn parser_for(language: const u8[:], role: i64 = DOCUMENT, revision: i64 = -1) -
 }
 
 fn parser_for(language: i64, role: i64 = DOCUMENT, revision: i64 = -1) -> i64 {
-    if language < 0 || !installed() { return -1; }
+    if language < 0 { return -1; }
     let document = if role == DOCUMENT { document_for(revision) } else { -1 };
     let source = failure_revision(role,revision);
     if parser_delayed(language,role,document,source) { return -1; }
@@ -411,14 +365,13 @@ fn unchanged_prefix(before: i64, revision: i64, old_size: i64, size: i64) -> i64
 
 // An editor transaction preserves every byte before the first edit
 // and after the last edit. Across a burst, intersect those regions.
-// The tree in the helper still belongs to p.revision until the next
+// The tree in the worker still belongs to p.revision until the next
 // query actually sends the changed span and receives a reply.
 fn advance_document(before: i64, revision: i64, old_size: i64, size: i64, first: i64, tail: i64) {
     if before < 0 || revision < 0 || revision == before ||
        first < 0 || tail < 0 || first+tail > min(old_size,size) { return; }
     recent_edits[edit_count%RECENT_EDITS] = SourceEdit { before,revision,old_size,size,first };
     edit_count += 1;
-    if !incremental { return; }
     for &p in parsers {
         if p.handle <= 0 || p.role != DOCUMENT || p.revision < 0 { continue; }
         if p.change.revision == before && p.change.size == old_size {
@@ -435,12 +388,12 @@ fn advance_document(before: i64, revision: i64, old_size: i64, size: i64, first:
 
 fn request_ranges(language: i64, text: const u8[:], kind: const u8[:],
            first: i64, past: i64, revision: i64, ranges: const Span[:], base: i64, layer_id: i64 = -1,
-           branch_limit: i64 = -1, injected: bool = false, origin: Origin = Origin {}) -> bool {
+           branch_limit: i64 = -1, injected: bool = false) -> bool {
     last_error.clear();
     if cancelled() { return false; }
     let id = slot(kind);
     if id < 0 || first < 0 || first > past || past > text.len { return false; }
-    if !installed() || text.len > source_limit { return false; }
+    if text.len > source_limit() { return false; }
     let index = parser_for(language,parser_role(revision,injected),revision);
     if index < 0 { return false; }
     let p .= parsers[index];
@@ -459,7 +412,7 @@ fn request_ranges(language: i64, text: const u8[:], kind: const u8[:],
     let reuse = (revision >= 0 && p.revision == revision && ranges.len == 0) ||
                 (layer_id >= 0 && p.layer_id == layer_id);
     let change = p.change;
-    let patch = incremental && !reuse && p.role == DOCUMENT && p.revision >= 0 &&
+    let patch = !reuse && p.role == DOCUMENT && p.revision >= 0 &&
                 revision >= 0 && change.revision == revision && change.size == text.len &&
                 ranges.len == 0 && base == 0 && change.first+change.tail > 20;
     let start = if patch { change.first } else { 0 };
@@ -472,17 +425,16 @@ fn request_ranges(language: i64, text: const u8[:], kind: const u8[:],
     put_u32(header,if id == 0 && branch_limit >= 0 { 2147483648 + min(300000,branch_limit) } else { past });
     put_u32(header,if reuse { 4294967295 } else if patch { 2147483648 + end-start } else { text.len });
     put_u32(header,query.len);
-    // Give embedded parsers absolute document coordinates without
-    // transmitting any source outside this layer. Even a single included
-    // range needs an explicit start when the first token is not byte zero.
-    let shifted = document_coordinates && injected && !reuse && base > 0;
+    // Give embedded parsers absolute document offsets without transmitting
+    // any source outside this layer. tree-house gives each injection explicit
+    // ranges, even a single one, and the parser treats their ends differently
+    // from the end of a document.
+    let embedded = injected && !reuse;
     var encoded: u8[>..] = [];
-    if shifted {
-        if base > source_limit-text.len { return false; }
+    if embedded {
+        if base > source_limit()-text.len { return false; }
         put_u32(header,2147483648+max(1,ranges.len));
         put_u32(encoded,base);
-        put_u32(encoded,origin.row);
-        put_u32(encoded,origin.column);
         if ranges.len == 0 { put_u32(encoded,0); put_u32(encoded,text.len); }
     } else { put_u32(header,if reuse { 0 } else { ranges.len }); }
     if patch {

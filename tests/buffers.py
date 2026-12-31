@@ -469,6 +469,18 @@ def navigation():
     yield from open_multiple(["gd", "gD", "gy", "gi", "gr"], wait=True)
 
 
+def last_modified():
+    """`gm` only returns to buffers whose text was replaced since their last visit."""
+    commands = ["lang make", "lang text", "sort", "format", "reflow 200", "line-ending crlf", "encoding utf-16le",
+                "indent-style 2", "reload", "w", "set-register a b", "earlier 1", "later 1", "sh echo a", "pipe cat"]
+    edits = ["", "R", "&", "d", "J", "yR", "~~", "xdu", "xduU", "iX<backspace><esc>", "<gt>", "<lt>", "i<esc>"]
+    for edit, visit in itertools.product(
+        edits + [command(name) for name in commands],
+        ["gm", ":o b.txt<ret>gm", ":o b.txt<ret>gaJ:o Makefile<ret>gmgm"],
+    ):
+        yield dict(files=["a.txt"], split="vsplit", keys=edit + visit.replace(" ", "<space>"))
+
+
 def long_paths():
     """Linux limits one component to 255 bytes, regardless of scalar count."""
     block = "a" * 256
@@ -499,6 +511,26 @@ def nul_paths():
         yield dict(files=["a.txt", "b.txt"], split="vsplit", keys=keys)
 
 
+def replacements():
+    """Save over files that are not open. Only a newer file needs an exclamation mark."""
+    prefixes = ["", "iX<esc>", ":w saved.txt<ret>", ":w b.txt<ret>", ":w saved.txt<ret>:w b.txt<ret>",
+                ":mv c.txt<ret>", ":mv! c.txt<ret>", ":n<ret>iY<esc>", ":tutor<ret>", ":o new.txt<ret>"]
+    writes = ["w", "w!", "wbc", "wbc!", "w --no-format"]
+    targets = ["b.txt", "newer.txt", "a.txt", "saved.txt", "nest/d.txt", "nest", ".", "c.txt"]
+    for prefix, target, suffix in itertools.product(prefixes, targets, ["", ":w<ret>", ":w a.txt<ret>"]):
+        # The other buffer is still open after these. Saving over it is refused.
+        if prefix[:2] in (":n", ":t", ":o") and "a.txt" in target + suffix:
+            continue
+        # Whether the folder is newer than the last save depends on the clock tick.
+        if ":w" in prefix and target == ".":
+            continue
+        # The fork lets a buffer without a file take over another file's path.
+        for op in writes if prefix.startswith(":o") else writes + ["mv", "mv!"]:
+            yield dict(files=["a.txt"], split="", keys=prefix + command(op + " " + target) + suffix)
+    for op, target in itertools.product(writes, ["/dev/null", "/", "/dev", "/dev/full"]):
+        yield dict(files=["a.txt"], split="", keys=command(op + " " + target))
+
+
 def quoted_paths():
     """Commands echo some file names literally and debug-quote others."""
     parts = [
@@ -524,6 +556,9 @@ def quoted_paths():
 # Each digest covers the complete projected Rust states, including disk contents.
 # The mixed digest uses the focused pane for the variable reload/undo case.
 EXPECTED = {
+    "replacements": "059c7c2fe52a741f80bf07d753f68b86b84c96d4869f3f6b76b427a55599fc1a",
+    "last_modified": "8757a87d869b5e78d0c4bff90eac9141dc09c8e3f5961323b887bfd794eccaf3",
+    "overwrites": "508d0cec92a227e82adab283a8c544bef78e592e2195b69a26bbee3de39d8d0f",
     "goto_files": "6676e3202c0a9dd365011a2ad145598054e680090a6dde40d386d6dd1a2f982e",
     "links": "a11d4e57499bdf03e0bd5a0065bfb44dbd4d082168fac11824f05d362a8f4cc7",
     "configuration_edits": "7a99f566dd6995cadc6b7d938e3c1b0458b00716bf873dbe17f2a23123feeda3",
@@ -615,6 +650,7 @@ def main():
             verify("destinations", focus, oracle, work)
             locations = list(read_commands())[::96] + list(open_commands())[::96]
             verify("locations", locations, oracle, work)
+            verify("overwrites", list(replacements())[::29], oracle, work)
             verify("links", list(goto_files())[::23], oracle, work)
             verify("layered", list(settings_commands())[::41], oracle, work)
             verify("refresh", list(configuration_edits())[::19], oracle, work)
@@ -628,6 +664,7 @@ def main():
             verify("encoded", list(encoded()), oracle, work)
             verify("file_arguments", list(file_arguments()), oracle, work)
             verify("write_arguments", list(write_arguments()), oracle, work)
+            verify("replacements", list(replacements()), oracle, work)
             verify("quoted_paths", list(quoted_paths()), oracle, work)
             verify("nul_paths", list(nul_paths()), oracle, work)
             verify("long_paths", list(long_paths()), oracle, work)
@@ -635,6 +672,7 @@ def main():
             verify("open_commands", list(open_commands()), oracle, work)
             verify("goto_files", list(goto_files()), oracle, work)
             verify("navigation", list(navigation()), oracle, work)
+            verify("last_modified", list(last_modified()), oracle, work)
 
 
 if __name__ == "__main__":

@@ -35,15 +35,25 @@ import lsp.result;
 import lsp.edits;
 import view.workspace_edit;
 
+let IRREGULAR_FILE = "path must be a regular file, symlink, or directory";
+
+// On failure the status is the text of Helix's DocumentOpenError. Commands
+// add their own context to it.
 fn read_document(e: Editor&, name: const u8[:], meta: path::Metadata, preferred: const u8[:],
                  text: u8[>..]&, label: u8[>..]&, bom: bool&, active: bool = false) -> bool {
-    if !path::regular(meta) { fail(e,"path must be a regular file, symlink, or directory"); return false; }
+    if !path::regular(meta) { fail(e,IRREGULAR_FILE); return false; }
     if meta.size < 0 || meta.size > unix::document_limit() {
         fail(e,"File exceeds the document size limit for this build");
         return false;
     }
     var start = if active { hx::window_prefix(meta.size,unix::document_limit()) } else { 0 };
-    if !disk::read_prefixed(name,meta,text,start) { fail(e,"Failed to read file"); return false; }
+    let status = disk::read_prefixed(name,meta,text,start);
+    if status < 0 {
+        var reason: u8[>..] = [];
+        path::os_error(reason,status);
+        fail(e,reason);
+        return false;
+    }
     let decoded = if active { encoding::decode_window(text,preferred,label,bom,start) }
                   else { encoding::decode_in_place(text,preferred,label,bom) };
     if !decoded {
@@ -84,8 +94,8 @@ fn load_document(e: Editor&, file: const u8[:]) -> i64 {
     if id < 0 { return -1; }
     hxlog::record(hxlog::INFO,"helix_view::document",if meta.exists { "Opened " } else { "New file " },name);
     let doc .= e.docs[id];
-    doc.last_disk = meta;
-    doc.readonly = disk::readonly(name,meta);
+    if meta.exists { doc.last_disk = meta; }
+    doc.readonly = disk::readonly(name);
     // An explicit charset determines the output encoding and clears
     // the output BOM flag. The decoder still honors a BOM on input.
     doc.bom = bom && preferred.len == 0;
@@ -94,9 +104,13 @@ fn load_document(e: Editor&, file: const u8[:]) -> i64 {
     return id;
 }
 
-fn open_path(e: Editor&, file: const u8[:], pos: hx::Position, split: i64 = 0) -> bool {
+// The caller explains why a file did not open. An empty reason means that
+// an earlier save failed, which the status already reports.
+fn open_path(e: Editor&, file: const u8[:], split: i64, reason: u8[>..]&) -> bool {
     if !resolve_pending_path(e,file) { return false; }
-    return open_resolved(e,file,pos,split);
+    if open_resolved(e,file,hx::Position {},split) { return true; }
+    reason.append(e.status);
+    return false;
 }
 
 // A server callback already owns the result slot used for save actions.
@@ -158,6 +172,7 @@ fn visit_document(e: Editor&, visit: BufferVisit&, id: i64) {
     visit.vp = e.tree.nodes[view].vp;
     let access = e.docs[id].last_access;
     activate(e,view,id);
+    e.mode = Mode.Normal;
     e.docs[id].last_access = access;
 }
 
@@ -168,15 +183,13 @@ fn finish_visit(e: Editor&, visit: BufferVisit&) {
     e.follow = visit.follow;
 }
 
-fn reload(e: Editor&, all: bool = false) -> bool {
-    if !wait_for_saves(e,e.doc) { return false; }
+fn reload(e: Editor&) -> bool {
     let doc = e.docs[e.doc];
     if doc.path.len == 0 { return true; }
     let meta = path::metadata(doc.path);
     if !meta.exists {
         var short: u8[>..] = [];
         var msg: u8[>..] = [];
-        if !all { msg.append("'reload': "); }
         msg.append("can't find file to reload from ");
         debug::quoted(msg,path::display(doc.path,e.cwd,short));
         fail(e,msg);
@@ -192,7 +205,7 @@ fn reload(e: Editor&, all: bool = false) -> bool {
     let updated .= e.docs[e.doc];
     updated.last_disk = meta;
     updated.branch.saved = updated.branch.current;
-    updated.readonly = disk::readonly(doc.path,meta);
+    updated.readonly = disk::readonly(doc.path);
     // A BOM can select the decoder for this read. As in reload_text,
     // retain the document's chosen output encoding and original BOM flag.
     detect_indent_and_line_ending(updated,active_text(e));
@@ -358,6 +371,7 @@ fn advance_saves(e: Editor&, wait: bool, changed: bool&, limit: i64 = -1) -> boo
         let request = e.preparing[0];
         let id = request.doc;
         var ok = true;
+        var stopped = false;
         if !e.docs[id].active {
             if request.started { svc::cancel_save(); }
         } else {
@@ -388,11 +402,23 @@ fn advance_saves(e: Editor&, wait: bool, changed: bool&, limit: i64 = -1) -> boo
                 if !ok { svc::cancel_save(); break; }
                 sync_services(e);
             }
-            if ok && request.external {
+            if svc::save_failure().len > 0 {
+                // The status already names a server that has exited. A command
+                // that waits for the save reports the bare error.
+                ok = !wait && svc::save_failure() == svc::STREAM_CLOSED;
+                stopped = ok;
+                if !ok {
+                    var reason: u8[>..] = [];
+                    format(reason,if wait { "" } else { "Async job failed: " },svc::save_failure());
+                    fail(e,reason);
+                }
+                svc::cancel_save();
+            }
+            if ok && !stopped && request.external {
                 if formatter::current.revision < 0 { formatter::start(e,id); }
                 if !formatter::poll(wait) { return success; }
             }
-            if ok { ok = finish_preparation(e,request); }
+            if ok && !stopped { ok = finish_preparation(e,request); }
         }
         if request.external { formatter::cancel(); }
         changed = true;
@@ -480,7 +506,8 @@ fn save(e: Editor&, file: const u8[:], force: bool, format_on_save: bool = true,
         // An explicitly empty argument resolves to the current directory.
         // Never substitute the active file, including for :w! and :wq.
         if supplied {
-            fail(e,disk::directory_error(path::metadata(e.cwd),e.docs[e.doc].last_disk.mtime,force));
+            let saved = path::Metadata { mtime:e.docs[e.doc].last_disk.mtime, .. };
+            fail(e,disk::refusal(e.cwd,path::metadata(e.cwd),saved,force));
             return false;
         }
         name.append(e.docs[e.doc].path);
@@ -627,6 +654,7 @@ fn move_file(e: Editor&, dest: const u8[:], force: bool) -> bool {
         }
     }
     if target == doc.path { return true; }
+    if document_id(e,target) >= 0 { return move_error(e,force,"A buffer for this file is already open"); }
     var old: u8[>..] = [];
     old.append(doc.path);
     var error: u8[>..] = [];

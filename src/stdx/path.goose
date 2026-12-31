@@ -75,8 +75,41 @@ fn join(dir: const u8[:], name: const u8[:], out: u8[>..]&) {
     out.append(name);
 }
 
+// std::env::home_dir. An unset or empty HOME falls back to the account's
+// directory in /etc/passwd.
+fn home_dir(out: u8[>..]&) -> bool {
+    let at = out.len;
+    if env("HOME",out) && out.len > at { return true; }
+    var accounts: u8[>..] = [];
+    if !read_file("/etc/passwd",accounts) { return false; }
+    var user: u8[..24] = "";
+    format(user,metadata("/proc/self").uid);
+    for line in split(accounts,'\n') {
+        var field = 0;
+        var matches = false;
+        for part in split(line,':') {
+            if field == 2 { matches = part == user; }
+            if field == 5 && matches { out.append(part); return true; }
+            field += 1;
+        }
+    }
+    return false;
+}
+
+// etcetera's Xdg strategy ignores a base directory that isn't absolute.
+fn base_dir(variable: const u8[:], default: const u8[:], out: u8[>..]&) -> bool {
+    var dir: u8[>..] = [];
+    if env(variable,dir) && dir.len > 0 && dir[0] == '/' { out.append(dir); return true; }
+    dir.clear();
+    if !home_dir(dir) { return false; }
+    join(dir,default,out);
+    return true;
+}
+
+fn config_base(out: u8[>..]&) -> bool { base_dir("XDG_CONFIG_HOME",".config",out) }
+
 fn expand_tilde(name: const u8[:], out: u8[>..]&) {
-    if (name == "~" || starts_with(name,"~/")) && env("HOME",out) {
+    if (name == "~" || starts_with(name,"~/")) && home_dir(out) {
         // Path::components removes leading and trailing separators and
         // current-directory components from the remainder of the path.
         var start = 1;
@@ -173,6 +206,18 @@ fn relative(name: const u8[:], cwd: const u8[:]) -> const u8[:] {
     return name;
 }
 
+fn fold_home_dir(name: const u8[:], buf: u8[>..]&) -> const u8[:] {
+    var home: u8[>..] = [];
+    if !home_dir(home) || !starts_with(home,"/") { return name; }
+    while home.len > 1 && home[home.len-1] == '/' { let _ = home.pop(); }
+    let rest = relative(name,home);
+    if rest.len >= name.len && name != home { return name; }
+    buf.clear();
+    buf.append("~/");
+    if name != home { buf.append(rest); }
+    return buf[..];
+}
+
 // helix-stdx/src/path.rs::get_relative_path. Fold HOME only for display.
 // Workspace checks, globs and LSP paths continue to use absolute paths
 // or a plain relative suffix.
@@ -181,15 +226,7 @@ fn display(name: const u8[:], cwd: const u8[:], buf: u8[>..]&) -> const u8[:] {
     if name == cwd { return ""; }
     let local = relative(name,cwd);
     if local.len < name.len { return local; }
-    var home: u8[>..] = [];
-    if !env("HOME",home) || !starts_with(home,"/") { return name; }
-    while home.len > 1 && home[home.len-1] == '/' { let _ = home.pop(); }
-    let rest = relative(name,home);
-    if rest.len >= name.len && name != home { return name; }
-    buf.clear();
-    buf.append("~/");
-    if name != home { buf.append(rest); }
-    return buf[..];
+    return fold_home_dir(name,buf);
 }
 
 // Writer children close inherited runtime descriptors, so create parents
@@ -325,30 +362,57 @@ let UNEXPECTED_NUL = "file name contained an unexpected NUL byte";
 // The Linux host returns negative errno values. Keep the error that
 // failed the operation, including when a forced command creates parents.
 fn os_error(out: u8[>..]&, status: i64) {
-    if status == -1 { out.append("Operation not permitted "); }
-    if status == -2 { out.append("No such file or directory "); }
-    if status == -5 { out.append("Input/output error "); }
-    if status == -7 { out.append("Argument list too long "); }
-    if status == -8 { out.append("Exec format error "); }
-    if status == -9 { out.append("Bad file descriptor "); }
-    if status == -11 { out.append("Resource temporarily unavailable "); }
-    if status == -12 { out.append("Cannot allocate memory "); }
-    if status == -13 { out.append("Permission denied "); }
-    if status == -16 { out.append("Device or resource busy "); }
-    if status == -17 { out.append("File exists "); }
-    if status == -18 { out.append("Invalid cross-device link "); }
-    if status == -20 { out.append("Not a directory "); }
-    if status == -21 { out.append("Is a directory "); }
-    if status == -22 { out.append("Invalid argument "); }
-    if status == -23 { out.append("Too many open files in system "); }
-    if status == -24 { out.append("Too many open files "); }
-    if status == -26 { out.append("Text file busy "); }
-    if status == -28 { out.append("No space left on device "); }
-    if status == -30 { out.append("Read-only file system "); }
-    if status == -36 { out.append("File name too long "); }
-    if status == -39 { out.append("Directory not empty "); }
-    if status == -40 { out.append("Too many levels of symbolic links "); }
+    let start = out.len;
+    os_message(out,status);
+    if out.len > start { out.push(' '); }
     format(out,"(os error ",-status,")");
+}
+
+// The derived Debug output of std::io::Error. Opening a file that exists
+// can return these kinds.
+fn debug_os_error(out: u8[>..]&, status: i64) {
+    let kind = if status == -1 || status == -13 { "PermissionDenied" }
+               else if status == -2 { "NotFound" }
+               else if status == -12 { "OutOfMemory" }
+               else if status == -16 { "ResourceBusy" }
+               else if status == -20 { "NotADirectory" }
+               else if status == -22 { "InvalidInput" }
+               else if status == -26 { "ExecutableFileBusy" }
+               else if status == -27 { "FileTooLarge" }
+               else if status == -40 { "FilesystemLoop" }
+               else if status == -110 { "TimedOut" }
+               else if status == -116 { "StaleNetworkFileHandle" }
+               else { "Uncategorized" };
+    format(out,"Os { code: ",-status,", kind: ",kind,", message: \"");
+    os_message(out,status);
+    out.append("\" }");
+}
+
+fn os_message(out: u8[>..]&, status: i64) {
+    let names = [
+        "Operation not permitted", "No such file or directory", "No such process",
+        "Interrupted system call", "Input/output error", "No such device or address",
+        "Argument list too long", "Exec format error", "Bad file descriptor", "No child processes",
+        "Resource temporarily unavailable", "Cannot allocate memory", "Permission denied",
+        "Bad address", "Block device required", "Device or resource busy", "File exists",
+        "Invalid cross-device link", "No such device", "Not a directory", "Is a directory",
+        "Invalid argument", "Too many open files in system", "Too many open files",
+        "Inappropriate ioctl for device", "Text file busy", "File too large",
+        "No space left on device", "Illegal seek", "Read-only file system", "Too many links",
+        "Broken pipe", "Numerical argument out of domain", "Numerical result out of range",
+        "Resource deadlock avoided", "File name too long", "No locks available",
+        "Function not implemented", "Directory not empty", "Too many levels of symbolic links"
+    ];
+    let code = -status;
+    if code >= 1 && code <= names.len { out.append(names[code-1]); }
+    if code == 75 { out.append("Value too large for defined data type"); }
+    if code == 95 { out.append("Operation not supported"); }
+    if code == 110 { out.append("Connection timed out"); }
+    if code == 111 { out.append("Connection refused"); }
+    if code == 116 { out.append("Stale file handle"); }
+    if code == 117 { out.append("Structure needs cleaning"); }
+    if code == 121 { out.append("Remote I/O error"); }
+    if code == 122 { out.append("Disk quota exceeded"); }
 }
 
 fn regular(m: Metadata) -> bool { m.exists && (m.mode & 0xf000) == 0x8000 }

@@ -54,11 +54,22 @@ fn close(e: Editor&, all: bool, force: bool, cmd: const u8[:] = "") {
         e.quit = true;
         return;
     }
-    save_view(e);
+    // Unlike a change of focus, closing a view keeps the mode. An insertion
+    // into a document that is also open in the next view goes on there.
     let view = e.tree.focus;
     tui::remove(e.tree,view);
+    let next = e.tree.nodes[e.tree.focus].doc;
+    if next != e.doc { checkpoint(e); }
     discard_view(e,view);
-    activate(e,e.tree.focus,e.tree.nodes[e.tree.focus].doc);
+    activate_in_mode(e,e.mode);
+}
+
+// Editor::close and Editor::close_document show another document without
+// leaving Select or Insert mode.
+fn activate_in_mode(e: Editor&, mode: Mode) {
+    let view = e.tree.focus;
+    activate(e,view,e.tree.nodes[view].doc);
+    e.mode = mode;
 }
 
 // Drop the closed document from each pane's history first. A pane that
@@ -83,15 +94,14 @@ fn close_buffer(e: Editor&, id: i64, force: bool) -> bool {
             discard_view(e,view);
         }
     }
+    let mode = e.mode;
     if e.tree.count == 0 {
         var next = -1;
         for doc,i in e.docs { if doc.active { next = i; break; } }
         if next < 0 { next = new_scratch(e); }
         switch(e,next,0,false);
-    } else if e.doc == id {
-        let view = e.tree.focus;
-        activate(e,view,e.tree.nodes[view].doc);
-    }
+        e.mode = mode;
+    } else if e.doc == id { activate_in_mode(e,mode); }
     return true;
 }
 
@@ -120,7 +130,7 @@ fn windows(e: Editor&, cmd: const u8[:]) -> bool {
         tui::only(e.tree);
     } else if cmd == "transpose_view" { tui::transpose(e.tree); }
     else if cmd == "rotate_view" || cmd == "rotate_view_reverse" {
-        for _ in count(e)%max(1,e.tree.count) { focus(e,tui::cycle(e.tree,cmd == "rotate_view")); }
+        focus(e,tui::cycle(e.tree,cmd == "rotate_view"));
     } else if starts_with(cmd,"jump_view_") { focus(e,tui::neighbor(e.tree,cmd[10..])); }
     else if starts_with(cmd,"swap_view_") { tui::swap_views(e.tree,tui::neighbor(e.tree,cmd[10..])); }
     else if cmd == "goto_last_accessed_file" || cmd == "goto_last_modified_file" {

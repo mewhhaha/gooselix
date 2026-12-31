@@ -12,8 +12,7 @@ import core.search.program;
 import loader.glob;
 import loader.language_config;
 import loader.language_fields;
-import loader.language_services;
-import loader.language_debugger;
+import loader.language_schema;
 import loader.toml_tree;
 import loader.toml_value;
 import stdx.string_list;
@@ -267,28 +266,14 @@ fn compile_injection(p: hxre::Program&, pattern: const u8[:], err: u8[>..]&) -> 
     return hxre::compile(p,pattern,false,false,err,false,false);
 }
 
-fn read_property(row: Profile&, data: u8[>..]&, t: const toml::Tree&, id: i64, builtin: i64) -> bool {
+fn read_property(row: Profile&, data: u8[>..]&, t: const toml::Tree&, id: i64) -> bool {
     let key = toml::name(t,id);
     if key == "scope" { return read_field(data,row.scope,t,id); }
     if key == "grammar" { return read_field(data,row.grammar,t,id); }
-    if key == "injection-regex" {
-        if !read_field(data,row.injection,t,id) { return false; }
-        let pattern = toml::text(t,id);
-        if builtin >= 0 && LANGUAGES[builtin].injection_regex == pattern { return true; }
-        var regex = hxre::Program {};
-        var error: u8[>..] = [];
-        return compile_injection(regex,pattern,error);
-    }
+    if key == "injection-regex" { return read_field(data,row.injection,t,id); }
     if key == "file-types" { return read_file_types(row,data,t,id); }
     if key == "shebangs" { return read_list(data,row.shebangs,t,id); }
-    if key == "comment-token" || key == "comment-tokens" {
-        if row.comment_tokens.start >= 0 { return false; }
-        if builtin >= 0 {
-            let alias = langconfig::COMMENT_KEYS[builtin];
-            if (alias == 's' && key == "comment-tokens") || (alias == 'p' && key == "comment-token") { return false; }
-        }
-        return read_comments(row,data,t,id);
-    }
+    if key == "comment-token" || key == "comment-tokens" { return read_comments(row,data,t,id); }
     if key == "block-comment-tokens" { return read_blocks(row,data,t,id); }
     if key == "auto-pairs" { return read_pairs(row,data,t,id); }
     if key == "soft-wrap" { return read_wrap(row,data,t,id); }
@@ -327,10 +312,11 @@ fn read_property(row: Profile&, data: u8[>..]&, t: const toml::Tree&, id: i64, b
     }
     if key == "debugger" {
         row.has_debugger = true;
-        return langconfig::valid_debugger(t,id);
+        return true;
     }
     if key == "language-servers" { row.has_servers = if toml::first(t,id) < 0 { 0 } else { 1 }; }
-    langconfig::valid_service_option(t,id)
+    // The remaining options belong to services, which read them again.
+    true
 }
 
 fn profile_index(p: Profiles&, name: const u8[:]) -> i64 {
@@ -361,43 +347,23 @@ fn profile_index(p: Profiles&, name: const u8[:]) -> i64 {
 }
 
 fn load_table(p: Profiles&, t: const toml::Tree&, table: i64, err: u8[>..]&) -> bool {
-    let name_id = toml::member(t,table,"name");
-    if !toml::is_table(t,table) || !toml::is_string(t,name_id) {
-        err.append("Missing language name");
-        return false;
-    }
-    let name = toml::text(t,name_id);
+    let name = toml::text(t,table,"name");
     let id = profile_index(p,name);
-    let index = p.order[p.order.len-1];
-    let builtin = if index < LANGUAGES.len { index } else { -1 };
     let row .= p.rows[id];
     var i = toml::first(t,table);
     while i >= 0 {
-        if i != name_id && !read_property(row,p.bytes,t,i,builtin) {
-            let key = toml::name(t,i);
-            let path = if key == "indent" {
-                if row.tab_width <= 0 { "indent.tab-width" } else { "indent.unit" }
-            } else { key };
-            format(err,"Invalid ",path," for ",name);
+        if !read_property(row,p.bytes,t,i) {
+            format(err,"Cannot read ",toml::name(t,i)," for ",name);
             return false;
         }
         i = t.entries[i].next;
-    }
-    // A built-in definition can supply required fields. A new language
-    // must supply them itself, even if its file type list is empty.
-    if builtin < 0 && (row.scope.start < 0 || row.extensions.start < 0) {
-        format(err,"Missing ",if row.scope.start < 0 { "scope" } else { "file-types" }," for ",name);
-        return false;
     }
     true
 }
 
 fn load_profiles(p: Profiles&, t: const toml::Tree&, err: u8[>..]&) -> bool {
-    if !langconfig::validate_servers(t,err) { return false; }
-    let list = toml::member(t,0,"language");
-    if list < 0 { return true; }
-    if !toml::is_array(t,list) { err.append("Expected an array of language tables"); return false; }
-    var i = toml::first(t,list);
+    if !langconfig::validate(t,err) { return false; }
+    var i = toml::first(t,toml::member(t,0,"language"));
     while i >= 0 {
         if !load_table(p,t,i,err) { return false; }
         i = t.entries[i].next;

@@ -6,6 +6,7 @@ namespace hxre;
 
 import std;
 import core.search.classes;
+import core.search.hir;
 import core.search.program;
 
 // regex-automata's two Thompson builders have separate 10 MiB limits.
@@ -17,63 +18,6 @@ inline fn scalar_size(ch: i64) -> i64 {
     if ch < 2048 { return 2; }
     if ch < 65536 { return 3; }
     return 4;
-}
-
-fn literal_cost(ch: i64, flags: i64) -> i64, i64 {
-    let literal = 32*scalar_size(ch);
-    if (flags & IGNORE_CASE) == 0 { return literal,literal; }
-    if ch < 128 {
-        if ch < 'a' || ch > 'z' { return literal,literal; }
-        if (flags & ASCII) == 0 {
-            if ch == 'k' { return 168,236; }
-            if ch == 's' { return 128,204; }
-        }
-        return 80,80;
-    }
-    if (flags & ASCII) != 0 || next_fold(ch) == ch { return literal,literal; }
-    var ranges = 1;
-    var edges = scalar_size(ch);
-    var prev = ch;
-    // fold() chose the lowest non-ASCII member. next_fold visits the
-    // equivalence class in ascending order, wrapping at its last member.
-    var item = next_fold(ch);
-    while item != ch {
-        let width = scalar_size(item);
-        let diff = prev^item;
-        if item != prev+1 || diff >= 64 {
-            ranges += 1;
-            var bytes = width;
-            if scalar_size(prev) == width {
-                while bytes > 1 && (diff >> (6*(bytes-1))) == 0 { bytes -= 1; }
-            }
-            edges += bytes;
-        }
-        prev = item;
-        item = next_fold(item);
-    }
-    return 64+40*edges-32*ranges,64+32*edges+4*ranges;
-}
-
-fn literal_fits(p: const Program&, flags: i64) -> bool {
-    if p.workspace || p.ops.len <= 16384 { return true; }
-    var forward = 208;
-    var reverse = 144;
-    var last = -1;
-    var f = 0;
-    var r = 0;
-    for op in p.ops {
-        if op.kind == Kind.Accept { continue; }
-        if op.kind == Kind.Save { forward += 32; continue; }
-        if op.kind == Kind.Look { forward += 32; reverse += 32; continue; }
-        if op.value != last {
-            last = op.value;
-            f,r = literal_cost(last,flags);
-        }
-        forward += f;
-        reverse += r;
-        if forward > NFA_LIMIT || reverse > NFA_LIMIT { return false; }
-    }
-    return forward <= NFA_LIMIT && reverse <= NFA_LIMIT;
 }
 
 fn leading_byte(ch: i64) -> i64 {
@@ -225,70 +169,218 @@ fn forward_unicode(f: ForwardBuilder&, spans: const Interval[:], states: i64&, e
     f.lengths[0] = 0;
 }
 
-fn fits_direction(p: const Program&, limit: i64, reverse: bool) -> bool {
-    var cache: Suffix[>..] = [];
-    var builder = ForwardBuilder {};
-    // Both builders account for the unanchored byte loop and a match
-    // state. The forward program also captures the entire match.
-    var states = p.exits + (if reverse { 3 } else { 4 });
-    var extra = if reverse { 16+32 } else { 16+64 };
-    for i in p.ops.len {
-        let op = p.ops[if reverse { i } else { p.ops.len-1-i }];
-        if op.kind == Kind.Class {
-            let set = p.sets[op.value];
-            let spans = p.ranges[set.first..set.past];
-            if (op.flags & BYTE_MATCH) != 0 {
-                states += 2;
-                extra += 8*spans.len;
-            } else if spans.len == 1 && spans[0].high == spans[0].low+1 {
-                states += scalar_size(spans[0].low);
-            } else if spans.len == 0 || spans[spans.len-1].high <= 128 {
-                states += 2;
-                extra += 8*spans.len;
-            } else if reverse {
-                if cache.len == 0 { cache.resize(1000,Suffix {}); }
-                let count,edges = unicode_cost(cache,spans,states);
-                states += count;
-                extra += edges;
-            } else { forward_unicode(builder,spans,states,extra); }
-        } else if op.kind == Kind.Dot {
-            // All Unicode scalars, optionally excluding LF and CR.
-            let excluded = if (op.flags & DOT_ALL) != 0 { 0 }
-                           else if (op.flags & CRLF) != 0 { 2 } else { 1 };
-            if (op.flags & BYTE_MATCH) != 0 {
-                states += 2;
-                extra += 8*(1+excluded);
-            } else if reverse {
-                states += 29+excluded;
-                extra += 4*(9+excluded);
-            } else {
-                let all = [Interval { low:0,high:0x110000 }];
-                forward_unicode(builder,all,states,extra);
-                extra += 8*excluded;
-            }
-        } else if op.kind == Kind.Literal {
-            let a,b = literal_cost(op.value,op.flags);
-            let size = if reverse { b } else { a };
-            states += size/32;
-            extra += size%32;
-        } else if op.kind == Kind.Look || (op.kind == Kind.Save && !reverse) { states += 1; }
-        else if op.kind == Kind.Split { states += 1; extra += 8; }
-        if states*32+extra > limit { return false; }
-    }
-    true
+// Literal alternatives share a trie. A state splits into chunks where a
+// shorter literal ends, so that a longer one listed later cannot win.
+struct TrieState { chunks: i64 = 0, filled: i64 = 0, size: i64 = 0, active: i64 = 0, extra: i64 = 0 }
+struct TrieEdge { chunk: i64, target: i64 }
+
+fn close_chunk(state: TrieState&) {
+    if state.active > 0 { state.filled += 1; }
+    if state.active > 1 { state.extra += 8*state.active; }
+    state.active = 0;
 }
 
-fn classes_fit(p: const Program&) -> bool {
-    // grep-regex uses a tenfold larger NFA limit for project searches.
-    let limit = if p.workspace { NFA_LIMIT*10 } else { NFA_LIMIT };
-    // Ordinary expressions cannot exhaust the budget. A single scalar
-    // interval contributes at most 4 KiB, a dot at most 1,036 bytes.
-    var bound = 208+p.ops.len*1280;
-    for op in p.ops {
-        if op.kind == Kind.Class {
-            let set = p.sets[op.value];
-            bound += (set.past-set.first)*4096;
+fn trie_cost(h: const Simplifier&, arms: const i64[:], reverse: bool) -> i64, i64 {
+    var states: TrieState[>..] = [TrieState {}];
+    var edges = dictionary<i64,TrieEdge> {};
+    for arm in arms {
+        let term = h.terms[arm];
+        var at = 0;
+        for i in term.past-term.first {
+            let byte: i64 = h.bytes[if reverse { term.past-1-i } else { term.first+i }];
+            let next = TrieEdge { chunk:states[at].chunks,target:states.len };
+            let key = (at << 8) | byte;
+            var edge: TrieEdge = edges.get_or_insert(key,next);
+            if edge.chunk != next.chunk {
+                edge = next;
+                let _ = edges.insert(key,next);
+            }
+            if edge.target == states.len {
+                states[at].size += 1;
+                states[at].active += 1;
+                states.push(TrieState {});
+            }
+            at = edge.target;
+        }
+        if states[at].size > 0 || states[at].chunks == 0 {
+            close_chunk(states[at]);
+            states[at].chunks += 1;
         }
     }
-    return bound <= limit || (fits_direction(p,limit,true) && fits_direction(p,limit,false));
+    // Leaves all transition to one shared empty state.
+    var count = 1;
+    var extra = 0;
+    for &state in states {
+        if state.size == 0 { continue; }
+        close_chunk(state);
+        count += state.filled+1;
+        extra += state.extra+4*(state.filled+state.chunks);
+    }
+    return count,extra;
+}
+
+// regex-automata/src/nfa/thompson/compiler.rs, without the automaton.
+// A state takes 32 bytes, plus 8 per range or 4 per alternate. The end of
+// a term always gains one transition. It only adds an alternate if the
+// term ends in the split of an unbounded repetition.
+root struct Automaton {
+    limit: i64,
+    reverse: bool,
+    states: i64 = 0,
+    extra: i64 = 0,
+    cache: Suffix[>..] = [],
+}
+
+fn overflows(n: const Automaton&) -> bool { n.states*32+n.extra > n.limit }
+
+fn class_cost(p: const Program&, n: Automaton&, f: ForwardBuilder&, term: Hir) {
+    let spans = p.ranges[term.first..term.past];
+    if !term.variable {
+        n.states += 2;
+        n.extra += 8*spans.len;
+    } else if n.reverse {
+        if n.cache.len == 0 { n.cache.resize(1000,Suffix {}); }
+        let count,edges = unicode_cost(n.cache,spans,n.states);
+        n.states += count;
+        n.extra += edges;
+    } else { forward_unicode(f,spans,n.states,n.extra); }
+}
+
+recursive fn repeat_cost(p: const Program&, h: Simplifier&, n: Automaton&, f: ForwardBuilder&, term: Hir) {
+    let child = h.children[term.first];
+    if term.high < 0 {
+        n.extra += 8;
+        if term.low == 0 {
+            if h.terms[child].shortest > 0 {
+                n.states += 1;
+                term_cost(p,h,n,f,child);
+                return;
+            }
+            // (x+)? keeps the right priority if x can match the empty string.
+            term_cost(p,h,n,f,child);
+            n.states += 3;
+            n.extra += 8;
+            return;
+        }
+        for _ in term.low { term_cost(p,h,n,f,child); if overflows(n) { return; } }
+        n.states += 1;
+        return;
+    }
+    if term.high == 1 {
+        n.states += 1;
+        n.extra += 8;
+        term_cost(p,h,n,f,child);
+        n.states += 1;
+        return;
+    }
+    for _ in term.low { term_cost(p,h,n,f,child); if overflows(n) { return; } }
+    if term.high == term.low { return; }
+    // The required part is a state even without iterations.
+    n.states += if term.low == 0 { 2 } else { 1 };
+    for _ in term.low..term.high {
+        n.states += 1;
+        n.extra += 8;
+        term_cost(p,h,n,f,child);
+        if overflows(n) { return; }
+    }
+}
+
+recursive fn alternation_cost(p: const Program&, h: Simplifier&, n: Automaton&, f: ForwardBuilder&, term: Hir) {
+    var literals = true;
+    for id in h.children[term.first..term.past] { literals = literals && h.terms[id].kind == Term.Literal; }
+    if literals {
+        let states,extra = trie_cost(h,h.children[term.first..term.past],n.reverse);
+        n.states += states;
+        n.extra += extra;
+        return;
+    }
+    for i in term.first..term.past {
+        term_cost(p,h,n,f,h.children[i]);
+        if overflows(n) { return; }
+        if i == term.first+1 { n.states += 2; }
+        n.extra += 4;
+    }
+}
+
+recursive fn term_cost(p: const Program&, h: Simplifier&, n: Automaton&, f: ForwardBuilder&, id: i64) {
+    let side = if n.reverse { 1 } else { 0 };
+    let term = h.terms[id];
+    if term.states[side] >= 0 {
+        n.states += term.states[side];
+        n.extra += term.extra[side];
+        return;
+    }
+    let states = n.states;
+    let extra = n.extra;
+    let size = term.past-term.first;
+    if term.kind == Term.Literal { n.states += size; }
+    else if term.kind == Term.Class { class_cost(p,n,f,term); }
+    else if term.kind == Term.Repeat { repeat_cost(p,h,n,f,term); }
+    else if term.kind == Term.Alternation { alternation_cost(p,h,n,f,term); }
+    else if term.kind == Term.Capture {
+        // Only the forward program records captures.
+        let mark = if n.reverse { 0 } else { 1 };
+        n.states += mark;
+        term_cost(p,h,n,f,h.children[term.first]);
+        n.states += mark;
+    } else if term.kind == Term.Concat {
+        for i in size {
+            term_cost(p,h,n,f,h.children[if n.reverse { term.past-1-i } else { term.first+i }]);
+            if overflows(n) { return; }
+        }
+    } else { n.states += 1; }
+    if !term.variable && !overflows(n) {
+        h.terms[id].states[side] = n.states-states;
+        h.terms[id].extra[side] = n.extra-extra;
+    }
+}
+
+fn direction_fits(p: const Program&, h: Simplifier&, root_term: i64, limit: i64, reverse: bool) -> bool {
+    var n = Automaton { limit:limit,reverse:reverse, .. };
+    var f = ForwardBuilder {};
+    let term = h.terms[root_term];
+    // An unanchored search first loops over any byte.
+    if if reverse { term.at_end } else { term.at_start } { n.states += 1; }
+    else { n.states += 3; n.extra += 16; }
+    if !reverse { n.states += 1; }
+    term_cost(p,h,n,f,root_term);
+    // The match state, and the end of the whole match as a capture.
+    n.states += if reverse { 1 } else { 2 };
+    !overflows(n)
+}
+
+// An upper bound in units of 256 bytes. An assertion, a character or an
+// iteration takes less than one unit and a dot less than five.
+recursive fn weight(p: const Program&, head: i64) -> i64 {
+    const TOO_LARGE = 1 << 30;
+    var total = 1;
+    var id = head;
+    while id >= 0 && total < TOO_LARGE {
+        let node = p.nodes[id];
+        if node.kind == Kind.Group { total += 1+weight(p,node.value); }
+        else if node.kind == Kind.Repeat {
+            total += 1+max(1,max(node.low,node.high))*(1+weight(p,node.value));
+        } else if node.kind == Kind.Choice {
+            var arm = node.value;
+            while arm >= 0 && total < TOO_LARGE {
+                total += 1+weight(p,p.nodes[arm].value);
+                arm = p.nodes[arm].next;
+            }
+        } else if node.kind == Kind.Class { total += 2048+16*p.members.len; }
+        else { total += 5; }
+        id = node.next;
+    }
+    min(total,TOO_LARGE)
+}
+
+// Both Thompson automata must stay within the limit. grep-regex allows
+// ten times more in a workspace search.
+fn pattern_fits(p: Program&, head: i64) -> bool {
+    let limit = if p.workspace { NFA_LIMIT*10 } else { NFA_LIMIT };
+    if weight(p,head)*256 <= limit-208 { return true; }
+    var h = Simplifier {};
+    let term = simplify(p,h,head);
+    defer { p.ranges.clear(); }
+    if p.error.len > 0 || p.ranges.len > MAX_RANGES { return false; }
+    return direction_fits(p,h,term,limit,true) && direction_fits(p,h,term,limit,false);
 }

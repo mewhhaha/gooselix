@@ -467,7 +467,7 @@ fn picker_jump_tests() {
     editor::push_jump(e);
     editor::picker_jumps(e);
     assert(e.candidates.len == 3 && e.targets[0].row == 2 && e.targets[1].row == 0 && e.targets[2].row == 1);
-    assert(e.choices == "1\t[scratch]:3\t (*)\t文字\n1\t[scratch]:1\t (*)\ta  \n1\t[scratch]:2\t (*)\té β");
+    assert(e.choices == "1\t[scratch]:3\t (*)\t文字\n1\t[scratch]:1\t (*)\ta\x01\r\n1\t[scratch]:2\t (*)\té β");
     editor::hide_picker(e);
 
     // The label is a snapshot, but the live preview and action resolve
@@ -680,7 +680,7 @@ fn completion_capacity_tests() {
     snippet::activate(svc::active);
     svc::placeholder_pending = true;
     let tiny = hx::EditBudget { bytes:100,history:8,edits:2,selections:2 };
-    svc::insert_completion(2,hx::range(0,2),"print($1)",true,null,0,-1,tiny);
+    svc::insert_completion(2,hx::range(0,2),"print($1)",true,false,null,0,-1,tiny);
     assert(svc::result.error && svc::result.status == "Edit exceeds the undo history size limit for this build");
     assert(svc::result.edits.len == 0 && svc::result.data.len == 0 && svc::result.selections.len == 0);
     assert(svc::placeholder_pending && svc::active.stops.len == 2 && svc::active.stops[0].start == 4);
@@ -700,7 +700,7 @@ fn completion_capacity_tests() {
     data.append("seed");
     assert(svc::render_preview([hx::point(indent.len)],lines,true,indent.len,data,edits,selected,true) < 0);
     assert(data == "seed" && edits.len == 0 && selected.len == 0);
-    svc::insert_completion(indent.len,hx::point(indent.len),lines,true,null);
+    svc::insert_completion(indent.len,hx::point(indent.len),lines,true,false,null);
     assert(svc::result.error && svc::result.edits.len == 0 && svc::result.data.len == 0);
     svc::clear_result();
     svc::stop();
@@ -790,7 +790,7 @@ fn theme_config_tests() {
     assert(config::load(c,"[theme]\nlight='base16_default'\ndark='default'",err) && c.theme == "default");
     assert(config::load(c,"theme={dark='default',light='base16_default',fallback='ayu_dark'}",err));
     assert(c.theme == "ayu_dark" && c.view.adaptive.light == "base16_default");
-    for invalid in ["theme={dark='default'}","[theme]\nlight='../unsafe'\ndark='default'",
+    for invalid in ["theme={dark='default'}","[theme]\nlight=3\ndark='default'",
                     "theme={dark='a',light='b',extra='c'}","[theme]\nlight='b'"] {
         err.clear();
         assert(!config::load(c,invalid,err) && err.len > 0);

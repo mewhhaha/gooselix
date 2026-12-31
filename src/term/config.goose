@@ -346,7 +346,7 @@ fn reset_group(c: editor::Config&, name: const u8[:]) -> bool {
 }
 
 fn user_dir(out: u8[>..]&) {
-    if !env("XDG_CONFIG_HOME",out) || out.len == 0 { let _ = env("HOME",out); out.append("/.config"); }
+    let _ = path::config_base(out);
     out.append("/helix");
 }
 
@@ -355,10 +355,7 @@ fn paths(c: editor::Config&, config: const u8[:], log: const u8[:], config_given
     else { user_dir(c.config_file); c.config_file.append("/config.toml"); }
     if log_given { c.log_file.append(log); }
     else {
-        if !env("XDG_CACHE_HOME",c.log_file) || c.log_file.len == 0 {
-            let _ = env("HOME",c.log_file);
-            c.log_file.append("/.cache");
-        }
+        let _ = path::base_dir("XDG_CACHE_HOME",".cache",c.log_file);
         c.log_file.append("/helix/gooselix.log");
     }
 }

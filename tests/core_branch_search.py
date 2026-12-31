@@ -4,6 +4,7 @@ import argparse
 import hashlib
 from pathlib import Path
 import random
+import re
 import subprocess
 import tempfile
 
@@ -13,10 +14,16 @@ ROOT = Path(__file__).resolve().parents[1]
 REFERENCE = r"""
 use helix_core::{Rope, RopeSlice};
 use helix_stdx::rope::{Config, RegexBuilder, RopeSliceExt};
+use regex_cursor::engines::meta;
 use std::io::{self, Read, Write};
 
 fn main() -> io::Result<()> {
-    let contiguous = std::env::args().nth(1).as_deref() == Some("contiguous");
+    let mode = std::env::args().nth(1);
+    let contiguous = mode.as_deref() == Some("contiguous");
+    let mut builder = RegexBuilder::new();
+    if mode.as_deref() == Some("unfiltered") {
+        builder.configure(meta::Config::new().auto_prefilter(false));
+    }
     let mut cases = String::new();
     io::stdin().read_to_string(&mut cases)?;
     let stdout = io::stdout();
@@ -29,9 +36,17 @@ fn main() -> io::Result<()> {
         let text = fields.next().unwrap();
         let doc = Rope::from_str(text);
         let slice = if contiguous { RopeSlice::from(text) } else { doc.slice(..) };
+        if mode.as_deref() == Some("chunks") {
+            let sizes: Vec<_> = doc.chunks().map(str::len).collect();
+            write!(out, "{sizes:?}\0")?;
+            continue;
+        }
         let config = Config::new().multi_line(true).crlf(crlf);
-        if let Ok(re) = RegexBuilder::new().syntax(config).build(pattern) {
+        if let Ok(re) = builder.syntax(config).build(pattern) {
+            let mut spans = re.find_iter(slice.regex_input());
             for hit in re.captures_iter(slice.regex_input()) {
+                let whole = hit.get_group(0).unwrap();
+                assert_eq!(spans.next().map(|m| m.start()..m.end()), Some(whole.start..whole.end));
                 for i in 0..hit.group_len() {
                     if i != 0 { write!(out, ":")?; }
                     if let Some(span) = hit.get_group(i) {
@@ -42,6 +57,7 @@ fn main() -> io::Result<()> {
                 }
                 write!(out, ";")?;
             }
+            assert!(spans.next().is_none());
         } else {
             write!(out, "!")?;
         }
@@ -223,6 +239,73 @@ SUITES = {
 }
 
 
+# Two defects of the pinned engines lose a valid match. Both come from the
+# literal prefilter: the same engine without it finds every span below.
+#
+# regex-cursor skips a match that reaches across a chunk boundary if the
+# preceding one ends a few bytes before that boundary. Ropey fills chunks
+# up to 984 bytes, so the padding decides whether this happens.
+CHUNKS = [
+    # (pattern, padding, text, trailing filler, chunk sizes, reference, expected)
+    (r"HTTP|https?://", 976, "HTTP https://", 464, [984, 469], "0,4;5,13;", "0,4;5,13;"),
+    (r"HTTP|https?://", 977, "HTTP https://", 464, [984, 470], "0,4;", "0,4;5,13;"),
+    (r"HTTP|https?://", 978, "HTTP https://", 464, [984, 471], "0,4;", "0,4;5,13;"),
+    (r"HTTP|https?://", 979, "HTTP https://", 464, [984, 472], "0,4;5,13;", "0,4;5,13;"),
+    (r"HTTP|https?://", 978, "HTTPhttps:// HTTP", 456, [984, 467], "0,4;13,17;", "0,4;4,12;13,17;"),
+    (r"(?:ab)?foo|1234", 979, "foofoo", 464, [984, 465], "0,3;3,6;", "0,3;3,6;"),
+    (r"(?:ab)?foo|1234", 980, "foofoo", 464, [984, 466], "0,3;", "0,3;3,6;"),
+    (r"(?:ab)?foo|1234", 980, "foofoo 1234", 464, [984, 471], "0,3;7,11;", "0,3;3,6;7,11;"),
+]
+# regex-automata's DFA confuses the state after one iteration of a leading
+# repetition with a start state. It then skips to the next candidate and
+# forgets the match it already had. The regex crate shares this defect. It
+# depends on neither padding nor chunks.
+FORGOTTEN = [
+    (r"((?:ab|ac)(A?))*a", "abA\na", "4,5:-1,-1:-1,-1;", "0,1:-1,-1:-1,-1;4,5:-1,-1:-1,-1;"),
+    (r"(?s)(?:a.{0,2})*([ab]+)", "a私私私a", "10,11:10,11;", "0,1:0,1;10,11:10,11;"),
+    (r"(?:abc)*a", "abca abc a", "0,4;9,10;", "0,4;5,6;9,10;"),
+]
+
+# Generated documents in the suites below that hit the chunk defect. In both
+# "HTTP" ends seven bytes before the boundary, which "https" then crosses.
+CHUNK_LOSSES = {"long lines": [12, 13]}
+
+
+def shift(spans, offset):
+    """Move spans relative to the padding to document positions."""
+    return re.sub(r"\d+", lambda n: str(int(n[0]) + offset), re.sub(r"-1", "~", spans)).replace("~", "-1")
+
+
+def boundary_cases():
+    for pattern, padding, text, filler, chunks, lossy, expected in CHUNKS:
+        document = "_" * padding + text + "_" * filler
+        assert sum(chunks) == len(document)
+        yield (0, pattern, document), shift(lossy, padding), shift(expected, padding), shift(expected, padding)
+    for pattern, text, lossy, expected in FORGOTTEN:
+        for padding in (0, 1, 977, 984, 2000):
+            document = "_" * padding + text + "\n" * (padding // 2)
+            yield (0, pattern, document), shift(lossy, padding), shift(lossy, padding), shift(expected, padding)
+
+
+def check_boundaries(command, reference):
+    cases, lossy, contiguous, expected = zip(*boundary_cases())
+    data = encode(cases)
+
+    def compare(program, wanted):
+        rows = subprocess.check_output(program, input=data, timeout=30).decode().split("\0")[:-1]
+        for case, got, want in zip(cases, rows, wanted, strict=True):
+            assert got == want, (program[-1], case[1], case[2].strip("_\n"), got, want)
+
+    compare(command, expected)
+    if reference:
+        compare([reference], lossy)
+        compare([reference, "contiguous"], contiguous)
+        compare([reference, "unfiltered"], expected)
+        sizes = subprocess.check_output([reference, "chunks"], input=data).decode().split("\0")
+        assert sizes[:len(CHUNKS)] == [str(fixture[4]) for fixture in CHUNKS]
+    print(f"{len(cases)} matches lost by the reference prefilter checked")
+
+
 def encode(cases):
     return "".join(f"R\t{crlf}\t{pat}\t{text}\0" for crlf, pat, text in cases).encode()
 
@@ -234,22 +317,17 @@ def check(name, cases, digest, command, reference):
     if reference:
         expected = subprocess.check_output([reference], input=data, timeout=240)
         records = actual.split(b"\0")
-        mismatches = [
-            (i, a[:80], b[:80]) for i, (a, b) in enumerate(zip(expected.split(b"\0"), records, strict=True))
-            if a != b
-        ]
+        rows = zip(expected.split(b"\0"), records, strict=True)
+        mismatches = [i for i, (want, got) in enumerate(rows) if want != got]
+        # Any other difference is a regression, even if both engines agree
+        # with it on contiguous text.
+        assert mismatches == CHUNK_LOSSES.get(name, []), (name, mismatches[:6])
         if mismatches:
-            # Ropey can split an HTTP prefix across chunks. Accept the
-            # contiguous result only after comparing every span and group
-            # against the same engine on a single RopeSlice.
-            print(f"{len(mismatches)} chunk-sensitive {name} cases, retrying on a single slice")
-            samples = [cases[i] for i, _, _ in mismatches]
-            want = subprocess.check_output([reference, "contiguous"], input=encode(samples), timeout=30)
-            got = b"".join(records[i] + b"\0" for i, _, _ in mismatches)
-            if got != want:
-                for i, a, b in mismatches[:6]:
-                    print(i, repr(cases[i])[:100], "Helix", a, "Gooselix", b)
-                raise AssertionError(f"Different {name} matches on contiguous text")
+            samples = encode([cases[i] for i in mismatches])
+            got = b"".join(records[i] + b"\0" for i in mismatches)
+            for mode in ("contiguous", "unfiltered"):
+                assert subprocess.check_output([reference, mode], input=samples, timeout=30) == got, (name, mode)
+            print(f"{len(mismatches)} known {name} cases lose a match at a chunk boundary in the reference")
     result = hashlib.sha256(data + actual).hexdigest()
     assert result == digest, f"{name} digest {result}. Check with --reference-dir."
     print(f"{len(cases)} rope regex comparisons passed for {name}")
@@ -265,7 +343,8 @@ def main():
         ref = None
         if args.reference_dir:
             ref = compile_adapter(args.reference_dir.resolve(), Path(work), "rope_search",
-                                  REFERENCE, ["helix_core", "helix_stdx"])
+                                  REFERENCE, ["helix_core", "helix_stdx", "regex_cursor"])
+        check_boundaries(command, ref)
         for name, (generate, digest) in SUITES.items():
             check(name, list(generate()), digest, command, ref)
 

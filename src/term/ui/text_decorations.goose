@@ -50,7 +50,7 @@ fn document_paint(f: const Frame&, opts: const Options&, mode: const u8[:]) -> P
         else if mode == "select" { "ui.cursor.primary.select" } else { "ui.cursor.primary.normal" },base_primary);
     let text = get_style(f.theme, "ui.text");
     let whitespace = get_style(f.theme, "ui.virtual.whitespace");
-    let guide = if scope_exact(f.theme,"ui.virtual.indent-guide") >= 0 {
+    let guide = if scope_index(f.theme,"ui.virtual.indent-guide") >= 0 {
         get_style(f.theme,"ui.virtual.indent-guide")
     } else { whitespace };
     Paint {

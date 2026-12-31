@@ -76,10 +76,10 @@ fn clear_result() {
     result.row = 0;
     result.col = 0;
     result.split = 0;
-    result.center = false;
     result.completion = false;
     result.error = false;
     result.push_jump = false;
+    result.center = false;
     result.show_diagnostic = false;
     result.edits.clear();
     result.workspace.clear();
@@ -129,9 +129,12 @@ fn select(r: hx::Range) {
     event::request_redraw(redraw);
 }
 
+// A completion menu and the signature popup can arrive together, so the
+// popup keeps its own title and replaces an earlier popup.
 fn show(title: const u8[:], content: const u8[:]) {
-    // One poll can deliver a popup and a menu. Each keeps its own title.
+    result.popup_title.clear();
     result.popup_title.append(title);
+    result.popup.clear();
     result.popup.append(content);
     event::request_redraw(redraw);
 }
@@ -140,6 +143,7 @@ fn jump(path: const u8[:], line: i64, col: i64) {
     result.path.append(path);
     result.row = max(line, 0);
     result.col = max(col, 0);
+    result.center = true;
     event::request_redraw(redraw);
 }
 

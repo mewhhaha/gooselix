@@ -28,6 +28,13 @@ fn command_error(e: Editor&, cmd: const u8[:], err: const u8[:]) {
     fail(e,msg);
 }
 
+// Name the command that failed. The status already holds the reason.
+fn explain(e: Editor&, cmd: const u8[:]) {
+    var reason: u8[>..] = [];
+    reason.append(e.status);
+    command_error(e,cmd,reason);
+}
+
 fn compact_json(value: const u8[:], out: u8[>..]&) -> bool {
     var nodes: json::WireNode[>..] = [];
     var strings: u8[>..] = [];
@@ -112,7 +119,7 @@ fn apply_setting(c: Config&, name: const u8[:], value: const u8[:], message: u8[
     var next = Config {};
     config::copy_settings(next,c);
     if !write_setting(next,name,root,message) || !clipboard::valid(next.clipboard) {
-        config::setting_error(name,root,message);
+        config::setting_error(name,root,message,false);
         return false;
     }
     config::install(c,next);
@@ -144,8 +151,11 @@ fn toggle_value(name: const u8[:], current: const u8[:], input: const u8[:],
     var content: u8[>..] = [];
     var p = 0;
     var found = -1;
+    // Words are separated as on the command line, JSON values by JSON's
+    // whitespace. A line break from an expansion belongs to a word.
+    let separators = if kind == "string" { " \t" } else { " \t\r\n" };
     while p < input.len {
-        if input[p] <= ' ' { p += 1; continue; }
+        if contains(separators,input[p]) { p += 1; continue; }
         item.clear();
         if kind == "string" {
             var error: u8[>..] = [];
@@ -213,6 +223,7 @@ fn command_option(e: Editor&, cmd: const u8[:], name: const u8[:], value: const 
     if key == "auto-pairs" || starts_with(key,"auto-pairs.") { refresh_pairs(e); }
     if starts_with(key,"workspace-trust") { refresh_workspace_policy(e); }
     e.config_changed = true;
+    tui::refresh_views(e.tree);
     if !e.config.save_after_delay { e.save_due = -1; }
     e.redraw = true;
 }

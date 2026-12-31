@@ -119,6 +119,7 @@ fn ansi_style(out: u8[>..]&, style: Style, previous: Style = Style {}) {
     if underline != clamp(previous.underline,0,limit) {
         if underline == 0 { out.append("\x1b[24m"); }
         else if underline == 1 { out.append("\x1b[4m"); }
+        else if underline == 2 { out.append("\x1b[21m"); }
         else { format(out,"\x1b[4:",underline,"m"); }
     }
     let start = out.len;

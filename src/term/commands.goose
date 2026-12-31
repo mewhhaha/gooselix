@@ -125,7 +125,8 @@ fn character_callback(e: Editor&, key: const u8[:]) -> bool {
         e.mode = e.pending_mode;
         return false;
     }
-    let ch = if cmd == "select_register" || cmd == "copy_between_registers" || cmd == "insert_register" ||
+    let ch = if cmd == "surround_add" && keys::code(key) == "ret" { '\n' }
+             else if cmd == "select_register" || cmd == "copy_between_registers" || cmd == "insert_register" ||
                 starts_with(cmd,"surround_") || starts_with(cmd,"select_textobject_") {
         keys::printable(key)
     } else { keys::character(keys::code(key)) };
@@ -210,6 +211,7 @@ fn execute(e: Editor&, cmd: const u8[:]) {
         e.pending.clear();
         e.pending.append(cmd);
         e.pending_ch = -1;
+        e.callback_help_hidden = false;
         if cmd == "insert_char_interactive" || cmd == "append_char_interactive" {
             e.pending_mode = e.mode;
             insert_mode(e,cmd == "append_char_interactive");

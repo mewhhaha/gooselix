@@ -37,6 +37,10 @@ fn focus(cursor: i64, start: i64, end: i64, view: i64 = -1) {
 var trusted = false;
 var servers_allowed = true;
 var server_config_changed = false;
+// The decision for the workspace of the current directory.
+var workspace_trusted = false;
+
+fn trust_workspace(allow: bool) { workspace_trusted = allow; }
 
 fn trust(allow: bool, servers: bool = true) {
     trusted = allow;

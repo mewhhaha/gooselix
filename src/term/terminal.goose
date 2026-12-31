@@ -174,17 +174,16 @@ fn scroll_inactive(e: Editor&, view: i64, delta: i64) {
     store_selection(state,ranges,primary);
 }
 
-fn mouse_paste(e: Editor&, action: Paste) {
-    let mode = e.mode;
-    paste_register(e,e.config.mouse_yank,action);
-    if mode == Mode.Select { e.mode = Mode.Select; }
-}
-
 fn mouse_release(e: Editor&, text: const u8[:], r: hx::Range) {
+    if !e.config.middle_click_paste { return; }
+    // Any release yanks an extended selection, including one after a
+    // click in the gutter. Only a click in Select mode compares it with
+    // the range that click made.
     let changed = if e.mouse_down.anchor >= 0 {
         e.mouse_down.anchor != r.anchor || e.mouse_down.head != r.head
     } else { hx::next_char(text,hx::lo(r)) < hx::hi(r) };
-    if e.config.middle_click_paste && e.drag_anchor >= 0 && changed {
+    e.mouse_down = hx::point(-1);
+    if changed {
         let name = e.config.mouse_yank;
         var values = reg::Values {};
         reg::add(values,hx::fragment(text,r));
@@ -195,7 +194,6 @@ fn mouse_release(e: Editor&, text: const u8[:], r: hx::Range) {
             message(e,status);
         }
     }
-    e.drag_anchor = -1;
 }
 
 // A completion preview is a temporary document. Pointer motion can
@@ -229,10 +227,9 @@ fn preview_pointer(e: Editor&, f: tui::Frame&, kind: const u8[:], x: i64, y: i64
         let left = kind == "left" || kind == "alt-left";
         let right = kind == "release-right" || kind == "alt-release-right";
         if !left && !right && kind != "drag" { return false; }
-        if tui::virtual_row(f,x,y) || (kind == "drag" && e.drag_anchor < 0) { return true; }
+        if tui::virtual_row(f,x,y) { return true; }
         let pos = tui::viewport_line(text,vp,opts,y-a.y,x-a.x-vp.gutter+vp.left,[],false,true);
         if pos < 0 { return true; }
-        if left { e.drag_anchor = pos; e.mouse_down = hx::point(-1); }
         if kind == "drag" { ranges[primary] = hx::put_cursor(text,ranges[primary],pos,true); }
         else {
             if kind != "alt-left" { ranges.clear(); }
@@ -247,7 +244,7 @@ fn preview_pointer(e: Editor&, f: tui::Frame&, kind: const u8[:], x: i64, y: i64
 }
 
 fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) {
-    if !e.config.mouse || e.ask_trust { return; }
+    if e.ask_trust { return; }
     let kind,x,y = tui::parse_mouse(key);
     if kind.len == 0 { return; }
     let clicked = kind == "left" || kind == "right" || kind == "middle" ||
@@ -260,7 +257,7 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) {
         if clicked { hide_picker(e); svc::dismiss(); }
         else if !starts_with(kind,"scroll-") { return; }
     }
-    if e.popup.len > 0 {
+    if popup_on_top(e) {
         let persistent = persistent_popup(e) || e.popup_title == "Signature help";
         if clicked && !persistent { e.popup.clear(); }
         else if tui::inside(f.popup_area,x,y) {
@@ -282,12 +279,16 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) {
         e.sticky.append(sticky);
     }
     if preview_pointer(e,f,kind,x,y) { return; }
+    if e.completion && e.menu_ranges.len == 0 {
+        e.menu_ranges.append(e.ranges);
+        e.menu_primary = e.primary;
+    }
     if kind == "release" || kind == "alt-release" {
         mouse_release(e,active_text(e),e.ranges[e.primary]);
         return;
     }
     if kind == "alt-release-middle" {
-        if e.config.middle_click_paste { mouse_paste(e,Paste.Replace); }
+        if e.config.middle_click_paste { paste_register(e,e.config.mouse_yank,Paste.Replace); }
         return;
     }
     let view = tui::view_at(e.tree,x,y);
@@ -317,7 +318,7 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) {
     if !left && !right && !middle && kind != "drag" { return; }
     if middle && !e.config.middle_click_paste { return; }
     if middle && (gutter || status) { return; }
-    if kind == "drag" && (view != e.tree.focus || gutter || status || e.drag_anchor < 0) { return; }
+    if kind == "drag" && (view != e.tree.focus || gutter || status) { return; }
     // Resolve the original left hit before focus adjusts an inactive
     // pane's scroll margins. Virtual-only rows have no selection target.
     // The Rust gutter fallback and right release both resolve after focus.
@@ -334,7 +335,6 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) {
     }
     if pos < 0 { return; }
     if fallback {
-        e.drag_anchor = -1;
         if e.docs[e.doc].path.len == 0 { return; }
         if left {
             sync_services(e);
@@ -349,16 +349,14 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) {
     }
     if left {
         if e.mode == Mode.Insert { checkpoint(e); }
-        e.drag_anchor = pos;
         if kind == "alt-left" {
             e.ranges.push(hx::point(pos));
             e.primary = e.ranges.len-1;
             normalize(e);
         } else if e.mode == Mode.Select {
             select(e,hx::put_cursor(active_text(e),e.ranges[e.primary],pos,true));
+            e.mouse_down = e.ranges[e.primary];
         } else { select(e,hx::point(pos)); }
-        e.mouse_down = if e.mode == Mode.Select && kind == "left" { e.ranges[e.primary] }
-                       else { hx::point(-1) };
     } else if kind == "drag" {
         e.ranges[e.primary] = hx::put_cursor(active_text(e),e.ranges[e.primary],pos,true);
         normalize(e);
@@ -366,7 +364,7 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) {
         select(e,hx::point(pos));
     } else if middle {
         select(e,hx::point(pos));
-        mouse_paste(e,Paste.Before);
+        paste_register(e,e.config.mouse_yank,Paste.Before);
     }
     e.follow = true;
     ensure_cursor(e);
@@ -512,6 +510,7 @@ fn interactive(e: Editor&) -> bool {
         let escape = !input.pending && tui::escape_timeout(input.bytes);
         var timeout = if escape { max(0,20-(clock_ns()-last_byte)/1000000) } else { 40 };
         timeout = save_timeout(e,timeout);
+        timeout = completion_wait(e,timeout);
         timeout = svc::transport_timeout(timeout);
         timeout = svc::inlay_timeout(timeout);
         if e.preparing.len > 0 || e.writes.len > 0 || svc::git_pending() || svc::local_completion_pending() || shell::running() { timeout = min(timeout,5); }

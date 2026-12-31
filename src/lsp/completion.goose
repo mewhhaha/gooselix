@@ -52,9 +52,22 @@ fn word_threshold() -> i64 {
     word_minimum
 }
 
-// Counts from the start of the word, including letters after the cursor.
-fn enough_words(text: const u8[:], cursor: i64, needed: i64) -> bool {
-    var p = hx::lo(completion::word_edit(text, cursor));
+// helix-term/src/handlers/completion.rs::trigger_auto_completion. The
+// start of the buffer ends the search as if enough letters were typed.
+fn typed_letters(text: const u8[:], cursor: i64, needed: i64) -> bool {
+    var p = cursor;
+    for _ in needed {
+        if p == 0 { return true; }
+        p = hx::prev_char(text, p);
+        if !hx::char_is_word(hx::char_at(text, p)) { return false; }
+    }
+    true
+}
+
+// helix-term/src/handlers/completion/word.rs measures the whole word that
+// the cursor is in, including the letters after the cursor.
+fn long_word(text: const u8[:], cursor: i64, needed: i64) -> bool {
+    var p = hx::move_word(text, hx::point(cursor), 1, false, false, 0, false).head;
     if p == cursor { return false; }
     for _ in needed {
         if p >= text.len || !hx::char_is_word(hx::char_at(text, p)) { return false; }
@@ -159,7 +172,7 @@ fn word_items(items: LocalItems&, cursor: i64, auto: bool, divisor: i64) {
         items.items.clear();
         items.labels.clear();
     }
-    if auto && !enough_words(snapshot_text(), cursor, word_threshold()) { return; }
+    if auto && !long_word(snapshot_text(), cursor, word_threshold()) { return; }
     if prepare_word_index() {
         if word_work::request(query,divisor) || !word_work::invalid { return; }
         stop_word_index();

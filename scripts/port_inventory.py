@@ -24,14 +24,14 @@ MOVED = {
     "core/lib": "core/selection core/transaction",
     "core/rope_reader": "view/encoding view/files",
     "core/syntax/display": "core/syntax/highlighter term/ui/syntax",
-    "core/syntax/rainbow": "core/syntax/highlighter core/syntax/transport @src/core/syntax/bridge.c",
+    "core/syntax/rainbow": "core/syntax/highlighter core/syntax/transport tree_sitter/worker",
     "core/text_annotations": "term/ui/inline term/ui/formatter term/ui/text_decorations",
     "core/uri": "stdx/uri lsp/lib",
     "event/cpu": "term/application term/terminal",
     "event/runtime": "term/application lsp/services",
     "loader/config": "core/syntax/config core/syntax/languages term/configuration",
     "loader/lib": "term/configuration loader/toml stdx/path",
-    "loader/main": "loader/grammar main",
+    "loader/main": "loader/grammar_build main",
     "lsp_types/code_action": "lsp_types/responses lsp/action lsp/action_hint",
     "lsp_types/document_highlight": "lsp_types/responses lsp/commands lsp/decorations",
     "lsp_types/document_link": "lsp/links lsp/link_cache",
@@ -95,6 +95,8 @@ MOVED = {
     "view/info": "term/ui/info",
     "view/keyboard": "view/input term/keymap term/keymap/codes",
     "view/view": "view/editor view/jump view/tree view/wrap term/ui/formatter",
+    "vcs/git": "vcs/baseline vcs/status git/repository git/refs git/odb git/index git/status git/worktree git/dirwalk git/filter",
+    "vcs/lib": "vcs/baseline vcs/service vcs/status_task",
 }
 
 # Rust modules with no separate counterpart in the Linux executable.
@@ -120,7 +122,7 @@ TESTS = {
     "term/ui/editor/render_cache/tests": "test_tui test_tui_bench",
     "tui/backend/test": "test_tui @tests/terminal.py",
     "vcs/diff/worker/test": "@tests/services/hunks.py test_services",
-    "vcs/git/test": "@tests/services/editor.py test_services",
+    "vcs/git/test": "@tests/services/git_store.py @tests/services/git_library.py @tests/services/status.py test_services",
     "view/view/checkpoint_tests": "test_history test_editor @tests/windows.py",
     "helix-core/tests/indent": "test_core_indent @tests/core_indent.py",
     "helix-stdx/tests/path": "test_paths @tests/paths.py",
@@ -151,7 +153,7 @@ ADDITIONAL = {
     "core/indent": "core/indent/query",
     "core/search": "core/search/compiler core/search/matcher core/search/workspace",
     "core/syntax": "core/syntax/tree_sitter core/syntax/layers core/syntax/cursor",
-    "loader/grammar": "@src/core/syntax/bridge.c @tests/grammars.py",
+    "loader/grammar": "loader/grammar loader/grammar_build loader/grammar_inputs @tests/grammars.py",
     "lsp_types/semantic_tokens": "lsp_types/schema/semantic_tokens lsp_types/codec @tests/lsp_types.py",
     "lsp/client": "lsp/connections lsp/requests lsp/buffer @tests/services/transactions.py",
     "lsp_types/window": "lsp/requests term/application/handlers @tests/lsp_client_requests.py",
@@ -169,7 +171,6 @@ ADDITIONAL = {
     "term/ui/editor": "term/input term/commands/repeat term/render @tests/repeat.py",
     "term/ui/picker": "term/picker term/ui/picker_match term/ui/preview",
     "term/ui/prompt": "term/prompt term/ui/line",
-    "vcs/git": "vcs/attributes vcs/jobs",
     "view/document": "view/files view/encoding view/detect_encoding view/formatter",
     "view/editor": "view/sync view/jump view/writes stdx/write_job",
 }
@@ -187,7 +188,7 @@ for name in (
     GENERATED["lsp_types/" + name] = "lsp_types/codec @scripts/port_protocol.py"
 BUILD = {
     "helix-loader/build": "main term/health",
-    "helix-term/build": "loader/grammar @Makefile",
+    "helix-term/build": "loader/grammar_build @Makefile",
 }
 
 

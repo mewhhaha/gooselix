@@ -1,7 +1,7 @@
 import os;
 import json;
 import lsp.jsonrpc;
-import loader.grammar;
+import loader.grammar_build;
 import loader.language_config;
 import loader.toml_tree;
 
@@ -106,7 +106,7 @@ fn main() {
     assert(!grammar::selected(labels,"rust","") && !grammar::selected(labels,"x",""));
     assert(!grammar::identifier("βeta") && !grammar::identifier("---"));
     var name: u8[>..] = [];
-    name.resize(252,'x');
+    name.resize(251,'x');
     assert(grammar::identifier(name));
     name.push('x');
     assert(!grammar::identifier(name));

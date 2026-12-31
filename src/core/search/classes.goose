@@ -357,7 +357,7 @@ fn compile_classes(p: Program&) -> bool {
         if p.members[index].compiled < 0 {
             let first = p.ranges.len;
             compile_class(p.members,index,op.flags,p.ranges);
-            if p.ranges.len > MAX_NODES { fail_size(p); return false; }
+            if p.ranges.len > MAX_RANGES { fail_size(p); return false; }
             var set = CharSet { first:first,past:p.ranges.len, .. };
             for span in p.ranges[first..] {
                 if span.low >= 128 { break; }

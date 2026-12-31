@@ -30,14 +30,13 @@ fn expand_variable(e: const editor::Editor&, name: const u8[:], out: u8[>..]&, e
     else if name == "selection_line_start" || name == "selection_line_end" {
         let a,b = hx::line_range(editor::active_text(e),r,e.docs[e.doc].revision);
         format(out,if name == "selection_line_start" { a + 1 } else { b + 1 });
-    } else if name == "current_working_directory" { out.append(e.cwd); }
-    else if name == "workspace_directory" { out.append(e.root); }
+    } else if name == "current_working_directory" { encoding::append_lossy(e.cwd,out); }
+    else if name == "workspace_directory" { encoding::append_lossy(e.root,out); }
     else if name == "buffer_name" {
         if e.docs[e.doc].path.len == 0 { out.append("[scratch]"); }
-        else { var short: u8[>..] = []; out.append(path::display(e.docs[e.doc].path,e.cwd,short)); }
+        else { var short: u8[>..] = []; encoding::append_lossy(path::display(e.docs[e.doc].path,e.cwd,short),out); }
     } else if name == "file_path_absolute" {
-        if e.docs[e.doc].path.len == 0 { out.append(e.cwd); }
-        else { out.append(e.docs[e.doc].path); }
+        encoding::append_lossy(if e.docs[e.doc].path.len == 0 { e.cwd[..] } else { e.docs[e.doc].path[..] },out);
     } else if name == "language" { out.append(syntax::language_name(e.docs[e.doc].language)); }
     else if name == "line_ending" { out.append(editor::eol(e.docs[e.doc])); }
     else { format(err,"unknown variable '",name,"'"); return false; }

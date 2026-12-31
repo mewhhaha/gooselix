@@ -82,9 +82,9 @@ def verify_grammars(runtime):
     selection = languages.get("use-grammars", {})
     names.intersection_update(selection.get("only", names))
     names.difference_update(selection.get("except", []))
-    missing = sorted(name for name in names if not (runtime / "grammars" / (name + ".so")).is_file())
+    missing = sorted(name for name in names if not (runtime / "grammars" / (name + ".tsg")).is_file())
     if missing:
-        raise SystemExit("Missing grammar libraries for " + ", ".join(missing))
+        raise SystemExit("Missing grammars for " + ", ".join(missing))
     print(f"Found all {len(names)} default grammars", flush=True)
 
 

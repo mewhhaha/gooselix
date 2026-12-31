@@ -6,6 +6,7 @@ namespace langconfig;
 import os;
 import stdx.path;
 import loader.toml_tree;
+import loader.toml_error;
 import loader.toml_value;
 
 fn add(t: toml::Tree&, source: const u8[:], err: u8[>..]&) -> bool {
@@ -16,8 +17,9 @@ fn add(t: toml::Tree&, source: const u8[:], err: u8[>..]&) -> bool {
         return false;
     }
     let root = toml::document(t,source);
-    if root < 0 { format(err,"Malformed languages.toml near byte ",t.error); return false; }
+    if root < 0 { toml::explain_fault(t,source,err); return false; }
     toml::merge(t,0,root,3);
+    toml::sort_tables(t,0);
     true
 }
 
@@ -51,11 +53,7 @@ fn project_config(cwd: const u8[:], file: const u8[:], out: u8[>..]&) {
 
 fn user_paths(out: u8[>..]&) {
     var config: u8[>..] = [];
-    if !env("XDG_CONFIG_HOME",config) || config.len == 0 || config[0] != '/' {
-        config.clear();
-        if !env("HOME",config) || config.len == 0 || config[0] != '/' { return; }
-        config.append("/.config");
-    }
+    if !path::config_base(config) { return; }
     for rel in ["helix/languages.toml","gooselix/languages.toml"] {
         var path: u8[>..] = [];
         path::join(config,rel,path);

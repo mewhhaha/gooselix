@@ -1,0 +1,299 @@
+"""Interactive scenarios for tests/frames.py.
+
+Each case lists the raw bytes typed at every step, or a (rows, columns)
+tuple to resize. The files have no language, so that frames do not depend
+on installed grammars, and no step shows the temporary directory.
+"""
+
+from pathlib import Path
+
+PROSE = (
+    "alpha beta gamma delta\n"
+    "\tone tab and trailing  \n"
+    "    four spaces\n"
+    "        eight spaces, then a tab\there\n"
+    " 漢字かな wide 🇺🇸 flag e\u0301 combining\n"
+    "nbsp\u00a0here and\u202fnarrow\n"
+    "\n"
+    "swatch #ff8800 and (brackets [nested {deep}])\n"
+    "a long line " + "with many words that keep going " * 5 + "until the end\n"
+    + "".join(f"line {i} beta\n" for i in range(10, 60))
+).encode()
+
+FILES = {
+    "a.txt": PROSE,
+    "b.txt": b"other\nfile\n",
+    "crlf.txt": b"a\r\nb\r\n",
+    "empty.txt": b"",
+    "binary.dat": b"\0\1\2" * 50,
+    ".hidden": b"hidden\n",
+    "docs/readme.txt": b"Title\n\nsome text\n",
+    "docs/deep/er/still/a_rather_long_file_name_for_a_picker.txt": b"x\n",
+    "sub dir/with space.txt": b"space\n",
+    "漢字.txt": "漢字かな\n".encode() * 5,
+    "tab\there.txt": b"tab\n",
+    "new\nline.txt": b"newline\n",
+    "control\x01\x7f.txt": b"control\n",
+}
+
+FORMATTER = '''[[language]]
+name = "rust"
+language-servers = []
+auto-format = true
+formatter = { command = "%s", args = [%s] }
+'''
+# The output popup is a block of shell code, which would depend on a grammar.
+PLAIN_SHELL = '[[language]]\nname = "bash"\ninjection-regex = "^never$"\n'
+BASE = '[editor]\nlsp.enable = false\nclipboard-provider = "none"\n'
+
+UP, DOWN, LEFT, RIGHT = (b"\x1b[" + key for key in (b"A", b"B", b"D", b"C"))
+SERVED = {"a.fk": b"alpha beta gamma\n  let foo = 1;\n    nested(line)\nmulti\nline range\nabc def\n"
+          b"same line deprecated\ntail\n" + b"filler text here\n" * 25}
+SERVER = f"""[language-server.frames]
+command = "python3"
+args = ["{Path(__file__).with_name("frame_server.py")}"]
+[[language]]
+name = "fk"
+scope = "source.fk"
+file-types = ["fk"]
+language-servers = ["frames"]
+"""
+
+ESC, TAB, BACKTAB = b"\x1b", b"\t", b"\x1b[Z"
+
+
+LONG = {"long.txt": b"short\n" * 30 + b"abc " * 60 + b"end\n" + b"x\n" * 30}
+
+
+SELECTION = '"ui.selection" = { bg = "blue" }\n"ui.text" = "white"\n'
+THEMES = {
+    "incomplete": '"ui.text" = "white"\n',
+    "syntax": '"ui.text" =\n',
+    "orphan": 'inherits = "nothere"\n',
+    "numeric": "inherits = 3\n",
+    "circle": 'inherits = "circle"\n',
+    "colors": SELECTION + '"ui.cursor" = { bg = "#12", modifiers = ["bold", "zip"] }\n"ui.linenr" = 3\n'
+              '"ui.background" = { bg = "black", other = 1 }\n',
+    "palette": SELECTION + '"ui.cursor" = { bg = "mine" }\n"ui.linenr" = "good"\n'
+               '[palette]\nmine = "red"\ngood = "#112233"\n',
+    "nested": SELECTION + '[ui.cursor]\nbg = "red"\n',
+    "reversed": SELECTION + '"ui.cursor" = { modifiers = ["reversed"] }\n',
+    "trail": SELECTION + '"ui.cursor.smear" = { bg = "yellow", fg = "red" }\n',
+    "child": 'inherits = "dracula"\n"ui.cursor" = { bg = "pink" }\n[palette]\npink = "#00ff00"\n',
+    "sub/theme": SELECTION + '"ui.cursor" = "+7"\n"ui" = { fg = "cyan" }\nrainbow = 1\n',
+}
+
+
+def case(*steps, config="", files=FILES, **options):
+    return {"files": files, "config": BASE + config, "steps": list(steps), **options}
+
+
+def served(*steps, config="", **options):
+    """A buffer whose language server gives the answers of frame_server.py."""
+    base = BASE.replace("lsp.enable = false\n", "")
+    return {"files": SERVED, "config": base + config, "steps": list(steps),
+            "languages": SERVER, "args": ["a.fk"], **options}
+
+
+def click(x, y, button=0):
+    return b"\x1b[<%d;%d;%dM\x1b[<%d;%d;%dm" % (button, x, y, button, x, y)
+
+
+def press(x, y, button=0):
+    return b"\x1b[<%d;%d;%dM" % (button, x, y)
+
+
+def release(x, y, button=0):
+    return b"\x1b[<%d;%d;%dm" % (button, x, y)
+
+
+DOWNWARD, UPWARD, DRAG = 65, 64, 32
+SMEAR = "[editor.cursor-smear]\nenabled = true\nduration = 60\n"
+
+FILE_PICKER = (
+    b" f", DOWN, DOWN, DOWN, b"\x10", b"\x04", b"\x15", b"\x1b[F", b"\x1b[H", b"txt", b" !a",
+    b"\x15", b"^docs", b"\x15", b"\x14", b"\x14", b"zzz", b"\x17", b"%p", b"ath do", b"\x0b",
+    b"\x01", RIGHT, b"\x0b", b"b.txt", b"\x16",
+)
+OPTION_TOUR = (
+    b"5jv3w", ESC, b"\x06", b"i foo(\t\r", ESC, b"\x17v", b"\x17s", b"10l", b"/be\r", b"n",
+    b"zt", b":vs b.txt\r", b"\x17w", b"G", b"\x02", b":o a.txt\r", b"ge", b"%", ESC,
+    b";ggVv12j", b":bc!\r",
+)
+
+CASES = {
+    "file picker": case(*FILE_PICKER),
+    "file picker, 8 rows": case(*FILE_PICKER, size=(8, 24)),
+    "file picker, 3 rows": case(*FILE_PICKER, size=(3, 8)),
+    "file picker, wide": case(*FILE_PICKER, size=(40, 210)),
+    "file explorer": case(
+        b" e", DOWN, b"\r", DOWN, b"\r", DOWN, b"\r", b" E", b"docs", b"\r", b"\r"),
+    "buffers and jumps": case(
+        b":o crlf.txt\r", b":o tab\there.txt\r", b" b", DOWN, b"\r", b" b", b"\x04", ESC,
+        b"%", b"\x13", b" j", DOWN, b"\r", b" '", b"\x0e", b"\r", b"vjj ", b"j", ESC,
+        config='bufferline = "always"\n'),
+    "resize a picker": case(b" f", b"txt", (10, 60), (30, 120), (5, 12), (24, 80), DOWN, ESC),
+    "command palette": case(
+        b" ?", b"goto", DOWN, DOWN, b"\x04", b"\x15", b" %b", b"ind g", b"\r"),
+    "prompts": case(
+        b"/al", b"pha", ESC, b"/[", b"\r", b"/\x12", b"/", ESC, b"s\\w", b"+", b"\r", b",",
+        b"%s", b"alpha", ESC, b"/be\r", b"/", UP, DOWN, ESC, b":echo a b c", b"\x01", b"\x05",
+        b"\x02\x02", b"\x17", b"\x15", ESC, b":e" + UP, ESC, b"|cat", b"\r", b"!echo x", b"\r",
+        b"S,\r", b"K.\r", b"&", b":goto 3", ESC, b":5", b"0", b"\x7f\x7f", b"\r"),
+    "completed arguments": case(
+        b":theme \t", TAB, TAB, TAB * 5, BACKTAB, b"\r", b":theme gru", TAB, ESC, b":set \t",
+        TAB * 3, ESC, b":toggle cur\t", ESC, b":lang r", TAB, ESC, b":w ", ESC, b":write-", ESC,
+        b":help", ESC, b":open ./d", TAB, TAB, ESC, b":cd ", TAB, ESC, b":bc ", TAB, ESC),
+    "info boxes": case(
+        b"g", ESC, b"m", b"i", ESC, b"ma", ESC, b"ms", ESC, b"z", ESC, b"Z", b"j", ESC, b" ",
+        b"w", ESC, b"\x17", b"n", ESC, b"[", ESC, b"]", ESC, b" G", ESC, b"i\x18", ESC, b"r",
+        ESC, b"f", ESC, b"12", b"3", ESC, b'"ay', b'"', ESC, b'"a', ESC, b"i\x12", b"a", ESC),
+    "jump labels": case(
+        b"gw", b"b", b"a", b"vgw", b"c", ESC, b"gw", ESC, b"5ggzt", b"zz", b"zb", b"gt", b"gc",
+        b"gb", b"\x04", b"\x15", b"\x02"),
+    "insert": case(
+        b"i", b"al", b"\x0e", b"\x0e", b"\x03", ESC, b"oxx(", b"[", b"{", b"\r", b"\x7f", b'"',
+        b"'", b"\x17", b"\x15", b"\x0b", b"\x1b[3~", b"\x04", TAB, BACKTAB,
+        b"\x1b[200~pasted\ntext\there\x1b[201~", ESC, b"\x1b[200~p2\n\x1b[201~", b"u", b"U"),
+    "repeat a register paste": case(b'"ay', b"i\x12a", ESC, b".", b"j.", b"i\x12@", ESC, b"."),
+    "mouse": case(
+        click(10, 3), b"\x1b[<0;10;5M", b"\x1b[<32;20;6M", b"\x1b[<0;20;6m", b"\x1b[<65;20;6M",
+        b"\x1b[<64;20;6M", click(2, 4), click(8, 7, 16), click(8, 9, 8), b"\x17v", click(10, 3),
+        click(60, 3), click(40, 3), click(60, 23), click(60, 8, 2), click(60, 8, 1), b"\x1b[I",
+        b"\x1b[O"),
+    "mouse selections": case(
+        click(10, 3), click(12, 5) * 3, click(12, 5, 8), press(8, 2) + press(12, 3, DRAG) + press(20, 8, DRAG),
+        press(20, 1, DRAG), release(20, 1), b"d", b"u", click(3, 5), click(70, 4), click(10, 20), click(10, 23),
+        b"v", click(12, 8), ESC, b"i", click(12, 8), b"X", press(14, 2) + press(20, 2, DRAG) + release(20, 2), ESC),
+    "mouse over layers": case(
+        b" f", click(10, 6), press(10, 6, DOWNWARD), press(60, 8, DOWNWARD), ESC, b"\x17v", b"\x17s",
+        press(10, 3, DOWNWARD), press(60, 3, DOWNWARD), press(60, 18, DOWNWARD), click(40, 5),
+        press(38, 3) + press(60, 3, DRAG) + release(60, 3), b":set mouse false\r", click(10, 3),
+        config="scroll-lines = 1\n"),
+    "mouse paste": case(
+        press(8, 2) + press(12, 3, DRAG) + release(12, 3), click(10, 8, 1), b'"aP',
+        b":set middle-click-paste true\r", click(10, 8, 1), click(10, 9, 9),
+        config='middle-click-paste = false\nmouse-yank-register = "a"\n'),
+    "focus and pasted text": case(
+        b"\x1b[O", b"\x1b[I", b"\x1b[200~multi\nline\tpaste\x1b[201~", b"i\x1b[200~x\ry\r\nz\x1b[201~", ESC,
+        b" f\x1b[200~b.txt\x1b[201~", ESC, b":\x1b[200~echo a\nb\x1b[201~", b"\r", b"/\x1b[200~be\x1b[201~", b"\r",
+        b"v\x1b[200~Q\x1b[201~", ESC, b"f\x1b[200~e\x1b[201~", b"\x1b[200~\x1b[201~", b"u"),
+    "underlines and modifiers": case(
+        b":theme lines\r", b"%", ESC, b":set cursorline true\r", b"j", b"5l", b"v2w", ESC, config="undercurl = true\n",
+        themes={"lines": '"ui.text" = { underline = { style = "curl", color = "red" } }\n'
+                '"ui.selection" = { bg = "blue", underline = { style = "dotted" } }\n'
+                '"ui.linenr" = { underline = { style = "double_line" }, modifiers = ["dim", "italic",'
+                ' "crossed_out", "slow_blink", "rapid_blink", "hidden"] }\n'
+                '"ui.cursorline.primary" = { underline = { style = "dashed", color = "#102030" } }\n'
+                '"ui.statusline" = { underline = { style = "line", color = 7 }, modifiers = ["reversed", "bold"] }\n'}),
+    "shell filters": case(
+        b"%|tr a-z A-Z\r", b"u", b"%s\\w+\r", b"|cat; echo x\r", b"\x1b;", b",", b"|echo err >&2; exit 4\r",
+        b"|nonexistent\r", b"!echo hi\r", b"!printf 'a\\nb'\r", b"!printf '\\377x'\r",
+        b"!echo %{cursor_line} %sh{echo in}\r", b"%s\\w+\r", b"$grep -q a\r", b"$false\r", ESC,
+        files={"a.txt": b"alpha beta\ngamma\ndelta\n"}),
+    "shell output": case(
+        b":pipe tr a b\r", b":insert-output echo 1\r", b":append-output echo 2\r", b":sh echo e >&2; exit 3\r",
+        ESC, b":run-shell-command seq 60\r", b"\x04", b"\x04", b"\x15", ESC, b":sh kill -9 $$\r", ESC,
+        b":sh printf '\\033[31mred\\tx\\r\\nb\\001l\\177u\\re\\302\\205'\r", ESC, b":echo %sh{echo a; echo b}\r",
+        b":echo %sh{false}\r", files={"a.txt": b"alpha beta\ngamma\ndelta\n"}, languages=PLAIN_SHELL),
+    # Helix lists the registers in the random order of a hash map, so the
+    # keys never pause while that list is open.
+    "registers": case(
+        b"wy", b"/\x12\"", b"\r", b":\x12\"", b"\x15", b":\x12%", ESC, b"\"#p", b"\"%P", b"\".P", b"\"%y",
+        b"\"/p", b"\":p", b"\"_p", b"%s\\w+\r", b"y", b",", b":yank-join ,\r", b"\"cY", b"\"cR", b"3\"cp",
+        b"Qi1\x1bQ", b"q", b"\"@p", b"\"zQjQ", b"\"zq", b"\"yq", b"i\x12c",
+        files={"a.txt": "alpha beta\ngamma 界\ndelta\n".encode()}),
+    "formatter": case(
+        b":fmt\r", b"u", b"ix\x1b", b":w\r", files={"a.rs": b"fn main(){}\n"},
+        languages=FORMATTER % ("sed", '"s/main/other/"')),
+    "failed formatter": case(
+        b":fmt\r", b"ix\x1b", b":w\r", files={"a.rs": b"fn main(){}\n"},
+        languages=FORMATTER % ("sh", '"-c", "echo no >&2; exit 2"')),
+    "missing formatter": case(
+        b":fmt\r", b"ix\x1b", b":w\r", files={"a.rs": b"fn main(){}\n"},
+        languages=FORMATTER % ("nosuch", "")),
+    "cursor smear": case(
+        b"w", b"5j", b"gg", b"jw", b"3jl", b"i", b"x", ESC, b"ve", ESC, b" ", ESC, b":", ESC, b"\x17v",
+        b"\x17w", b"\x04", b"ge", b"gg", b"jjglhh", b"4j", b"\x1b[O", b"\x1b[I", b"wwgg", b"gw", b"ab", (10, 40),
+        b"j", b":theme colors\r", b"i", ESC, b":theme reversed\r", b"l",
+        b":theme trail\r", b"%", b":set cursor-smear.enabled false\r",
+        b"j", config=SMEAR, env={"TERM": "xterm-kitty"}, themes=THEMES),
+    "cursor smear shapes": case(
+        b"2jw", b"i", b"\x0e", ESC, b"v5l", b"j", ESC, b"gl", b"5j", b"ge", (10, 26), b"gg", b"8jll", b"4h",
+        config=SMEAR + 'max-distance = 3\n[editor.cursor-shape]\nnormal = "bar"\ninsert = "underline"\n'
+        "[editor.soft-wrap]\nenable = true\n", env={"TERM": "xterm-kitty"}),
+    "resize splits": case(
+        b"\x17v", b"\x17s", b"\x17v", (24, 30), (6, 30), (4, 9), (3, 4), (24, 80),
+        b"\x17o", (12, 200)),
+    "gutters": case(
+        *OPTION_TOUR, config='gutters.layout = ["spacer", "line-numbers", "diagnostics"]\n'
+        'gutters.line-numbers.min-width = 1\nline-number = "relative"\ncursorline = true\n'
+        "cursorcolumn = true\nrulers = [10, 40, 200]\n"),
+    "soft wrap": case(
+        *OPTION_TOUR, config="soft-wrap.enable = true\nsoft-wrap.max-wrap = 60\n"
+        'soft-wrap.wrap-indicator = "漢>"\ntext-width = 40\n'
+        "soft-wrap.wrap-at-text-width = true\n"),
+    "whitespace and guides": case(
+        *OPTION_TOUR, config='whitespace.render = "all"\nwhitespace.characters.tabpad = "-"\n'
+        'indent-guides = { render = true, character = "┆", skip-levels = 1 }\n'),
+    "selected whitespace": case(
+        *OPTION_TOUR, config='whitespace.render = { default = "all", tab = "none" }\n'
+        'indent-guides = { render = true, rainbow-option = "dim" }\n'),
+    "themes": case(
+        *(step for name in THEMES for step in (f":theme {name}\r".encode(), b"vj", ESC)),
+        b":theme adwaita-dark\r", b"vj", ESC, b":theme catppuccin_latte", ESC, b":theme no\r",
+        themes=THEMES, config='whitespace.render = "all"\nindent-guides.render = true\nbufferline = "always"\n'
+        "cursorline = true\ncursorcolumn = true\nrulers = [30]\ncolor-modes = true\n", size=(18, 70)),
+    "invalid settings": case(b"\r", b"x", b":conf\t", config='cursorline = true\nscrolloff = "x"\n'),
+    "invalid languages": case(
+        b"\r", b"x", b":conf\t", config="cursorline = true\n",
+        languages='[[language]]\nname = "rust"\nindent = { tab-width = 30, unit = "x" }\n'),
+    "no syntax tree": case(
+        b" s", b"\x1bo", b"\x1bi", b"\x1bn", b"\x1ba", b"]f", b"mam", b"mif",
+        b":tree-sitter-highlight-name\r", ESC, b":tree-sitter-layers\r", ESC, b":tree-sitter-subtree\r",
+        ESC, b" S", b"alpha", b"\x1b[B", ESC),
+    "diagnostics": served(
+        b"j", b"j", b"3j", b"j", b"]d", b"]d", b"[d", b"]D", b"[D", b"ix", ESC, b" d", DOWN, ESC,
+        b":set end-of-line-diagnostics disable\r", b"gg", b"j", ESC),
+    "diagnostics in a small window": served(b"3j", b"]D", b"[D", b"]d", b"20j", b"[d", size=(8, 34)),
+    "inline diagnostics": served(
+        b"j", b"3j", b"j", b"w", b"l", b"gg", b"\x05\x05\x05", b"20j", b"gg", b":set soft-wrap.enable true\r",
+        (24, 40), b"j", (24, 30), config='inline-diagnostics.cursor-line = "hint"\n'
+        'inline-diagnostics.other-lines = "hint"\nend-of-line-diagnostics = "hint"\n'),
+    "limited inline diagnostics": served(
+        b"j", b"6j", b"w", b"gg", config='inline-diagnostics.cursor-line = "warning"\n'
+        "inline-diagnostics.max-wrap = 5\ninline-diagnostics.prefix-len = 3\n"
+        'inline-diagnostics.max-diagnostics = 2\nend-of-line-diagnostics = "disable"\n'),
+    "diagnostics on the cursor line": served(
+        b"j", b"3l", b"j", b"3j", b"gg", b"10l", b"\x05", b"/abc\r", b":theme gruvbox\r", b"j",
+        b"3Cl", config="cursorline = true\ncursorcolumn = true\nlsp.display-color-values = true\n"
+        'inline-diagnostics.cursor-line = "hint"\ninline-diagnostics.other-lines = "warning"\n'),
+    "color swatches and hints": served(
+        b"w", b"j", b"izz", ESC, b"v3l", ESC, b"x", b"d", b"u", config="lsp.display-inlay-hints = true\n"),
+    "server popups": served(
+        b" k", b"\x04", b"\x04", b"\x15", ESC, b" s", b"be", ESC, b"20j", b" h", b"l"),
+    "reopened server pickers": served(
+        b" s", b"be", b"\r", b" '", b"\x15", DOWN, ESC, b" '", ESC, b":new\r", b" '", DOWN, b"\r",
+        b" d", DOWN, b"\r", b" '", DOWN, b"\r", b" D", ESC, b" '", ESC, b" '"),
+    "completion": served(
+        b"o", b"al", b"\x0e", b"\x0e", b"\x0e", ESC, b"o", b"foo(", b"1,", ESC, b"ofoo ", ESC, b"o.", ESC,
+        b"jllla", b"b\x7f\x7f", ESC, b"i", ESC),
+    "completion below the mouse": served(
+        b"oal", press(12, 5, DOWNWARD), b"\x0e", b"\x0e", press(12, 5, DOWNWARD), b"\x0e", b"\x03", ESC,
+        b"oal", b"\x0e", press(12, 5, DOWNWARD) * 2, b"\x10", b"x", ESC, size=(14, 66)),
+    "views of prompt commands": case(
+        b"ix\x1b", b"3G%", b":hsplit\r", b"\x17k", b":vsplit\r", b"l", b"ggd", b"ge", b":earlier\r", b"l",
+        b"\x1b\x1b;", b"vggy", b"ge", b":later\r", b":vsplit b.txt\r", size=(16, 60)),
+    "locations on long lines": case(
+        b"l", b":goto 1", ESC, b":goto 1\r", b" j", b"\x1b[B\r", b"h", b" /end", b"\r", b"h", b":goto 2\r",
+        b"/end", ESC, b"/end\r", files=LONG, args=("long.txt:31:200",), size=(12, 40)),
+    "statusline": case(
+        *OPTION_TOUR, config='color-modes = true\npopup-border = "all"\n'
+        'cursor-shape = { insert = "bar", normal = "block", select = "underline" }\n'
+        '[editor.statusline]\nleft = ["mode", "spacer", "file-base-name", "read-only-indicator",'
+        ' "file-modification-indicator"]\ncenter = ["file-name", "separator",'
+        ' "total-line-numbers"]\nright = ["position-percentage", "file-encoding",'
+        ' "file-line-ending", "file-type", "register", "file-indent-style",'
+        ' "primary-selection-length"]\nseparator = "|"\n'
+        'mode = { normal = "NORMAL", insert = "INSERT", select = "漢" }\n'),
+}

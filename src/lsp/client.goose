@@ -25,6 +25,9 @@ struct Client {
     only: svc_pool::Span = svc_pool::Span {}, excluded: svc_pool::Span = svc_pool::Span {},
     capabilities: svc_pool::Span = svc_pool::Span {},
     initialized: bool = false,
+    // As in Helix, a server whose initialization failed stays connected
+    // and unused until it exits or the user stops it.
+    rejected: bool = false,
     uri: svc_pool::Span = svc_pool::Span {}, previous: svc_pool::Span = svc_pool::Span {}, version: i64 = -1,
     previous_end: Position = Position {}, previous_missing: bool = false,
     encoding: OffsetEncoding = OffsetEncoding.Utf16,
@@ -60,6 +63,7 @@ fn reset(client: Client&) {
     svc_pool::clear(client.excluded);
     svc_pool::clear(client.capabilities);
     client.initialized = false;
+    client.rejected = false;
     svc_pool::clear(client.uri);
     svc_pool::release(snapshot_pool, client.previous);
     client.previous_missing = false;
