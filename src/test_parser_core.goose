@@ -12,6 +12,7 @@
 //   cancel                 parse with a deadline that has passed
 //   bench COUNT            time parses from scratch
 //   ebench COUNT           time parses after typing a character
+//   arenas                 print the size of the storage for trees
 //   verbose                print what is hashed
 import std;
 import os;
@@ -240,7 +241,7 @@ fn probe(root: sitter::Node, count: i64, len: i64) {
 
 // ---- scripts -------------------------------------------------------------
 
-fn position(text: const u8[:], byte: i64) -> sitter::Length {
+fn place(text: const u8[:], byte: i64) -> sitter::Length {
     var at = sitter::Length { bytes: byte as! u32, .. };
     for c in text[..byte] { if c == '\n' { at.row += 1; at.column = 0; } else { at.column += 1; } }
     at
@@ -257,15 +258,15 @@ fn number(text: const u8[:], at: i64&) -> i64 {
 fn nibble(c: u8) -> i64 { if c <= '9' { c-'0' } else { c-'a'+10 } }
 
 fn make_edit(text: u8[>..]&, start: i64, removed: i64, fresh: const u8[:]) -> sitter::InputEdit {
-    let first = position(text,start);
-    let old = position(text,start+removed);
+    let first = place(text,start);
+    let old = place(text,start+removed);
     var next: u8[>..] = [];
     next.append(text[..start]);
     next.append(fresh);
     next.append(text[start+removed..]);
     text.clear();
     text.append(next);
-    let new = position(text,start+fresh.len);
+    let new = place(text,start+fresh.len);
     sitter::InputEdit {
         start_byte: first.bytes, old_end_byte: old.bytes, new_end_byte: new.bytes,
         start: sitter::extent(first), old_end: sitter::extent(old), new_end: sitter::extent(new),
@@ -274,8 +275,9 @@ fn make_edit(text: u8[>..]&, start: i64, removed: i64, fresh: const u8[:]) -> si
 
 fn parse(text: const u8[:], ranges: const sitter::Range[:], old: const sitter::Tree?, out: sitter::Tree&,
          deadline: i64 = 0) -> bool {
-    // Split the source, which must not make a difference.
-    let middle = text.len/2;
+    // Split the source between two characters, which must not matter.
+    var middle = text.len/2;
+    while middle < text.len && text[middle] & 0xc0 == 0x80 { middle += 1; }
     var source = sitter::Source { head: text[..middle], tail: text[middle..], deadline_ns: deadline, .. };
     sitter::parse(forest,lang,source,ranges,old,out)
 }
@@ -329,8 +331,8 @@ fn run(s: Session&, tree: sitter::Tree&, name: const u8[:], rest: const u8[:]) {
     else if name == "ranges" {
         s.ranges.clear();
         while at < rest.len {
-            let start = position(s.text,number(rest,at));
-            let end = position(s.text,number(rest,at));
+            let start = place(s.text,number(rest,at));
+            let end = place(s.text,number(rest,at));
             s.ranges.push(sitter::Range { start_byte: start.bytes, end_byte: end.bytes,
                                           start: sitter::extent(start), end: sitter::extent(end) });
         }
@@ -358,6 +360,8 @@ fn run(s: Session&, tree: sitter::Tree&, name: const u8[:], rest: const u8[:]) {
         digest = BASIS;
         probe(sitter::root_node(forest,tree),number(rest,at),s.text.len);
         say("probe"); hex(digest); print("");
+    } else if name == "arenas" {
+        print("arenas ",forest.nodes.len," ",forest.slots.len," ",forest.scanner_states.len," ",forest.scanner_bytes.len);
     } else if name == "bench" { bench(s.text,number(rest,at)); }
     else if name == "ebench" { typing(s.text,number(rest,at)); }
     else { print("unknown ",name); }

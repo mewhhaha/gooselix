@@ -70,7 +70,7 @@ const RUN_CLASSES = 60;
 struct EditEntry { slot: i64, start: Length, old_end: Length, new_end: Length }
 
 root struct Forest {
-    // Entry zero of the first three is never used.
+    // Entry zero is no node, no run, and the empty scanner state.
     nodes: HeapSubtree[>..] = [HeapSubtree {}],
     slots: u64[>..] = [0],
     scanner_states: ScannerState[>..] = [ScannerState {}],
@@ -188,7 +188,9 @@ fn store_bytes(f: Forest&, bytes: const u8[:]) -> u32 {
 
 fn read_u32(b: const u8[:]) -> u32 { b[0] | (b[1] as u32) << 8 | (b[2] as u32) << 16 | (b[3] as u32) << 24 }
 
+// The empty state at zero stays and does not count its owners.
 fn release_scanner_state(f: Forest&, at: i64) {
+    if at == 0 { return; }
     let state .= f.scanner_states[at];
     state.refs -= 1;
     if state.refs > 0 { return; }
@@ -216,6 +218,19 @@ fn scanner_state_bytes(f: const Forest&, t: u64) -> const u8[:] {
 
 fn scanner_state_eq(f: const Forest&, a: u64, b: u64) -> bool {
     scanner_state(f,a) == scanner_state(f,b) || scanner_state_bytes(f,a) == scanner_state_bytes(f,b)
+}
+
+// Give a new external token the state that the scanner is in after it.
+fn set_scanner_state(f: Forest&, t: u64, bytes: const u8[:]) {
+    if bytes.len > 0 { f.nodes[t >> 1].children = new_scanner_state(f,bytes) as! u32; }
+}
+
+// The same if the token has not changed the state.
+fn share_scanner_state(f: Forest&, t: u64, previous: u64) {
+    let at = scanner_state(f,previous);
+    if at == 0 { return; }
+    f.scanner_states[at].refs += 1;
+    f.nodes[t >> 1].children = at as! u32;
 }
 
 // ---- accessors -----------------------------------------------------------
@@ -265,7 +280,7 @@ fn subtree_children(f: const Forest&, t: u64) -> const u64[:] {
     let n .= f.nodes[t >> 1];
     f.slots[n.children..n.children as i64+n.child_count]
 }
-fn subtree_child(f: const Forest&, t: u64, i: i64) -> u64 { f.slots[f.nodes[t >> 1].children as i64+i] }
+fn subtree_child(f: const Forest&, t: u64, i: i64) -> u64 { f.slots[f.nodes[t >> 1].children+i] }
 
 fn subtree_leaf_symbol(f: const Forest&, t: u64) -> i64 {
     if is_inline(t) { return subtree_symbol(f,t); }
