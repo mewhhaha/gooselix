@@ -257,7 +257,8 @@ const CELL_WIDTH = 3;
 const CELL_WORD = 4;
 const CELL_ALONE = 8;
 const CELL_KINDS = 131072;
-var cell_kinds: u8[CELL_KINDS] = [0;CELL_KINDS];
+// Untouched until the first use, like the arrays in tree_sitter/vm.goose.
+let cell_kinds: u8[CELL_KINDS] = [0;CELL_KINDS];
 var cells_ready = false;
 
 fn prepare_cells() {

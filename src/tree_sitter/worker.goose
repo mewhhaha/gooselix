@@ -39,6 +39,8 @@ const PACKET = 32768;
 // Helix's limit. An editor that does not wait for a parse sets a longer one
 // before it starts the worker.
 var parse_ns: i64 = 500000000;
+// By then the pace of a parse tells whether it can succeed.
+const PACE_NS = 500000000;
 // The editor waits two seconds for a reply.
 const QUERY_NS = 2000000000;
 const KEEP_SOURCE = 0xffffffff;
@@ -170,9 +172,11 @@ fn measure(start: sitter::Point, bytes: const u8[:]) -> sitter::Point {
 // Parse the text again, reusing what an edited tree still has in common
 // with it. A parse that takes too long leaves no tree.
 fn parse_text(ranges: const sitter::Range[:]) {
+    let now = clock_ns();
     var source = sitter::Source {
         head: text[..head], tail: text[text.len - tail..], origin: origin,
-        deadline_ns: clock_ns() + parse_ns, ..
+        deadline_ns: now + parse_ns, start_ns: now,
+        hopeless_ns: if tree.root == 0 { now + PACE_NS } else { 0 }, ..
     };
     var result = sitter::Tree {};
     let old: const sitter::Tree? = if tree.root != 0 { &tree } else { null };

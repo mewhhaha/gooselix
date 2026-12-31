@@ -22,6 +22,10 @@ struct Source {
     tail: const u8[:] = [],
     origin: i64 = 0,
     deadline_ns: i64 = 0,       // on clock_ns(), zero for none
+    // When a parse from scratch started, and from when on to give it up if
+    // the end is too far away to be reached at its pace. Zero for never.
+    start_ns: i64 = 0,
+    hopeless_ns: i64 = 0,
     expired: bool = false,
 }
 
@@ -30,8 +34,18 @@ fn source_expired(source: Source&) -> bool {
     source.expired
 }
 
+// The tree of a long source can take up gigabytes before its deadline.
+fn check_pace(source: Source&, at: i64) {
+    if source.hopeless_ns == 0 { return; }
+    let now = clock_ns();
+    if now < source.hopeless_ns { return; }
+    let size = source.head.len+source.tail.len;
+    if (now-source.start_ns)/1000*size > (source.deadline_ns-source.start_ns)/1000*at { source.expired = true; }
+}
+
 fn read_source(source: Source&, byte: i64) -> const u8[:] {
     let at = byte-source.origin;
+    check_pace(source,at);
     if at < 0 || source_expired(source) { return source.head[..0]; }
     if at < source.head.len { return source.head[at..min(at+CHUNK_SIZE,source.head.len)]; }
     let rest = at-source.head.len;

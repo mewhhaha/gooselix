@@ -42,20 +42,22 @@ root struct Scanner {
 }
 
 // One scanner exists at a time, so they share these. A scanner can use the
-// first `room` bytes after LEXER_BASE.
-var memory: u8[MEMORY+SLACK] = [0; MEMORY+SLACK];
+// first `room` bytes after LEXER_BASE. A program clears each `var` when it
+// starts, and so takes up memory for all of it. These arrays are `let` since
+// they are already zero, and only the parts in use are ever touched.
+let memory: u8[MEMORY+SLACK] = [0; MEMORY+SLACK];
 var room = 0;
 // The code of the language with this serial number.
 var loaded = 0;
-var program: code::Instruction[code::MAX_CODE] = [code::Instruction {}; code::MAX_CODE];
-var constants: i64[code::MAX_CONSTANTS] = [0; code::MAX_CONSTANTS];
-var jump_tables: u32[code::MAX_TABLES] = [0; code::MAX_TABLES];
-var functions: u32[code::MAX_FUNCTIONS] = [0; code::MAX_FUNCTIONS];
+let program: code::Instruction[code::MAX_CODE] = [code::Instruction {}; code::MAX_CODE];
+let constants: i64[code::MAX_CONSTANTS] = [0; code::MAX_CONSTANTS];
+let jump_tables: u32[code::MAX_TABLES] = [0; code::MAX_TABLES];
+let functions: u32[code::MAX_FUNCTIONS] = [0; code::MAX_FUNCTIONS];
 var function_count = 0;
-var registers: i64[REGISTERS] = [0; REGISTERS];
-var return_code: i64[CALL_DEPTH] = [0; CALL_DEPTH];
-var return_window: i64[CALL_DEPTH] = [0; CALL_DEPTH];
-var return_stack: i64[CALL_DEPTH] = [0; CALL_DEPTH];
+let registers: i64[REGISTERS] = [0; REGISTERS];
+let return_code: i64[CALL_DEPTH] = [0; CALL_DEPTH];
+let return_window: i64[CALL_DEPTH] = [0; CALL_DEPTH];
+let return_stack: i64[CALL_DEPTH] = [0; CALL_DEPTH];
 var deepest = 0;                    // end of the part of the stack that was used
 // Whether the scanner has written to its data or its heap since the last
 // state was deserialized. Blocks that are new in the running scan do not
