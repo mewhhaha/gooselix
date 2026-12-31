@@ -95,6 +95,7 @@ MOVED = {
     "view/info": "term/ui/info",
     "view/keyboard": "view/input term/keymap term/keymap/codes",
     "view/view": "view/editor view/jump view/tree view/wrap term/ui/formatter",
+    "vcs/lib": "vcs/baseline vcs/service",
 }
 
 # Rust modules with no separate counterpart in the Linux executable.
@@ -120,7 +121,7 @@ TESTS = {
     "term/ui/editor/render_cache/tests": "test_tui test_tui_bench",
     "tui/backend/test": "test_tui @tests/terminal.py",
     "vcs/diff/worker/test": "@tests/services/hunks.py test_services",
-    "vcs/git/test": "@tests/services/editor.py test_services",
+    "vcs/git/test": "@tests/services/git_store.py @tests/services/editor.py test_services",
     "view/view/checkpoint_tests": "test_history test_editor @tests/windows.py",
     "helix-core/tests/indent": "test_core_indent @tests/core_indent.py",
     "helix-stdx/tests/path": "test_paths @tests/paths.py",
@@ -169,7 +170,7 @@ ADDITIONAL = {
     "term/ui/editor": "term/input term/commands/repeat term/render @tests/repeat.py",
     "term/ui/picker": "term/picker term/ui/picker_match term/ui/preview",
     "term/ui/prompt": "term/prompt term/ui/line",
-    "vcs/git": "vcs/attributes vcs/jobs",
+    "vcs/git": "vcs/baseline vcs/jobs git/repository git/refs git/odb git/index",
     "view/document": "view/files view/encoding view/detect_encoding view/formatter",
     "view/editor": "view/sync view/jump view/writes stdx/write_job",
 }
