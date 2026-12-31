@@ -49,7 +49,6 @@ struct Document {
     // Keep room for any version still reachable through undo or redo.
     reserved_bytes: i64 = 0,
     last_access: i64 = 0,
-    last_edit: i64 = 0,
     modified_since_accessed: bool = false,
     start: i64 = 0,
     end: i64 = 0,

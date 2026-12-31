@@ -7,6 +7,7 @@ import stdx.pool;
 import platform.linux;
 import core.selection;
 import view.clipboard;
+import view.encoding;
 
 struct Span { start: i64 = 0, end: i64 = 0 }
 root struct Values {
@@ -259,7 +260,12 @@ fn contents_are_saved(regs: const Registers&, name: i64, contents: const u8[:]) 
 fn read(regs: const Registers&, name: i64, text: const u8[:], ranges: const hx::Range[:],
         path: const u8[:], out: Values&, limit: i64 = -1) {
     if name == '_' || limit == 0 { return; }
-    if name == '%' { add(out,if path.len == 0 { "[scratch]" } else { path }); return; }
+    if name == '%' {
+        var label: u8[>..] = [];
+        encoding::append_lossy(if path.len == 0 { "[scratch]" } else { path },label);
+        add(out,label);
+        return;
+    }
     if name == '#' || name == '.' {
         var number: u8[>..] = [];
         for r,i in ranges {

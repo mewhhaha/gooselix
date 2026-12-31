@@ -113,7 +113,7 @@ fn set_buffer_language(e: Editor&, name: const u8[:], supplied: bool) {
     set_language(e.docs[e.doc],id);
     detect_indent_and_line_ending(e.docs[e.doc],active_text(e));
     refresh_pairs(e);
-    changed(e);
+    refresh(e);
     hx::index_lines(active_text(e),e.docs[e.doc].revision);
 }
 

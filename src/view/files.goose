@@ -85,7 +85,7 @@ fn load_document(e: Editor&, file: const u8[:]) -> i64 {
     if id < 0 { return -1; }
     hxlog::record(hxlog::INFO,"helix_view::document",if meta.exists { "Opened " } else { "New file " },name);
     let doc .= e.docs[id];
-    doc.last_disk = meta;
+    if meta.exists { doc.last_disk = meta; }
     doc.readonly = disk::readonly(name,meta);
     // An explicit charset determines the output encoding and clears
     // the output BOM flag. The decoder still honors a BOM on input.
@@ -635,7 +635,8 @@ fn save(e: Editor&, file: const u8[:], force: bool, format_on_save: bool = true,
         // An explicitly empty argument resolves to the current directory.
         // Never substitute the active file, including for :w! and :wq.
         if supplied {
-            fail(e,disk::directory_error(path::metadata(e.cwd),e.docs[e.doc].last_disk.mtime,force));
+            let saved = path::Metadata { mtime:e.docs[e.doc].last_disk.mtime, .. };
+            fail(e,disk::refusal(e.cwd,path::metadata(e.cwd),saved,force));
             return false;
         }
         name.append(e.docs[e.doc].path);

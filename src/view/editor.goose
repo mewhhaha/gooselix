@@ -130,6 +130,7 @@ root struct Editor {
     tree: tui::Tree = tui::Tree {},
     views: ViewState[>..] = [],
     doc: i64 = -1,
+    save_times: SaveTime[>..] = [],
     saved_docs: SavedDocument[>..] = [],
     async_writes: bool = false,
     preparing: SavePreparation[>..] = [],
@@ -438,6 +439,9 @@ fn new_buffer(e: Editor&, name: const u8[:], text: const u8[:], in_editor: bool 
     let id = e.docs.len;
     let workspace = remember_workspace(e,name);
     let doc .= e.docs.push(Document { workspace:workspace, reserved_bytes:text.len, .. });
+    // A document without a file counts as saved now, so an existing
+    // file only stops a save if it changes later.
+    doc.last_disk.mtime = time_ns();
     if name.len <= doc.path.cap { doc.path.append(name); }
     doc.branch = hx::new_history(e.history);
     advance_revision(e);
@@ -682,16 +686,19 @@ fn release(e: Editor&) {
     reg::clear(e.registers,-1);
 }
 
-fn changed(e: Editor&, replayed: i64 = -1) {
+// Forget what was derived from the text and language of the document.
+fn refresh(e: Editor&, replayed: i64 = -1) {
     if replayed < 0 { advance_revision(e); }
     else { e.revision = replayed; }
-    e.serial += 1;
     e.docs[e.doc].revision = e.revision;
     ts::bind_document(e.doc,e.revision);
-    e.docs[e.doc].last_edit = e.serial;
+    e.follow = true;
+}
+
+fn changed(e: Editor&, replayed: i64 = -1) {
+    refresh(e,replayed);
     e.docs[e.doc].modified_since_accessed = true;
     if e.config.save_after_delay { e.save_due = clock_ns()+e.config.save_timeout*1000000; }
-    e.follow = true;
 }
 
 // Growable arrays are independent in the sparse stack. A Range and an

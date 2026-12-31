@@ -23,12 +23,38 @@ fn assign_path(e: Editor&, id: i64, target: const u8[:]) {
     let doc .= e.docs[id];
     doc.workspace = workspace;
     let contents = if id == e.doc { active_text(e)[..] } else { stored_text(doc) };
+    if doc.path.len > 0 { remember_save(e,id); }
     doc.path.clear();
     doc.path.append(target);
     if e.config.editor_config { doc.editor_config = ec::lookup(doc.path); }
     detect(doc,contents);
     if id == e.doc { e.synced_doc = -1; refresh_pairs(e); }
     else { e.hidden_changed = true; }
+}
+
+// Document::saved_file_times. A document that moved to another path knows
+// when it last read or wrote the earlier one.
+struct SaveTime { doc: i64, mtime: i64, path: u8[..4096] = "" }
+
+fn remember_save(e: Editor&, id: i64) {
+    let doc .= e.docs[id];
+    for &entry in e.save_times {
+        if entry.doc == id && entry.path == doc.path { entry.mtime = doc.last_disk.mtime; return; }
+    }
+    let entry .= e.save_times.push(SaveTime { doc:id, mtime:doc.last_disk.mtime, .. });
+    entry.path.append(doc.path);
+}
+
+// The state of the destination that a save may replace. An unopened file
+// must be older than the last save of this document, as in the fork. The
+// document's own file must be unchanged.
+fn expected_file(e: const Editor&, id: i64, name: const u8[:]) -> path::Metadata {
+    let doc .= e.docs[id];
+    if doc.path == name { return doc.last_disk; }
+    for &entry in e.save_times {
+        if entry.doc == id && entry.path == name { return path::Metadata { mtime:entry.mtime, .. }; }
+    }
+    return path::Metadata { mtime:doc.last_disk.mtime, .. };
 }
 
 // helix-term/src/application.rs::handle_document_write. Report the
@@ -116,9 +142,7 @@ fn write_snapshot(e: Editor&, id: i64, name: const u8[:], force: bool, backgroun
                else { "Cannot represent text in the selected encoding" });
         return false;
     }
-    // A save-as target still has to be absent unless forced. Retain
-    // the timestamp for errors about directories without claiming a file.
-    let expected = if doc.path == name { doc.last_disk } else { path::Metadata { mtime:doc.last_disk.mtime, .. } };
+    let expected = expected_file(e,id,name);
     var job = SaveJob { doc:id, branch:doc.branch.current,
                         lines:hx::line_count(contents,doc.revision), bytes:contents.len,
                         created:false, .. };

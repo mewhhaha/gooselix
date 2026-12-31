@@ -72,6 +72,22 @@ class CLI(Sandbox):
         self.assertEqual(self.snapshot(":echo %{buffer_name}<ret>", "link/data.txt")["status"],
                          "link/data.txt")
 
+    def test_malformed_names_become_text(self):
+        folder = os.fsencode(self.root) + b"/d\xff"
+        os.mkdir(folder)
+        with open(folder + b"/a\xfe.txt", "wb") as stream:
+            stream.write(b"\n")
+        name = f"{self.root}/d\ufffd/a\ufffd.txt"
+        for keys, expected in [
+            ('"%P', "d\ufffd/a\ufffd.txt"), ("i<C-r>%<esc>", "d\ufffd/a\ufffd.txt"),
+            (":insert-output printf %%s '%{buffer_name}'<ret>", "d\ufffd/a\ufffd.txt"),
+            (":insert-output printf %%s '%{file_path_absolute}'<ret>", name),
+        ]:
+            state = self.snapshot(keys, b"d\xff/a\xfe.txt")
+            self.assertEqual(state["text"], expected + "\n", keys)
+        state = self.snapshot(":insert-output printf %%s '%{current_working_directory}'<ret>", "-w", b"d\xff")
+        self.assertEqual(state["text"].strip(), f"{self.root}/d\ufffd")
+
     def test_directory_commands(self):
         self.file("a/file.txt", b"hello\n")
         (self.root / "b").mkdir()

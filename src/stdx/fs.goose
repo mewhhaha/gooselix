@@ -162,10 +162,36 @@ fn in_place(name: const u8[:], data: const u8[:], meta: path::Metadata,
 let MISSING_PARENT = "can't save file, parent directory does not exist (use :w! to create it)";
 let EXTERNAL_CHANGE = "file modified by an external process, use :w! to overwrite";
 
-fn directory_error(meta: path::Metadata, last_save: i64, force: bool) -> const u8[:] {
-    // Helix checks external changes before it opens the destination.
-    if !force && meta.mtime > last_save { return EXTERNAL_CHANGE; }
-    return "Is a directory (os error 21)";
+// Helix compares modification times. If the previous contents are known,
+// any other difference in the file also counts as an external change.
+fn changed(meta: path::Metadata, expected: path::Metadata) -> bool {
+    if expected.exists { return !same(meta,expected); }
+    return meta.exists && meta.mtime > expected.mtime;
+}
+
+// Why Helix would not replace this destination, in the order of its checks.
+fn refusal(name: const u8[:], meta: path::Metadata, expected: path::Metadata, force: bool) -> const u8[:] {
+    if !force && changed(meta,expected) { return EXTERNAL_CHANGE; }
+    if readonly(name,meta) { return "Path is read only"; }
+    return if path::directory(meta) { "Is a directory (os error 21)" } else { "" };
+}
+
+// Devices and pipes are written in place. There is nothing to back up.
+fn special(name: const u8[:], data: const u8[:], err: u8[>..]&) -> bool {
+    let fd = unix::hx_open(name,0x80241,438); // O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC
+    if fd < 0 { path::os_error(err,fd); return false; }
+    var status = 0;
+    var at = 0;
+    while at < data.len && status >= 0 {
+        status = unix::hx_write(data[at..],fd);
+        at += max(0,status);
+    }
+    if status >= 0 { status = unix::hx_fsync(fd); }
+    if status == -95 { status = 0; } // EOPNOTSUPP
+    let closed = unix::hx_close(fd);
+    if status == 0 { status = closed; }
+    if status < 0 { path::os_error(err,status); }
+    return status == 0;
 }
 
 fn save(name: const u8[:], data: const u8[:], expected: path::Metadata,
@@ -193,16 +219,9 @@ fn save(name: const u8[:], data: const u8[:], expected: path::Metadata,
         if rc < 0 { path::os_error(err,rc); return false; }
     }
     let meta = path::metadata(target);
-    if meta.exists && !path::regular(meta) {
-        if path::directory(meta) { err.append(directory_error(meta,expected.mtime,force)); }
-        else { err.append("Path must be a regular file"); }
-        return false;
-    }
-    if readonly(target,meta) { err.append("Path is read only"); return false; }
-    if !force && meta.exists && !same(meta,expected) {
-        err.append(EXTERNAL_CHANGE);
-        return false;
-    }
+    let reason = refusal(target,meta,expected,force);
+    if reason.len > 0 { err.append(reason); return false; }
+    if meta.exists && !path::regular(meta) { return special(target,data,err); }
     if !meta.exists {
         let fd = unix::hx_open(target,193,438);
         if fd >= 0 {
