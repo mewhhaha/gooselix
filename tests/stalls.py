@@ -234,12 +234,14 @@ def busy(binary, root, name, text, env, keys):
             e.key(b"%dgg" % row, e.at(f"{row}:1"), "jump")
             e.idle(0.3, 30)
             e.key(b"O", lambda: "INS" in e.status(), "insert mode")
+            e.wait(lambda: False, 0.1)
             samples = []
             for i in range(keys):
                 row, column = map(int, e.status()[1].split(":"))
                 samples.append(e.key(b"insert_"[i % 7: i % 7 + 1], e.at(f"{row}:{column + 1}"), "insert"))
                 e.wait(lambda: False, 0.03)
             e.key(b"\x1b", lambda: "NOR" in e.status(), "normal mode")
+            e.wait(lambda: False, 0.1)
             moves = []
             for i in range(keys):
                 row, column = map(int, e.status()[1].split(":"))

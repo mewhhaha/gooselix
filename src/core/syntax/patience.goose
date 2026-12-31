@@ -19,8 +19,8 @@ const SLOW_NS = 50000000;
 // And one that takes much longer than a parse and a query never will.
 const LOST_NS = 5000000000;
 const KEPT_BYTES = 67108864;
-// Most of a finished frame's replies serve the next one as well, such as the
-// local variables of the document after a jump.
+// Some replies serve the next frames and commands as well, such as the local
+// variables of the document after a jump. Up to this size nothing is dropped.
 const KEPT_IDLE = 4194304;
 const KEPT_COUNT = 256;
 
@@ -52,10 +52,8 @@ fn begin_frame() {
 }
 
 fn end_frame() {
-    if !pending {
-        crowded = false;
-        if kept.len <= KEPT_COUNT && kept_bytes.len <= KEPT_IDLE { return; }
-    }
+    if !pending { crowded = false; }
+    if kept.len <= KEPT_COUNT && kept_bytes.len <= KEPT_IDLE { return; }
     // An edit or a jump leaves replies that nobody will ask for again.
     drop_replies(frame_serial);
     if !pending && kept_bytes.len > KEPT_IDLE { forget_replies(); }
@@ -112,6 +110,12 @@ fn request_key(parts: const i64[:], ranges: const Span[:]) -> i64 {
     (hash >> 2) as i64 + 1
 }
 
+// Whether equal keys mean equal text. Commands profit too when the frame
+// before has asked the same.
+fn keyed(revision: i64, layer_id: i64) -> bool {
+    interactive && (revision >= 0 || layer_id >= LASTING_LAYER)
+}
+
 fn recall(key: i64) -> bool {
     for &entry in kept {
         if entry.key != key { continue; }
@@ -124,8 +128,9 @@ fn recall(key: i64) -> bool {
 }
 
 fn keep_reply(key: i64) {
+    if !patient && kept.len >= KEPT_COUNT { return; }
     if kept_bytes.len+reply.len > KEPT_BYTES { drop_replies(frame_serial); }
-    if kept_bytes.len+reply.len > KEPT_BYTES { crowded = true; return; }
+    if kept_bytes.len+reply.len > KEPT_BYTES { crowded = patient; return; }
     let start = kept_bytes.len;
     kept_bytes.append(reply);
     kept.push(Kept { key: key, start: start, end: kept_bytes.len, frame: frame_serial });

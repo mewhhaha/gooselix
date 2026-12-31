@@ -11,6 +11,9 @@ import core.syntax.transport;
 import core.syntax.injection_labels;
 
 var layer_serial: i64 = 0;
+// Identities from here on depend on the revision and the ranges, and smaller
+// ones are only serial numbers.
+const LASTING_LAYER = 4611686018427387904;
 
 struct Layer {
     language: i64 = -1,
@@ -312,8 +315,7 @@ fn add_children(parent: i64, text: const u8[:], results: const Capture[:],
 fn layer_identity(layer: Layer, spans: const Span[:], revision: i64) -> i64 {
     layer_serial += 1;
     if revision < 0 { return layer_serial; }
-    // The other half of the numbers belongs to the serials.
-    request_key([revision,layer.language,layer.start,layer.end],spans) | 4611686018427387904
+    request_key([revision,layer.language,layer.start,layer.end],spans) | LASTING_LAYER
 }
 
 // injection.combined needs the full query even for a single visible

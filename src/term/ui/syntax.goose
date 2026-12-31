@@ -42,6 +42,8 @@ fn has_syntax(id: i64) -> bool { id == GOOSE_LANGUAGE || syntax::recognized(id) 
 // longer rather than flicker.
 const COLORED_NS = 4000000;
 const PLAIN_NS = 100000000;
+// A popup shows the colors of the lexer until its parser is ready.
+const POPUP_NS = 30000000;
 const LEXED_NS = 400000000;
 
 // EditorView::highlight_focused_view_elements. A brace in a string or
@@ -387,6 +389,14 @@ fn next_preview_revision() -> i64 {
     preview_serial
 }
 
+// Examples in popups come and go too fast for a stored copy. The same text
+// gets the same number, in the upper half of the preview revisions.
+fn fragment_revision(text: const u8[:]) -> i64 {
+    var hash: u64 = 14695981039346656037;
+    for ch in text { hash = (hash ^ ch)*1099511628211; }
+    ts::PREVIEW_REVISION_BASE/2*3+(hash >> 3) as i64
+}
+
 fn preview_revision(f: Frame&, text: const u8[:]) -> i64 {
     if text.len > 1048576 { return -1; }
     if f.preview_source != text {
@@ -593,7 +603,7 @@ fn highlight_document(f: Frame&, path: const u8[:], text: const u8[:], first: i6
         lex_line(f,text,p,end,lex,state,true,show_from);
         p = hx::next_grapheme(text,end);
     }
-    if remember && !(pane && ts::stopped) {
+    if remember && !ts::stopped {
         cache_highlights(f.native_cache,opts.revision,lex.id,show_from,past,
                          opts.rainbow_brackets,f.syntax_spans);
     }

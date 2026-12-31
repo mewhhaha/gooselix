@@ -31,6 +31,8 @@ root struct Markdown {
     html_code: bool = false,
     // The pending row has events, although they may add no text.
     started: bool = false,
+    // Some code still lacks the colors of its parser.
+    unfinished: bool = false,
     measured_rows: i64 = 0,
     text: u8[>..] = [],
     spans: Highlight[>..] = [],
@@ -510,9 +512,12 @@ fn highlight_markdown(f: Frame&, doc: Markdown&) {
         var opts = Options {};
         if !code.goose && code.language_id < 0 { continue; }
         opts.language = if code.goose { GOOSE_LANGUAGE } else { code.language_id };
-        opts.revision = preview_revision(f,text);
+        opts.revision = fragment_revision(text);
         var cache = LineCache {};
+        ts::be_patient(opts.revision,POPUP_NS);
         highlight_document(f,"",text,0,text.len,cache,opts,true,-1,doc.code.len == 1);
+        ts::impatient();
+        if ts::stopped { doc.unfinished = true; }
         let order = doc.spans.len;
         for span in f.syntax_spans {
             let a = code_offset(tabs,span.start,3);
@@ -562,7 +567,7 @@ fn layout_markdown(f: Frame&, doc: Markdown&, body: const u8[:], width: i64,
     let measure,estimated = text_required_size(doc.text,max(0,width));
     let height = if ends_with(doc.text,"\n") { estimated+1 } else { estimated };
     doc.measured_rows = height;
-    if body.len + doc.text.len + bytes_of(doc.spans).len + bytes_of(rows).len <= MAX_PAGE_BYTES {
+    if !doc.unfinished && body.len + doc.text.len + bytes_of(doc.spans).len + bytes_of(rows).len <= MAX_PAGE_BYTES {
         if !hit {
             f.popup_source.clear();
             f.popup_text.clear();

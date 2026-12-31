@@ -21,6 +21,8 @@ const PREVIEW_REVISION_BASE = 4611686018427387904;
 const DOCUMENT = 0;
 const INJECTION = 1;
 const TRANSIENT = 2;
+// The document with a suggestion of the completion menu.
+const PREVIEW = 3;
 
 // A document id survives edits. Revision numbers themselves are globally
 // unique. Remember the last visible and edited documents so a caller
@@ -42,8 +44,7 @@ fn bind_completion(snapshot: i64, source: i64) {
 }
 
 fn failure_revision(role: i64, revision: i64) -> i64 {
-    if role == TRANSIENT && revision >= PREVIEW_REVISION_BASE &&
-       revision == completion_snapshot && completion_source >= 0 { return completion_source; }
+    if role == PREVIEW && revision == completion_snapshot && completion_source >= 0 { return completion_source; }
     revision
 }
 
@@ -112,6 +113,7 @@ fn document_for(revision: i64) -> i64 {
 // buffer. Keep them from replacing the document's tree on every scroll.
 fn parser_role(revision: i64, injected: bool = false) -> i64 {
     if injected { return INJECTION; }
+    if revision >= PREVIEW_REVISION_BASE && revision == completion_snapshot { return PREVIEW; }
     if revision < 0 || revision >= PREVIEW_REVISION_BASE { return TRANSIENT; }
     DOCUMENT
 }
@@ -260,7 +262,7 @@ fn parser_for(language: i64, role: i64 = DOCUMENT, revision: i64 = -1) -> i64 {
         if p.handle > 0 {
             live += 1;
             if oldest < 0 || p.used < parsers[oldest].used { oldest = i; }
-            if p.role == TRANSIENT && (oldest_preview < 0 || p.used < parsers[oldest_preview].used) {
+            if p.role >= TRANSIENT && (oldest_preview < 0 || p.used < parsers[oldest_preview].used) {
                 oldest_preview = i;
             }
             if p.role == DOCUMENT && (recent_document < 0 || p.used > parsers[recent_document].used) {
@@ -285,7 +287,7 @@ fn parser_for(language: i64, role: i64 = DOCUMENT, revision: i64 = -1) -> i64 {
     if h > 0 && live >= MAX_PARSERS && oldest >= 0 {
         // A hover or picker can cycle through many unrelated languages.
         // Recycle a preview before dropping another buffer's syntax tree.
-        if role == TRANSIENT && oldest_preview >= 0 { oldest = oldest_preview; }
+        if role >= TRANSIENT && oldest_preview >= 0 { oldest = oldest_preview; }
         // A single Markdown viewport may contain more languages than
         // our pool permits. Retain its host during that traversal.
         if role != DOCUMENT && oldest == recent_document {
@@ -468,7 +470,7 @@ fn request_ranges(language: i64, text: const u8[:], kind: const u8[:],
     if id < 0 || first < 0 || first > past || past > text.len { return false; }
     if text.len > source_limit() { return false; }
     var key = 0;
-    if patient {
+    if keyed(revision,layer_id) {
         key = request_key([language,id,first,past,revision,layer_id,text.len,branch_limit],no_ranges);
         if recall(key) { return true; }
     }
@@ -477,7 +479,7 @@ fn request_ranges(language: i64, text: const u8[:], kind: const u8[:],
     let p .= parsers[index];
     if p.asked.since > 0 {
         if !settle(p) { return false; }
-        if patient && recall(key) { return true; }
+        if key != 0 && recall(key) { return true; }
     }
     let flag = 1 << id;
     if (p.unavailable & flag) != 0 { return false; }

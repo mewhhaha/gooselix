@@ -45,7 +45,7 @@ fn signature_layout(f: Frame&, body: const u8[:], language: const u8[:], key: Si
     }
     let size = body.len + language.len + sig.text.len + doc.text.len + bytes_of(sig.spans).len +
                bytes_of(doc.spans).len + bytes_of(label_rows).len + bytes_of(doc_rows).len;
-    if size <= MAX_PAGE_BYTES {
+    if size <= MAX_PAGE_BYTES && !sig.unfinished && !doc.unfinished {
         let saved .= f.signature;
         saved.key = key;
         saved.width = width;
