@@ -18,6 +18,10 @@ fn valid_bytes(text: const u8[:]) -> i64 {
             if p < text.len && text[p] < 128 { p += 1; }
             continue;
         }
+        // Most text in Asian scripts takes three bytes per scalar. The two
+        // excluded leads can start overlong forms and surrogates.
+        if text[p] > 0xE0 && text[p] != 0xED && p+4 <= text.len &&
+           (binary::u32le(text,p)&0xC0C0F0) == 0x8080E0 { p += 3; continue; }
         let _,q = decode_char(text,p);
         if q <= p+1 { return p; }
         p = q;

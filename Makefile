@@ -99,7 +99,7 @@ SUITES := tests/xtask.py tests/pgo.py tests/history_changes.py tests/core_walk.p
           tests/configuration.py tests/config_errors.py tests/language_config.py tests/grammar_config.py \
           tests/lsp_roots.py tests/language_detection.py tests/query_inheritance.py \
           tests/tree_sitter_core.py tests/tree_sitter_scanner.py tests/tree_sitter_query.py \
-          tests/tree_sitter_worker.py tests/keys.py tests/debug_text.py tests/codecs.py \
+          tests/tree_sitter_worker.py tests/pending_colors.py tests/keys.py tests/debug_text.py tests/codecs.py \
           tests/detect_encoding.py tests/paths.py tests/tui_cursor.py tests/tui_color.py \
           tests/tui_cursor_frames.py tests/tui_themes.py tests/tui_aliases.py tests/tui_formatter.py \
           tests/tui_markdown.py tests/tui_entities.py tests/helix.py tests/cli.py tests/health.py \

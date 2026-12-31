@@ -163,8 +163,36 @@ inline fn plain_cells(word: u64) -> bool {
     (word & HIGH) == 0 && (((word | HIGH) - SPACES) & HIGH) == HIGH
 }
 
+// Walk scalars that need no context until the target, the given byte or the
+// first other scalar.
+fn column_run(text: const u8[:], from: Column, target: i64, unit: ColumnUnit, stop: i64) -> Column {
+    let last_byte = if unit == ColumnUnit.Byte { target } else { text.len };
+    let last_visual = if unit == ColumnUnit.Visual { target } else { from.visual+3*text.len };
+    let last_raw = if unit == ColumnUnit.Raw { target } else { from.raw+text.len };
+    var p = from.byte;
+    var visual = from.visual;
+    var raw = from.raw;
+    var spaces = from.leading;
+    var kind,size = cell_kind(text,p);
+    while p < stop {
+        let after = p+size;
+        let next,next_size = cell_kind(text,after);
+        let width = kind&CELL_WIDTH;
+        if kind&next&CELL_ALONE == 0 || after > last_byte || visual+width > last_visual || raw == last_raw { break; }
+        if text[p] != ' ' { spaces = false; }
+        raw += 1;
+        visual += width;
+        p = after;
+        kind = next;
+        size = next_size;
+        if size == 0 || text[p] == '\n' { break; }
+    }
+    Column { byte: p, raw: raw, visual: visual, leading: spaces }
+}
+
 fn column_at(text: const u8[:], start: i64, target: i64, unit: ColumnUnit,
              tab_width: i64, revision: i64) -> Column {
+    prepare_cells();
     var col = Column { byte:clamp(start,0,text.len), .. };
     var slot = -1;
     var next = text.len+1;
@@ -189,7 +217,7 @@ fn column_at(text: const u8[:], start: i64, target: i64, unit: ColumnUnit,
 
         // Fast path for long runs of printable ASCII. Leave the byte
         // before any non-ASCII scalar for the ordinary grapheme walker.
-        var ascii_run = false;
+        var plain_run = false;
         if remaining >= 8 && p+8 < text.len && text[p+8] < 128 {
             let word = binary::u64le(text,p);
             if plain_cells(word) {
@@ -197,10 +225,15 @@ fn column_at(text: const u8[:], start: i64, target: i64, unit: ColumnUnit,
                 col.byte += 8;
                 col.visual += 8;
                 col.raw += 8;
-                ascii_run = true;
+                plain_run = true;
             }
         }
-        if !ascii_run {
+        // The first byte of a slice can continue a cluster before it.
+        if !plain_run && text[p] >= 128 && p != start {
+            col = column_run(text,col,target,unit,next);
+            plain_run = col.byte > p;
+        }
+        if !plain_run {
             let cell = display_cell(text,p,col.visual,tab_width,p != start);
             let after = cell.after;
             if unit == ColumnUnit.Byte && after > target { break; }

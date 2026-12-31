@@ -180,6 +180,10 @@ fn draw_completion_view(f: Frame&, pane: Rect, vp: Viewport&, text: const u8[:],
         f.provisional_snapshot = next_preview_revision();
         f.provisional_edits.clear();
         f.provisional_edits.append(changes);
+        // Until its own colors arrive, the preview shows those of the text.
+        let last = changes[changes.len-1];
+        ts::record_edit(opts.revision,f.provisional_snapshot,text.len,f.provisional_text.len,
+                        changes[0].start,text.len-last.end);
     }
     let displayed .= f.provisional_text;
     var active = primary;

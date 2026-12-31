@@ -129,7 +129,7 @@ fn detect_indent_and_line_ending(doc: Document&, text: const u8[:]) {
     else if doc.language >= 0 { doc.indent = language_indent(syntax::language(doc.language).unit); }
     else { doc.indent = 0; }
     if settings.line_ending >= 0 { doc.crlf = settings.line_ending == 1; }
-    else if contains(text,'\n') { doc.crlf = hx::auto_detect_line_ending(text) == "\r\n"; }
+    else if hx::next_lf(text,0) < text.len { doc.crlf = hx::auto_detect_line_ending(text) == "\r\n"; }
 }
 
 fn detect(doc: Document&, text: const u8[:]) {

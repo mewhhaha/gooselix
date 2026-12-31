@@ -220,12 +220,36 @@ fn diagnostic_motion(name: const u8[:], cursor: i64) -> bool {
 
 // Keep diagnostic boundaries attached to words between server updates.
 // Input offsets are old document bytes and must be mapped before sync.
-fn map_diagnostics(text: const u8[:]) {
-    map_document_diagnostics(buffer.path, snapshot_text(), text, current_changes);
-}
-
 fn map_document_diagnostics(file: const u8[:], old: const u8[:], text: const u8[:],
                             edits: const diff::Change[:] = []) {
+    if !map_diagnostic_bytes(file, old, text, edits) { return; }
+    var starts: i64[>..] = [];
+    lsp::index_document(text, starts);
+    place_diagnostics(file, lsp::Document { text, starts, lsp::OffsetEncoding.Utf8 }, [], 0);
+}
+
+// Find the new lines of mapped diagnostics. An edit of the current document
+// only patches its row index, so this can wait for the synced snapshot.
+// Lines before all edits stay the same, and those after them move together.
+fn place_diagnostics(file: const u8[:], doc: lsp::Document, edits: const diff::Change[:], old_rows: i64) {
+    let diagnostics .= diagnostic_records();
+    let first = if edits.len > 0 { edits[0].a } else { 0 };
+    let past = if edits.len > 0 { edits[edits.len - 1].b } else { doc.text.len };
+    let moved = lsp::indexed_lines(doc.starts) - old_rows;
+    for &entry in diagnostics.entries {
+        if diagnostic::field(diagnostics, entry.path) != file { continue; }
+        entry.line = moved_line(doc, entry.line, entry.start, first, past, moved);
+        entry.last_line = moved_line(doc, entry.last_line, entry.end, first, past, moved);
+    }
+    diagnostic::order(diagnostics);
+}
+
+fn moved_line(doc: lsp::Document, line: i64, at: i64, first: i64, past: i64, moved: i64) -> i64 {
+    if at < first { line } else if at > past { line + moved } else { lsp::pos_to_lsp_pos(doc, at).line }
+}
+
+fn map_diagnostic_bytes(file: const u8[:], old: const u8[:], text: const u8[:],
+                        edits: const diff::Change[:]) -> bool {
     let diagnostics .= diagnostic_records();
     let index = if links.len > 0 || colors.len > 0 || hints.items.len > 0 || highlight_windows.len > 0 {
         document_index(file)
@@ -234,7 +258,7 @@ fn map_document_diagnostics(file: const u8[:], old: const u8[:], text: const u8[
     let colored = has_colors(index);
     let annotated = has_inlays(index);
     let highlighted = has_highlights(index);
-    if diagnostics.entries.len == 0 && !linked && !colored && !annotated && !highlighted { return; }
+    if diagnostics.entries.len == 0 && !linked && !colored && !annotated && !highlighted { return false; }
     var changes: diff::Change[>..] = [];
     if edits.len == 0 { diff::compare_ropes(old, text, changes); }
     var t = hx::Transaction {};
@@ -245,11 +269,8 @@ fn map_document_diagnostics(file: const u8[:], old: const u8[:], text: const u8[
     if colored { map_colors(index, old, t); }
     if annotated { map_inlays(index, old, t); }
     if highlighted { map_highlights(index, old, t, text.len); }
-    if diagnostics.entries.len == 0 { return; }
+    if diagnostics.entries.len == 0 { return false; }
     mapped_revision++;
-    var starts: i64[>..] = [];
-    lsp::index_document(text, starts);
-    let doc = lsp::Document { text, starts, lsp::OffsetEncoding.Utf8 };
     var count = 0;
     var mapping = hx::Mapping {};
     for entry in diagnostics.entries {
@@ -264,12 +285,10 @@ fn map_document_diagnostics(file: const u8[:], old: const u8[:], text: const u8[
                     if entry.ends_at_word { hx::Assoc.AfterWord } else { hx::Assoc.Before });
                 if next.start >= next.end { continue; }
             }
-            next.line = lsp::pos_to_lsp_pos(doc, next.start).line;
-            next.last_line = lsp::pos_to_lsp_pos(doc, next.end).line;
         }
         diagnostics.entries[count] = next;
         count++;
     }
     diagnostics.entries.pop_n(diagnostics.entries.len - count);
-    diagnostic::order(diagnostics);
+    true
 }

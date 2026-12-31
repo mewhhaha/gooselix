@@ -267,6 +267,11 @@ root struct Frame {
     syntax_spans: Highlight[>..] = [],
     syntax_generation: i64 = -1,
     native_cache: HighlightCache = HighlightCache {},
+    // The pane that is drawn without the colors of its parser, since when,
+    // or zero, and whether it has those of the lexer instead.
+    plain_view: i64 = -1,
+    plain_since: i64 = 0,
+    plain_lexed: bool = false,
     columns: ColumnCache = ColumnCache {},
     render_clock: i64 = 0,
     render_hits: i64 = 0,

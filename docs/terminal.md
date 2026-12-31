@@ -201,6 +201,79 @@ back to `"auto"` at runtime starts a fresh probe. The first frame can
 use synchronized output while discovery is pending. A primary device
 attributes reply without mode 2026 support disables synchronization.
 
+### Waiting for colors
+
+Helix parses a document before it shows it, and again before it shows an edit.
+In the terminal, Gooselix [draws the text first](../src/core/syntax/patience.goose)
+if the parser needs more time. A frame waits 100 ms for the first colors of a
+document, which is enough for most files, and 4 ms when it already has colors
+to show. The reply stays in the pipe until the main loop finds it and
+draws the pane again. A parser gets one request at a time. A
+later frame or command that needs the parser reads the outstanding reply first.
+Replies are stored under the revision and range that they answer, so a late one
+never colors newer text. Headless runs wait for every reply.
+
+Until the parser is done, the pane shows the last colors of the document, moved
+along with [the edits since then](../src/term/ui/syntax.goose). Text
+typed at the end of a word takes its color. A document
+without earlier colors is plain for 400 ms and then uses the lexer. Fenced
+examples in popups wait 30 ms and start with the lexer. The preview of a
+completion item has a parser of its own.
+
+The lexer needs the state at the end of the previous line, so a jump far
+into a file without parsed colors has to read everything before it. One frame
+reads for 4 ms and then leaves the rest to the next. Until it arrives,
+the visible lines are lexed as if none of them started inside a comment or string.
+
+These are medians in milliseconds from `tests/stalls.py` with three
+rounds of 15 keys, on an Intel Xeon at 2.30 GHz with four cores and 15 GiB of
+memory. Gooselix is the `-O2` x86-64 build and Helix a release build with thin LTO.
+“Before” is commit `e916a94`. Every time ends with the frame that shows the result.
+Memory is the peak of the editor and its children in MiB. A dash means that
+Helix gave up parsing and showed no colors.
+
+| File | Editor | First text | First color | First jump | Edit at the end | Memory |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Rust, 0.05 MiB | Before | 233 | 237 | 30 | 45 | 400 |
+| | Gooselix | 148 | 213 | 7.2 | 5.0 | 402 |
+| | Helix | 135 | 141 | 1.9 | 11 | 31 |
+| Rust, 1 MiB | Before | 595 | 604 | 13 | 0.8 | 89 |
+| | Gooselix | 141 | 542 | 6.1 | 5.1 | 469 |
+| | Helix | 458 | 462 | 1.7 | 241 | 102 |
+| Rust, 8 MiB | Before | 629 | 642 | 86 | 1.8 | 104 |
+| | Gooselix | 164 | 565 | 6.2 | 1.2 | 271 |
+| | Helix | 600 | – | 1.5 | 0.4 | 210 |
+| Rust, 32 MiB | Before | 723 | 733 | 326 | 4.1 | 157 |
+| | Gooselix | 238 | 638 | 5.9 | 4.6 | 406 |
+| | Helix | 619 | – | 1.4 | 0.4 | 239 |
+| Python, 1 MiB | Before | 560 | 566 | 7.7 | 0.7 | 89 |
+| | Gooselix | 141 | 541 | 5.6 | 0.7 | 192 |
+| | Helix | 285 | 288 | 1.3 | 117 | 78 |
+| Python, 32 MiB | Before | 687 | 694 | 215 | 5.6 | 159 |
+| | Gooselix | 238 | 247 | 1.1 | 14 | 361 |
+| | Helix | 598 | 601 | 1.0 | 0.4 | 231 |
+
+Before, a Rust file of 1 MiB missed the 500 ms deadline and kept its lexical
+colors, which made its edits cheap. It now gets the colors of the parser. The edits in the 32
+MiB Python file fall into the time in which the lexer still reads the file.
+
+With `--busy`, the editors took this long to show a key typed at the top, in the
+middle and at the end of a Rust file:
+
+| Size | Before | Gooselix | Slowest | Helix | Slowest |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 0.05 MiB | 83, 65, 62 | 12, 12, 10 | 24 | 14, 13, 14 | 19 |
+| 1 MiB | 9.5, 9.6, 8.7 | 7.6, 6.5, 7.0 | 19 | 256, 253, 255 | 283 |
+| 8 MiB | 19, 18, 20 | 6.5, 7.5, 6.0 | 12 | 2.1, 2.8, 1.5 | 7.3 |
+
+The first jump to the end of one wrapped line takes the time that is needed to
+measure all graphemes before it. The [cell widths](../src/core/graphemes.goose)
+of common characters come from a table. For lines of 32 MiB,
+`tests/latency.py --wrap` went from 107 to 77 ms for ASCII, 896 to 127 ms for
+Chinese and 1,058 to 205 ms for mixed text. The next motions and edits take less than
+1 ms. Helix takes 4.0, 2.4 and 3.2 seconds for the jump and more than 2 seconds for each
+edit.
+
 ## Prompts and popups
 
 With `editor.auto-info` enabled, a prefix such as `g`, `z`, or `Space` opens
@@ -733,10 +806,13 @@ viewport. After an edit it checks the transaction history for an unchanged
 prefix and verifies the enclosing scopes against the updated tree. This
 works even beyond 16 MiB. For an untracked change it compares source bytes
 if a copy of the prefix fits in the cache.
-Each parse uses Helix’s 500 ms deadline. The worker discards incomplete
-trees. A timeout temporarily switches the
-affected document to lexical highlighting. A separate two-second guard
-covers unresponsive workers while the editor waits for a response.
+Helix waits up to 500 ms for a parse and then gives up on it. Outside the
+terminal and in commands that need the tree, the editor waits as long.
+In the terminal a parse may take two seconds, because
+[frames do not wait for it](#waiting-for-colors). The worker discards an
+incomplete tree. After such a timeout the document keeps its lexical colors
+for a minute, and after a lost worker for five seconds. A separate two-second
+guard covers a worker that stops in the middle of a reply.
 If a worker times out while displaying a suggestion, subsequent
 suggestions on the same document revision use the lexical fallback for
 five seconds. This delay leaves the underlying document, later revisions
@@ -913,6 +989,17 @@ their predicates.
   those timings as fallback and returns a nonzero exit status.
   Use `--lexical` in place of `--grammar-runtime DIR` to benchmark the
   same edits with no installed grammar.
+- `python3 -B tests/stalls.py --runtime DIR --size-mib 1 8` times the first
+  text, the first key, the first colors, the first jump to the end and edits
+  there. With `--busy` a language server sends 5,000 diagnostics, inlay hints
+  and 20,000 completion items for every edit at the top, in the middle and at
+  the end, while words and Git changes are indexed. Add
+  `--reference /path/to/release/hx --reference-runtime DIR` to
+  time Helix with its own compiled grammars.
+- `python3 -B tests/pending_colors.py` stops or kills the parser of an open
+  document. It checks that text, cursor and edits still appear, that known
+  colors follow the edits, and that the final colors and the saved file are
+  those of an undisturbed session.
 - `make build/test_tui_bench` builds a rendering benchmark. Run
   `build/test_tui_bench --allow-files / --allow-env '*' -- 10000` from the
   repository root. Set `GOOSELIX_RUNTIME="$PWD/build/ts_check/runtime"`
@@ -954,9 +1041,9 @@ to 32 MiB or the build's document limit, whichever is smaller. On exhaustion
 it keeps complete layers already collected. Very large responses, incompatible grammars, and unsupported queries can fall back to
 lexical or structural behavior. A language defined in the user's
 configuration without a grammar stays plain, as in Helix.
-The integration suite covers a subset of the grammar catalog. Initial
-parsing of an opened document runs synchronously. The first jump deep into a
-long wrapped line must establish line breaks up to the target. Popup Markdown
+The integration suite covers a subset of the grammar catalog. The first jump
+deep into a long wrapped line must establish line breaks up to the target.
+Popup Markdown
 enables strikethrough as its only extension to CommonMark, as Helix does.
 Tables, footnotes and task lists appear as ordinary text.
 

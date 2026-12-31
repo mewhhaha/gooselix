@@ -190,7 +190,7 @@ fn large_open_preview(f: Frame&, path: const u8[:], text: const u8[:],
                              opts.rainbow_brackets,f.syntax_spans) { return; }
         for &parser in ts::parsers {
             if parser.handle > 0 && parser.role == ts::DOCUMENT && parser.language == opts.language &&
-               parser.revision == opts.revision {
+               parser.revision == opts.revision && parser.asked.since == 0 {
                 if native_highlights(f,opts.language,text,first,past,opts,true) { return; }
                 break;
             }

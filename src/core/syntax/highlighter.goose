@@ -302,6 +302,24 @@ fn matching_prefix(language: i64, text: const u8[:], first: i64, revision: i64,
     best
 }
 
+// A frame can end before it has read all windows of a long prefix. The next
+// one continues from here, unless an edit has changed a window.
+struct Gathered { language: i64 = -1, revision: i64 = -1, size: i64, edge: i64, until: i64 }
+var gathered: Gathered = Gathered { .. };
+var gathered_definitions: Capture[>..] = [];
+var gathered_scopes: i64[>..] = [];
+
+fn resume_prefix(language: i64, revision: i64, size: i64, edge: i64) -> i64 {
+    if gathered.language == language && gathered.edge == edge &&
+       (gathered.revision == revision ||
+        unchanged_prefix(gathered.revision,revision,gathered.size,size) >= gathered.until) {
+        return gathered.until;
+    }
+    gathered_definitions.clear();
+    gathered_scopes.clear();
+    0
+}
+
 // Query forward from a known prefix. The overlapping scopes in the first
 // page give the current ending of every earlier definition's scope.
 fn gather_prefix(layer: Layer, spans: const Span[:], text: const u8[:], edge: i64,
@@ -329,14 +347,22 @@ fn gather_prefix(layer: Layer, spans: const Span[:], text: const u8[:], edge: i6
             return true;
         }
     }
+    from = resume_prefix(layer.language,revision,text.len,edge);
     while from < edge {
         var until = min(edge,from+PREFIX_PAGE);
         while until < edge && (text[until]&192) == 128 { until += 1; }
         page.clear();
         if !layer_query(layer,spans,text,"locals",from,until,revision,page) { return false; }
-        if !prefix_declarations(page,from,until,edge,definitions,scopes) { return false; }
+        if !prefix_declarations(page,from,until,edge,gathered_definitions,gathered_scopes) {
+            gathered = Gathered { .. };
+            return false;
+        }
         from = until;
+        gathered = Gathered { language: layer.language, revision: revision, size: text.len, edge: edge, until: from };
     }
+    definitions.append(gathered_definitions);
+    scopes.append(gathered_scopes);
+    gathered = Gathered { .. };
     true
 }
 
@@ -349,6 +375,7 @@ fn local_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64
         prefix_definitions.clear();
         prefix_scopes.clear();
         prefix_generation = generation;
+        gathered = Gathered { .. };
     }
     var caps: Capture[>..] = [];
     let large = !dump && layer.parent < 0 && revision >= 0 && first > 16384;
@@ -408,6 +435,7 @@ fn local_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64
 
     // Otherwise scan the prefix in bounded windows. Keep the viewport's
     // own result if any request fails. No unbounded response is required.
+    hurry();
     var nearby = matching_prefix(layer.language,text,edge,revision,2*PREFIX_PAGE);
     if nearby < 0 && edge > 2*PREFIX_PAGE {
         // A jump deep into the file often precedes a backward scroll.

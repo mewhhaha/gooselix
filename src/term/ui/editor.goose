@@ -114,7 +114,7 @@ fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
                     top: vp.top, left: vp.left, part: vp.wrap_offset, virtual_offset: vp.virtual_offset
                 };
             }
-            if keep {
+            if keep && !ts::pending {
                 let moved = key.top != vp.top || key.virtual_offset != vp.virtual_offset || key.left != vp.left;
                 key.top = vp.top;
                 key.left = vp.left;

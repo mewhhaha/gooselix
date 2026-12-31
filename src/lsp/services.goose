@@ -142,6 +142,7 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
         forget_transaction();
         return;
     }
+    var mapped = false;
     if switched {
         cancel_signature();
         // Revoke first, before suspend_current could flush a debounced edit.
@@ -167,12 +168,17 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
         }
         begin_transaction(text, false, editor_revision);
         track_words(word_document(),snapshot_text(),text,current_changes);
-        map_diagnostics(text);
+        mapped = map_diagnostic_bytes(buffer.path,snapshot_text(),text,current_changes);
     }
     let keep = !switched && completion_edit.ranges.len > 0 && completion_request.version == buffer.version;
     if !keep { cancel_completion(); }
     if !keep { discard_group(lsp_request::Completion); }
+    let rows = lsp::indexed_lines(buffer.starts);
     update_buffer(file, text, language, cwd, switched, current_changes, editor_revision);
+    if mapped {
+        let doc = lsp::Document { snapshot_text(), buffer.starts, lsp::OffsetEncoding.Utf8 };
+        place_diagnostics(file, doc, current_changes, rows);
+    }
     if keep { continue_completion(); }
     changed_to = buffer.version;
     deferred.version = -1;

@@ -384,8 +384,9 @@ args=['-B','{peer}','{case}']
             editor.send(b":wqa\r")
             editor.finish()
             success = case == "revisions"
-            assert (editor.root / "created").exists() == success, case
-            assert main.read_bytes() == (b"ok\n" if success else b"pr\n"), case
+            # A failure keeps the changes before it.
+            assert (editor.root / "created").exists(), case
+            assert main.read_bytes() == (b"ok\n" if success else b"edited\n"), case
             assert other.read_bytes() == (b"MORE\n" if success else b"old\n"), case
             assert helper.read_bytes() == (b"final" + original[3:] if success else original), case
         finally:

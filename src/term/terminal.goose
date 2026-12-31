@@ -8,6 +8,7 @@ import core.graphemes;
 import core.line_ending;
 import core.position;
 import core.selection;
+import core.syntax.patience;
 import view.document;
 import view.clipboard;
 import view.editor;
@@ -39,6 +40,7 @@ import term.commands.movement;
 import term.commands.search;
 import term.render;
 import term.ui.formatter;
+import term.ui.syntax;
 import term.ui.text_decorations.diagnostics;
 import dap.breakpoints;
 import term.picker;
@@ -422,7 +424,9 @@ fn present_frame(e: Editor&, tty: Terminal&, frame: tui::Frame&, out: u8[>..]&) 
         tty.mouse = e.config.mouse;
         tui::mouse_capture(out,tty.mouse);
     }
+    ts::begin_frame();
     render(e,frame,tty.cols,tty.rows,out);
+    ts::end_frame();
     if !unix::write_all(tty.output,out) { return false; }
     if frame.graphics.placement_pending { tui::start_terminal_playback(frame.graphics,clock_ns()); }
     true
@@ -440,6 +444,7 @@ fn interactive(e: Editor&) -> bool {
     clipboard::tty = tty.output;
     defer {
         e.async_writes = false;
+        ts::interactive = false;
         let _ = collect_writes(e,true);
         clipboard::tty = -1;
         restore(tty,frame);
@@ -457,6 +462,7 @@ fn interactive(e: Editor&) -> bool {
     }
     geometry(e,tty);
     e.async_writes = true;
+    ts::interactive = true;
     sync_services(e);
     svc::defer_inlays(e.config.idle_timeout);
     var out: u8[>..] = [];
@@ -497,6 +503,7 @@ fn interactive(e: Editor&) -> bool {
             dirty = regex_preview_tick(e,clock_ns()+REGEX_SLICE_NS);
         }
         if tui::diagnostic_timeout(frame) == 0 { dirty = true; }
+        if ts::replies_arrived() || (ts::pending && tui::lexer_due(frame,false)) { dirty = true; }
         if dirty || e.redraw {
             if !present_frame(e,tty,frame,out) { return false; }
             dirty = false;
@@ -514,6 +521,7 @@ fn interactive(e: Editor&) -> bool {
         timeout = svc::transport_timeout(timeout);
         timeout = svc::inlay_timeout(timeout);
         if e.preparing.len > 0 || e.writes.len > 0 || svc::git_pending() || svc::local_completion_pending() || shell::running() { timeout = min(timeout,5); }
+        if ts::pending { timeout = min(timeout,if ts::postponed { 0 } else { 2 }); }
         if pending_regex(e) { timeout = 0; }
         if e.picker_busy { timeout = clamp((e.picker_due-clock_ns()+999999)/1000000,0,timeout); }
         let preview_ms = pick::preview_timeout();

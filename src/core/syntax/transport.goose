@@ -12,6 +12,7 @@ import stdx.path;
 import loader.grammar;
 import loader.runtime;
 import tree_sitter.worker;
+import core.syntax.patience;
 
 const MAX_PAYLOAD = 33554432;
 const MAX_SOURCE = 1073741824;
@@ -20,6 +21,8 @@ const PREVIEW_REVISION_BASE = 4611686018427387904;
 const DOCUMENT = 0;
 const INJECTION = 1;
 const TRANSIENT = 2;
+// The document with a suggestion of the completion menu.
+const PREVIEW = 3;
 
 // A document id survives edits. Revision numbers themselves are globally
 // unique. Remember the last visible and edited documents so a caller
@@ -41,8 +44,7 @@ fn bind_completion(snapshot: i64, source: i64) {
 }
 
 fn failure_revision(role: i64, revision: i64) -> i64 {
-    if role == TRANSIENT && revision >= PREVIEW_REVISION_BASE &&
-       revision == completion_snapshot && completion_source >= 0 { return completion_source; }
+    if role == PREVIEW && revision == completion_snapshot && completion_source >= 0 { return completion_source; }
     revision
 }
 
@@ -55,8 +57,8 @@ struct ParserFailure {
     language: i64 = -1,
     role: i64, document: i64, revision: i64, until: i64 = 0, delay: i64 = 0,
 }
-const FIRST_DELAY = 5000000000;
-const LAST_DELAY = 80000000000;
+const RETRY_NS = 5000000000;
+const LAST_RETRY_NS = 80000000000;
 var parser_failures: ParserFailure[>..] = [];
 
 fn failure_of(language: i64, role: i64, document: i64, revision: i64) -> i64 {
@@ -67,12 +69,16 @@ fn failure_of(language: i64, role: i64, document: i64, revision: i64) -> i64 {
     -1
 }
 
-fn remember_failure(language: i64, role: i64, revision: i64) {
+fn remember_failure(language: i64, role: i64, revision: i64, delay_ns: i64 = RETRY_NS) {
     let document = if role == DOCUMENT { document_for(revision) } else { -1 };
-    let source = failure_revision(role,revision);
-    let known = failure_of(language,role,document,source);
-    let delay = if known < 0 { FIRST_DELAY } else { min(parser_failures[known].delay*2,LAST_DELAY) };
-    let entry = ParserFailure { language: language, role: role, document: document, revision: source,
+    delay_parser(language,role,document,failure_revision(role,revision),delay_ns);
+}
+
+fn delay_parser(language: i64, role: i64, document: i64, revision: i64, delay_ns: i64) {
+    let known = failure_of(language,role,document,revision);
+    let delay = if known < 0 { delay_ns }
+        else { max(delay_ns,min(parser_failures[known].delay*2,LAST_RETRY_NS)) };
+    let entry = ParserFailure { language: language, role: role, document: document, revision: revision,
                                 until: clock_ns()+delay, delay: delay };
     if known >= 0 { parser_failures[known] = entry; return; }
     if parser_failures.len < MAX_PARSERS*2 { parser_failures.push(entry); return; }
@@ -86,10 +92,9 @@ fn parser_delayed(language: i64, role: i64, document: i64, revision: i64) -> boo
     known >= 0 && parser_failures[known].until > clock_ns()
 }
 
-fn forget_failure(language: i64, role: i64, revision: i64) {
+fn forget_failure(p: const Parser&, revision: i64) {
     if parser_failures.len == 0 { return; }
-    let document = if role == DOCUMENT { document_for(revision) } else { -1 };
-    let known = failure_of(language,role,document,failure_revision(role,revision));
+    let known = failure_of(p.language,p.role,p.document,failure_revision(p.role,revision));
     if known < 0 { return; }
     parser_failures[known] = parser_failures[parser_failures.len-1];
     parser_failures.pop_n(1);
@@ -119,6 +124,7 @@ fn document_for(revision: i64) -> i64 {
 // buffer. Keep them from replacing the document's tree on every scroll.
 fn parser_role(revision: i64, injected: bool = false) -> i64 {
     if injected { return INJECTION; }
+    if revision >= PREVIEW_REVISION_BASE && revision == completion_snapshot { return PREVIEW; }
     if revision < 0 || revision >= PREVIEW_REVISION_BASE { return TRANSIENT; }
     DOCUMENT
 }
@@ -145,6 +151,7 @@ struct Parser {
     layer_id: i64 = -1,
     loaded: i64 = 0,
     unavailable: i64 = 0,
+    asked: Question = Question { .. },
 }
 
 var parsers: Parser[>..] = [];
@@ -173,6 +180,7 @@ fn invalidate() {
         parser.revision = -1;
         parser.layer_id = -1;
     }
+    forget_replies();
     last_error.clear();
     children.clear();
     reply.clear();
@@ -225,7 +233,10 @@ fn start(language: i64) -> i64 {
     var fd: i32[1] = [-1];
     let pid = unix::hx_writer_start(fd[..]);
     if pid < 0 { return pid; }
-    if pid == 0 { tsworker::run(fd[0],file); }
+    if pid == 0 {
+        if interactive { tsworker::parse_ns = BACKGROUND_PARSE_NS; }
+        tsworker::run(fd[0],file);
+    }
     return proc::track(proc::Child { pid: pid, io: fd[0], err: -1, .. });
 }
 
@@ -262,7 +273,7 @@ fn parser_for(language: i64, role: i64 = DOCUMENT, revision: i64 = -1) -> i64 {
         if p.handle > 0 {
             live += 1;
             if oldest < 0 || p.used < parsers[oldest].used { oldest = i; }
-            if p.role == TRANSIENT && (oldest_preview < 0 || p.used < parsers[oldest_preview].used) {
+            if p.role >= TRANSIENT && (oldest_preview < 0 || p.used < parsers[oldest_preview].used) {
                 oldest_preview = i;
             }
             if p.role == DOCUMENT && (recent_document < 0 || p.used > parsers[recent_document].used) {
@@ -287,7 +298,7 @@ fn parser_for(language: i64, role: i64 = DOCUMENT, revision: i64 = -1) -> i64 {
     if h > 0 && live >= MAX_PARSERS && oldest >= 0 {
         // A hover or picker can cycle through many unrelated languages.
         // Recycle a preview before dropping another buffer's syntax tree.
-        if role == TRANSIENT && oldest_preview >= 0 { oldest = oldest_preview; }
+        if role >= TRANSIENT && oldest_preview >= 0 { oldest = oldest_preview; }
         // A single Markdown viewport may contain more languages than
         // our pool permits. Retain its host during that traversal.
         if role != DOCUMENT && oldest == recent_document {
@@ -299,6 +310,7 @@ fn parser_for(language: i64, role: i64 = DOCUMENT, revision: i64 = -1) -> i64 {
         }
         proc::close(parsers[oldest].handle);
         parsers[oldest].handle = 0;
+        parsers[oldest].asked = Question { .. };
     }
     parsers[id] = Parser { language: language, role: role, document: document, handle: h, used: clock_ns(), .. };
     return if h > 0 { id } else { -1 };
@@ -329,7 +341,7 @@ fn bytes(r: Read&) -> const u8[:] {
 
 fn receive(handle: i64) -> bool {
     reply.clear();
-    let deadline = clock_ns() + 2000000000;
+    let deadline = clock_ns() + REPLY_NS;
     let limit = min(MAX_PAYLOAD+8,unix::document_limit());
     var size = -1;
     while clock_ns() < deadline {
@@ -348,32 +360,94 @@ fn receive(handle: i64) -> bool {
     false
 }
 
+// Read the reply to the outstanding request of a parser. A failure to
+// parse closes the worker, and anything else only fails this request.
+fn finish(p: Parser&) -> bool {
+    let asked = p.asked;
+    let flag = 1 << asked.slot;
+    p.asked = Question { .. };
+    if !receive(p.handle) {
+        discard(p,asked.source);
+        format(last_error,"Unable to parse ",syntax::language_name(p.language)," with Tree-sitter");
+        return false;
+    }
+    let status = path::number(reply,0,4);
+    if status == 0 {
+        p.loaded |= flag;
+        forget_failure(p,asked.source);
+        return true;
+    }
+    if status == 1 {
+        // A timed-out tree would have to be reparsed for every query
+        // slot. Allow the same recovery window as a closed pipe.
+        discard(p,asked.source,if interactive { BACKGROUND_RETRY_NS } else { RETRY_NS });
+        format(last_error,"Tree-sitter timed out parsing ",syntax::language_name(p.language));
+    } else if status == 2 {
+        p.unavailable |= flag;
+        var r = Read {};
+        let code = number(r);
+        let offset = number(r);
+        format(last_error,syntax::language_name(p.language),"/",QUERIES[asked.slot],".scm error ",code," at byte ",offset);
+    } else { format(last_error,"Tree-sitter status ",status); }
+    p.revision = -1;
+    p.layer_id = -1;
+    false
+}
+
+fn discard(p: Parser&, revision: i64, delay_ns: i64 = RETRY_NS) {
+    proc::close(p.handle);
+    // The document can have a newer revision by now.
+    if p.document >= 0 {
+        delay_parser(p.language,p.role,p.document,revision,delay_ns);
+    } else { remember_failure(p.language,p.role,revision,delay_ns); }
+    p.handle = 0;
+    p.revision = -1;
+    p.layer_id = -1;
+    p.asked = Question { .. };
+}
+
 // Text revisions are unique within an editor session. Views retain
 // lexical and local-variable checkpoints independently of the parser
 // pool. Follow a short chain of transactions across skipped redraws,
 // even if transactions for another document are interleaved.
 const RECENT_EDITS = 128;
 struct SourceEdit {
-    before: i64, revision: i64, old_size: i64, size: i64, first: i64,
+    before: i64, revision: i64, old_size: i64, size: i64, first: i64, tail: i64,
 }
 var recent_edits: SourceEdit[RECENT_EDITS] = [SourceEdit { .. }; RECENT_EDITS];
 var edit_count: i64 = 0;
 
-fn unchanged_prefix(before: i64, revision: i64, old_size: i64, size: i64) -> i64 {
-    if before < 0 || revision < 0 { return -1; }
+// Collect the edits between two revisions in order. Return false if some
+// of them are not known.
+fn edits_between(before: i64, revision: i64, size: i64, out: SourceEdit[>..]&) -> bool {
+    if before < 0 || revision < 0 { return false; }
+    let begin = out.len;
     var wanted = revision;
     var length = size;
-    var keep = size;
     for i in min(edit_count,RECENT_EDITS) {
         let edit .= recent_edits[(edit_count-1-i)%RECENT_EDITS];
         if edit.revision != wanted { continue; }
-        if edit.size != length { return -1; }
-        keep = min(keep,edit.first);
+        if edit.size != length { break; }
+        out.push(edit);
         wanted = edit.before;
         length = edit.old_size;
-        if wanted == before { return if length == old_size { keep } else { -1 }; }
+        if wanted == before { reverse(out[begin..]); return true; }
     }
-    -1
+    out.pop_n(out.len-begin);
+    false
+}
+
+fn unchanged_prefix(before: i64, revision: i64, old_size: i64, size: i64) -> i64 {
+    var edits: SourceEdit[>..] = [];
+    if !edits_between(before,revision,size,edits) || edits[0].old_size != old_size { return -1; }
+    var keep = size;
+    for &edit in edits { keep = min(keep,edit.first); }
+    keep
+}
+
+fn record_edit(before: i64, revision: i64, old_size: i64, size: i64, first: i64, tail: i64) {
+    recent_edits[edit_count%RECENT_EDITS] = SourceEdit { before,revision,old_size,size,first,tail };
+    edit_count += 1;
 }
 
 // An editor transaction preserves every byte before the first edit
@@ -383,8 +457,7 @@ fn unchanged_prefix(before: i64, revision: i64, old_size: i64, size: i64) -> i64
 fn advance_document(before: i64, revision: i64, old_size: i64, size: i64, first: i64, tail: i64) {
     if before < 0 || revision < 0 || revision == before ||
        first < 0 || tail < 0 || first+tail > min(old_size,size) { return; }
-    recent_edits[edit_count%RECENT_EDITS] = SourceEdit { before,revision,old_size,size,first };
-    edit_count += 1;
+    record_edit(before,revision,old_size,size,first,tail);
     for &p in parsers {
         if p.handle <= 0 || p.role != DOCUMENT || p.revision < 0 { continue; }
         if p.change.revision == before && p.change.size == old_size {
@@ -403,13 +476,22 @@ fn request_ranges(language: i64, text: const u8[:], kind: const u8[:],
            first: i64, past: i64, revision: i64, ranges: const Span[:], base: i64, layer_id: i64 = -1,
            branch_limit: i64 = -1, injected: bool = false) -> bool {
     last_error.clear();
-    if cancelled() { return false; }
+    if cancelled() || (patient && stopped) { return false; }
     let id = slot(kind);
     if id < 0 || first < 0 || first > past || past > text.len { return false; }
     if text.len > source_limit() { return false; }
+    var key = 0;
+    if keyed(revision,layer_id) {
+        key = request_key([language,id,first,past,revision,layer_id,text.len,branch_limit],no_ranges);
+        if recall(key) { return true; }
+    }
     let index = parser_for(language,parser_role(revision,injected),revision);
     if index < 0 { return false; }
     let p .= parsers[index];
+    if p.asked.since > 0 {
+        if !settle(p) { return false; }
+        if key != 0 && recall(key) { return true; }
+    }
     let flag = 1 << id;
     if (p.unavailable & flag) != 0 { return false; }
     var query: u8[>..] = [];
@@ -472,44 +554,25 @@ fn request_ranges(language: i64, text: const u8[:], kind: const u8[:],
     }
     let handle = p.handle;
     if !proc::send(handle,header,cancel_fd) || (!reuse && !proc::send(handle,text[start..end],cancel_fd)) ||
-       !proc::send(handle,encoded,cancel_fd) || !proc::send(handle,query,cancel_fd) || !receive(handle) {
-        proc::close(handle);
-        remember_failure(language,p.role,revision);
-        p.handle = 0;
-        p.revision = -1;
-        p.layer_id = -1;
+       !proc::send(handle,encoded,cancel_fd) || !proc::send(handle,query,cancel_fd) {
+        discard(p,revision);
         format(last_error,"Unable to parse ",syntax::language_name(language)," with Tree-sitter");
         return false;
     }
-    let status = path::number(reply,0,4);
-    if status != 0 {
-        if status == 1 {
-            // A timed-out tree would have to be reparsed for every query
-            // slot. Allow the same recovery window as a closed pipe.
-            proc::close(handle);
-            remember_failure(language,p.role,revision);
-            p.handle = 0;
-            format(last_error,"Tree-sitter timed out parsing ",syntax::language_name(language));
-        } else if status == 2 {
-            p.unavailable |= flag;
-            var r = Read {};
-            let code = number(r);
-            let offset = number(r);
-            format(last_error,syntax::language_name(language),"/",kind,".scm error ",code," at byte ",offset);
-        } else { format(last_error,"Tree-sitter status ",status); }
-        p.revision = -1;
-        p.layer_id = -1;
-        return false;
-    }
+    // The worker holds this source from here on, also while the editor
+    // no longer waits for the reply.
     if !reuse {
         p.source_size = text.len;
         p.change = SourceChange {};
-        forget_failure(language,p.role,revision);
     }
-    p.loaded |= flag;
     p.layer_id = layer_id;
     p.revision = if ranges.len == 0 { revision } else { -1 };
-    true
+    p.asked = Question { key: key, slot: id, source: revision, since: clock_ns() };
+    if patient && !answered(p) { return false; }
+    if !patient && interactive && !reuse && !answered_until(p,p.asked.since+PARSE_NS) { return false; }
+    let ok = finish(p);
+    if ok && key != 0 { keep_reply(key); }
+    ok
 }
 
 fn request(language: const u8[:], text: const u8[:], kind: const u8[:],
