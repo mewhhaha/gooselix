@@ -821,6 +821,75 @@ def check(reference_dir=None, moves=False):
         module.git("commit", "-am", "change")
         compare_raw(repo, "checkout HEAD changed")
 
+        # A plain directory left at a gitlink is part of the containing
+        # worktree. Respect its ignore files without following child links.
+        repo = create({"a": "original", ".gitignore": "*.bak\n"})
+        child = add_module(repo, create({"b": "child", ".gitignore": "*.bak\n"}))
+        leaf = add_module(child, create({"c": "leaf"}))
+        repo.git("commit", "-am", "second level")
+        orphan_error = f"Could not determine status for submodule at '{path}'"
+        for level, checkout in (("leaf", leaf), ("child", child)):
+            if level == "child":
+                (child.root / "nested").rename(root / "removed-grandchild")
+                (child.root / ".gitignore").unlink()
+                (child.root / ".gitmodules").unlink()
+            (checkout.root / ".git").unlink()
+            (checkout.root / ("c" if level == "leaf" else "b")).unlink()
+            names = []
+            for state in ("empty", "ordinary", "ignored", "hidden", "link", "newline", "repository",
+                          "symlink git", "bad git", "missing target", "empty git"):
+                if state == "ordinary":
+                    checkout.write("file", "new")
+                    names.append("file")
+                if state == "ignored":
+                    (checkout.root / "file").unlink()
+                    names.clear()
+                    checkout.write("file.bak", "ignored")
+                if state == "hidden":
+                    checkout.write(".gitignore", "excluded\n")
+                    checkout.write("excluded", "ignored")
+                    for name in (".hidden", "dir/child"):
+                        checkout.write(name, "new")
+                    names.extend([".gitignore", ".hidden", "dir/child"])
+                if state == "link":
+                    (checkout.root / "link").symlink_to("..")
+                    names.append("link")
+                if state == "newline":
+                    checkout.write("file\tname\nnew", "odd")
+                    names.append("file\tname\nnew")
+                if state == "repository":
+                    nested = checkout.root / "repo"
+                    nested.mkdir()
+                    Repo(nested, None, None).init({"a": "new"})
+                    names.append("repo")
+                gitfile = checkout.root / ".git"
+                if state == "symlink git":
+                    gitfile.symlink_to("..")
+                if state == "bad git":
+                    gitfile.unlink()
+                    gitfile.write_bytes(b"malformed")
+                if state == "missing target":
+                    gitfile.write_bytes(b"gitdir: ../missing\n")
+                if state == "empty git":
+                    gitfile.unlink()
+                    gitfile.mkdir()
+                for outer in policies:
+                    repo.git("config", "submodule.sample.ignore", outer)
+                    for inner in (policies if level == "leaf" else ("none",)):
+                        if level == "leaf":
+                            child.git("config", "submodule.sample.ignore", inner)
+                        error = ""
+                        broken = state in ("bad git", "missing target")
+                        if level == "leaf":
+                            if broken and outer in ("none", "untracked") and inner != "all":
+                                error = orphan_error
+                            expected = f"\tmodified\t{path}\n" if names and outer == "none" and not error else ""
+                        else:
+                            if broken and outer != "all":
+                                error = orphan_error
+                            expected = "".join(f"\tuntracked\t{path}/{name}\n" for name in sorted(names))
+                        compare(repo, f"{level} {state} {outer} {inner}", expected, error)
+
         # Exact pairs are removed before estimating 1,000 possible comparisons.
         # Empty blobs and unmatched links remain part of that estimate.
         for count, extra, expected in [(50, None, 20), (51, None, 0), (50, "exact", 21),

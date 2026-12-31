@@ -6,6 +6,7 @@ namespace vcs;
 
 import std;
 import stdx.path;
+import stdx.fs;
 import vcs.status;
 
 let SUBMODULE_PATHS: const u8[:] =
@@ -24,7 +25,7 @@ fn ignore_policy(value: const u8[:]) -> Ignore {
 }
 
 struct Submodule {
-    name_a: i64, name_b: i64, top: i64,
+    name_a: i64, name_b: i64, top: i64, parent: i64,
     full_a: i64 = 0,
     path_a: i64 = 0, path_b: i64 = 0,
     ignore: Ignore = Ignore.None,
@@ -106,7 +107,7 @@ fn module_config(modules: Submodules&, input: const u8[:], initial: bool) {
             let a = modules.names.len;
             modules.names.append(name);
             let top = if modules.cursor < 0 { at } else { modules.entries[modules.cursor].top };
-            modules.entries.push(Submodule { name_a: a, name_b: modules.names.len, top: top, .. });
+            modules.entries.push(Submodule { name_a: a, name_b: modules.names.len, top: top, parent: modules.cursor, .. });
         }
         if is_path && initial && valid_module(value) {
             let start = modules.names.len;
@@ -144,18 +145,37 @@ fn module_files(modules: const Submodules&, args: u8[>..]&) -> bool {
     args.len > prefix
 }
 
-fn module_checkout(root: const u8[:], name: const u8[:], need_git: bool = true) -> bool {
+enum Checkout { Missing, Plain, Repository, Broken }
+
+fn module_checkout(root: const u8[:], name: const u8[:]) -> Checkout {
     var dir: u8[>..] = [];
     dir.append(root);
     for part in split(name, '/') {
         format(dir, "/", part);
         let meta = path::metadata(dir, false);
-        if !meta.exists || (meta.mode & 0xf000) != 0x4000 { return false; }
+        if !path::directory(meta) { return Checkout.Missing; }
     }
-    if !need_git { return true; }
     dir.append("/.git");
     let git = path::metadata(dir, false);
-    path::regular(git) || (git.exists && (git.mode & 0xf000) == 0x4000)
+    if path::regular(git) {
+        // The usual checkout contains a gitfile pointing back into
+        // .git/modules. Verify its target before probing this directory.
+        var data: u8[>..] = [];
+        if git.size > 8192 || !disk::prefix(dir,8192,data) || !starts_with(data,"gitdir: ") ||
+           contains(data,0) { return Checkout.Broken; }
+        while data.len > 8 && (ends_with(data,"\r") || ends_with(data,"\n")) { data.pop(); }
+        if data.len <= 8 { return Checkout.Broken; }
+        var target: u8[>..] = [];
+        path::join(dir[..dir.len-5],data[8..],target);
+        target.append("/HEAD");
+        if !path::metadata(target,false).exists { return Checkout.Broken; }
+        return Checkout.Repository;
+    }
+    if path::directory(git) {
+        dir.append("/HEAD");
+        if path::metadata(dir,false).exists { return Checkout.Repository; }
+    }
+    Checkout.Plain
 }
 
 fn module_index(modules: Submodules&, listing: const u8[:]) {
@@ -206,7 +226,7 @@ fn module_status(modules: Submodules&, status: u8[:], root: const u8[:]) -> bool
     for at in hidden { status[at] = '.'; }
     for entry in modules.entries[modules.first..] {
         if modules.failure < 0 && entry.linked && entry.ignore == Ignore.Invalid &&
-           module_checkout(root,modules.names[entry.full_a..entry.path_b],false) {
+           module_checkout(root,modules.names[entry.full_a..entry.path_b]) != Checkout.Missing {
             modules.failure = entry.top;
         }
     }
@@ -218,19 +238,39 @@ fn module_path(modules: const Submodules&) -> const u8[:] {
     modules.names[entry.full_a..entry.path_b]
 }
 
-fn select_module(modules: Submodules&, root: const u8[:]) -> bool {
+fn select_module(modules: Submodules&, root: const u8[:]) -> Checkout {
     while modules.cursor + 1 < modules.entries.len {
         modules.cursor++;
         let entry = modules.entries[modules.cursor];
-        if !entry.linked || entry.listed || modules.entries[entry.top].listed || entry.top == modules.failure ||
-           entry.ignore == Ignore.All || entry.ignore == Ignore.Dirty { continue; }
-        if entry.ignore == Ignore.Invalid { continue; }
-        if module_checkout(root, module_path(modules)) {
-            modules.first = modules.entries.len;
-            return true;
+        if !entry.linked || entry.listed || modules.entries[entry.top].listed { continue; }
+        let checkout = module_checkout(root, module_path(modules));
+        if checkout == Checkout.Plain || checkout == Checkout.Broken {
+            if checkout == Checkout.Broken && entry.ignore != Ignore.All && modules.failure < 0 {
+                modules.failure = entry.top;
+            }
+            // These are untracked files in the containing worktree. The
+            // missing checkout's own ignore policy does not apply.
+            if entry.parent >= 0 && modules.entries[entry.parent].ignore == Ignore.Untracked { continue; }
+            return Checkout.Plain;
         }
+        if checkout == Checkout.Missing || entry.top == modules.failure ||
+           entry.ignore == Ignore.All || entry.ignore == Ignore.Dirty || entry.ignore == Ignore.Invalid { continue; }
+        modules.first = modules.entries.len;
+        return checkout;
     }
-    false
+    Checkout.Missing
+}
+
+// Use an empty in-memory index for this one read-only directory walk.
+// The normal index would stop at the gitlink. Keep the parent worktree
+// and its ignore rules, and constrain the walk to the verified path.
+fn module_untracked(modules: const Submodules&, args: u8[>..]&) {
+    let entry = modules.entries[modules.cursor];
+    if entry.parent >= 0 {
+        let parent = modules.entries[entry.parent];
+        format(args,"-C\x00",modules.names[parent.full_a..parent.path_b],"\x00");
+    }
+    format(args,RAW_OTHERS,"\x00--\x00",modules.names[entry.path_a..entry.path_b]);
 }
 
 fn module_directory(modules: const Submodules&, args: u8[>..]&) {

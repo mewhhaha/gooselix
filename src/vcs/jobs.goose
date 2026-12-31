@@ -13,7 +13,7 @@ enum Step {
     Idle, Head, Tree, Blob, Attributes, AutoCRLF,
     Root, Drivers, Status, WarnedIndex, SizedIndex, PartialStage, PartialWorktree,
     RawHead, EmptyTree, RawStage, RawWorktree, RawOthers,
-    ModulePaths, ModuleOptions, ModuleFiles, ModuleDrivers, ModuleStatus,
+    ModulePaths, ModuleOptions, ModuleFiles, ModuleDrivers, ModuleStatus, ModuleUntracked,
     MoveAttributes, IndexBlobs, Complete,
 }
 root struct GitJob {
@@ -84,9 +84,15 @@ fn finish_job(job: GitJob&, ok: bool) {
 
 fn next_step(job: GitJob&, step: Step, args: const u8[:]) {
     var argv: u8[>..] = [];
+    if step == Step.ModuleUntracked {
+        // This name cannot exist in Linux procfs. Git only reads the
+        // index for ls-files, leaving both the worktree and index alone.
+        argv.append("GIT_INDEX_FILE=/proc/self/gooselix-empty-index\x00git\x00");
+    }
     git_arguments(args, argv);
     job.output.clear();
-    job.handle = proc::spawn("git", argv, job.cwd, true);
+    let command = if step == Step.ModuleUntracked { "/usr/bin/env" } else { "git" };
+    job.handle = proc::spawn(command, argv, job.cwd, true);
     if job.handle <= 0 { finish_job(job, false); return; }
     if job.queries.len == 0 { let _ = unix::hx_eof(proc::children[job.handle - 1].io); }
     job.step = step;
@@ -211,7 +217,14 @@ fn module_step(job: GitJob&, step: Step, command: const u8[:]) {
 }
 
 fn query_module(job: GitJob&) {
-    if !select_module(job.modules, job.cwd) { query_renames(job); return; }
+    let checkout = select_module(job.modules, job.cwd);
+    if checkout == Checkout.Missing { query_renames(job); return; }
+    if checkout == Checkout.Plain {
+        var args: u8[>..] = [];
+        module_untracked(job.modules,args);
+        optional_step(job,Step.ModuleUntracked,args);
+        return;
+    }
     var checkout: u8[>..] = [];
     path::join(job.cwd,module_path(job.modules),checkout);
     if have_submodules(checkout) { module_step(job,Step.ModulePaths,SUBMODULE_PATHS); }
@@ -313,6 +326,13 @@ fn status_response(job: GitJob&, code: i64) {
     } else if job.step == Step.ModuleFiles {
         if code == 0 { module_index(job.modules, job.output); }
         after_modules(job);
+    } else if job.step == Step.ModuleUntracked {
+        if code == 0 && job.output.len > 0 {
+            if job.modules.entries[job.modules.cursor].parent < 0 {
+                if !raw_others(job.output,job.data) { abort_job(job); return; }
+            } else { module_changed(job.modules,job.data,unix::document_limit()); }
+        }
+        query_module(job);
     } else if job.step == Step.ModuleDrivers {
         if code != 0 && code != 1 { query_module(job); return; }
         var args: u8[>..] = [];
