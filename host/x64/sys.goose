@@ -1,6 +1,7 @@
 namespace sys;
 
 let READ: i64 = 0;
+let PREAD64: i64 = 17;
 let WRITE: i64 = 1;
 let CLOSE: i64 = 3;
 let IOCTL: i64 = 16;

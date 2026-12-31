@@ -9,6 +9,7 @@ fn document_limit() -> i64 { return max(0,hx_stack_limit()-65536); }
 
 extern fn hx_close(fd: i64) -> i64;
 extern fn hx_read(data: u8[:], fd: i64) -> i64;
+extern fn hx_pread(data: u8[:], fd: i64, offset: i64) -> i64;
 extern fn hx_write(data: const u8[:], fd: i64) -> i64;
 extern fn hx_poll3(fd: i64, other: i64, worker: i64, events: i64, timeout: i64) -> i64;
 extern fn hx_poll(fd: i64, other: i64, events: i64, timeout: i64) -> i64;

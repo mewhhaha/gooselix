@@ -32,6 +32,7 @@ fn path_string(ptr: i64, len: i64, buf: u8[:]) -> bool {
 
 export fn hx_close(fd: i64) -> i64 { host_syscall(sys::CLOSE, fd, 0, 0, 0, 0, 0) }
 export fn hx_read(ptr: i64, len: i64, fd: i64) -> i64 { call(sys::READ, fd, span(ptr, len), len) }
+export fn hx_pread(ptr: i64, len: i64, fd: i64, at: i64) -> i64 { call(sys::PREAD64, fd, span(ptr, len), len, at) }
 export fn hx_write(ptr: i64, len: i64, fd: i64) -> i64 { call(sys::WRITE, fd, span(ptr, len), len) }
 
 export fn hx_poll(fd: i64, other: i64, events: i64, timeout: i64) -> i64 {
