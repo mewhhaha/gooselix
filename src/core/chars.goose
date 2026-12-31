@@ -139,9 +139,13 @@ fn table_index(starts: const i32[:], ch: i64) -> i64 {
     return a - 1;
 }
 
-fn unicode_attrs(ch: i64) -> i64 {
+// The generated tables intern 256-codepoint pages and four-codepoint
+// groups. Property lookup needs three bounded loads for every script.
+inline fn unicode_attrs(ch: i64) -> i64 {
     if ch < 0 || ch > 0x10FFFF { return 0; }
-    return ucd::ATTRS[table_index(ucd::STARTS, ch)];
+    let page = ucd::PAGES[ch >> 8] as i64;
+    let group = ucd::GROUPS[page*64 + ((ch >> 2) & 63)] as i64;
+    return ucd::ATTRS[group*4 + (ch & 3)];
 }
 
 fn char_category_id(ch: i64) -> i64 { (unicode_attrs(ch) >> 16) & 31 }

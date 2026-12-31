@@ -123,6 +123,36 @@ def array(f, name, values, ty="i32", per_line=12):
     f.write("];\n")
 
 
+def intern_blocks(values, width):
+    """Reuse identical blocks and return their IDs and flattened contents."""
+    ids = {}
+    blocks = []
+    data = []
+    assert len(values) % width == 0
+    for start in range(0, len(values), width):
+        block = tuple(values[start:start + width])
+        if block not in ids:
+            ids[block] = len(ids)
+            data.extend(block)
+        blocks.append(ids[block])
+    return blocks, data
+
+
+def write_properties(f, attrs):
+    # Each 256-codepoint page contains IDs for 64 groups of four
+    # characters. Repeated pages and groups share the same data.
+    groups, values = intern_blocks(attrs, 4)
+    pages, offsets = intern_blocks(groups, 64)
+    assert max(pages) < 256 and max(offsets) < 65536
+    for ch, expected in enumerate(attrs):
+        page = pages[ch >> 8]
+        group = offsets[page * 64 + ((ch >> 2) & 63)]
+        assert values[group * 4 + (ch & 3)] == expected
+    array(f, "PAGES", pages, "u8", 24)
+    array(f, "GROUPS", offsets, "u16", 16)
+    array(f, "ATTRS", values)
+
+
 def write_tables():
     attrs, mappings, scripts, aliases = properties()
     with (ROOT / "src/core/unicode_tables.goose").open("w", encoding="utf-8") as f:
@@ -136,9 +166,7 @@ def write_tables():
         for name, names in [("CATEGORIES", GC), ("SCRIPTS", scripts),
                             ("SCRIPT_CODES", [aliases[s] for s in scripts])]:
             array(f, name, [f'"{s}"' for s in names], "const u8[:]", 8)
-        starts = [i for i, v in enumerate(attrs) if not i or v != attrs[i - 1]]
-        array(f, "STARTS", starts)
-        array(f, "ATTRS", [attrs[i] for i in starts])
+        write_properties(f, attrs)
         for name, mapping in mappings.items():
             # Store a negative offset into EXPANSIONS for one-to-many mappings.
             src, dst, expansions = [], [], []

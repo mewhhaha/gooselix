@@ -1,6 +1,7 @@
 // Stream one NUL-terminated result per case from tests/core_parity.py.
 // Newlines and tabs in document bodies are preserved as input data.
 import os;
+import binary;
 import core.line_ending;
 import core.search;
 import core.search.matcher;
@@ -154,6 +155,12 @@ fn main() {
     var out: u8[>..] = [];
     var results: u8[>..] = [];
     read_stdin(input);
+    if input == "properties" {
+        assert(hx::unicode_attrs(-1) == 0 && hx::unicode_attrs(0x110000) == 0);
+        for ch in 0x110000 { binary::write_u32le(results,hx::unicode_attrs(ch) as u32); }
+        write_stdout(results);
+        return;
+    }
     for line in split(input,'\0') {
         if line.len == 0 { continue; }
         out.clear();

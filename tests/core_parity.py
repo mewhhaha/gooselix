@@ -1056,6 +1056,18 @@ def batch(name, cases, reference):
     print(f"{len(cases)} {name} cases passed", flush=True)
 
 
+def verify_property_table():
+    # The original generated property runs expanded in code point order.
+    # Includes unassigned values and the surrogate range.
+    expected = "7f0ab5f63149d2b91ce4cd204000c20d8b13f6380f3a496b8a063699a0edb504"
+    binary = ROOT / "build" / "test_core_parity"
+    raw = subprocess.check_output([binary, "--"], input=b"properties")
+    assert len(raw) == 4 * 0x110000
+    actual = hashlib.sha256(raw).hexdigest()
+    assert actual == expected, f"Unicode property digest changed to {actual}"
+    print(f"{len(raw) // 4} Unicode property lookups passed", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -1065,6 +1077,7 @@ def main():
     subprocess.run(
         ["make", "build/test_core_parity", "build/test_core_fuzzy"], cwd=ROOT, check=True
     )
+    verify_property_table()
     with tempfile.TemporaryDirectory() as tmp:
         reference = None
         if args.reference_dir:
