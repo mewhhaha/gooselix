@@ -36,7 +36,9 @@ const MAX_SOURCE = 1073741824;
 const MAX_REPLY = 33554432;
 const MAX_RECORDS = 300000;
 const PACKET = 32768;
-const PARSE_NS = 500000000;
+// Helix's limit. An editor that does not wait for a parse sets a longer one
+// before it starts the worker.
+var parse_ns: i64 = 500000000;
 // The editor waits two seconds for a reply.
 const QUERY_NS = 2000000000;
 const KEEP_SOURCE = 0xffffffff;
@@ -167,7 +169,7 @@ fn measure(start: sitter::Point, bytes: const u8[:]) -> sitter::Point {
 fn parse_text(ranges: const sitter::Range[:]) {
     var source = sitter::Source {
         head: text[..head], tail: text[text.len - tail..], origin: origin,
-        deadline_ns: clock_ns() + PARSE_NS, ..
+        deadline_ns: clock_ns() + parse_ns, ..
     };
     var result = sitter::Tree {};
     let old: const sitter::Tree? = if tree.root != 0 { &tree } else { null };

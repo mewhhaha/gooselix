@@ -300,12 +300,20 @@ fn add_children(parent: i64, text: const u8[:], results: const Capture[:],
             ancestor = outer.parent;
         }
         if !cycle {
-            layer_serial += 1;
-            layer.id = layer_serial;
+            layer.id = layer_identity(layer,spans[layer.first..],revision);
             layers.push(layer);
         } else { spans.pop_n(spans.len-layer.first); }
     }
     true
+}
+
+// The same injection of an unchanged document keeps its identity, and with
+// it the tree in the worker, when a later frame resolves the layers again.
+fn layer_identity(layer: Layer, spans: const Span[:], revision: i64) -> i64 {
+    layer_serial += 1;
+    if revision < 0 { return layer_serial; }
+    // The other half of the numbers belongs to the serials.
+    request_key([revision,layer.language,layer.start,layer.end],spans) | 4611686018427387904
 }
 
 // injection.combined needs the full query even for a single visible
@@ -418,10 +426,10 @@ fn indexed_layers(index: InjectionIndex&, language: i64, text: const u8[:],
                   unavailable: bool) -> bool {
     if text.len > source_limit() { return false; }
     if parser_for(language,parser_role(revision),revision) < 0 { return false; }
-    // Stable for this immutable layer stack only. Even callers without a
-    // persistent revision reuse the tree across related syntax queries.
-    layer_serial += 1;
-    out.push(Layer { language: language, start: 0, end: text.len, id: layer_serial, .. });
+    // Even callers without a persistent revision reuse the tree across
+    // related queries of this layer stack.
+    out.push(Layer { language: language, start: 0, end: text.len, .. });
+    out[0].id = layer_identity(out[0],spans,revision);
     let limits = layer_limits();
     var i = if indexed_children(index,revision,first,past,out,spans) { 1 } else { 0 };
     var results: Capture[>..] = [];

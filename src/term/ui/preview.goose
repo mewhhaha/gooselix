@@ -315,6 +315,7 @@ fn preview_worker() -> i32 {
     var name: u8[>..] = [];
     if !worker_input(request,name) { return 1; }
     ts::cancel_fd = 0;
+    ts::input_fd = -1;
     if ts::cancelled() { return 0; }
     let meta = path::metadata(request.file);
     let prefix = request.line < 0 && path::regular(meta) && meta.size > PREVIEW_PREFIX;

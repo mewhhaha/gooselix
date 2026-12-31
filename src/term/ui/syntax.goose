@@ -37,6 +37,14 @@ struct Lexer {
 // A user-defined language without a parser is shown like plain text.
 fn has_syntax(id: i64) -> bool { id == GOOSE_LANGUAGE || syntax::recognized(id) }
 
+// How long a frame waits for the colors of a document, once a key has
+// arrived and otherwise. An edit or a short scroll first shows the colors
+// from before. Without any, one frame waits longer rather than flicker.
+const GRACE_NS = 4000000;
+const COLORED_NS = 8000000;
+const PLAIN_NS = 100000000;
+const LEXED_NS = 400000000;
+
 // EditorView::highlight_focused_view_elements. A brace in a string or
 // comment must not close a block in its parent. Ask the same syntax
 // matcher used by motions, but fetch only a branch at the cursor so a
@@ -50,6 +58,8 @@ fn document_match(f: const Frame&, path: const u8[:], text: const u8[:],
     let language = if id == GOOSE_LANGUAGE { "goose" } else { syntax::language_name(id) };
     var layers: ts::Layer[>..] = [];
     var spans: ts::Span[>..] = [];
+    ts::be_patient(opts.revision,GRACE_NS,COLORED_NS);
+    defer { ts::impatient(); }
     if ts::available(language) &&
        ts::layers(language,text,at,hx::next_char(text,at),opts.revision,layers,spans) {
         var index = hx::layer_for_range(layers,spans,at,at);
@@ -388,6 +398,84 @@ fn preview_revision(f: Frame&, text: const u8[:]) -> i64 {
     f.preview_revision
 }
 
+// Where a byte of an older text is now. Text typed at the end of a word
+// takes the color of that word.
+fn carried_byte(at: i64, edits: const ts::SourceEdit[:]) -> i64 {
+    var pos = at;
+    for &edit in edits {
+        if pos >= edit.old_size-edit.tail { pos += edit.size-edit.old_size; }
+        else if pos > edit.first { pos = edit.first; }
+    }
+    pos
+}
+
+// Find the colors of the same document that cover most of these bytes,
+// perhaps from before the last few edits.
+fn earlier_colors(cache: const HighlightCache&, revision: i64, language: i64, first: i64, past: i64,
+                  size: i64, rainbow: bool) -> i64,i64 {
+    var best = -1;
+    var covered = 0;
+    var edits: ts::SourceEdit[>..] = [];
+    for &entry,i in cache.entries {
+        if entry.revision < 0 || entry.language != language || entry.rainbow != rainbow { continue; }
+        edits.clear();
+        if entry.revision != revision && !ts::edits_between(entry.revision,revision,size,edits) { continue; }
+        let n = min(carried_byte(entry.past,edits),past)-max(carried_byte(entry.first,edits),first);
+        if n > covered { covered = n; best = i; }
+    }
+    return best,covered;
+}
+
+fn carry_colors(f: Frame&, slot: i64, revision: i64, size: i64) {
+    let entry = f.native_cache.entries[slot];
+    var edits: ts::SourceEdit[>..] = [];
+    let _ = entry.revision == revision || ts::edits_between(entry.revision,revision,size,edits);
+    for h in f.native_cache.spans[entry.start..entry.end] {
+        let start = carried_byte(h.start,edits);
+        let end = carried_byte(h.end,edits);
+        if start < end { f.syntax_spans.push(Highlight { start: start, end: end, style: h.style, order: h.order }); }
+    }
+}
+
+// Whether to use the lexer until the parser is done, and if that change
+// calls for another frame.
+fn lexer_due(f: const Frame&, drawing: bool) -> bool {
+    f.plain_since > 0 && (drawing || !f.plain_lexed) && clock_ns() >= f.plain_since+LEXED_NS
+}
+
+// Colors for a pane of the terminal. If the parser needs more time, use
+// earlier ones, or else those parts that are known by now. The terminal
+// draws the pane again as soon as there is a reply.
+fn pane_highlights(f: Frame&, language: i64, text: const u8[:],
+                   first: i64, past: i64, opts: const Options&, remember: bool) -> bool {
+    let slot,covered = earlier_colors(f.native_cache,opts.revision,language,first,past,text.len,opts.rainbow_brackets);
+    let carry = covered*2 >= past-first;
+    let from = f.syntax_spans.len;
+    let waiting = f.plain_since > 0 && f.plain_view == opts.diagnostic_view;
+    if carry || waiting { ts::be_patient(opts.revision,GRACE_NS,COLORED_NS); }
+    else { ts::be_patient(opts.revision,PLAIN_NS,PLAIN_NS); }
+    let ok = native_highlights(f,language,text,first,past,opts,remember);
+    ts::impatient();
+    if !ts::stopped {
+        if waiting { f.plain_since = 0; }
+        return ok;
+    }
+    if !carry && !ok {
+        if !waiting {
+            f.plain_view = opts.diagnostic_view;
+            f.plain_since = clock_ns();
+        }
+        // A parse as long as this may still take a while, or fail.
+        f.plain_lexed = lexer_due(f,true);
+        if f.plain_lexed { return false; }
+    }
+    if slot >= 0 && (carry || !ok) {
+        f.syntax_spans.pop_n(f.syntax_spans.len-from);
+        carry_colors(f,slot,opts.revision,text.len);
+    }
+    true
+}
+
 fn native_highlights(f: Frame&, language: i64, text: const u8[:],
                      first: i64, past: i64, opts: const Options&, remember: bool) -> bool {
     if language < 0 { return false; }
@@ -398,7 +486,7 @@ fn native_highlights(f: Frame&, language: i64, text: const u8[:],
     // Outer grammar first, then children. Rendering consumes spans by
     // position but restores this order when several styles overlap.
     sort(f.syntax_spans) { a,b => a.start < b.start };
-    if remember {
+    if remember && !(ts::patient && ts::stopped) {
         cache_highlights(f.native_cache,opts.revision,language,first,past,
                          opts.rainbow_brackets,f.syntax_spans);
     }
@@ -472,14 +560,15 @@ fn ensure_syntax_generation(f: Frame&) {
 
 fn highlight_document(f: Frame&, path: const u8[:], text: const u8[:], first: i64,
                       past: i64, cache: LineCache&, opts: const Options&, native: bool = true,
-                      display_start: i64 = -1, remember: bool = true) {
+                      display_start: i64 = -1, remember: bool = true, pane: bool = false) {
     if !opts.syntax || first >= past || first >= text.len { return; }
     ensure_syntax_generation(f);
     let lex = lexer(f.queries,path,text,opts.language,opts.rainbow_brackets);
     let show_from = max(first,display_start);
     if remember && cached_highlights(f.native_cache,opts.revision,lex.id,show_from,past,
                          opts.rainbow_brackets,f.syntax_spans) { return; }
-    if native && native_highlights(f,lex.id,text,show_from,past,opts,remember) { return; }
+    if pane && pane_highlights(f,lex.id,text,show_from,past,opts,remember) { return; }
+    if native && !pane && native_highlights(f,lex.id,text,show_from,past,opts,remember) { return; }
     if !has_syntax(lex.id) { return; }
     if cache.syntax_start > first || cache.syntax_language != lex.id || cache.syntax_generation != ts::generation {
         cache.syntax_generation = ts::generation;
@@ -506,7 +595,7 @@ fn highlight_document(f: Frame&, path: const u8[:], text: const u8[:], first: i6
         lex_line(f,text,p,end,lex,state,true,show_from);
         p = hx::next_grapheme(text,end);
     }
-    if remember {
+    if remember && !(pane && ts::stopped) {
         cache_highlights(f.native_cache,opts.revision,lex.id,show_from,past,
                          opts.rainbow_brackets,f.syntax_spans);
     }
@@ -525,7 +614,7 @@ fn highlight_rows(f: Frame&, path: const u8[:], text: const u8[:],
         if rows[i].start-rows[i-1].end > 2048 { gaps = true; break; }
     }
     if !gaps {
-        highlight_document(f,path,text,rows[0].line_start,past,vp.cache,opts,true,first);
+        highlight_document(f,path,text,rows[0].line_start,past,vp.cache,opts,true,first,true,true);
         return;
     }
     ensure_syntax_generation(f);
@@ -541,7 +630,7 @@ fn highlight_rows(f: Frame&, path: const u8[:], text: const u8[:],
         let start = rows[from].start;
         let end = min(text.len,rows[i-1].end);
         if start < end {
-            highlight_document(f,path,text,rows[from].line_start,end,vp.cache,opts,true,start,false);
+            highlight_document(f,path,text,rows[from].line_start,end,vp.cache,opts,true,start,false,true);
             let order = merged.len;
             for h in f.syntax_spans {
                 let a = max(h.start,start);
@@ -555,7 +644,7 @@ fn highlight_rows(f: Frame&, path: const u8[:], text: const u8[:],
         from = i;
     }
     f.syntax_spans.append(merged);
-    if save {
+    if save && !ts::pending {
         cache_highlights(f.native_cache,opts.revision,lex.id,first,past,
                          opts.rainbow_brackets,merged,left,vp.width);
     }

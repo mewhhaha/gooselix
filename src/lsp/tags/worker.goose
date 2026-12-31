@@ -109,6 +109,7 @@ fn tag_worker_main(fd: i64, pattern: const u8[:]) {
     ts::parsers.clear();
     ts::invalidate();
     ts::cancel_fd = fd;
+    ts::input_fd = -1;
     tag_channel.worker = true;
     tag_channel.fd = fd;
     worker_query(pattern);

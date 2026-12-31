@@ -10,11 +10,11 @@ import stdx.fs;
 import core.syntax.query_sources;
 import loader.runtime;
 
+let QUERIES: const u8[:][11] = ["nodes","highlights","textobjects","indents","injections","tags",
+                                "locals","rainbows","folds","fold","context"];
+
 fn slot(kind: const u8[:]) -> i64 {
-    for name,i in ["nodes","highlights","textobjects","indents","injections","tags",
-                   "locals","rainbows","folds","fold","context"] {
-        if kind == name { return i; }
-    }
+    for name,i in QUERIES { if kind == name { return i; } }
     -1
 }
 
