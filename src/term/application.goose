@@ -153,11 +153,13 @@ fn route_key(e: Editor&, key: const u8[:]) {
             return;
         }
     }
+    if !e.completion { e.menu_ranges.clear(); }
     let before = e.revision;
     let filter = (waiting || (e.completion && e.completion_selected < 0)) && e.mode == Mode.Insert &&
                  (keys::character(key) >= 32 || key == "backspace" || key == "C-h");
     if e.completion { clear_status(e); }
     if e.completion && !filter && completion_input(e,key) {
+        e.follow = true;
         if e.revision != before { sync_services(e); }
         return;
     }

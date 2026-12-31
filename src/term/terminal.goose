@@ -181,10 +181,15 @@ fn mouse_paste(e: Editor&, action: Paste) {
 }
 
 fn mouse_release(e: Editor&, text: const u8[:], r: hx::Range) {
+    if !e.config.middle_click_paste { return; }
+    // Any release yanks an extended selection, including one after a
+    // click in the gutter. Only a click in Select mode compares it with
+    // the range that click made.
     let changed = if e.mouse_down.anchor >= 0 {
         e.mouse_down.anchor != r.anchor || e.mouse_down.head != r.head
     } else { hx::next_char(text,hx::lo(r)) < hx::hi(r) };
-    if e.config.middle_click_paste && e.drag_anchor >= 0 && changed {
+    e.mouse_down = hx::point(-1);
+    if changed {
         let name = e.config.mouse_yank;
         var values = reg::Values {};
         reg::add(values,hx::fragment(text,r));
@@ -195,7 +200,6 @@ fn mouse_release(e: Editor&, text: const u8[:], r: hx::Range) {
             message(e,status);
         }
     }
-    e.drag_anchor = -1;
 }
 
 // A completion preview is a temporary document. Pointer motion can
@@ -229,10 +233,9 @@ fn preview_pointer(e: Editor&, f: tui::Frame&, kind: const u8[:], x: i64, y: i64
         let left = kind == "left" || kind == "alt-left";
         let right = kind == "release-right" || kind == "alt-release-right";
         if !left && !right && kind != "drag" { return false; }
-        if tui::virtual_row(f,x,y) || (kind == "drag" && e.drag_anchor < 0) { return true; }
+        if tui::virtual_row(f,x,y) { return true; }
         let pos = tui::viewport_line(text,vp,opts,y-a.y,x-a.x-vp.gutter+vp.left,[],false,true);
         if pos < 0 { return true; }
-        if left { e.drag_anchor = pos; e.mouse_down = hx::point(-1); }
         if kind == "drag" { ranges[primary] = hx::put_cursor(text,ranges[primary],pos,true); }
         else {
             if kind != "alt-left" { ranges.clear(); }
@@ -247,7 +250,7 @@ fn preview_pointer(e: Editor&, f: tui::Frame&, kind: const u8[:], x: i64, y: i64
 }
 
 fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) {
-    if !e.config.mouse || e.ask_trust { return; }
+    if e.ask_trust { return; }
     let kind,x,y = tui::parse_mouse(key);
     if kind.len == 0 { return; }
     let clicked = kind == "left" || kind == "right" || kind == "middle" ||
@@ -282,6 +285,10 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) {
         e.sticky.append(sticky);
     }
     if preview_pointer(e,f,kind,x,y) { return; }
+    if e.completion && e.menu_ranges.len == 0 {
+        e.menu_ranges.append(e.ranges);
+        e.menu_primary = e.primary;
+    }
     if kind == "release" || kind == "alt-release" {
         mouse_release(e,active_text(e),e.ranges[e.primary]);
         return;
@@ -317,7 +324,7 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) {
     if !left && !right && !middle && kind != "drag" { return; }
     if middle && !e.config.middle_click_paste { return; }
     if middle && (gutter || status) { return; }
-    if kind == "drag" && (view != e.tree.focus || gutter || status || e.drag_anchor < 0) { return; }
+    if kind == "drag" && (view != e.tree.focus || gutter || status) { return; }
     // Resolve the original left hit before focus adjusts an inactive
     // pane's scroll margins. Virtual-only rows have no selection target.
     // The Rust gutter fallback and right release both resolve after focus.
@@ -334,7 +341,6 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) {
     }
     if pos < 0 { return; }
     if fallback {
-        e.drag_anchor = -1;
         if e.docs[e.doc].path.len == 0 { return; }
         if left {
             sync_services(e);
@@ -349,16 +355,14 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) {
     }
     if left {
         if e.mode == Mode.Insert { checkpoint(e); }
-        e.drag_anchor = pos;
         if kind == "alt-left" {
             e.ranges.push(hx::point(pos));
             e.primary = e.ranges.len-1;
             normalize(e);
         } else if e.mode == Mode.Select {
             select(e,hx::put_cursor(active_text(e),e.ranges[e.primary],pos,true));
+            e.mouse_down = e.ranges[e.primary];
         } else { select(e,hx::point(pos)); }
-        e.mouse_down = if e.mode == Mode.Select && kind == "left" { e.ranges[e.primary] }
-                       else { hx::point(-1) };
     } else if kind == "drag" {
         e.ranges[e.primary] = hx::put_cursor(active_text(e),e.ranges[e.primary],pos,true);
         normalize(e);

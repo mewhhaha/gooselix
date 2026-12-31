@@ -105,7 +105,10 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
             var ranges: hx::Range[>..] = [];
             let selected = svc::completion_preview(e.completion_selected,replacement,edits,ranges);
             if edits.len > 0 {
-                tui::draw_completion_view(f,node.area,e.tree.nodes[view].vp,active_text(e),e.ranges,e.primary,
+                let moved = e.menu_ranges.len > 0;
+                let from = if moved { e.menu_ranges[..] } else { e.ranges[..] };
+                tui::draw_completion_view(f,node.area,e.tree.nodes[view].vp,active_text(e),from,
+                                           if moved { e.menu_primary } else { e.primary },
                                            file,mode_name(e.mode),modified,true,opts,edits,replacement,ranges,selected,doc.path);
                 return;
             }

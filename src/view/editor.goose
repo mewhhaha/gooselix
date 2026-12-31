@@ -303,9 +303,12 @@ root struct Editor {
     completion_primary: i64 = 0,
     completion_items: u8[>..] = [],
     completion_selected: i64 = -1,
-    drag_anchor: i64 = -1,
-    mouse_down: hx::Range = hx::Range { anchor:0, head:0, .. },
+    mouse_down: hx::Range = hx::Range { anchor:-1, head:-1, .. },
     completion_height: i64 = 10,
+    // Selections from before the mouse moved them below an open menu.
+    // A suggestion is previewed at the place it was requested for.
+    menu_ranges: hx::Range[>..] = [],
+    menu_primary: i64 = 0,
     labels: hx::Range[>..] = [],
     alphabet: i64[>..] = [],
     label_first: i64 = -1,

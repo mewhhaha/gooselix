@@ -89,6 +89,16 @@ def click(x, y, button=0):
     return b"\x1b[<%d;%d;%dM\x1b[<%d;%d;%dm" % (button, x, y, button, x, y)
 
 
+def press(x, y, button=0):
+    return b"\x1b[<%d;%d;%dM" % (button, x, y)
+
+
+def release(x, y, button=0):
+    return b"\x1b[<%d;%d;%dm" % (button, x, y)
+
+
+DOWNWARD, UPWARD, DRAG = 65, 64, 32
+
 FILE_PICKER = (
     b" f", DOWN, DOWN, DOWN, b"\x10", b"\x04", b"\x15", b"\x1b[F", b"\x1b[H", b"txt", b" !a",
     b"\x15", b"^docs", b"\x15", b"\x14", b"\x14", b"zzz", b"\x17", b"%p", b"ath do", b"\x0b",
@@ -140,6 +150,23 @@ CASES = {
         b"\x1b[<64;20;6M", click(2, 4), click(8, 7, 16), click(8, 9, 8), b"\x17v", click(10, 3),
         click(60, 3), click(40, 3), click(60, 23), click(60, 8, 2), click(60, 8, 1), b"\x1b[I",
         b"\x1b[O"),
+    "mouse selections": case(
+        click(10, 3), click(12, 5) * 3, click(12, 5, 8), press(8, 2) + press(12, 3, DRAG) + press(20, 8, DRAG),
+        press(20, 1, DRAG), release(20, 1), b"d", b"u", click(3, 5), click(70, 4), click(10, 20), click(10, 23),
+        b"v", click(12, 8), ESC, b"i", click(12, 8), b"X", press(14, 2) + press(20, 2, DRAG) + release(20, 2), ESC),
+    "mouse over layers": case(
+        b" f", click(10, 6), press(10, 6, DOWNWARD), press(60, 8, DOWNWARD), ESC, b"\x17v", b"\x17s",
+        press(10, 3, DOWNWARD), press(60, 3, DOWNWARD), press(60, 18, DOWNWARD), click(40, 5),
+        press(38, 3) + press(60, 3, DRAG) + release(60, 3), b":set mouse false\r", click(10, 3),
+        config="scroll-lines = 1\n"),
+    "mouse paste": case(
+        press(8, 2) + press(12, 3, DRAG) + release(12, 3), click(10, 8, 1), b'"aP',
+        b":set middle-click-paste true\r", click(10, 8, 1), click(10, 9, 9),
+        config='middle-click-paste = false\nmouse-yank-register = "a"\n'),
+    "focus and pasted text": case(
+        b"\x1b[O", b"\x1b[I", b"\x1b[200~multi\nline\tpaste\x1b[201~", b"i\x1b[200~x\ry\r\nz\x1b[201~", ESC,
+        b" f\x1b[200~b.txt\x1b[201~", ESC, b":\x1b[200~echo a\nb\x1b[201~", b"\r", b"/\x1b[200~be\x1b[201~", b"\r",
+        b"v\x1b[200~Q\x1b[201~", ESC, b"f\x1b[200~e\x1b[201~", b"\x1b[200~\x1b[201~", b"u"),
     "resize splits": case(
         b"\x17v", b"\x17s", b"\x17v", (24, 30), (6, 30), (4, 9), (3, 4), (24, 80),
         b"\x17o", (12, 200)),
@@ -192,6 +219,9 @@ CASES = {
     "completion": served(
         b"o", b"al", b"\x0e", b"\x0e", b"\x0e", ESC, b"o", b"foo(", b"1,", ESC, b"ofoo ", ESC, b"o.", ESC,
         b"jllla", b"b\x7f\x7f", ESC, b"i", ESC),
+    "completion below the mouse": served(
+        b"oal", press(12, 5, DOWNWARD), b"\x0e", b"\x0e", press(12, 5, DOWNWARD), b"\x0e", b"\x03", ESC,
+        b"oal", b"\x0e", press(12, 5, DOWNWARD) * 2, b"\x10", b"x", ESC, size=(14, 66)),
     "views of prompt commands": case(
         b"ix\x1b", b"3G%", b":hsplit\r", b"\x17k", b":vsplit\r", b"l", b"ggd", b"ge", b":earlier\r", b"l",
         b"\x1b\x1b;", b"vggy", b"ge", b":later\r", b":vsplit b.txt\r", size=(16, 60)),
