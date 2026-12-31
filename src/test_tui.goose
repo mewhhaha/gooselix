@@ -1790,10 +1790,12 @@ fn test_example_pressure() {
     defer { ts::shutdown(); }
     // Five active buffers leave one slot for both example languages.
     // Each new example may replace the previous transient tree.
+    let source = "def x(): pass\n";
+    var marks: ts::Mark[>..] = [];
     for i in ts::MAX_PARSERS-1 {
         let revision = 71000+i;
         ts::bind_document(i,revision);
-        assert(ts::parser_for("python",ts::DOCUMENT,revision) >= 0);
+        assert(ts::highlights("python",source,0,source.len,revision,0,marks));
     }
     var f = tui::Frame {};
     tui::begin_frame(f,90,25,"default");
