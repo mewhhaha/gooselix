@@ -34,7 +34,7 @@ let RENAME_FAILURE = "Could not create diff-cache for similarity checks";
 let TRACKER_FAILURE = "Failure during rename tracking";
 let FULL_LIST = "The list of changes does not fit in memory";
 
-// The state of a submodule.
+// The state of a submodule. A failure counts even if there are changes.
 enum Scanned { Clean, Dirty, Failed }
 
 // A repository to scan. The first request is the one of the caller. All
@@ -167,12 +167,14 @@ fn staged_changes(repo: Repo&, index: const Index&, tree: Id, out: Changes&, err
 
 // Keep the objects that can stand in for missing .gitattributes files and
 // for .gitignore files outside a sparse checkout.
-fn map_blobs(index: const Index&, attributes: BlobMap&, ignores: BlobMap&) {
+fn map_blobs(index: const Index&, fold: bool, attributes: BlobMap&, ignores: BlobMap&) {
     for e in index.entries {
-        if e.mode & MODE_TYPE != MODE_FILE || (entry_stage(e) != 0 && entry_stage(e) != 2) { continue; }
+        // An executable file does not count. Stage 2 is our side of a merge.
+        if e.mode != 0x81a4 || entry_stage(e)%2 != 0 { continue; }
         let file = entry_path(index,e);
-        if ends_with(file,".gitattributes") && file_name(file) == ".gitattributes" { add_blob(attributes,file,e.id); }
-        if e.flags & ENTRY_SKIP_WORKTREE != 0 && file_name(file) == ".gitignore" { add_blob(ignores,file,e.id); }
+        let name = file_name(file);
+        if name.len == 14 && same_name(name,".gitattributes",fold) { add_blob(attributes,file,e.id); }
+        if name.len == 10 && e.flags & ENTRY_SKIP_WORKTREE != 0 && same_name(name,".gitignore",fold) { add_blob(ignores,file,e.id); }
     }
 }
 
@@ -182,7 +184,6 @@ fn tracked_changes(q: Requests&, k: i64, w: Worktree&, f: Filters&, s: Attribute
                    index: const Index&, modules: const Modules&, ignore: Ignore, out: Changes&) -> bool {
     var conflict = -1;
     for e,i in index.entries {
-        if k > 0 && out.list.len > 0 { return true; }
         if e.flags & (ENTRY_ASSUME_VALID | ENTRY_SKIP_WORKTREE) != 0 { continue; }
         let file = entry_path(index,e);
         if entry_stage(e) != 0 {
@@ -263,7 +264,7 @@ fn request_module(q: Requests&, k: i64, repo: Repo&, modules: const Modules&, gl
 fn load_state(repo: Repo&, c: const Config&, index: Index&, tree: Id, modules: Modules&, blobs: BlobMap&,
               ignores: IgnoreStack&, skipped: BlobMap&) -> bool {
     if !load_modules(modules,repo,c,index,tree) || !open_ignores(ignores,c,repo.common_dir) { return false; }
-    map_blobs(index,blobs,skipped);
+    map_blobs(index,config_flag(c,"core.ignoreCase",false),blobs,skipped);
     true
 }
 
@@ -279,7 +280,8 @@ fn untracked_scope(c: const Config&) -> Scope {
     if value == "all" { Scope.AnyFile } else { Scope.AnyEntry }
 }
 
-// Scan one submodule. A single change makes it dirty.
+// Scan one submodule. A single change makes it dirty, but gix goes on and
+// reports a failure if anything else in it cannot be compared.
 fn scan_module(q: Requests&, k: i64) -> Scanned {
     var repo = Repo {};
     var c = Config {};
@@ -303,29 +305,16 @@ fn scan_module(q: Requests&, k: i64) -> Scanned {
         repo.has_work_dir = true;
     }
     let found = head_tree(repo,id,tree);
-    if id != q.list[k].id { return Scanned.Dirty; }
-    if q.list[k].shallow { return Scanned.Clean; }
+    let moved = if id != q.list[k].id { Scanned.Dirty } else { Scanned.Clean };
+    if q.list[k].shallow { return moved; }
     let status = read_index(repo,c,index);
-    if !found || (status < 0 && status != ENOENT) { return Scanned.Failed; }
-    if !load_state(repo,c,index,tree,modules,blobs,ignores,skipped) { return Scanned.Failed; }
-    if !open_filters(f,s,repo,c,q.programs,w.error) || !open_worktree(w,repo,check_options(c)) { return Scanned.Failed; }
-    let staged = staged_changes(repo,index,tree,out,w.error);
-    if out.list.len > 0 { return Scanned.Dirty; }
-    let tracked = tracked_changes(q,k,w,f,s,repo,blobs,index,modules,global_ignore(c),out);
-    if out.list.len > 0 { return Scanned.Dirty; }
+    if !found || (status < 0 && status != ENOENT) || !load_state(repo,c,index,tree,modules,blobs,ignores,skipped) ||
+       !open_filters(f,s,repo,c,q.programs,w.error) || !open_worktree(w,repo,check_options(c)) { return Scanned.Failed; }
+    if !staged_changes(repo,index,tree,out,w.error) ||
+       !tracked_changes(q,k,w,f,s,repo,blobs,index,modules,global_ignore(c),out) { return Scanned.Failed; }
     let scope = if q.list[k].untracked { untracked_scope(c) } else { Scope.Nothing };
-    let walked = if scope == Scope.Nothing { Walked.Done } else { walk_untracked(w,repo,index,ignores,skipped,scope,out) };
-    if walked == Walked.Found { return Scanned.Dirty; }
-    if staged && tracked && walked == Walked.Done { Scanned.Clean } else { Scanned.Failed }
-}
-
-fn inside_dirty(q: const Requests&, k: i64) -> bool {
-    var parent = q.list[k].parent;
-    while parent > 0 {
-        if q.list[parent].result == Scanned.Dirty { return true; }
-        parent = q.list[parent].parent;
-    }
-    false
+    if scope != Scope.Nothing && !walk_untracked(w,repo,index,ignores,skipped,s,blobs,scope,out) { return Scanned.Failed; }
+    if out.list.len > 0 { Scanned.Dirty } else { moved }
 }
 
 // Scan the submodules and the ones inside of them. A submodule is dirty if
@@ -333,18 +322,15 @@ fn inside_dirty(q: const Requests&, k: i64) -> bool {
 fn scan_modules(q: Requests&) {
     var k = 1;
     while k < q.list.len {
-        if !inside_dirty(q,k) {
-            let result = scan_module(q,k);
-            q.list[k].result = result;
-        }
+        let result = scan_module(q,k);
+        q.list[k].result = result;
         k++;
     }
     while k > 1 {
         k--;
         let result = q.list[k].result;
         let parent = q.list[k].parent;
-        if parent == 0 || result == Scanned.Clean { continue; }
-        if result == Scanned.Dirty || q.list[parent].result == Scanned.Clean { q.list[parent].result = result; }
+        if parent > 0 && (result == Scanned.Failed || q.list[parent].result == Scanned.Clean) { q.list[parent].result = result; }
     }
 }
 
@@ -365,12 +351,6 @@ fn add_modules(q: const Requests&, out: Changes&, tracked: i64, error: u8[>..]&)
     true
 }
 
-// Whether a file can be converted at all has to be known, even if its
-// content does not matter.
-fn can_fail(o: FilterOptions, v: Conversion) -> bool {
-    v.codec != 0 || v.driver >= 0 || (o.safe == RoundTrip.Fail && v.lines != Lines.Binary)
-}
-
 fn deletes(c: const Changes&) -> bool {
     for change in c.list { if change.kind == Found.Deleted && change.mode != 0 { return true; } }
     false
@@ -389,7 +369,7 @@ fn name_file(c: Changes&, i: i64, always: bool, w: Worktree&, f: Filters&, s: At
         if !ok { return false; }
         v = found;
     }
-    if !always && (link || !can_fail(f.options,v)) { return true; }
+    if !always && (link || !can_fail(f,v)) { return true; }
     let parent = enter_directory(w,parent_dir(file));
     if parent < 0 { return true; }
     w.data.clear();
@@ -410,10 +390,11 @@ fn name_files(c: Changes&, first: i64, w: Worktree&, f: Filters&, s: AttributeSt
     true
 }
 
-// Find the staged and the other changes of the repository around dir.
+// Find the staged and the other changes of the repository around dir. root
+// becomes the directory of its worktree.
 // Return false if gix would not even begin. Otherwise error is the reason
 // why the changes are not complete, or empty.
-fn scan_status(dir: const u8[:], trusted: bool, staged: Changes&, working: Changes&, error: u8[>..]&) -> bool {
+fn scan_status(dir: const u8[:], trusted: bool, root: u8[>..]&, staged: Changes&, working: Changes&, error: u8[>..]&) -> bool {
     var q = Requests { programs:trusted, .. };
     var repo = Repo {};
     var c = Config {};
@@ -430,12 +411,14 @@ fn scan_status(dir: const u8[:], trusted: bool, staged: Changes&, working: Chang
     var tree = id;
     defer { close_drivers(f); leave_worktree(w); close_repo(repo); }
     if !discover(repo,c,dir,trusted) || !repo.has_work_dir { return false; }
+    root.append(repo.work_dir);
     let status = read_index(repo,c,index);
     if (status < 0 && status != ENOENT) || !head_tree(repo,id,tree) { return false; }
     if !load_state(repo,c,index,tree,modules,blobs,ignores,skipped) { return false; }
     if !open_filters(f,s,repo,c,trusted,w.error) {
+        if w.error == NO_ATTRIBUTES { return false; }
         error.append(RENAME_FAILURE);
-        return w.error != NO_ATTRIBUTES;
+        return true;
     }
     if !open_worktree(w,repo,check_options(c)) { return false; }
     tracker.options = diff_options(c);
@@ -449,11 +432,11 @@ fn scan_status(dir: const u8[:], trusted: bool, staged: Changes&, working: Chang
     var reason: u8[>..] = [];
     reason.append(w.error);
     let tracked = working.list.len;
-    let walked = walk_untracked(w,repo,index,ignores,skipped,Scope.All,working);
-    if walked == Walked.Failed { reason.clear(); reason.append(w.error); }
+    let walked = untracked_scope(c) == Scope.Nothing || walk_untracked(w,repo,index,ignores,skipped,s,blobs,Scope.All,working);
+    if !walked { reason.clear(); reason.append(w.error); }
     scan_modules(q);
     w.error.clear();
-    if !add_modules(q,working,tracked,w.error) && walked != Walked.Failed { reason.clear(); reason.append(w.error); }
+    if !add_modules(q,working,tracked,w.error) && walked { reason.clear(); reason.append(w.error); }
     tracker.worktree = true;
     if !name_files(working,tracked,w,f,s,repo,blobs) {
         clear_changes(working);

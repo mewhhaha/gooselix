@@ -37,6 +37,7 @@ import lsp.config;
 import lsp.completion;
 import vcs.service;
 import vcs.status_task;
+import term.review.git;
 import core.snippets;
 import core.snippets.elaborate;
 import lsp.result;
@@ -275,26 +276,6 @@ fn test_hunks() {
     vcs::reset(worker);
 }
 
-fn test_status() {
-    var count = 0;
-    let ok = vcs::parse_status("2 RM N... 100644 100644 100644 aa bb R100 moved name\x00old\x00? a\nb\x00u UU N... 100644 100644 100644 100644 aa bb cc conflict\x00") { c, meta =>
-        if count == 0 {
-            assert(c.path == "moved name" && c.from == "old");
-            assert(meta.oid == "bb" && meta.head_oid == "aa" && meta.marker == 3);
-            assert(c.staged == vcs::ChangeKind.Renamed && c.unstaged == vcs::ChangeKind.Modified);
-        } else if count == 1 {
-            assert(c.path == "a\nb" && c.staged == vcs::ChangeKind.None);
-            assert(vcs::label(c.unstaged) == "untracked");
-        } else {
-            assert(c.path == "conflict" && c.unstaged == vcs::ChangeKind.Conflict);
-        }
-        count++;
-        true
-    };
-    assert(ok && count == 3);
-    assert(vcs::dirname("/file") == "/" && vcs::dirname("file") == ".");
-}
-
 // Optional real-Git fixture is created by tests/services/integration.py.
 fn test_repository(dir: const u8[:]) {
     var file: u8[>..] = [];
@@ -317,12 +298,29 @@ fn test_repository(dir: const u8[:]) {
     vcs::reap_jobs(true);
     assert(unix::hx_stop(worker,0) < 0 && baseline.pid < 0 && baseline.fd < 0);
     assert(vcs::retiring.len == 0);
-    var job = vcs::GitJob {};
-    vcs::start_status(job, dir);
-    assert(vcs::pump_job(job, true) && job.success && job.cwd == dir);
-    var snapshot: u8[>..] = [];
-    assert(vcs::changed_files(dir, snapshot) && job.data == snapshot);
-    vcs::cancel_job(job);
+    var task = vcs::StatusTask {};
+    vcs::start_status(task,dir,false);
+    while !vcs::collect_status(task) { sleep_ms(1); }
+    assert(task.valid && task.root == dir && task.failure.len == 0 && task.pid < 0 && task.fd < 0);
+    var count = 0;
+    vcs::status_rows(task.rows) { c =>
+        if c.path == "sub/-file *.txt" {
+            assert(c.staged == vcs::ChangeKind.Modified && c.unstaged == vcs::ChangeKind.Modified);
+            count++;
+        }
+        if c.path == "untracked" { assert(c.unstaged == vcs::ChangeKind.Untracked); count++; }
+        true
+    };
+    assert(count == 2);
+    vcs::start_status(task,dir,false);
+    let scan = task.pid;
+    vcs::cancel_status(task);
+    vcs::reap_jobs(true);
+    assert(unix::hx_stop(scan,0) < 0 && !task.complete && task.rows.len == 0);
+    vcs::start_status(svc::status_task,dir,false);
+    svc::suspend_git();
+    assert(svc::status_task.pid < 0 && svc::status_task.fd < 0 && vcs::retiring.len == 0);
+    assert(review::dirname("/file") == "/" && review::dirname("file") == ".");
     var workspace: u8[>..] = [];
     lsp::find_workspace(file, dir, "*.txt\x00.git", workspace, "sub");
     var sub: u8[>..] = [];
@@ -339,33 +337,23 @@ fn test_repository(dir: const u8[:]) {
     lsp::workspace(sub_root, "test", file, dir, workspace);
     assert(workspace == sub);
     base.clear();
-    var revision = vcs::ReviewRevision {};
+    var revision = review::ReviewRevision {};
     var failure: u8[>..] = [];
-    assert(vcs::get_review_base(file, "main", revision, base, failure));
+    assert(review::get_review_base(file, "main", revision, base, failure));
     assert(base == "base\n" && revision.branch == "feature");
     assert(revision.base_commit == revision.target_commit && revision.head_commit != revision.base_commit);
     var id: u8[>..] = [];
-    assert(vcs::get_head_commit(file, id) && id == revision.head_commit);
+    assert(review::get_head_commit(file, id) && id == revision.head_commit);
     base.clear();
-    assert(vcs::get_revision_file(file, "HEAD~1", base, failure) && base == "base\n");
-    assert(!vcs::get_revision_file(file, "nonexistent", base, failure));
+    assert(review::get_revision_file(file, "HEAD~1", base, failure) && base == "base\n");
+    assert(!review::get_revision_file(file, "nonexistent", base, failure));
     file.clear(); format(file, dir, "/added");
     base.clear();
-    assert(vcs::get_review_base(file, "main", revision, base, failure) && base.len == 0);
+    assert(review::get_review_base(file, "main", revision, base, failure) && base.len == 0);
     file.clear(); format(file, dir, "/untracked");
     vcs::start_base(baseline, file, false);
     assert(vcs::pump_base(baseline, true) && !baseline.success && baseline.branch == head);
     vcs::cancel_base(baseline);
-    var count = 0;
-    let ok = vcs::for_each_changed_file(dir, failure) { c =>
-        if c.path == "sub/-file *.txt" {
-            assert(c.staged == vcs::ChangeKind.Modified && c.unstaged == vcs::ChangeKind.Modified);
-            count++;
-        }
-        if c.path == "untracked" { assert(c.unstaged == vcs::ChangeKind.Untracked); count++; }
-        true
-    };
-    assert(ok && count == 2);
     print("Repository tests passed");
 }
 
@@ -5869,18 +5857,19 @@ fn test_dap_restarts() {
     dap::points.data.clear();
 }
 
-fn dump_status(path: const u8[:]) {
-    var err: u8[>..] = [];
-    assert(vcs::for_each_changed_file(path, err) { change =>
-        var row: u8[>..] = [];
-        format(row, vcs::label(change.staged), "\t", vcs::label(change.unstaged), "\t");
-        if change.from.len > 0 { format(row, change.from, " -> "); }
-        if change.via.len > 0 { format(row, change.via, " -> "); }
-        row.append(change.path);
-        print(row);
+fn dump_status(path: const u8[:], trusted: bool) {
+    var out: u8[>..] = [];
+    var task = vcs::StatusTask {};
+    vcs::start_status(task,path,trusted);
+    assert(vcs::collect_status(task,true) && task.valid);
+    vcs::status_rows(task.rows) { change =>
+        format(out,vcs::label(change.staged),"\t",vcs::label(change.unstaged),"\t");
+        for source in [change.from,change.via] { if source.len > 0 { format(out,source," -> "); } }
+        format(out,change.path,"\n");
         true
-    });
-    if err.len > 0 { write_stderr(err); write_stderr("\n"); }
+    };
+    write_stdout(out);
+    if task.failure.len > 0 { write_stderr(task.failure); write_stderr("\n"); }
 }
 
 fn test_large_diffs() {
@@ -5911,141 +5900,6 @@ fn test_large_diffs() {
     assert(vcs::poll(other, "two\n", 4));
     assert(other.valid && vcs::hunks(other).len == 1);
     vcs::reset(other);
-}
-
-fn test_tracked_warnings() {
-    let warnings = "error: file 'a\tb' has encoding 'bad'\nerror: file 'one' 'two\nβ' has encoding 'bad'\n";
-    var quotes: i64[>..] = [];
-    assert(!vcs::warned_quotes("missing quote '",quotes));
-    assert(vcs::warned_quotes(warnings,quotes));
-    let oid = "1234567890abcdef1234567890abcdef12345678";
-    var index: u8[>..] = [];
-    format(index,"100644 ",oid," 0\ta\x00","100644 ",oid," 0\ta\tb\x00");
-    format(index,"120000 ",oid," 0\tbad\x00","100644 ",oid," 1\tbad\x00","100644 junk 0\tbad\x00");
-    format(index,"100755 ",oid," 0\tone' 'two\nβ\x00","100644 ",oid," 0\tother\x00");
-    var expected: u8[>..] = [];
-    format(expected,"100644 ",oid," 0\ta\tb\x00","100755 ",oid," 0\tone' 'two\nβ\x00");
-    for cut in index.len+1 {
-        var input: u8[>..] = [];
-        var tracked: u8[>..] = [];
-        input.append(index[..cut]);
-        vcs::warned_entries(input,warnings,quotes,tracked);
-        input.append(index[cut..]);
-        vcs::warned_entries(input,warnings,quotes,tracked);
-        assert(input.len == 0 && tracked == expected);
-        var names: u8[>..] = [];
-        vcs::tracked_queries(tracked,names);
-        assert(names == "a\tb\x00one' 'two\nβ\x00");
-    }
-}
-
-fn test_tracked_modes() {
-    var args: u8[>..] = [];
-    var records: u8[>..] = [];
-    format(records,"1 M. N... 100644 100755 100755 aa bb staged\0",
-                  "1 .M N... 100755 100755 100644 aa bb --\tfirst\nline\0",
-                  "1 .M N... 100644 100644 100755 aa bb second\0",
-                  "1 .T N... 100644 100644 120000 aa bb link\0");
-    var modified: u8[>..] = [];
-    var quotes: i64[>..] = [];
-    vcs::modified_queries(records,"",quotes,modified);
-    assert(modified == "--\tfirst\nline\0second\0");
-    var attrs: u8[>..] = [];
-    for name in split(modified,'\x00') {
-        if name.len == 0 { continue; }
-        for field in ["text", "crlf", "eol", "ident", "working-tree-encoding"] {
-            format(attrs,name,"\x00",field,"\x00");
-            if name == "second" && field == "working-tree-encoding" { attrs.append("UTF-16LE\0"); }
-            else { attrs.append("unspecified\0"); }
-        }
-    }
-    attrs.append("other rows");
-    var keep: u8[>..] = [];
-    var moves = vcs::MoveConfig {};
-    vcs::encoded_queries(modified,attrs,moves,keep,args);
-    assert(args == "ls-files\0--stage\0--debug\0-z\0--\0second");
-    assert(starts_with(keep,"other rowssecond\0text\0"));
-    assert(ends_with(keep,"UTF-16LE\0") && find(keep,"first") < 0);
-    let oid = "1234567890abcdef1234567890abcdef12345678";
-    let stat = "  ctime: 1:2\n  mtime: 3:4\n  dev: 5\tino: 6\n  uid: 7\tgid: 8\n  size: ";
-    var data: u8[>..] = [];
-    format(data,"100755 ",oid," 0\t--\tfirst\nline\0",stat,"4294967295\tflags: 0\n");
-    format(data,"100644 ",oid," 0\tsecond\0",stat,"0\tflags: 0\n");
-    format(data,"100644 ",oid," 0\tthird\0",stat,"0\tunexpected: 0\n");
-    var expected: u8[>..] = [];
-    format(expected,"100755 ",oid," 0 4294967295\t--\tfirst\nline\0","100644 ",oid," 0 0\tsecond\0");
-    var tracked: u8[>..] = [];
-    vcs::sized_entries(data,tracked);
-    assert(tracked == expected);
-}
-
-fn test_partial_status() {
-    let oid = "1234567890abcdef1234567890abcdef12345678";
-    let next = "fedcba0987654321fedcba0987654321fedcba09";
-    var stage: u8[>..] = [];
-    format(stage,":100644 100755 ",oid," ",next," M\0path\0");
-    var rows: u8[>..] = [];
-    format(rows,"? new\nfile\0H 100644 ",oid," 0\told\tfile\0R 100644 ",oid," 0\told\tfile\0");
-    format(rows,"C 100644 ",oid," 0\told\tfile\0H 100755 ",next," 0\tpath\0C 100755 ",next," 0\tpath\0");
-    var expected: u8[>..] = [];
-    format(expected,"1 M. N... 100644 100755 100755 ",oid," ",next," path\0? new\nfile\0");
-    format(expected,"1 .D N... 100644 100644 000000 ",oid," ",oid," old\tfile\0");
-    format(expected,"1 .M N... 100755 100755 100755 ",next," ",next," path\0");
-    for cut in rows.len+1 {
-        var listing: u8[>..] = [];
-        var input: u8[>..] = [];
-        var removed = -1;
-        assert(vcs::raw_changes(stage,listing,true));
-        input.append(rows[..cut]);
-        assert(vcs::partial_worktree(input,listing,removed));
-        input.append(rows[cut..]);
-        assert(vcs::partial_worktree(input,listing,removed));
-        assert(input.len == 0 && listing == expected);
-    }
-    var listing: u8[>..] = [];
-    assert(!vcs::raw_changes(stage[..stage.len-1],listing,true) && listing.len == 0);
-    assert(!vcs::raw_changes(":100644 100644 bad hash M\0file\0",listing,true) && listing.len == 0);
-    var raw: u8[>..] = [];
-    format(raw,":100644 000000 ",oid," ",next," D\0old\tfile\0");
-    format(raw,":100755 100755 ",next," ",oid," M\0path\0");
-    assert(vcs::raw_changes(stage,listing,true));
-    assert(!vcs::raw_others("new\nfile",listing));
-    assert(vcs::raw_others("new\nfile\0",listing));
-    assert(vcs::raw_changes(raw,listing,false) && listing == expected);
-}
-
-fn test_background_status() {
-    // The full listing exceeds the worker socket's capacity. Row separators,
-    // paths with whitespace and both sides of a rename must survive packets.
-    var raw: u8[>..] = [];
-    raw.append("2 RM N... 100644 100644 100644 aa bb R100 moved\nname\x00old\tname\x00u UU N... 100644 100644 100644 100644 aa bb cc conflict\x00");
-    for i in 20000 { format(raw, "? work/", 100000 + i, " new file.rs\x00"); }
-    var task = vcs::StatusTask {};
-    assert(vcs::submit_status(task, "/", raw, ""));
-    let deadline = clock_ns() + 15000000000;
-    while !vcs::collect_status(task, deadline) { sleep_ms(1); }
-    assert(task.complete && task.valid && task.pid < 0 && task.fd < 0);
-    var count = 0;
-    let valid = vcs::status_rows(task.rows) { item =>
-        if count == 0 { assert(item.path == "conflict" && item.unstaged == vcs::ChangeKind.Conflict); }
-        else if count == 1 {
-            assert(item.path == "moved\nname" && item.from == "old\tname");
-            assert(item.staged == vcs::ChangeKind.Renamed && item.unstaged == vcs::ChangeKind.Modified);
-        } else {
-            assert(item.unstaged == vcs::ChangeKind.Untracked);
-            if count == 20001 { assert(item.path == "work/119999 new file.rs"); }
-        }
-        count++;
-        true
-    };
-    assert(valid && count == 20002);
-    vcs::cancel_status(task);
-    assert(vcs::submit_status(task, "/", raw, ""));
-    assert(vcs::collect_status(task, 0) && !task.valid && task.rows.len == 0);
-    assert(vcs::submit_status(svc::status_task, "/", raw, ""));
-    sleep_ms(5);
-    svc::suspend_git();
-    assert(svc::status_task.pid < 0 && svc::status_task.rows.len == 0 && vcs::retiring.len == 0);
 }
 
 fn test_background_diffs() {
@@ -6113,59 +5967,6 @@ fn test_background_diffs() {
     svc::stop_git();
     assert(vcs::running_diffs == 0 && vcs::retiring.len == 0);
     assert(unix::hx_wait(closing, 0) == -10);
-}
-
-fn test_index_batches() {
-    var queries: u8[>..] = [];
-    let oid = "0123456789abcdef0123456789abcdef01234567";
-    for path in ["old name", "line\nend", "tab\tend", "a\rb"] {
-        var raw: u8[>..] = [];
-        format(raw, "1 .D N... 100644 100644 000000 ", oid, " ", oid, " ", path, "\x00? b\x00");
-        assert(vcs::index_queries(raw, queries));
-        assert(queries == "0123456789abcdef0123456789abcdef01234567\n");
-    }
-    assert(!vcs::index_queries("1 .D N... 100644 100644 000000 aa bb file\x00? b\x00", queries));
-    let other = "123456789abcdef0123456789abcdef012345678";
-    let zero = "0000000000000000000000000000000000000000";
-    var listing: u8[>..] = [];
-    format(listing, "1 D. N... 100644 000000 000000 ", oid, " ", zero, " old\x00");
-    let end = listing.len;
-    for target in [oid, other, "123456789abcdef0123456789abcdef01234567\n"] {
-        listing.pop_n(listing.len - end);
-        format(listing, "1 A. N... 000000 100755 100755 ", zero, " ", target, " new\x00");
-        assert(!vcs::index_queries(listing, queries, true));
-        assert(vcs::index_queries(listing, queries) == (target == other));
-        if target == other {
-            assert(queries == "0123456789abcdef0123456789abcdef01234567\n123456789abcdef0123456789abcdef012345678\n");
-        }
-        var batch: u8[>..] = [];
-        format(batch, oid, " blob 4\na\nb\n\n", other, " blob 4\na\nc\n\n");
-        for size in [0, batch.len - 1, batch.len] {
-            var rows = 0;
-            let move = target == oid || (target == other && size == batch.len);
-            var err: u8[>..] = [];
-            let good = vcs::merged_status(".", listing, batch[..size], err) { c =>
-                if move {
-                    assert(c.staged == vcs::ChangeKind.Renamed && c.path == "new" && c.from == "old");
-                } else {
-                    assert(c.staged == vcs::ChangeKind.Added || c.staged == vcs::ChangeKind.Deleted);
-                }
-                rows++;
-                true
-            };
-            let expected = if move { 1 } else { 2 };
-            assert(good && rows == expected);
-        }
-    }
-    let old = vcs::FileChange { path: "x", staged: vcs::ChangeKind.None, unstaged: vcs::ChangeKind.Deleted, .. };
-    for sep in ["\n", "\x00"] {
-        var blobs: u8[>..] = [];
-        format(blobs, "0123456789abcdef0123456789abcdef01234567 blob 5", sep, "\n\x00x\ny", sep);
-        var candidates: vcs::Candidate[>..] = [];
-        assert(vcs::index_candidates([old], blobs, candidates) && candidates.len == 1);
-        assert(blobs[candidates[0].a..candidates[0].b] == "\n\x00x\ny");
-        assert(!vcs::index_candidates([old], blobs[..blobs.len - 1], candidates));
-    }
 }
 
 // helix-view/src/document.rs::link_and_reference_snapshots_survive_remapping_without_mutation.
@@ -7265,75 +7066,6 @@ fn workspace_argument_cases() {
     }
 }
 
-// Framed inputs preserve arbitrary blob bytes and the NUL delimiters in
-// git check-attr and git config output, including an empty configuration.
-fn filter_input(data: const u8[:], at: i64&) -> const u8[:] {
-    let n = data[at] + ((data[at+1] as i64) << 8);
-    at += 2+n;
-    return data[at-n..at];
-}
-
-fn blob_name_cases() {
-    var data: u8[>..] = [];
-    read_stdin(data);
-    var at = 0;
-    var answer: u8[>..] = [];
-    var name: u8[>..] = [];
-    while at < data.len {
-        let bytes = filter_input(data, at);
-        for size in [40, 64] {
-            vcs::blob_name(bytes, size, name);
-            answer.append(name);
-        }
-    }
-    write_stdout(answer);
-}
-
-fn similarity_cases() {
-    var data: u8[>..] = [];
-    read_stdin(data);
-    var at = 0;
-    var answer: u8[>..] = [];
-    while at < data.len {
-        let old = filter_input(data,at);
-        let new = filter_input(data,at);
-        for algorithm in [diff::Algorithm.Myers,diff::Algorithm.Minimal,diff::Algorithm.Histogram] {
-            let n = vcs::shared_bytes(old,new,algorithm);
-            assert(n >= 0 && n <= old.len);
-            answer.push((n&255) as u8);
-            answer.push((n>>8) as u8);
-        }
-    }
-    write_stdout(answer);
-}
-
-fn clean_cases() {
-    var data: u8[>..] = [];
-    read_stdin(data);
-    var at = 0;
-    let config = vcs::move_config(filter_input(data,at));
-    var answer: u8[>..] = [];
-    var result: u8[>..] = [];
-    while at < data.len {
-        let attrs = filter_input(data,at);
-        let name,rest,found = split_once(attrs,0);
-        assert(found);
-        var index = 0;
-        let filter = vcs::move_filter(attrs,index,name,config);
-        assert(index == attrs.len);
-        result.clear();
-        result.append(filter_input(data,at));
-        var err: u8[>..] = [];
-        let ok = vcs::clean_candidate(result,filter,unix::document_limit(),err);
-        assert(result.len < 65535);
-        if !ok { answer.append("\xff\xff"); continue; }
-        answer.push((result.len&255) as u8);
-        answer.push((result.len>>8) as u8);
-        answer.append(result);
-    }
-    write_stdout(answer);
-}
-
 fn main() {
     if arg_count() > 1 {
         let av = args();
@@ -7354,10 +7086,7 @@ fn main() {
         if av[1] == "--path-worker" && av.len == 3 { test_path_worker(av[2]); return; }
         if av[1] == "--transport" && av.len == 3 { test_full_transport(av[2]); return; }
         if av[1] == "--dap-background" && av.len == 5 { test_background_dap(av[2], av[3], av[4]); return; }
-        if av[1] == "--blob-name" { blob_name_cases(); return; }
-        if av[1] == "--similarity" { similarity_cases(); return; }
-        if av[1] == "--git-clean" { clean_cases(); return; }
-        if av[1] == "--status" && av.len == 3 { dump_status(av[2]); return; }
+        if av[1] == "--status" { dump_status(av[2],av.len > 3); return; }
         if av[1] == "--hunks" || av[1] == "--changes" { hunk_cases(av[1] == "--changes"); return; }
     }
     var sessions: u8[>..] = [];
@@ -7381,7 +7110,6 @@ fn main() {
     test_diff();
     test_random_diff();
     test_hunks();
-    test_status();
     var repository: u8[>..] = [];
     if env("GOOSELIX_TEST_REPOSITORY", repository) { test_repository(repository); }
     test_framing();
@@ -7472,12 +7200,7 @@ fn main() {
     test_breakpoint_prompts();
     test_dap_restarts();
     test_large_diffs();
-    test_tracked_warnings();
-    test_tracked_modes();
-    test_partial_status();
-    test_background_status();
     test_background_diffs();
-    test_index_batches();
     test_link_ranges();
     test_dap_lifecycle();
     test_invalid_adapter_config();

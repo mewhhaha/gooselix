@@ -141,12 +141,7 @@ fn file_name(file: const u8[:]) -> const u8[:] { file[path::last_separator(file,
 // A path that ends at a missing, replaced or linked directory.
 fn gone(status: i64) -> bool { status == ENOENT || status == ENOTDIR || status == ELOOP }
 
-fn same_time(a: IndexTime, b: IndexTime) -> bool { a.seconds == b.seconds && a.nanoseconds == b.nanoseconds }
-
-// gix trusts equal metadata only if the index is newer by a second. The
-// nanoseconds that Git stores avoid most of the comparisons that follow
-// from that, without a different result.
-fn unchanged(o: CheckOptions, e: IndexEntry, s: FileStat, written: i64) -> bool {
+fn unchanged(o: CheckOptions, e: IndexEntry, s: FileStat) -> bool {
     if e.mtime.seconds != s.mtime.seconds || e.size != s.size as! u32 { return false; }
     if o.ctime && e.ctime.seconds != s.ctime.seconds { return false; }
     if o.owner {
@@ -154,9 +149,7 @@ fn unchanged(o: CheckOptions, e: IndexEntry, s: FileStat, written: i64) -> bool 
         if o.nanoseconds && (e.mtime.nanoseconds != s.mtime.nanoseconds ||
                              (o.ctime && e.ctime.nanoseconds != s.ctime.nanoseconds)) { return false; }
     }
-    let modified = (e.mtime.seconds as i64)*1000000000+e.mtime.nanoseconds;
-    if written/1000000000 > e.mtime.seconds { return true; }
-    e.mtime.nanoseconds != 0 && written > modified && same_time(e.mtime,s.mtime) && same_time(e.ctime,s.ctime)
+    true
 }
 
 enum Check { Same, Removed, Modified, Intent, Module, Failed }
@@ -187,6 +180,12 @@ fn read_link(parent: i64, name: const u8[:], out: u8[>..]&) -> bool {
 }
 
 fn raw(v: Conversion) -> bool { v.lines == Lines.Binary && !v.ident && v.codec == 0 && v.driver < 0 }
+
+// Whether the conversion of a file can fail, which counts even if the
+// content does not matter.
+fn can_fail(f: const Filters&, v: Conversion) -> bool {
+    v.codec != 0 || v.driver >= 0 || (f.options.safe == RoundTrip.Fail && v.lines != Lines.Binary)
+}
 
 // Clean the content of w.data. Drivers of gix see the full path here.
 fn clean_file(w: Worktree&, f: Filters&, repo: Repo&, v: Conversion, file: const u8[:], id: Id) -> bool {
@@ -246,7 +245,10 @@ fn compare_entry(w: Worktree&, f: Filters&, s: AttributeStack&, repo: Repo&, map
     let mode = mode_change(w.options,e.mode,stat.mode);
     if mode == ModeChange.Type { return Check.Modified; }
     let empty = e.id == w.empty;
-    if mode == ModeChange.None && unchanged(w.options,e,stat,written) && (e.size == 0 || !empty) { return Check.Same; }
+    // A file from the second in which the index was written can have
+    // changed since then without a sign of it.
+    if mode == ModeChange.None && unchanged(w.options,e,stat) && (e.size == 0 || !empty) &&
+       written/1000000000 > e.mtime.seconds { return Check.Same; }
     // A size of zero can mean that Git wants the content to be compared.
     if e.size != stat.size && (e.size != 0 || empty) { return Check.Modified; }
     var result = Check.Same;

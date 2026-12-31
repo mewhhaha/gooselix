@@ -104,10 +104,9 @@ fn add_rewrites(t: Tracker&, c: const Changes&) -> bool {
     let list = c.list[..];
     sort(t.items) { a,b =>
         let order = compare(a.id.bytes[..],b.id.bytes[..]);
-        if order != 0 { return order < 0; }
         let p = list[a.change].path;
         let q = list[b.change].path;
-        let names = compare(text[p.start..p.end],text[q.start..q.end]);
+        let names = if order != 0 { order } else { compare(text[p.start..p.end],text[q.start..q.end]) };
         names < 0 || (names == 0 && a.change < b.change)
     };
     true

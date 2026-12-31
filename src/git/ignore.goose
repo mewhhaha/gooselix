@@ -134,7 +134,6 @@ fn find_ignore(s: IgnoreStack&, file: const u8[:], directory: bool) -> i64 {
 
 fn push_ignore_directory(s: IgnoreStack&, repo: Repo&, map: const BlobMap&, dir: const u8[:]) -> bool {
     let matched = find_ignore(s,dir,true);
-    s.levels.push(IgnoreLevel { length:dir.len,matched:matched });
     s.dir.clear();
     s.dir.append(dir);
     var file: u8[>..] = [];
@@ -151,7 +150,9 @@ fn push_ignore_directory(s: IgnoreStack&, repo: Repo&, map: const BlobMap&, dir:
         s.data.clear();
         if mapped >= 0 && !read_mapped(repo,map,mapped,s.data) { return false; }
     }
-    return add_ignore_patterns(s,s.data,dir);
+    if !add_ignore_patterns(s,s.data,dir) { return false; }
+    s.levels.push(IgnoreLevel { length:dir.len,matched:matched });
+    true
 }
 
 fn pop_ignore_directory(s: IgnoreStack&) {

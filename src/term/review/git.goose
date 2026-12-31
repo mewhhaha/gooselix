@@ -1,11 +1,10 @@
-// Revisions of local reviews and the changed files of helix-vcs/src/git.rs.
-// Use the user's Git plumbing with separate argv entries, no shell expansion,
-// and no worktree writes.
-namespace vcs;
+// Revisions of local reviews. Nothing else in the editor runs git. Use the
+// user's Git plumbing with separate argv entries, no shell expansion, and
+// no worktree writes.
+namespace review;
 
 import std;
 import platform.process;
-import vcs.status;
 import vcs.baseline;
 import stdx.path;
 
@@ -83,7 +82,7 @@ fn get_head_commit(file: const u8[:], out: u8[>..]&) -> bool {
 fn get_revision_file(file: const u8[:], commit: const u8[:], out: u8[>..]&, err: u8[>..]&) -> bool {
     var revision: u8[>..] = [];
     var path: u8[>..] = [];
-    return real_file(file, path) && resolve(dirname(path), commit, revision) && read_revision(path, revision, out, err);
+    return real_file(file, path) && resolve(dirname(path), commit, revision) && vcs::read_revision(path, revision, out, err);
 }
 
 fn get_review_base(file: const u8[:], reference: const u8[:], rev: ReviewRevision&,
@@ -103,37 +102,9 @@ fn get_review_base(file: const u8[:], reference: const u8[:], rev: ReviewRevisio
     if git_line(dir, "symbolic-ref\x00-q\x00HEAD", reference_name) {
         rev.branch.append(branch_name(reference_name));
     }
-    return read_revision(path, rev.base_commit, out, err);
+    return vcs::read_revision(path, rev.base_commit, out, err);
 }
 
 fn get_root(cwd: const u8[:], root: u8[>..]&) -> bool {
     git_line(cwd, "rev-parse\x00--show-toplevel", root)
-}
-
-let DRIVER_KEYS: const u8[:] = "config\x00-z\x00--name-only\x00--get-regexp\x00^filter\\..*\\.(clean|process)$";
-
-fn disable_drivers(keys: const u8[:], args: u8[>..]&) {
-    // git status may clean modified worktree entries. Disable external
-    // drivers here as well as avoiding smudge filters in read_blob.
-    for key in split(keys, '\x00') {
-        if key.len <= 7 { continue; }
-        let suffix = if ends_with(key, ".clean") { 6 } else { 8 };
-        if key.len <= suffix { continue; }
-        format(args, "-c\x00", key, "=\x00-c\x00", key[..key.len - suffix], ".required=false\x00");
-    }
-}
-
-fn status_arguments(keys: const u8[:], args: u8[>..]&) {
-    // Limit automatic submodule inspection to gitlink HEAD changes. The
-    // job checks nested dirtiness separately after disabling child drivers.
-    disable_drivers(keys, args);
-    args.append("status\x00--porcelain=v2\x00-z\x00--untracked-files=all\x00--ignore-submodules=dirty\x00--no-renames");
-}
-
-fn changed_files(cwd: const u8[:], out: u8[>..]&) -> bool {
-    var keys: u8[>..] = [];
-    let _ = git(cwd, DRIVER_KEYS, keys);
-    var args: u8[>..] = [];
-    status_arguments(keys, args);
-    return git(cwd, args, out);
 }

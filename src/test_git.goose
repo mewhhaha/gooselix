@@ -10,8 +10,8 @@ import git.filter;
 import git.hash;
 import git.index;
 import git.repository;
-import git.changes;
-import git.status;
+import git.rewrites;
+import core.diff;
 import stdx.path;
 
 fn dump_config(common: const u8[:], git_dir: const u8[:], branch: const u8[:], trusted: bool, out: u8[>..]&) {
@@ -125,27 +125,61 @@ fn check_filters(root: const u8[:], out: u8[>..]&) {
     git::close_drivers(f);
 }
 
-fn print_changes(name: const u8[:], c: const git::Changes&, out: u8[>..]&) {
-    for change,i in c.list {
-        if change.kind == git::Found.Consumed { continue; }
-        let kind = match change.kind {
-            Added => "added", Deleted => "deleted", Modified => "modified", Conflict => "conflict",
-            Untracked => "untracked", Renamed => "renamed", Consumed => "",
-        };
-        format(out,name," ",kind," ",git::change_path(c,i));
-        if change.from >= 0 { format(out,"\t",git::change_path(c,change.from)); }
-        out.push('\n');
+// Framed inputs preserve arbitrary bytes.
+fn next_frame(data: const u8[:], at: i64&) -> const u8[:] {
+    let n = data[at]+((data[at+1] as i64) << 8);
+    at += 2+n;
+    data[at-n..at]
+}
+
+fn push_number(out: u8[>..]&, n: i64) { out.push((n & 255) as! u8); out.push((n >> 8) as! u8); }
+
+// Convert pairs of a path and a file like a commit would.
+fn clean_files(root: const u8[:], out: u8[>..]&) {
+    var repo = git::Repo {};
+    var c = git::Config {};
+    var f = git::Filters {};
+    var stack = git::AttributeStack {};
+    var map = git::BlobMap {};
+    var input: u8[>..] = [];
+    var error: u8[>..] = [];
+    var data: u8[>..] = [];
+    read_stdin(input);
+    assert(git::discover(repo,c,root,true) && git::open_filters(f,stack,repo,c,true,error));
+    var at = 0;
+    while at < input.len {
+        let file = next_frame(input,at);
+        data.clear();
+        data.append(next_frame(input,at));
+        let v,ok = git::conversion_at(f,stack,repo,map,file,error);
+        if !ok || !git::to_git(f,repo,v,file,git::Id {},data,error) { push_number(out,65535); continue; }
+        push_number(out,data.len);
+        out.append(data);
     }
 }
 
-fn print_status(root: const u8[:], trusted: bool, out: u8[>..]&) {
-    var staged = git::Changes {};
-    var working = git::Changes {};
-    var error: u8[>..] = [];
-    if !git::scan_status(root,trusted,staged,working,error) { out.append("fatal\n"); return; }
-    print_changes("staged",staged,out);
-    print_changes("working",working,out);
-    if error.len > 0 { format(out,"error ",error,"\n"); }
+fn name_blobs(out: u8[>..]&) {
+    var input: u8[>..] = [];
+    read_stdin(input);
+    var at = 0;
+    while at < input.len {
+        let data = next_frame(input,at);
+        for size in [20,32] { let id = git::blob_id(data,size); out.append(id.bytes[..size]); }
+    }
+}
+
+// The bytes in unchanged lines of pairs of files.
+fn share_lines(out: u8[>..]&) {
+    var input: u8[>..] = [];
+    read_stdin(input);
+    var at = 0;
+    while at < input.len {
+        let old = next_frame(input,at);
+        let new = next_frame(input,at);
+        for algorithm in [diff::Algorithm.Myers,diff::Algorithm.Minimal,diff::Algorithm.Histogram] {
+            push_number(out,git::shared_bytes(old,new,algorithm));
+        }
+    }
 }
 
 fn main() {
@@ -169,11 +203,13 @@ fn main() {
         else if command == "filters" { check_filters(root,out); }
         else { check_attributes(root,out); }
     }
-    if command == "status" {
+    if command == "clean" {
         var root: u8[>..] = [];
         arg(2,root);
-        print_status(root,arg_count() > 3,out);
+        clean_files(root,out);
     }
+    if command == "blob-name" { name_blobs(out); }
+    if command == "similarity" { share_lines(out); }
     if command == "wild" {
         var text: u8[>..] = [];
         read_stdin(text);

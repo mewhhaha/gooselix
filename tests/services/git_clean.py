@@ -10,7 +10,6 @@ import tempfile
 
 from git_filters import BLOBS, PROFILES, ROOT, compile_adapter, unpack
 
-SERVICES = Path(os.environ.get("GOOSELIX_TEST_SERVICES", ROOT / "build/test_services")).resolve()
 EXPECTED = "8283adc64738240d067840786eebe0bc277346eebeb559e924bd27473c29a962"
 REFERENCE = r"""
 use std::io::{self, Read, Write};
@@ -68,14 +67,13 @@ SETTINGS = [
     ("false", None), ("true", None), ("input", None), ("true", ""), ("true", "UTF-16LE"),
     ("false", "latin1 SHIFT_JIS,UTF-16BE"), ("true", "ISO-2022-JP, windows-1252,gb18030"),
 ]
-ATTRS = ["text", "crlf", "eol", "ident", "working-tree-encoding"]
 
 
 def pack(data):
     return struct.pack("<H", len(data)) + data
 
 
-def check(root, reference):
+def check(root, binary, reference):
     repo = root / "repo"
     repo.mkdir()
     env = dict(PATH=os.environ["PATH"], HOME=str(root), XDG_CONFIG_HOME=str(root), GIT_CONFIG_NOSYSTEM="1")
@@ -88,20 +86,15 @@ def check(root, reference):
         f"p{i} {profile}\n" for i, profile in enumerate(RULES) if profile
     ))
     names = [f"p{i}".encode() for i in range(len(RULES))]
-    fields = git("check-attr", "-z", "--stdin", *ATTRS, data=b"\0".join(names) + b"\0").split(b"\0")
-    width = 3 * len(ATTRS)
-    assert len(fields) == len(names) * width + 1
-    attrs = [b"\0".join(fields[i * width:(i + 1) * width]) + b"\0" for i in range(len(names))]
     raw = b"".join(pack(name) + pack(blob) for name in names for blob in INPUTS)
-    payload = b"".join(pack(a) + pack(blob) for a in attrs for blob in INPUTS)
     digest = sha256()
     checked = 0
     for auto, encoding in SETTINGS:
         git("config", "core.autocrlf", auto)
         if encoding is not None:
             git("config", "core.checkRoundtripEncoding", encoding)
-        config = git("config", "-z", "--get-regexp", r"^core\.(autocrlf|checkroundtripencoding)$")
-        output = subprocess.check_output([SERVICES, "--", "--git-clean"], input=pack(config) + payload)
+        output = subprocess.check_output([binary, "--allow-files", "/", "--allow-env", "*", "--", "clean", str(repo)],
+                                         env=env, input=raw)
         results = list(unpack(output))
         assert len(results) == len(names) * len(INPUTS)
         if reference:
@@ -117,6 +110,7 @@ def check(root, reference):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", type=Path, default=ROOT / "build/test_git")
     parser.add_argument("--reference-dir", type=Path)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
@@ -124,7 +118,7 @@ def main():
         reference = None
         if args.reference_dir:
             reference = compile_adapter(args.reference_dir.resolve(), root, "clean", REFERENCE, ["gix"])
-        check(root, reference)
+        check(root, args.binary.resolve(), reference)
 
 
 if __name__ == "__main__":

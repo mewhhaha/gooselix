@@ -244,7 +244,6 @@ fn open_attributes(s: AttributeStack&, c: const Config&, common_dir: const u8[:]
 
 fn push_attribute_directory(s: AttributeStack&, repo: Repo&, map: const BlobMap&, dir: const u8[:]) -> bool {
     let root = s.levels.len == 0;
-    s.levels.push(dir.len);
     s.dir.clear();
     s.dir.append(dir);
     var file: u8[>..] = [];
@@ -263,10 +262,12 @@ fn push_attribute_directory(s: AttributeStack&, repo: Repo&, map: const BlobMap&
         if mapped >= 0 && !read_mapped(repo,map,mapped,s.data) { return false; }
     }
     if !add_attribute_patterns(s,s.data,dir,root) { return false; }
-    if !root { return true; }
     file.clear();
     path::join(s.common,"info/attributes",file);
-    return load_attribute_file(s,file);
+    if root && !load_attribute_file(s,file) { return false; }
+    // Only now, so that the next attempt fails as well if this one did.
+    s.levels.push(dir.len);
+    true
 }
 
 fn pop_attribute_directory(s: AttributeStack&) {
