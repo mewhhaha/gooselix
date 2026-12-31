@@ -274,7 +274,14 @@ fn contract_ident(data: u8[>..]&) {
 fn too_large(error: u8[>..]&) -> bool { error.append("Could not allocate buffer"); false }
 
 fn encode_worktree(text: const u8[:], codec: const u8[:], out: u8[>..]&, error: u8[>..]&) -> bool {
-    if hx::valid_bytes(text) < text.len { error.append("Input was not UTF-8 encoded"); return false; }
+    let at = hx::valid_bytes(text);
+    if at < text.len {
+        let size,incomplete = encoding::invalid_unit(text,at);
+        error.append("Input was not UTF-8 encoded: ");
+        if incomplete { format(error,"incomplete utf-8 byte sequence from index ",at); }
+        else { format(error,"invalid utf-8 sequence of ",size," bytes from index ",at); }
+        return false;
+    }
     // Encoders of UTF-16 labels write UTF-8.
     if starts_with(codec,"UTF-16") {
         if text.len > unix::document_limit()-out.len { return too_large(error); }

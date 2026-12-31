@@ -326,6 +326,26 @@ def check_links(create, compare, root):
         compare(repo, f"readable target {size}", rows, live=reference)
 
 
+def check_folded_names(create, compare):
+    """With core.ignoreCase the walk finds names in the index without case."""
+    repo = create({"File": "a\n", "Dir/one": "b\n", "a/sub/x": "c\n", "A": "d\n", "n/B": "e\n", "n/b/x": "f\n"})
+    for name in ("File", "Dir/one", "A", "a/sub/x", "n/B", "n/b/x"):
+        (repo.root / name).unlink()
+    for name in ("Dir", "a/sub", "a", "n/b"):
+        (repo.root / name).rmdir()
+    for name in ("file", "dir/ONE", "dir/two", "a", "n/b", "sub/.GIT/x"):
+        repo.write(name, "other\n" * 3)
+    deleted = ["A", "Dir/one", "File", "a/sub/x", "n/B", "n/b/x"]
+
+    def rows(untracked):
+        found = [(name, "deleted") for name in deleted] + [(name, "untracked") for name in untracked]
+        return "".join(f"\t{kind}\t{name}\n" for name, kind in sorted(found))
+
+    compare(repo, "names with case", rows(["a", "dir/ONE", "dir/two", "file", "n/b", "sub/.GIT/x"]))
+    repo.git("config", "core.ignoreCase", "true")
+    compare(repo, "names without case", rows(["dir/two", "n/b"]))
+
+
 def check_large(create, compare):
     """The rows of a long listing arrive in several packets."""
     repo = create({"old\tname": "content\n"})
@@ -369,6 +389,7 @@ def check(reference_dir=None, moves=False):
         check_declarations(create, compare)
         check_diff_settings(create, compare, root)
         check_links(create, compare, root)
+        check_folded_names(create, compare)
         check_large(create, compare)
 
         # Compare components, then compare the staged-only paths separately.

@@ -21,7 +21,7 @@ EXPECTED = {
     "config": "c59af6a562c83a7f0e79d72bc5d033206bb2185d6a060b3fd963308584b63f05",
     "ignore": "f1cfae2c3ce5957b3caa9d02f2a0522c5808e91dac38f441a0912ee5dd92a8b9",
     "attributes": "49286a59e8657a5179e7f4b6a514966de99e6d84aa05f8571d8bf5e27e08d397",
-    "filters": "fbe63b1f494087e38e259f7a0ba928dfb44067780bd3a92f2587c4914d55f503",
+    "filters": "07d1d870e742a188af230984f5f5e12f935272794deb70963b3917307f7f05f7",
 }
 REFERENCE = r"""
 use gix::bstr::{BStr, ByteSlice};
@@ -147,7 +147,13 @@ fn filters(dir: &str, input: &str, out: &mut Vec<u8>) -> Result<(), Failure> {
                     write!(out, "{c:02x}")?;
                 }
             }
-            Err(e) => write!(out, "error {e}")?,
+            Err(e) => {
+                write!(out, "error {e}")?;
+                // hx review shows the cause as well.
+                if let Some(cause) = e.source().filter(|_| e.to_string().starts_with("Input was not")) {
+                    write!(out, ": {cause}")?;
+                }
+            }
         }
         out.push(b'\n');
     }
