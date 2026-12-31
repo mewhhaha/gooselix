@@ -159,6 +159,14 @@ export fn hx_open_at(ptr: i64, len: i64, parent: i64, follow: i64) -> i64 {
     return call(sys::OPENAT,parent,host_address(path[..]),0x80800 | (if follow != 0 { 0 } else { sys::NOFOLLOW }));
 }
 
+// Refer to a directory without the permission to list it (O_PATH). Names
+// below it cannot leave the tree that the caller descends into.
+export fn hx_enter_at(ptr: i64, len: i64, parent: i64) -> i64 {
+    var path: u8[4096] = [0;4096];
+    if !path_string(ptr,len,path[..]) { return -22; }
+    return call(sys::OPENAT,parent,host_address(path[..]),sys::DIR_NOFOLLOW | 0x280000);
+}
+
 export fn hx_getdents(ptr: i64, len: i64, fd: i64) -> i64 {
     return call(sys::GETDENTS64,fd,span(ptr,len),len);
 }
@@ -187,9 +195,13 @@ export fn hx_fstat(fd: i64, out: i64, size: i64) -> i64 {
 }
 
 export fn hx_readlink(ptr: i64, len: i64, out: i64, size: i64) -> i64 {
+    return hx_readlink_at(ptr,len,out,size,-100);
+}
+
+export fn hx_readlink_at(ptr: i64, len: i64, out: i64, size: i64, parent: i64) -> i64 {
     var path: u8[4096] = [0;4096];
     if !path_string(ptr,len,path[..]) { return -22; }
-    return call(sys::READLINKAT,-100,host_address(path[..]),span(out,size),size);
+    return call(sys::READLINKAT,parent,host_address(path[..]),span(out,size),size);
 }
 
 export fn hx_access(ptr: i64, len: i64, mode: i64) -> i64 {

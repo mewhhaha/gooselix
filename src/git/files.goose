@@ -12,6 +12,7 @@ let EIO: i64 = -5;
 let ENOTDIR: i64 = -20;
 let EISDIR: i64 = -21;
 let EFBIG: i64 = -27;
+let ELOOP: i64 = -40;
 
 // Append the whole file or return a negative Linux error. A caller sharing
 // one output buffer keeps what it appended before the failure.

@@ -10,6 +10,8 @@ import git.filter;
 import git.hash;
 import git.index;
 import git.repository;
+import git.changes;
+import git.status;
 import stdx.path;
 
 fn dump_config(common: const u8[:], git_dir: const u8[:], branch: const u8[:], trusted: bool, out: u8[>..]&) {
@@ -123,6 +125,29 @@ fn check_filters(root: const u8[:], out: u8[>..]&) {
     git::close_drivers(f);
 }
 
+fn print_changes(name: const u8[:], c: const git::Changes&, out: u8[>..]&) {
+    for change,i in c.list {
+        if change.kind == git::Found.Consumed { continue; }
+        let kind = match change.kind {
+            Added => "added", Deleted => "deleted", Modified => "modified", Conflict => "conflict",
+            Untracked => "untracked", Renamed => "renamed", Consumed => "",
+        };
+        format(out,name," ",kind," ",git::change_path(c,i));
+        if change.from >= 0 { format(out,"\t",git::change_path(c,change.from)); }
+        out.push('\n');
+    }
+}
+
+fn print_status(root: const u8[:], trusted: bool, out: u8[>..]&) {
+    var staged = git::Changes {};
+    var working = git::Changes {};
+    var error: u8[>..] = [];
+    if !git::scan_status(root,trusted,staged,working,error) { out.append("fatal\n"); return; }
+    print_changes("staged",staged,out);
+    print_changes("working",working,out);
+    if error.len > 0 { format(out,"error ",error,"\n"); }
+}
+
 fn main() {
     var out: u8[>..] = [];
     defer { write_stdout(out); }
@@ -143,6 +168,11 @@ fn main() {
         if command == "ignore" { check_ignores(root,out); }
         else if command == "filters" { check_filters(root,out); }
         else { check_attributes(root,out); }
+    }
+    if command == "status" {
+        var root: u8[>..] = [];
+        arg(2,root);
+        print_status(root,arg_count() > 3,out);
     }
     if command == "wild" {
         var text: u8[>..] = [];

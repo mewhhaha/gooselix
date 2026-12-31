@@ -14,6 +14,8 @@ import git.odb;
 import platform.linux;
 import view.encoding;
 
+let NO_ATTRIBUTES = "Failed to read Git attributes";
+
 enum AutoCrlf { Disabled, Input, Enabled }
 enum RoundTrip { Warn, Skip, Fail }
 
@@ -101,7 +103,7 @@ fn open_filters(f: Filters&, s: AttributeStack&, repo: Repo&, c: const Config&, 
     f.id_size = repo.id_size;
     if !filter_options(f.options,c,error) || !load_drivers(f,repo,c,programs,error) { return false; }
     if open_attributes(s,c,repo.common_dir) { return true; }
-    error.append("Failed to read Git attributes");
+    error.append(NO_ATTRIBUTES);
     false
 }
 
