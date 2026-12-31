@@ -1651,6 +1651,52 @@ paste-primary = { command = "tee", args = ["primary"] }
                                      data=b"cat"), b"catcat")
         self.assertEqual(clip.read_bytes(), b"")
 
+    def test_clipboard_provider_defaults(self):
+        # Without a primary command writes are dropped and reads use the
+        # ordinary clipboard. A command that cannot start reports why.
+        self.file("config/helix/config.toml", b'''
+[editor.clipboard-provider.custom]
+yank = { command = "cat", args = ["clip"] }
+paste = { command = "tee", args = ["clip"] }
+''')
+        self.file("clip", b"shared")
+        self.assertEqual(self.snapshot('%"*y"*R', data=b"x")["text"], "shared")
+        self.assertEqual((self.root / "clip").read_bytes(), b"shared")
+        self.file("config/helix/config.toml", b'''
+[editor.clipboard-provider.custom]
+yank = { command = "missing" }
+paste = { command = "missing" }
+''')
+        for keys in ('"+y', '"+/x<ret>'):
+            state = self.snapshot(keys, data=b"x")
+            self.assertEqual((state["status"], state["error"]), ("No such file or directory (os error 2)", True))
+        (self.root / "config/helix/config.toml").unlink()
+
+        def detect(programs, **env):
+            folder = self.root / "programs"
+            folder.mkdir()
+            # The launch script needs these two.
+            for name in ["readlink", "dirname"]:
+                (folder / name).symlink_to(shutil.which(name))
+            for name, status in programs.items():
+                (folder / name).write_text(f"#!/bin/sh\nexit {status}\n")
+                (folder / name).chmod(0o755)
+            self.env |= {"PATH": str(folder), **env}
+            state = self.snapshot(":show-clipboard-provider<ret>")
+            shutil.rmtree(folder)
+            for name in env:
+                del self.env[name]
+            return state["status"]
+
+        # An empty variable counts as set. xsel has to reach a display.
+        both = {"tmux": 0, "xsel": 0}
+        self.assertEqual(detect(both), "termcode")
+        self.assertEqual(detect(both, TMUX=""), "tmux (tmux)")
+        self.assertEqual(detect(both, DISPLAY=""), "x-sel (xsel)")
+        self.assertEqual(detect({"xsel": 1}, DISPLAY=":0"), "termcode")
+        self.assertEqual(detect({"xsel": 1, "xclip": 1}, DISPLAY=":0"), "x-clip (xclip)")
+        self.assertEqual(detect({"wl-copy": 0, "tmux": 0}, WAYLAND_DISPLAY="w"), "termcode")
+
     def test_theme_inheritance_and_reload(self):
         self.file("config/helix/themes/dusk.toml", b'inherits = "default"\n[palette]\nblue = "#abcd00"\n')
         self.file("config/helix/themes/child.toml", b'inherits = "dusk"\n')

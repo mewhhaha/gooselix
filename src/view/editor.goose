@@ -368,21 +368,9 @@ fn read_register(e: const Editor&, name: i64, out: reg::Values&, limit: i64 = -1
     reg::read(e.registers,name,active_text(e),e.ranges,file,out,limit);
 }
 
-fn register_write_error(e: const Editor&, name: i64, out: u8[>..]&) {
-    if e.registers.capacity_error { out.append(reg::SIZE_ERROR); }
-    else if name == '+' || name == '*' { out.append("No working clipboard provider"); }
-    else {
-        out.append("Register ");
-        push_utf8(out,name);
-        out.append(" does not support writing");
-    }
-}
-
 fn write_register(e: Editor&, name: i64, values: const reg::Values&) -> bool {
     if reg::write(e.registers,name,values) { return true; }
-    var error: u8[>..] = [];
-    register_write_error(e,name,error);
-    fail(e,error);
+    fail(e,e.registers.error);
     return false;
 }
 

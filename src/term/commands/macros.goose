@@ -31,11 +31,7 @@ fn record_macro(e: Editor&) {
         let name = e.recording;
         e.recording = -1;
         if e.record_start < e.macro_keys.len { e.macro_keys.pop_n(e.macro_keys.len-e.record_start); }
-        if !reg::set(e.registers,name,e.macro_keys) {
-            register_write_error(e,name,msg);
-            fail(e,msg);
-            return;
-        }
+        if !reg::set(e.registers,name,e.macro_keys) { fail(e,e.registers.error); return; }
         msg.append("Recorded to register [");
         push_utf8(msg,name);
     } else {

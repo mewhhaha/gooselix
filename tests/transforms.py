@@ -211,3 +211,8 @@ def argument_commands():
         for value in values:
             yield dict(input="Hello world\nb a c\n", ranges=[[0, 1]], primary=0,
                        commands=True, keys=f":{cmd} {value}<ret>")
+    # An expanded line ending separates JSON values but belongs to a word.
+    for option, values in [("line-number", "relative"), ("scrolloff", "3"), ("rulers", "[1]"), ("mouse", "")]:
+        for value in ["%{line_ending}" + values, f"'{values}'%{{line_ending}}{values}", f"' {values}  {values} '"]:
+            yield dict(input="Hello world\nb a c\n", ranges=[[0, 1]], primary=0,
+                       commands=True, keys=f":toggle {option} {value}<ret>:get {option}<ret>")

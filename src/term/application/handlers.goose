@@ -127,10 +127,7 @@ fn service_result(e: Editor&) {
             format(msg,"Yanked ",count,if count == 1 { " diagnostic" } else { " diagnostics" }," to register ");
             push_utf8(msg,name);
             message(e,msg);
-        } else {
-            register_write_error(e,name,msg);
-            command_error(e,"yank-diagnostic",msg);
-        }
+        } else { command_error(e,"yank-diagnostic",e.registers.error); }
     }
     if svc::result.prompt_kind.len > 0 || svc::result.prompt.len > 0 {
         let kind = if svc::result.prompt_kind.len > 0 { svc::result.prompt_kind[..] } else { "command_mode" };

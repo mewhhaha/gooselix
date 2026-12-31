@@ -47,7 +47,8 @@ struct Register {
 root struct Registers {
     list: Register[>..] = [],
     last_search: i64 = '/',
-    capacity_error: bool = false,
+    // Why the last write failed.
+    error: u8[>..] = [],
 }
 
 fn release(entry: Register&) {
@@ -174,23 +175,27 @@ fn drop_new_slot(regs: Registers&, previous: i64) {
 }
 
 fn write(regs: Registers&, name: i64, v: const Values&) -> bool {
-    regs.capacity_error = false;
+    regs.error.clear();
     if name == '_' { return true; }
-    if name == '.' || name == '#' || name == '%' { return false; }
+    if name == '.' || name == '#' || name == '%' {
+        regs.error.append("Register ");
+        push_utf8(regs.error,name);
+        regs.error.append(" does not support writing");
+        return false;
+    }
     let external = name == '*' || name == '+';
     let previous = regs.list.len;
     let index = slot(regs,name);
     if (external && v.data.len+max(0,v.items.len-1) > unix::document_limit()) ||
        !reserve_register(regs,index,v.data.len,v.items.len,false) {
-        regs.capacity_error = true;
+        regs.error.append(SIZE_ERROR);
         drop_new_slot(regs,previous);
         return false;
     }
     if external {
         var joined: u8[>..] = [];
-        var out: u8[>..] = [];
         join(v,"\n",joined);
-        if !clipboard::transfer(name == '*',true,joined,out) {
+        if !clipboard::write(name == '*',joined,regs.error) {
             drop_new_slot(regs,previous);
             return false;
         }
@@ -251,11 +256,6 @@ fn contents_are_saved(regs: const Registers&, name: i64, contents: const u8[:]) 
     false
 }
 
-fn write_only_clipboard() -> bool {
-    let provider = clipboard::provider();
-    return provider == "none" || provider == "termcode";
-}
-
 fn read(regs: const Registers&, name: i64, text: const u8[:], ranges: const hx::Range[:],
         path: const u8[:], out: Values&, limit: i64 = -1) {
     if name == '_' || limit == 0 { return; }
@@ -275,9 +275,10 @@ fn read(regs: const Registers&, name: i64, text: const u8[:], ranges: const hx::
     }
     if name != '*' && name != '+' { saved(regs,name,out,limit); return; }
 
-    if write_only_clipboard() { saved(regs,name,out,limit); return; }
+    if clipboard::write_only() { saved(regs,name,out,limit); return; }
     var got: u8[>..] = [];
-    if !clipboard::transfer(name == '*',false,"",got) { return; }
+    var err: u8[>..] = [];
+    if !clipboard::read(name == '*',got,err) { return; }
     if contents_are_saved(regs,name,got) { saved(regs,name,out,limit); }
     else { add(out,got); }
 }
@@ -308,15 +309,8 @@ fn push(regs: Registers&, name: i64, value: const u8[:], err: u8[>..]&) -> bool 
         return false;
     }
     if name == '*' || name == '+' {
-        if write_only_clipboard() {
-            err.append("This clipboard provider does not support reading");
-            return false;
-        }
         var got: u8[>..] = [];
-        if !clipboard::transfer(name == '*',false,"",got) {
-            err.append("clipboard provider command failed");
-            return false;
-        }
+        if !clipboard::read(name == '*',got,err) { return false; }
         let index = slot(regs,name);
         if !contents_are_saved(regs,name,got) {
             err.append("Failed to push to register ");
@@ -334,12 +328,7 @@ fn push(regs: Registers&, name: i64, value: const u8[:], err: u8[>..]&) -> bool 
         // Register history is committed before the provider attempts to
         // write, even if the external process subsequently returns an error.
         if !push_value(regs,index,value,err) { return false; }
-        var out: u8[>..] = [];
-        if !clipboard::transfer(name == '*',true,joined,out) {
-            err.append("clipboard provider command failed");
-            return false;
-        }
-        return true;
+        return clipboard::write(name == '*',joined,err);
     }
     let previous = regs.list.len;
     let index = slot(regs,name);

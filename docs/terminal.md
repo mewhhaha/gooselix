@@ -457,6 +457,10 @@ Helix's `CommandProvider` reads `yank-primary` and `paste-primary` from
 book reverses these names. Its deserializer ignores `primary-yank` and
 `primary-paste`, as does Gooselix.
 
+The fork reads the primary selection with `yank` even if `yank-primary`
+is set, so pasting from `*` returns the wrong text. Gooselix runs
+`yank-primary` and only uses `yank` for `*` if there is no such command.
+
 The yank command reads the clipboard and writes to stdout. The paste
 command receives the selected text on stdin. With Wayland's `wl-clipboard`
 installed, the following configuration also enables the primary selection.

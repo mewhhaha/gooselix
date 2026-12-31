@@ -175,10 +175,8 @@ fn worktree_checked(attr: const Attributes&, config: const u8[:], oid: const u8[
         if !encoding::utf8(codec) {
             let at = hx::valid_bytes(text);
             if at < text.len {
-                let size,incomplete = encoding::invalid_unit(text,at);
                 err.append("Input was not UTF-8 encoded: ");
-                if incomplete { format(err,"incomplete utf-8 byte sequence from index ",at); }
-                else { format(err,"invalid utf-8 sequence of ",size," bytes from index ",at); }
+                encoding::describe_invalid(text,at,err);
                 return false;
             }
             // UTF-16 labels emit UTF-8 in encoding_rs.

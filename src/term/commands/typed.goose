@@ -121,8 +121,8 @@ fn typed_register(e: Editor&, cmd: const u8[:], arg: const u8[:], value: const u
     var msg: u8[>..] = [];
     if cmd == "clear-register" && n == 0 {
         var ignored: u8[>..] = [];
-        let _ = clipboard::transfer(false,true,"",ignored);
-        let _ = clipboard::transfer(true,true,"",ignored);
+        let _ = clipboard::write(false,"",ignored);
+        let _ = clipboard::write(true,"",ignored);
         reg::clear(e.registers,-1);
         message(e,"All registers cleared");
         return;
@@ -137,7 +137,7 @@ fn typed_register(e: Editor&, cmd: const u8[:], arg: const u8[:], value: const u
         var found = ch == '*' || ch == '+';
         if found {
             var ignored: u8[>..] = [];
-            let _ = clipboard::transfer(ch == '*',true,"",ignored);
+            let _ = clipboard::write(ch == '*',"",ignored);
         } else {
             for entry in e.registers.list {
                 if entry.name == ch && entry.items.end > entry.items.start { found = true; break; }
@@ -148,10 +148,7 @@ fn typed_register(e: Editor&, cmd: const u8[:], arg: const u8[:], value: const u
         if found { message(e,msg); } else { fail(e,msg); }
         return;
     }
-    if !reg::set(e.registers,ch,value) {
-        register_write_error(e,ch,msg);
-        command_error(e,cmd,msg);
-    }
+    if !reg::set(e.registers,ch,value) { command_error(e,cmd,e.registers.error); }
 }
 
 fn typed_clipboard(e: Editor&, cmd: const u8[:], separator: const u8[:], custom: bool) {

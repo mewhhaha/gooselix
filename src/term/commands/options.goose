@@ -144,8 +144,11 @@ fn toggle_value(name: const u8[:], current: const u8[:], input: const u8[:],
     var content: u8[>..] = [];
     var p = 0;
     var found = -1;
+    // Words are separated as on the command line, JSON values by JSON's
+    // whitespace. A line break from an expansion belongs to a word.
+    let separators = if kind == "string" { " \t" } else { " \t\r\n" };
     while p < input.len {
-        if input[p] <= ' ' { p += 1; continue; }
+        if contains(separators,input[p]) { p += 1; continue; }
         item.clear();
         if kind == "string" {
             var error: u8[>..] = [];

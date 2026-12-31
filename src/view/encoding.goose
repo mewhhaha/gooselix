@@ -48,6 +48,13 @@ fn invalid_unit(src: const u8[:], p: i64) -> i64, bool {
     return end-p,end == src.len;
 }
 
+// The text of std::str::Utf8Error for the first malformed byte.
+fn describe_invalid(text: const u8[:], at: i64, out: u8[>..]&) {
+    let size,incomplete = invalid_unit(text,at);
+    if incomplete { format(out,"incomplete utf-8 byte sequence from index ",at); }
+    else { format(out,"invalid utf-8 sequence of ",size," bytes from index ",at); }
+}
+
 // String::from_utf8_lossy replaces each maximal incomplete prefix with
 // one U+FFFD. Never allow malformed subprocess bytes into document ranges
 // or JSON responses. Preserve contiguous valid spans without re-encoding.

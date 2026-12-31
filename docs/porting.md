@@ -160,9 +160,11 @@ Run `python3 -B tests/windows.py --settings-only` for those 902 sessions plus 11
 
 [The table converter](../scripts/port_tables.py) reads the names, types, field order and unknown-field policies of 22 Rust configuration structs. Large ruler, gutter and statusline lists use a separate buffer. The terminal keeps that buffer across frames and updates it when a setting changes.
 
-The full `tests/windows.py` replay also checks 1,044 language commands and 1,598 argument combinations across 34 commands. These cover empty and missing values, multiple arguments, register expansions, flag separators and quoted Unicode text.
+The full `tests/windows.py` replay also checks 1,044 language commands and 1,610 argument combinations across 34 commands. These cover empty and missing values, multiple arguments, register expansions, flag separators and quoted Unicode text.
 
 [Command sequences](../tests/command_mix.py) bind every static command, including the ones without a default key. The suite compares 3,000 random sequences of static and typed commands, 1,378 sessions that close views or buffers while a mode or insertion is pending, and 9,144 sessions that run one command between two vertical motions to check the remembered column. `command_mix(count, seed)` generates other sequences. Runs with five more seeds compared 30,000 of them, and another 31,000 sequences used the installed grammars. The remaining differences are the defects listed in [the core guide](core.md#compatibility-boundaries).
+
+The [clipboard tests](../tests/clipboard_commands.py) replace the clipboard programs with shell scripts and compare 1,040 sessions across nine providers, including one that fails, one that is missing and one that prints malformed text.
 
 The [search command tests](../tests/search_commands.py) exercise the entire prompt and key sequence. They compare 14,400 forward and backward searches and 13,200 sessions that select, split, keep or remove ranges. Another 1,344 selection and 1,792 motion sessions exercise prompts whose early patterns match hundreds of positions. They cover editing the query, register reads, viewport restoration, acceptance and cancellation. The suite also compares 16,384 live selections with the regex prompt still open. Cases include counts around the wrap shortcut, reverse hits after an edit and undo, repeated searches, empty matches, CRLF and matches inside grapheme clusters. Run `python3 -B tests/windows.py --reference ../helix` for a live comparison of all twelve editor fields.
 
