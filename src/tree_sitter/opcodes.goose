@@ -153,6 +153,10 @@ const CLEAR = 119;          // c zero bytes at a+imm
 const ADDRESS_TABLE = 120;  // a = b*size+imm
 const ADDRESS_INDEX = 121;  // a = b+c*size+imm
 
+// a = the 64 bits at b+size, c = those at b+imm, and a jump that compares them.
+const PAIR_EQ = 122;
+const PAIR_NE = 123;
+
 // Jumps that compare a and b, or a and imm.
 const JUMP_EQ = 124;
 const JUMP_NE = 125;
@@ -297,6 +301,12 @@ const RANGE_START = 214;
 const AT_EOF = 215;
 const RETURN_CONSTANT = 216;    // imm
 const MARKS_END = 2;        // the token ends behind the character
+const STORES = 4;           // the 32 bits at b+target = a, before that
+
+// a = memory at b+imm, which has `size` with its sign added until it is c.
+const RAISE_64_UNTIL = 217;
+// a = c plus `size` with its sign, and memory at b+imm = a.
+const STORE_64_SUM = 218;
 
 const FLOAT_ADD = 220;
 const FLOAT_SUB = 221;
@@ -332,6 +342,16 @@ const RAISE_S32 = 247;
 const RAISE_U32 = 248;
 const RAISE_64 = 249;
 const PAST_RAISE = 250;
+// Memory at a+target, or at target if `size` is not 0, = memory at b+imm, which
+// is narrower or wider.
+const RESIZE = 250;
+const RESIZE_16_8 = 250;
+const RESIZE_32_8 = 251;
+const RESIZE_S8_16 = 252;
+const RESIZE_U8_16 = 253;
+const RESIZE_S8_32 = 254;
+const RESIZE_U8_32 = 255;
+const PAST_RESIZE = 256;
 
 const MAX_CODE = 1 << 18;   // instructions
 const MAX_FUNCTIONS = 1 << 14;
@@ -447,8 +467,8 @@ fn all_shapes() -> u32[256] {
 // What a loop that a BATCH runs may consist of.
 fn is_regular(op: i64) -> bool {
     match op {
-        MOVE..MUL, ADD_I..SUB_I, ADD_U16_I..STORE, STORE..JUMP_IN, JUMP, LOAD_JUMP..PAST_STEP, SEEK..PAST_SEEK, TEST_64_EQ..ANSWER,
-        CARRY..PAST_RAISE => true,
+        MOVE..MUL, ADD_I..SUB_I, ADD_U16_I..STORE, STORE..JUMP_IN, JUMP, LOAD_JUMP..PAST_STEP, SEEK..PAST_SEEK, TEST_64_EQ..ANSWER, STORE_64_SUM,
+        CARRY..PAST_RESIZE => true,
         _ => false,
     }
 }
@@ -472,6 +492,7 @@ fn shape_of(op: i64) -> i64 {
         BUMP_16..COPY => USES_B|READS|WRITES,
         COPY => USES_A|USES_B|READS|WRITES,
         CLEAR => USES_A|WRITES,
+        PAIR_EQ, PAIR_NE => DEFINES|USES_B|USES_C|READS|JUMPS,
         JUMP_EQ..JUMP_EQ_I => USES_A|USES_B|JUMPS,
         JUMP_EQ_I..JUMP_IN => USES_A|JUMPS,
         JUMP_IN, JUMP_OUT => USES_A|JUMPS|HAS_SET,
@@ -484,6 +505,8 @@ fn shape_of(op: i64) -> i64 {
         SEEK..PAST_SEEK => DEFINES|USES_A|USES_B|USES_C|READS,
         TEST_64_EQ..PAST_TEST => USES_A|USES_B|USES_C|READS|JUMPS,
         RAISE_64_NE => DEFINES|USES_B|USES_C|READS|WRITES|JUMPS,
+        RAISE_64_UNTIL => DEFINES|USES_B|USES_C|READS|WRITES,
+        STORE_64_SUM => DEFINES|USES_B|USES_C|WRITES,
         ANSWER => USES_A|HAS_SET,
         RETURN_CONSTANT => ENDS,
         ENTER, RANGE_START, AT_EOF => DEFINES,
@@ -496,6 +519,7 @@ fn shape_of(op: i64) -> i64 {
         NATIVE => DEFINES|USES_B|USES_C|USES_TARGET|READS|WRITES,
         CARRY..RAISE => USES_A|USES_B|USES_C|READS|WRITES,
         RAISE..PAST_RAISE => DEFINES|USES_B|READS|WRITES,
+        RESIZE..PAST_RESIZE => USES_A|USES_B|READS|WRITES,
         _ => 0,
     }
 }

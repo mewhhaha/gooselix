@@ -17,6 +17,7 @@ fn fuse(f: Flow&) {
             if i.op == code::CALL || i.op == code::CALL_POINTER { take_arguments(f,i); }
             if i.op == code::ZERO_16 && is_last_use(f,here,at,i.b) { name_result(f,i); }
             if !fuse_with_last(f,i) { emit_copy(f,i); }
+            join_last(f,here,at);
         }
         end_block(f);
     }
@@ -34,6 +35,58 @@ fn is_last_use(f: Flow&, here: i64, at: i64, register: i64) -> bool {
     var is_live = false;
     each_successor(f,here) { next => is_live = is_live || has_bit(live_at(f,next),register); };
     !is_live
+}
+
+// Combines the last two instructions, or changes the last one, after the one
+// at `at` was added to them.
+fn join_last(f: Flow&, here: i64, at: i64) {
+    let first = f.next_blocks[f.next_blocks.len-1].first as i64;
+    let place = f.next_code.len-1;
+    if place < first { return; }
+    var last = f.next_code[place];
+    if last.op == code::RAISE_64_NE && last.target == here && place == first {
+        f.next_code[place].op = code::RAISE_64_UNTIL;
+        f.next_code[place].target = 0;
+        return;
+    }
+    if place == first || !join_with(f,here,at,f.next_code[place-1],last) { return; }
+    f.next_code.pop();
+    f.next_code[place-1] = last;
+}
+
+// Lets `last` do the work of `before` too.
+fn join_with(f: Flow&, here: i64, at: i64, before: code::Instruction, last: code::Instruction&) -> bool {
+    if last.op == code::TEST_64_EQ || last.op == code::TEST_64_NE {
+        if before.op != code::LOAD_64 || before.a != last.a || before.b != last.b || before.a == before.b || before.imm < 0 || before.imm > 255 { return false; }
+        last.op = (last.op as i64-code::TEST_64_EQ+code::PAIR_EQ) as! u8;
+        last.size = before.imm as! u8;
+        return true;
+    }
+    if last.op == code::ADVANCE {
+        if before.op != code::STORE_32 { return false; }
+        last = code::Instruction { op: code::ADVANCE, a: before.a, b: before.b, imm: last.imm|code::STORES, target: before.imm, .. };
+        return true;
+    }
+    if last.op == code::STORE_64 && before.op == code::ADD_I {
+        if before.a != last.a || last.a == last.b || before.imm < -128 || before.imm > 127 { return false; }
+        last = code::Instruction { op: code::STORE_64_SUM, a: last.a, b: last.b, imm: last.imm, c: before.b, size: before.imm as! u8, .. };
+        return true;
+    }
+    let is_direct = last.op >= code::STORE_AT && last.op < code::STORE_INDEX;
+    if last.op < code::STORE || last.op >= code::STORE_INDEX || !is_plain_load(before) || before.a != last.a || (!is_direct && last.b == last.a) { return false; }
+    let operation = resizing(before.op,width_of(last.op));
+    if operation < 0 || !is_last_use(f,here,at,last.a) { return false; }
+    last = code::Instruction { op: operation as! u8, a: last.b, target: last.imm, size: if is_direct { 1 } else { 0 }, b: before.b, imm: before.imm, .. };
+    true
+}
+
+// The operation that stores the value of a load in another width, or -1.
+fn resizing(load: i64, width: i64) -> i64 {
+    let from = width_of(load);
+    if width == 1 && from == 2 { return code::RESIZE_16_8; }
+    if width == 1 && from == 4 { return code::RESIZE_32_8; }
+    if from != 1 || width == 1 || width == 8 { return -1; }
+    (if width == 2 { code::RESIZE_S8_16 } else { code::RESIZE_S8_32 })+load-code::LOAD_S8
 }
 
 // Lets the last instruction put a sum that `i` extends into the register of the

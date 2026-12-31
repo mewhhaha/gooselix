@@ -565,6 +565,26 @@ fn simple_code(s: Scanner&, l: sitter::Lexer&, first: i64) -> i64 {
             code::RAISE_S32 => { let at = registers[window+i.b]+i.imm; if outside(at,room) { break; } note_write(at); let value: i64 = ((get_32(at) as! i32) as i64+i.target) as! i32; registers[window+i.a] = value; set_32(at,value); },
             code::RAISE_U32 => { let at = registers[window+i.b]+i.imm; if outside(at,room) { break; } note_write(at); let value: i64 = ((get_32(at) as i64)+i.target) & 0xffffffff; registers[window+i.a] = value; set_32(at,value); },
             code::RAISE_64 => { let at = registers[window+i.b]+i.imm; if outside(at,room) { break; } note_write(at); let value: i64 = get_64(at)+i.target; registers[window+i.a] = value; set_64(at,value); },
+            code::RAISE_64_UNTIL => {
+                let at = registers[window+i.b]+i.imm;
+                let added = i.size as! i8;
+                if outside(at,room) || added == 0 { break; }
+                let missing = registers[window+i.c]-get_64(at);
+                // Otherwise it would go on without end.
+                if missing%added != 0 || missing/added <= 0 { break; }
+                note_write(at);
+                set_64(at,registers[window+i.c]);
+                registers[window+i.a] = registers[window+i.c];
+            },
+            code::STORE_64_SUM => { let at = registers[window+i.b]+i.imm; if outside(at,room) { break; } note_write(at); let value = registers[window+i.c]+(i.size as! i8); set_64(at,value); registers[window+i.a] = value; },
+            code::PAIR_EQ => { let from = registers[window+i.b]; if outside(from+i.size,room) || outside(from+i.imm,room) { break; } let value = get_64(from+i.size); let other = get_64(from+i.imm); registers[window+i.a] = value; registers[window+i.c] = other; if value == other { pc = i.target; steps -= 1; if steps < 0 { break; } } },
+            code::PAIR_NE => { let from = registers[window+i.b]; if outside(from+i.size,room) || outside(from+i.imm,room) { break; } let value = get_64(from+i.size); let other = get_64(from+i.imm); registers[window+i.a] = value; registers[window+i.c] = other; if value != other { pc = i.target; steps -= 1; if steps < 0 { break; } } },
+            code::RESIZE_16_8 => { let from = registers[window+i.b]+i.imm; let at = (if i.size != 0 { 0 } else { registers[window+i.a] })+i.target; if outside(from,room) || outside(at,room) { break; } note_write(at); memory[at & (MEMORY-1)] = get_16(from) as! u8; },
+            code::RESIZE_32_8 => { let from = registers[window+i.b]+i.imm; let at = (if i.size != 0 { 0 } else { registers[window+i.a] })+i.target; if outside(from,room) || outside(at,room) { break; } note_write(at); memory[at & (MEMORY-1)] = get_32(from) as! u8; },
+            code::RESIZE_S8_16 => { let from = registers[window+i.b]+i.imm; let at = (if i.size != 0 { 0 } else { registers[window+i.a] })+i.target; if outside(from,room) || outside(at,room) { break; } note_write(at); set_16(at,memory[from & (MEMORY-1)] as! i8); },
+            code::RESIZE_U8_16 => { let from = registers[window+i.b]+i.imm; let at = (if i.size != 0 { 0 } else { registers[window+i.a] })+i.target; if outside(from,room) || outside(at,room) { break; } note_write(at); set_16(at,memory[from & (MEMORY-1)]); },
+            code::RESIZE_S8_32 => { let from = registers[window+i.b]+i.imm; let at = (if i.size != 0 { 0 } else { registers[window+i.a] })+i.target; if outside(from,room) || outside(at,room) { break; } note_write(at); set_32(at,memory[from & (MEMORY-1)] as! i8); },
+            code::RESIZE_U8_32 => { let from = registers[window+i.b]+i.imm; let at = (if i.size != 0 { 0 } else { registers[window+i.a] })+i.target; if outside(from,room) || outside(at,room) { break; } note_write(at); set_32(at,memory[from & (MEMORY-1)]); },
             code::COPY => {
                 let to = registers[window+i.a]+i.imm;
                 let from = registers[window+i.b]+i.target;
@@ -701,6 +721,11 @@ fn simple_code(s: Scanner&, l: sitter::Lexer&, first: i64) -> i64 {
                 registers[window+i.b] = registers[window+i.imm];
                 registers[window+i.b+1] = registers[window+i.target];
                 if entry < 0 { break; }
+                let answer .= program[entry & (code::MAX_CODE-1)];
+                if answer.op == code::ANSWER && answer.a < 2 {
+                    let ch = registers[window+i.b+answer.a];
+                    if (ch as! u64) < 128 { registers[window+i.a] = (constants[(answer.imm+(ch >> 6)) & (code::MAX_CONSTANTS-1)] >> (ch & 63)) & 1; continue; }
+                }
                 steps -= 1;
                 if steps < 0 || depth == CALL_DEPTH || window+i.b > REGISTERS-2*code::WINDOW { break; }
                 return_code[depth] = pc;
@@ -723,6 +748,12 @@ fn simple_code(s: Scanner&, l: sitter::Lexer&, first: i64) -> i64 {
             // A range of names would make the compiler test one after the other.
             code::SEEK_S8, code::SEEK_U8, code::SEEK_S16, code::SEEK_U16, code::SEEK_S32, code::SEEK_U32, code::SEEK_64, code::SEEK_STRLEN => { seek(i,program[pc & (code::MAX_CODE-1)],window); },
             code::ADVANCE => {
+                if i.imm & code::STORES != 0 {
+                    let at = registers[window+i.b]+i.target;
+                    if outside(at,room) { break; }
+                    note_write(at);
+                    set_32(at,registers[window+i.a]);
+                }
                 advance(l,i.imm & 1 != 0);
                 is_marked = i.imm & code::MARKS_END != 0;
                 // Tests of the next character mostly follow.

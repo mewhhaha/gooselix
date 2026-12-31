@@ -301,6 +301,11 @@ fn perform(m: Batch&, i: const code::Instruction&) {
         return;
     }
     if (op >= code::RAISE && op < code::PAST_RAISE) || (op >= code::BUMP_16 && op < code::COPY) || op == code::RAISE_64_NE { raise(m,i); return; }
+    if op >= code::RESIZE {
+        let value = load(m,address(m,i),[2,4,0,1,0,1][op-code::RESIZE]);
+        store(m,sum(m,if i.size != 0 { constant(0) } else { value_of(m,i.a) },constant(i.target),1),[1,1,2,2,4,4][op-code::RESIZE],value);
+        return;
+    }
     match op {
         code::MOVE => { define(m,i.a,value_of(m,i.b)); },
         code::SET => { define(m,i.a,constant(i.imm)); },
@@ -313,6 +318,12 @@ fn perform(m: Batch&, i: const code::Instruction&) {
         code::ADD_U16_I => { define(m,i.a,fit(m,sum(m,value_of(m,i.b),constant(i.imm),1),3)); },
         code::ADDRESS_TABLE => { define(m,i.a,fit(m,sum(m,constant(i.imm),value_of(m,i.b),i.size),6)); },
         code::ADDRESS_INDEX => { define(m,i.a,fit(m,sum(m,sum(m,value_of(m,i.b),constant(i.imm),1),value_of(m,i.c),i.size),6)); },
+        code::PAIR_EQ, code::PAIR_NE => { define(m,i.a,load(m,sum(m,value_of(m,i.b),constant(i.size),1),6)); define(m,i.c,load(m,address(m,i),6)); },
+        code::STORE_64_SUM => {
+            let value = fit(m,sum(m,value_of(m,i.c),constant(i.size as! i8),1),6);
+            define(m,i.a,value);
+            store(m,address(m,i),8,value);
+        },
         code::TEST_64_EQ, code::TEST_64_NE => { define(m,i.c,load(m,address(m,i),6)); },
         code::TEST_U32_LT, code::TEST_U32_LE => { define(m,i.c,load(m,address(m,i),5)); },
         code::COPY => {
@@ -372,6 +383,9 @@ fn decide(m: Batch&, i: const code::Instruction&, is_taken: bool) {
         other = if op < code::STEP_S32_I || op == code::STEP_U32_LE { value_of(m,i.c) } else { constant(i.imm) };
     } else if op >= code::TEST_64_EQ && op <= code::RAISE_64_NE {
         relation = [code::IS_EQUAL,code::IS_OTHER,code::IS_LESS_U,code::IS_MOST_U,code::IS_OTHER][op-code::TEST_64_EQ];
+        other = value_of(m,i.c);
+    } else if op == code::PAIR_EQ || op == code::PAIR_NE {
+        relation = op-code::PAIR_EQ;
         other = value_of(m,i.c);
     } else { let _ = give_up(m); return; }
     let value = value_of(m,i.a);

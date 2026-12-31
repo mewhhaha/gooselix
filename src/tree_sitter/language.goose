@@ -784,6 +784,7 @@ fn valid_instruction(lang: const Language&, i: const code::Instruction&) -> bool
         code::CALL, code::ASK => i.b < code::WINDOW && i.c < code::WINDOW && is_register(i.imm) && i.target >= 0 && i.target < code_len,
         code::CALL_POINTER => i.b < code::WINDOW && is_register(i.imm) && is_register(i.target),
         code::SWITCH => i.target >= 0 && i.target < lang.scan_tables.len-i.b,
+        code::ADVANCE => i.a < code::WINDOW && i.b < code::WINDOW,
         code::ENTER => i.imm >= 0,
         code::BATCH => i.target >= 0 && i.target < code_len,
         _ => true,

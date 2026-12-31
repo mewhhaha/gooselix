@@ -62,7 +62,7 @@ fn finish_function(u: Unit&, function: i64, parameters: i64, has_payload: bool) 
     let parameter = single_parameter(f);
     fuse(f);
     mark_batches(f);
-    if parameter >= 0 && u.functions[function].calls > 0 {
+    if parameter >= 0 && !has_payload {
         u.candidates.push(Candidate { function: function as i32, place: u.output.len as i32, parameter: parameter as i32 });
         u.output.push(code::Instruction {});
     }
