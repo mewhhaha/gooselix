@@ -70,8 +70,14 @@ fn parse_status<F>(data: const u8[:]) -> bool {
         if row[0] == '!' { continue; }
         let none = ChangeKind.None;
         if row[0] == '?' {
-            if !F(FileChange { path: row[2..], staged: none, unstaged: ChangeKind.Untracked, .. },
-                  StatusMeta { mode: REGULAR, .. }) { break; }
+            // With --untracked-files=all only a nested repository keeps
+            // the trailing separator. The Rust walk reports its own path.
+            let repository = row[row.len-1] == '/';
+            let path = row[2..row.len - (if repository { 1 } else { 0 })];
+            if path.len == 0 { return false; }
+            let mode = if repository { NO_REWRITE } else { REGULAR };
+            if !F(FileChange { path: path, staged: none, unstaged: ChangeKind.Untracked, .. },
+                  StatusMeta { mode: mode, .. }) { break; }
             continue;
         }
         let count = match row[0] { '1' => 8, '2' => 9, 'u' => 10, _ => 0 };
@@ -120,7 +126,10 @@ fn parse_status<F>(data: const u8[:]) -> bool {
                 staged = ChangeKind.Added;
             }
         }
-        if y == 'A' { unstaged = ChangeKind.Untracked; }
+        // The index walker reports a missing file when a repository
+        // replaces it. The reverse transition leaves an untracked file.
+        if y == 'T' && fields[5] == "160000" { unstaged = ChangeKind.Deleted; }
+        if y == 'A' || (y == 'T' && fields[4] == "160000") { unstaged = ChangeKind.Untracked; }
         let change = FileChange { path: path, from: original, staged: staged, unstaged: unstaged,
                                   mode_changed: y == 'M' && mode == REGULAR &&
                                                 entry_mode(fields[5]) == REGULAR && fields[4] != fields[5], .. };

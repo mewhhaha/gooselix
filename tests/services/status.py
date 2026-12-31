@@ -599,6 +599,58 @@ def check(reference_dir=None, moves=False):
         for directory in (repo.root, other.root, other_leaf.root):
             assert not (directory / "ran-driver").exists()
 
+        # Replacing a regular file or symlink by an embedded repository
+        # removes that file from the worktree. A file in place of a
+        # gitlink appears as untracked. A staged change survives either.
+        for original in ("file", "executable", "link", "repository"):
+            for phase in ("added", "normal", "modified"):
+                repo = create({"a": "baseline"})
+                name = "embedded repo"
+                entry = repo.root / name
+                if original == "repository":
+                    entry.mkdir()
+                    sub = Repo(entry, None, None)
+                    sub.init({"b": "before"})
+                elif original == "link":
+                    entry.symlink_to("before")
+                else:
+                    repo.write(name, "before")
+                    if original == "executable":
+                        entry.chmod(0o755)
+                repo.git("add", name)
+                if phase != "added":
+                    repo.git("commit", "-m", "record")
+                if phase == "modified":
+                    if original == "repository":
+                        sub.write("b", "after")
+                        sub.git("commit", "-am", "change")
+                    elif original == "link":
+                        entry.unlink()
+                        entry.symlink_to("after")
+                    else:
+                        repo.write(name, "after")
+                    repo.git("add", name)
+                x = "" if phase == "normal" else phase
+                if original == "repository":
+                    entry.rename(root / ("saved-" + phase))
+                    for kind in ("file", "executable", "link", "linked directory"):
+                        if kind.startswith("link"):
+                            entry.symlink_to("target" if kind == "link" else ".")
+                        else:
+                            repo.write(name, "now a file")
+                            if kind == "executable":
+                                entry.chmod(0o755)
+                        compare(repo, f"{phase} gitlink to {kind}", f"{x}\tuntracked\t{name}\n")
+                        entry.unlink()
+                else:
+                    entry.unlink()
+                    entry.mkdir()
+                    Repo(entry, None, None).init({"b": "child"})
+                    compare(repo, f"{phase} {original} to gitlink", f"{x}\tdeleted\t{name}\n")
+                    if phase == "normal":
+                        repo.git("rm", "-f", "--cached", name)
+                        compare(repo, f"untracked repository over {original}", f"deleted\tuntracked\t{name}\n")
+
         # Exact pairs are removed before estimating 1,000 possible comparisons.
         # Empty blobs and unmatched links remain part of that estimate.
         for count, extra, expected in [(50, None, 20), (51, None, 0), (50, "exact", 21),
