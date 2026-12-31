@@ -11,6 +11,7 @@ import tree_sitter.cc.tests;
 import tree_sitter.cc.schedule;
 import tree_sitter.cc.fuse;
 import tree_sitter.cc.answers;
+import tree_sitter.cc.batches;
 
 const ROUNDS = 5;
 
@@ -60,6 +61,7 @@ fn finish_function(u: Unit&, function: i64, parameters: i64, has_payload: bool) 
     find_live(f);
     let parameter = single_parameter(f);
     fuse(f);
+    mark_batches(f);
     if parameter >= 0 && u.functions[function].calls > 0 {
         u.candidates.push(Candidate { function: function as i32, place: u.output.len as i32, parameter: parameter as i32 });
         u.output.push(code::Instruction {});
@@ -71,9 +73,10 @@ fn finish_function(u: Unit&, function: i64, parameters: i64, has_payload: bool) 
 fn write_code(u: Unit&, f: Flow&) -> i64 {
     let base = u.output.len;
     let tables = u.output_tables.len;
-    for i in f.code {
+    for i, at in f.code {
         var out = i;
-        if has_shape(i,code::JUMPS) { out.target = (base+f.blocks[i.target].first) as i32; }
+        if has_shape(i,code::JUMPS) { out.target = (base+first_after_batch(f,i.target,at)) as i32; }
+        if i.op == code::BATCH { out.target += base as i32; }
         if i.op == code::SWITCH { out.target += tables as i32; }
         u.output.push(out);
     }

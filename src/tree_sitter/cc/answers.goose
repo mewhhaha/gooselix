@@ -97,7 +97,7 @@ recursive fn trial(u: const Unit&, t: Trial&, entry: i64, window: i64, depth: i6
         let i .= u.output[pc];
         pc += 1;
         // It has no effect but to save time.
-        if i.op >= code::SEEK && i.op < code::PAST_SEEK { continue; }
+        if i.op == code::BATCH || (i.op >= code::SEEK && i.op < code::PAST_SEEK) { continue; }
         t.steps -= 1;
         if t.steps < 0 || !knows_operands(t,i,window) { return failed_trial(); }
         let a = t.registers[window+(i.a & (TRIAL_REGISTERS/2-1))];

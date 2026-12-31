@@ -223,6 +223,12 @@ const STEP_64_I = 179;
 const STEP_U32_GE_I = 180;  // the same, with a jump if a >= imm
 const STEP_U32_LE = 181;    // or if a <= c
 const PAST_STEP = 182;
+// Before a loop that ends with one of these: runs iterations at once if that is
+// possible, see batch.goose. `target` is its last instruction. Bit k of imm says
+// whether jump number k is taken. The machine counts in b and c.
+const BATCH = 183;
+const MAX_BATCH = 48;           // instructions of a loop
+const MAX_BATCH_JUMPS = 16;
 // Moves the index a of a loop over elements ahead to the first one that the
 // loop does something with, but not past the last. The jump back must come
 // next and has the limit. An element is a value of one of the kinds of LOAD, or
@@ -353,7 +359,7 @@ const FUNCTION_BASE = 1 << 40;
 const NATIVE_BASE = (1 << 40)+(1 << 24);
 
 // Functions of the C library that the machine implements, by number.
-let NATIVES: const u8[:] = "malloc calloc realloc free abort memcpy memmove memset memcmp memchr strlen strcmp strncmp strchr tolower toupper towlower towupper isalnum isalpha isblank iscntrl isdigit isgraph islower isprint ispunct isspace isupper isxdigit iswalnum iswalpha iswblank iswcntrl iswdigit iswgraph iswlower iswprint iswpunct iswspace iswupper iswxdigit";
+let NATIVES: const u8[:] = "malloc calloc realloc free abort memcpy memmove memset memcmp memchr strlen strcmp strncmp strchr strncpy tolower toupper towlower towupper isalnum isalpha isblank iscntrl isdigit isgraph islower isprint ispunct isspace isupper isxdigit iswalnum iswalpha iswblank iswcntrl iswdigit iswgraph iswlower iswprint iswpunct iswspace iswupper iswxdigit";
 const MALLOC = 0;
 const CALLOC = 1;
 const REALLOC = 2;
@@ -368,19 +374,20 @@ const STRLEN = 10;
 const STRCMP = 11;
 const STRNCMP = 12;
 const STRCHR = 13;
-const TOLOWER = 14;
-const TOUPPER = 15;
-const TOWLOWER = 16;
-const TOWUPPER = 17;
-const ISALNUM = 18;         // twelve classes, then the same for wide ones
-const ISWALNUM = 30;
-const LEXER_ADVANCE = 42;     // the methods in the order of TSLexer
-const LEXER_MARK_END = 43;
-const LEXER_GET_COLUMN = 44;
-const LEXER_RANGE_START = 45;
-const LEXER_EOF = 46;
-const LEXER_LOG = 47;
-const NATIVE_COUNT = 48;
+const STRNCPY = 14;
+const TOLOWER = 15;
+const TOUPPER = 16;
+const TOWLOWER = 17;
+const TOWUPPER = 18;
+const ISALNUM = 19;         // twelve classes, then the same for wide ones
+const ISWALNUM = 31;
+const LEXER_ADVANCE = 43;     // the methods in the order of TSLexer
+const LEXER_MARK_END = 44;
+const LEXER_GET_COLUMN = 45;
+const LEXER_RANGE_START = 46;
+const LEXER_EOF = 47;
+const LEXER_LOG = 48;
+const NATIVE_COUNT = 49;
 
 // Class bits as glibc returns them, in the order of the names above.
 let CLASS_BITS: i64[12] = [8,1024,1,2,2048,32768,512,16384,4,8192,256,4096];
@@ -435,6 +442,15 @@ fn all_shapes() -> u32[256] {
     var shapes: u32[256] = [0; 256];
     for op in 256 { shapes[op] = shape_of(op) as u32; }
     return shapes;
+}
+
+// What a loop that a BATCH runs may consist of.
+fn is_regular(op: i64) -> bool {
+    match op {
+        MOVE..MUL, ADD_I..SUB_I, ADD_U16_I..STORE, STORE..JUMP_IN, JUMP, LOAD_JUMP..PAST_STEP, SEEK..PAST_SEEK, TEST_64_EQ..ANSWER,
+        CARRY..PAST_RAISE => true,
+        _ => false,
+    }
 }
 
 fn shape_of(op: i64) -> i64 {

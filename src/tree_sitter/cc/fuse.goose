@@ -15,11 +15,35 @@ fn fuse(f: Flow&) {
             var i = f.code[at];
             clean_access(i);
             if i.op == code::CALL || i.op == code::CALL_POINTER { take_arguments(f,i); }
+            if i.op == code::ZERO_16 && is_last_use(f,here,at,i.b) { name_result(f,i); }
             if !fuse_with_last(f,i) { emit_copy(f,i); }
         }
         end_block(f);
     }
     end_move(f);
+}
+
+// Whether nothing reads a register after the instruction at `at`.
+fn is_last_use(f: Flow&, here: i64, at: i64, register: i64) -> bool {
+    for k in at+1..f.blocks[here].past {
+        var is_read = false;
+        each_use(f.code[k]) { used => is_read = is_read || used == register; };
+        if is_read { return false; }
+        if has_shape(f.code[k],code::DEFINES) && f.code[k].a == register { return true; }
+    }
+    var is_live = false;
+    each_successor(f,here) { next => is_live = is_live || has_bit(live_at(f,next),register); };
+    !is_live
+}
+
+// Lets the last instruction put a sum that `i` extends into the register of the
+// latter at once.
+fn name_result(f: Flow&, i: code::Instruction&) {
+    if f.next_code.len <= f.next_blocks[f.next_blocks.len-1].first { return; }
+    let last .= f.next_code[f.next_code.len-1];
+    if last.op != code::ADD_S32_I || last.a != i.b { return; }
+    last.a = i.a;
+    i.b = i.a;
 }
 
 // What told memory accesses apart has done its work.

@@ -260,6 +260,7 @@ size_t strlen(const char *text);
 int strcmp(const char *a, const char *b);
 int strncmp(const char *a, const char *b, size_t size);
 char *strchr(const char *text, int value);
+char *strncpy(char *to, const char *from, size_t size);
 static inline size_t strnlen(const char *text, size_t size) {
   size_t i = 0;
   while (i < size && text[i]) i++;
@@ -275,12 +276,6 @@ static inline char *strrchr(const char *text, int value) {
 static inline char *strcpy(char *to, const char *from) { return (char *)memcpy(to, from, strlen(from) + 1); }
 static inline char *stpcpy(char *to, const char *from) { size_t n = strlen(from); memcpy(to, from, n + 1); return to + n; }
 static inline char *strcat(char *to, const char *from) { strcpy(to + strlen(to), from); return to; }
-static inline char *strncpy(char *to, const char *from, size_t size) {
-  size_t i = 0;
-  for (; i < size && from[i]; i++) to[i] = from[i];
-  for (; i < size; i++) to[i] = 0;
-  return to;
-}
 static inline char *strncat(char *to, const char *from, size_t size) {
   char *end = to + strlen(to);
   size_t i = 0;

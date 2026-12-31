@@ -235,7 +235,7 @@ fn forget_lookahead(n: Numbers&) {
 }
 
 fn writes_memory(i: const code::Instruction&) -> bool {
-    i.op != code::NATIVE || i.imm == code::MEMCPY || i.imm == code::MEMMOVE || i.imm == code::MEMSET
+    i.op != code::NATIVE || i.imm == code::MEMCPY || i.imm == code::MEMMOVE || i.imm == code::MEMSET || i.imm == code::STRNCPY
 }
 
 // ---- where ways meet -----------------------------------------------------

@@ -9,6 +9,7 @@ import std;
 import tree_sitter.language;
 import tree_sitter.lexer;
 import tree_sitter.opcodes;
+import tree_sitter.batch;
 
 const MEMORY = 1 << 26;             // a power of two, for cheap checks
 const REGISTERS = 1 << 16;
@@ -78,6 +79,7 @@ struct Image {
 const IMAGES = 1 << 12;
 const IMAGE_SLOTS = 1 << 15;
 const LEAST_IMAGE_STATE = 64;       // shorter ones are quick to deserialize
+const IMAGE_STEP = 256;             // bytes that are saved in the time of a step
 const PAGE = 1 << 12;
 const MAX_PAGES = 64;
 const IMAGE_LIMIT = 1 << 25;
@@ -128,10 +130,15 @@ inline fn word_of(bytes: const u8[:], p: i64) -> u64 {
         ((bytes[p+4] as u64) << 32) | ((bytes[p+5] as u64) << 40) | ((bytes[p+6] as u64) << 48) | ((bytes[p+7] as u64) << 56)
 }
 
-// Compares 8 bytes at a time.
+// Compares 8 bytes at a time, or 32 that are likely to be the same.
 fn is_same(a: const u8[:], b: const u8[:]) -> bool {
     if a.len != b.len { return false; }
     var i = 0;
+    while i+32 <= a.len {
+        let other = (word_of(a,i)^word_of(b,i)) | (word_of(a,i+8)^word_of(b,i+8)) | (word_of(a,i+16)^word_of(b,i+16)) | (word_of(a,i+24)^word_of(b,i+24));
+        if other != 0 { return false; }
+        i += 32;
+    }
     while i+8 <= a.len { if word_of(a,i) != word_of(b,i) { return false; } i += 8; }
     a[i..] == b[i..]
 }
@@ -290,6 +297,22 @@ fn compare_text(a: i64, b: i64, size: i64) -> i64, bool {
     return 0, true;
 }
 
+// strncpy: the text up to its end or `size`, and zeros for the rest.
+fn copy_text(to: i64, from: i64, size: i64) -> bool {
+    if !mapped(to,size) { return false; }
+    note_write(to);
+    var length = 0;
+    while length < size {
+        if outside(from+length,room) { return false; }
+        let ch = memory[(from+length) & (MEMORY-1)];
+        if ch == 0 { break; }
+        memory[(to+length) & (MEMORY-1)] = ch;
+        length += 1;
+    }
+    clear_memory(to+length,size-length);
+    true
+}
+
 inline fn classify(ch: i64, bits: i64) -> i64 { code::classes(ch) & bits }
 inline fn lower(ch: i64) -> i64 { if ch >= 'A' && ch <= 'Z' { ch+32 } else { ch } }
 inline fn upper(ch: i64) -> i64 { if ch >= 'a' && ch <= 'z' { ch-32 } else { ch } }
@@ -348,11 +371,14 @@ fn native(s: Scanner&, l: sitter::Lexer&, index: i64, a: i64, b: i64, c: i64) ->
             let result, ok = compare_text(a,b,limit);
             return result, ok;
         },
+        code::STRNCPY => { return a, copy_text(a,b,c); },
         code::TOLOWER, code::TOWLOWER => { return lower(a), true; },
         code::TOUPPER, code::TOWUPPER => { return upper(a), true; },
-        code::LEXER_ADVANCE => { sitter::advance(l,b & 255 != 0); return 0, true; },
-        code::LEXER_MARK_END => { sitter::mark_end(l); return 0, true; },
-        code::LEXER_GET_COLUMN => { return sitter::get_column(l), true; },
+        // Scanners call these through the pointers in the TSLexer, mostly in a
+        // way that the compiler has an instruction for.
+        code::LEXER_ADVANCE => { advance(l,b & 255 != 0); return 0, true; },
+        code::LEXER_MARK_END => { is_marked = true; return 0, true; },
+        code::LEXER_GET_COLUMN => { return column(l), true; },
         code::LEXER_RANGE_START => { return if sitter::is_at_included_range_start(l) { 1 } else { 0 }, true; },
         code::LEXER_EOF => { return if sitter::eof(l) { 1 } else { 0 }, true; },
         code::LEXER_LOG => { return 0, true; },
@@ -401,7 +427,7 @@ var at_end = 0;                     // whether the lexer is at the end
 //
 // Validation has made sure that a function uses no more than WINDOW
 // registers, and that every jump stays in the code.
-fn simple_code(first: i64) -> i64 {
+fn simple_code(s: Scanner&, l: sitter::Lexer&, first: i64) -> i64 {
     var pc = first;
     var window = scanner::window;
     loop {
@@ -696,6 +722,19 @@ fn simple_code(first: i64) -> i64 {
             },
             // A range of names would make the compiler test one after the other.
             code::SEEK_S8, code::SEEK_U8, code::SEEK_S16, code::SEEK_U16, code::SEEK_S32, code::SEEK_U32, code::SEEK_64, code::SEEK_STRLEN => { seek(i,program[pc & (code::MAX_CODE-1)],window); },
+            code::NATIVE => {
+                let result, ok = native(s,l,i.imm,registers[window+i.b],registers[window+i.c],registers[window+(i.target & (code::WINDOW-1))]);
+                if !ok { break; }
+                registers[window+i.a] = result;
+            },
+            // Loops that mostly take other paths are not tried every time.
+            code::BATCH => {
+                let last .= program[i.target & (code::MAX_CODE-1)];
+                let limit = if last.op < code::STEP_S32_I { registers[window+last.c] } else { last.imm };
+                if limit-registers[window+last.b] < LEAST_COUNT*last.size { continue; }
+                if i.c == 0 { break; }
+                program[(pc-1) & (code::MAX_CODE-1)].c -= 1;
+            },
             code::MARK_END => { is_marked = true; },
             code::AT_EOF => { registers[window+i.a] = at_end; },
             code::CLASSIFY => { registers[window+i.a] = classify(registers[window+i.b],i.imm); },
@@ -719,7 +758,7 @@ fn run(s: Scanner&, l: sitter::Lexer&, entry: i64) -> i64 {
     var pc = entry;
     loop {
         // Tests of the next character mostly follow an advance.
-        if program[pc & (code::MAX_CODE-1)].op != code::ADVANCE { pc = simple_code(pc); }
+        if program[pc & (code::MAX_CODE-1)].op != code::ADVANCE { pc = simple_code(s,l,pc); }
         let i .= program[pc & (code::MAX_CODE-1)];
         pc += 1;
         match i.op {
@@ -729,17 +768,9 @@ fn run(s: Scanner&, l: sitter::Lexer&, entry: i64) -> i64 {
                 pc = look(l.lookahead,pc);
             },
             code::ADVANCE_IF => { advance(l,registers[window+i.a] != 0); },
-            code::COLUMN => {
-                mark_end(l);
-                registers[window+i.a] = sitter::get_column(l);
-                note_position(l);
-            },
+            code::COLUMN => { registers[window+i.a] = column(l); },
+            code::BATCH => { steps -= run_batch(program[(pc-1) & (code::MAX_CODE-1)],pc)/BATCH_STEP; },
             code::RANGE_START => { registers[window+i.a] = flag(sitter::is_at_included_range_start(l)); },
-            code::NATIVE => {
-                let result, ok = native(s,l,i.imm,registers[window+i.b],registers[window+i.c],registers[window+(i.target & (code::WINDOW-1))]);
-                if !ok { break; }
-                registers[window+i.a] = result;
-            },
             code::CALL_POINTER => {
                 let entry = function_entry(registers[window+i.c]);
                 if entry >= 0 { break; }
@@ -792,7 +823,7 @@ fn seek(i: const code::Instruction&, jump: const code::Instruction&, window: i64
     let step = if goes_down { -(i.size as i64) } else { i.size };
     let passed = if i.op == code::SEEK_STRLEN { pass_strings(at,step,count,least,span,sense) }
         else { pass_values(i.op as i64-code::SEEK,at,step,count,least,span,sense) };
-    steps -= passed;
+    steps -= passed/BATCH_STEP;
     registers[window+i.a] = if goes_down { first-passed } else { first+passed };
 }
 
@@ -820,6 +851,7 @@ fn range_to_pass(relation: i64, other: i64) -> i64, u64, bool {
 }
 
 fn pass_values(kind: i64, start: i64, step: i64, count: i64, least: i64, span: u64, sense: bool) -> i64 {
+    if span == 0 && extended(kind,least) == least { return pass_equal(kind,start,step,count,least,sense); }
     // Each element is the low part of 64 bits: signed, or with a mask.
     let unused = [56,56,48,48,32,32,0][kind & 7];
     let mask = if kind == 6 || kind & 1 == 0 { -1 } else { (1 << (64-unused))-1 };
@@ -827,6 +859,18 @@ fn pass_values(kind: i64, start: i64, step: i64, count: i64, least: i64, span: u
     for passed in count {
         let value = ((get_64(at) << unused) >> unused) & mask;
         if (((value-least) as! u64) <= span) != sense { return passed; }
+        at += step;
+    }
+    count
+}
+
+// The same for one value, which needs no extension.
+fn pass_equal(kind: i64, start: i64, step: i64, count: i64, value: i64, sense: bool) -> i64 {
+    let unused = 64-8*kind_width(kind);
+    let bits = value << unused;
+    var at = start;
+    for passed in count {
+        if (get_64(at) << unused == bits) != sense { return passed; }
         at += step;
     }
     count
@@ -846,6 +890,13 @@ fn advance(l: sitter::Lexer&, skip: bool) {
     mark_end(l);
     sitter::advance(l,skip);
     note_position(l);
+}
+
+fn column(l: sitter::Lexer&) -> i64 {
+    mark_end(l);
+    let result = sitter::get_column(l);
+    note_position(l);
+    result
 }
 
 fn mark_end(l: sitter::Lexer&) {
@@ -1015,7 +1066,7 @@ fn deserialize(lang: const language::Language&, s: Scanner&, bytes: const u8[:])
         registers[1] = if length > 0 { code::BUFFER_BASE } else { 0 };
         registers[2] = length;
         let _ = call(lang,s,language::SCAN_DESERIALIZE);
-        if keep { save_image(s); }
+        if keep && (STEPS-steps)*IMAGE_STEP > s.top-code::DATA_BASE { save_image(s); }
     }
     is_changed = false;
 }
