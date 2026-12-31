@@ -5946,8 +5946,26 @@ fn test_tracked_modes() {
                   "1 .M N... 100755 100755 100644 aa bb --\tfirst\nline\0",
                   "1 .M N... 100644 100644 100755 aa bb second\0",
                   "1 .T N... 100644 100644 120000 aa bb link\0");
-    assert(vcs::mode_queries(records,args));
-    assert(args == "ls-files\0--stage\0--debug\0-z\0--\0--\tfirst\nline\0second");
+    var modified: u8[>..] = [];
+    var quotes: i64[>..] = [];
+    vcs::modified_queries(records,"",quotes,modified);
+    assert(modified == "--\tfirst\nline\0second\0");
+    var attrs: u8[>..] = [];
+    for name in split(modified,'\x00') {
+        if name.len == 0 { continue; }
+        for field in ["text", "crlf", "eol", "ident", "working-tree-encoding"] {
+            format(attrs,name,"\x00",field,"\x00");
+            if name == "second" && field == "working-tree-encoding" { attrs.append("UTF-16LE\0"); }
+            else { attrs.append("unspecified\0"); }
+        }
+    }
+    attrs.append("other rows");
+    var keep: u8[>..] = [];
+    var moves = vcs::MoveConfig {};
+    vcs::encoded_queries(modified,attrs,moves,keep,args);
+    assert(args == "ls-files\0--stage\0--debug\0-z\0--\0second");
+    assert(starts_with(keep,"other rowssecond\0text\0"));
+    assert(ends_with(keep,"UTF-16LE\0") && find(keep,"first") < 0);
     let oid = "1234567890abcdef1234567890abcdef12345678";
     let stat = "  ctime: 1:2\n  mtime: 3:4\n  dev: 5\tino: 6\n  uid: 7\tgid: 8\n  size: ";
     var data: u8[>..] = [];
@@ -5957,7 +5975,7 @@ fn test_tracked_modes() {
     var expected: u8[>..] = [];
     format(expected,"100755 ",oid," 0 4294967295\t--\tfirst\nline\0","100644 ",oid," 0 0\tsecond\0");
     var tracked: u8[>..] = [];
-    vcs::mode_entries(data,tracked);
+    vcs::sized_entries(data,tracked);
     assert(tracked == expected);
 }
 

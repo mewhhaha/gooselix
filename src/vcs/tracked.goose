@@ -75,11 +75,32 @@ fn warned_entries(index: u8[>..]&, warnings: const u8[:], quotes: const i64[:], 
     }
 }
 
+// The worker consumes attributes in untracked, warned, modified order.
+// Pass only encoded modified paths to ls-files. Most repositories can
+// skip this process entirely, including the executable-bit check.
+fn encoded_queries(modified: const u8[:], attrs: const u8[:], config: const MoveConfig&,
+                   keep: u8[>..]&, args: u8[>..]&) {
+    var at = 0;
+    var encoded: u8[>..] = [];
+    for name in split(modified,'\x00') {
+        if name.len == 0 { continue; }
+        let start = at;
+        let filter = move_filter(attrs,at,name,config);
+        if filter.charset != 0 {
+            if args.len == 0 { args.append("ls-files\x00--stage\x00--debug\x00-z\x00--"); }
+            format(args,"\x00",name);
+            encoded.append(attrs[start..at]);
+        }
+    }
+    keep.append(attrs[at..]);
+    keep.append(encoded);
+}
+
 // In --debug output the five stat lines follow each NUL-terminated
 // name. Check their labels before using the size, as Git may change
 // the debug format. The optional fourth header field in our worker
 // record is this size. File names still start after the first tab.
-fn mode_entries(data: const u8[:], tracked: u8[>..]&) {
+fn sized_entries(data: const u8[:], tracked: u8[>..]&) {
     var p = 0;
     let labels = ["  ctime: ", "  mtime: ", "  dev: ", "  uid: ", "  size: "];
     while p < data.len {
@@ -145,9 +166,6 @@ fn tracked_result(root: const u8[:], row: const u8[:], tab: i64, filter: MoveFil
     if !clean_candidate(bytes,filter,unix::document_limit(),err) {
         return if err.len > 0 { TrackedResult.Error } else { TrackedResult.Skip };
     }
-    // Only porcelain knows whether core.fileMode made a permission
-    // change relevant. Entries with a recorded size came from that list.
-    if size_at < tab { return TrackedResult.Skip; }
     var id: u8[>..] = [];
     blob_name(bytes,oid.len,id);
     let hex = "0123456789abcdef";

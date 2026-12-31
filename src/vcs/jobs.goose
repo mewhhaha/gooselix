@@ -10,7 +10,7 @@ import vcs.submodules;
 
 enum Step {
     Idle, Head, Tree, Blob, Attributes, AutoCRLF,
-    Root, Drivers, Status, WarnedIndex, ModeIndex, ModulePaths, ModuleOptions, ModuleFiles, ModuleDrivers, ModuleStatus,
+    Root, Drivers, Status, WarnedIndex, SizedIndex, ModulePaths, ModuleOptions, ModuleFiles, ModuleDrivers, ModuleStatus,
     MoveAttributes, IndexBlobs, Complete,
 }
 root struct GitJob {
@@ -23,7 +23,7 @@ root struct GitJob {
     trusted: bool = false, success: bool = false,
     queries: u8[>..] = [], written: i64 = 0,
     warnings: u8[>..] = [], quotes: i64[>..] = [], tracked: u8[>..] = [],
-    move_attrs: u8[>..] = [], moves: MoveConfig = MoveConfig {},
+    move_attrs: u8[>..] = [], modified_len: i64 = 0, moves: MoveConfig = MoveConfig {},
     modules: Submodules = Submodules {},
     is_status: bool = false, have_listing: bool = false,
 }
@@ -53,6 +53,7 @@ fn cancel_job(job: GitJob&) {
     job.quotes.clear();
     job.tracked.clear();
     job.move_attrs.clear();
+    job.modified_len = 0;
     job.moves = MoveConfig {};
     job.modules.entries.clear();
     job.modules.names.clear();
@@ -176,22 +177,20 @@ fn query_blobs(job: GitJob&) {
 fn query_renames(job: GitJob&) {
     job.output.clear();
     job.written = 0;
-    let _ = index_queries(job.data, job.queries, true);
+    var modified: u8[>..] = [];
+    if job.tracked.len == 0 { job.quotes.clear(); }
+    modified_queries(job.data,job.warnings,job.quotes,modified);
+    job.modified_len = modified.len;
+    let _ = index_queries(job.data, job.queries, true, modified);
     tracked_queries(job.tracked,job.queries);
     if job.queries.len > 0 {
         optional_step(job, Step.MoveAttributes, MOVE_ATTRIBUTES);
     } else { query_blobs(job); }
 }
 
-fn after_index(job: GitJob&) {
+fn after_listing(job: GitJob&) {
     if have_submodules(job.cwd) { optional_step(job, Step.ModulePaths, SUBMODULE_PATHS); }
     else { query_renames(job); }
-}
-
-fn after_listing(job: GitJob&) {
-    var args: u8[>..] = [];
-    if mode_queries(job.data,args) { optional_step(job,Step.ModeIndex,args); }
-    else { after_index(job); }
 }
 
 fn query_module(job: GitJob&) {
@@ -231,9 +230,6 @@ fn status_response(job: GitJob&, code: i64) {
     } else if job.step == Step.WarnedIndex {
         if code != 0 || job.output.len != 0 { job.tracked.clear(); }
         after_listing(job);
-    } else if job.step == Step.ModeIndex {
-        if code == 0 { mode_entries(job.output,job.tracked); }
-        after_index(job);
     } else if job.step == Step.ModulePaths {
         if code == 0 { module_config(job.modules, job.output, true); }
         if job.modules.entries.len == 0 { query_renames(job); }
@@ -264,7 +260,15 @@ fn status_response(job: GitJob&, code: i64) {
         }
         query_module(job);
     } else if job.step == Step.MoveAttributes {
-        if code == 0 { job.move_attrs.append(job.output); }
+        var args: u8[>..] = [];
+        if code == 0 {
+            encoded_queries(job.queries[..job.modified_len], job.output, job.moves, job.move_attrs, args);
+        }
+        job.queries.clear();
+        if args.len > 0 { optional_step(job,Step.SizedIndex,args); }
+        else { query_blobs(job); }
+    } else if job.step == Step.SizedIndex {
+        if code == 0 { sized_entries(job.output,job.tracked); }
         query_blobs(job);
     } else if job.step == Step.IndexBlobs {
         if code != 0 { job.output.clear(); }

@@ -375,6 +375,41 @@ def check(reference_dir=None, moves=False):
                     working = f"\tmodified\t{name}\n" if changed else ""
                     compare(repo, f"{name!r} {label} {base!r} x={executable} ignore={ignore}", working, error)
 
+        # Git uses the platform's conversion library. Some recognized
+        # labels and byte sequences are rejected by the fork's decoder.
+        for rule, data in [
+            ("working-tree-encoding=UTF-32BE", b"\x00\x00\x00x"),
+            ("working-tree-encoding=CP437", b"new!"),
+            ("working-tree-encoding=EUC-CN", b"abc"),
+            ("working-tree-encoding=BIG5", b"\x80"),
+            ("-working-tree-encoding", b"new"),
+        ]:
+            for same_size in (True, False):
+                base = b"o" * (len(data) if same_size else len(data) + 1)
+                repo = create({"file.enc": base, "s": "base"})
+                os.utime(repo.root / "file.enc", ns=(1600000000000000000,) * 2)
+                repo.write("s", "staged")
+                repo.git("add", "file.enc", "s")
+                repo.write(".git/info/attributes", f"*.enc {rule}\n")
+                repo.write("file.enc", data)
+                expected = "" if same_size else "\tmodified\tfile.enc\n"
+                compare(repo, f"{rule} same_size={same_size}", expected + staged, io_error if same_size else "")
+
+        # A regular modification, an encoded one, an untracked rename
+        # target and a warning must retain their own attribute records.
+        repo = create({"a": "original", "b": "unchanged", "d": "€€", "s": "base", "z": "base"})
+        repo.write("s", "staged")
+        repo.git("add", "s")
+        repo.write(".git/info/attributes",
+                   "c working-tree-encoding=UTF-16LE\nd working-tree-encoding=UTF-16LE\n"
+                   "z working-tree-encoding=UTF-16LE\n")
+        (repo.root / "a").unlink()
+        repo.write("b", "changed!!")
+        repo.write("c", "original".encode("utf-16le"))
+        repo.write("d", b"\xff\xfe" + b"\xac\x20" * 2)
+        repo.write("z", "zz".encode("utf-16le"))
+        compare(repo, "mixed encoding checks", "\tmodified\tb\n\trenamed\ta -> c\n\tmodified\tz\n" + staged)
+
         for driver in ("clean", "process"):
             repo = create({"a": "original", ".gitattributes": "a filter=example\n"})
             repo.git("config", "filter.example." + driver, "touch .git/ran-driver\ncat")

@@ -28,7 +28,7 @@ fn label(kind: ChangeKind) -> const u8[:] {
 
 struct FileChange {
     path: const u8[:], from: const u8[:] = "", via: const u8[:] = "",
-    staged: ChangeKind, unstaged: ChangeKind,
+    staged: ChangeKind, unstaged: ChangeKind, mode_changed: bool = false,
 }
 
 fn change_kind(c: u8) -> ChangeKind {
@@ -46,7 +46,7 @@ fn change_kind(c: u8) -> ChangeKind {
 struct StatusMeta {
     mode: u8 = NO_REWRITE, oid: const u8[:] = "",
     head_mode: u8 = NO_REWRITE, head_oid: const u8[:] = "",
-    marker: i64 = -1, mode_changed: bool = false,
+    marker: i64 = -1,
 }
 
 fn entry_mode(raw: const u8[:]) -> u8 {
@@ -120,32 +120,34 @@ fn parse_status<F>(data: const u8[:]) -> bool {
             }
         }
         if y == 'A' { unstaged = ChangeKind.Untracked; }
-        let change = FileChange { path: path, from: original, staged: staged, unstaged: unstaged, .. };
+        let change = FileChange { path: path, from: original, staged: staged, unstaged: unstaged,
+                                  mode_changed: y == 'M' && mode == REGULAR &&
+                                                entry_mode(fields[5]) == REGULAR && fields[4] != fields[5], .. };
         let source_mode = if unstaged == ChangeKind.Untracked { NO_REWRITE } else { mode };
         let meta = StatusMeta { mode: source_mode, oid: fields[7], head_mode: entry_mode(fields[3]),
-                                head_oid: fields[6], marker: marker,
-                                mode_changed: y == 'M' && mode == REGULAR &&
-                                              entry_mode(fields[5]) == REGULAR && fields[4] != fields[5] };
+                                head_oid: fields[6], marker: marker };
         if !F(change, meta) { break; }
     }
     true
 }
 
-// Git can skip check-in conversion on a change to the executable bit.
-// Request the index stat size, which can differ from the blob's length
-// after CRLF or encoding conversion. Limit both the argv and file count.
-fn mode_queries(data: const u8[:], args: u8[>..]&) -> bool {
-    if find(data," 100644 100755 ") < 0 && find(data," 100755 100644 ") < 0 { return false; }
+// Git and gix can disagree even without a warning (such as a legacy
+// encoding unknown to gix). Check attributes for modified regular paths.
+// Skip paths already verified by the warning pass and bound the potential
+// ls-files arguments. Modified entries come first in the attribute query.
+fn modified_queries(data: const u8[:], warnings: const u8[:], quotes: const i64[:], out: u8[>..]&) {
+    if find(data,"M N... ") < 0 { return; }
     var count = 0;
     let valid = parse_status(data) { c, meta =>
-        if meta.mode_changed && args.len+c.path.len+1 <= 65536 && c.path.len < 4096 {
-            if count == 0 { args.append("ls-files\x00--stage\x00--debug\x00-z\x00--"); }
-            format(args,"\x00",c.path);
+        if c.unstaged == ChangeKind.Modified && meta.mode == REGULAR &&
+           meta.marker >= 0 && data[meta.marker] == 'M' && c.path.len < 4096 &&
+           out.len+c.path.len+1 <= 65536 && !mentioned(warnings,quotes,c.path) {
+            format(out,c.path,"\x00");
             count++;
         }
         count < 512
     };
-    valid && count > 0
+    if !valid { out.clear(); }
 }
 
 // An exact move can be resolved without fetching any blob data. Avoid
@@ -176,8 +178,9 @@ fn stage_pairs(data: const u8[:], sources: Rewrite[>..]&, targets: Rewrite[>..]&
 // Read the exact blobs identified in this status snapshot. An object ID
 // never needs path quoting or Git's newer NUL-delimited cat-file protocol.
 // The staged part of the batch is followed by the index-to-worktree part.
-fn index_queries(data: const u8[:], out: u8[>..]&, names: bool = false) -> bool {
+fn index_queries(data: const u8[:], out: u8[>..]&, names: bool = false, prefix: const u8[:] = "") -> bool {
     out.clear();
+    out.append(prefix);
     if !names {
         var before: Rewrite[>..] = [];
         var after: Rewrite[>..] = [];
@@ -457,7 +460,8 @@ fn check_tracked(root: const u8[:], tracked: const u8[:], attrs: const u8[:], at
         let index = status_index(working[..original],name,false);
         if index < 0 && result == TrackedResult.Changed && working.len < limit {
             working.push(FileChange { path:name, staged:ChangeKind.None, unstaged:ChangeKind.Modified, .. });
-        } else if index >= 0 && result == TrackedResult.Same && working[index].unstaged == ChangeKind.Modified {
+        } else if index >= 0 && result == TrackedResult.Same && !working[index].mode_changed &&
+                  working[index].unstaged == ChangeKind.Modified {
             working[index].unstaged = ChangeKind.None;
         }
     }
