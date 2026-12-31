@@ -7,6 +7,7 @@ ends once the visible text has syntax colors.
 """
 
 import argparse
+import functools
 import json
 import os
 from pathlib import Path
@@ -14,9 +15,10 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
-from screen import Session
+from screen import Session, children, memory
 
 ROOT = Path(__file__).resolve().parents[1]
 MIB = 1 << 20
@@ -91,6 +93,18 @@ static int insert_%d(struct table *t, const char *key, int value) {
 
 """),
     "json": ("large.json", None),
+    "markdown": ("large.md", """## Section %d
+
+Some *emphasis*, **strong** text and `code` with a [link](http://example.com/a).
+
+- one item
+- another `item` here
+
+```rust
+fn insert(x: usize) -> usize { x + 1 }
+```
+
+"""),
 }
 # One line that a window shows over many wrapped rows.
 LINES = {"ascii": "abcdefg hijklm ", "cjk": "漢字漢字字 ", "mixed": "红色α🙂a   "}
@@ -143,21 +157,23 @@ class Editor(Session):
         return lambda: position in self.status()
 
 
-def peak(pid):
-    """Peak memory of the editor and its workers in MiB."""
-    total = 0
-    pids = [str(pid)]
-    children = Path(f"/proc/{pid}/task/{pid}/children")
-    if children.exists():
-        pids += children.read_text().split()
-    for item in pids:
-        try:
-            for line in Path(f"/proc/{item}/status").read_text().splitlines():
-                if line.startswith("VmHWM"):
-                    total += int(line.split()[1]) / 1024
-        except FileNotFoundError:
-            pass
-    return total
+def peak(measure):
+    """Peak memory in MiB of the editor that MEASURE runs and of its children.
+    Looking takes time, so this session does not count for the others."""
+    used, done = [], threading.Event()
+
+    def watch():
+        while not done.wait(0.01):
+            used.append(sum(map(memory, children(os.getpid()))))
+
+    watcher = threading.Thread(target=watch)
+    watcher.start()
+    try:
+        measure()
+    finally:
+        done.set()
+        watcher.join()
+    return max(used)
 
 
 def wrapped(binary, root, name, text, env, keys):
@@ -173,7 +189,6 @@ def wrapped(binary, root, name, text, env, keys):
         out["move"] = statistics.median(moves)
         e.send(b"i")
         out["edit"] = statistics.median(e.key(b"x", e.at(f"1:{end + i + 1}"), "insert") for i in range(keys))
-        out["MiB"] = peak(e.process.pid)
     finally:
         e.close()
     return out
@@ -203,7 +218,6 @@ def session(binary, root, name, text, env, keys):
             samples.append(e.key(b"x", e.at(f"{row}:{column + 1}"), "insert"))
         out["edit"] = statistics.median(samples)
         out["edit max"] = max(samples)
-        out["MiB"] = peak(e.process.pid)
     finally:
         e.close()
     return out
@@ -250,7 +264,6 @@ def busy(binary, root, name, text, env, keys):
             out[where] = statistics.median(samples)
             out[where + " max"] = max(samples)
             out["move max"] = max(out.get("move max", 0), *moves)
-        out["MiB"] = peak(e.process.pid)
     finally:
         e.close()
     return out
@@ -290,8 +303,10 @@ def main():
                     measure = busy
                     serve(root, kind, env)
                 for binary in editors:
-                    runs = [measure(binary, root, name, text, env, args.keys) for _ in range(args.rounds)]
+                    run = functools.partial(measure, binary, root, name, text, env, args.keys)
+                    runs = [run() for _ in range(args.rounds)]
                     times = {key: statistics.median(run[key] for run in runs) for key in runs[0]}
+                    times["MiB"] = peak(run)
                     print(f"{kind:7} {size:5g} MiB  {binary.parent.name + '/' + binary.name:14}  " +
                           "  ".join(f"{key} {value:.1f}" for key, value in times.items()), flush=True)
 
