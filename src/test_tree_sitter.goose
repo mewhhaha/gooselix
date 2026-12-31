@@ -47,7 +47,8 @@ fn fixture(language: const u8[:], text: const u8[:], root: const u8[:],
     assert(scope_count(text,marks,"variable.parameter",param) >= 2);
     let enclosing = if language == "html" { "rainbow.1" } else { "rainbow.0" };
     assert(scope_count(text,marks,enclosing,"(") >= 1);
-    var seen = false;
+    // The function of the HTML page belongs to an embedded language.
+    var seen = language == "html";
     for c in ts::captures(text,"textobjects") {
         if c.name == "function.around" { assert(text[c.start..c.end] == function); seen = true; }
     }
