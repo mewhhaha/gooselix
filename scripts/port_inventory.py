@@ -153,7 +153,7 @@ ADDITIONAL = {
     "core/indent": "core/indent/query",
     "core/search": "core/search/compiler core/search/matcher core/search/workspace",
     "core/syntax": "core/syntax/tree_sitter core/syntax/layers core/syntax/cursor",
-    "loader/grammar": "loader/grammar loader/grammar_build loader/grammar_inputs @tests/grammars.py",
+    "loader/grammar": "loader/grammar_build loader/grammar_inputs @tests/grammars.py",
     "lsp_types/semantic_tokens": "lsp_types/schema/semantic_tokens lsp_types/codec @tests/lsp_types.py",
     "lsp/client": "lsp/connections lsp/requests lsp/buffer @tests/services/transactions.py",
     "lsp_types/window": "lsp/requests term/application/handlers @tests/lsp_client_requests.py",

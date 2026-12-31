@@ -12,8 +12,8 @@ fn mouse_capture(out: u8[>..]&, enable: bool) {
 }
 
 fn enter(out: u8[>..]&, mouse: bool, keyboard: i64 = 0) {
-    // Alternate screen, no autowrap, bracketed paste, focus reporting.
-    out.append("\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[?2004h\x1b[?1004h\x1b[2J\x1b[H");
+    // Alternate screen, bracketed paste, focus reporting.
+    out.append("\x1b[?1049h\x1b[?25l\x1b[?2004h\x1b[?1004h\x1b[2J\x1b[H");
     probe_terminal(out,keyboard);
     if mouse { mouse_capture(out,true); }
 }
@@ -22,7 +22,7 @@ fn leave(out: u8[>..]&) {
     if protocol.synchronized_output { out.append("\x1b[?2026l"); }
     if protocol.mouse_active { mouse_capture(out,false); }
     restore_protocol(out);
-    out.append("\x1b[?1004l\x1b[?2004l\x1b[?7h\x1b[0m\x1b[0 q\x1b[?25h\x1b[?1049l");
+    out.append("\x1b[?1004l\x1b[?2004l\x1b[0m\x1b[0 q\x1b[?25h\x1b[?1049l");
 }
 
 fn ansi_position(out: u8[>..]&, x: i64, y: i64) {
