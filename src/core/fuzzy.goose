@@ -35,6 +35,7 @@ root struct Matcher {
     bonus: i64[>..] = [],
     row: Score[>..] = [],
     masks: u64[>..] = [], sparse: Sparse[>..] = [],
+    glyphs: Glyph[>..] = [],
     parents: i64[>..] = [],
     positions: i64[>..] = [],
     paths: bool = false,
@@ -124,6 +125,7 @@ fn add_atom(m: Matcher&, raw: const u8[:], syntax: bool) {
 fn parse(m: Matcher&, query: const u8[:], paths: bool = false, syntax: bool = true) {
     m.needle.clear();
     m.masks.clear();
+    m.glyphs.clear();
     init_ascii();
     m.atoms.clear();
     m.paths = paths;
@@ -455,6 +457,60 @@ fn sparse_ascii(m: Matcher&, label: const u8[:], fold: bool, first: i64, past: i
     top
 }
 
+// Non-ASCII completion labels often reuse the same script and suffixes.
+// Cache scalar properties per pattern, never whole labels or boundaries.
+struct Glyph { ch: i32 = -1, folded: i32 = 0, category: u8 = 0, attrs: i32 = 0 }
+
+fn class_index(ch: i64, paths: bool) -> u8 {
+    let kinds = [Class.Space,Class.NonWord,Class.Delimiter,Class.Lower,Class.Upper,Class.Letter,Class.Number];
+    let category = classify(ch,paths,false);
+    for kind,i in kinds { if category == kind { return i as u8; } }
+    0
+}
+
+fn prepare_one(m: Matcher&, label: const u8[:], atom: Atom) -> bool {
+    m.chars.clear();
+    m.normalized.clear();
+    m.bonus.clear();
+    if m.glyphs.len == 0 { m.glyphs.resize(64,Glyph {}); }
+    let base = if m.paths { 128 } else { 0 };
+    var prior = ascii_classes[base + (if m.paths { '/' } else { ' ' })];
+    var ascii_bases = true;
+    var p = 0;
+    while p < label.len {
+        let byte = label[p];
+        var category: u8 = 0;
+        if byte < 128 {
+            category = ascii_classes[base+byte];
+            m.chars.push(byte);
+            m.normalized.push(if atom.fold && byte >= 'A' && byte <= 'Z' { byte+32 } else { byte });
+            if p+1 == label.len || label[p+1] < 128 {
+                p += if byte == '\r' && p+1 < label.len && label[p+1] == '\n' { 2 } else { 1 };
+            } else if hx::single_scalar_after(label,p+1,hx::unicode_attrs(byte)) { p++; }
+            else { p = hx::next_grapheme(label,p,true); }
+        } else {
+            ascii_bases = false;
+            let ch,next = hx::decode_char(label,p);
+            let slot .= m.glyphs[ch&63];
+            if slot.ch != ch {
+                slot.ch = ch as i32;
+                slot.attrs = hx::unicode_attrs(ch) as i32;
+                slot.category = class_index(ch,m.paths);
+                let c = if atom.normalize { normalize(ch) } else { ch };
+                slot.folded = (if atom.fold { hx::simple_case_fold(c) } else { c }) as i32;
+            }
+            category = slot.category;
+            m.chars.push(ch);
+            m.normalized.push(slot.folded);
+            if (byte&192) != 128 && hx::single_scalar_after(label,next,slot.attrs) { p = next; }
+            else { p = hx::next_grapheme(label,p,true); }
+        }
+        m.bonus.push(ascii_weights[base/2+8*prior+category]);
+        prior = category;
+    }
+    ascii_bases
+}
+
 // Derive the ASCII lookups from the Unicode scorer so path separators
 // and boundary weights have one definition.
 var ascii_classes: u8[256] = [0;256];
@@ -466,10 +522,7 @@ fn init_ascii() {
     let kinds = [Class.Space,Class.NonWord,Class.Delimiter,Class.Lower,Class.Upper,Class.Letter,Class.Number];
     for p in 2 {
         for c in 128 {
-            let category = classify(c,p == 1,false);
-            for kind,i in kinds {
-                if kind == category { ascii_classes[p*128+c] = i as u8; break; }
-            }
+            ascii_classes[p*128+c] = class_index(c,p == 1);
         }
         for left,i in kinds {
             for right,j in kinds { ascii_weights[p*64+i*8+j] = bonus_for(left,right,p == 1) as u8; }
@@ -606,17 +659,20 @@ fn ascii_score(m: Matcher&, label: const u8[:], fold: bool, single_line: bool) -
 fn score(m: Matcher&, label: const u8[:], trace: bool = false, single_line: bool = false) -> i64 {
     if trace { m.positions.clear(); }
     if m.atoms.len == 0 { return 0; }
-    if !trace && m.atoms.len == 1 && m.atoms[0].kind == Kind.Fuzzy && !m.atoms[0].invert {
-        let value = ascii_score(m,label,m.atoms[0].fold,single_line);
-        if value != -2 { return if m.atoms[0].unicode { -1 } else { value }; }
-    }
-    prepare(m,label,trace);
     // Utf32Str::new falls back to ASCII when every grapheme starts
     // with an ASCII scalar. Utf32String retains the original pattern
     // type, so e + a combining mark is still a Unicode needle.
     var ascii_bases = true;
-    if m.chars.len != label.len {
-        for c in m.chars { if c >= 128 { ascii_bases = false; break; } }
+    let single = !trace && m.atoms.len == 1 && m.atoms[0].kind == Kind.Fuzzy && !m.atoms[0].invert;
+    if single {
+        let value = ascii_score(m,label,m.atoms[0].fold,single_line);
+        if value != -2 { return if m.atoms[0].unicode { -1 } else { value }; }
+        ascii_bases = prepare_one(m,label,m.atoms[0]);
+    } else {
+        prepare(m,label,trace);
+        if m.chars.len != label.len {
+            for c in m.chars { if c >= 128 { ascii_bases = false; break; } }
+        }
     }
     m.length = m.chars.len;
     var total = 0;
@@ -625,10 +681,12 @@ fn score(m: Matcher&, label: const u8[:], trace: bool = false, single_line: bool
             if atom.invert { continue; }
             return -1;
         }
-        m.normalized.clear();
-        for ch in m.chars {
-            let c = if atom.normalize { normalize(ch) } else { ch };
-            m.normalized.push(if atom.fold { hx::simple_case_fold(c) } else { c });
+        if !single {
+            m.normalized.clear();
+            for ch in m.chars {
+                let c = if atom.normalize { normalize(ch) } else { ch };
+                m.normalized.push(if atom.fold { hx::simple_case_fold(c) } else { c });
+            }
         }
         let needle = m.needle[atom.start..atom.end];
         let ascii = m.chars.len == label.len;

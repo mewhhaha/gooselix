@@ -32,7 +32,7 @@ RUN_FLAGS := --allow-files / --allow-env '*' --
 PGO := $(BUILD)/pgo
 VARIANTS := $(BUILD)/native $(PGO)/instrumented $(PGO)
 
-.PHONY: FORCE all xtask docgen bootstrap clean check run test test-buffers bench-words bench-cursor bench-latency test-large test-limits test-grammars test-grammars-extended test-grammars-all install
+.PHONY: FORCE all xtask docgen bootstrap clean check run test test-buffers bench-words bench-completions bench-cursor bench-latency test-large test-limits test-grammars test-grammars-extended test-grammars-all install
 .DELETE_ON_ERROR:
 all: $(BUILD)/gooselix $(BUILD)/hx
 
@@ -190,6 +190,9 @@ test-buffers: all
 
 bench-words: $(BUILD)/test_word_perf
 	$(BUILD)/test_word_perf $(RUN_FLAGS)
+
+bench-completions: $(BUILD)/test_completion_perf
+	$< $(RUN_FLAGS)
 
 bench-cursor: $(BUILD)/test_cursor_perf
 	$<

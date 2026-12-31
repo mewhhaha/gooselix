@@ -223,6 +223,13 @@ struct DisplayCell {
     after: i64, width: i64, word: bool,
 }
 
+inline fn single_scalar_after(text: const u8[:], next: i64, attr: i64) -> bool {
+    if (attr&15) != ucd::GCB_OTHER { return false; }
+    if next == text.len || text[next] < 128 { return true; }
+    let right = unicode_attrs(char_at(text,next));
+    (right&15) == ucd::GCB_OTHER && ((right>>4)&3) != ucd::INCB_CONSONANT
+}
+
 inline fn display_cell(text: const u8[:], pos: i64, column: i64, tab_width: i64,
                        aligned: bool = true) -> DisplayCell {
     let first = text[pos];
@@ -232,17 +239,10 @@ inline fn display_cell(text: const u8[:], pos: i64, column: i64, tab_width: i64,
     }
     let ch,next = decode_char(text,pos);
     let attr = unicode_attrs(ch);
-    if (attr&15) == ucd::GCB_OTHER && (first&192) != 128 {
-        var single = next == text.len || text[next] < 128;
-        if !single {
-            let right = unicode_attrs(char_at(text,next));
-            single = (right&15) == ucd::GCB_OTHER && ((right>>4)&3) != ucd::INCB_CONSONANT;
-        }
-        if single {
-            let category = (attr>>16)&31;
-            let word = ch == '_' || (attr&128) != 0 || (category >= 9 && category <= 11);
-            return DisplayCell { next, max(1,(attr>>13)&3), word };
-        }
+    if (first&192) != 128 && single_scalar_after(text,next,attr) {
+        let category = (attr>>16)&31;
+        let word = ch == '_' || (attr&128) != 0 || (category >= 9 && category <= 11);
+        return DisplayCell { next, max(1,(attr>>13)&3), word };
     }
     let after = next_grapheme(text,pos,aligned);
     DisplayCell { after, grapheme_width(text,pos,column,tab_width,after), char_is_word(ch) }

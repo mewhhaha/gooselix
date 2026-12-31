@@ -1,4 +1,5 @@
 import os;
+import core.chars;
 import core.fuzzy;
 import term.ui.picker_match;
 
@@ -50,6 +51,61 @@ fn score_inputs() {
             for p in positions { format(result,",",p); }
             print(result);
         } else { print(fuzzy::score(matcher,label)); }
+    }
+}
+
+// Compare cached scalar properties and cluster boundaries with the
+// general scorer. Adjacent labels share a matcher, including after a
+// change in normalization, path or case options.
+fn unicode_tests() {
+    var m = fuzzy::Matcher {};
+    var reference = fuzzy::Matcher {};
+    var label: u8[>..] = [];
+    fn compare() {
+        let atom = m.atoms[0];
+        let bases = fuzzy::prepare_one(m,label,atom);
+        fuzzy::prepare(reference,label,false);
+        assert(m.chars == reference.chars && m.bonus == reference.bonus);
+        var ascii = true;
+        for c,i in reference.chars {
+            if c >= 128 { ascii = false; }
+            let ch = if atom.normalize { fuzzy::normalize(c) } else { c };
+            assert(m.normalized[i] == (if atom.fold { hx::simple_case_fold(ch) } else { ch }));
+        }
+        assert(bases == ascii && reference.chars.len == m.normalized.len);
+    }
+    fuzzy::parse(m,"a");
+    for cp in 0..0x110000 {
+        if cp >= 0xd800 && cp <= 0xdfff { continue; }
+        label.clear();
+        label.push('a');
+        push_utf8(label,cp);
+        label.append("β");
+        compare();
+    }
+    let parts = ["x","_","\r","\n",":",",","/","Φ","φ","ς","Σ","中","ß","é","É","猫","東京",
+                 "🇯🇵","🇮","👩‍💻","🏽","👍","ب","क्ष","क","्","é","́","️","‍","각","악","1"];
+    for query in ["a","xé","xÉ","é","él","a猫","Σ","σ","ς","👩","👍","é","e","1","中"] {
+        for mode in 4 {
+            m.prefer_prefix = mode%2 == 0;
+            fuzzy::parse(m,query,mode >= 2,false);
+            reference.paths = m.paths;
+            for a in parts {
+                for b in parts {
+                    label.clear();
+                    label.append(a);
+                    label.append(b);
+                    label.append(query);
+                    label.append(a);
+                    compare();
+                    if !m.paths {
+                        let fast = fuzzy::score(m,label);
+                        let n = m.length;
+                        assert(fuzzy::score(m,label,true) == fast && (fast < 0 || m.length == n));
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -142,6 +198,7 @@ fn sparse_tests() {
 fn main() {
     if arg_count() > 1 { score_inputs(); return; }
     single_tests();
+    unicode_tests();
     single_line_tests();
     sparse_tests();
     stream_tests();
