@@ -101,6 +101,7 @@ test: check all $(TESTS) $(BUILD)/xtask
 	$(PYTHON) -B tests/workspace_trust.py --binary $(BUILD)/test_core_walk
 	$(PYTHON) -B tests/core_parity.py
 	$(PYTHON) -B tests/core_branch_search.py
+	$(PYTHON) -B tests/search_commands.py
 	$(PYTHON) -B tests/core_prompt.py
 	$(PYTHON) -B tests/core_workspace.py
 	$(PYTHON) -B tests/windows.py

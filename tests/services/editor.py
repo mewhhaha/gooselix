@@ -158,8 +158,16 @@ class Motions(Sandbox):
         self.file("config/helix/languages.toml", b"[[language]]\nname='rust'\n"
                   b"word-completion.enable=false\npath-completion=false\n")
         rust = self.file("example.rs", b"shar\n")
-        result = self.snapshot("A<C-x>", rust.name, other.name)
-        self.assertEqual(result["status"], "No completions available")
+        # A server that never finishes starting must not hold up the answer.
+        server = self.file("bin/rust-analyzer", b"#!/bin/sh\nexec sleep 10\n")
+        server.chmod(0o755)
+        for path in (self.env["PATH"], f"{server.parent}:{self.env['PATH']}"):
+            self.env["PATH"] = path
+            result = self.snapshot("A<C-x>", rust.name, other.name)
+            self.assertEqual(result["status"], "No completions available")
+        self.file("config/helix/languages.toml", b"[[language]]\nname='rust'\n")
+        result = self.snapshot("A<C-x><C-n><ret><esc>", rust.name, other.name)
+        self.assertEqual(result["text"], "sharedword\n")
 
     def test_local_completion(self):
         path = self.file("file.txt", b"prefix\npr\n")

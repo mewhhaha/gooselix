@@ -294,7 +294,7 @@ def window_sequences(count=4600, seed=2772):
 
 def build(source, work, oracle=ORACLE, expose=()):
     tree = work / "helix"
-    shutil.copytree(source, tree, ignore=shutil.ignore_patterns(".git", "target"))
+    shutil.copytree(source, tree, ignore=shutil.ignore_patterns(".git", "target", "grammars"))
     app = tree / "helix-term/src/application.rs"
     text = app.read_text()
     for item in ("fn handle_terminal_event(", *expose):

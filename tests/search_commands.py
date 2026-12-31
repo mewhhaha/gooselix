@@ -1,7 +1,21 @@
-"""Exercise Helix's search commands on directed, multilingual selections."""
+"""Exercise Helix's search commands on directed, multilingual selections.
 
+windows.py replays the generated sessions. Run this file for searches in
+documents where the pinned Rust engine loses a match.
+"""
+
+import argparse
+import json
+import os
+from pathlib import Path
 import random
+import subprocess
+import sys
+import tempfile
 
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import differential as d
 from unicode_editing import GROUPS, state
 
 PATTERNS = [
@@ -102,3 +116,64 @@ def open_regex_prompts(seed=38417, count=16384):
         # A non-editing final key leaves the preview visible. It also
         # forces the driver to finish any outstanding scan before return.
         yield dict(spec, keys=command + pattern + "<left>")
+
+
+# core_branch_search.py explains both defects. The first document loses the
+# match crossing a chunk boundary while iterating over all matches. A new
+# search from the preceding match still finds it. The third and later ones
+# lose the span with the given index if a later match follows it.
+LOSSY = [
+    (r"HTTP|https?://", "_" * 699 + "HTTP https://" + "_" * 700, [(699, 703), (704, 712)], 1),
+    (r"HTTP|https?://", "_" * 720 + "HTTP https://" + "_" * 700, [(720, 724), (725, 733)], None),
+    (r"((?:ab|ac)(A?))*a", "-abA\na-", [(1, 2), (5, 6)], 0),
+    (r"(?s)(?:a.{0,2})*([ab]+)", "-a私私私a-", [(1, 2), (11, 12)], 0),
+    (r"(?:abc)*a", "-abca abc a-", [(1, 5), (6, 7), (10, 11)], 1),
+]
+# Keys before the search and the number of bytes they add at the start.
+EDITS = [("", 0), ("i__<esc>", 2), ("i__<esc>u", 0), ("i__<esc>uU", 2), ("i<ret><esc>", 1)]
+
+
+def boundary_sessions():
+    """Yield each session with its selections in Gooselix and in the reference."""
+    for pattern, text, spans, lost in LOSSY:
+        crossing = pattern.startswith("HTTP")
+        for edit, added in EDITS:
+            want = [[a + added, b + added] for a, b in spans]
+            kept = [span for i, span in enumerate(want) if i != lost]
+            first = want if crossing else kept
+            for command, found, reference in [
+                ("%s{}<ret>", want, kept),
+                ("gg/{}<ret>", want[:1], first[:1]),
+                ("gg/{}<ret>n", want[1:2], first[1:2] or first),
+                ("gegl?{}<ret>", want[-1:], kept[-1:]),
+                # The search ends before the match that hides the lost one.
+                ("gegl?{}<ret>N", want[-2:-1], kept[-1:] if crossing and lost else want[-2:-1]),
+            ]:
+                keys = edit + command.format(pattern)
+                yield dict(input=text, ranges=[[0, 0]], primary=0, keys=keys), found, reference
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--reference", type=Path, help="Checkout of mewhhaha/helix")
+    args = parser.parse_args()
+    cases, expected, lossy = zip(*boundary_sessions())
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp)
+        oracle = d.build(args.reference.resolve(), work) if args.reference else None
+        os.environ["HOME"] = tmp
+        output = subprocess.check_output(
+            [ROOT / "build/test_cases", "--allow-files", "/", "--allow-env", "*", "--"],
+            cwd=work, input=d.wire(cases),
+        )
+        rows = [json.loads(line) for line in output.splitlines()]
+        for case, got, want in zip(cases, rows, expected, strict=True):
+            assert got["selections"] == want and not got["error"], (case["keys"], got["selections"], want)
+        if oracle:
+            for case, got, want in zip(cases, d.reference(oracle, list(cases), work), lossy, strict=True):
+                assert got["selections"] == want, (case["keys"], got["selections"], want)
+    print(f"{len(cases)} searches around matches lost by the reference passed")
+
+
+if __name__ == "__main__":
+    main()
