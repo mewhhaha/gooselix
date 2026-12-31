@@ -41,6 +41,12 @@ fn main() {
             }
         } else if op == 'f' || op == 'd' {
             let _ = uri::from_file_path(text,out,op == 'd');
+        } else if op == 'c' { let _ = path::canonicalize(text,out); }
+        else if op == 'r' {
+            var cwd: u8[>..] = [];
+            var short: u8[>..] = [];
+            assert(path::working_dir(cwd));
+            out.append(path::display(text,cwd,short));
         } else { assert(false); }
         out.push(0);
     }

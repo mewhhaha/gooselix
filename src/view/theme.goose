@@ -47,10 +47,7 @@ fn theme_directory(out: ThemeDirectory[>..]&, root: const u8[:], subdir: const u
 
 fn theme_directories(out: ThemeDirectory[>..]&) {
     var config: u8[>..] = [];
-    if !env("XDG_CONFIG_HOME",config) || config.len == 0 || config[0] != '/' {
-        config.clear();
-        if env("HOME",config) && config.len > 0 { config.append("/.config"); }
-    }
+    let _ = path::config_base(config);
     theme_directory(out,config,"/helix/themes");
     theme_directory(out,config,"/gooselix/themes");
     for &entry in runtime::roots() { theme_directory(out,entry.path,"/themes"); }

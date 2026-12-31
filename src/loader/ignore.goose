@@ -298,7 +298,8 @@ fn initial_rules(r: Rules&, root: const u8[:], original: const u8[:]) -> i64 {
     let _ = env("HOME",home);
     if !env("XDG_CONFIG_HOME",xdg) || xdg.len == 0 { path::join(home,".config",xdg); }
     if r.options.helix_ignore {
-        path::join(xdg,"helix/ignore",file);
+        let _ = path::config_base(file);
+        file.append("/helix/ignore");
         load_rules(r,file,-1,CUSTOM);
         file.clear();
     }

@@ -119,6 +119,12 @@ Language detection, file operations and workspace trust use the default `globset
 
 The language loader indexes file patterns by two bytes of a required literal. For a suffix, it checks the last two path bytes. For an interior literal, it scans the path once and visits each matching group once. Shorter patterns remain in a fallback list. The full matcher verifies each candidate, so a hash collision cannot select the wrong language. The longest matching pattern wins, with the last definition taking priority on a tie. Extension and shebang lookups follow if no pattern matched.
 
+Three results of the fork depend on state that it fails to clean up. Gooselix does not copy them.
+
+* A `:goto` that is rejected on Enter, such as `:goto x` or `:goto 1 2`, leaves its saved selection behind. The next time the prompt contains `:goto` without a number, the fork restores that old selection.
+* Jumping from Insert mode uses positions that were not mapped through the text typed since the last undo checkpoint, so `jump_backward` can land in the wrong place or select half a word.
+* Closing the last view with `wclose` removes it from the tree before the application exits. More keys in the same batch of input make the fork panic.
+
 Grapheme data follows Unicode 17.0. Cell widths follow the editor's `unicode-width` 0.1.12 with Unicode 15.1 data. Hard wrapping uses the separate 0.2.0 scalar widths used by `textwrap` 0.16.2. They differ for 24 characters, including the soft hyphen and Khmer punctuation. The reflow algorithm retains the current candidates for the lowest-cost line. Two bitsets record the starting byte of each word and its best predecessor. Each sequence is nondecreasing, so setting bit `index + value` preserves duplicates and uses at most two bits per input byte plus a sentinel. A backward pass follows the winning choices, then a forward pass emits the lines. The regex tables use the fork's pinned `regex-syntax` 0.8.11 data. See `src/core/LICENSE.unicode` and `src/core/search/LICENSE.regex`.
 
 ## Verification

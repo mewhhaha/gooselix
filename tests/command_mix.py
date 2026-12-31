@@ -119,3 +119,21 @@ def closed_views():
                                keys=layout + entry + close + end, commands=True)
     for keys in ["c<C-q>q<esc>.", ":vsplit<ret>c<C-q>q<esc>..", "cq<C-e><esc>.", "cq<C-e><esc>.l", "ms<ret>", "vlms<ret>u"]:
         yield dict(input="abc def\nxyz\n", ranges=[[3, 5]], primary=0, keymap=keymap, keys=keys)
+
+
+def remembered_columns():
+    """Every static command between vertical motions that keep the column."""
+    rng = random.Random(515)
+    keys, keymap = bindings()
+    text = "a long (first) line\n\nif x {\n\tb  = \"cé\"\n}\n\nthe last line, too\nz\n"
+    size = len(text.encode())
+    # Start at both ends of the document, on blank and short lines and
+    # with a backward range that covers several lines.
+    starts = [[(0, 0)], [(12, 13)], [(20, 20)], [(27, 28)], [(size, size)], [(size - 1, size)],
+              [(size - 5, size - 6)], [(30, 3)], [(8, 9), (47, 48)]]
+    for name in COMMANDS:
+        key = "Q" + keys[name] + argument(rng, name)
+        for ranges in starts:
+            for before, count, after in [("j", "", "k"), ("k", "", "j"), ("<C-d>", "", "<C-u>"), ("vj", "2", "j")]:
+                yield dict(input=text, ranges=[list(r) for r in ranges], primary=len(ranges) - 1,
+                           keymap=keymap, keys=before + count + key + after)

@@ -16,10 +16,7 @@ import term.settings;
 enum Status { Trusted, Untrusted, Stale, Excluded }
 
 fn storage(root: const u8[:], out: u8[>..]&) -> bool {
-    if !env("XDG_DATA_HOME",out) || out.len == 0 {
-        if !env("HOME",out) || out.len == 0 { return false; }
-        out.append("/.local/share");
-    }
+    if !path::base_dir("XDG_DATA_HOME",".local/share",out) { return false; }
     out.append("/helix/workspace_trust/");
     wrt::sha256_hex(root,out);
     return true;

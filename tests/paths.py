@@ -1,13 +1,22 @@
 """Replay helix-stdx path, environment and URL conversions on Linux."""
 import argparse
 import hashlib
+import os
 from pathlib import Path
+import pwd
 import random
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 DIGEST = "3b83ecaa81fc4cd8dd89f5b335dbd97fb6b743c8b4c2ba9f571d3ee550534d2d"
+HOMES = {
+    "/home/person": "67e06a541e5e0619bed6e9e16fd73d89f08004cb3630bc1f7527ed71af46d1cd",
+    "/home/person//": "67e06a541e5e0619bed6e9e16fd73d89f08004cb3630bc1f7527ed71af46d1cd",
+    "/": "d30bf8bb6fb1614be39761b97cdf6d8a90d63d443bfd1bdd5005b0df0d7c3fa7",
+    "/usr/lib/a": "94c6e46a66b69c4df65971e64bc3be980774605ced81bf9a4bf273919130d4b6",
+    "rel": "af642ac106441266906ee7ddd0664ccf88a99753ca2c93fb789acc49bbd69fcd",
+}
 ENV = {"HOME": "/home/person", "FOO": "foo", "EMPTY": "", "DATA": "path/to/数据",
        "TEXT": "$FOO", "école": "school", "LANG": "C.UTF-8"}
 ADAPTER = r"""
@@ -43,6 +52,8 @@ fn main() {
                            else { Url::from_directory_path(text) };
                 if let Ok(url) = item { out.extend_from_slice(url.as_str().as_bytes()); }
             }
+            "c" => out.extend_from_slice(path::canonicalize(text).as_os_str().as_bytes()),
+            "r" => out.extend_from_slice(path::get_relative_path(std::path::Path::new(text)).as_os_str().as_bytes()),
             _ => unreachable!(),
         }
         out.push(0);
@@ -84,15 +95,45 @@ def cases():
         yield "u" + "file://" + value
 
 
+def home_cases():
+    """Expand and fold the home directory, which need not be a clean path."""
+    for path in [".", "..", "/", "~", "~/", "~//a//b/", "~/./a/../b", "~/../..", "~a/b", "a/~/b", "~/~", "./~",
+                 "a//b/./c/", "../../../x", "/usr/lib", "/usr/lib/", "/usr/lib/a/b", "/usr/libx", "/usr/lib/../lib/x",
+                 "/usr", "/usr/share//x", "/home/person", "/home/person/", "/home/person/a/b.c", "/home/personal/a",
+                 "/root/a", "/rel/a", "rel/a"]:
+        yield "c" + path
+        # The editor only displays canonical absolute paths.
+        if path.startswith("/") and "//" not in path and ".." not in path and (path == "/" or path[-1] != "/"):
+            yield "r" + path
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference-dir", type=Path, help="target/debug/deps from the reference editor")
     args = parser.parse_args()
-    items = list(cases())
+    count = compare(list(cases()), ENV, DIGEST, args)
+    for home, digest in HOMES.items():
+        env = ENV | {"HOME": home}
+        count += compare(list(home_cases()), env, digest, args)
+    # Without a usable HOME both editors ask for the account's directory.
+    account = pwd.getpwuid(os.getuid()).pw_dir
+    for env in [{"LANG": "C.UTF-8"}, {"LANG": "C.UTF-8", "HOME": ""}]:
+        assert run(["c~/x", "r" + account + "/y"], env) == f"{account}/x\0~/y\0".encode()
+        count += 2
+    print(f"{count} path, environment and URI cases passed")
+
+
+def run(items, env):
     data = ("\0".join(items) + "\0").encode()
-    got = subprocess.check_output([ROOT / "build/test_paths", "--allow-env", "*", "--"],
-                                  env=ENV, input=data)
+    got = subprocess.check_output([ROOT / "build/test_paths", "--allow-files", "/", "--allow-env", "*", "--"],
+                                  env=env, input=data, cwd="/usr/lib")
     assert got.count(b"\0") == len(items)
+    return got
+
+
+def compare(items, env, digest, args):
+    data = ("\0".join(items) + "\0").encode()
+    got = run(items, env)
     if args.reference_dir:
         deps = args.reference_dir.resolve()
         lib = max(deps.glob("libhelix_stdx-*.rlib"), key=lambda p: p.stat().st_mtime)
@@ -100,7 +141,7 @@ def main():
             exe = Path(work) / "stdx"
             subprocess.run(["rustc", "--edition=2021", "-O", "-", "-L", f"dependency={deps}",
                             "--extern", f"helix_stdx={lib}", "-o", exe], input=ADAPTER.encode(), check=True)
-            expected = subprocess.check_output([exe], input=data, env=ENV)
+            expected = subprocess.check_output([exe], input=data, env=env, cwd="/usr/lib")
             errors = {}
             for case, want, result in zip(items, expected.split(b"\0")[:-1], got.split(b"\0")[:-1], strict=True):
                 if want != result:
@@ -109,9 +150,9 @@ def main():
                         print(repr(case), "expected", want, "got", result)
                     errors[case[0]] = n + 1
             assert not errors, errors
-    digest = hashlib.sha256(got).hexdigest()
-    assert digest == DIGEST, (digest, "Rerun with --reference-dir to compare records")
-    print(f"{len(items)} path, environment and URI cases passed")
+    actual = hashlib.sha256(got).hexdigest()
+    assert actual == digest, (env, actual, "Rerun with --reference-dir to compare records")
+    return len(items)
 
 
 if __name__ == "__main__":

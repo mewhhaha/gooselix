@@ -51,11 +51,7 @@ fn project_config(cwd: const u8[:], file: const u8[:], out: u8[>..]&) {
 
 fn user_paths(out: u8[>..]&) {
     var config: u8[>..] = [];
-    if !env("XDG_CONFIG_HOME",config) || config.len == 0 || config[0] != '/' {
-        config.clear();
-        if !env("HOME",config) || config.len == 0 || config[0] != '/' { return; }
-        config.append("/.config");
-    }
+    if !path::config_base(config) { return; }
     for rel in ["helix/languages.toml","gooselix/languages.toml"] {
         var path: u8[>..] = [];
         path::join(config,rel,path);

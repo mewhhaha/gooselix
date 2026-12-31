@@ -131,8 +131,10 @@ fn range_to_target(text: const u8[:], origin: Range, forward: bool, to_end: bool
 
 fn move_word(text: const u8[:], r: Range, count: i64, forward: bool, to_end: bool,
              kind: i64, extend: bool) -> Range {
-    if (forward && r.head >= text.len) || (!forward && r.head <= 0) { return r; }
     let pos = cursor(text, r);
+    if (forward && r.head >= text.len) || (!forward && r.head <= 0) {
+        return if extend { put_cursor(text, r, pos, true) } else { r };
+    }
     var result = with_direction(range(pos, next_grapheme(text, pos)), forward);
     for _ in count {
         let next = range_to_target(text, result, forward, to_end, kind);
@@ -224,7 +226,11 @@ fn move_words(text: const u8[:], ranges: Range[:], count: i64, forward: bool, to
     for i in ranges.len {
         let index = if forward { i } else { ranges.len-1-i };
         let r = ranges[index];
-        if (forward && r.head >= text.len) || (!forward && r.head <= 0) { continue; }
+        if (forward && r.head >= text.len) || (!forward && r.head <= 0) {
+            // Extending still places the cursor, which drops its column.
+            if extend { ranges[index] = put_cursor(text,r,cursor(text,r,true),true,true); }
+            continue;
+        }
         let pos = cursor(text,r,true);
         let start = with_direction(range(pos,next_grapheme(text,pos,true)),forward);
         let next = scan_motion(text,window,start,count);

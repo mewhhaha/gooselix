@@ -10,20 +10,12 @@ struct Root { path: u8[..4096] = "" }
 var search: Root[>..] = [];
 var initialized = false;
 
-fn configuration(out: u8[>..]&) -> bool {
-    if env("XDG_CONFIG_HOME",out) && out.len > 0 && out[0] == '/' { return true; }
-    out.clear();
-    if !env("HOME",out) || out.len == 0 || out[0] != '/' { return false; }
-    out.append("/.config");
-    true
-}
-
 fn installation(out: u8[>..]&) -> bool {
     for name in ["GOOSELIX_RUNTIME","HELIX_RUNTIME"] {
         var dir: u8[>..] = [];
         if env(name,dir) && dir.len > 0 { return path::canonicalize(dir,out); }
     }
-    if !configuration(out) { return false; }
+    if !path::config_base(out) { return false; }
     out.append("/gooselix/runtime");
     true
 }
@@ -49,7 +41,7 @@ fn roots() -> const Root[:] {
         initialized = true;
         environment_root("GOOSELIX_RUNTIME");
         var config: u8[>..] = [];
-        if configuration(config) {
+        if path::config_base(config) {
             add_root(config,"gooselix/runtime");
             add_root(config,"helix/runtime");
         }

@@ -147,6 +147,7 @@ python3 scripts/differential.py ../helix --commands --windows --random 12000 --s
 python3 scripts/differential.py ../helix --commands --windows --random 31000 --seed 114407 --insert 31000 --insert-seed 118745 --jobs 2
 python3 scripts/differential.py ../helix --commands --windows --random 34000 --seed 1552047 --insert 34000 --insert-seed 1788869 --jobs 2
 python3 scripts/differential.py ../helix --commands --windows --random 45000 --seed 801689 --insert 48000 --insert-seed 1234892 --jobs 2
+python3 scripts/differential.py ../helix --commands --windows --random 45000 --seed 20261231 --insert 48000 --insert-seed 31122026 --jobs 2
 ```
 
 This optional script exposes the Rust terminal key handler in a temporary source copy. It creates a new application for each input with language servers and word completion disabled. It compares the final text, directed ranges, primary selection, mode, status message, error flag, language, selected register, modified flag, pane count, buffer count and active buffer index. The inputs include 12,876 systematic cases and a seeded sample of mixed commands. The first command adds 4,500 sequences. A different result involving a multi-selection `*` search is reported separately if the Rust editor itself reproduces the Goose outcome on a subsequent run. Helix iterates a hash set of regex alternatives, while Gooselix keeps the alternatives in selection order.
@@ -160,6 +161,8 @@ Run `python3 -B tests/windows.py --settings-only` for those 902 sessions plus 11
 [The table converter](../scripts/port_tables.py) reads the names, types, field order and unknown-field policies of 22 Rust configuration structs. Large ruler, gutter and statusline lists use a separate buffer. The terminal keeps that buffer across frames and updates it when a setting changes.
 
 The full `tests/windows.py` replay also checks 1,044 language commands and 1,598 argument combinations across 34 commands. These cover empty and missing values, multiple arguments, register expansions, flag separators and quoted Unicode text.
+
+[Command sequences](../tests/command_mix.py) bind every static command, including the ones without a default key. The suite compares 3,000 random sequences of static and typed commands, 1,378 sessions that close views or buffers while a mode or insertion is pending, and 9,144 sessions that run one command between two vertical motions to check the remembered column. `command_mix(count, seed)` generates other sequences. Runs with five more seeds compared 30,000 of them, and another 31,000 sequences used the installed grammars. The remaining differences are the defects listed in [the core guide](core.md#compatibility-boundaries).
 
 The [search command tests](../tests/search_commands.py) exercise the entire prompt and key sequence. They compare 14,400 forward and backward searches and 13,200 sessions that select, split, keep or remove ranges. Another 1,344 selection and 1,792 motion sessions exercise prompts whose early patterns match hundreds of positions. They cover editing the query, register reads, viewport restoration, acceptance and cancellation. The suite also compares 16,384 live selections with the regex prompt still open. Cases include counts around the wrap shortcut, reverse hits after an edit and undo, repeated searches, empty matches, CRLF and matches inside grapheme clusters. Run `python3 -B tests/windows.py --reference ../helix` for a live comparison of all twelve editor fields.
 
@@ -184,6 +187,8 @@ The twelfth command matched all twelve fields for all 80,990 sessions. The run r
 The thirteenth command matched all twelve fields for 86,989 sessions. The Rust editor hit a grapheme assertion in one other session, after opening lines, moving right and deleting across a CRLF with the whole document selected backwards.
 
 The fourteenth command matched 111,986 sessions across all twelve fields. One search result matched on retry due to the order of alternatives. Four CRLF examples triggered the grapheme assertion in Rust.
+
+The fifteenth command matched all twelve fields for all 111,990 sessions, with no variable outcomes or panics.
 
 The offline suite also checks all twenty-four inputs where the source editor panicked. Three additional checks follow the reversed CRLF selection through the original insertion, undo and a second redo. It checks valid UTF-8 endpoints, the primary index, normal mode and undo restoration where applicable. These are separate from the comparison totals.
 

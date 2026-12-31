@@ -75,8 +75,41 @@ fn join(dir: const u8[:], name: const u8[:], out: u8[>..]&) {
     out.append(name);
 }
 
+// std::env::home_dir. An unset or empty HOME falls back to the account's
+// directory in /etc/passwd.
+fn home_dir(out: u8[>..]&) -> bool {
+    let at = out.len;
+    if env("HOME",out) && out.len > at { return true; }
+    var accounts: u8[>..] = [];
+    if !read_file("/etc/passwd",accounts) { return false; }
+    var user: u8[..24] = "";
+    format(user,metadata("/proc/self").uid);
+    for line in split(accounts,'\n') {
+        var field = 0;
+        var matches = false;
+        for part in split(line,':') {
+            if field == 2 { matches = part == user; }
+            if field == 5 && matches { out.append(part); return true; }
+            field += 1;
+        }
+    }
+    return false;
+}
+
+// etcetera's Xdg strategy ignores a base directory that isn't absolute.
+fn base_dir(variable: const u8[:], default: const u8[:], out: u8[>..]&) -> bool {
+    var dir: u8[>..] = [];
+    if env(variable,dir) && dir.len > 0 && dir[0] == '/' { out.append(dir); return true; }
+    dir.clear();
+    if !home_dir(dir) { return false; }
+    join(dir,default,out);
+    return true;
+}
+
+fn config_base(out: u8[>..]&) -> bool { base_dir("XDG_CONFIG_HOME",".config",out) }
+
 fn expand_tilde(name: const u8[:], out: u8[>..]&) {
-    if (name == "~" || starts_with(name,"~/")) && env("HOME",out) {
+    if (name == "~" || starts_with(name,"~/")) && home_dir(out) {
         // Path::components removes leading and trailing separators and
         // current-directory components from the remainder of the path.
         var start = 1;
@@ -173,6 +206,18 @@ fn relative(name: const u8[:], cwd: const u8[:]) -> const u8[:] {
     return name;
 }
 
+fn fold_home_dir(name: const u8[:], buf: u8[>..]&) -> const u8[:] {
+    var home: u8[>..] = [];
+    if !home_dir(home) || !starts_with(home,"/") { return name; }
+    while home.len > 1 && home[home.len-1] == '/' { let _ = home.pop(); }
+    let rest = relative(name,home);
+    if rest.len >= name.len && name != home { return name; }
+    buf.clear();
+    buf.append("~/");
+    if name != home { buf.append(rest); }
+    return buf[..];
+}
+
 // helix-stdx/src/path.rs::get_relative_path. Fold HOME only for display.
 // Workspace checks, globs and LSP paths continue to use absolute paths
 // or a plain relative suffix.
@@ -181,15 +226,7 @@ fn display(name: const u8[:], cwd: const u8[:], buf: u8[>..]&) -> const u8[:] {
     if name == cwd { return ""; }
     let local = relative(name,cwd);
     if local.len < name.len { return local; }
-    var home: u8[>..] = [];
-    if !env("HOME",home) || !starts_with(home,"/") { return name; }
-    while home.len > 1 && home[home.len-1] == '/' { let _ = home.pop(); }
-    let rest = relative(name,home);
-    if rest.len >= name.len && name != home { return name; }
-    buf.clear();
-    buf.append("~/");
-    if name != home { buf.append(rest); }
-    return buf[..];
+    return fold_home_dir(name,buf);
 }
 
 // Writer children close inherited runtime descriptors, so create parents
