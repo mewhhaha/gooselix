@@ -11,7 +11,7 @@ root struct Parameters {
     completion: u8[>..] = [],
     fallback: u8[>..] = [],
     index: i64 = 0,
-    version: i64 = -1,
+    active: bool = false,
 }
 
 var parameters = Parameters {};
@@ -27,7 +27,7 @@ fn cancel_parameters() {
     parameters.completion.clear();
     parameters.fallback.clear();
     parameters.index = 0;
-    parameters.version = -1;
+    parameters.active = false;
 }
 
 fn launch(arg: const u8[:], remote: bool, command: const u8[:] = "") {
@@ -74,11 +74,9 @@ fn next_parameter() {
     parameters.completion.append(rpc::string(item, "completion"));
     let label = if rpc::object(item) { rpc::string(item, "name") } else { rpc::text(item) };
     if label.len > 0 { svc::result.title.append(label); }
-    else if parameters.completion.len > 0 { svc::result.title.append(parameters.completion); }
-    else { svc::result.title.append("Argument"); }
+    else { svc::result.title.append(parameters.completion); }
     svc::result.title.append(": ");
     svc::result.prompt_kind.append("dap_parameter");
-    svc::result.prompt.append(parameters.fallback);
     event::request_redraw(svc::redraw);
 }
 
@@ -88,18 +86,14 @@ fn choose_template(raw: const u8[:]) {
     let item, err = json::parse(raw, parsed, decoded);
     cancel_parameters();
     if err.len > 0 || !rpc::object(item) { svc::status("Invalid debug template"); return; }
-    parameters.version = svc::buffer.version;
+    parameters.active = true;
     cmdline::push_quoted(parameters.words,rpc::string(item, "name"));
     rpc::value(parameters.options, json::member(item, "completion"));
     next_parameter();
 }
 
 fn submit_parameter(input: const u8[:]) {
-    if parameters.version != svc::buffer.version || parameters.version < 0 {
-        cancel_parameters();
-        svc::status("Debug target changed", event::Severity.Error);
-        return;
-    }
+    if !parameters.active { return; }
     if input.len == 0 { cmdline::push_quoted(parameters.words,parameters.fallback); }
     else { cmdline::push_quoted(parameters.words,input); }
     parameters.index++;

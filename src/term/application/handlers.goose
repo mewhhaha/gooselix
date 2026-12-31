@@ -138,6 +138,9 @@ fn service_result(e: Editor&) {
         if kind == "dap_parameter" {
             e.prompt_label.clear();
             e.prompt_label.append(svc::result.title);
+            // Completions first appear after an edit. An empty answer
+            // stands for the parameter's default.
+            e.prompt_dirty = false;
         }
         e.prompt.append(svc::result.prompt);
         e.prompt_pos = e.prompt.len;

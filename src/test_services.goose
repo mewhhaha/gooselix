@@ -4066,10 +4066,10 @@ fn test_terminal_disabled() {
     assert(!dap::terminal_available());
     var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
-    let root, _ = json::parse("{\"seq\":9,\"type\":\"request\",\"command\":\"runInTerminal\",\"arguments\":{\"args\":[\"test\"]}}", parsed, decoded);
+    let root, _ = json::parse("{\"seq\":9,\"type\":\"request\",\"command\":\"runInTerminal\",\"arguments\":{\"cwd\":\"/\",\"args\":[\"test\"]}}", parsed, decoded);
     var t = rpc::Transport {};
     t.handle = 1;
-    dap::run_terminal(t, root, "/");
+    dap::run_terminal(t, root);
     assert(queued_contains(t, "\"success\":false") && queued_contains(t, "No external terminal defined"));
     assert(dap::terminals.len == 0);
 }
@@ -4643,7 +4643,7 @@ fn test_parameter_prompts() {
     svc::clear_result();
     svc::update_buffer("/test.rs", "main", "rust", "/", true);
     dap::choose_template("{\"name\":\"target name\", \"completion\":[{\"name\":\"server\",\"default\":\"localhost:1234\"},{\"name\":\"program\",\"completion\":\"filename\"},\"pid\"]}");
-    assert(svc::result.title == "server: " && svc::result.prompt == "localhost:1234");
+    assert(svc::result.title == "server: " && svc::result.prompt.len == 0);
     svc::clear_result();
     dap::submit_parameter("");
     assert(svc::result.title == "program: " && dap::parameter_completion() == "filename");
@@ -5860,8 +5860,7 @@ fn test_dap_restarts() {
     dap::dispatch("{\"type\":\"event\",\"event\":\"terminated\",\"body\":{\"restart\":{\"pid\":9}}}");
     assert(dap::session().stage == dap::Stage.Ending);
     dap::dispatch("{\"type\":\"response\",\"success\":true,\"request_seq\":4}");
-    assert(dap::session().stage == dap::Stage.Launching && svc_pool::bytes(dap::session().params) == "{\"pid\":9}");
-    assert(dap::wire().pending.len == 1 && rpc::pending(dap::wire())[0].method == "attach");
+    assert(dap::session().stage == dap::Stage.Offline);
     dap::wire().handle = 0;
     dap::reset();
     dap::points.entries.clear();
@@ -6963,7 +6962,7 @@ fn packet_cases() {
         dap::set_exceptions(true);
         s.thread = rpc::integer(root,"thread");
         s.has_thread = true;
-        dap::threads(true);
+        dap::thread_picker();
         dap::stack_trace(s.thread);
         s.stage = dap::Stage.Paused;
         s.selected = 0;

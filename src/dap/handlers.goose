@@ -75,11 +75,7 @@ fn dispatch_event(name: const u8[:], body: json::WireNode?) {
         invalidate_stop();
         let arg .= json::member(body, "restart");
         let value, boolean = json::as_bool(arg);
-        if rpc::nonnull(arg) && (!boolean || value) {
-            var params: u8[>..] = [];
-            rpc::value(params, arg);
-            svc_pool::set(session().relaunch, params);
-        }
+        session().restart_requested = rpc::nonnull(arg) && (!boolean || value);
         let _ = request(wire(), msg::Disconnect, if value { "{\"restart\":true}" } else { "{\"restart\":false}" });
     }
 }
@@ -120,9 +116,6 @@ fn dispatch_error(meta: rpc::Request, message: const u8[:]) {
     if meta.method == msg::Launch || meta.method == msg::Attach || meta.method == msg::Disconnect {
         answer_parent(false, message);
         reset();
-    } else if meta.method == msg::Terminate {
-        session().stage = session().before_terminate;
-        session().manual_termination = false;
     } else if resumes(meta.method) && session().stage == Stage.Resuming { session().stage = Stage.Paused; }
 }
 
@@ -150,24 +143,18 @@ fn dispatch_response(meta: rpc::Request, body: json::WireNode?) {
         resume();
         if method == msg::Restart { svc::status("Debugging session restarted"); }
     } else if method == msg::Terminate {
-        let _ = request(wire(), msg::Disconnect, "");
+        session().detached = true;
+        event::request_redraw(svc::redraw);
     } else if method == msg::Disconnect {
-        if session().relaunch.len > 0 {
-            clear_stack();
-            session().has_thread = false;
-            reset_threads(current_adapter,session().thread_states);
-            session().pending_configuration = 0;
-            svc_pool::release(sync_pool, session().sync);
-            svc_pool::release(svc_pool::byte_pool, session().params);
-            svc_pool::add(session().params, svc_pool::bytes(session().relaunch));
-            svc_pool::release(svc_pool::byte_pool, session().relaunch);
-            session().stage = Stage.Launching;
-            let command = if svc_pool::bytes(session().request) == msg::Attach { msg::Attach } else { msg::Launch };
-            let _ = request(wire(), command, svc_pool::bytes(session().params));
-        } else {
-            if !session().manual_termination { svc::status("Terminated debugging session and disconnected debugger."); }
-            reset();
+        // helix-view forgets the launch request before it reads the adapter's
+        // restart data, so an adapter cannot relaunch through this event.
+        if session().restart_requested {
+            svc::status("No starting request found, to be used in restarting the debugging session.",
+                        event::Severity.Error);
+        } else if !session().manual_termination {
+            svc::status("Terminated debugging session and disconnected debugger.");
         }
+        reset();
     }
 }
 
@@ -191,8 +178,8 @@ fn dispatch(bytes: const u8[:]) {
         dispatch_event(rpc::string(root, "event"), json::member(root, "body"));
     } else if kind == "request" {
         if rpc::string(root, "command") == msg::StartDebugging { start_child(root); }
-        else if rpc::string(root, "command") == msg::RunInTerminal { run_terminal(wire(), root, svc_pool::bytes(session().cwd)); }
-        else { let _ = reply(wire(), root, false, "Unsupported client request"); }
+        else if rpc::string(root, "command") == msg::RunInTerminal { run_terminal(wire(), root); }
+        else { let _ = reply(wire(), root, false, "Unhandled"); }
     }
 }
 
@@ -216,14 +203,14 @@ fn poll_adapter() {
         // A launcher can redirect output before listening, or exit while
         // another process still holds a copy of the output descriptor.
         if proc::alive(launcher) {
-            let code = unix::hx_wait(proc::children[launcher - 1].pid, 0);
+            let code = unix::hx_wait(proc::children[launcher - 1].pid, unix::WAIT_SIGNAL);
             if code >= 0 || code == -10 {
                 proc::release(launcher);
                 session().launcher = 0;
                 if session().stage == Stage.Connecting {
                     var error: u8[>..] = [];
                     error.append("Debug adapter exited before accepting a connection");
-                    if code >= 0 { format(error, ": exit status: ", code); }
+                    if code >= 0 { error.append(": "); exit_status(error, code); }
                     fail_startup(error);
                     return;
                 }
@@ -254,7 +241,7 @@ fn poll_adapter() {
             fail_startup("server closed the stream");
             return;
         }
-        if !session().manual_termination {
+        if !session().manual_termination && !session().detached {
             svc::status(if session().stage == Stage.Ending { "Terminated debugging session and disconnected debugger." }
                         else { "Debug adapter disconnected" });
         }

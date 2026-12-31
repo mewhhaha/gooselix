@@ -162,6 +162,7 @@ test: check all $(TESTS) $(BUILD)/xtask
 	GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/test_services)" $(PYTHON) -B tests/services/rename_similarity.py
 	$(PYTHON) -B tests/services/snippets.py
 	$(PYTHON) -B tests/services/integration.py
+	$(PYTHON) -B tests/services/debug_sessions.py
 	$(PYTHON) -B tests/services/initialize_roots.py
 	$(PYTHON) -B tests/services/save_kinds.py
 	$(PYTHON) -B tests/services/file_watchers.py

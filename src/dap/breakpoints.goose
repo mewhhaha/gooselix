@@ -48,15 +48,21 @@ fn prepare_breakpoint(condition: bool, cursor: i64) {
     event::request_redraw(svc::redraw);
 }
 
-fn supported(condition: bool, log: bool) -> bool {
-    if condition && !session().can_condition {
-        svc::status("Can't edit breakpoint: debugger does not support conditional breakpoints", event::Severity.Error);
-        return false;
+// Report why the adapter cannot accept a source's list. Edits name the
+// failed operation. Configuration shows the reason alone.
+fn unsupported(source: i64, prefix: const u8[:]) -> bool {
+    var condition = false;
+    var log = false;
+    for entry in points.entries {
+        if entry.source != source { continue; }
+        if entry.condition.start < entry.condition.end && !session().can_condition { condition = true; }
+        if entry.log.start < entry.log.end && !session().can_log { log = true; }
     }
-    if log && !session().can_log {
-        svc::status("Can't edit breakpoint: debugger does not support logpoints", event::Severity.Error);
-        return false;
-    }
+    if !condition && !log { return false; }
+    var message: u8[>..] = [];
+    format(message, prefix, "Can't edit breakpoint: debugger does not support ",
+           if condition { "conditional breakpoints" } else { "logpoints" });
+    svc::status(message, event::Severity.Error);
     true
 }
 
@@ -98,14 +104,12 @@ fn send_breakpoints(source: i64) {
     }
 }
 
-fn set_breakpoints(source: i64) {
-    for entry in points.entries {
-        if entry.source == source && !supported(entry.condition.start < entry.condition.end,
-                                                entry.log.start < entry.log.end) { return; }
-    }
+fn set_breakpoints(source: i64, prefix: const u8[:] = "Failed to set breakpoints: ") -> bool {
+    if unsupported(source, prefix) { return false; }
     source_sync(source).generation++;
     if source_sync(source).pending { source_sync(source).queued = true; }
     else { send_breakpoints(source); }
+    true
 }
 
 fn configured() {
@@ -121,7 +125,7 @@ fn configure_breakpoints() {
     for i in points.sources.len {
         if source_sync(i).pending { session().pending_configuration++; continue; }
         for entry in points.entries {
-            if entry.source == i { set_breakpoints(i); break; }
+            if entry.source == i { let _ = set_breakpoints(i, ""); break; }
         }
     }
     configured();
@@ -237,6 +241,13 @@ fn breakpoint_event(body: json::WireNode?) {
     }
 }
 
+fn replace_text(index: i64, condition: bool, text: Field) -> Field {
+    let entry .= points.entries[index];
+    let previous = if condition { entry.condition } else { entry.log };
+    if condition { entry.condition = text; } else { entry.log = text; }
+    previous
+}
+
 fn edit_breakpoint(name: const u8[:], arg: const u8[:], cursor: i64) {
     let toggle = name == "dap_toggle_breakpoint";
     let condition = name == "dap_edit_condition";
@@ -249,9 +260,9 @@ fn edit_breakpoint(name: const u8[:], arg: const u8[:], cursor: i64) {
     }
     let line = if prepared { target.line } else { hx::line_number(svc::snapshot_text(), cursor) };
     let source = if prepared { target.source } else { ensure_source(svc::buffer.path) };
-    let online = session().stage == Stage.Configuring || session().stage == Stage.Running ||
-                 session().stage == Stage.Paused || session().stage == Stage.Resuming;
+    let online = commandable();
     var index = -1;
+    var previous = Field {};
     if prepared && target.has_id {
         // The adapter may relocate or remove the breakpoint while the
         // prompt is open. Never edit a new point at the old coordinates.
@@ -267,14 +278,12 @@ fn edit_breakpoint(name: const u8[:], arg: const u8[:], cursor: i64) {
             if prepared { svc::status("Breakpoint was removed while editing", event::Severity.Error); }
             return;
         }
-        if online && arg.len > 0 && !supported(condition, !condition) { return; }
-        let text = store(points.data, arg);
-        if condition { points.entries[index].condition = text; }
-        else { points.entries[index].log = text; }
+        previous = replace_text(index, condition, store(points.data, arg));
     }
     points.sources[source].revision++;
     event::request_redraw(svc::redraw);
-    if online { set_breakpoints(source); }
+    // Toggling a point survives a list that the adapter cannot accept.
+    if online && !set_breakpoints(source) && !toggle { let _ = replace_text(index, condition, previous); }
 }
 
 fn breakpoint_value(condition: bool, cursor: i64) -> const u8[:] {

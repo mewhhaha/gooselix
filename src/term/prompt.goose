@@ -57,6 +57,8 @@ fn start_prompt(e: Editor&, kind: const u8[:]) -> bool {
     e.prompt.clear();
     e.prompt_original.clear();
     e.prompt_offsets.clear();
+    e.prompt_styles.clear();
+    e.prompt_ends.clear();
     e.prompt_matches.clear();
     if kind == "search" || kind == "rsearch" { snapshot_search(e); }
     e.prompt_dirty = true;

@@ -136,6 +136,7 @@ def server():
         elif command == "terminate":
             assert p == {"restart": False}
             reply(message)
+            event("terminated")
         elif command == "disconnect":
             reply(message)
             return

@@ -9,7 +9,7 @@ namespace msg = dap_types;
 
 fn launch_picker() {
     cancel_parameters();
-    if ready(session().stage) { svc::status("Debugger is already running", event::Severity.Error); return; }
+    if commandable() { svc::status("Debugger is already running", event::Severity.Error); return; }
     var config = Config {};
     read_config(config, svc::buffer.language, svc::buffer.cwd, svc::buffer.path, svc::trusted);
     if config.program.len == 0 && config.name.len == 0 {
@@ -53,7 +53,7 @@ fn command(name: const u8[:], arg: const u8[:], cursor: i64) -> bool {
     }
     if !starts_with(name, "dap_") && name != "debug-eval" { return false; }
     if name == "dap_terminate" { terminate(); return true; }
-    if !ready(session().stage) {
+    if !commandable() {
         if name == "dap_restart" { svc::status("Debugger is not running", event::Severity.Error); }
         return true;
     }
@@ -64,7 +64,7 @@ fn command(name: const u8[:], arg: const u8[:], cursor: i64) -> bool {
     else if name == "dap_step_in" { step(msg::StepIn); }
     else if name == "dap_step_out" { step(msg::StepOut); }
     else if name == "dap_next" { step(msg::Next); }
-    else if name == "dap_switch_thread" { threads(true); }
+    else if name == "dap_switch_thread" { thread_picker(); }
     else if name == "dap_switch_stack_frame" { frame_picker(); }
     else if name == "dap_variables" { request_variables(); }
     else if name == "dap_enable_exceptions" { set_exceptions(true); }

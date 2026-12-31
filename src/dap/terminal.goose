@@ -13,47 +13,52 @@ var terminals: i64[>..] = [];
 
 fn terminal(command: const u8[:], arguments: const u8[:]) {
     terminal_command.clear();
+    terminal_command.append(command);
     terminal_args.clear();
-    if command.len == 0 || !string_list::usable(arguments) || !proc::which(command, terminal_command) { return; }
     terminal_args.append(arguments);
     if arguments.len > 0 && arguments[arguments.len - 1] != 0 { terminal_args.push(0); }
 }
 
 fn terminal_available() -> bool { terminal_command.len > 0 }
 
-fn run_terminal(t: rpc::Transport&, message: json::WireNode?, directory: const u8[:]) {
-    if !terminal_available() {
-        let _ = reply(t, message, false, "No external terminal defined");
+fn refuse_terminal(t: rpc::Transport&, message: json::WireNode?, reason: const u8[:]) {
+    svc::status(reason, event::Severity.Error);
+    let _ = reply(t, message, false, reason);
+}
+
+// The terminal inherits the editor's directory and environment. Like the
+// fork, ignore the directory and the variables that the adapter asks for.
+fn run_terminal(t: rpc::Transport&, message: json::WireNode?) {
+    let input .= json::member(message, "arguments");
+    if !dap_wire::decode(dap_wire::Tag.RunInTerminalArguments, input) {
+        let _ = reply(t, message, false, "failed to parse: invalid runInTerminal arguments");
         return;
     }
-    let input .= json::member(message, "arguments");
-    let args .= json::member(input, "args");
-    var item .= rpc::first(args);
-    if !rpc::array(args) || item == null || rpc::boolean(input, "argsCanBeInterpretedByShell") {
-        let _ = reply(t, message, false, "Expected literal terminal arguments");
+    if !terminal_available() {
+        refuse_terminal(t, message, "No external terminal defined");
         return;
     }
     var arguments: u8[>..] = [];
     arguments.append(terminal_args);
+    var valid = string_list::usable(terminal_args);
+    var item .= rpc::first(json::member(input, "args"));
     while item {
-        let value, valid = json::as_string(item);
-        if !valid || find(value, "\x00") >= 0 {
-            let _ = reply(t, message, false, "Invalid terminal argument");
-            return;
-        }
+        let value = rpc::text(item);
+        if contains(value, 0) { valid = false; }
         arguments.append(value);
         arguments.push(0);
         item .= item.next;
     }
-    let requested = rpc::string(input, "cwd");
-    let cwd = if starts_with(requested, "/") && find(requested, "\x00") < 0 { requested } else { directory };
-    let handle = proc::spawn(terminal_command, arguments, cwd);
+    let handle = if valid { proc::spawn(terminal_command, arguments, svc::buffer.cwd) } else { -22 };
+    var result: u8[>..] = [];
     if handle <= 0 {
-        let _ = reply(t, message, false, "Error starting external terminal");
+        result.append("Error starting external terminal: ");
+        if valid { format(result, system_error(handle), " (os error ", -handle, ")"); }
+        else { result.append("nul byte found in provided data"); }
+        refuse_terminal(t, message, result);
         return;
     }
     terminals.push(handle);
-    var result: u8[>..] = [];
     format(result, "{\"processId\":", proc::children[handle - 1].pid, "}");
     let _ = reply(t, message, true, result);
 }

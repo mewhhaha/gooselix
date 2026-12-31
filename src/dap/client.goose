@@ -53,8 +53,7 @@ struct Session {
     scope_rows: svc_pool::Span = svc_pool::Span {}, scope_first: i64 = 0, scope_sent: i64 = 0,
     pending_configuration: i64 = 0,
     configured_notice: bool = false, manual_termination: bool = false,
-    relaunch: svc_pool::Span = svc_pool::Span {},
-    before_terminate: Stage = Stage.Offline,
+    detached: bool = false, restart_requested: bool = false,
 }
 
 root struct Breakpoints {
@@ -89,7 +88,9 @@ fn bind_adapter(index: i64) {
     current_adapter = index;
 }
 
-fn active() -> bool { current_adapter == active_adapter }
+// An adapter that has acknowledged a terminate request keeps its connection
+// until the terminated event, but no longer receives editor commands.
+fn active() -> bool { current_adapter == active_adapter && !session().detached }
 
 fn starting(stage: Stage) -> bool { stage == Stage.Connecting || stage == Stage.Initializing }
 
@@ -99,6 +100,7 @@ fn ready(stage: Stage) -> bool { stage != Stage.Offline && !starting(stage) && s
 // session may reuse its stack, but must never revive a pending variables
 // popup, evaluation or frame picker from a previous selection.
 fn activate(index: i64) {
+    adapters[index].state.detached = false;
     if index == active_adapter { return; }
     let previous = current_adapter;
     bind_adapter(active_adapter);
@@ -112,23 +114,25 @@ fn answer_parent(success: bool, reason: const u8[:]) {
     if session().parent < 0 || session().reverse_seq < 0 { return; }
     let slot .= adapters[session().parent];
     if slot.state.stage != Stage.Offline {
-        let _ = reply_to(slot.transport, session().reverse_seq, msg::StartDebugging, success, reason);
+        let _ = reply_to(slot.transport, session().reverse_seq, msg::StartDebugging, success,
+                         if success { "{\"success\":true}" } else { reason });
     }
     session().reverse_seq = -1;
 }
 
 fn start_child(incoming: json::WireNode?) {
+    let args .= json::member(incoming, "arguments");
+    if !dap_wire::decode(dap_wire::Tag.StartDebuggingArguments, args) {
+        let _ = reply(wire(), incoming, false, "failed to parse: invalid startDebugging arguments");
+        return;
+    }
     if session().host.len == 0 || session().port <= 0 {
+        svc::status("Failed to create child debugger: Child debugger requires a TCP parent", event::Severity.Error);
         let _ = reply(wire(), incoming, false, "Child debugger requires a TCP parent");
         return;
     }
-    let args .= json::member(incoming, "arguments");
     let command = rpc::string(args, "request");
     let config .= json::member(args, "configuration");
-    if (command != msg::Launch && command != msg::Attach) || !rpc::object(config) {
-        let _ = reply(wire(), incoming, false, "Invalid startDebugging arguments");
-        return;
-    }
     let index = reserve_adapter();
     let child .= adapters[index].state;
     child.parent = current_adapter;
@@ -171,6 +175,7 @@ fn store(data: u8[>..]&, value: const u8[:]) -> Field {
 
 fn running() -> bool { session().stage != Stage.Offline }
 fn stopped() -> bool { session().stage == Stage.Paused }
+fn commandable() -> bool { ready(session().stage) && !session().detached }
 
 fn invalidate() {
     session().generation = next_generation;
@@ -242,7 +247,7 @@ fn reset() {
         }
         slot.state.parent = -1;
     }
-    let cleared = active();
+    let cleared = current_adapter == active_adapter;
     if cleared {
         var next = session().parent;
         // A child can return control to its parent. An unrelated older
@@ -275,8 +280,8 @@ fn reset() {
     session().pending_configuration = 0;
     session().configured_notice = false;
     session().manual_termination = false;
-    session().before_terminate = Stage.Offline;
-    svc_pool::release(svc_pool::byte_pool, session().relaunch);
+    session().detached = false;
+    session().restart_requested = false;
     clear_stack();
     svc_pool::release(sync_pool, session().sync);
     if cleared {
@@ -379,6 +384,14 @@ fn cancel_startup() -> bool {
     canceled
 }
 
+fn spawn_error(config: const Config&, message: u8[>..]&) {
+    let code = if config.tcp { session().launcher } else { wire().handle };
+    if code >= 0 { message.append("Could not allocate a debug adapter port"); }
+    else if !config.tcp && code == -2 {
+        format(message, "command '", config.program, "' not found: cannot find binary path");
+    } else { format(message, "IO Error: ", system_error(code), " (os error ", -code, ")"); }
+}
+
 fn start_adapter(config: const Config&, directory: const u8[:]) {
     var cwd: u8[>..] = [];
     cwd.append(directory);
@@ -387,9 +400,8 @@ fn start_adapter(config: const Config&, directory: const u8[:]) {
     svc::status("Starting debug adapter...");
     if !connect(config, cwd) {
         var message: u8[>..] = [];
-        format(message, "Failed to start debug adapter ", config.program);
-        svc::status(message, event::Severity.Error);
-        reset();
+        spawn_error(config, message);
+        fail_startup(message);
     }
     bind_adapter(active_adapter);
 }
@@ -402,14 +414,29 @@ fn fail_startup(message: const u8[:]) {
     reset();
 }
 
-fn socket_error(code: i64) -> const u8[:] {
+fn system_error(code: i64) -> const u8[:] {
+    if code == -2 { return "No such file or directory"; }
+    if code == -8 { return "Exec format error"; }
+    if code == -20 { return "Not a directory"; }
     if code == -111 { return "Connection refused"; }
     if code == -110 { return "Connection timed out"; }
     if code == -113 { return "No route to host"; }
     if code == -101 { return "Network is unreachable"; }
     if code == -22 { return "Invalid argument"; }
     if code == -13 { return "Permission denied"; }
-    "Could not connect to debug adapter"
+    "System error"
+}
+
+let SIGNALS: const u8[:][16] = [
+    "", "SIGHUP", "SIGINT", "SIGQUIT", "SIGILL", "SIGTRAP", "SIGABRT", "SIGBUS", "SIGFPE", "SIGKILL",
+    "SIGUSR1", "SIGSEGV", "SIGUSR2", "SIGPIPE", "SIGALRM", "SIGTERM",
+];
+
+fn exit_status(out: u8[>..]&, code: i64) {
+    if code < 256 { format(out, "exit status: ", code); return; }
+    let signal = code - 256;
+    format(out, "signal: ", signal);
+    if signal < SIGNALS.len { format(out, " (", SIGNALS[signal], ")"); }
 }
 
 // helix-dap::Client::tcp_process. Poll the connecting descriptor once per
@@ -437,7 +464,7 @@ fn try_connect() {
             return;
         }
         format(message, "Timed out waiting for debug adapter at ", svc_pool::bytes(session().host), ":", session().port);
-    } else { format(message, "IO Error: ", socket_error(code), " (os error ", -code, ")"); }
+    } else { format(message, "IO Error: ", system_error(code), " (os error ", -code, ")"); }
     fail_startup(message);
 }
 
@@ -472,7 +499,8 @@ fn initialized(body: json::WireNode?) {
 fn resume() {
     // A response and a continued event can describe the same transition.
     // The second one must not invalidate requests issued after the first.
-    if session().stage == Stage.Running { return; }
+    // Selecting a thread of a running target loads its stack again.
+    if session().stage == Stage.Running && !session().has_thread { return; }
     session().stage = Stage.Running;
     if session().has_thread { remember_thread(session().thread,RUNNING); }
     session().has_thread = false;
@@ -500,8 +528,8 @@ fn guarded(command: const u8[:], args: const u8[:], context: i64 = 0) -> bool {
     return request(wire(), command, args, meta) > 0;
 }
 
-fn threads(picker: bool) {
-    let _ = guarded(msg::Threads, "{}", if picker { 1 } else { 0 });
+fn thread_picker() {
+    let _ = guarded(msg::Threads, "{}", 1);
 }
 
 fn stack_trace(thread: i64) {
@@ -536,7 +564,7 @@ fn pause_thread(thread: i64) {
 }
 
 fn step(command: const u8[:]) {
-    if command != msg::Pause && (!stopped() || !session().has_thread) {
+    if command != msg::Pause && !session().has_thread {
         svc::status("Currently active thread is not stopped. Switch the thread.", event::Severity.Error);
         return;
     }
@@ -588,7 +616,7 @@ fn set_exceptions(enabled: bool) {
 
 fn evaluate(expression: const u8[:]) {
     if expression.len == 0 { svc::status("Expected an expression", event::Severity.Error); return; }
-    if !stopped() || !session().has_thread || session().selected < 0 {
+    if !session().has_thread || session().selected < 0 {
         svc::status("'debug-eval': Cannot find current stack frame to access variables", event::Severity.Error);
         return;
     }
@@ -606,17 +634,16 @@ fn terminate() {
         return;
     }
     svc::status("Terminating debug session...");
-    if !ready(session().stage) { return; }
-    session().manual_termination = true;
-    session().before_terminate = session().stage;
-    session().stage = Stage.Ending;
+    if !commandable() { return; }
     invalidate_stop();
     if session().can_terminate {
+        // The adapter reports the end of the debuggee with a terminated event.
         let _ = request(wire(), msg::Terminate, "{\"restart\":false}");
+        return;
     }
-    else {
-        let _ = request(wire(), msg::Disconnect, if svc_pool::bytes(session().request) == msg::Launch {
-            "{\"terminateDebuggee\":true}"
-        } else { "{\"terminateDebuggee\":false}" });
-    }
+    session().manual_termination = true;
+    session().stage = Stage.Ending;
+    let _ = request(wire(), msg::Disconnect, if svc_pool::bytes(session().request) == msg::Launch {
+        "{\"terminateDebuggee\":true}"
+    } else { "{\"terminateDebuggee\":false}" });
 }
