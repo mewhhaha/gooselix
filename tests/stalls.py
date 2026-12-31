@@ -7,9 +7,12 @@ ends once the visible text has syntax colors.
 """
 
 import argparse
+import json
 import os
 from pathlib import Path
 import statistics
+import subprocess
+import sys
 import tempfile
 import time
 
@@ -25,6 +28,22 @@ auto-completion = false
 word-completion.enable = false
 [editor.lsp]
 enable = false
+[editor.statusline]
+left = ["mode", "position"]
+right = []
+"""
+
+BUSY = """theme = "default"
+[editor]
+true-color = true
+auto-pairs = false
+completion-trigger-len = 1
+completion-timeout = 5
+idle-timeout = 5
+[editor.workspace-trust]
+level = "insecure"
+[editor.lsp]
+display-inlay-hints = true
 [editor.statusline]
 left = ["mode", "position"]
 right = []
@@ -190,6 +209,51 @@ def session(binary, root, name, text, env, keys):
     return out
 
 
+def serve(root, kind, env):
+    """Enable everything that works in the background, for a file in Git."""
+    (root / "config.toml").write_text(BUSY)
+    command = json.dumps([str(ROOT / "tests/services/busy_server.py")])
+    for editor in ("helix", "gooselix"):
+        (root / editor).mkdir(exist_ok=True)
+        (root / editor / "languages.toml").write_text(
+            f'[language-server.busy]\ncommand = "{sys.executable}"\nargs = {command}\n'
+            f'[[language]]\nname = "{kind}"\nlanguage-servers = ["busy"]\n')
+    for command in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "all"]):
+        subprocess.run(["git", *command], cwd=root, env=env, check=True)
+
+
+def busy(binary, root, name, text, env, keys):
+    """Return times to type while a language server, the word index, Git and
+    completion menus react to each key. The next key follows after 30 ms."""
+    rows = text.count("\n")
+    e = Editor(binary, root, name, env)
+    out = {}
+    try:
+        e.until(lambda: "2" in "".join(e.lines()[1:3]), "text")
+        for where, row in (("top", 2), ("middle", rows // 2), ("end", rows)):
+            e.key(b"%dgg" % row, e.at(f"{row}:1"), "jump")
+            e.idle(0.3, 30)
+            e.key(b"O", lambda: "INS" in e.status(), "insert mode")
+            samples = []
+            for i in range(keys):
+                row, column = map(int, e.status()[1].split(":"))
+                samples.append(e.key(b"insert_"[i % 7: i % 7 + 1], e.at(f"{row}:{column + 1}"), "insert"))
+                e.wait(lambda: False, 0.03)
+            e.key(b"\x1b", lambda: "NOR" in e.status(), "normal mode")
+            moves = []
+            for i in range(keys):
+                row, column = map(int, e.status()[1].split(":"))
+                step = -1 if i % 2 == 0 else 1
+                moves.append(e.key(b"j" if step > 0 else b"k", lambda: e.status()[1].startswith(f"{row + step}:"), "motion"))
+            out[where] = statistics.median(samples)
+            out[where + " max"] = max(samples)
+            out["move max"] = max(out.get("move max", 0), *moves)
+        out["MiB"] = peak(e.process.pid)
+    finally:
+        e.close()
+    return out
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--editor", type=Path, default=ROOT / "build/hx")
@@ -200,6 +264,8 @@ def main():
     parser.add_argument("--size-mib", nargs="+", type=float, default=[1, 8])
     parser.add_argument("--keys", type=int, default=15)
     parser.add_argument("--rounds", type=int, default=3)
+    parser.add_argument("--busy", action="store_true",
+                        help="Type with a language server, completion menus and Git instead")
     args = parser.parse_args()
     editors = [args.editor.absolute()] + ([args.reference.absolute()] if args.reference else [])
     with tempfile.TemporaryDirectory() as work:
@@ -210,12 +276,17 @@ def main():
                    GOOSELIX_RUNTIME=str(args.runtime.resolve() if args.runtime else empty),
                    HELIX_RUNTIME=str(args.reference_runtime.resolve() if args.reference_runtime else empty),
                    COLORS="1" if args.runtime else "0")
+        if args.busy:
+            del env["GOOSELIX_LSP"]
         for kind in args.languages:
             for size in args.size_mib:
                 name, text = document(kind, int(size * MIB))
                 (root / name).write_text(text)
                 (root / "config.toml").write_text(CONFIG + (WRAP if kind in LINES else ""))
                 measure = wrapped if kind in LINES else session
+                if args.busy:
+                    measure = busy
+                    serve(root, kind, env)
                 for binary in editors:
                     runs = [measure(binary, root, name, text, env, args.keys) for _ in range(args.rounds)]
                     times = {key: statistics.median(run[key] for run in runs) for key in runs[0]}

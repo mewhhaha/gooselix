@@ -58,8 +58,12 @@ const RETRY_NS = 5000000000;
 var parser_failures: ParserFailure[>..] = [];
 
 fn remember_failure(language: i64, role: i64, revision: i64, delay_ns: i64 = RETRY_NS) {
-    let entry = ParserFailure { language: language, role: role, document: if role == DOCUMENT { document_for(revision) } else { -1 },
-                                revision: failure_revision(role,revision), until: clock_ns()+delay_ns, .. };
+    let document = if role == DOCUMENT { document_for(revision) } else { -1 };
+    delay_parser(ParserFailure { language: language, role: role, document: document,
+                                 revision: failure_revision(role,revision), until: clock_ns()+delay_ns });
+}
+
+fn delay_parser(entry: ParserFailure) {
     if parser_failures.len < MAX_PARSERS*2 { parser_failures.push(entry); return; }
     var oldest = 0;
     for &item,i in parser_failures { if item.until < parser_failures[oldest].until { oldest = i; } }
@@ -217,7 +221,7 @@ fn start(language: i64) -> i64 {
     let pid = unix::hx_writer_start(fd[..]);
     if pid < 0 { return pid; }
     if pid == 0 {
-        if input_fd >= 0 { tsworker::parse_ns = BACKGROUND_PARSE_NS; }
+        if interactive { tsworker::parse_ns = BACKGROUND_PARSE_NS; }
         tsworker::run(fd[0],file);
     }
     return proc::track(proc::Child { pid: pid, io: fd[0], err: -1, .. });
@@ -362,7 +366,7 @@ fn finish(p: Parser&) -> bool {
     if status == 1 {
         // A timed-out tree would have to be reparsed for every query
         // slot. Allow the same recovery window as a closed pipe.
-        discard(p,asked.source,if input_fd >= 0 { BACKGROUND_RETRY_NS } else { RETRY_NS });
+        discard(p,asked.source,if interactive { BACKGROUND_RETRY_NS } else { RETRY_NS });
         format(last_error,"Tree-sitter timed out parsing ",syntax::language_name(p.language));
     } else if status == 2 {
         p.unavailable |= flag;
@@ -378,7 +382,11 @@ fn finish(p: Parser&) -> bool {
 
 fn discard(p: Parser&, revision: i64, delay_ns: i64 = RETRY_NS) {
     proc::close(p.handle);
-    remember_failure(p.language,p.role,revision,delay_ns);
+    // The document can have a newer revision by now.
+    if p.document >= 0 {
+        delay_parser(ParserFailure { language: p.language, role: p.role, document: p.document,
+                                     revision: revision, until: clock_ns()+delay_ns });
+    } else { remember_failure(p.language,p.role,revision,delay_ns); }
     p.handle = 0;
     p.revision = -1;
     p.layer_id = -1;
@@ -548,7 +556,7 @@ fn request_ranges(language: i64, text: const u8[:], kind: const u8[:],
     p.revision = if ranges.len == 0 { revision } else { -1 };
     p.asked = Question { key: key, slot: id, source: revision, since: clock_ns() };
     if patient && !answered(p) { return false; }
-    if !patient && input_fd >= 0 && !reuse && !answered_until(p,p.asked.since+PARSE_NS) { return false; }
+    if !patient && interactive && !reuse && !answered_until(p,p.asked.since+PARSE_NS) { return false; }
     let ok = finish(p);
     if ok && key != 0 { keep_reply(key); }
     ok

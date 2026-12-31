@@ -37,11 +37,10 @@ struct Lexer {
 // A user-defined language without a parser is shown like plain text.
 fn has_syntax(id: i64) -> bool { id == GOOSE_LANGUAGE || syntax::recognized(id) }
 
-// How long a frame waits for the colors of a document, once a key has
-// arrived and otherwise. An edit or a short scroll first shows the colors
-// from before. Without any, one frame waits longer rather than flicker.
-const GRACE_NS = 4000000;
-const COLORED_NS = 8000000;
+// How long a frame waits for the colors of a document. An edit or a short
+// scroll first shows the colors from before. Without any, one frame waits
+// longer rather than flicker.
+const COLORED_NS = 4000000;
 const PLAIN_NS = 100000000;
 const LEXED_NS = 400000000;
 
@@ -58,7 +57,7 @@ fn document_match(f: const Frame&, path: const u8[:], text: const u8[:],
     let language = if id == GOOSE_LANGUAGE { "goose" } else { syntax::language_name(id) };
     var layers: ts::Layer[>..] = [];
     var spans: ts::Span[>..] = [];
-    ts::be_patient(opts.revision,GRACE_NS,COLORED_NS);
+    ts::be_patient(opts.revision,COLORED_NS);
     defer { ts::impatient(); }
     if ts::available(language) &&
        ts::layers(language,text,at,hx::next_char(text,at),opts.revision,layers,spans) {
@@ -452,21 +451,20 @@ fn pane_highlights(f: Frame&, language: i64, text: const u8[:],
     let carry = covered*2 >= past-first;
     let from = f.syntax_spans.len;
     let waiting = f.plain_since > 0 && f.plain_view == opts.diagnostic_view;
-    if carry || waiting { ts::be_patient(opts.revision,GRACE_NS,COLORED_NS); }
-    else { ts::be_patient(opts.revision,PLAIN_NS,PLAIN_NS); }
+    ts::be_patient(opts.revision,if carry || waiting { COLORED_NS } else { PLAIN_NS });
     let ok = native_highlights(f,language,text,first,past,opts,remember);
     ts::impatient();
     if !ts::stopped {
         if waiting { f.plain_since = 0; }
         return ok;
     }
-    if !carry && !ok {
+    if !carry {
         if !waiting {
             f.plain_view = opts.diagnostic_view;
             f.plain_since = clock_ns();
         }
         // A parse as long as this may still take a while, or fail.
-        f.plain_lexed = lexer_due(f,true);
+        f.plain_lexed = !ok && lexer_due(f,true);
         if f.plain_lexed { return false; }
     }
     if slot >= 0 && (carry || !ok) {

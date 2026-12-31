@@ -444,7 +444,7 @@ fn interactive(e: Editor&) -> bool {
     clipboard::tty = tty.output;
     defer {
         e.async_writes = false;
-        ts::input_fd = -1;
+        ts::interactive = false;
         let _ = collect_writes(e,true);
         clipboard::tty = -1;
         restore(tty,frame);
@@ -462,7 +462,7 @@ fn interactive(e: Editor&) -> bool {
     }
     geometry(e,tty);
     e.async_writes = true;
-    ts::input_fd = tty.input;
+    ts::interactive = true;
     sync_services(e);
     svc::defer_inlays(e.config.idle_timeout);
     var out: u8[>..] = [];

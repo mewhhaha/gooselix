@@ -1,6 +1,6 @@
 // The terminal shows text before its colors. While it draws a document it
-// waits only briefly for a parser, and less once a key has arrived. The
-// reply stays in the pipe until a later frame or command needs the parser.
+// waits only briefly for a parser. The reply stays in the pipe until a later
+// frame or command needs the parser.
 // Without a terminal, and for commands, every request waits for its reply.
 namespace ts;
 import std;
@@ -26,8 +26,8 @@ const KEPT_COUNT = 256;
 
 struct Question { key: i64 = 0, slot: i64 = 0, source: i64 = -1, since: i64 = 0 }
 
-// The terminal, whose input ends a wait.
-var input_fd: i64 = -1;
+// Set in the process that draws on a terminal.
+var interactive: bool = false;
 var patient: bool = false;
 // A request did not get its reply in time. No others follow in this part
 // of the frame, and the frame needs to be drawn again.
@@ -35,7 +35,6 @@ var stopped: bool = false;
 var pending: bool = false;
 var frame_serial: i64 = 0;
 var waiting_since: i64 = 0;
-var grace_ns: i64 = 0;
 var limit_ns: i64 = 0;
 
 // A frame can need many replies in turn. The next frame starts over, so
@@ -85,17 +84,18 @@ fn drop_replies(oldest: i64) {
 }
 
 // Every request until impatient() may leave its reply for a later frame.
-// Input ends the wait after `grace` and nothing else before `limit`, both
-// counted from the first request of the frame.
-fn be_patient(revision: i64, grace: i64, limit: i64) {
+// The limit counts from the first request of the frame.
+fn be_patient(revision: i64, limit: i64) {
     stopped = false;
     // Only a revision tells replies about different text apart.
-    if input_fd < 0 || revision < 0 { return; }
+    if !interactive || revision < 0 { return; }
     if waiting_since == 0 { waiting_since = clock_ns(); }
     patient = true;
-    grace_ns = grace;
     limit_ns = if crowded { max(limit,REPLY_NS) } else { limit };
 }
+
+// The visible text has colors by now, and further replies only refine them.
+fn hurry() { limit_ns = 0; }
 
 fn impatient() { patient = false; }
 
@@ -139,13 +139,12 @@ fn reply_ready(p: const Parser&, other: i64, timeout: i64) -> i64 {
 fn answered(p: Parser&) -> bool {
     while true {
         let now = clock_ns();
-        let grace = waiting_since+grace_ns-now;
         let slow = now > p.asked.since+SLOW_NS;
-        let left = if slow { 0 } else if grace > 0 { min(grace,waiting_since+limit_ns-now) } else { waiting_since+limit_ns-now };
-        let ready = reply_ready(p,if grace > 0 { -1 } else { input_fd },max(0,(left+999999)/1000000));
-        if ready > 0 && (ready & 1) != 0 { return true; }
+        let left = if slow { 0 } else { waiting_since+limit_ns-now };
+        let ready = reply_ready(p,-1,max(0,(left+999999)/1000000));
+        if ready > 0 { return true; }
         if now > p.asked.since+LOST_NS { discard(p,p.asked.source); return false; }
-        if ready > 0 || left <= 0 {
+        if left <= 0 {
             stopped = true;
             pending = true;
             return false;

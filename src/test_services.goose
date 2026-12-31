@@ -2412,6 +2412,59 @@ fn test_diagnostic_positions() {
     }
 }
 
+// Edits of the synced document only look up the lines of the diagnostics
+// that they touch. All of them must agree with a new index.
+fn test_diagnostic_lines() {
+    var random = rng { 77 };
+    var text: u8[>..] = [];
+    for i in 60 { format(text,"line ",i,if i % 5 == 1 { "\r" } else if i % 5 == 3 { "\r\n\n" } else { "\n" }); }
+    svc::set_enabled(false);
+    var revision = 5000;
+    svc::sync("/rows.txt", text, "text", "/", "", revision);
+    diagnostic::clear(svc::diagnostic_records());
+    let path = diagnostic::store(svc::diagnostic_records(), "/rows.txt");
+    let other = diagnostic::store(svc::diagnostic_records(), "/other.txt");
+    var starts: i64[>..] = [];
+    lsp::index_document(text, starts);
+    let doc = lsp::Document { text, starts, lsp::OffsetEncoding.Utf8 };
+    for at in text.len+1 {
+        let end = min(text.len, at+at%3);
+        svc::diagnostic_records().entries.push(diagnostic::Diagnostic {
+            start: at, end: end, line: lsp::pos_to_lsp_pos(doc, at).line,
+            last_line: lsp::pos_to_lsp_pos(doc, end).line, zero_width: at == end,
+            path: if at%7 == 6 { other } else { path }, ..
+        });
+    }
+    for round in 120 {
+        var t = hx::Transaction {};
+        var from = 0;
+        for i in 1+round%3 {
+            let start = from+rand_int(random, 1+text.len/(3+round%4));
+            let end = start+rand_int(random, 1+5);
+            if end > text.len { break; }
+            if !lsp::valid_boundary(text, start) || !lsp::valid_boundary(text, end) { continue; }
+            hx::change(t, start, end, ["", "x", "\n", "a\r\nb", "\n\n\n", "yz\r"][rand_int(random, 6)]);
+            from = end+1;
+        }
+        if t.edits.len == 0 { continue; }
+        svc::record_history(t, true, revision, revision+1);
+        hx::apply_text(text, t);
+        revision += 1;
+        svc::sync("/rows.txt", text, "text", "/", "", revision);
+        lsp::index_document(text, starts);
+        let edited = lsp::Document { text, starts, lsp::OffsetEncoding.Utf8 };
+        for &entry in svc::diagnostic_records().entries {
+            if diagnostic::field(svc::diagnostic_records(), entry.path) != "/rows.txt" { continue; }
+            assert(entry.line == lsp::pos_to_lsp_pos(edited, entry.start).line);
+            assert(entry.last_line == lsp::pos_to_lsp_pos(edited, entry.end).line);
+        }
+    }
+    assert(svc::diagnostic_records().entries.len > 200);
+    svc::stop();
+    svc::set_enabled(true);
+    svc::clear_result();
+}
+
 fn test_diagnostic_viewport() {
     diagnostic::clear(svc::diagnostic_records());
     let path = diagnostic::store(svc::diagnostic_records(), "/sample");
@@ -7145,6 +7198,7 @@ fn main() {
     test_edits();
     test_diagnostics();
     test_diagnostic_positions();
+    test_diagnostic_lines();
     test_diagnostic_viewport();
     test_snippet_parser();
     test_snippets();
