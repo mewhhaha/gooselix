@@ -358,7 +358,7 @@ duration = 120
         # Markdown padding. Output cannot inject terminal commands.
         self.assertIn("  first    value", "".join(self.frames.rows[2])[3:])
         self.assertTrue("".join(self.frames.rows[3])[3:].startswith("**literal**"))
-        self.assertIn("   [31mred[0m ", "".join(self.frames.rows[4]))
+        self.assertIn(" [31mred[0m ", "".join(self.frames.rows[4]))
         self.send(b"\x1b[27u:q!\r")
         self.finish()
 

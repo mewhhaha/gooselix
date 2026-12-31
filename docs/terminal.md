@@ -771,9 +771,9 @@ to use the latest helper.
 
 ## Verification and limits
 
-- `python3 -B tests/frames.py` replays 46 sessions in a pseudo-terminal and
+- `python3 -B tests/frames.py` replays 50 sessions in a pseudo-terminal and
   compares every cell, color, cursor shape and Kitty image on the screen
-  with 869 frames recorded from Helix. The sessions in
+  with 911 frames recorded from Helix. The sessions in
   `tests/frame_cases.py` cover splits, scrolling, resizing, soft wrap,
   gutters, the status line, pickers, prompts, completion and Markdown
   popups, inline diagnostics, the file explorer, mouse input, themes,
