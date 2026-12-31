@@ -483,6 +483,40 @@ fn follow_single_path(s: Stack&, f: const Forest&, top: i64, count: i64) -> i64 
     node
 }
 
+// How many subtrees a pop of `count` would take off if nothing but one
+// version holds the nodes on the way down, there is no fork and no extra
+// comes last. Otherwise -1.
+fn owned_children(s: const Stack&, f: const Forest&, top: i64, count: i64) -> i64 {
+    var node = top;
+    var left = count;
+    var children = 0;
+    while left > 0 {
+        let n .= s.nodes[node];
+        let t = n.links[0].subtree;
+        if n.refs != 1 || n.link_count != 1 || t == 0 { return -1; }
+        if !has(f,t,EXTRA) { left -= 1; } else if children == 0 { return -1; }
+        children += 1;
+        node = n.links[0].node;
+    }
+    children
+}
+
+// Free that many nodes and move their subtrees to the slots from `first`
+// on. Returns the node below them.
+fn move_subtrees(s: Stack&, f: Forest&, top: i64, first: i64, children: i64) -> i64 {
+    var node = top;
+    var at = first+children;
+    while at > first {
+        at -= 1;
+        let n .= s.nodes[node];
+        f.slots[at] = n.links[0].subtree;
+        n.refs = s.free_node;
+        s.free_node = node as! u32;
+        node = n.links[0].node;
+    }
+    node
+}
+
 // Pop the topmost subtree if it was reused whole from an old tree.
 fn pop_pending(s: Stack&, f: Forest&, version: i64) {
     begin_pop(s);

@@ -49,6 +49,17 @@ fn advance_version(p: Parser&, version: i64, allow_reuse: bool) -> bool {
             return false;
         }
 
+        if entry.count == 1 && version_count(p.s) == 1 {
+            let action = p.lang.parse_actions[entry.first];
+            if language::action_type(action) == language::REDUCE &&
+               reduce_in_place(p,reduction(action),lookahead == 0) {
+                state = stack_state(p.s,0);
+                if lookahead == 0 { needs_lex = true; }
+                else { entry = language::table_entry(p.lang,state,subtree_leaf_symbol(p.f,lookahead)); }
+                continue;
+            }
+        }
+
         // A reduction creates a new version. A shift updates this one and
         // ends the turn.
         var reduced = false;

@@ -41,6 +41,28 @@ fn without_extras(p: Parser&, slice: StackSlice) -> i64 {
     past
 }
 
+// The same as `reduce` for the usual case: one version, one way down, and
+// nothing else holds the nodes on it. The children move to the parent and
+// the head changes in place, so no reference has to be counted. Returns
+// false, with nothing done, in any other case.
+fn reduce_in_place(p: Parser&, action: ReduceAction, ends_extra: bool) -> bool {
+    let top: i64 = p.s.heads[0].node;
+    let children = owned_children(p.s,p.f,top,action.count);
+    if children < 0 { return false; }
+    let first = if children > 0 { take_run(p.f,children) } else { 0 };
+    let below = move_subtrees(p.s,p.f,top,first,children);
+    let parent = new_parent(p.f,p.lang,action.symbol,first,children,action.production_id);
+
+    let state: i64 = p.s.nodes[below].state;
+    let next = language::next_state(p.lang,state,action.symbol);
+    let n .= p.f.nodes[parent >> 1];
+    if ends_extra && next == state { n.flags |= EXTRA; }
+    n.parse_state = state as! u16;
+    n.dynamic_precedence += action.dynamic_precedence;
+    p.s.heads[0].node = new_stack_node(p.s,p.f,below,parent,false,next) as! u32;
+    true
+}
+
 // Pop the children of a production and push their parent. Earlier merges
 // can leave several paths, and each makes a parent on a version of its own
 // unless it leads to the same place. Returns the first new version.

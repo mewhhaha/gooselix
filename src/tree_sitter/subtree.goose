@@ -93,19 +93,23 @@ root struct Forest {
 fn run_class(n: i64) -> i64 { if n <= 32 { n } else { 28+ilog2(n-1) } }
 fn run_size(class: i64) -> i64 { if class <= 32 { class } else { 1 << (class-27) } }
 
-// Put subtrees next to each other and return the first slot.
-fn store_run(f: Forest&, trees: const u64[:]) -> i64 {
+// Room for `n` subtrees next to each other. Returns the first slot.
+fn take_run(f: Forest&, n: i64) -> i64 {
     f.live += 1;
-    let class = run_class(trees.len);
+    let class = run_class(n);
     let at: i64 = f.free_slots[class];
     if at != 0 {
         f.free_slots[class] = f.slots[at] as! u32;
-        for t, i in trees { f.slots[at+i] = t; }
         return at;
     }
     let first = f.slots.len;
-    f.slots.append(trees);
-    for _ in trees.len..run_size(class) { f.slots.push(0); }
+    for _ in run_size(class) { f.slots.push(0); }
+    first
+}
+
+fn store_run(f: Forest&, trees: const u64[:]) -> i64 {
+    let first = take_run(f,trees.len);
+    f.slots[first..first+trees.len].copy_from(trees);
     first
 }
 
@@ -369,12 +373,18 @@ fn new_error(f: Forest&, lang: const language::Language&, padding: Length, size:
 // Takes over the references that `children` holds.
 fn new_node(f: Forest&, lang: const language::Language&, symbol: i64, children: const u64[:],
             production_id: i64) -> u64 {
+    let first = if children.len > 0 { store_run(f,children) } else { 0 };
+    new_parent(f,lang,symbol,first,children.len,production_id)
+}
+
+// The same for children that are in their slots already.
+fn new_parent(f: Forest&, lang: const language::Language&, symbol: i64, first: i64, count: i64,
+              production_id: i64) -> u64 {
     var flags = metadata_flags(lang,symbol);
     if symbol >= language::ERROR_REPEAT { flags |= FRAGILE_LEFT|FRAGILE_RIGHT; }
-    let first = if children.len > 0 { store_run(f,children) } else { 0 };
     let at = take_node(f);
     f.nodes[at] = HeapSubtree {
-        child_count: children.len as! u32, children: first as! u32,
+        child_count: count as! u32, children: first as! u32,
         symbol: symbol as! u16, flags: flags as! u16, production_id: production_id as! u16, ..
     };
     summarize_children(f,lang,at);
