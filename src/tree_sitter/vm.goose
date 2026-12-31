@@ -17,8 +17,10 @@ const REGISTERS = 1 << 16;
 const WINDOW = 1 << 12;             // the most a function can address
 const CALL_DEPTH = 1 << 12;
 // Jumps back and calls in one scan. A scan of a large file advances every
-// few steps, so this only ends one that goes nowhere.
+// few steps, so this only ends one that goes nowhere. A deadline of the
+// parse ends it earlier.
 const STEPS = 1 << 28;
+const STEPS_PER_CHECK = 1 << 16;
 // The heap grows in steps, and some of it stays mapped past the last block:
 // scanners exist that read a little too far without harm.
 const HEAP_STEP = 1 << 16;
@@ -37,6 +39,10 @@ root struct Scanner {
     heap: i64 = 0,
     top: i64 = 0,                   // end of the last block
     free: i64[64] = [0; 64],        // lists of free blocks by size class
+    // What was deserialized last, and whether the scanner has written to
+    // its data or its heap since then.
+    restored: u8[..BUFFER_SIZE] = [],
+    is_changed: bool = true,
 }
 
 // One scanner runs at a time, so they share these.
@@ -118,6 +124,11 @@ fn mapped(memory: const u8[:], at: i64, size: i64) -> bool {
     size == 0 || (at >= code::DATA_BASE && size > 0 && size <= memory.len-SLACK && at <= memory.len-SLACK-size)
 }
 
+// Remember a write that lasts longer than the current call.
+inline fn note_write(s: Scanner&, at: i64) {
+    if at < s.lexer || at >= s.heap { s.is_changed = true; }
+}
+
 // ---- heap ----------------------------------------------------------------
 
 // Blocks have a header of two words, the capacity and a mark. Capacities
@@ -157,6 +168,7 @@ fn is_block(s: const Scanner&, at: i64, mark: i64) -> bool {
 // Zero if the heap is full, as malloc has it.
 fn allocate(s: Scanner&, size: i64) -> i64 {
     if size < 0 || size > HEAP_LIMIT { return 0; }
+    s.is_changed = true;
     let class, capacity = size_class(size);
     let known = s.free[class];
     if known != 0 && is_block(s,known,FREED) && get_64(s.memory,known-HEADER) >= capacity {
@@ -173,6 +185,7 @@ fn allocate(s: Scanner&, size: i64) -> i64 {
 }
 
 fn release(s: Scanner&, at: i64) {
+    s.is_changed = true;
     let class, _ = size_class(get_64(s.memory,at-HEADER));
     set_64(s.memory,at-8,FREED);
     set_64(s.memory,at,s.free[class]);
@@ -242,12 +255,12 @@ fn native(s: Scanner&, l: sitter::Lexer&, index: i64, a: i64, b: i64, c: i64) ->
         },
         code::MEMCPY, code::MEMMOVE => {
             if !mapped(s.memory,a,c) || !mapped(s.memory,b,c) { return 0, false; }
-            if c > 0 { s.memory[a..a+c].move_from(s.memory[b..b+c]); }
+            if c > 0 { note_write(s,a); s.memory[a..a+c].move_from(s.memory[b..b+c]); }
             return a, true;
         },
         code::MEMSET => {
             if !mapped(s.memory,a,c) { return 0, false; }
-            if c > 0 { fill(s.memory[a..a+c],b as! u8); }
+            if c > 0 { note_write(s,a); fill(s.memory[a..a+c],b as! u8); }
             return a, true;
         },
         code::MEMCMP => {
@@ -404,10 +417,10 @@ fn run(lang: const language::Language&, s: Scanner&, l: sitter::Lexer&, entry: i
             code::LOAD_S32 => { let at = r[b]+imm; if outside(at,room) { break; } r[a] = get_32(memory,at) as! i32; },
             code::LOAD_U32 => { let at = r[b]+imm; if outside(at,room) { break; } r[a] = get_32(memory,at); },
             code::LOAD_64 => { let at = r[b]+imm; if outside(at,room) { break; } r[a] = get_64(memory,at); },
-            code::STORE_8 => { let at = r[b]+imm; if outside(at,room) { break; } memory[at] = r[a] as! u8; },
-            code::STORE_16 => { let at = r[b]+imm; if outside(at,room) { break; } set_16(memory,at,r[a]); },
-            code::STORE_32 => { let at = r[b]+imm; if outside(at,room) { break; } set_32(memory,at,r[a]); },
-            code::STORE_64 => { let at = r[b]+imm; if outside(at,room) { break; } set_64(memory,at,r[a]); },
+            code::STORE_8 => { let at = r[b]+imm; if outside(at,room) { break; } note_write(s,at); memory[at] = r[a] as! u8; },
+            code::STORE_16 => { let at = r[b]+imm; if outside(at,room) { break; } note_write(s,at); set_16(memory,at,r[a]); },
+            code::STORE_32 => { let at = r[b]+imm; if outside(at,room) { break; } note_write(s,at); set_32(memory,at,r[a]); },
+            code::STORE_64 => { let at = r[b]+imm; if outside(at,room) { break; } note_write(s,at); set_64(memory,at,r[a]); },
             code::LOAD_S8_AT => { if outside(imm,room) { break; } r[a] = memory[imm] as! i8; },
             code::LOAD_U8_AT => { if outside(imm,room) { break; } r[a] = memory[imm]; },
             code::LOAD_S16_AT => { if outside(imm,room) { break; } r[a] = get_16(memory,imm) as! i16; },
@@ -415,19 +428,21 @@ fn run(lang: const language::Language&, s: Scanner&, l: sitter::Lexer&, entry: i
             code::LOAD_S32_AT => { if outside(imm,room) { break; } r[a] = get_32(memory,imm) as! i32; },
             code::LOAD_U32_AT => { if outside(imm,room) { break; } r[a] = get_32(memory,imm); },
             code::LOAD_64_AT => { if outside(imm,room) { break; } r[a] = get_64(memory,imm); },
-            code::STORE_8_AT => { if outside(imm,room) { break; } memory[imm] = r[a] as! u8; },
-            code::STORE_16_AT => { if outside(imm,room) { break; } set_16(memory,imm,r[a]); },
-            code::STORE_32_AT => { if outside(imm,room) { break; } set_32(memory,imm,r[a]); },
-            code::STORE_64_AT => { if outside(imm,room) { break; } set_64(memory,imm,r[a]); },
+            code::STORE_8_AT => { if outside(imm,room) { break; } note_write(s,imm); memory[imm] = r[a] as! u8; },
+            code::STORE_16_AT => { if outside(imm,room) { break; } note_write(s,imm); set_16(memory,imm,r[a]); },
+            code::STORE_32_AT => { if outside(imm,room) { break; } note_write(s,imm); set_32(memory,imm,r[a]); },
+            code::STORE_64_AT => { if outside(imm,room) { break; } note_write(s,imm); set_64(memory,imm,r[a]); },
             code::COPY => {
                 let to = r[a];
                 let from = r[b];
                 if !mapped(memory,to,imm) || !mapped(memory,from,imm) { break; }
+                note_write(s,to);
                 memory[to..to+imm].move_from(memory[from..from+imm]);
             },
             code::CLEAR => {
                 let at = r[a];
                 if !mapped(memory,at,imm) { break; }
+                note_write(s,at);
                 fill(memory[at..at+imm],0);
             },
 
@@ -435,7 +450,7 @@ fn run(lang: const language::Language&, s: Scanner&, l: sitter::Lexer&, entry: i
             code::LOOP => {
                 pc = (i >> 40) as i64;
                 steps -= 1;
-                if steps < 0 { break; }
+                if is_stuck(l,steps) { break; }
             },
             code::JUMP_ZERO => { if r[a] == 0 { pc = (i >> 40) as i64; } },
             code::JUMP_NONZERO => { if r[a] != 0 { pc = (i >> 40) as i64; } },
@@ -481,7 +496,7 @@ fn run(lang: const language::Language&, s: Scanner&, l: sitter::Lexer&, entry: i
                     }
                 }
                 steps -= 1;
-                if steps < 0 || depth == CALL_DEPTH || a > REGISTERS-2*WINDOW { break; }
+                if is_stuck(l,steps) || depth == CALL_DEPTH || a > REGISTERS-2*WINDOW { break; }
                 return_code[depth] = pc;
                 return_window[depth] = window;
                 return_stack[depth] = stack;
@@ -543,6 +558,7 @@ fn run(lang: const language::Language&, s: Scanner&, l: sitter::Lexer&, entry: i
             },
             code::STORE_F32 => {
                 if outside(r[b],room) { break; }
+                note_write(s,r[b]);
                 set_32(memory,r[b],bits_of_f32(real(r[a]) as f32));
             },
             _ => { break; },
@@ -550,6 +566,10 @@ fn run(lang: const language::Language&, s: Scanner&, l: sitter::Lexer&, entry: i
     }
     s.failed = true;
     0
+}
+
+inline fn is_stuck(l: sitter::Lexer&, steps: i64) -> bool {
+    steps & (STEPS_PER_CHECK-1) == 0 && (steps == 0 || sitter::source_expired(l.source))
 }
 
 inline fn outside(at: i64, room: u64) -> bool { ((at-code::DATA_BASE) as! u64) >= room }
@@ -607,6 +627,7 @@ fn create(lang: const language::Language&, s: Scanner&) {
     grow(s,s.heap);
     s.memory[s.states..s.states+lang.external_states.len].move_from(lang.external_states);
     for i in 6 { set_64(s.memory,s.lexer+code::LEXER_METHODS+i*8,code::NATIVE_BASE+code::LEXER_ADVANCE+i); }
+    s.is_changed = true;
     s.payload = call(lang,s,language::SCAN_CREATE);
 }
 
@@ -644,12 +665,17 @@ fn serialize(lang: const language::Language&, s: Scanner&, out: u8[:]) -> i64 {
     length
 }
 
+// Most scans find nothing and leave the scanner as it was. The next one then
+// starts from the same state, and there is nothing to do.
 fn deserialize(lang: const language::Language&, s: Scanner&, bytes: const u8[:]) {
-    if lang.scan_entries.len == 0 || s.failed { return; }
+    if lang.scan_entries.len == 0 || s.failed || (!s.is_changed && s.restored == bytes) { return; }
     let length = min(bytes.len,BUFFER_SIZE);
+    s.restored.clear();
+    s.restored.append(bytes[..length]);
     s.memory[s.buffer..s.buffer+length].move_from(bytes[..length]);
     registers[0] = s.payload;
     registers[1] = if length > 0 { s.buffer } else { 0 };
     registers[2] = length;
     let _ = call(lang,s,language::SCAN_DESERIALIZE);
+    s.is_changed = false;
 }

@@ -1,0 +1,15 @@
+{
+  "name": "søk \"quoted\" \\ \u00e6 🌍",
+  "numbers": [0, -1, 2.5, 6.02e23, 1E-9, [], [[1], [2, [3]]]],
+  "nested": {"a": {"b": {"c": [true, false, null]}}, "": {}},
+  // comments are extras
+  "list": [
+    {"id": 1, "tags": ["one", "two"], "ok": true},
+    {"id": 2, "tags": [], "ok": false},
+    {"id": 3, "tags": ["three"], "ok": null},
+    {"id": 4, "tags": ["four", "five", "six"], "next": {"id": 5}}
+  ],
+  "matrix": [[1, 2, 3, 4, 5, 6, 7, 8, 9, 10], [11, 12, 13, 14, 15, 16, 17, 18, 19, 20]],
+  "missing": [1, 2,, 3 4],
+  "tail": "ends here"
+}

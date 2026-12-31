@@ -14,8 +14,9 @@ const DECODE_ERROR = -1;
 // the source in pieces so that each new piece can test the deadline.
 const CHUNK_SIZE = 65536;
 
-// The document as one or two pieces, as a gap buffer holds it. It may be an
-// extract that begins at byte `origin` of the file.
+// The document as one or two pieces, as a gap buffer holds it, with no
+// character split between them. It may be an extract that begins at byte
+// `origin` of the file.
 struct Source {
     head: const u8[:],
     tail: const u8[:] = [],
@@ -92,7 +93,7 @@ fn decode_utf8(s: const u8[:]) -> i32, u32 {
 }
 
 fn get_lookahead(l: Lexer&) {
-    let rest = l.chunk[l.position.bytes as i64-l.chunk_start..];
+    let rest = l.chunk[l.position.bytes-l.chunk_start..];
     if rest.len == 0 {
         l.lookahead = 0;
         l.lookahead_size = 1;
