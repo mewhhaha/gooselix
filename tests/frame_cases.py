@@ -222,6 +222,10 @@ CASES = {
         b"j", b"6j", b"w", b"gg", config='inline-diagnostics.cursor-line = "warning"\n'
         "inline-diagnostics.max-wrap = 5\ninline-diagnostics.prefix-len = 3\n"
         'inline-diagnostics.max-diagnostics = 2\nend-of-line-diagnostics = "disable"\n'),
+    "diagnostics on the cursor line": served(
+        b"j", b"3l", b"j", b"3j", b"gg", b"10l", b"\x05", b"/abc\r", b":theme gruvbox\r", b"j",
+        b"3Cl", config="cursorline = true\ncursorcolumn = true\nlsp.display-color-values = true\n"
+        'inline-diagnostics.cursor-line = "hint"\ninline-diagnostics.other-lines = "warning"\n'),
     "color swatches and hints": served(
         b"w", b"j", b"izz", ESC, b"v3l", ESC, b"x", b"d", b"u", config="lsp.display-inlay-hints = true\n"),
     "server popups": served(
