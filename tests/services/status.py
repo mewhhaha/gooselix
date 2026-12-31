@@ -520,6 +520,85 @@ def check(reference_dir=None, moves=False):
                 x = "modified" if stage == "staged" else ""
                 y = "modified" if dirty else ""
                 compare(repo, f"submodule {stage} ignore={ignore}", f"{x}\t{y}\t{path}\n" if x or y else "")
+
+        # Reuse the logical name and the relative path at both levels.
+        # The outer ignore setting applies to the immediate checkout.
+        # Its nested gitlink can itself have an independent policy.
+        def add_module(parent, source):
+            parent.git("-c", "protocol.file.allow=always", "submodule", "add",
+                       "--name", "sample", str(source.root), path)
+            parent.git("commit", "-m", "add nested checkout")
+            checkout = Repo(parent.root / path, None, None)
+            for name, value in (("user.name", "Tests"), ("user.email", "test@example.invalid"),
+                                ("maintenance.auto", "false"), ("core.hooksPath", "/dev/null")):
+                checkout.git("config", name, value)
+            return checkout
+
+        repo = create({"a": "parent"})
+        child = add_module(repo, create({"b": "child"}))
+        leaf = add_module(child, create({"c": "leaf"}))
+        repo.git("add", path)
+        repo.git("commit", "-m", "record child commit")
+        policies = ("none", "all", "dirty", "untracked")
+        for stage in ("clean", "untracked", "modified", "index", "ahead", "staged", "missing"):
+            if stage == "untracked":
+                leaf.write("new", "untracked")
+            if stage == "modified":
+                leaf.write("c", "modified")
+            if stage == "index":
+                leaf.git("add", ".")
+            if stage == "ahead":
+                leaf.git("commit", "-m", "updated")
+            if stage == "staged":
+                child.git("add", path)
+                leaf.write("c", "more")
+            if stage == "missing":
+                child.git("reset", "-q", "HEAD", "--", path)
+                leaf.root.rename(root / "removed")
+            for outer in policies:
+                repo.git("config", "submodule.sample.ignore", outer)
+                for inner in policies:
+                    child.git("config", "submodule.sample.ignore", inner)
+                    dirty = stage in ("staged", "missing") or (
+                        (stage == "untracked" and inner == "none") or
+                        (stage in ("modified", "index") and inner in ("none", "untracked")) or
+                        (stage == "ahead" and inner != "all")
+                    )
+                    show = dirty and outer in ("none", "untracked")
+                    compare(repo, f"nested {stage} {outer} {inner}", f"\tmodified\t{path}\n" if show else "")
+
+        # The second branch must still be inspected when the first is
+        # dirty. Siblings can reuse a child's name and relative path.
+        repo.git("config", "submodule.sample.ignore", "none")
+        repo.git("-c", "protocol.file.allow=always", "submodule", "add",
+                 "--name", "second", str(create({"b": "top"}).root), "other")
+        other = Repo(repo.root / "other", None, None)
+        other.git("config", "user.name", "Tests")
+        other.git("config", "user.email", "test@example.invalid")
+        other.git("config", "maintenance.auto", "false")
+        other_leaf = add_module(other, create({"d": "file", ".gitattributes": "d filter=local\n"}))
+        deep = add_module(other_leaf, create({"e": "leaf"}))
+        other.git("commit", "-am", "record leaf")
+        repo.git("commit", "-am", "second branch")
+        first = f"\tmodified\t{path}\n"
+        both = first + "\tmodified\tother\n"
+        compare(repo, "clean second branch", first)
+        deep.write("new", "untracked")
+        compare(repo, "two dirty branches", both)
+        other_leaf.git("config", "submodule.sample.ignore", "untracked")
+        compare(repo, "ignore deepest change", first)
+        deep.write("e", "more")
+        compare(repo, "dirty third level", both)
+        other_leaf.write("d", "dirty")
+        other_leaf.git("config", "filter.local.clean", "touch ran-driver && cat")
+        # A child repository can have its own external filter. Check the
+        # editor directly here, since the Rust library runs that filter.
+        command = [str(SERVICES), "--allow-files", "/", "--allow-env", "*", "--", "--status"]
+        result = repo.invoke(command, [str(repo.root)])
+        assert result.returncode == 0 and result.stdout == both.encode(), result
+        for directory in (repo.root, other.root, other_leaf.root):
+            assert not (directory / "ran-driver").exists()
+
         # Exact pairs are removed before estimating 1,000 possible comparisons.
         # Empty blobs and unmatched links remain part of that estimate.
         for count, extra, expected in [(50, None, 20), (51, None, 0), (50, "exact", 21),

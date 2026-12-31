@@ -16,7 +16,8 @@ let MODULE_METADATA_LIMIT: i64 = 128 * 1024;
 enum Ignore { None, Untracked, Dirty, All }
 
 struct Submodule {
-    name_a: i64, name_b: i64,
+    name_a: i64, name_b: i64, top: i64,
+    full_a: i64 = 0,
     path_a: i64 = 0, path_b: i64 = 0,
     ignore: Ignore = Ignore.None,
     linked: bool = false,
@@ -24,10 +25,14 @@ struct Submodule {
     hide_at: i64 = -1,
 }
 
+// Append each checkout's children to the same bounded queue. During a
+// probe, first..entries.len contains only that checkout's declarations.
+// Relative paths match its index. Full paths select a checkout from the
+// outer repository. The top-level gitlink is the only one reported.
 struct Submodules {
     entries: Submodule[..1024] = [],
     names: u8[..131072] = [],
-    cursor: i64 = -1,
+    cursor: i64 = -1, first: i64 = 0,
 }
 
 fn have_submodules(root: const u8[:]) -> bool {
@@ -55,17 +60,29 @@ fn module_config(modules: Submodules&, input: const u8[:], initial: bool) {
         if key.len <= 10 + suffix || (!is_path && !ends_with(key, ".ignore")) { continue; }
         let name = key[10..key.len - suffix];
         var at = -1;
-        for entry, i in modules.entries {
-            if modules.names[entry.name_a..entry.name_b] == name { at = i; break; }
+        for entry, i in modules.entries[modules.first..] {
+            if modules.names[entry.name_a..entry.name_b] == name { at = modules.first+i; break; }
         }
         if at < 0 {
-            if !initial || modules.entries.len >= 1024 { continue; }
+            if !initial || modules.entries.len >= 1024 ||
+               modules.names.len + name.len > MODULE_METADATA_LIMIT { continue; }
             at = modules.entries.len;
             let a = modules.names.len;
             modules.names.append(name);
-            modules.entries.push(Submodule { name_a: a, name_b: modules.names.len, .. });
+            let top = if modules.cursor < 0 { at } else { modules.entries[modules.cursor].top };
+            modules.entries.push(Submodule { name_a: a, name_b: modules.names.len, top: top, .. });
         }
         if is_path && initial && valid_module(value) {
+            let start = modules.names.len;
+            if start + value.len > MODULE_METADATA_LIMIT { continue; }
+            if modules.cursor >= 0 {
+                let parent = modules.entries[modules.cursor];
+                let size = parent.path_b - parent.full_a + 1 + value.len;
+                if size > 4096 || start + size > MODULE_METADATA_LIMIT { continue; }
+                for i in parent.full_a..parent.path_b { modules.names.push(modules.names[i]); }
+                modules.names.push('/');
+            }
+            modules.entries[at].full_a = start;
             modules.entries[at].path_a = modules.names.len;
             modules.names.append(value);
             modules.entries[at].path_b = modules.names.len;
@@ -81,7 +98,7 @@ fn module_config(modules: Submodules&, input: const u8[:], initial: bool) {
 fn module_files(modules: const Submodules&, args: u8[>..]&) -> bool {
     args.append("ls-files\x00--stage\x00-z\x00--");
     let prefix = args.len;
-    for entry in modules.entries {
+    for entry in modules.entries[modules.first..] {
         if entry.path_a == entry.path_b { continue; }
         args.push(0);
         args.append(modules.names[entry.path_a..entry.path_b]);
@@ -102,7 +119,7 @@ fn module_checkout(root: const u8[:], name: const u8[:]) -> bool {
     path::regular(git) || (git.exists && (git.mode & 0xf000) == 0x4000)
 }
 
-fn module_index(modules: Submodules&, listing: const u8[:], status: u8[:]) {
+fn module_index(modules: Submodules&, listing: const u8[:]) {
     var pos = 0;
     while pos < listing.len {
         let length = find(listing[pos..], "\x00");
@@ -112,43 +129,75 @@ fn module_index(modules: Submodules&, listing: const u8[:], status: u8[:]) {
         if !starts_with(row, "160000 ") { continue; }
         let tab = find(row, "\t");
         if tab < 1 || row[tab - 1] != '0' { continue; }
-        for &entry in modules.entries {
+        for &entry in modules.entries[modules.first..] {
             if modules.names[entry.path_a..entry.path_b] == row[tab + 1..] {
                 entry.linked = true;
                 break;
             }
         }
     }
-    // --ignore-submodules=dirty still reports a changed child HEAD.
-    // Respect an explicit 'all' for that case, preserving any staged change.
+}
+
+// --ignore-submodules=dirty still reports a changed child HEAD.
+// A missing gitlink or a staged change remains visible even under
+// ignore=all. Apply that rule at each level before propagating dirtiness.
+fn module_status(modules: Submodules&, status: u8[:]) -> bool {
+    if modules.first == modules.entries.len { return status.len > 0; }
+    var dirty = false;
     let _ = parse_status(status) { change, meta =>
+        var hidden = false;
         if meta.mode == NO_REWRITE && meta.marker >= 0 && change.unstaged != ChangeKind.None {
-            for &entry in modules.entries {
+            for &entry in modules.entries[modules.first..] {
                 if entry.linked && modules.names[entry.path_a..entry.path_b] == change.path {
                     entry.listed = true;
-                    if entry.ignore == Ignore.All { entry.hide_at = meta.marker; }
+                    if entry.ignore == Ignore.All && status[meta.marker] == 'M' {
+                        hidden = true;
+                        entry.hide_at = meta.marker;
+                    }
                     break;
                 }
             }
         }
+        if change.staged != ChangeKind.None || (!hidden && change.unstaged != ChangeKind.None) { dirty = true; }
         true
     };
-    for entry in modules.entries {
+    for entry in modules.entries[modules.first..] {
         if entry.hide_at >= 0 { status[entry.hide_at] = '.'; }
     }
+    dirty
 }
 
 fn module_path(modules: const Submodules&) -> const u8[:] {
     let entry = modules.entries[modules.cursor];
-    modules.names[entry.path_a..entry.path_b]
+    modules.names[entry.full_a..entry.path_b]
 }
 
 fn select_module(modules: Submodules&, root: const u8[:]) -> bool {
     while modules.cursor + 1 < modules.entries.len {
         modules.cursor++;
         let entry = modules.entries[modules.cursor];
-        if !entry.linked || entry.listed || entry.ignore == Ignore.All || entry.ignore == Ignore.Dirty { continue; }
-        if module_checkout(root, module_path(modules)) { return true; }
+        if !entry.linked || entry.listed || modules.entries[entry.top].listed || entry.ignore == Ignore.All || entry.ignore == Ignore.Dirty { continue; }
+        if module_checkout(root, module_path(modules)) {
+            modules.first = modules.entries.len;
+            return true;
+        }
     }
     false
+}
+
+fn module_directory(modules: const Submodules&, args: u8[>..]&) {
+    if modules.cursor >= 0 { format(args,"-C\x00",module_path(modules),"\x00"); }
+}
+
+// Once any descendant differs, later probes of the same top-level
+// checkout cannot affect the displayed status.
+fn module_changed(modules: Submodules&, data: u8[>..]&, limit: i64) {
+    let top = modules.entries[modules.cursor].top;
+    let entry = modules.entries[top];
+    if entry.listed { return; }
+    modules.entries[top].listed = true;
+    let path = modules.names[entry.path_a..entry.path_b];
+    if path.len + 48 <= limit - data.len {
+        format(data, "1 .M S.M. 160000 160000 160000 0 0 ", path, "\x00");
+    }
 }

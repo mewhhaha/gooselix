@@ -63,6 +63,7 @@ fn cancel_job(job: GitJob&) {
     job.modules.entries.clear();
     job.modules.names.clear();
     job.modules.cursor = -1;
+    job.modules.first = 0;
     job.is_status = false;
     job.have_listing = false;
     job.trusted = false;
@@ -198,11 +199,26 @@ fn after_listing(job: GitJob&) {
     else { query_renames(job); }
 }
 
+fn module_step(job: GitJob&, step: Step, command: const u8[:]) {
+    var args: u8[>..] = [];
+    module_directory(job.modules,args);
+    args.append(command);
+    optional_step(job,step,args);
+}
+
 fn query_module(job: GitJob&) {
     if !select_module(job.modules, job.cwd) { query_renames(job); return; }
-    var args: u8[>..] = [];
-    format(args, "-C\x00", module_path(job.modules), "\x00", DRIVER_KEYS);
-    optional_step(job, Step.ModuleDrivers, args);
+    var checkout: u8[>..] = [];
+    path::join(job.cwd,module_path(job.modules),checkout);
+    if have_submodules(checkout) { module_step(job,Step.ModulePaths,SUBMODULE_PATHS); }
+    else { module_step(job,Step.ModuleDrivers,DRIVER_KEYS); }
+}
+
+fn after_modules(job: GitJob&) {
+    if job.modules.cursor < 0 {
+        let _ = module_status(job.modules, job.data);
+        query_module(job);
+    } else { module_step(job,Step.ModuleDrivers,DRIVER_KEYS); }
 }
 
 fn status_response(job: GitJob&, code: i64) {
@@ -253,31 +269,29 @@ fn status_response(job: GitJob&, code: i64) {
         after_listing(job);
     } else if job.step == Step.ModulePaths {
         if code == 0 { module_config(job.modules, job.output, true); }
-        if job.modules.entries.len == 0 { query_renames(job); }
-        else { optional_step(job, Step.ModuleOptions, SUBMODULE_OPTIONS); }
+        if job.modules.entries.len == job.modules.first { after_modules(job); }
+        else { module_step(job, Step.ModuleOptions, SUBMODULE_OPTIONS); }
     } else if job.step == Step.ModuleOptions {
         if code == 0 { module_config(job.modules, job.output, false); }
         var args: u8[>..] = [];
+        module_directory(job.modules,args);
         if module_files(job.modules, args) { optional_step(job, Step.ModuleFiles, args); }
-        else { query_renames(job); }
+        else { after_modules(job); }
     } else if job.step == Step.ModuleFiles {
-        if code == 0 { module_index(job.modules, job.output, job.data); }
-        query_module(job);
+        if code == 0 { module_index(job.modules, job.output); }
+        after_modules(job);
     } else if job.step == Step.ModuleDrivers {
         if code != 0 && code != 1 { query_module(job); return; }
         var args: u8[>..] = [];
-        format(args, "-C\x00", module_path(job.modules), "\x00");
+        module_directory(job.modules,args);
         disable_drivers(job.output, args);
         args.append("status\x00--porcelain=v2\x00-z\x00--no-renames\x00--ignore-submodules=dirty\x00");
         if job.modules.entries[job.modules.cursor].ignore == Ignore.Untracked { args.append("--untracked-files=no"); }
         else { args.append("--untracked-files=normal"); }
         optional_step(job, Step.ModuleStatus, args);
     } else if job.step == Step.ModuleStatus {
-        if code == 0 && job.output.len > 0 {
-            let path = module_path(job.modules);
-            if path.len + 48 <= unix::document_limit() - job.data.len {
-                format(job.data, "1 .M S.M. 160000 160000 160000 0 0 ", path, "\x00");
-            }
+        if code == 0 && module_status(job.modules,job.output) {
+            module_changed(job.modules, job.data, unix::document_limit());
         }
         query_module(job);
     } else if job.step == Step.MoveAttributes {
