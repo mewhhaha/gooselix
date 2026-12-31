@@ -40,11 +40,19 @@ fn find_nested(u: const Unit&, ty: i64, word: i64) -> i64 {
     i
 }
 
-fn add_nested(u: Unit&, class: i64, entry: Nested) {
-    var linked = entry;
-    linked.next = u.classes[class].first_nested;
+fn add_nested(u: Unit&, class: i64, symbol: Symbol) {
+    let next = u.classes[class].first_nested;
     u.classes[class].first_nested = u.nested.len as i32;
-    u.nested.push(linked);
+    u.nested.push(Nested { word: symbol.word, ty: symbol.ty, kind: symbol.kind, value: symbol.value, next: next });
+}
+
+// Keeps the types, constants and static objects of a class body whose
+// scope ends.
+fn add_visible(u: Unit&, class: i64, first: i64) {
+    for i in first..u.visible.len {
+        let symbol = u.symbols[u.visible[i]];
+        if symbol.kind == TYPE_SYMBOL || symbol.kind == CONSTANT_SYMBOL || symbol.kind == GLOBAL_SYMBOL { add_nested(u,class,symbol); }
+    }
 }
 
 fn add_method(u: Unit&, class: i64, word: i64, function: i64) {
@@ -135,45 +143,37 @@ fn skip_braces(u: Unit&) {
     expect(u,'}');
 }
 
-// The members between the braces. `last` and `first` link the fields.
+// The members between the braces. `last` is the field to link the next to.
 recursive fn class_body(u: Unit&, ty: i64, class: i64, overlaps: bool, packed: bool) {
     enter_scope(u);
     let entry = u.classes[class];
     declare_bindings(u,entry.first_binding,entry.bindings);
     if entry.word >= 0 { let _ = declare(u,TYPE_SYMBOL,entry.word,ty,0); }
-    var first = -1;
+    let nested = u.visible.len;
     var last = -1;
     if accept(u,':') {
         let _ = accept_name(u,KW_PUBLIC) || accept_name(u,KW_PRIVATE) || accept_name(u,KW_PROTECTED);
         let base = specifiers(u).ty;
         if !is_record(u,base) { fail(u,"expected a class"); }
-        last = link_member(u,first,last,Member { word: -1, ty: base as i32, offset: 0, base: true, .. });
-        first = last;
+        last = link_member(u,ty,last,Member { word: -1, ty: base as i32, offset: 0, base: true, .. });
         if at(u,',') { fail(u,"multiple inheritance is not supported"); }
     }
     expect(u,'{');
-    while !accept(u,'}') {
-        last = class_member(u,ty,class,first,last);
-        if first < 0 { first = last; }
-    }
-    u.types[ty].first = first as i32;
+    while !accept(u,'}') { last = class_member(u,ty,class,last); }
     u.types[ty].overlaps = overlaps;
     lay_out(u,ty,overlaps,packed || attributes(u));
+    add_visible(u,class,nested);
     leave_scope(u);
 }
 
-recursive fn class_member(u: Unit&, ty: i64, class: i64, first: i64, start: i64) -> i64 {
+recursive fn class_member(u: Unit&, ty: i64, class: i64, start: i64) -> i64 {
     var last = start;
     if accept(u,';') { return last; }
     if at_assertion(u) { static_assertion(u); return last; }
     if at_name(u,KW_PUBLIC) || at_name(u,KW_PRIVATE) || at_name(u,KW_PROTECTED) { u.at += 1; expect(u,':'); return last; }
     if at_name(u,KW_FRIEND) { skip_until(u,';',';'); u.at += 1; return last; }
     if at_name(u,KW_TEMPLATE) { fail(u,"member templates are not supported"); }
-    if at_name(u,KW_USING) {
-        let word, target = type_alias(u);
-        add_nested(u,class,Nested { word: word as i32, ty: target as i32, kind: TYPE_SYMBOL, .. });
-        return last;
-    }
+    if at_name(u,KW_USING) { type_alias(u); return last; }
     let before = u.at;
     while at_name(u,KW_EXPLICIT) || at_name(u,KW_INLINE) || at_name(u,KW_CONSTEXPR) { u.at += 1; }
     if at_name(u,KW_VIRTUAL) { fail(u,"virtual methods are not supported"); }
@@ -190,19 +190,17 @@ recursive fn class_member(u: Unit&, ty: i64, class: i64, first: i64, start: i64)
     u.at = before;
     let base = specifiers(u);
     if accept(u,';') {
-        if is_record(u,base.ty) && u.types[base.ty].word < 0 { return link_member(u,first,last,Member { word: -1, ty: base.ty as i32, offset: 0, .. }); }
+        if is_record(u,base.ty) && u.types[base.ty].word < 0 { return link_member(u,ty,last,Member { word: -1, ty: base.ty as i32, offset: 0, .. }); }
         return last;
     }
     loop {
         let declared = if at(u,':') { Declared { ty: base.ty, .. } } else { declarator(u,base.ty) };
-        if base.storage & IS_TYPEDEF != 0 {
-            let _ = declare(u,TYPE_SYMBOL,declared.word,declared.ty,0);
-            add_nested(u,class,Nested { word: declared.word as i32, ty: declared.ty as i32, kind: TYPE_SYMBOL, .. });
-        } else if kind_of(u,declared.ty) == FUNCTION {
+        if base.storage & IS_TYPEDEF != 0 { let _ = declare(u,TYPE_SYMBOL,declared.word,declared.ty,0); }
+        else if kind_of(u,declared.ty) == FUNCTION {
             add_function(u,class,declared.word,declared.ty,base.storage & IS_STATIC != 0);
             return last;
-        } else if base.storage & (IS_STATIC|IS_CONSTEXPR) != 0 { static_member(u,class,declared); }
-        else { last = field(u,first,last,declared); }
+        } else if base.storage & (IS_STATIC|IS_CONSTEXPR) != 0 { static_member(u,declared); }
+        else { last = field(u,ty,last,declared); }
         if !accept(u,',') { break; }
     }
     expect(u,';');
@@ -213,7 +211,7 @@ fn is_constructor(u: const Unit&, class: i64) -> bool {
     token(u).kind == NAME && token(u).word == u.classes[class].word && is_punctuator(ahead(u,1),'(')
 }
 
-recursive fn field(u: Unit&, first: i64, last: i64, declared: Declared) -> i64 {
+recursive fn field(u: Unit&, ty: i64, last: i64, declared: Declared) -> i64 {
     var member = Member { word: declared.word as i32, ty: declared.ty as i32, offset: 0, .. };
     if accept(u,':') {
         let bits = integer_constant(u,ternary(u));
@@ -223,11 +221,11 @@ recursive fn field(u: Unit&, first: i64, last: i64, declared: Declared) -> i64 {
         member.initial = u.at;
         skip_until(u,',',';');
     }
-    link_member(u,first,last,member)
+    link_member(u,ty,last,member)
 }
 
 // A constant, or an object that gets its storage here.
-recursive fn static_member(u: Unit&, class: i64, declared: Declared) {
+recursive fn static_member(u: Unit&, declared: Declared) {
     var kind = GLOBAL_SYMBOL;
     var ty = declared.ty;
     var value = 0;
@@ -235,18 +233,16 @@ recursive fn static_member(u: Unit&, class: i64, declared: Declared) {
     else if accept(u,'=') || at(u,'{') { value, ty = static_object(u,ty); }
     else { value = allocate(u,size_of(u,ty),u.types[ty].align); }
     let _ = declare(u,kind,declared.word,ty,value);
-    add_nested(u,class,Nested { word: declared.word as i32, ty: ty as i32, kind: kind as i32, value: value, .. });
 }
 
 // `using name = type;`
-recursive fn type_alias(u: Unit&) -> i64, i64 {
+recursive fn type_alias(u: Unit&) {
     u.at += 1;
     let word = identifier(u);
     expect(u,'=');
     let ty = type_name_here(u);
     expect(u,';');
     let _ = declare(u,TYPE_SYMBOL,word,ty,0);
-    return word, ty;
 }
 
 // ---- methods -------------------------------------------------------------

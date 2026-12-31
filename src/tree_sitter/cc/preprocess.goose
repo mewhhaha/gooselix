@@ -105,6 +105,14 @@ fn read_line(u: Unit&, file: File&, index: i64) -> Span {
     Span { first: first, past: u.pool.len }
 }
 
+// #error with its text.
+fn fail_directive(u: Unit&, hash: Token, line: Span) {
+    var what: u8[>..] = [];
+    what.append("#error");
+    for token in u.pool[line.first..line.past] { what.push(' '); what.append(spelling(u,token)); }
+    fail_at(u,Token { line: hash.line, file: hash.file, .. },what);
+}
+
 fn directive(u: Unit&, hash: Token) {
     let index = u.open_files[u.open_files.len-1];
     let file .= u.files[index];
@@ -133,7 +141,7 @@ fn directive(u: Unit&, hash: Token) {
         if u.conditions.len == 0 { fail_at(u,name,"unexpected conditional"); }
         let _ = u.conditions.pop();
     }
-    else if word == "error" { fail_at(u,hash,"#error"); }
+    else if word == "error" { fail_directive(u,hash,line); }
     else if word == "pragma" {
         if line.first < line.past && is_name(u.pool[line.first],KW_ONCE) { file.once = true; }
     }

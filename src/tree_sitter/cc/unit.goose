@@ -232,6 +232,7 @@ root struct Unit {
     startup: i32[>..] = [],         // initializers that need code
     living: i64 = 0,                // cleanups at this point of a function
     label_living: i32[>..] = [],
+    enumeration: i64 = -1,          // class of the constants of the type that named_type read
     split: i64 = -1,                // a `>>` whose first half was used
 
     // Generated code. Jumps and calls get their targets at the end.

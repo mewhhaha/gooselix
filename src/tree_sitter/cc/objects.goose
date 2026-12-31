@@ -483,6 +483,12 @@ recursive fn object_variable(u: Unit&, list: Target&, declared: Declared) -> i64
         if is_auto(u,ty) { ty = deduced(u,ty,value); }
         return known_variable(u,list,declared.word,ty,value,mark);
     }
+    if is_object(u,ty) && !u.types[ty].complete {
+        let start = u.at;
+        let _ = accept(u,'=');
+        ty = completed(u,ty);
+        u.at = start;
+    }
     let local = new_local(u,ty,declared.word);
     let symbol = declare(u,LOCAL_SYMBOL,declared.word,ty,local);
     let place = new_node(u,LOCAL,ty,local);

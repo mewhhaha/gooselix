@@ -90,9 +90,8 @@ recursive fn assignment(u: Unit&) -> i64 {
     let op = assignment_operator(next.word);
     if op == 0 { return left; }
     u.at += 1;
-    let right = assignment(u);
-    if has_object(u,left) { return object_operator(u,next.word,left,right); }
-    update(u,op,left,right,false)
+    if has_object(u,left) { let value = argument_value(u); return object_operator(u,next.word,left,value); }
+    update(u,op,left,assignment(u),false)
 }
 
 recursive fn ternary(u: Unit&) -> i64 {

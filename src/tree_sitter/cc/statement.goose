@@ -30,7 +30,7 @@ recursive fn block_item(u: Unit&, list: Target&) {
     // `name:` is a label even if the name is also a type.
     let labels = is_identifier(u,token(u)) && is_punctuator(ahead(u,1),':');
     if at_assertion(u) { static_assertion(u); return; }
-    if at_name(u,KW_USING) { let _, _ = type_alias(u); return; }
+    if at_name(u,KW_USING) { type_alias(u); return; }
     if !labels && at_type(u) { local_declaration(u,list); return; }
     add_statement(u,list,statement(u));
 }
@@ -223,10 +223,9 @@ recursive fn range_loop(u: Unit&, list: Target&) -> bool {
     let declared = declarator(u,base.ty);
     if !accept(u,':') { u.at = start; return false; }
     let mark = u.temporaries.len;
-    let range = argument_value(u);
+    let object = if at(u,'{') { listed_range(u,list,declared.ty) }
+        else { let range = assignment(u); symbol_value(u,known_variable(u,list,-1,reference_to(u,type_of(u,range)),range,mark)) };
     expect(u,')');
-    let held = known_variable(u,list,-1,reference_to(u,type_of(u,range)),range,mark);
-    let object = symbol_value(u,held);
     let first, past = range_ends(u,object);
     let ty = type_of(u,first);
     let place = symbol_value(u,known_variable(u,list,-1,ty,first,mark));
@@ -241,6 +240,20 @@ recursive fn range_loop(u: Unit&, list: Target&) -> bool {
     leave_scope(u);
     add_statement(u,list,new_node(u,LOOP,VOID,test,body.compound,step));
     true
+}
+
+// The values in the braces of `for (T x : {a, b})` make an array.
+recursive fn listed_range(u: Unit&, list: Target&, declared: i64) -> i64 {
+    let start = u.at;
+    var ty = if is_reference(u,declared) { base_of(u,declared) } else { declared };
+    if is_auto(u,ty) {
+        let mark = u.temporaries.len;
+        u.at += 1;
+        ty = type_of(u,decay(u,assignment(u)));
+        u.temporaries.pop_n(u.temporaries.len-mark);
+        u.at = start;
+    }
+    symbol_value(u,object_variable(u,list,Declared { ty: array_of(u,ty,-1), word: -1, .. }))
 }
 
 recursive fn range_ends(u: Unit&, object: i64) -> i64, i64 {

@@ -73,22 +73,26 @@ fn is_made(u: const Unit&, at: i64) -> bool {
     follows(u,at,'{') || (follows(u,at,'(') && !follows(u,at+1,'*') && !follows(u,at+1,'&') && !(follows(u,at+2,SCOPE) && follows(u,at+3,'*')))
 }
 
-// Reads `name<...>::name`.
+// Reads `name<...>::name`. The type of an enumeration is just an integer,
+// so `u.enumeration` tells it apart.
 recursive fn named_type(u: Unit&) -> i64 {
     let word: i64 = token(u).word;
     let template = if is_punctuator(ahead(u,1),'<') { find_template(u,word) } else { -1 };
     u.at += 1;
     var ty = 0;
+    u.enumeration = -1;
     if template >= 0 { ty = template_type(u,template); }
     else {
         let symbol = lookup(u,word);
         if symbol < 0 || u.symbols[symbol].kind != TYPE_SYMBOL { u.at -= 1; fail(u,"expected a type"); }
         ty = u.symbols[symbol].ty;
+        u.enumeration = u.symbols[symbol].value-1;
     }
     while at(u,SCOPE) && ahead(u,1).kind == NAME {
         let nested = find_nested(u,ty,ahead(u,1).word);
         if nested < 0 || u.nested[nested].kind != TYPE_SYMBOL { break; }
         ty = u.nested[nested].ty;
+        u.enumeration = u.nested[nested].value-1;
         u.at += 2;
     }
     ty

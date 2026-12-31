@@ -39,8 +39,8 @@ recursive fn object_value(u: Unit&, name: Token) -> i64 {
     match symbol.kind {
         FIELD_SYMBOL => select(u,this_object(u),name.word),
         METHOD_SYMBOL => method_value(u,symbol.value),
-        TYPE_SYMBOL => qualified_value(u,symbol.value-1),
-        TEMPLATE_SYMBOL => if u.templates[symbol.value].function { template_call(u,symbol.value) } else { qualified_value(u,-1) },
+        TYPE_SYMBOL => qualified_value(u),
+        TEMPLATE_SYMBOL => if u.templates[symbol.value].function { template_call(u,symbol.value) } else { qualified_value(u) },
         _ => -1,
     }
 }
@@ -56,9 +56,10 @@ fn method_value(u: Unit&, function: i64) -> i64 {
 
 // At a type: T::name, T(x) or T{x}. An enumeration has its constants in a
 // class of their own.
-recursive fn qualified_value(u: Unit&, enumeration: i64) -> i64 {
+recursive fn qualified_value(u: Unit&) -> i64 {
     u.at -= 1;
     let ty = named_type(u);
+    let enumeration = u.enumeration;
     if !at(u,SCOPE) { return typed_value(u,ty); }
     u.at += 1;
     let word = member_name(u);

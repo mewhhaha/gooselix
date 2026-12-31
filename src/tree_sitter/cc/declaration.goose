@@ -198,15 +198,13 @@ recursive fn record_specifier(u: Unit&, overlaps: bool) -> i64 {
     u.at += 1;
     // Members are chained in one step at the end, since a nested record
     // adds members of its own in between.
-    var first = -1;
     var last = -1;
     while !accept(u,'}') {
         if at_assertion(u) { static_assertion(u); continue; }
         let base = specifiers(u);
         // An unnamed record contributes its members.
         if accept(u,';') {
-            if is_record(u,base.ty) { last = link_member(u,first,last,Member { word: -1, ty: base.ty as i32, offset: 0, .. }); }
-            if first < 0 { first = last; }
+            if is_record(u,base.ty) { last = link_member(u,ty,last,Member { word: -1, ty: base.ty as i32, offset: 0, .. }); }
             continue;
         }
         loop {
@@ -217,24 +215,22 @@ recursive fn record_specifier(u: Unit&, overlaps: bool) -> i64 {
             if bits < 0 && !u.types[declared.ty].complete && !(kind_of(u,declared.ty) == ARRAY && at(u,';')) {
                 fail(u,"member has an incomplete type");
             }
-            last = link_member(u,first,last,Member { word: declared.word as i32, ty: declared.ty as i32, offset: 0,
+            last = link_member(u,ty,last,Member { word: declared.word as i32, ty: declared.ty as i32, offset: 0,
                                                      bits: if bits < 0 { 0 } else if bits == 0 { -1 } else { bits as i32 }, .. });
-            if first < 0 { first = last; }
             if !accept(u,',') { break; }
         }
         expect(u,';');
     }
     if attributes(u) { packed = true; }
-    u.types[ty].first = first as i32;
     u.types[ty].overlaps = overlaps;
     lay_out(u,ty,overlaps,packed);
     ty
 }
 
-fn link_member(u: Unit&, first: i64, last: i64, member: Member) -> i64 {
+fn link_member(u: Unit&, ty: i64, last: i64, member: Member) -> i64 {
     u.members.push(member);
     let index = u.members.len-1;
-    if first >= 0 { u.members[last].next = index as i32; }
+    if last >= 0 { u.members[last].next = index as i32; } else { u.types[ty].first = index as i32; }
     index
 }
 
@@ -320,7 +316,7 @@ fn declare_enumeration(u: Unit&, word: i64, kind: i64, first: i64, past: i64) {
     let _ = declare(u,TYPE_SYMBOL,word,kind,class+1);
     for i in first..past {
         let symbol = u.symbols[i];
-        if symbol.kind == CONSTANT_SYMBOL { add_nested(u,class,Nested { word: symbol.word, ty: symbol.ty, kind: symbol.kind, value: symbol.value, .. }); }
+        if symbol.kind == CONSTANT_SYMBOL { add_nested(u,class,symbol); }
     }
 }
 
@@ -545,7 +541,7 @@ recursive fn external_declaration(u: Unit&) {
     if at_assertion(u) { static_assertion(u); return; }
     if at_name(u,KW_EXTENSION) { u.at += 1; }
     if at_name(u,KW_TEMPLATE) { template_declaration(u); return; }
-    if at_name(u,KW_USING) { let _, _ = type_alias(u); return; }
+    if at_name(u,KW_USING) { type_alias(u); return; }
     if at_special_method(u) { define_special(u); return; }
     if at_name(u,KW_ASM) || at_name(u,KW_ASM_1) { fail(u,"assembly is not supported"); }
     let base = specifiers(u);

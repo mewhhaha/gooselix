@@ -52,7 +52,7 @@ const LOCAL = 40;           // a: local
 const GLOBAL = 41;          // a: symbol
 const STATIC = 42;          // value: address
 const DEREFERENCE = 43;     // a: pointer
-const MEMBER = 44;          // a: record, b: member, value: offset
+const MEMBER = 44;          // a: record, b: member or -1, value: offset
 // Statements
 const BLOCK = 50;           // a: first statement, linked by next
 const EXPRESSION = 51;      // a
@@ -115,7 +115,7 @@ recursive fn address_of(u: Unit&, node: i64) -> i64 {
     }
     if !is_place(u,node) && entry.op != FUNCTION_NODE { fail(u,"cannot take the address of a value"); }
     if entry.op == LOCAL { u.locals[entry.a].addressed = true; }
-    if entry.op == MEMBER && u.members[entry.b].bits > 0 { fail(u,"cannot take the address of a bit-field"); }
+    if entry.op == MEMBER && entry.b >= 0 && u.members[entry.b].bits > 0 { fail(u,"cannot take the address of a bit-field"); }
     new_node(u,ADDRESS_NODE,pointer_to(u,entry.ty),node)
 }
 
@@ -353,7 +353,6 @@ fn dereference(u: Unit&, node: i64) -> i64 {
     let ty = base_of(u,type_of(u,pointer));
     let inner = u.nodes[pointer];
     if inner.op == ADDRESS_NODE && type_of(u,inner.a) == ty { return inner.a; }
-    if kind_of(u,ty) == FUNCTION { return new_node(u,DEREFERENCE,ty,pointer); }
     new_node(u,DEREFERENCE,ty,pointer)
 }
 
