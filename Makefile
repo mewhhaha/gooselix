@@ -210,13 +210,13 @@ test-large: all test-limits
 # Networked, optional tests with pinned native grammars.
 test-grammars test-grammars-extended: all $(BUILD)/test_cases $(BUILD)/test_core_indent $(BUILD)/xtask
 	tests/tui_tree_sitter.sh $(if $(filter test-grammars-extended,$@),extended)
-	GOOSELIX_TEST_GRAMMAR_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(PYTHON) -B tests/grammars.py
 	GOOSELIX_XTASK="$(abspath $(BUILD)/xtask)" GOOSELIX_TEST_GRAMMAR_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(PYTHON) -B tests/xtask.py
 	GOOSELIX_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(BUILD)/xtask $(RUN_FLAGS) query-check
 	GOOSELIX_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(BUILD)/xtask $(RUN_FLAGS) indent-check rust python javascript jsx $(if $(filter test-grammars-extended,$@),bash css go html json jsonc lua toml tsx typescript yaml)
 	GOOSELIX_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(BUILD)/xtask $(RUN_FLAGS) highlight-check rust python javascript jsx $(if $(filter test-grammars-extended,$@),bash go lua tsx typescript)
 	GOOSELIX_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(BUILD)/test_core_indent $(RUN_FLAGS)
 	GOOSELIX_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(PYTHON) -B tests/helix.py
+	$(PYTHON) -B tests/reference_spans.py --goose "$(BUILD)/xtask" --runtime "$(CURDIR)/build/ts_check/runtime"
 	if [ "$@" = test-grammars-extended ]; then $(PYTHON) -B tests/language_editing.py --runtime "$(CURDIR)/build/ts_check/runtime"; fi
 	+if [ "$@" = test-grammars-extended ]; then $(PYTHON) -B tests/core_syntax.py && $(PYTHON) -B tests/core_newlines.py && $(PYTHON) -B tests/core_editor.py && $(PYTHON) -B tests/core_inspect.py; fi
 
@@ -230,6 +230,7 @@ test-grammars-all: all $(BUILD)/xtask $(BUILD)/test_cases
 	$(BUILD)/hx --strict -g build
 	$(BUILD)/xtask $(RUN_FLAGS) query-check
 	$(PYTHON) -B tests/grammar_corpus.py --goose "$(BUILD)/xtask" --runtime "$(ALL_RUNTIME)"
+	$(PYTHON) -B tests/reference_spans.py --goose "$(BUILD)/xtask" --runtime "$(ALL_RUNTIME)"
 	$(PYTHON) -B tests/grammar_editing.py --runtime "$(ALL_RUNTIME)"
 	+$(PYTHON) -B tests/grammar_nodes.py --runtime "$(ALL_RUNTIME)"
 

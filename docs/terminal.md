@@ -680,7 +680,8 @@ the editor forks when it first needs a grammar. A worker loads one grammar
 and closes every descriptor except its socket. A parse that fails or takes
 too long can then be dropped without affecting the editor. The editor
 [sends](../src/core/syntax/transport.goose) source bytes, included ranges
-and query text, and receives byte offsets and capture metadata. Language
+and query text, and receives byte offsets and capture metadata. Each range of
+an injection starts at row and column zero, as in Helix. Language
 selection, query inheritance, predicate evaluation, nested injections, local
 names, rainbow brackets, and styling run in the editor process.
 

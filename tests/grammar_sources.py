@@ -13,6 +13,7 @@ import tempfile
 import tomllib
 
 from grammar_corpus import ROOT, run, verify_grammars
+from reference_spans import cases as known_cases
 
 # Resolve extensions shared by several languages to one consistent grammar.
 EXTENSIONS = {
@@ -77,19 +78,23 @@ def compare(case, goose, rust, env):
     if actual == expected:
         return expected.count(b"\n"), "exact"
 
+    delta = list(difflib.unified_diff(expected.decode().splitlines(), actual.decode().splitlines(),
+                                      "Helix", "Gooselix", lineterm="", n=1))
     # A predicate in the pinned Tree-house bindings can give a different
     # result when a token straddles a Ropey chunk. Report this separately
     # only if Goose is unchanged and Rust reproduces it with added blank lines.
+    # tests/reference_spans.py examines the known cases.
     with tempfile.TemporaryDirectory() as work:
         candidate = Path(work) / path.name
         source = path.read_bytes()
-        for count in (31, 193, 337):
+        for count in (31, 193, 337, 5, 67, 521, 709):
             candidate.write_bytes(b"\n" * count + source)
             if dump(goose, candidate) == actual and dump(rust, candidate) == actual:
-                print(f"Position-sensitive {language} {path} (+{count} lines)", flush=True)
-                return expected.count(b"\n"), "position-sensitive"
-    delta = difflib.unified_diff(expected.decode().splitlines(), actual.decode().splitlines(),
-                                 "Helix", "Gooselix", lineterm="")
+                scopes = {line[1:].split("\t")[0] for line in delta[2:] if line.startswith("+")}
+                known = any(case.language == language and case.scope in scopes for case in known_cases() if case.size > 0)
+                print(f"{'Known' if known else 'New'} position-sensitive case in {language} {path} (+{count} lines)",
+                      *([] if known else delta[2:]), sep="\n", flush=True)
+                return expected.count(b"\n"), "known" if known else "position-sensitive"
     print(f"Difference in {language} {path}\n" + "\n".join(delta)[:1200], flush=True)
     return expected.count(b"\n"), "different"
 
@@ -127,8 +132,9 @@ def main():
                 if i % 100 == 0:
                     print(f"{i}/{len(cases)} sources compared", flush=True)
     print(f"{spans} spans in {len(cases)} sources, {counts['exact']} exact, "
-          f"{counts['position-sensitive']} position-sensitive, {counts['different']} other differences")
-    if counts["different"] or (args.strict and counts["position-sensitive"]):
+          f"{counts['known']} known and {counts['position-sensitive']} new position-sensitive, "
+          f"{counts['different']} other differences")
+    if counts["different"] or (args.strict and counts["exact"] < len(cases)):
         raise SystemExit(1)
 
 

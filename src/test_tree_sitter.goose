@@ -268,8 +268,6 @@ fn injection_coordinates() {
     assert(layers.len == 3);
     let layer = layers[2];
     assert(layer.language == syntax::language_id("javascript") && layer.start == at-9);
-    assert(layers[1].origin.row == 420 && layers[1].origin.column == 9);
-    assert(layer.origin.row == 420 && layer.origin.column == 31);
     var branch: ts::Node[>..] = [];
     assert(ts::layer_branch(layer,spans,text,branch,at,53010));
     var name = false;
@@ -304,9 +302,8 @@ fn large_source() {
     }
     assert(found == 1);
     var injected: ts::Capture[>..] = [];
-    let origin = ts::Origin { row: 0, column: offset };
     assert(ts::query_ranges(syntax::language_id("javascript"),code,"highlights",0,code.len,injected,-1,spans,
-                            offset,-1,-1,true,origin));
+                            offset,-1,-1,true));
     assert(captures == injected);
     ts::shutdown();
 }
@@ -624,15 +621,15 @@ fn javascript_predicates() {
 
 fn scope_precedence() {
     var candidates: ts::Mark[>..] = [];
-    // The Rust highlighter sees a wrapper immediately, or only after
-    // the child when the query depends on a later sibling.
+    // In the order of the captures: a wrapper comes before its child, or
+    // after it when the query depends on a later sibling.
     ts::mark(candidates,0,1,"type.builtin",91,2);
     ts::mark(candidates,0,1,"keyword.operator",6,1);
     ts::mark(candidates,2,3,"variable.other.member",1,1);
     ts::mark(candidates,2,3,"variable",0,1);
     ts::mark(candidates,2,3,"namespace",3,2);
-    ts::mark(candidates,4,5,"function",21,1);
     ts::mark(candidates,4,5,"variable.other.member",17,2);
+    ts::mark(candidates,4,5,"function",21,1);
     var out: ts::Mark[>..] = [];
     assert(ts::resolve_marks(candidates,ts::no_ranges,out));
     assert(out.len == 3 && out[0].name == "keyword.operator");

@@ -26,7 +26,7 @@ fn layer_nodes(layer: Layer, spans: const Span[:], text: const u8[:], out: Node[
     return request_ranges(layer.language,text[layer.start..layer.end],"nodes",a-layer.start,b-layer.start,
                           if layer.parent < 0 { revision } else { -1 },
                           layer_ranges(layer,spans),layer.start,layer.id,branch_limit,
-                          layer.parent >= 0,layer.origin) && decode_nodes(layer,out);
+                          layer.parent >= 0) && decode_nodes(layer,out);
 }
 
 // A compact wire record expands into a node with inline kind and

@@ -57,6 +57,27 @@ var stack = 0;                      // first free address of the stack
 var depth = 0;
 var steps = 0;
 
+// The data and the heap after a long state was deserialized, in a slot by the
+// hash of the state. Scanners rebuild a list of all open elements from it,
+// and nested documents return to the same states again and again.
+// An image consists of pages and shares those that are the same in the last
+// one that was saved.
+struct Image {
+    state: i64 = 0,                 // place in image_bytes
+    state_size: i64 = 0,            // zero for none
+    top: i64 = 0,
+    free: i64[64] = [0; 64],
+    pages: u32[MAX_PAGES] = [0; MAX_PAGES],
+}
+const IMAGES = 1 << 11;
+const LEAST_IMAGE_STATE = 64;       // shorter ones are quick to deserialize
+const PAGE = 1 << 12;
+const MAX_PAGES = 64;
+const IMAGE_LIMIT = 1 << 25;
+var images: Image[>..<] = [];
+var image_bytes: u8[>..<] = [];
+var last_image = 0;
+
 let CLASSES: u16[128] = character_classes();
 
 fn character_classes() -> u16[128] {
@@ -634,6 +655,7 @@ fn create(lang: const language::Language&, s: Scanner&) {
     memory[s.states..s.states+lang.external_states.len].move_from(lang.external_states);
     for i in 6 { set_64(s.lexer+code::LEXER_METHODS+i*8,code::NATIVE_BASE+code::LEXER_ADVANCE+i); }
     s.is_changed = true;
+    forget_images();
     s.payload = call(lang,s,language::SCAN_CREATE);
 }
 
@@ -678,9 +700,70 @@ fn deserialize(lang: const language::Language&, s: Scanner&, bytes: const u8[:])
     s.restored.clear();
     s.restored.append(bytes[..length]);
     memory[s.buffer..s.buffer+length].move_from(bytes[..length]);
-    registers[0] = s.payload;
-    registers[1] = if length > 0 { s.buffer } else { 0 };
-    registers[2] = length;
-    let _ = call(lang,s,language::SCAN_DESERIALIZE);
+    let keep = length >= LEAST_IMAGE_STATE;
+    if !keep || !load_image(s) {
+        registers[0] = s.payload;
+        registers[1] = if length > 0 { s.buffer } else { 0 };
+        registers[2] = length;
+        let _ = call(lang,s,language::SCAN_DESERIALIZE);
+        if keep { save_image(s); }
+    }
     s.is_changed = false;
+}
+
+fn image_slot(state: const u8[:]) -> i64 {
+    var hash: u64 = 14695981039346656037;
+    for byte in state { hash = (hash ^ byte)*1099511628211; }
+    ((hash >> 32) as! i64) & (IMAGES-1)
+}
+
+fn forget_images() {
+    images.clear();
+    image_bytes.clear();
+}
+
+// Go through the pages of the data, then through those of the heap.
+fn each_page<F>(s: const Scanner&, top: i64) {
+    var page = 0;
+    for part in [[code::DATA_BASE,s.lexer],[s.heap,top]] {
+        var at = part[0];
+        while at < part[1] {
+            F(page,at,min(PAGE,part[1]-at));
+            page += 1;
+            at += PAGE;
+        }
+    }
+}
+
+fn save_image(s: const Scanner&) {
+    let size = s.lexer-code::DATA_BASE+s.top-s.heap;
+    if s.failed || size > (MAX_PAGES-2)*PAGE { return; }
+    if image_bytes.len+size+BUFFER_SIZE > IMAGE_LIMIT { forget_images(); }
+    if images.len == 0 { images.resize(IMAGES,Image { .. }); }
+    let previous = images[last_image];
+    var image = Image { state: image_bytes.len, state_size: s.restored.len, top: s.top, free: s.free, .. };
+    image_bytes.append(s.restored);
+    each_page(s,s.top) { page, at, length =>
+        let known: i64 = previous.pages[page];
+        if previous.top == s.top && image_bytes[known..known+length] == memory[at..at+length] { image.pages[page] = known as u32; }
+        else {
+            image.pages[page] = image_bytes.len as u32;
+            image_bytes.append(memory[at..at+length]);
+        }
+    }
+    last_image = image_slot(s.restored);
+    images[last_image] = image;
+}
+
+fn load_image(s: Scanner&) -> bool {
+    if images.len == 0 { return false; }
+    let image .= images[image_slot(s.restored)];
+    if image.state_size == 0 || image_bytes[image.state..image.state+image.state_size] != s.restored { return false; }
+    each_page(s,image.top) { page, at, length =>
+        let from: i64 = image.pages[page];
+        memory[at..at+length].move_from(image_bytes[from..from+length]);
+    }
+    s.top = image.top;
+    s.free = image.free;
+    true
 }

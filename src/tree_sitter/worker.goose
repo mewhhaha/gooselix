@@ -15,8 +15,8 @@
 //   lengths of the unchanged prefix and suffix, and row and byte column of
 //   the start. Only a whole document accepts replacements.
 // - Bit 31 of the range count marks an extract from a larger document. The
-//   byte, row and column where it starts follow the source. All other
-//   offsets, in both directions, count from the start of the extract.
+//   byte where it starts follows the source. All other offsets, in both
+//   directions, count from the start of the extract.
 // - Slot zero asks for nodes. Bit 31 of its last byte asks for the branch
 //   at the first byte instead. The other bits then limit the siblings on
 //   each side, with zero for all.
@@ -65,8 +65,8 @@ var probe = sitter::TreeCursor {};
 var text: u8[>..] = [];
 var head: i64 = 0;
 var tail: i64 = 0;
-// Where the text starts in the whole document. Positions in the tree count
-// from there, so that columns are right.
+// Where the text starts in the whole document. Error recovery counts the
+// bytes before the first token too.
 var origin: i64 = 0;
 
 // ---- requests ------------------------------------------------------------
@@ -245,17 +245,15 @@ fn replace_part(count: i64) -> bool {
 }
 
 // Read the ranges that belong to an embedded language, and where its text
-// starts.
+// starts. As in tree-house, each range starts at row and column zero.
+// Scanners see these columns, and the rows count in error recovery.
 fn receive_ranges(given: i64, out: sitter::Range[>..]&) -> bool {
-    var at = sitter::Point {};
     origin = 0;
     var count = given;
     if count >= HIGH {
-        var start: i64[3] = [0; 3];
-        if !receive_numbers(start[..]) || start[0] > MAX_SOURCE - head ||
-           start[1] > start[0] || start[2] > start[0] { return false; }
+        var start: i64[1] = [0];
+        if !receive_numbers(start[..]) || start[0] > MAX_SOURCE - head { return false; }
         origin = start[0];
-        at = sitter::Point { row: start[1] as u32, column: start[2] as u32 };
         count -= HIGH;
     }
     if count > MAX_REPLY / 24 { return false; }
@@ -263,11 +261,7 @@ fn receive_ranges(given: i64, out: sitter::Range[>..]&) -> bool {
     for _ in count {
         var pair: i64[2] = [0; 2];
         if !receive_numbers(pair[..]) || pair[0] < last || pair[1] < pair[0] || pair[1] > head { return false; }
-        let start = measure(at, text[last..pair[0]]);
-        at = measure(start, text[pair[0]..pair[1]]);
-        out.push(sitter::Range {
-            start_byte: (origin + pair[0]) as u32, end_byte: (origin + pair[1]) as u32, start: start, end: at,
-        });
+        out.push(sitter::Range { start_byte: (origin + pair[0]) as u32, end_byte: (origin + pair[1]) as u32 });
         last = pair[1];
     }
     true
@@ -540,12 +534,9 @@ fn put_group(pattern: i64, given: const query::Capture[:], selected: i64, slot: 
 
 fn put_capture(capture: const query::Capture&, slot: i64) {
     let node = capture.node;
-    let end = sitter::node_end_position(forest, node);
     number(capture.index);
     number(node.position.bytes - origin);
-    number(end.bytes - origin);
-    number(node.position.row);
-    number(end.row);
+    number(sitter::node_end(forest, node) - origin);
     string(sitter::node_type(forest, lang, node));
     if slot == HIGHLIGHTS || slot == RAINBOWS { number(sitter::node_descendant_count(forest, node)); }
     if slot == RAINBOWS {

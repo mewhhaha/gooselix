@@ -2,9 +2,9 @@
 """Compare the replies of parser workers with those of the C helper.
 
 The helper around the C library that src/tree_sitter/worker.goose replaces
-had the same protocol, which the worker describes. Its replies to the
+had almost the same protocol, which the worker describes. Its replies to the
 requests below are recorded in tests/tree_sitter_core. To ask it again, or
-to record, take it from the history:
+to record, take it from the history (HELPER_CHANGES lists the differences):
 
     git show a919b59:src/core/syntax/bridge.c > /tmp/bridge.c
     tests/tree_sitter_worker.py --helper /tmp/bridge.c --sources DIR --record
@@ -24,6 +24,19 @@ PREVIOUS = 0xffffffff
 FLAG = 0x80000000
 # Slots by the kind of query. Slot 0 asks for nodes.
 SLOTS = {"highlights": 1, "textobjects": 2, "indents": 3, "injections": 4, "rainbows": 7}
+
+
+# The helper gave the positions of ranges in the document, where Helix gives
+# zeros, and sent the rows of captures.
+HELPER_CHANGES = [
+    ("uint32_t start[3];", "uint32_t start[1];"),
+    (" ||\n            start[1] > start[0] || start[2] > start[0]) exit(4);", ") exit(4);"),
+    ("        p = (TSPoint){start[1], start[2]};\n", ""),
+    ("        ranges[i].start_point = p;\n", ""),
+    ("        ranges[i].end_point = p;\n", ""),
+    ("            number(ts_node_start_point(node).row);\n", ""),
+    ("            number(ts_node_end_point(node).row);\n", ""),
+]
 
 
 def words(*numbers):
@@ -104,8 +117,8 @@ def requests(folder, sample):
         points = sorted(random.below(len(text) + 1) for _ in range(4))
         yield words(0, 0, 0, len(text), 0, 2) + text + words(*points)
         yield from views(random, len(text), slots)
-        # A part of a document that starts at byte 50 in line 2.
-        yield words(0, 0, 0, len(text), 0, FLAG | 2) + text + words(50, 2, 7, *points)
+        # A part of a document that starts at byte 50.
+        yield words(0, 0, 0, len(text), 0, FLAG | 2) + text + words(50, *points)
         yield from views(random, len(text), slots)
 
 
@@ -130,7 +143,11 @@ def main():
         reference = None
         if args.helper:
             program = scratch / "helper.c"
-            program.write_text(f'#include "lib.c"\n#include "{args.helper.resolve()}"\n')
+            source = args.helper.read_text()
+            for old, new in HELPER_CHANGES:
+                assert old in source
+                source = source.replace(old, new)
+            program.write_text('#include "lib.c"\n' + source)
             reference = Reference(args.sources, scratch, program)
         for folder in sorted(path for path in FIXTURES.iterdir() if path.is_dir()):
             recorded = folder / "worker_expected.txt"

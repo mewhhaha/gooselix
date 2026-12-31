@@ -30,6 +30,8 @@ struct Target {
     count: i64 = 0,
     compound: i64 = -1,     // the statements for what is not constant
     last: i64 = -1,
+    // From here on the object is still zero, and needs no more of them.
+    cleared: i64 = 0x7fffffff,
 }
 
 fn add_statement(u: Unit&, target: Target&, node: i64) {
@@ -87,6 +89,7 @@ recursive fn local_initializer(u: Unit&, declared: i64, local: i64) -> i64, i64 
     if (is_record(u,ty) || kind_of(u,ty) == ARRAY) && (at(u,'{') || token(u).kind == STRING) {
         let place = new_node(u,LOCAL,ty,local);
         add_statement(u,target,new_node(u,ZERO,VOID,place));
+        target.cleared = 0;
     }
     initialize(u,target,ty,0);
     return compound, ty;
@@ -103,6 +106,11 @@ fn store(u: Unit&, target: Target&, ty: i64, offset: i64, value: i64, member: i6
     if target.counting { return; }
     let converted = convert(u,value,ty);
     if target.local >= 0 {
+        if offset >= target.cleared && !is_record(u,ty) {
+            let constant, known = constant_value(u,converted);
+            if known && constant == 0 { return; }
+        }
+        target.cleared = max(target.cleared,offset+size_of(u,ty));
         let assignment = assign(u,target_place(u,target,ty,offset,member),converted);
         add_statement(u,target,new_node(u,EXPRESSION,VOID,assignment));
         return;
@@ -172,6 +180,7 @@ fn initialize_text(u: Unit&, target: Target&, ty: i64, offset: i64) {
     let whole = new_node(u,LOCAL,u.locals[target.local].ty,target.local);
     let place = new_node(u,MEMBER,bytes,whole,-1,-1,offset);
     let source = new_node(u,STATIC,bytes,-1,-1,-1,from);
+    target.cleared = max(target.cleared,offset+size);
     add_statement(u,target,new_node(u,EXPRESSION,VOID,new_node(u,ASSIGN,bytes,place,source)));
 }
 
