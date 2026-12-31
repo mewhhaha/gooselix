@@ -102,6 +102,7 @@ export fn hx_affinity() -> i64 {
 }
 
 export fn hx_pid() -> i64 { call(sys::GETPID) }
+export fn hx_euid() -> i64 { call(sys::GETEUID) }
 export fn hx_getcwd(ptr: i64, len: i64) -> i64 { call(sys::GETCWD, span(ptr,len),len) }
 
 export fn hx_mkdir(ptr: i64, len: i64) -> i64 {
@@ -148,6 +149,14 @@ export fn hx_opendir_at(ptr: i64, len: i64, parent: i64) -> i64 {
     var path: u8[4096] = [0;4096];
     if !path_string(ptr,len,path[..]) { return -22; }
     return call(sys::OPENAT,parent,host_address(path[..]),sys::DIR_NOFOLLOW | 0x80000);
+}
+
+// Files of a repository are opened below a directory descriptor. A name
+// that must not be a symlink fails with ELOOP. Never wait for a pipe.
+export fn hx_open_at(ptr: i64, len: i64, parent: i64, follow: i64) -> i64 {
+    var path: u8[4096] = [0;4096];
+    if !path_string(ptr,len,path[..]) { return -22; }
+    return call(sys::OPENAT,parent,host_address(path[..]),0x80800 | (if follow != 0 { 0 } else { sys::NOFOLLOW }));
 }
 
 export fn hx_getdents(ptr: i64, len: i64, fd: i64) -> i64 {
