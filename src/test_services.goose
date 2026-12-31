@@ -5979,6 +5979,34 @@ fn test_tracked_modes() {
     assert(tracked == expected);
 }
 
+fn test_partial_status() {
+    let oid = "1234567890abcdef1234567890abcdef12345678";
+    let next = "fedcba0987654321fedcba0987654321fedcba09";
+    var stage: u8[>..] = [];
+    format(stage,":100644 100755 ",oid," ",next," M\0path\0");
+    var rows: u8[>..] = [];
+    format(rows,"? new\nfile\0H 100644 ",oid," 0\told\tfile\0R 100644 ",oid," 0\told\tfile\0");
+    format(rows,"C 100644 ",oid," 0\told\tfile\0H 100755 ",next," 0\tpath\0C 100755 ",next," 0\tpath\0");
+    var expected: u8[>..] = [];
+    format(expected,"1 M. N... 100644 100755 100755 ",oid," ",next," path\0? new\nfile\0");
+    format(expected,"1 .D N... 100644 100644 000000 ",oid," ",oid," old\tfile\0");
+    format(expected,"1 .M N... 100755 100755 100755 ",next," ",next," path\0");
+    for cut in rows.len+1 {
+        var listing: u8[>..] = [];
+        var input: u8[>..] = [];
+        var removed = -1;
+        assert(vcs::partial_stage(stage,listing));
+        input.append(rows[..cut]);
+        assert(vcs::partial_worktree(input,listing,removed));
+        input.append(rows[cut..]);
+        assert(vcs::partial_worktree(input,listing,removed));
+        assert(input.len == 0 && listing == expected);
+    }
+    var listing: u8[>..] = [];
+    assert(!vcs::partial_stage(stage[..stage.len-1],listing) && listing.len == 0);
+    assert(!vcs::partial_stage(":100644 100644 bad hash M\0file\0",listing) && listing.len == 0);
+}
+
 fn test_background_status() {
     // The full listing exceeds the worker socket's capacity. Row separators,
     // paths with whitespace and both sides of a rename must survive packets.
@@ -7462,6 +7490,7 @@ fn main() {
     test_large_diffs();
     test_tracked_warnings();
     test_tracked_modes();
+    test_partial_status();
     test_background_status();
     test_background_diffs();
     test_index_batches();

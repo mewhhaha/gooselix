@@ -461,6 +461,27 @@ os.execv(os.environ["ORIGINAL_GIT"], sys.argv)
         self.send(b"\x1b[27u:qa!\r")
         self.finish()
 
+    def test_git_fatal_encoding_keeps_staged_rename(self):
+        self.env["GOOSELIX_LSP"] = ""
+        Motions.git(self, "init", "--initial-branch=conversion")
+        bad = self.file("z.enc", b"xyz")
+        self.file("original", b"renamed file contents\n")
+        Motions.git(self, "add", self.source.name, bad.name, "original")
+        Motions.git(self, "commit", "-m", "Original")
+        Motions.git(self, "mv", "original", "moved")
+        (self.root / ".git/info/attributes").write_bytes(b"*.enc working-tree-encoding\n")
+        bad.write_bytes(b"err")
+        os.utime(bad, ns=(1600000000000000000,) * 2)
+        self.start(self.source.name)
+        self.send(b" g")
+        self.expect(b"IO error while writing blob or reading file metadata or changing filetype")
+        self.send(b"%staged renamed")
+        self.expect(b"original -> moved")
+        self.send(b"\r")
+        self.expect(b"renamed file contents")
+        self.send(b":qa!\r")
+        self.finish()
+
     def test_git_rename_chain(self):
         self.env["GOOSELIX_LSP"] = ""
         Motions.git(self, "init", "--initial-branch=moves")

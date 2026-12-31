@@ -11,6 +11,7 @@ import vcs.rewrites;
 import vcs.blob_name;
 import vcs.clean;
 import vcs.tracked;
+import vcs.partial;
 
 enum ChangeKind { None, Untracked, Added, Modified, Conflict, Deleted, Renamed }
 
@@ -441,7 +442,7 @@ fn check_tracked(root: const u8[:], tracked: const u8[:], attrs: const u8[:], at
         let result = tracked_result(root,row,tab,filter,budget);
         if result == TrackedResult.Skip { continue; }
         if result == TrackedResult.Error {
-            err.append("IO error while writing blob or reading file metadata or changing filetype");
+            err.append(TRACKED_IO_ERROR);
             // gix streams the index and untracked paths independently.
             // Retain earlier changes in index order. If a move lost its
             // source, its destination is still an untracked path.
@@ -504,6 +505,7 @@ fn merged_status<F>(cwd: const u8[:], data: const u8[:], blobs: const u8[:],
     // conversion can fail after earlier entries have been emitted.
     if err.len > 0 { working.clear(); }
     else { check_tracked(cwd,tracked,attrs,attr_at,config,working,limit,err); }
+    if config.tracked_failure && err.len == 0 { err.append(TRACKED_IO_ERROR); }
     // The Rust provider emits a BTreeMap of worktree paths, then a second
     // one for staged-only paths. Preserve that order for initially tied rows.
     sort(staged) { a, b => path::component_order(a.path, b.path) < 0 };

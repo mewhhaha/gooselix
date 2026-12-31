@@ -4,13 +4,15 @@ namespace vcs;
 
 import vcs.git;
 import vcs.tracked;
+import vcs.partial;
 import platform.linux;
 import vcs.process;
 import vcs.submodules;
 
 enum Step {
     Idle, Head, Tree, Blob, Attributes, AutoCRLF,
-    Root, Drivers, Status, WarnedIndex, SizedIndex, ModulePaths, ModuleOptions, ModuleFiles, ModuleDrivers, ModuleStatus,
+    Root, Drivers, Status, WarnedIndex, SizedIndex, PartialStage, PartialWorktree,
+    ModulePaths, ModuleOptions, ModuleFiles, ModuleDrivers, ModuleStatus,
     MoveAttributes, IndexBlobs, Complete,
 }
 root struct GitJob {
@@ -22,6 +24,7 @@ root struct GitJob {
     oid: u8[..64] = [], relative: u8[>..] = [], attr: Attributes = Attributes {},
     trusted: bool = false, success: bool = false,
     queries: u8[>..] = [], written: i64 = 0,
+    drivers: u8[>..] = [], removed: i64 = -1,
     warnings: u8[>..] = [], quotes: i64[>..] = [], tracked: u8[>..] = [],
     move_attrs: u8[>..] = [], modified_len: i64 = 0, moves: MoveConfig = MoveConfig {},
     modules: Submodules = Submodules {},
@@ -49,6 +52,8 @@ fn cancel_job(job: GitJob&) {
     job.branch.clear();
     job.queries.clear();
     job.written = 0;
+    job.drivers.clear();
+    job.removed = -1;
     job.warnings.clear();
     job.quotes.clear();
     job.tracked.clear();
@@ -217,9 +222,8 @@ fn status_response(job: GitJob&, code: i64) {
             finish_job(job, true);
             return;
         }
-        var keys: u8[>..] = [];
-        status_driver_keys(job.output, keys);
-        status_arguments(keys, args);
+        status_driver_keys(job.output, job.drivers);
+        status_arguments(job.drivers, args);
         next_step(job, Step.Status, args);
     } else if job.step == Step.Status && code == 0 {
         job.data.append(job.output);
@@ -227,6 +231,23 @@ fn status_response(job: GitJob&, code: i64) {
         if warned_quotes(job.warnings,job.quotes) {
             optional_step(job, Step.WarnedIndex, "ls-files\x00--stage\x00-z");
         } else { after_listing(job); }
+    } else if job.step == Step.Status && code == 128 && find(job.warnings,"working-tree-encoding") >= 0 {
+        job.moves.tracked_failure = true;
+        var args: u8[>..] = [];
+        disable_drivers(job.drivers,args);
+        args.append(STAGED_LIST);
+        next_step(job,Step.PartialStage,args);
+    } else if job.step == Step.PartialStage {
+        if code != 0 || !partial_stage(job.output,job.data) { finish_job(job,false); return; }
+        job.have_listing = true;
+        var args: u8[>..] = [];
+        disable_drivers(job.drivers,args);
+        args.append(WORKTREE_LIST);
+        optional_step(job,Step.PartialWorktree,args);
+    } else if job.step == Step.PartialWorktree {
+        // The known conversion failure also stops the worktree iterator.
+        // Consume its complete records regardless of the exit status.
+        after_listing(job);
     } else if job.step == Step.WarnedIndex {
         if code != 0 || job.output.len != 0 { job.tracked.clear(); }
         after_listing(job);
@@ -314,6 +335,9 @@ fn pump_job(job: GitJob&, wait: bool = false) -> bool {
         if n > 0 {
             if job.step == Step.WarnedIndex {
                 warned_entries(job.output,job.warnings,job.quotes,job.tracked);
+            } else if job.step == Step.PartialWorktree && !partial_worktree(job.output,job.data,job.removed) {
+                abort_job(job);
+                break;
             }
             continue;
         }

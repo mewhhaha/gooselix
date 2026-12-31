@@ -410,6 +410,60 @@ def check(reference_dir=None, moves=False):
         repo.write("z", "zz".encode("utf-16le"))
         compare(repo, "mixed encoding checks", "\tmodified\tb\n\trenamed\ta -> c\n\tmodified\tz\n" + staged)
 
+        # A true-valued encoding attribute makes Git abort before
+        # printing porcelain. Keep staged rows and the prefix of worktree
+        # changes yielded by the independent ls-files iterator.
+        for enc in ("0.enc", "zz.enc"):
+            for action in ("modify", "delete", "rename", "untracked"):
+                name = "sub/with\tquotes' and\nlines"
+                repo = create({enc: b"old", "s": "base", name: "original"})
+                repo.write("s", "staged")
+                repo.git("add", "s")
+                repo.write(".git/info/attributes", "*.enc working-tree-encoding\n")
+                repo.write(enc, b"err")
+                os.utime(repo.root / enc, ns=(1600000000000000000,) * 2)
+                if action == "modify":
+                    repo.write(name, "new")
+                    working = f"\tmodified\t{name}\n" if name < enc else ""
+                elif action == "delete":
+                    (repo.root / name).unlink()
+                    working = f"\tdeleted\t{name}\n" if name < enc else ""
+                elif action == "rename":
+                    (repo.root / name).rename(repo.root / "new")
+                    working = f"\trenamed\t{name} -> new\n" if name < enc else "\tuntracked\tnew\n"
+                else:
+                    repo.write("new", "contents")
+                    working = "\tuntracked\tnew\n"
+                compare(repo, f"aborted status {enc} {action}", working + staged, io_error)
+
+        for action in ("add", "rename", "remove", "modify", "type"):
+            repo = create({"z.enc": "old", "old": "original"})
+            if action == "add":
+                repo.write("new", "new")
+                repo.git("add", "new")
+                expected = "added\t\tnew\n"
+            elif action == "rename":
+                repo.git("mv", "old", "new")
+                repo.write("new", "edited after rename")
+                expected = "renamed\tmodified\told -> new\n"
+            elif action == "remove":
+                repo.git("rm", "old")
+                expected = "deleted\t\told\n"
+            elif action == "modify":
+                repo.write("old", "staged")
+                repo.git("add", "old")
+                (repo.root / "old").unlink()
+                expected = "modified\tdeleted\told\n"
+            else:
+                (repo.root / "old").unlink()
+                (repo.root / "old").symlink_to("destination")
+                repo.git("add", "old")
+                expected = "modified\t\told\n"
+            repo.write(".git/info/attributes", "*.enc working-tree-encoding\n")
+            repo.write("z.enc", b"err")
+            os.utime(repo.root / "z.enc", ns=(1600000000000000000,) * 2)
+            compare(repo, f"aborted status, staged {action}", expected, io_error)
+
         for driver in ("clean", "process"):
             repo = create({"a": "original", ".gitattributes": "a filter=example\n"})
             repo.git("config", "filter.example." + driver, "touch .git/ran-driver\ncat")
