@@ -91,16 +91,6 @@ fn common_type(u: const Unit&, a: i64, b: i64) -> i64 {
 
 fn align_up(value: i64, align: i64) -> i64 { (value+align-1) & ~(align-1) }
 
-fn append_member(u: Unit&, record: i64, member: Member) -> i64 {
-    let index = u.members.len as i32;
-    u.members.push(member);
-    var last: i64 = u.types[record].first;
-    if last < 0 { u.types[record].first = index; return index; }
-    while u.members[last].next >= 0 { last = u.members[last].next; }
-    u.members[last].next = index;
-    index
-}
-
 struct Found { member: i64 = -1, offset: i64 = 0 }
 
 // Looks through anonymous members and C++ base classes.

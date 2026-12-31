@@ -2,7 +2,7 @@
 // grammar is loaded from the `.tsg` file that `hx -g build` writes instead
 // of a shared object. See LICENSE-tree-sitter for the upstream notice.
 //
-// .tsg format, version 2. All integers are little-endian.
+// .tsg format, version 3. All integers are little-endian.
 //
 //   8 bytes    "gooseTSG"
 //   u64        format version
