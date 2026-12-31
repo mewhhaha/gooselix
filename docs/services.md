@@ -313,7 +313,7 @@ Build with goose-to-wasm and wtime using the repository Makefile. The following 
 make build/hx build/test_services build/test_review build/test_snapshot
 build/test_services --allow-files / --allow-env '*' --
 python3 -B tests/dap_commands.py
-python3 -B tests/services/integration.py
+make tests/services/integration.py
 python3 -B tests/services/hunks.py
 python3 -B tests/services/diagnostic_sources.py
 python3 -B tests/services/language_commands.py --reference ../helix/target/debug/hx

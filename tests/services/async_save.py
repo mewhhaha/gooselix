@@ -22,7 +22,7 @@ code-actions-on-save = ["source.fixAll", "source.organizeImports"]
 
 [language-server.async-save]
 command = "{sys.executable}"
-args = ["-B", "{Path(__file__).resolve()}"]
+args = ["-B", "{Path(__file__).resolve()}", "--server"]
 '''
 
 
@@ -163,8 +163,11 @@ def main():
 
 
 if __name__ == "__main__":
-    with open("async-save.log", "a") as out:
-        try:
-            server(Path.cwd(), out)
-        except Exception:
-            traceback.print_exc(file=out)
+    if "--server" in sys.argv:
+        with open("async-save.log", "a") as out:
+            try:
+                server(Path.cwd(), out)
+            except Exception:
+                traceback.print_exc(file=out)
+    else:
+        main()
