@@ -19,9 +19,9 @@ ROOT = Path(__file__).resolve().parents[1]
 # Hash NUL-delimited UTF-8 output (newline-delimited for Nucleo).
 # These are results of the optional reference adapters in core_reference.py.
 MATCHER_MAPPINGS = "4d0590cfb484e67f26bf7088a3b566b856abf71ad5fa95435cf31cc587597bc2"
-COMPLETION_DEBUG = "810ad9fab952c2f96421aa08d7d7accbb25a3ec66b544a4bdc2952aa089120d3"
+COMPLETION_DEBUG = "7d789bddcba8733ad471d9f50abbf8b9c7d4fa9aa50eeb1cd0bfd46388816697"
 EXPECTED = {
-    "completion": "722651e90f03905413523f70c28ab58866cc145031598ad396dab4747e6cbe17",
+    "completion": "5bc13a885120556c665fe09587b52d912aeee638088546ff5ab39785c33f547e",
     "wrap_trace": "2e344ca39a45c71d05e469c00c803566141b34f6f18da12f054615d5990cb724",
     "class_boundaries": "7c99d8688b73c2ad7c44a4e8186f96515ada2bfddaf95408a0b26e772abdf379",
     "all_casing": "099c1b3b76a51c0fb788a0b4d7de36c6993b9a05bb8d274426a4920100fb2a40",
@@ -406,7 +406,46 @@ def completion_scores():
         else:
             query = rng.choice(queries)
         examples.append(query + "\t" + "".join(label))
-    return examples
+    return examples + completion_controls() + completion_mixed()
+
+
+def completion_controls():
+    cases = []
+    for c in ("\v", "\f", "\r", "\x1b", "\x7f", "\u0085", "\u00a0", "\u2007"):
+        for prefix in ("", "b", "foo", "a/", "π", "aé", "ab ", "\v"):
+            for name in ("", "a", "ABC", "é", "0", "ΑΒ", "示例", "é", "c🏽"):
+                for q in (c, "a", "A", "B", "aB", "abc", "foo", c + name, prefix + name):
+                    label = prefix + c + name
+                    if label.endswith("\r"):
+                        label += "x"
+                    cases.append(q + "\t" + label)
+    return cases
+
+
+
+def completion_mixed():
+    rng = random.Random(990118)
+    groups = [
+        "aáÁbΣςσὰΦψßİiẞſKＫkjǅǆđŁĺĹ", "ABCDEFxyiq0123^!\\$!#*_-+../:!", "abc/\v\f: .",
+        ["a", "b", "c", "x", "E", "é", "Â", "́", "️", "👍", "👩🏼‍⚕️", "🇯🇵", "🇮", "भ", "ⴰ", "ㇰ", "漢"],
+        ["a\u0301", "b", "A", "́", "ĉ", " C️", "D🏿", "e", "X", "y", "c"],
+        "ÖĐẞÄÉÜÏĖĀáÍÓŚŁŊΨαεΛεİıㄅㄎ亨ßéåçčKAeÔ", "αάβαΣςσβςαΐΰΣΠΣΣσφΤĹÉχЖΙİΞ",
+        ["x", "क", "्", "ष", "\u200d", "\u200c", "a", "ি", "ನ", "ನು", "ಭ", "ೊ", "ಆ", "ಕೋಟೆ", "ಿರ", "ನಾ", "ಾ"],
+    ]
+    cases = []
+    for i in range(96000):
+        pool = groups[i % len(groups)]
+        label = rng.choices(pool, k=rng.randint(1, 63))
+        size = rng.randint(1, min(11, len(label)))
+        if (i // len(groups)) % 5 == 1:
+            query = "".join(rng.choices(pool, k=size))
+        else:
+            query = "".join(label[j] for j in sorted(rng.sample(range(len(label)), size)))
+        if rng.random() < 0.54:
+            query = query.upper()
+        cases.append(query + "\t" + "".join(label))
+    return cases
+
 
 
 def prefix_fuzzy():
@@ -1089,7 +1128,8 @@ def batch(name, cases, reference):
         # the Goose scores against the digest of all release results.
         debug = name == "completion" and digest == COMPLETION_DEBUG
         if debug:
-            print("9 Nucleo debug assertions, comparing those rows with release scores")
+            count = output.split(separator).count(b"panic")
+            print(f"{count} Nucleo debug assertions, comparing those rows with release scores")
         if output != actual:
             for i, (case, expected, received) in enumerate(
                 zip(cases, output.split(separator), actual.split(separator))

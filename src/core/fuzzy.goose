@@ -64,7 +64,8 @@ fn classify(ch: i64, paths: bool, display: bool) -> Class {
     if case_fold(ch) != ch { return Class.Upper; }
     if hx::char_is_numeric(ch) { return Class.Number; }
     if ch >= 128 && hx::char_is_alphabetic(ch) { return Class.Letter; }
-    if hx::char_is_space(ch) { return Class.Space; }
+    // Rust's ASCII whitespace check deliberately excludes vertical tab.
+    if ch != 11 && hx::char_is_space(ch) { return Class.Space; }
     // Helix constructs the path ranker with Config::match_paths(), then
     // calls set_match_paths() for display indices. In nucleo-matcher 0.3.1
     // the latter alone treats ':' as a path delimiter on Linux.
