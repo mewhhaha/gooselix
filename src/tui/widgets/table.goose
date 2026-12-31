@@ -20,7 +20,7 @@ fn table_columns(items: const u8[:], rows: const TextLine[:], widths: i64[>..]&)
                 // Cells contain no tabs. Their UTF-8 byte length bounds
                 // their display width, even for wide graphemes.
                 if i-start > widths[col] {
-                    widths[col] = max(widths[col],text_width(items[start..i]));
+                    widths[col] = max(widths[col],span_width(items[start..i]));
                 }
                 start = i + 1;
                 col += 1;
@@ -35,6 +35,8 @@ fn table_width(widths: const i64[:]) -> i64 {
     width
 }
 
+// Print cells up to the first carriage return, which separates the visible
+// line from the text that is only searched.
 fn table_row(f: Frame&, a: Rect, item: const u8[:], widths: const i64[:], style: Style,
              positions: const i64[:], truncate_start: bool, path: bool = false,
              location: bool = false, focus_style: Style = Style {}, measured: i64 = -1) {
@@ -44,9 +46,7 @@ fn table_row(f: Frame&, a: Rect, item: const u8[:], widths: const i64[:], style:
     var x = a.x;
     var start = x;
     let base = patch(style,focus_style);
-    let matched = if positions.len > 0 {
-        patch(patch(patch(style,get_style(f.theme,"special")),Style { add: BOLD, .. }),focus_style)
-    } else { base };
+    let special = patch(get_style(f.theme,"special"),Style { add: BOLD, .. });
     // PathStyleConfig from helix-term/src/commands.rs. Keep the final
     // filename as plain text, even when the row is clipped on the left.
     var directory_end = 0;
@@ -59,21 +59,15 @@ fn table_row(f: Frame&, a: Rect, item: const u8[:], widths: const i64[:], style:
             if j < item.len && j > directory_end && item[j-1] == ':' { colon = j-1; }
         }
     }
-    let directory = if directory_end > 0 {
-        patch(patch(style,get_style(f.theme,"ui.text.directory")),focus_style)
-    } else { base };
-    let number = if colon < item.len {
-        patch(patch(style,get_style(f.theme,"constant.numeric.integer")),focus_style)
-    } else { base };
-    let punctuation = if colon < item.len {
-        patch(patch(style,get_style(f.theme,"punctuation")),focus_style)
-    } else { base };
+    let directory = if directory_end > 0 { patch(style,get_style(f.theme,"ui.text.directory")) } else { style };
+    let number = if colon < item.len { patch(style,get_style(f.theme,"constant.numeric.integer")) } else { style };
+    let punctuation = if colon < item.len { patch(style,get_style(f.theme,"punctuation")) } else { style };
     if truncate_start && widths.len == 1 && a.width > 0 {
-        var width = if measured >= 0 { measured } else { text_width(item) };
+        var width = if measured >= 0 { measured } else { span_width(item) };
         if width > a.width {
             while p < item.len && width > a.width-1 {
                 let after = hx::next_grapheme(item,p,true);
-                width -= hx::grapheme_width(item,p,0,4,after);
+                width -= hx::unicode_span_width(item,p,after);
                 p = after;
             }
             put(f,x,a.y,"…",1,style);
@@ -82,7 +76,7 @@ fn table_row(f: Frame&, a: Rect, item: const u8[:], widths: const i64[:], style:
             x = max(x+1,right(a)-width);
         }
     }
-    while p < item.len && x < right(a) {
+    while p < item.len && x < right(a) && item[p] != '\r' {
         if item[p] == '\t' {
             if col+1 >= widths.len {
                 x += hx::tab_width_at(x-start,4);
@@ -97,8 +91,10 @@ fn table_row(f: Frame&, a: Rect, item: const u8[:], widths: const i64[:], style:
         }
         while q < positions.len && positions[q] < p { q += 1; }
         let emphasis = q < positions.len && positions[q] == p;
-        let paint = if emphasis { matched } else if p < directory_end { directory }
-                    else if p > colon { number } else if p == colon { punctuation } else { base };
+        let span = if p < directory_end { directory } else if p > colon { number }
+                   else if p == colon { punctuation } else { style };
+        let paint = if emphasis { patch(patch(span,special),focus_style) }
+                    else if p < directory_end || p >= colon { patch(span,focus_style) } else { base };
         // Most labels contain long printable ASCII runs. A following
         // UTF-8 byte could start a combining sequence, so use the full
         // grapheme path for the last character before non-ASCII text.
@@ -109,7 +105,8 @@ fn table_row(f: Frame&, a: Rect, item: const u8[:], widths: const i64[:], style:
             continue;
         }
         let end = hx::next_grapheme(item,p,true);
-        let width = hx::grapheme_width(item,p,x-start,4,end);
+        let width = hx::unicode_span_width(item,p,end);
+        if width == 0 { p = end; continue; }
         if x + width > right(a) { break; }
         put(f,x,a.y,item[p..end],width,paint);
         x += width;
@@ -135,8 +132,7 @@ fn table_page(f: Frame&, a: Rect, items: const u8[:], visible: const TextLine[:]
     for row,i in visible {
         let current = i + f.list_offset == selected;
         let item = items[row.start..row.end];
-        let normal = if picker && ends_with(item,"/") { themed(f,"ui.text.directory") } else { base };
-        let style = if current { focus } else { normal };
+        let style = if current { focus } else { base };
         let line = rect(a.x,a.y+i,a.width-reserve,1);
         fill(f,line,style);
         if picker && current { let _ = set_string(f,line.x,line.y," > ",line.width,focus); }

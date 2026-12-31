@@ -18,6 +18,19 @@ fn text_width(text: const u8[:], column: i64 = 0, tab_width: i64 = 4,
     width
 }
 
+// UnicodeWidthStr for a whole span. Unlike document text, tabs, line
+// breaks and other control characters take no cells.
+fn span_width(text: const u8[:]) -> i64 {
+    var p = 0;
+    var width = 0;
+    while p < text.len {
+        let after = hx::next_grapheme(text,p,true);
+        width += hx::unicode_span_width(text,p,after);
+        p = after;
+    }
+    width
+}
+
 fn set_string(f: Frame&, x: i64, y: i64, text: const u8[:], limit: i64, style: Style,
               overlay: bool = false, unicode_width: bool = false) -> i64 {
     let room = min(limit, f.bounds.width - x);

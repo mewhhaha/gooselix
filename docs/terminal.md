@@ -237,10 +237,14 @@ Editing a query reads the directory again. Tab and Shift-Tab reuse the
 matching labels and their byte offsets, including when a name needs quotes.
 A newline inside a UTF-8 filename stays part of that entry when opening a
 file, choosing a directory or closing a buffer.
-Gooselix applies each suggestion to the original argument. This preserves
-the directory prefix when cycling back from a quoted path, where the fork
-can leave a stray quote. As in Helix, these prompts respect `.ignore` and
-Git ignore rules. Helix-specific ignore files apply to file pickers.
+Gooselix keeps the typed directory when a suggestion needs no quotes.
+Helix counts its length without backslashes and doubled quotes, so after
+`:open my\ dir/` and Shift-Tab it writes `'my dirtwo.txt`, and
+`'it''s/` completes to `'it''sb.txt`. Neither names a file. Gooselix
+writes `my\ dir/two.txt` and `'it''s/b.txt`. It also quotes a suggestion
+that starts with a quote character. As in Helix, these prompts respect
+`.ignore` and Git ignore rules. Helix-specific ignore files apply to file
+pickers.
 
 Set `editor.bufferline` to `"multiple"` to show file names above the
 views when more than one document is open. The other modes are `"always"`
@@ -494,8 +498,13 @@ missing, empty or symlinked directory.
 
 `XDG_CONFIG_HOME` defaults to `$HOME/.config`. The two default themes are
 built in. A theme can inherit from a same-named file in a lower-priority
-directory. Cycles with no remaining candidate fail before changing the
-active theme. The loader merges palettes before resolving style scopes.
+directory. A missing parent, an inheritance cycle or a syntax error keeps
+the active theme, and `:theme` shows the reason. The loader merges palettes
+before resolving style scopes. Mistakes inside a theme match Helix. One
+invalid palette entry disables the whole palette, an invalid style keeps the
+attributes that precede the mistake in sorted order, and the log names each
+of them. Every top-level key is one scope, so quote dotted names as in
+`"ui.cursor"`. A theme needs `ui.selection`.
 
 Blank cells use `ui.background`. Text adds `ui.text` where characters are
 drawn, so its colors and modifiers leave blank space and status lines

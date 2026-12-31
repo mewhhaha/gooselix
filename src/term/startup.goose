@@ -6,6 +6,7 @@ import core.transaction;
 import core.selection;
 import core.syntax;
 import platform.linux;
+import stdx.debug;
 import stdx.path;
 import stdx.fs;
 import view.document;
@@ -59,7 +60,14 @@ fn startup(e: Editor&, opts: const cli::Args&) -> bool {
     var n = 0;
     for file,i in opts.files {
         if i == 0 && directory { continue; }
-        if path::directory(file.path) { fail(e,"To open a directory pass it as the first argument"); return false; }
+        if path::directory(file.path) {
+            var problem: u8[>..] = [];
+            problem.append("expected a path to file, but found a directory: ");
+            debug::quoted(problem,file.path);
+            problem.append(". (to open a directory pass it as first argument)");
+            fail(e,problem);
+            return false;
+        }
         let meta = path::metadata(file.path);
         if meta.exists && !path::regular(meta) { continue; }
         let size = e.docs.len;
@@ -95,7 +103,7 @@ fn startup(e: Editor&, opts: const cli::Args&) -> bool {
         e.docs[id].encoding.append(name);
     }
     if n > 0 && cursor(e) > 0 {
-        if e.headless { let _ = scroll(e,"align_view_center"); }
+        if e.headless { center_jump(e); }
         else { e.center_startup = true; }
     }
     if n > 0 && !e.error && !e.headless && e.status.len == 0 {

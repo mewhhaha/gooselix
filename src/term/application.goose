@@ -153,12 +153,13 @@ fn route_key(e: Editor&, key: const u8[:]) {
             return;
         }
     }
+    if !e.completion { e.menu_ranges.clear(); }
     let before = e.revision;
-    e.completion_due = -1;
     let filter = (waiting || (e.completion && e.completion_selected < 0)) && e.mode == Mode.Insert &&
                  (keys::character(key) >= 32 || key == "backspace" || key == "C-h");
     if e.completion { clear_status(e); }
     if e.completion && !filter && completion_input(e,key) {
+        e.follow = true;
         if e.revision != before { sync_services(e); }
         return;
     }
@@ -203,10 +204,7 @@ fn route_key(e: Editor&, key: const u8[:]) {
         }
         dismiss_completion(e);
     }
-    if !e.headless && e.mode == Mode.Insert && before != e.revision && e.config.auto_completion &&
-       keys::character(key) >= 0 && !e.completion {
-        e.completion_due = clock_ns()+e.config.completion_timeout*1000000;
-    }
+    schedule_completion(e,keys::character(key) >= 0,before != e.revision);
 }
 
 fn dispatch(e: Editor&, key: const u8[:], shifted: bool = false) {
@@ -249,7 +247,7 @@ fn pasted(e: Editor&, data: const u8[:]) {
     if !encoding::valid_utf8(data) { fail(e,"Pasted text is not UTF-8"); return; }
     if e.picker.len > 0 {
         line::replace(e.query,e.picker_pos,e.picker_pos,e.picker_pos,data);
-        refilter(e,true);
+        query_edited(e,true);
     } else if e.prompt_kind.len > 0 {
         line::replace(e.prompt,e.prompt_pos,e.prompt_pos,e.prompt_pos,data);
         update_prompt(e);

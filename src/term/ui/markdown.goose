@@ -12,6 +12,7 @@ import term.ui.markdown_inline;
 import term.ui.markdown_blocks;
 import term.ui.syntax;
 import term.ui.text;
+import core.syntax.recognized;
 import core.syntax.layers;
 import core.syntax.transport;
 import core.syntax;
@@ -263,7 +264,7 @@ fn code_base(theme: const Theme&, code: FencedCode&, tag: const u8[:], word: con
         // The lexical fallback is useful for whole language IDs and
         // aliases. A substring alone (e.g. "tex" within "plaintext")
         // should not apply an unrelated lexer to an unparsed example.
-        if hit.start == 0 && (hit.length == word.len ||
+        if hit.start == 0 && syntax::recognized(hit.language) && (hit.length == word.len ||
                              (hit.length < word.len && word[hit.length] == ',')) {
             code.language_id = hit.language;
         }

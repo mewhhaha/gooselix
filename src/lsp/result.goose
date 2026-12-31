@@ -31,7 +31,7 @@ struct Edit { start: i64, end: i64, a: i64, b: i64 }
 
 root struct Result {
     status: u8[>..] = [], clear_status: bool = false,
-    popup: u8[>..] = [], dismiss_signature: bool = false,
+    popup: u8[>..] = [], popup_title: u8[>..] = [], dismiss_signature: bool = false,
     prompt: u8[>..] = [], prompt_kind: u8[>..] = [],
     yank_register: i64 = '+',
     title: u8[>..] = [],
@@ -43,6 +43,7 @@ root struct Result {
     show_provider: i64 = 0, show_id: u8[>..] = [],
     row: i64 = 0, col: i64 = 0, split: i64 = 0,
     completion: bool = false, error: bool = false, push_jump: bool = false, show_diagnostic: bool = false,
+    center: bool = false,
     edits: Edit[>..] = [],
     files: FileEdit[>..] = [],
     operations: ResourceStep[>..] = [],
@@ -70,6 +71,7 @@ fn clear_result() {
     result.status.clear();
     result.clear_status = false;
     result.popup.clear();
+    result.popup_title.clear();
     result.dismiss_signature = false;
     result.prompt.clear();
     result.prompt_kind.clear();
@@ -98,6 +100,7 @@ fn clear_result() {
     result.completion = false;
     result.error = false;
     result.push_jump = false;
+    result.center = false;
     result.show_diagnostic = false;
     result.edits.clear();
     result.files.clear();
@@ -150,8 +153,12 @@ fn select(r: hx::Range) {
     event::request_redraw(redraw);
 }
 
+// A completion menu and the signature popup can arrive together, so the
+// popup keeps its own title and replaces an earlier popup.
 fn show(title: const u8[:], content: const u8[:]) {
-    result.title.append(title);
+    result.popup_title.clear();
+    result.popup_title.append(title);
+    result.popup.clear();
     result.popup.append(content);
     event::request_redraw(redraw);
 }
@@ -160,6 +167,7 @@ fn jump(path: const u8[:], line: i64, col: i64) {
     result.path.append(path);
     result.row = max(line, 0);
     result.col = max(col, 0);
+    result.center = true;
     event::request_redraw(redraw);
 }
 
@@ -299,6 +307,6 @@ fn add_action(action: Item, payload: const u8[:]) {
 }
 
 fn open_item(item: Item, payload: const u8[:]) {
-    if item.start >= 0 { result.push_jump = true; select(hx::range(item.start, item.end)); }
+    if item.start >= 0 { result.push_jump = true; result.center = true; select(hx::range(item.start, item.end)); }
     else { jump(payload, item.row, item.col); }
 }

@@ -262,7 +262,8 @@ fn check_clipboard(cfg: const editor::Config&, out: u8[>..]&) {
     let meta = path::metadata(cfg.config_file);
     if meta.exists {
         if !path::regular(meta) || !disk::read(cfg.config_file,meta,src) || !config::load(config,src,err) {
-            format(out,"Configuration file malformed\n",err,"\n");
+            health_item(out,health_colors(),"31","Configuration file malformed");
+            format(out,"\n",err,"\n");
             return;
         }
         clipboard::install(config.clipboard,config.clipboard_data);
@@ -300,12 +301,20 @@ fn health(cfg: const editor::Config&, category: const u8[:], strict: bool = fals
         var root: u8[>..] = [];
         if path::working_dir(cwd) { path::workspace(cwd,root); }
         let local = root.len > 0 && trust::status(root) != trust::Status.Excluded;
-        if !langconfig::read(tree,cwd,"",local,err) || !syntax::load_profiles(profiles,tree,err) {
-            write_stderr("Error parsing user language config\n");
-            write_stderr(err);
-            write_stderr("\n");
+        if !langconfig::read(tree,cwd,"",local,err) || !langconfig::validate(tree,err,false) ||
+           !syntax::load_profiles(profiles,tree,err) {
+            let color = health_colors();
+            write_stdout(out);
+            out.clear();
+            var note: u8[>..] = [];
+            health_item(note,color,"31","Error parsing user language config");
+            format(note,": ",err,"\n");
+            if !strict {
+                health_item(note,color,"33","Using default language config");
+                note.push('\n');
+            }
+            write_stderr(note);
             if strict { return 1; }
-            write_stderr("Using default language config\n");
             tree.entries.clear();
             tree.data.clear();
         } else {

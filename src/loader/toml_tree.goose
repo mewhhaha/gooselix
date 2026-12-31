@@ -5,25 +5,30 @@ namespace toml;
 import std;
 import loader.toml;
 import loader.toml_scalar;
+import loader.toml_grammar;
 import platform.linux;
 import stdx.json_tree;
 
 // Dotted keys and implicit parent tables have different redefinition
 // rules. Inline tables are closed once their right brace is consumed.
 enum Kind { Implicit, Dotted, Table, Inline, Tables, Array, Text, Datetime, Bool, Integer, Float }
+struct Span { start: i64 = 0, end: i64 = 0 }
 struct Entry {
     kind: Kind = Kind.Implicit,
     key: i64 = 0, end: i64 = 0,
     first: i64 = -1, last: i64 = -1, next: i64 = -1, count: i64 = 0,
     value: i64 = 0, number: f64 = 0.0,
     depth: i64 = 0,
+    // Where the source names this entry and spells its value. A table
+    // is spelled by its header, an implicit one by its name.
+    name: Span = Span {}, source: Span = Span {},
 }
 
 root struct Tree {
     entries: Entry[>..] = [],
     data: u8[>..] = [],
     limit: i64 = 0,
-    error: i64 = 0,
+    fault: Fault = Fault {},
 }
 
 fn table(kind: Kind) -> bool {
@@ -59,7 +64,7 @@ fn link(t: Tree&, parent: i64, child: i64) {
 fn new_entry(t: Tree&, parent: i64, key: const u8[:], kind: Kind) -> i64 {
     let id = t.entries.len;
     let depth = if parent < 0 { 0 } else { t.entries[parent].depth+1 };
-    if depth > 128 || id >= t.limit/96 || key.len > t.limit-t.data.len { return -1; }
+    if depth > 128 || id >= t.limit/128 || key.len > t.limit-t.data.len { return -1; }
     let at = t.data.len;
     t.data.append(key);
     t.entries.push(Entry { kind: kind, key: at, end: t.data.len, depth: depth, .. });
@@ -67,33 +72,70 @@ fn new_entry(t: Tree&, parent: i64, key: const u8[:], kind: Kind) -> i64 {
     id
 }
 
-fn path_entry(t: Tree&, root: i64, path: const u8[:], header: bool, list: bool) -> i64 {
+fn named_entry(t: Tree&, parent: i64, key: const u8[:], kind: Kind, span: Span) -> i64 {
+    let id = new_entry(t,parent,key,kind);
+    if id >= 0 { t.entries[id].name = span; t.entries[id].source = span; }
+    id
+}
+
+fn duplicate(t: Tree&, at: Span) -> i64 {
+    set_fault(t.fault,"duplicate key","",at.start,at.end);
+    -1
+}
+
+fn kind_name(kind: Kind) -> const u8[:] {
+    match kind {
+        Text => "string", Datetime => "datetime", Bool => "boolean", Integer => "integer", Float => "float",
+        Tables => "array", Array => "array", Inline => "inline table", _ => "table",
+    }
+}
+
+fn conflict(t: Tree&, id: i64, inline_path: bool, at: Span) -> i64 {
+    let kind = t.entries[id].kind;
+    var message: u8[..64] = "duplicate key";
+    if (!table(kind) && kind != Kind.Tables) || (kind == Kind.Inline && !inline_path) {
+        message.clear();
+        format(message,"cannot extend value of type ",kind_name(kind)," with a dotted key");
+    }
+    set_fault(t.fault,message,"",at.start,at.end);
+    -1
+}
+
+// at is the position of the path in the source.
+fn path_entry(t: Tree&, root: i64, path: const u8[:], header: bool, list: bool, at: i64) -> i64 {
+    let inline_path = t.entries[root].kind == Kind.Inline;
     var p = 0;
     var parent = root;
     var key: u8[>..] = [];
     while p < path.len {
         let end = key_end(path,p,'.');
         key.clear();
-        if !decode_key(path[p..if end < 0 { path.len } else { end }],key) { return -1; }
+        let raw = path[p..if end < 0 { path.len } else { end }];
+        if !decode_key(raw,key) { return -1; }
+        let first = at+p+(raw.len-trim_start(raw).len);
+        let span = Span { first,first+trim(raw).len };
         var id = member(t,parent,key);
         if end < 0 {
             if list {
-                if id < 0 { id = new_entry(t,parent,key,Kind.Tables); }
-                if id < 0 || t.entries[id].kind != Kind.Tables { return -1; }
-                return new_entry(t,id,"",Kind.Table);
+                if id < 0 { id = named_entry(t,parent,key,Kind.Tables,span); }
+                else if t.entries[id].kind != Kind.Tables { return duplicate(t,span); }
+                return if id < 0 { -1 } else { named_entry(t,id,"",Kind.Table,span) };
             }
-            if id < 0 { return new_entry(t,parent,key,if header { Kind.Table } else { Kind.Text }); }
-            if !header || t.entries[id].kind != Kind.Implicit { return -1; }
+            if id < 0 { return named_entry(t,parent,key,if header { Kind.Table } else { Kind.Text },span); }
+            if !header || t.entries[id].kind != Kind.Implicit { return duplicate(t,span); }
             t.entries[id].kind = Kind.Table;
+            t.entries[id].name = span;
             return id;
         }
         if id < 0 {
-            id = new_entry(t,parent,key,if header { Kind.Implicit } else { Kind.Dotted });
+            id = named_entry(t,parent,key,if header { Kind.Implicit } else { Kind.Dotted },span);
             if id < 0 { return -1; }
         } else {
             let kind = t.entries[id].kind;
             if header && kind == Kind.Tables { id = t.entries[id].last; }
-            else if kind == Kind.Inline || !table(kind) || (!header && kind == Kind.Table) { return -1; }
+            else if kind == Kind.Inline || !table(kind) || (!header && kind == Kind.Table) {
+                return conflict(t,id,inline_path,span);
+            }
             else if !header { t.entries[id].kind = Kind.Dotted; }
         }
         parent = id;
@@ -141,8 +183,9 @@ fn inline_assignment(body: const u8[:], start: i64) -> i64,i64 {
     return p,skip(body,eq+1);
 }
 
-recursive fn parse_value(t: Tree&, id: i64, raw: const u8[:]) -> bool {
+recursive fn parse_value(t: Tree&, id: i64, raw: const u8[:], at: i64) -> bool {
     if id < 0 || raw.len == 0 { return false; }
+    t.entries[id].source = Span { at,at+raw.len };
     let map = raw[0] == '{';
     if !map && raw[0] != '[' {
         if !scalar(t,id,raw) { return false; }
@@ -158,12 +201,12 @@ recursive fn parse_value(t: Tree&, id: i64, raw: const u8[:]) -> bool {
         if map {
             let key,start = inline_assignment(body,p);
             if key <= p { return false; }
-            child = path_entry(t,id,body[p..key],false,false);
+            child = path_entry(t,id,body[p..key],false,false,at+1+p);
             p = start;
         } else { child = new_entry(t,id,"",Kind.Text); }
         let end = value_end(body,p,true);
         if end <= p { return false; }
-        if !parse_value(t,child,body[p..end]) { return false; }
+        if !parse_value(t,child,body[p..end],at+1+p) { return false; }
         p = advance(body,end);
     }
     p == body.len
@@ -173,22 +216,36 @@ recursive fn parse_value(t: Tree&, id: i64, raw: const u8[:]) -> bool {
 // No slice into the byte pool escapes until both documents are complete.
 fn document(t: Tree&, text: const u8[:]) -> i64 {
     t.limit = unix::document_limit();
+    let fault,grammar = check_grammar(text);
+    if grammar { t.fault = fault; return -1; }
     let root = new_entry(t,-1,"",Kind.Table);
     if root < 0 { return -1; }
+    t.entries[root].source.end = text.len;
+    let id = build(t,root,text,fault);
+    if id < 0 || fault.start < 0 { return id; }
+    t.fault = fault;
+    -1
+}
+
+// Report the first fault in document order. Keys and values are decoded
+// before their names are compared with those already defined.
+fn build(t: Tree&, root: i64, text: const u8[:], fault: Fault) -> i64 {
     var parent = root;
     var r = Reader {};
     while next(text,r,false) {
-        t.error = r.key_start;
+        if fault.start >= 0 && fault.start <= r.end { break; }
         let key = text[r.key_start..r.key_end];
         if r.header {
-            parent = path_entry(t,root,key,true,r.list);
-            if parent < 0 || parent >= t.entries.len { return -1; }
+            parent = path_entry(t,root,key,true,r.list,r.key_start);
+            if parent < 0 { return -1; }
+            let width = if r.list { 2 } else { 1 };
+            t.entries[parent].source = Span { r.key_start-width,r.key_end+width };
         } else {
-            let id = path_entry(t,parent,key,false,false);
-            if !parse_value(t,id,text[r.start..r.end]) { return -1; }
+            let id = path_entry(t,parent,key,false,false,r.key_start);
+            if !parse_value(t,id,text[r.start..r.end],r.start) { return -1; }
         }
     }
-    if r.error { t.error = r.pos; return -1; }
+    if fault.start < 0 && r.error { return -1; }
     root
 }
 
@@ -244,6 +301,28 @@ recursive fn merge(t: Tree&, left: i64, right: i64, depth: i64) {
         }
         i = next;
     }
+}
+
+// toml::Table is a BTreeMap. Its order decides which of several faults
+// is reported and how the bindings of a custom prefix are listed.
+recursive fn sort_tables(t: Tree&, id: i64) {
+    if table(t.entries[id].kind) { sort_members(t,id); }
+    var i = t.entries[id].first;
+    while i >= 0 {
+        sort_tables(t,i);
+        i = t.entries[i].next;
+    }
+}
+
+fn sort_members(t: Tree&, id: i64) {
+    var ids: i64[>..] = [];
+    var i = t.entries[id].first;
+    while i >= 0 { ids.push(i); i = t.entries[i].next; }
+    sort(ids) { a,b => compare(name(t,a),name(t,b)) < 0 };
+    t.entries[id].first = -1;
+    t.entries[id].last = -1;
+    t.entries[id].count = 0;
+    for child in ids { link(t,id,child); }
 }
 
 fn decoded(t: const Tree&, entry: const Entry&) -> json::WireValue {

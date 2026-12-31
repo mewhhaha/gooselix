@@ -20,17 +20,22 @@ import view.document;
 import term.config;
 import term.config.load;
 import term.settings;
+import term.terminal;
 import view.theme;
 
-fn load_settings(c: Config&, file: const u8[:], src: const u8[:], err: u8[>..]&,
-                 local: bool = false, user: const u8[:] = "") -> bool {
-    var message: u8[>..] = [];
-    let ok = if local { config::load_workspace(c,user,src,message) } else { config::load(c,src,message) };
-    if !ok {
-        format(err,"Error loading ",file,": ",message);
-        return false;
-    }
-    return true;
+fn load_settings(c: Config&, src: const u8[:], err: u8[>..]&, local: const u8[:] = "") -> bool {
+    if local.len > 0 { config::load_workspace(c,src,local,err) } else { config::load(c,src,err) }
+}
+
+// helix-term/src/main.rs explains a bad file on the plain screen and waits
+// before the editor covers it. A piped document has to stay unread.
+fn acknowledge(problem: const u8[:], hint: const u8[:]) {
+    write_stderr(problem);
+    write_stderr("\nPress <ENTER> to continue with ");
+    write_stderr(hint);
+    write_stderr("\n");
+    var line: u8[4096] = [0;4096];
+    if is_terminal(0) { let _ = unix::hx_read(line[..],0); }
 }
 
 fn apply_profiles(e: Editor&, profiles: const syntax::Profiles&, editor_config: bool) {
@@ -88,7 +93,9 @@ fn change_workspace(e: Editor&) -> bool {
     if e.project_settings {
         var c = Config {};
         base_settings(e,c);
-        if !load_settings(c,e.config.config_file,e.user_settings,err) {
+        var message: u8[>..] = [];
+        if !load_settings(c,e.user_settings,message) {
+            format(err,"Failed to load config: ",message);
             return invalid_config(e,err,false);
         }
         config::install(e.config,c);
@@ -137,6 +144,53 @@ fn validate_theme(e: Editor&) {
     }
 }
 
+fn use_defaults(e: const Editor&, c: Config&, err: const u8[:]) {
+    acknowledge(err,"default config");
+    var fresh = Config {};
+    base_settings(e,fresh);
+    config::install(c,fresh);
+}
+
+fn read_languages(e: const Editor&, local: const u8[:], user: toml::Tree&, profiles: syntax::Profiles&,
+                  err: u8[>..]&) -> bool {
+    err.append("Failed to parse language config: ");
+    if !langconfig::read(user,e.cwd,"",false,err) { return false; }
+    var merged = toml::Tree {};
+    langconfig::copy_tree(merged,user);
+    if local.len > 0 && !langconfig::add(merged,local,err) { return false; }
+    // Its message says which language is at fault.
+    err.clear();
+    syntax::load_profiles(profiles,merged,err)
+}
+
+// Read the language files and install all settings together. Without a
+// valid user file only the compiled language configuration remains.
+fn publish(e: Editor&, c: Config&, settings: const u8[:], project: const trust::Files&, state: trust::Status,
+           reload: bool, err: u8[>..]&, builtin: bool = false) -> bool {
+    var user = toml::Tree {};
+    var profiles = syntax::Profiles {};
+    let ok = if builtin { syntax::load_profiles(profiles,user,err) }
+             else { read_languages(e,project.languages,user,profiles,err) };
+    if !ok { return false; }
+    // Application::refresh_config re-detects document properties before
+    // publishing the new global enable flag. Pair maps use the new config.
+    let read_editor_config = if reload { e.config.editor_config } else { c.editor_config };
+    config::install(e.config,c);
+    e.project_settings = project.config.len > 0;
+    e.project_profiles = project.languages.len > 0;
+    e.user_settings.clear();
+    if e.project_settings { e.user_settings.append(settings); }
+    langconfig::publish(user);
+    clear_status(e);
+    apply_profiles(e,profiles,read_editor_config);
+    validate_theme(e);
+    configure_workspaces(e,state,project.languages);
+    if state == trust::Status.Stale && !e.local_trust && (e.doc < 0 || workspace_of(e,e.doc) == e.root) {
+        message(e,STALE_WORKSPACE);
+    }
+    true
+}
+
 fn configure(e: Editor&, reload: bool = false) -> bool {
     hxlog::record(hxlog::DEBUG,"helix_term::config","Loading ",e.config.config_file);
     var c = Config {};
@@ -164,49 +218,38 @@ fn configure(e: Editor&, reload: bool = false) -> bool {
     }
     if global && (!path::regular(meta) || !disk::read(config_file,meta,settings)) {
         format(err,"Failed to read ",config_file);
+        e.quit = !reload && !e.headless;
         return invalid_config(e,err,reload && (!e.local_trust || state == trust::Status.Trusted));
     }
-    if global && !load_settings(c,config_file,settings,err) {
-        return invalid_config(e,err,reload && (!e.local_trust || state == trust::Status.Trusted));
+    // Only an interactive start can ask the user to accept the defaults.
+    let ask = !reload && !e.headless && !e.strict;
+    err.append(if reload { "Failed to load config: " } else { "Bad config: " });
+    if global && !load_settings(c,settings,err) {
+        if !ask { return invalid_config(e,err,reload && (!e.local_trust || state == trust::Status.Trusted)); }
+        use_defaults(e,c,err);
+        settings.clear();
+        project.config.clear();
     }
     let local,servers = trust::allowed(c,e.root,state);
     let preserve = reload && e.local_trust == local && e.server_trust == servers;
     e.local_trust = local;
     e.server_trust = servers;
-    if local && state != trust::Status.Trusted && !trust::read_implicit(e.root,project,err) {
-        return invalid_config(e,err,preserve);
+    var unread: u8[>..] = [];
+    if local && state != trust::Status.Trusted && !trust::read_implicit(e.root,project,unread) {
+        return invalid_config(e,unread,preserve);
     }
-    if project.config.len > 0 {
-        var file: u8[>..] = [];
-        path::join(e.root,".helix/config.toml",file);
-        if !load_settings(c,file,project.config,err,true,settings) { return invalid_config(e,err,preserve); }
+    if project.config.len > 0 && !load_settings(c,settings,err,project.config) {
+        if !ask { return invalid_config(e,err,preserve); }
+        use_defaults(e,c,err);
+        project.config.clear();
     }
-    var user = toml::Tree {};
-    if !langconfig::read(user,e.cwd,"",false,err) {
-        return invalid_config(e,err,preserve);
-    }
-    var languages = toml::Tree {};
-    langconfig::copy_tree(languages,user);
-    var profiles = syntax::Profiles {};
-    if (project.languages.len > 0 && !langconfig::add(languages,project.languages,err)) ||
-       !syntax::load_profiles(profiles,languages,err) {
-        return invalid_config(e,err,preserve);
-    }
-    // Application::refresh_config re-detects document properties before
-    // publishing the new global enable flag. Pair maps use the new config.
-    let read_editor_config = if reload { e.config.editor_config } else { c.editor_config };
-    config::install(e.config,c);
-    e.project_settings = project.config.len > 0;
-    e.project_profiles = project.languages.len > 0;
-    e.user_settings.clear();
-    if e.project_settings { e.user_settings.append(settings); }
-    langconfig::publish(user);
-    clear_status(e);
-    apply_profiles(e,profiles,read_editor_config);
-    validate_theme(e);
-    configure_workspaces(e,state,project.languages);
-    if state == trust::Status.Stale && !local && (e.doc < 0 || workspace_of(e,e.doc) == e.root) {
-        message(e,STALE_WORKSPACE);
+    err.clear();
+    if !publish(e,c,settings,project,state,reload,err) {
+        if !ask { return invalid_config(e,err,preserve); }
+        acknowledge(err,"default language config");
+        project.languages.clear();
+        err.clear();
+        if !publish(e,c,settings,project,state,reload,err,true) { return invalid_config(e,err,preserve); }
     }
     return !e.error;
 }

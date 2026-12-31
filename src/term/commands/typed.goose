@@ -59,12 +59,9 @@ fn set_theme(e: Editor&, name: const u8[:], specified: bool, preview: bool) {
         return;
     }
     var theme = tui::Theme {};
-    if !tui::load_theme(theme,name) {
-        if !preview {
-            var err: u8[>..] = [];
-            format(err,"Could not load theme: File not found for: ",name);
-            command_error(e,"theme",err);
-        }
+    var err: u8[>..] = [];
+    if !tui::load_theme(theme,name,err) {
+        if !preview { command_error(e,"theme",err); }
         return;
     }
     if !e.config.view.true_color && !tui::is_16_color(theme) {

@@ -19,12 +19,23 @@ import term.ui.completion;
 import term.ui.syntax;
 import term.ui.color;
 
+fn right_border(f: Frame&, a: Rect) {
+    if right(a) >= f.bounds.width { return; }
+    let border = patch(f.background,get_style(f.theme,"ui.window"));
+    for y in a.y..bottom(a) { put(f,right(a),y,"│",1,border); }
+}
+
 fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
              ranges: const hx::Range[:], primary: i64, path: const u8[:],
              mode: const u8[:], modified: bool, focused: bool, opts: const Options&,
              absolute_path: const u8[:] = "") {
     let a = intersection(area, f.bounds);
-    if a.width <= 0 || a.height <= 0 { clear_decorations(f); return; }
+    if a.width <= 0 || a.height <= 0 {
+        // A pane without room for text still separates its neighbors.
+        if area.width == 0 { right_border(f,area); }
+        clear_decorations(f);
+        return;
+    }
     let index = clamp(primary, 0, max(0, ranges.len - 1));
     // Both live selections and provisional completion selections pass
     // through ensure_invariants, so their endpoints are grapheme boundaries.
@@ -116,10 +127,7 @@ fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
             }
         }
     }
-    if right(a) < f.bounds.width {
-        let border = patch(f.background,get_style(f.theme,"ui.window"));
-        for y in a.y..bottom(a) { put(f, right(a), y, "│", 1, border); }
-    }
+    right_border(f,a);
     let first = if ranges.len > 0 { clamp(hx::lo(ranges[index]),0,text.len) } else { 0 };
     let past = if ranges.len > 0 { clamp(hx::hi(ranges[index]),0,text.len) } else { 0 };
     statusline(f,vp.cache.selection,rect(a.x,bottom(a)-1,a.width,1),path,mode,modified,

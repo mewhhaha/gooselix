@@ -6,6 +6,7 @@ namespace langconfig;
 import os;
 import stdx.path;
 import loader.toml_tree;
+import loader.toml_error;
 import loader.toml_value;
 
 fn add(t: toml::Tree&, source: const u8[:], err: u8[>..]&) -> bool {
@@ -16,8 +17,9 @@ fn add(t: toml::Tree&, source: const u8[:], err: u8[>..]&) -> bool {
         return false;
     }
     let root = toml::document(t,source);
-    if root < 0 { format(err,"Malformed languages.toml near byte ",t.error); return false; }
+    if root < 0 { toml::explain_fault(t,source,err); return false; }
     toml::merge(t,0,root,3);
+    toml::sort_tables(t,0);
     true
 }
 

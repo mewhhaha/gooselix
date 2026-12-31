@@ -263,7 +263,12 @@ fn inline_style(f: const Frame&, severity: i64) -> Style {
         1 => "error.diagnostic.inline", 2 => "warning.diagnostic.inline",
         3 => "info.diagnostic.inline", _ => "hint.diagnostic.inline",
     };
-    themed(f,name)
+    get_style(f.theme,name)
+}
+
+// Decorations keep what the cursor line and column painted below them.
+fn decorate(f: Frame&, x: i64, y: i64, glyph: const u8[:], style: Style, source: i64 = -1) {
+    put(f,x,y,glyph,1,patch(cell_at(f,x,y).style,style),source);
 }
 
 fn draw_eol_message(f: Frame&, body: Rect, d: Diagnostic, y: i64, col: i64) {
@@ -276,13 +281,28 @@ fn draw_eol_message(f: Frame&, body: Rect, d: Diagnostic, y: i64, col: i64) {
         let end = hx::line_end(text,pos);
         let room = right(body)-x;
         let line = text[pos..end];
-        if text_width(line) > room {
-            let n = set_string(f,x,y,line,room-1,style);
-            put(f,x+n,y,"…",1,style,d.start);
+        // Helix keeps the last column for the ellipsis, which it draws in
+        // the style that is already there, even if the text would just fit.
+        if text_width(line) >= room {
+            let n = set_string(f,x,y,line,room-1,style,true);
+            put(f,x+n,y,"…",1,f.cells[y*f.bounds.width+x+n].style,d.start);
             break;
         }
-        x += set_string(f,x,y,line,room,style)+2;
+        x += set_string(f,x,y,line,room,style,true)+2;
         pos = hx::next_grapheme(text,end);
+    }
+}
+
+// Blank cells of a message have the style of whitespace in the text.
+fn draw_message_line(f: Frame&, x: i64, y: i64, text: const u8[:], room: i64, style: Style, ended: bool) {
+    let whitespace = get_style(f.theme,"ui.virtual.whitespace");
+    let n = set_string(f,x,y,text,room,style,true);
+    // The document formatter emits a blank grapheme for each line ending.
+    if ended && n < room { decorate(f,x+n,y," ",patch(style,whitespace)); }
+    for i in y*f.bounds.width+x..y*f.bounds.width+x+n {
+        let cell .= f.cells[i];
+        let ch = if cell.size == 1 { cell.glyph } else { hx::char_at(f.glyphs,cell.glyph) };
+        if cell.width > 0 && hx::char_is_whitespace(ch) { cell.style = patch(cell.style,whitespace); }
     }
 }
 
@@ -290,21 +310,21 @@ fn diagnostic_branch(f: Frame&, area: Rect, notes: const DiagnosticNote[:], star
     if y < area.y || y >= bottom(area) { return; }
     var end = notes[notes.len-1].anchor;
     var severity = f.diagnostics[notes[notes.len-1].index].severity;
-    put(f,area.x+end,y,"┘",1,inline_style(f,severity));
+    decorate(f,area.x+end,y,"┘",inline_style(f,severity));
     for i in 1..notes.len {
         let n = notes[notes.len-i-1];
         if n.anchor < start { break; }
         severity = min(severity,f.diagnostics[n.index].severity);
         if n.anchor == end { continue; }
         let style = inline_style(f,severity);
-        for x in n.anchor+1..end { put(f,area.x+x,y,"─",1,style); }
-        put(f,area.x+n.anchor,y,if n.anchor == start { "├" } else { "┴" },1,style);
+        for x in n.anchor+1..end { decorate(f,area.x+x,y,"─",style); }
+        decorate(f,area.x+n.anchor,y,if n.anchor == start { "├" } else { "┴" },style);
         end = n.anchor;
     }
     if end > start {
         let style = inline_style(f,severity);
-        for x in start+1..end { put(f,area.x+x,y,"─",1,style); }
-        put(f,area.x+start,y,"┌",1,style);
+        for x in start+1..end { decorate(f,area.x+x,y,"─",style); }
+        decorate(f,area.x+start,y,"┌",style);
     }
 }
 
@@ -320,12 +340,6 @@ fn draw_diagnostics(f: Frame&, layout: const DiagnosticLayout&, line: Diagnostic
         diagnostic_branch(f,body,notes,start,row);
         row += 1;
     }
-    let virtual = themed(f,"ui.gutter.virtual");
-    if gutter > 0 {
-        let top = max(first,body.y);
-        let last = min(first+line.height,bottom(body));
-        fill(f,rect(body.x-gutter,top,gutter,last-top),virtual);
-    }
     var previous = if line.branch { start } else { body.width };
     for off in notes.len {
         let i = notes.len-1-off;
@@ -336,7 +350,7 @@ fn draw_diagnostics(f: Frame&, layout: const DiagnosticLayout&, line: Diagnostic
         let stacked = i > 0 && min(notes[i-1].anchor,start) == anchor;
         if anchor != previous {
             for at in max(first,body.y)..min(row,bottom(body)) {
-                put(f,body.x+anchor,at,"│",1,style,d.start);
+                decorate(f,body.x+anchor,at,"│",style,d.start);
             }
         }
         let next = if !stacked { d.severity }
@@ -344,16 +358,17 @@ fn draw_diagnostics(f: Frame&, layout: const DiagnosticLayout&, line: Diagnostic
                    else { f.diagnostics[notes[i-1].index].severity };
         let join = inline_style(f,min(next,d.severity));
         if row >= body.y && row < bottom(body) {
-            put(f,body.x+anchor,row,if stacked { "├" } else { "└" },1,join,d.start);
-            for j in c.prefix_len { put(f,body.x+anchor+j+1,row,"─",1,style,d.start); }
+            decorate(f,body.x+anchor,row,if stacked { "├" } else { "└" },join,d.start);
+            for j in c.prefix_len { decorate(f,body.x+anchor+j+1,row,"─",style,d.start); }
         }
         let text = diagnostic_text(f,d);
         let x = body.x+anchor+1+c.prefix_len;
         let end = row+n.past-n.first;
         for at in max(row,body.y)..min(end,bottom(body)) {
-            if at > row && stacked { put(f,body.x+anchor,at,"│",1,inline_style(f,next),d.start); }
+            if at > row && stacked { decorate(f,body.x+anchor,at,"│",inline_style(f,next),d.start); }
             let part = layout.parts[n.first+at-row];
-            let _ = set_string(f,x,at,text[part.start..part.end],right(body)-x,style);
+            let ended = at+1 == end || layout.parts[n.first+at-row+1].start > part.end;
+            draw_message_line(f,x,at,text[part.start..part.end],right(body)-x,style,ended);
             for cell in body.x-gutter..right(body) {
                 f.cells[at*f.bounds.width+cell].source = d.start;
             }

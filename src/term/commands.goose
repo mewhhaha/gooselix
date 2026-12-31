@@ -199,6 +199,8 @@ fn execute(e: Editor&, cmd: const u8[:]) {
     if e.mode == Mode.Insert && cmd != "completion" && cmd != "insert_mode" && cmd != "append_mode" &&
        cmd != "delete_char_backward" && cmd != "delete_word_forward" && cmd != "delete_char_forward" {
         svc::cancel_completion();
+        e.completion_due = -1;
+        e.completion_entered = false;
         if e.request == "completion" { e.request.clear(); }
     }
     if cmd.len == 0 || cmd == "no_op" { return; }
@@ -209,6 +211,7 @@ fn execute(e: Editor&, cmd: const u8[:]) {
         e.pending.clear();
         e.pending.append(cmd);
         e.pending_ch = -1;
+        e.callback_help_hidden = false;
         if cmd == "insert_char_interactive" || cmd == "append_char_interactive" {
             e.pending_mode = e.mode;
             insert_mode(e,cmd == "append_char_interactive");

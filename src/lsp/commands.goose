@@ -205,19 +205,23 @@ fn trigger_character(c: Connection, cursor: i64) -> const u8[:] {
     ""
 }
 
-fn completion_trigger(cursor: i64, min_length: i64) -> bool {
-    if cursor <= 0 || cursor > snapshot_text().len { return false; }
+enum TriggerKind { None, Word, Character }
+
+// helix-term/src/handlers/completion.rs::trigger_auto_completion.
+fn completion_trigger(cursor: i64, min_length: i64) -> TriggerKind {
+    let text = snapshot_text();
+    if cursor < 0 || cursor > text.len { return TriggerKind.None; }
     var server = false;
     for c in connections {
         if !c.client.focused || !c.client.initialized || !lsp::has_feature(c.client, "completion") { continue; }
-        if trigger_character(c, cursor).len > 0 { return true; }
+        if trigger_character(c, cursor).len > 0 { return TriggerKind.Character; }
         if !server && lsp::supports(c.client, req::Completion) { server = true; }
     }
-    if awaiting_completion() { return false; }
-    if paths_enabled() && find(completion::path_prefix(snapshot_text(), cursor), "/") >= 0 { return true; }
-    if !server && !words_enabled() { return false; }
-    let needed = if server { min_length } else { max(min_length, word_threshold()) };
-    enough_words(snapshot_text(), cursor, needed)
+    if paths_enabled() && cursor > 0 && text[cursor-1] == '/' { return TriggerKind.Character; }
+    if awaiting_completion() || !typed_letters(text, cursor, min_length) { return TriggerKind.None; }
+    let paths = paths_enabled() && find(completion::path_prefix(text, cursor), "/") >= 0;
+    let words = words_enabled() && long_word(text, cursor, word_threshold());
+    if server || paths || words { TriggerKind.Word } else { TriggerKind.None }
 }
 
 fn method_for(name: const u8[:]) -> const u8[:] {
@@ -708,8 +712,9 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
             discard_group(method);
             let auto = name == "auto_completion";
             let local = method == req::Completion && background_completion;
-            let words = local && words_enabled() &&
-                        enough_words(snapshot_text(), cursor, if auto { word_threshold() } else { 1 });
+            let words = local && words_enabled() && (if auto {
+                long_word(snapshot_text(), cursor, word_threshold())
+            } else { cursor > 0 && typed_letters(snapshot_text(), cursor, 1) });
             let paths = local && paths_enabled() && find(completion::path_prefix(snapshot_text(), cursor), "/") >= 0;
             var group = 0;
             if providers.len > 1 || words || paths { group = next_group; next_group++; }
@@ -752,7 +757,8 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
     else if location_error(method) { return true; }
     else if name == "lsp_or_syntax_symbol_picker" || name == "lsp_or_syntax_workspace_symbol_picker" {
         cancel_symbol_query();
-        syntax_picker(name == "lsp_or_syntax_workspace_symbol_picker");
+        syntax_picker(name == "lsp_or_syntax_workspace_symbol_picker",
+                      "No language server supporting document symbols or syntax info available");
     } else if method == req::DocumentSymbolRequest {
         status("No configured language server supports document symbols", event::Severity.Error);
     } else if method == req::WorkspaceSymbolRequest {

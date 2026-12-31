@@ -34,6 +34,16 @@ fn preview_map(changes: const PreviewEdit[:], pos: i64, inverse: bool,
     pos + c.past-c.end
 }
 
+// The row of the original text below which a previewed row is drawn.
+fn preview_row_source(changes: const PreviewEdit[:], row: i64) -> i64 {
+    var source = row;
+    for c in changes {
+        if c.shifted > row { break; }
+        source = if row > c.final_row { row-c.final_row+c.last } else { min(c.row+row-c.shifted,c.last) };
+    }
+    source
+}
+
 fn preview_decorations(f: Frame&, changes: const PreviewEdit[:]) {
     for &d in f.diagnostics {
         d.line = preview_map(changes,d.line,false,true);
@@ -213,10 +223,12 @@ fn draw_completion_view(f: Frame&, pane: Rect, vp: Viewport&, text: const u8[:],
     }
     ts::bind_completion(options.revision,opts.revision);
     draw_view(f,pane,transient,displayed,mapped,active,path,mode,modified,focused,options,absolute_path);
-    // The savepoint restores text and selection. Its horizontal viewport
-    // still tracks the preview cursor, including between a long suggestion
-    // and a short one. Explicit mouse scrolling stays in the virtual view.
-    if !f.provisional_mouse && options.follow_cursor { vp.left = transient.left; }
+    // The savepoint restores text and selection but not the view. What a
+    // suggestion or the mouse scrolled stays until the cursor needs a move.
+    vp.left = transient.left;
+    vp.top = preview_row_source(changes,transient.top);
+    vp.wrap_offset = transient.wrap_offset;
+    vp.virtual_offset = transient.virtual_offset;
     f.provisional = true;
     f.provisional_view = transient;
     f.provisional_revision = opts.revision;

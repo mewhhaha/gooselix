@@ -21,7 +21,6 @@ fn copy_tree(dest: toml::Tree&, src: const toml::Tree&) {
     dest.data.clear();
     dest.data.append(src.data);
     dest.limit = src.limit;
-    dest.error = src.error;
 }
 
 fn publish(user: const toml::Tree&) {

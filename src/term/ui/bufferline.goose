@@ -35,11 +35,15 @@ fn bufferline(f: Frame&, docs: const editor::Document[:], current: i64, mode: i6
         name.clear();
         name.push(' ');
         if doc.path.len == 0 { name.append("[scratch]"); }
-        else { name.append(path::basename(doc.path)); }
+        else {
+            // As in Path::to_str, an undecodable name leaves its tab blank.
+            let base = path::basename(doc.path);
+            if hx::valid_utf8(base) { name.append(base); }
+        }
         if hx::modified(doc.branch) { name.append("[+]"); }
         name.push(' ');
         let style = if current == i { active } else { inactive };
-        x += set_string(f,x,a.y,name,right(a)-x,style);
+        x += set_string(f,x,a.y,name,right(a)-x,style,false,true);
         if x >= right(a) { break; }
     }
     clip_top(a,1)

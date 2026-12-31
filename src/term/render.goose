@@ -105,7 +105,10 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
             var ranges: hx::Range[>..] = [];
             let selected = svc::completion_preview(e.completion_selected,replacement,edits,ranges);
             if edits.len > 0 {
-                tui::draw_completion_view(f,node.area,e.tree.nodes[view].vp,active_text(e),e.ranges,e.primary,
+                let moved = e.menu_ranges.len > 0;
+                let from = if moved { e.menu_ranges[..] } else { e.ranges[..] };
+                tui::draw_completion_view(f,node.area,e.tree.nodes[view].vp,active_text(e),from,
+                                           if moved { e.menu_primary } else { e.primary },
                                            file,mode_name(e.mode),modified,true,opts,edits,replacement,ranges,selected,doc.path);
                 return;
             }
@@ -132,7 +135,7 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
 
 fn render_info(e: const Editor&, f: tui::Frame&) {
     if !e.config.auto_info { return; }
-    if e.pending.len > 0 && tui::has_callback_info(e.pending) {
+    if e.pending.len > 0 && !e.callback_help_hidden && tui::has_callback_info(e.pending) {
         tui::pending_info(f,e.pending,e.pending_ch,e.registers);
     } else if e.prefix.len != 0 && !e.sticky_help_hidden {
         let mode = if e.sticky.len > 0 { e.sticky_mode } else { e.mode };
@@ -153,7 +156,8 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
     if e.center_startup {
         e.center_startup = false;
         tui::resize(e.tree,tui::screen(cols,rows));
-        let _ = scroll(e,"align_view_center");
+        center_jump(e);
+        e.tree.nodes[e.tree.focus].vp.refresh = tui::ViewRefresh.Preserve;
     }
     let viewport = tui::bufferline(f,e.docs,e.doc,e.config.view.bufferline);
     tui::resize(e.tree,viewport);
@@ -197,6 +201,11 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
         let options = picker_preview_options(e);
         let id = picker_preview_doc(e);
         if id >= 0 { svc::decorate_diagnostics(f,e.docs[id].path); }
+        // Column widths only grow, and a reopened picker keeps them.
+        if f.picker_opened != e.picker_opened {
+            f.picker_opened = e.picker_opened;
+            f.picker_table.clear();
+        }
         tui::picker(f,e.title,e.query,e.filtered,e.choice,e.picker_total,e.picker_pos,
                     picker_preview_text(e),e.preview_name,e.preview_line,options,e.candidates.len,
                     e.picker == "global_search",e.picker_busy && e.picker_due < 0,e.picker_path,e.preview_last_line,
