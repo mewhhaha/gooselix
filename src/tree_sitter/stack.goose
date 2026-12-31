@@ -216,7 +216,7 @@ fn add_version(s: Stack&, f: Forest&, original: i64, node: i64) -> i64 {
     s.heads.len-1
 }
 
-fn version_count(s: const Stack&) -> i64 { s.heads.len }
+inline fn version_count(s: const Stack&) -> i64 { s.heads.len }
 
 fn halted_version_count(s: const Stack&) -> i64 {
     var count = 0;
@@ -224,8 +224,8 @@ fn halted_version_count(s: const Stack&) -> i64 {
     count
 }
 
-fn stack_state(s: const Stack&, version: i64) -> i64 { s.nodes[s.heads[version].node].state }
-fn stack_position(s: const Stack&, version: i64) -> Length { s.nodes[s.heads[version].node].position }
+inline fn stack_state(s: const Stack&, version: i64) -> i64 { s.nodes[s.heads[version].node].state }
+inline fn stack_position(s: const Stack&, version: i64) -> Length { s.nodes[s.heads[version].node].position }
 
 fn set_last_external_token(s: Stack&, f: Forest&, version: i64, token: u64) {
     let head .= s.heads[version];
@@ -333,9 +333,9 @@ fn merge_versions(s: Stack&, f: Forest&, a: i64, b: i64) -> bool {
     true
 }
 
-fn is_active(s: const Stack&, version: i64) -> bool { s.heads[version].status == ACTIVE }
-fn is_paused(s: const Stack&, version: i64) -> bool { s.heads[version].status == PAUSED }
-fn is_halted(s: const Stack&, version: i64) -> bool { s.heads[version].status == HALTED }
+inline fn is_active(s: const Stack&, version: i64) -> bool { s.heads[version].status == ACTIVE }
+inline fn is_paused(s: const Stack&, version: i64) -> bool { s.heads[version].status == PAUSED }
+inline fn is_halted(s: const Stack&, version: i64) -> bool { s.heads[version].status == HALTED }
 
 fn halt(s: Stack&, version: i64) { s.heads[version].status = HALTED; }
 

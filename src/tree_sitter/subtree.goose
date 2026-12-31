@@ -244,10 +244,10 @@ inline fn subtree_flags(f: const Forest&, t: u64) -> i64 {
 inline fn subtree_symbol(f: const Forest&, t: u64) -> i64 {
     if is_inline(t) { ((t >> 8) & 255) as i64 } else { f.nodes[t >> 1].symbol }
 }
-fn subtree_parse_state(f: const Forest&, t: u64) -> i64 {
+inline fn subtree_parse_state(f: const Forest&, t: u64) -> i64 {
     if is_inline(t) { ((t >> 16) & 0xffff) as i64 } else { f.nodes[t >> 1].parse_state }
 }
-fn subtree_lookahead_bytes(f: const Forest&, t: u64) -> u32 {
+inline fn subtree_lookahead_bytes(f: const Forest&, t: u64) -> u32 {
     if is_inline(t) { ((t >> 44) & 15) as u32 } else { f.nodes[t >> 1].lookahead_bytes }
 }
 inline fn inline_padding(t: u64) -> Length {
@@ -257,14 +257,14 @@ inline fn inline_size(t: u64) -> Length {
     let bytes = (t >> 56) as u32;
     Length { bytes: bytes, row: 0, column: bytes }
 }
-fn subtree_padding(f: const Forest&, t: u64) -> Length {
+inline fn subtree_padding(f: const Forest&, t: u64) -> Length {
     if is_inline(t) { inline_padding(t) } else { f.nodes[t >> 1].padding }
 }
-fn subtree_size(f: const Forest&, t: u64) -> Length {
+inline fn subtree_size(f: const Forest&, t: u64) -> Length {
     if is_inline(t) { inline_size(t) } else { f.nodes[t >> 1].size }
 }
-fn subtree_total_size(f: const Forest&, t: u64) -> Length { length_add(subtree_padding(f,t),subtree_size(f,t)) }
-fn subtree_total_bytes(f: const Forest&, t: u64) -> u32 {
+inline fn subtree_total_size(f: const Forest&, t: u64) -> Length { length_add(subtree_padding(f,t),subtree_size(f,t)) }
+inline fn subtree_total_bytes(f: const Forest&, t: u64) -> u32 {
     if is_inline(t) { return ((t >> 48) & 255) as u32+((t >> 56) as u32); }
     let n .= f.nodes[t >> 1];
     n.padding.bytes+n.size.bytes
@@ -276,13 +276,13 @@ inline fn subtree_child_count(f: const Forest&, t: u64) -> i64 {
     if is_inline(t) { 0 } else { f.nodes[t >> 1].child_count }
 }
 // The caller has made sure that this is a heap subtree with children.
-fn subtree_children(f: const Forest&, t: u64) -> const u64[:] {
+inline fn subtree_children(f: const Forest&, t: u64) -> const u64[:] {
     let n .= f.nodes[t >> 1];
     f.slots[n.children..n.children as i64+n.child_count]
 }
-fn subtree_child(f: const Forest&, t: u64, i: i64) -> u64 { f.slots[f.nodes[t >> 1].children+i] }
+inline fn subtree_child(f: const Forest&, t: u64, i: i64) -> u64 { f.slots[f.nodes[t >> 1].children+i] }
 
-fn subtree_leaf_symbol(f: const Forest&, t: u64) -> i64 {
+inline fn subtree_leaf_symbol(f: const Forest&, t: u64) -> i64 {
     if is_inline(t) { return subtree_symbol(f,t); }
     let n .= f.nodes[t >> 1];
     if n.child_count == 0 { n.symbol } else { n.first_leaf_symbol }
@@ -292,23 +292,23 @@ fn subtree_leaf_parse_state(f: const Forest&, t: u64) -> i64 {
     let n .= f.nodes[t >> 1];
     if n.child_count == 0 { n.parse_state } else { n.first_leaf_state }
 }
-fn subtree_repeat_depth(f: const Forest&, t: u64) -> i64 {
+inline fn subtree_repeat_depth(f: const Forest&, t: u64) -> i64 {
     if is_inline(t) { 0 } else { f.nodes[t >> 1].repeat_depth }
 }
-fn subtree_visible_descendant_count(f: const Forest&, t: u64) -> u32 {
+inline fn subtree_visible_descendant_count(f: const Forest&, t: u64) -> u32 {
     if is_inline(t) { 0 } else { f.nodes[t >> 1].visible_descendant_count }
 }
-fn subtree_visible_child_count(f: const Forest&, t: u64) -> i64 {
+inline fn subtree_visible_child_count(f: const Forest&, t: u64) -> i64 {
     if is_inline(t) { 0 } else { f.nodes[t >> 1].visible_child_count }
 }
-fn subtree_error_cost(f: const Forest&, t: u64) -> u32 {
+inline fn subtree_error_cost(f: const Forest&, t: u64) -> u32 {
     if has(f,t,MISSING) { return COST_PER_MISSING_TREE+COST_PER_RECOVERY; }
     if is_inline(t) { 0 } else { f.nodes[t >> 1].error_cost }
 }
-fn subtree_dynamic_precedence(f: const Forest&, t: u64) -> i32 {
+inline fn subtree_dynamic_precedence(f: const Forest&, t: u64) -> i32 {
     if is_inline(t) { 0 } else { f.nodes[t >> 1].dynamic_precedence }
 }
-fn subtree_production_id(f: const Forest&, t: u64) -> i64 {
+inline fn subtree_production_id(f: const Forest&, t: u64) -> i64 {
     if is_inline(t) { 0 } else { f.nodes[t >> 1].production_id }
 }
 fn is_error(f: const Forest&, t: u64) -> bool { subtree_symbol(f,t) == language::ERROR }
@@ -403,7 +403,7 @@ fn set_symbol(f: Forest&, lang: const language::Language&, t: u64, symbol: i64) 
 
 inline fn retain(f: Forest&, t: u64) { if t != 0 && !is_inline(t) { f.nodes[t >> 1].refs += 1; } }
 
-fn release(f: Forest&, t: u64) {
+inline fn release(f: Forest&, t: u64) {
     if t == 0 || is_inline(t) { return; }
     let refs .= f.nodes[t >> 1].refs;
     refs -= 1;
