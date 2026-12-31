@@ -36,6 +36,12 @@ FILES = {
     "control\x01\x7f.txt": b"control\n",
 }
 
+FORMATTER = '''[[language]]
+name = "rust"
+language-servers = []
+auto-format = true
+formatter = { command = "%s", args = [%s] }
+'''
 # The output popup is a block of shell code, which would depend on a grammar.
 PLAIN_SHELL = '[[language]]\nname = "bash"\ninjection-regex = "^never$"\n'
 BASE = '[editor]\nlsp.enable = false\nclipboard-provider = "none"\n'
@@ -190,6 +196,22 @@ CASES = {
         ESC, b":run-shell-command seq 60\r", b"\x04", b"\x04", b"\x15", ESC, b":sh kill -9 $$\r", ESC,
         b":sh printf '\\033[31mred\\tx\\r\\nb\\001l\\177u\\re\\302\\205'\r", ESC, b":echo %sh{echo a; echo b}\r",
         b":echo %sh{false}\r", files={"a.txt": b"alpha beta\ngamma\ndelta\n"}, languages=PLAIN_SHELL),
+    # Helix lists the registers in the random order of a hash map, so the
+    # keys never pause while that list is open.
+    "registers": case(
+        b"wy", b"/\x12\"", b"\r", b":\x12\"", b"\x15", b":\x12%", ESC, b"\"#p", b"\"%P", b"\".P", b"\"%y",
+        b"\"/p", b"\":p", b"\"_p", b"%s\\w+\r", b"y", b",", b":yank-join ,\r", b"\"cY", b"\"cR", b"3\"cp",
+        b"Qi1\x1bQ", b"q", b"\"@p", b"\"zQjQ", b"\"zq", b"\"yq", b"i\x12c",
+        files={"a.txt": "alpha beta\ngamma 界\ndelta\n".encode()}),
+    "formatter": case(
+        b":fmt\r", b"u", b"ix\x1b", b":w\r", files={"a.rs": b"fn main(){}\n"},
+        languages=FORMATTER % ("sed", '"s/main/other/"')),
+    "failed formatter": case(
+        b":fmt\r", b"ix\x1b", b":w\r", files={"a.rs": b"fn main(){}\n"},
+        languages=FORMATTER % ("sh", '"-c", "echo no >&2; exit 2"')),
+    "missing formatter": case(
+        b":fmt\r", b"ix\x1b", b":w\r", files={"a.rs": b"fn main(){}\n"},
+        languages=FORMATTER % ("nosuch", "")),
     "cursor smear": case(
         b"w", b"5j", b"gg", b"jw", b"3jl", b"i", b"x", ESC, b"ve", ESC, b" ", ESC, b":", ESC, b"\x17v",
         b"\x17w", b"\x04", b"ge", b"gg", b"jjglhh", b"4j", b"\x1b[O", b"\x1b[I", b"wwgg", b"gw", b"ab", (10, 40),
