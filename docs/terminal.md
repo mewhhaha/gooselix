@@ -237,10 +237,14 @@ Editing a query reads the directory again. Tab and Shift-Tab reuse the
 matching labels and their byte offsets, including when a name needs quotes.
 A newline inside a UTF-8 filename stays part of that entry when opening a
 file, choosing a directory or closing a buffer.
-Gooselix applies each suggestion to the original argument. This preserves
-the directory prefix when cycling back from a quoted path, where the fork
-can leave a stray quote. As in Helix, these prompts respect `.ignore` and
-Git ignore rules. Helix-specific ignore files apply to file pickers.
+Gooselix keeps the typed directory when a suggestion needs no quotes.
+Helix counts its length without backslashes and doubled quotes, so after
+`:open my\ dir/` and Shift-Tab it writes `'my dirtwo.txt`, and
+`'it''s/` completes to `'it''sb.txt`. Neither names a file. Gooselix
+writes `my\ dir/two.txt` and `'it''s/b.txt`. It also quotes a suggestion
+that starts with a quote character. As in Helix, these prompts respect
+`.ignore` and Git ignore rules. Helix-specific ignore files apply to file
+pickers.
 
 Set `editor.bufferline` to `"multiple"` to show file names above the
 views when more than one document is open. The other modes are `"always"`

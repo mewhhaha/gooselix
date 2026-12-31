@@ -127,6 +127,18 @@ fn finish_option(e: Editor&, offset: i64) {
     e.prompt_offsets.push(offset);
 }
 
+// The typed form of an argument also holds backslashes and doubled quotes.
+// Find where the part after `from` bytes of its content starts there.
+fn typed_offset(typed: const u8[:], content: const u8[:], from: i64) -> i64 {
+    var at = 0;
+    var read = 0;
+    while read < from && at < typed.len {
+        if typed[at] == content[read] { read += 1; }
+        at += 1;
+    }
+    at
+}
+
 // Stable ordering on a single fuzzy atom mirrors nucleo::Atom::match_list.
 // Use literal punctuation here. Picker-specific query syntax is not active.
 fn offer_names(e: Editor&, names: const u8[:], token: const u8[:], offset: i64, from: i64,
@@ -157,9 +169,11 @@ fn offer_names(e: Editor&, names: const u8[:], token: const u8[:], offset: i64, 
         // Buffers keep the order of their documents.
         sort(matches) { x,y => compare(names[x.a..x.b],names[y.a..y.b]) < 0 };
     }
+    let start = min(offset,e.prompt_original.len);
+    let replaced = offset+typed_offset(e.prompt_original[start..],token,from);
     for hit in matches {
         let name = names[hit.a..hit.b];
-        var base = offset+from;
+        var base = replaced;
         if e.prompt_options.len > 0 { e.prompt_options.push('\n'); }
         if flags {
             base = offset;
