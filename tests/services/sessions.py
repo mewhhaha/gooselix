@@ -130,11 +130,15 @@ def main():
         config.write_text(f"""
 [[language]]
 name = "roots"
+scope = "source.roots"
+file-types = []
 roots = ["ROOT"]
 language-servers = ["isolated"]
 
 [[language]]
 name = "fan"
+scope = "source.fan"
+file-types = []
 roots = ["ROOT"]
 language-servers = {json.dumps(providers)}
 """ + "".join(f"""
