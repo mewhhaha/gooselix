@@ -167,19 +167,6 @@ fn staged_changes(repo: Repo&, index: const Index&, tree: Id, out: Changes&, err
     room
 }
 
-// Keep the objects that can stand in for missing .gitattributes files and
-// for .gitignore files outside a sparse checkout.
-fn map_blobs(index: const Index&, fold: bool, attributes: BlobMap&, ignores: BlobMap&) {
-    for e in index.entries {
-        // An executable file does not count. Stage 2 is our side of a merge.
-        if e.mode != 0x81a4 || entry_stage(e)%2 != 0 { continue; }
-        let file = entry_path(index,e);
-        let name = file_name(file);
-        if name.len == 14 && same_name(name,".gitattributes",fold) { add_blob(attributes,file,e.id); }
-        if name.len == 10 && e.flags & ENTRY_SKIP_WORKTREE != 0 && same_name(name,".gitignore",fold) { add_blob(ignores,file,e.id); }
-    }
-}
-
 // Compare the entries of the index with their files. Checked-out
 // submodules become requests that follow after the scan.
 fn tracked_changes(q: Requests&, k: i64, w: Worktree&, f: Filters&, s: AttributeStack&, repo: Repo&, map: const BlobMap&,

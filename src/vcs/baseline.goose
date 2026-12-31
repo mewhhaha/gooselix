@@ -51,14 +51,8 @@ fn attribute_blobs(repo: git::Repo&, config: const git::Config&, tree: git::Id, 
     var index = git::Index {};
     let status = git::read_index(repo,config,index);
     if status < 0 { return status == git::ENOENT; }
-    let fold = git::config_flag(config,"core.ignoreCase",false);
-    for e in index.entries {
-        let name = git::entry_path(index,e);
-        // An executable file does not count. Stage 2 is our side of a merge.
-        if e.mode == 0x81a4 && git::entry_stage(e)%2 == 0 && git::same_name(path::basename(name),".gitattributes",fold) {
-            git::add_blob(map,name,e.id);
-        }
-    }
+    var ignores = git::BlobMap {};
+    git::map_blobs(index,git::config_flag(config,"core.ignoreCase",false),map,ignores);
     true
 }
 

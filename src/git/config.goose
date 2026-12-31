@@ -784,7 +784,7 @@ fn safe_directory(c: const Config&, name: const u8[:]) -> bool {
 }
 
 // The user can list repositories whose configuration is safe despite the
-// trust they were opened with. External filters still need the workspace.
+// trust they were opened with.
 fn trust_safe_directories(c: Config&, dir: const u8[:]) {
     let safe = safe_directory(c,dir);
     // All sections of a file share its name.

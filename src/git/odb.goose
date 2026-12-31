@@ -6,6 +6,7 @@ import std;
 import platform.linux;
 import stdx.path;
 import stdx.remove;
+import git.attributes;
 import git.files;
 import git.hash;
 import git.inflate;
@@ -13,31 +14,6 @@ import git.loose;
 import git.pack;
 import git.refs;
 import git.store;
-
-// gix-quote's undo of C-style quotes, with exactly three octal digits.
-// Bytes after the closing quote are ignored.
-fn unquote(text: const u8[:], out: u8[>..]&) -> bool {
-    var at = 1;
-    while at < text.len && text[at] != '"' {
-        if text[at] != '\\' { out.push(text[at]); at++; continue; }
-        if at+1 == text.len { return false; }
-        let c = text[at+1];
-        at += 2;
-        if c >= '0' && c <= '3' {
-            if at+2 > text.len { return false; }
-            let high = text[at]-'0';
-            let low = text[at+1]-'0';
-            if high > 7 || low > 7 { return false; }
-            out.push((c-'0')*64+high*8+low);
-            at += 2;
-            continue;
-        }
-        let i = find("nrtabvf\"\\",[c]);
-        if i < 0 { return false; }
-        out.push("\n\r\t\x07\x08\x0b\x0c\"\\"[i]);
-    }
-    true
-}
 
 fn list_alternates(repo: Repo&, dir: Span, seen: u8[>..]&, pending: Span[>..]&) -> bool {
     var name: u8[>..] = [];
@@ -49,7 +25,7 @@ fn list_alternates(repo: Repo&, dir: Span, seen: u8[>..]&, pending: Span[>..]&) 
         if line.len == 0 || line[0] == '#' { continue; }
         var other: u8[>..] = [];
         if line[0] == '"' {
-            if !unquote(line,other) { return false; }
+            if unquote_c(line,other) < 0 { return false; }
         } else { other.append(line); }
         // Relative names always start at the objects of this repository.
         var full: u8[>..] = [];

@@ -3,21 +3,35 @@
 namespace git;
 
 import std;
+import git.config;
 import git.hash;
-import git.store;
+import git.index;
 import git.odb;
+import git.store;
+import git.worktree;
 
 struct BlobName { start: i64, end: i64, id: Id }
 
 root struct BlobMap { text: u8[>..] = [], names: BlobName[>..] = [] }
-
-fn clear_blobs(map: BlobMap&) { map.text.clear(); map.names.clear(); }
 
 // Paths arrive in the order of the index.
 fn add_blob(map: BlobMap&, file: const u8[:], id: Id) {
     let start = map.text.len;
     map.text.append(file);
     map.names.push(BlobName { start:start,end:map.text.len,id:id });
+}
+
+// Keep the objects that can stand in for missing .gitattributes files and
+// for .gitignore files outside a sparse checkout.
+fn map_blobs(index: const Index&, fold: bool, attributes: BlobMap&, ignores: BlobMap&) {
+    for e in index.entries {
+        // An executable file does not count. Stage 2 is our side of a merge.
+        if e.mode != 0x81a4 || entry_stage(e)%2 != 0 { continue; }
+        let file = entry_path(index,e);
+        let name = file_name(file);
+        if name.len == 14 && same_name(name,".gitattributes",fold) { add_blob(attributes,file,e.id); }
+        if name.len == 10 && e.flags & ENTRY_SKIP_WORKTREE != 0 && same_name(name,".gitignore",fold) { add_blob(ignores,file,e.id); }
+    }
 }
 
 fn find_blob(map: const BlobMap&, file: const u8[:]) -> i64 {
