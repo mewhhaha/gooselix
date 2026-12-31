@@ -176,7 +176,23 @@ fn do_advance(l: Lexer&, skip: bool) {
     get_lookahead(l);
 }
 
+// Goes on to an ASCII character of the same chunk and range, as is mostly the
+// case. False if there is more to it.
+inline fn advance_in_line(l: Lexer&) -> bool {
+    let next = l.position.bytes as i64+1-l.chunk_start;
+    if l.lookahead_size != 1 || l.lookahead == '\n' || next <= 0 || next >= l.chunk.len || eof(l) ||
+       l.position.bytes+1 >= l.ranges[l.range].end_byte { return false; }
+    let ch = l.chunk[next];
+    if ch >= 0x80 { return false; }
+    l.position.bytes += 1;
+    l.position.column += 1;
+    if l.column >= 0 { l.column += 1; }
+    l.lookahead = ch;
+    true
+}
+
 fn advance(l: Lexer&, skip: bool) {
+    if advance_in_line(l) { if skip { copy_length(l.token_start,l.position); } return; }
     if l.chunk.len > 0 { do_advance(l,skip); }
 }
 

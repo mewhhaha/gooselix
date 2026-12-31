@@ -722,6 +722,12 @@ fn simple_code(s: Scanner&, l: sitter::Lexer&, first: i64) -> i64 {
             },
             // A range of names would make the compiler test one after the other.
             code::SEEK_S8, code::SEEK_U8, code::SEEK_S16, code::SEEK_U16, code::SEEK_S32, code::SEEK_U32, code::SEEK_64, code::SEEK_STRLEN => { seek(i,program[pc & (code::MAX_CODE-1)],window); },
+            code::ADVANCE => {
+                advance(l,i.imm & 1 != 0);
+                is_marked = i.imm & code::MARKS_END != 0;
+                // Tests of the next character mostly follow.
+                pc = look(l.lookahead,pc,window);
+            },
             code::NATIVE => {
                 let result, ok = native(s,l,i.imm,registers[window+i.b],registers[window+i.c],registers[window+(i.target & (code::WINDOW-1))]);
                 if !ok { break; }
@@ -757,16 +763,10 @@ fn run(s: Scanner&, l: sitter::Lexer&, entry: i64) -> i64 {
     note_position(l);
     var pc = entry;
     loop {
-        // Tests of the next character mostly follow an advance.
-        if program[pc & (code::MAX_CODE-1)].op != code::ADVANCE { pc = simple_code(s,l,pc); }
+        pc = simple_code(s,l,pc);
         let i .= program[pc & (code::MAX_CODE-1)];
         pc += 1;
         match i.op {
-            code::ADVANCE => {
-                advance(l,i.imm & 1 != 0);
-                is_marked = i.imm & code::MARKS_END != 0;
-                pc = look(l.lookahead,pc);
-            },
             code::ADVANCE_IF => { advance(l,registers[window+i.a] != 0); },
             code::COLUMN => { registers[window+i.a] = column(l); },
             code::BATCH => { steps -= run_batch(program[(pc-1) & (code::MAX_CODE-1)],pc)/BATCH_STEP; },
@@ -793,7 +793,7 @@ fn run(s: Scanner&, l: sitter::Lexer&, entry: i64) -> i64 {
 }
 
 // Runs the instruction at `pc` if it is one of the LOOK group.
-fn look(ch: i64, pc: i64) -> i64 {
+fn look(ch: i64, pc: i64, window: i64) -> i64 {
     let i .= program[pc & (code::MAX_CODE-1)];
     if i.op < code::LOOK_EQ || i.op > code::LOOK_OUT { return pc; }
     registers[window+i.a] = ch;
