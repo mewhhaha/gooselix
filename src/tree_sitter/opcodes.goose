@@ -302,11 +302,13 @@ const AT_EOF = 215;
 const RETURN_CONSTANT = 216;    // imm
 const MARKS_END = 2;        // the token ends behind the character
 const STORES = 4;           // the 32 bits at b+target = a, before that
+const COUNTS = 8;           // the 16 bits at b+c are raised by one, before that
 
 // a = memory at b+imm, which has `size` with its sign added until it is c.
 const RAISE_64_UNTIL = 217;
 // a = c plus `size` with its sign, and memory at b+imm = a.
 const STORE_64_SUM = 218;
+const ADD_S16_I = 219;      // a = the low 16 bits of b+imm with their sign
 
 const FLOAT_ADD = 220;
 const FLOAT_SUB = 221;
@@ -467,7 +469,7 @@ fn all_shapes() -> u32[256] {
 // What a loop that a BATCH runs may consist of.
 fn is_regular(op: i64) -> bool {
     match op {
-        MOVE..MUL, ADD_I..SUB_I, ADD_U16_I..STORE, STORE..JUMP_IN, JUMP, LOAD_JUMP..PAST_STEP, SEEK..PAST_SEEK, TEST_64_EQ..ANSWER, STORE_64_SUM,
+        MOVE..MUL, ADD_I..SUB_I, ADD_U16_I..STORE, STORE..JUMP_IN, JUMP, LOAD_JUMP..PAST_STEP, SEEK..PAST_SEEK, TEST_64_EQ..ANSWER, STORE_64_SUM, ADD_S16_I,
         CARRY..PAST_RESIZE => true,
         _ => false,
     }
@@ -481,7 +483,7 @@ fn shape_of(op: i64) -> i64 {
         SET => DEFINES|PURE,
         SET_WIDE => DEFINES|PURE|HAS_CONSTANT,
         ADD..PAST_REGISTERS, ADDRESS_INDEX, FLOAT_ADD..FLOAT_ROUND => DEFINES|USES_B|USES_C|PURE,
-        MOVE, ADD_I..LOAD, ADDRESS_TABLE, CLASSIFY..PAST_UPPER, FLOAT_ROUND..LOAD_F32 => DEFINES|USES_B|PURE,
+        MOVE, ADD_I..LOAD, ADD_S16_I, ADDRESS_TABLE, CLASSIFY..PAST_UPPER, FLOAT_ROUND..LOAD_F32 => DEFINES|USES_B|PURE,
         LOAD..LOAD_AT, TABLE..INDEX, LOAD_F32 => DEFINES|USES_B|READS,
         LOAD_AT..TABLE => DEFINES|READS,
         INDEX..STORE => DEFINES|USES_B|USES_C|READS,

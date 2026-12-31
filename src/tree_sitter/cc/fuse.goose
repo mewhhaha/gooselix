@@ -15,7 +15,7 @@ fn fuse(f: Flow&) {
             var i = f.code[at];
             clean_access(i);
             if i.op == code::CALL || i.op == code::CALL_POINTER { take_arguments(f,i); }
-            if i.op == code::ZERO_16 && is_last_use(f,here,at,i.b) { name_result(f,i); }
+            if (i.op == code::ZERO_16 || i.op == code::SIGN_16) && is_last_use(f,here,at,i.b) { name_result(f,i); }
             if !fuse_with_last(f,i) { emit_copy(f,i); }
             join_last(f,here,at);
         }
@@ -39,7 +39,7 @@ fn is_last_use(f: Flow&, here: i64, at: i64, register: i64) -> bool {
 
 // Combines the last two instructions, or changes the last one, after the one
 // at `at` was added to them.
-fn join_last(f: Flow&, here: i64, at: i64) {
+recursive fn join_last(f: Flow&, here: i64, at: i64) {
     let first = f.next_blocks[f.next_blocks.len-1].first as i64;
     let place = f.next_code.len-1;
     if place < first { return; }
@@ -52,6 +52,7 @@ fn join_last(f: Flow&, here: i64, at: i64) {
     if place == first || !join_with(f,here,at,f.next_code[place-1],last) { return; }
     f.next_code.pop();
     f.next_code[place-1] = last;
+    join_last(f,here,at);
 }
 
 // Lets `last` do the work of `before` too.
@@ -63,7 +64,13 @@ fn join_with(f: Flow&, here: i64, at: i64, before: code::Instruction, last: code
         return true;
     }
     if last.op == code::ADVANCE {
-        if before.op != code::STORE_32 { return false; }
+        if before.op == code::BUMP_16 && last.imm & (code::STORES|code::COUNTS) == code::STORES && before.b == last.b && before.target == 1 &&
+           before.imm >= 0 && before.imm < 1 << 16 && abs(before.imm-last.target) >= 4 {
+            last.c = before.imm as! u16;
+            last.imm |= code::COUNTS;
+            return true;
+        }
+        if before.op != code::STORE_32 || last.imm & (code::STORES|code::COUNTS) != 0 { return false; }
         last = code::Instruction { op: code::ADVANCE, a: before.a, b: before.b, imm: last.imm|code::STORES, target: before.imm, .. };
         return true;
     }
@@ -185,6 +192,7 @@ fn fuse_with_last(f: Flow&, i: const code::Instruction&) -> bool {
         return true;
     }
     if i.op == code::ZERO_16 && last.op == code::ADD_S32_I && last.a == i.a && i.b == i.a { last.op = code::ADD_U16_I; return true; }
+    if i.op == code::SIGN_16 && last.op == code::ADD_S32_I && last.a == i.a && i.b == i.a { last.op = code::ADD_S16_I; return true; }
     if i.op >= code::JUMP_EQ && i.op < code::JUMP_EQ_I && fuse_test(last,i) { return true; }
     if !has_shape(i,code::JUMPS) || i.op < code::JUMP_EQ || !has_shape(last,code::DEFINES) || last.a != i.a { return false; }
     let operation = fused_test(last,i);

@@ -15,6 +15,8 @@ const INDEXED = 2;
 const MIXED = 4;            // accesses that overlap, or are too many
 const COPIED = 8;           // as a whole to other memory
 const PROMOTED = 16;
+const LOADED = 32;
+const UNUSED = 64;          // written, but never read
 
 const MOST_SLOTS = 64;
 
@@ -70,6 +72,13 @@ fn note_access(f: Flow&, slots: Slot[>..<]&, offset: i64, width: i64, kind: i64,
     slots.push(Slot { offset: offset, width: width, kind: kind, class: class, .. });
 }
 
+fn mark_loaded(f: Flow&, offset: i64, width: i64) {
+    for at in [offset,offset+width-1] {
+        let object = object_at(f,at);
+        if object >= 0 { f.uses[object] |= LOADED; }
+    }
+}
+
 // Finds out how the function uses its frame.
 fn study_frame(f: Flow&, slots: Slot[>..<]&, frame: i64) {
     for &how in f.uses { how = 0; }
@@ -77,6 +86,7 @@ fn study_frame(f: Flow&, slots: Slot[>..<]&, frame: i64) {
         if is_nothing(i) { continue; }
         let is_plain = (i.op >= code::LOAD && i.op < code::LOAD_AT) || (i.op >= code::STORE && i.op < code::STORE_AT);
         let is_indexed = (i.op >= code::INDEX && i.op < code::STORE) || (i.op >= code::STORE_INDEX && i.op < code::STORE_CONSTANT);
+        if is_plain && is_load(i.op) && i.b == frame { mark_loaded(f,i.imm,width_of(i.op)); }
         if is_plain && i.b == frame { note_access(f,slots,i.imm,width_of(i.op),if is_load(i.op) { kind_of_result(i.op) } else { -1 },i.target); }
         else if is_indexed && i.b == frame { mark_pointed(f,i.imm,INDEXED); }
         else if (i.op == code::ADD_I || i.op == code::ADDRESS_INDEX) && i.b == frame { mark_pointed(f,i.imm,ESCAPES); }
@@ -132,6 +142,8 @@ recursive fn add_slots(u: const Unit&, slots: Slot[>..<]&, ty: i64, offset: i64)
 // allows it for one of them at a time.
 fn choose_objects(u: const Unit&, f: Flow&, slots: Slot[>..<]&, frame: i64) {
     for object, at in f.objects {
+        // Others that nobody reads get registers, which go away.
+        if f.uses[at] & (ESCAPES|INDEXED|COPIED|LOADED|MIXED) as u8 == MIXED { f.uses[at] |= UNUSED; }
         if f.uses[at] & (ESCAPES|INDEXED|MIXED) as u8 != 0 { continue; }
         if f.uses[at] & COPIED != 0 && (object.ty < 0 || !add_slots(u,slots,object.ty,object.first)) { continue; }
         var count = 0;
@@ -157,7 +169,15 @@ fn is_promoted(f: const Flow&, offset: i64) -> bool {
     object >= 0 && f.uses[object] & PROMOTED != 0
 }
 
-// Returns whether a variable got a register.
+// Whether nobody reads what an instruction writes to a variable.
+fn is_unused(f: const Flow&, i: const code::Instruction&, frame: i64) -> bool {
+    let is_range = (i.op == code::COPY || i.op == code::CLEAR) && i.a == frame;
+    if !is_range && (i.op < code::STORE || i.op >= code::STORE_AT || i.b != frame) { return false; }
+    let object = object_at(f,i.imm);
+    object >= 0 && f.uses[object] & UNUSED != 0 && i.imm+(if is_range { i.c } else { width_of(i.op) }) <= f.objects[object].past
+}
+
+// Returns whether a variable got a register or was not used.
 fn promote(u: const Unit&, f: Flow&) -> bool {
     if f.code.len == 0 || f.code[0].op != code::ENTER { return false; }
     let frame: i64 = f.code[0].a;
@@ -167,7 +187,7 @@ fn promote(u: const Unit&, f: Flow&) -> bool {
     f.knows_escapes = true;
     choose_objects(u,f,slots,frame);
     var any = false;
-    for how in f.uses { if how & PROMOTED != 0 { any = true; } }
+    for how in f.uses { if how & (PROMOTED|UNUSED) as u8 != 0 { any = true; } }
     if !any { return false; }
     begin_move(f);
     for here in f.blocks.len {
@@ -194,7 +214,7 @@ fn drop_objects(f: Flow&) {
 }
 
 fn promote_access(f: Flow&, slots: const Slot[>..<]&, i: code::Instruction, frame: i64) {
-    if is_nothing(i) { return; }
+    if is_nothing(i) || is_unused(f,i,frame) { return; }
     if (i.op >= code::LOAD && i.op < code::LOAD_AT) || (i.op >= code::STORE && i.op < code::STORE_AT) {
         if i.b != frame || !is_promoted(f,i.imm) { emit_copy(f,i); return; }
         for slot in slots {

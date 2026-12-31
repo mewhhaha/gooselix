@@ -196,6 +196,7 @@ fn trial_value(u: const Unit&, t: Trial&, i: const code::Instruction&, window: i
         code::MOVE => { return b, true; },
         code::SET => { return i.imm, true; },
         code::SET_WIDE => { return u.constants[i.imm], true; },
+        code::ADD_S16_I => { return (b+i.imm) as! i16, true; },
         code::ADD_U16_I => { return (b+i.imm) & 0xffff, true; },
         code::ADDRESS_TABLE => { return b*i.size+i.imm, true; },
         code::ADDRESS_INDEX => { return b+c*i.size+i.imm, true; },

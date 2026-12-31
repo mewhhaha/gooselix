@@ -315,6 +315,7 @@ fn perform(m: Batch&, i: const code::Instruction&) {
         code::ADD_I => { define(m,i.a,fit(m,sum(m,value_of(m,i.b),constant(i.imm),1),6)); },
         code::ADD_S32_I => { define(m,i.a,fit(m,sum(m,value_of(m,i.b),constant(i.imm),1),4)); },
         code::ADD_U32_I => { define(m,i.a,fit(m,sum(m,value_of(m,i.b),constant(i.imm),1),5)); },
+        code::ADD_S16_I => { define(m,i.a,fit(m,sum(m,value_of(m,i.b),constant(i.imm),1),2)); },
         code::ADD_U16_I => { define(m,i.a,fit(m,sum(m,value_of(m,i.b),constant(i.imm),1),3)); },
         code::ADDRESS_TABLE => { define(m,i.a,fit(m,sum(m,constant(i.imm),value_of(m,i.b),i.size),6)); },
         code::ADDRESS_INDEX => { define(m,i.a,fit(m,sum(m,sum(m,value_of(m,i.b),constant(i.imm),1),value_of(m,i.c),i.size),6)); },

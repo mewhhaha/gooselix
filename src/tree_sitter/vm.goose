@@ -497,6 +497,7 @@ fn simple_code(s: Scanner&, l: sitter::Lexer&, first: i64) -> i64 {
             },
 
             code::ADD_U16_I => { registers[window+i.a] = (registers[window+i.b]+i.imm) & 0xffff; },
+            code::ADD_S16_I => { registers[window+i.a] = (registers[window+i.b]+i.imm) as! i16; },
             code::SIGN_8 => { registers[window+i.a] = registers[window+i.b] as! i8; },
             code::SIGN_16 => { registers[window+i.a] = registers[window+i.b] as! i16; },
             code::SIGN_32 => { registers[window+i.a] = registers[window+i.b] as! i32; },
@@ -753,6 +754,12 @@ fn simple_code(s: Scanner&, l: sitter::Lexer&, first: i64) -> i64 {
                     if outside(at,room) { break; }
                     note_write(at);
                     set_32(at,registers[window+i.a]);
+                }
+                if i.imm & code::COUNTS != 0 {
+                    let at = registers[window+i.b]+i.c;
+                    if outside(at,room) { break; }
+                    note_write(at);
+                    set_16(at,get_16(at)+1);
                 }
                 advance(l,i.imm & 1 != 0);
                 is_marked = i.imm & code::MARKS_END != 0;
