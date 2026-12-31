@@ -119,6 +119,33 @@ def measure_dense(master, screen, size, count):
     return times
 
 
+WRAP_UNITS = {"wrap-ascii": b"abcdefghijklmnop", "wrap-cjk": "漢字漢字字 ".encode(),
+              "wrap-mixed": "红色α🙂a   ".encode()}
+WRAP_END = b"        _.X\n"
+
+
+def measure_wrap(master, screen, size, place, count):
+    """Measure the first seek and nearby rows separately on a single line."""
+    def sample(keys, expected=None):
+        before = "".join(screen.rows[26]).strip()
+        elapsed = frame(master, keys, screen)
+        for _ in range(10):
+            after = "".join(screen.rows[26]).strip()
+            if after != before and (expected is None or after.endswith(expected)):
+                return elapsed
+            elapsed += frame(master, screen=screen)
+        raise RuntimeError(f"No cursor update after {keys!r}, saw {after!r}")
+
+    end = size * 65536 * len(WRAP_UNITS[place].decode()) + len(WRAP_END) - 1
+    jump = sample(b"gl", f"1:{end}")
+    horizontal = [sample(key, f"1:{end - (key == b'h')}") for _ in range(count) for key in (b"h", b"l")]
+    vertical = [sample(key) for _ in range(count) for key in (b"k", b"j")]
+    sample(b"gli", f"1:{end}")
+    assert "INS" in "".join(screen.rows[26])
+    typing = [sample(b"Q", f"1:{end + i + 1}") for i in range(count)]
+    return jump, {"horizontal": horizontal, "vertical": vertical, "typing": typing}
+
+
 def bench(editor, root, size, place, count, runtime=None, lexical=False, length=None, history=False):
     python = runtime is not None or lexical
     filename = "large.py" if python else "large.txt"
@@ -134,9 +161,22 @@ def bench(editor, root, size, place, count, runtime=None, lexical=False, length=
                                    stdin=slave, stdout=slave, stderr=slave, cwd=root, env=env)
         multi = place == "edges" or place.startswith("top-")
         search = place in {"regex", "forward", "reverse"}
-        screen = Frames() if length is not None or multi or search or place == "dense" else None
+        screen = Frames() if length is not None or multi or search or place == "dense" or place in WRAP_UNITS else None
         frame(master, screen=screen)
         startup = 1000 * (time.monotonic() - start)
+        if place in WRAP_UNITS:
+            jump, rates = measure_wrap(master, screen, size, place, count)
+            os.write(master, b"\x1b[27u:wq!\r")
+            if process.wait(timeout=30):
+                raise RuntimeError(f"Editor failed with exit status {process.returncode}")
+            block = WRAP_UNITS[place] * 65536
+            with (root / filename).open("rb") as f:
+                for _ in range(size):
+                    assert f.read(len(block)) == block, "Unexpected change inside the long line"
+                assert f.read() == WRAP_END[:-2] + b"Q" * count + WRAP_END[-2:]
+            summary = "  ".join(f"{key} {statistics.median(samples):.2f}" for key, samples in rates.items())
+            print(f"{editor}  {size:3d} MiB {place:10}  first jump {jump:.2f} ms  medians in ms  {summary}", flush=True)
+            return True
         if place == "dense":
             rates = measure_dense(master, screen, size, count)
             os.write(master, b":q!\r")
@@ -256,6 +296,8 @@ def main():
                         help="Measure select, search and reverse search prompt latency")
     syntax.add_argument("--dense", action="store_true",
                         help="Measure preview, Enter, rotation and mode changes at one cursor per letter")
+    syntax.add_argument("--wrap", action="store_true",
+                        help="Measure the first jump, nearby motion and typing on long wrapped lines")
     syntax.add_argument("--selection", action="store_true",
                         help="Measure the primary selection length on ASCII and mixed UTF-8 files")
     args = parser.parse_args()
@@ -268,6 +310,8 @@ def main():
         args.size_mib = [1, 8, 24] if runtime else [1, 8, 32, 64]
         if args.dense:
             args.size_mib = [1, 4, 8]
+        if args.wrap:
+            args.size_mib = [1, 4, 16]
     if args.samples < 1 or min(args.size_mib) < 1:
         parser.error("sample count and file sizes must be positive")
     with tempfile.TemporaryDirectory() as work:
@@ -275,6 +319,8 @@ def main():
         config = "[editor]\nauto-completion=false\n[editor.lsp]\nenable=false\n"
         if args.dense:
             config += '[editor.statusline]\nleft=["mode","selections"]\nright=[]\n'
+        if args.wrap:
+            config += '[editor.soft-wrap]\nenable=true\n[editor.statusline]\nleft=["mode","position"]\nright=[]\n'
         if args.selection:
             config += '[editor.statusline]\nleft=["primary-selection-length","mode","position"]\nright=[]\n'
         (root / "config.toml").write_text(config)
@@ -289,11 +335,15 @@ def main():
             scenarios = [("top-8", MIB), ("top-256", MIB), ("edges", MIB)]
         if args.selection:
             scenarios = [("ascii", MIB), ("mixed", MIXED_MIB)]
+        if args.wrap:
+            scenarios = [(key, unit * 65536) for key, unit in WRAP_UNITS.items()]
         for size in args.size_mib:
             for place, data in scenarios:
                 with (root / filename).open("wb") as file:
                     for _ in range(size):
                         file.write(data)
+                    if args.wrap:
+                        file.write(WRAP_END)
                     if place == "forward":
                         file.seek(-2, os.SEEK_END)
                         file.write(b"Z")

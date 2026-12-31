@@ -10,6 +10,8 @@ import view.graphics;
 const WRAP_INTERVAL = 1024;
 const WRAP_LINES = 16;
 const WRAP_POINTS = 256;
+const RECENT_POINTS = 128;
+const RECENT_INTERVAL = 512;
 struct WrapPoint {
     byte: i64 = 0, part: i64 = 0, hint: i64 = -1, retained: i64 = 0,
     // Furthest byte inspected when choosing any preceding row break.
@@ -19,10 +21,20 @@ struct WrapIndex {
     revision: i64 = -1, start: i64 = 0, end: i64 = 0,
     geometry: WrapGeometry = WrapGeometry {},
     count: i64 = 0, interval: i64 = WRAP_INTERVAL, used: i64 = 0,
+    first: i64 = 0, recent: i64 = 0,
 }
 var wrap_clock = 0;
 var wrap_entries: WrapIndex[WRAP_LINES] = [WrapIndex {}; WRAP_LINES];
 var wrap_points: WrapPoint[WRAP_LINES*WRAP_POINTS] = [WrapPoint {}; WRAP_LINES*WRAP_POINTS];
+
+// The full-line samples become sparse after repeated compactions. Also
+// retain nearby complete rows in a circular buffer for cursor motion,
+// scrolling and edits close to the last formatted region.
+var recent_wraps: WrapPoint[WRAP_LINES*RECENT_POINTS] = [WrapPoint {}; WRAP_LINES*RECENT_POINTS];
+
+fn recent_slot(index: i64, point: i64) -> i64 {
+    index*RECENT_POINTS + (wrap_entries[index].first+point)%RECENT_POINTS
+}
 
 // A row can wrap before the last word it inspected. Keep a checkpoint
 // only if that lookahead and its following grapheme are unchanged. Leave
@@ -38,6 +50,9 @@ fn advance_wraps(first: i64, old_revision: i64, new_revision: i64) {
         let base = i * WRAP_POINTS;
         while entry.count > 1 && wrap_points[base + entry.count - 1].through >= first - 1 {
             entry.count--;
+        }
+        while entry.recent > 0 && recent_wraps[recent_slot(i,entry.recent-1)].through >= first-1 {
+            entry.recent--;
         }
         if entry.count == 1 { entry.interval = WRAP_INTERVAL; }
     }
@@ -72,9 +87,37 @@ fn wrap_start(index: i64, byte: i64, part: i64, radius: i64) -> WrapPoint {
         else { high = mid; }
     }
     var at = max(0,low-1);
-    let cutoff = wrap_points[base+at].part-radius;
+    let entry .= wrap_entries[index];
+    low = 0;
+    high = entry.recent;
+    while low < high {
+        let mid = low+(high-low)/2;
+        let p = recent_wraps[recent_slot(index,mid)];
+        if (part >= 0 && p.part <= part) || (part < 0 && p.byte <= byte) { low = mid+1; }
+        else { high = mid; }
+    }
+    // Leave room for all requested preceding rows, even if the target
+    // overshoots the end of the line or falls inside a long annotation.
+    var cutoff = wrap_points[base+at].part;
+    if low > 0 { cutoff = max(cutoff,recent_wraps[recent_slot(index,low-1)].part); }
+    cutoff -= radius;
     while at > 0 && wrap_points[base+at].part > cutoff { at -= 1; }
-    wrap_points[base+at]
+    let coarse = wrap_points[base+at];
+    while low > 0 {
+        let p = recent_wraps[recent_slot(index,low-1)];
+        if p.part <= cutoff {
+            if p.part >= coarse.part { return p; }
+            break;
+        }
+        low--;
+    }
+    // A long jump can start a different region. Keep the two ends of
+    // the ring consecutive so a later lookup never has to scan a gap.
+    if entry.recent > 0 && (coarse.part < recent_wraps[recent_slot(index,0)].part ||
+        coarse.part > recent_wraps[recent_slot(index,entry.recent-1)].part) {
+        entry.recent = 0;
+    }
+    coarse
 }
 
 fn record_wrap(index: i64, byte: i64, part: i64, hint: i64, retained: i64, through: i64) {
@@ -82,6 +125,23 @@ fn record_wrap(index: i64, byte: i64, part: i64, hint: i64, retained: i64, throu
     let base = index*WRAP_POINTS;
     let prev = wrap_points[base+row.count-1];
     let next = if row.geometry.hints > 0 { hint } else { -1 };
+    if row.interval > WRAP_INTERVAL {
+        var add = row.recent == 0;
+        if !add {
+            let last = recent_wraps[recent_slot(index,row.recent-1)];
+            add = byte-last.byte+next-last.hint >= RECENT_INTERVAL;
+        }
+        if add {
+            if row.recent == RECENT_POINTS {
+                row.first = (row.first+1)%RECENT_POINTS;
+                row.recent--;
+            }
+            recent_wraps[recent_slot(index,row.recent)] = WrapPoint {
+                byte:byte, part:part, hint:next, retained:retained, through:through,
+            };
+            row.recent++;
+        }
+    }
     if byte-prev.byte+next-prev.hint < row.interval { return; }
     if row.count == WRAP_POINTS {
         // Preserve checkpoints all the way back to column zero, increasing

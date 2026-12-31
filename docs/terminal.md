@@ -26,7 +26,11 @@ range, and rainbow setting. Changing themes invalidates the cached styles.
 On minified files, the renderer highlights separate visible byte ranges
 instead of requesting a continuous span through the hidden columns. For
 long wrapped lines, it retains up to 4,096 complete-row checkpoints across
-16 line layouts. When a full row contains ordinary single-cell ASCII,
+16 line layouts. After the first compaction, each layout also saves
+up to 128 nearby row starts, spaced at least 512 bytes or hint steps
+apart. Local motion can resume from this finer set even after a jump
+across a multi-megabyte line. Both sets use the same lookahead to
+invalidate rows after edits. When a full row contains ordinary single-cell ASCII,
 the formatter checks eight bytes at a time and looks back only far
 enough to find a word that can move to the next row. It checks for a
 combining mark beyond the edge before taking this shortcut.
@@ -831,6 +835,10 @@ to use the latest helper.
   selection for every letter. The test waits for the full selection count,
   confirms the preview, rotates the primary selection and enters and exits
   Select mode. It checks each result on the status line before the next key.
+- Run `python3 -B tests/latency.py --wrap --size-mib 4 16 32` to measure
+  the first jump to the end of one wrapped line, then horizontal motion,
+  vertical motion and typing near that point. Each run checks the cursor
+  updates and verifies every byte in the saved ASCII, CJK or mixed file.
 - Run `python3 -B tests/latency.py --selection --size-mib 8 64` to
   time selecting a whole file and moving the head of the selection.
   The benchmark checks the scalar count on every status line for both

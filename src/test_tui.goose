@@ -2471,8 +2471,58 @@ fn test_wrap_windows() {
     let top = tui::visible_rows(nearby,text,view,opts,text.len,0,1,no_hints);
     assert(nearby.len <= 25 && view.wrap_offset == nearby[top].part && view.wrap_offset > 1000);
     assert(tui::in_row(nearby[nearby.len-1],text.len));
+    test_recent_wraps();
     test_annotated_wrap_windows();
     test_wrap_indentation();
+}
+
+// After several compactions, scroll near the end and across both ends
+// of the recent ring. Check both byte- and part-based seeks against a
+// full reflow, including an edit at the last checkpoint's lookahead.
+fn test_recent_wraps() {
+    var opts = tui::Options { soft_wrap: true, revision: 39001, .. };
+    var text: u8[>..] = [];
+    for _ in 65536 { text.append("漢字α🙂\t + "); }
+    var all: tui::VisualLine[>..] = [];
+    var nearby: tui::VisualLine[>..] = [];
+    let width = 87;
+    tui::format_line(all,text,0,0,text.len,width,opts,[]);
+    let last = all.len-1;
+    let slot = tui::wrap_index(opts.revision,0,text.len,tui::wrap_geometry(width,opts,0),0);
+    for step in [0,1,7,60,101,410,580,last/2,last/2+7,last-1,100,0] {
+        // The first complete traversal fills the ring. After long
+        // jumps it contains only the rows since the coarse checkpoint.
+        if step == 1 { assert(tui::wrap_entries[slot].recent == tui::RECENT_POINTS); }
+        let target = last-step;
+        for radius in [1,26,63] {
+            for by_part in [false,true] {
+                nearby.clear();
+                let byte = if by_part { -1 } else { all[target].start };
+                let part = if by_part { target } else { -1 };
+                tui::format_line(nearby,text,0,0,text.len,width,opts,[],byte,part,radius);
+                let first = max(0,target-radius);
+                assert(nearby.len == min(last,target+radius)-first+1);
+                for row,i in nearby { assert(row == all[first+i]); }
+            }
+        }
+    }
+    let entry = tui::wrap_entries[slot];
+    assert(entry.interval > tui::WRAP_INTERVAL && entry.recent > 0);
+    let at = tui::wrap_start(slot,text.len,-1,26);
+    assert(last-at.part >= 26 && last-at.part < 40);
+    let tail = tui::recent_wraps[tui::recent_slot(slot,entry.recent-1)];
+    let cut = hx::prev_grapheme(text,tail.through,true);
+    tui::advance_wraps(cut,opts.revision,opts.revision+1);
+    opts.revision++;
+    text.pop_n(text.len-cut);
+    text.append("́end");
+    assert(tui::wrap_entries[slot].recent < entry.recent);
+    all.clear();
+    nearby.clear();
+    tui::format_line(all,text,0,0,text.len,width,opts,[]);
+    tui::format_line(nearby,text,0,0,text.len,width,opts,[],text.len,-1,26);
+    assert(nearby.len == 27);
+    for row,i in nearby { assert(row == all[all.len-nearby.len+i]); }
 }
 
 fn test_wrap_indentation() {
