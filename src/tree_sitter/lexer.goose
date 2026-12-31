@@ -15,10 +15,12 @@ const DECODE_ERROR = -1;
 const CHUNK_SIZE = 65536;
 
 // The document as one or two pieces, as a gap buffer holds it, with no
-// character split between them.
+// character split between them. It may be an extract that begins at byte
+// `origin` of the file.
 struct Source {
     head: const u8[:],
     tail: const u8[:] = [],
+    origin: i64 = 0,
     deadline_ns: i64 = 0,       // on clock_ns(), zero for none
     expired: bool = false,
 }
@@ -29,9 +31,10 @@ fn source_expired(source: Source&) -> bool {
 }
 
 fn read_source(source: Source&, byte: i64) -> const u8[:] {
-    if source_expired(source) { return source.head[..0]; }
-    if byte < source.head.len { return source.head[byte..min(byte+CHUNK_SIZE,source.head.len)]; }
-    let rest = byte-source.head.len;
+    let at = byte-source.origin;
+    if at < 0 || source_expired(source) { return source.head[..0]; }
+    if at < source.head.len { return source.head[at..min(at+CHUNK_SIZE,source.head.len)]; }
+    let rest = at-source.head.len;
     if rest >= source.tail.len { return source.tail[..0]; }
     source.tail[rest..min(rest+CHUNK_SIZE,source.tail.len)]
 }
