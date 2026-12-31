@@ -690,6 +690,29 @@ def check(reference_dir=None, moves=False):
                 repo.git("config", "--unset", "diff.ignoreSubmodules")
                 repo.git("config", "submodule.sample.ignore", "none")
 
+        # An invalid module policy is reported against the checkout
+        # while independent staged and untracked paths stay available.
+        repo = create({"a": "original"})
+        module = add_module(repo, create({"b": "before"}))
+        message = f"Could not determine status for submodule at '{path}'"
+        repo.write("a", "new")
+        repo.write("extra", "untracked")
+        for stage in ("clean", "dirty", "ahead", "staged"):
+            if stage == "dirty":
+                module.write("b", "changed")
+            if stage == "ahead":
+                module.git("commit", "-am", "change")
+            if stage == "staged":
+                repo.git("add", path)
+            expected = "\tmodified\ta\n\tuntracked\textra\n"
+            if stage == "staged":
+                expected += f"modified\t\t{path}\n"
+            for value in ("invalid", "ALL", "Dirty", "true", ""):
+                repo.git("config", "submodule.sample.ignore", value)
+                compare(repo, f"invalid policy {stage} {value}", expected, message)
+        repo.git("config", "submodule.sample.ignore", "none")
+        compare(repo, "corrected policy", expected)
+
         # Exact pairs are removed before estimating 1,000 possible comparisons.
         # Empty blobs and unmatched links remain part of that estimate.
         for count, extra, expected in [(50, None, 20), (51, None, 0), (50, "exact", 21),

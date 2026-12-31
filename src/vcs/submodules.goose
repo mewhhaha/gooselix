@@ -40,7 +40,7 @@ struct Submodule {
 struct Submodules {
     entries: Submodule[..1024] = [],
     names: u8[..131072] = [],
-    cursor: i64 = -1, first: i64 = 0,
+    cursor: i64 = -1, first: i64 = 0, failure: i64 = -1,
 }
 
 fn have_submodules(root: const u8[:]) -> bool {
@@ -121,7 +121,7 @@ fn module_files(modules: const Submodules&, args: u8[>..]&) -> bool {
     args.len > prefix
 }
 
-fn module_checkout(root: const u8[:], name: const u8[:]) -> bool {
+fn module_checkout(root: const u8[:], name: const u8[:], need_git: bool = true) -> bool {
     var dir: u8[>..] = [];
     dir.append(root);
     for part in split(name, '/') {
@@ -129,6 +129,7 @@ fn module_checkout(root: const u8[:], name: const u8[:]) -> bool {
         let meta = path::metadata(dir, false);
         if !meta.exists || (meta.mode & 0xf000) != 0x4000 { return false; }
     }
+    if !need_git { return true; }
     dir.append("/.git");
     let git = path::metadata(dir, false);
     path::regular(git) || (git.exists && (git.mode & 0xf000) == 0x4000)
@@ -156,7 +157,7 @@ fn module_index(modules: Submodules&, listing: const u8[:]) {
 // --ignore-submodules=dirty still reports a changed child HEAD.
 // A missing gitlink or a staged change remains visible even under
 // ignore=all. Apply that rule at each level before propagating dirtiness.
-fn module_status(modules: Submodules&, status: u8[:]) -> bool {
+fn module_status(modules: Submodules&, status: u8[:], root: const u8[:]) -> bool {
     if modules.first == modules.entries.len { return status.len > 0; }
     var dirty = false;
     let _ = parse_status(status) { change, meta =>
@@ -165,7 +166,7 @@ fn module_status(modules: Submodules&, status: u8[:]) -> bool {
             for &entry in modules.entries[modules.first..] {
                 if entry.linked && modules.names[entry.path_a..entry.path_b] == change.path {
                     entry.listed = true;
-                    if entry.ignore == Ignore.All && status[meta.marker] == 'M' {
+                    if (entry.ignore == Ignore.All || entry.ignore == Ignore.Invalid) && status[meta.marker] == 'M' {
                         hidden = true;
                         entry.hide_at = meta.marker;
                     }
@@ -178,6 +179,10 @@ fn module_status(modules: Submodules&, status: u8[:]) -> bool {
     };
     for entry in modules.entries[modules.first..] {
         if entry.hide_at >= 0 { status[entry.hide_at] = '.'; }
+        if modules.failure < 0 && entry.linked && entry.ignore == Ignore.Invalid &&
+           module_checkout(root,modules.names[entry.full_a..entry.path_b],false) {
+            modules.failure = entry.top;
+        }
     }
     dirty
 }
@@ -191,7 +196,9 @@ fn select_module(modules: Submodules&, root: const u8[:]) -> bool {
     while modules.cursor + 1 < modules.entries.len {
         modules.cursor++;
         let entry = modules.entries[modules.cursor];
-        if !entry.linked || entry.listed || modules.entries[entry.top].listed || entry.ignore == Ignore.All || entry.ignore == Ignore.Dirty { continue; }
+        if !entry.linked || entry.listed || modules.entries[entry.top].listed || entry.top == modules.failure ||
+           entry.ignore == Ignore.All || entry.ignore == Ignore.Dirty { continue; }
+        if entry.ignore == Ignore.Invalid { continue; }
         if module_checkout(root, module_path(modules)) {
             modules.first = modules.entries.len;
             return true;
@@ -209,10 +216,16 @@ fn module_directory(modules: const Submodules&, args: u8[>..]&) {
 fn module_changed(modules: Submodules&, data: u8[>..]&, limit: i64) {
     let top = modules.entries[modules.cursor].top;
     let entry = modules.entries[top];
-    if entry.listed { return; }
+    if entry.listed || modules.failure == top { return; }
     modules.entries[top].listed = true;
     let path = modules.names[entry.path_a..entry.path_b];
     if path.len + 48 <= limit - data.len {
         format(data, "1 .M S.M. 160000 160000 160000 0 0 ", path, "\x00");
     }
+}
+
+fn module_failure(modules: const Submodules&) -> const u8[:] {
+    if modules.failure < 0 { return modules.names[..0]; }
+    let entry = modules.entries[modules.failure];
+    modules.names[entry.path_a..entry.path_b]
 }

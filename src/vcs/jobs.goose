@@ -64,6 +64,7 @@ fn cancel_job(job: GitJob&) {
     job.modules.names.clear();
     job.modules.cursor = -1;
     job.modules.first = 0;
+    job.modules.failure = -1;
     job.is_status = false;
     job.have_listing = false;
     job.trusted = false;
@@ -216,7 +217,7 @@ fn query_module(job: GitJob&) {
 
 fn after_modules(job: GitJob&) {
     if job.modules.cursor < 0 {
-        let _ = module_status(job.modules, job.data);
+        let _ = module_status(job.modules, job.data, job.cwd);
         query_module(job);
     } else { module_step(job,Step.ModuleDrivers,DRIVER_KEYS); }
 }
@@ -290,7 +291,7 @@ fn status_response(job: GitJob&, code: i64) {
         else { args.append("--untracked-files=normal"); }
         optional_step(job, Step.ModuleStatus, args);
     } else if job.step == Step.ModuleStatus {
-        if code == 0 && module_status(job.modules,job.output) {
+        if code == 0 && module_status(job.modules, job.output, job.cwd) {
             module_changed(job.modules, job.data, unix::document_limit());
         }
         query_module(job);
@@ -381,7 +382,8 @@ fn for_each_changed_file<F>(cwd: const u8[:], err: u8[>..]&) -> bool {
     var job = GitJob {};
     start_status(job, cwd);
     if !pump_job(job, true) || !job.success { cancel_job(job); return false; }
-    let valid = merged_status(job.cwd, job.data, job.output, err, job.move_attrs, job.moves, job.tracked) { change => F(change) };
+    let valid = merged_status(job.cwd, job.data, job.output, err, job.move_attrs, job.moves,
+                              job.tracked, module_failure(job.modules)) { change => F(change) };
     cancel_job(job);
     valid
 }

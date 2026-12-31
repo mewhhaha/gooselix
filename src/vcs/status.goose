@@ -452,19 +452,7 @@ fn check_tracked(root: const u8[:], tracked: const u8[:], attrs: const u8[:], at
         if result == TrackedResult.Skip { continue; }
         if result == TrackedResult.Error {
             err.append(TRACKED_IO_ERROR);
-            // gix streams the index and untracked paths independently.
-            // Retain earlier changes in index order. If a move lost its
-            // source, its destination is still an untracked path.
-            for &c in working {
-                if c.unstaged == ChangeKind.Renamed {
-                    if oid_order(c.from,name) >= 0 {
-                        c.unstaged = ChangeKind.Untracked;
-                        c.from = "";
-                    }
-                } else if c.unstaged != ChangeKind.Untracked && oid_order(c.path,name) >= 0 {
-                    c.unstaged = ChangeKind.None;
-                }
-            }
+            stop_at_error(working,name);
             return;
         }
         let index = status_index(working[..original],name,false);
@@ -477,9 +465,25 @@ fn check_tracked(root: const u8[:], tracked: const u8[:], attrs: const u8[:], at
     }
 }
 
+fn stop_at_error(working: FileChange[:], name: const u8[:]) {
+    // gix streams the index and untracked paths independently.
+    // Retain earlier changes in index order. If a move lost its
+    // source, its destination is still an untracked path.
+    for &c in working {
+        if c.unstaged == ChangeKind.Renamed {
+            if oid_order(c.from,name) >= 0 {
+                c.unstaged = ChangeKind.Untracked;
+                c.from = "";
+            }
+        } else if c.unstaged != ChangeKind.Untracked && oid_order(c.path,name) >= 0 {
+            c.unstaged = ChangeKind.None;
+        }
+    }
+}
+
 fn merged_status<F>(cwd: const u8[:], data: const u8[:], blobs: const u8[:],
                     err: u8[>..]&, attrs: const u8[:] = "", config: MoveConfig = MoveConfig {},
-                    tracked: const u8[:] = "") -> bool {
+                    tracked: const u8[:] = "", module_error: const u8[:] = "") -> bool {
     err.clear();
     if config.invalid {
         err.append("Could not create diff-cache for similarity checks");
@@ -515,6 +519,10 @@ fn merged_status<F>(cwd: const u8[:], data: const u8[:], blobs: const u8[:],
     if err.len > 0 { working.clear(); }
     else { check_tracked(cwd,tracked,attrs,attr_at,config,working,limit,err); }
     if config.tracked_failure && err.len == 0 { err.append(TRACKED_IO_ERROR); }
+    if module_error.len > 0 && err.len == 0 {
+        stop_at_error(working,module_error);
+        format(err,"Could not determine status for submodule at '",module_error,"'");
+    }
     // The Rust provider emits a BTreeMap of worktree paths, then a second
     // one for staged-only paths. Preserve that order for initially tied rows.
     sort(staged) { a, b => path::component_order(a.path, b.path) < 0 };

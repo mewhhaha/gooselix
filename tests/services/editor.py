@@ -411,6 +411,35 @@ os.execv(os.environ["ORIGINAL_GIT"], sys.argv)
         self.send(b":q!\r")
         self.finish()
 
+    def test_git_bad_submodule_policy(self):
+        self.env["GOOSELIX_LSP"] = ""
+        Motions.git(self, "init", "--initial-branch=main")
+        Motions.git(self, "init", "--initial-branch=main", "dep")
+        self.file("dep/data", b"before")
+        Motions.git(self, "-C", "dep", "add", "data")
+        Motions.git(self, "-C", "dep", "commit", "-m", "Nested")
+        self.file(".gitmodules", b'[submodule "lib"]\n path = dep\n url = ./dep\n')
+        self.file("old", b"still available\n")
+        Motions.git(self, "add", "--no-warn-embedded-repo", self.source.name, "dep", ".gitmodules", "old")
+        Motions.git(self, "commit", "-m", "Original")
+        Motions.git(self, "mv", "old", "new")
+        self.file("dep/data", b"changed")
+        Motions.git(self, "config", "submodule.lib.ignore", "Everything")
+        message = "Could not determine status for submodule at 'dep'"
+        state = self.snapshot("<space>g", self.source.name)
+        self.assertEqual(state["status"], message, state)
+        self.assertTrue(state["error"])
+        self.start(self.source.name)
+        self.send(b" g")
+        self.expect(message.encode())
+        self.send(b"%staged renamed\r")
+        self.expect(b"still available")
+        Motions.git(self, "config", "submodule.lib.ignore", "none")
+        self.send(b" g")
+        self.expect(b"modified")
+        self.send(b"\x1b[27u:qa!\r")
+        self.finish()
+
     def test_git_encoding_diagnostic(self):
         self.env["GOOSELIX_LSP"] = ""
         Motions.git(self, "init", "--initial-branch=conversion")
