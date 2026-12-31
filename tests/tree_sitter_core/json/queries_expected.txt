@@ -1,0 +1,358 @@
+query 5 0c24770ec4059057
+matches 78 f064600ea49b6631
+captures 161 9685ba190fc683a4
+matches 78 f064600ea49b6631
+captures 161 9685ba190fc683a4
+matches 78 f064600ea49b6631
+captures 113 84cf07a806c9429a
+matches 0 af63bd4c8601b7df
+captures 0 af63bd4c8601b7df
+matches 78 f064600ea49b6631
+captures 120 bc0f72b06dc17967
+query 4 e09a52b15469b95e
+matches 122 d319b331527de3e5
+captures 122 e5d3744e1dc5134d
+matches 122 d319b331527de3e5
+captures 122 e5d3744e1dc5134d
+matches 46 d903185b3509442a
+captures 46 5055f1e1c5334624
+matches 3 d0336026bce3ddcb
+captures 2 eb1f3334f32dd50b
+matches 3 d0336026bce3ddcb
+captures 2 eb1f3334f32dd50b
+matches 46 df2df04255e5024a
+captures 46 8e3a50eaebac9bca
+query 5 958a945ce66e0f21
+matches 171 9556349dea99fd02
+captures 165 06ee714a487c7b97
+matches 0 af63bd4c8601b7df
+captures 0 af63bd4c8601b7df
+matches 171 9556349dea99fd02
+captures 165 06ee714a487c7b97
+matches 1 2ed6c0955de088e6
+captures 0 af63bd4c8601b7df
+matches 32 b1aee0a1c23d349e
+captures 28 29c06a09f38f3bfe
+matches 170 2402edfb685d8f13
+captures 164 ef524733d769370e
+query 7 a73c2d92318fd06c
+matches 33 9cc99cb2c05b5e7e
+captures 31 2b724fe911a9ec79
+matches 0 af63bd4c8601b7df
+captures 0 af63bd4c8601b7df
+matches 0 af63bd4c8601b7df
+captures 0 af63bd4c8601b7df
+matches 33 9cc99cb2c05b5e7e
+captures 31 2b724fe911a9ec79
+matches 0 af63bd4c8601b7df
+captures 0 af63bd4c8601b7df
+query 4 1fac82af837e2277
+matches 454 bbe39fd8dcbaf058
+captures 125 8b3fbbf0107b0537
+matches 20 b07f2fe410a93651
+captures 4 d1f027c2dcb9eac3
+matches 454 bbe39fd8dcbaf058
+captures 118 78fb02f521cb4e58
+matches 0 af63bd4c8601b7df
+captures 0 af63bd4c8601b7df
+matches 454 bbe39fd8dcbaf058
+captures 117 5f505e6ae2d2d587
+query 1 8e4663206919e598
+matches 166 fe2af5391ac09336
+captures 166 2a62124fcb6131f0
+matches 0 af63bd4c8601b7df
+captures 0 af63bd4c8601b7df
+matches 9 042efb58b1c83f7c
+captures 9 c510c3f44b10aad0
+matches 3 b4820ba6753d1b94
+captures 3 ca2c676aee0706bc
+matches 2 270f7d4dccf2277f
+captures 2 0e71db34f7642f3f
+query 5 151bf0106e73a1d6
+matches 520 5a2aceeeabc0a7de
+captures 350 d8a5779c907f5853
+matches 0 af63bd4c8601b7df
+captures 0 af63bd4c8601b7df
+matches 520 5a2aceeeabc0a7de
+captures 270 28c91cb3dc20d498
+matches 520 5a2aceeeabc0a7de
+captures 163 873e59e3998d101f
+matches 16 0d0035dc496742ef
+captures 0 af63bd4c8601b7df
+query 4 c8f1c34f666501ef
+matches 74 0735298d64d38831
+captures 154 45e851887237d2de
+matches 9 61644a4b3175c71b
+captures 18 5e502522a7313771
+matches 0 af63bd4c8601b7df
+captures 0 af63bd4c8601b7df
+matches 74 0735298d64d38831
+captures 74 423c0e3b494ca719
+matches 0 af63bd4c8601b7df
+captures 0 af63bd4c8601b7df
+matches 49 81da3fdc27087e46
+captures 49 ec1762afdc17920e
+query 1 2096b173275e572a
+matches 62 87f96e844156be03
+captures 125 02b3cf5334115201
+matches 62 87f96e844156be03
+captures 104 76d7099a100a6c5a
+matches 29 f9ce771235c7ed89
+captures 29 8c3cff3cd8884ab1
+matches 21 de2af04f3410238f
+captures 43 726da2e88e2cb24c
+matches 16 6e09439663eb6302
+captures 38 36804364e6007bd4
+matches 0 af63bd4c8601b7df
+captures 0 af63bd4c8601b7df
+query 2 e912f50505a16115
+matches 42 ed1f282c317c0f46
+captures 48 3953d3c20c6a3c8e
+matches 0 af63bd4c8601b7df
+captures 0 af63bd4c8601b7df
+matches 37 bfb2a5c89e21c606
+captures 9 48a5041008ffcc58
+matches 42 ed1f282c317c0f46
+captures 48 3953d3c20c6a3c8e
+matches 0 af63bd4c8601b7df
+captures 0 af63bd4c8601b7df
+query error 2 9
+query error 3 6
+query error 4 30
+query error 5 8
+query error 1 16
+query error 1 8
+query error 1 7
+query error 1 27
+query 1 7461d1ddcb0270fa
+matches 357 363a01d287ca80e5
+captures 0 af63bd4c8601b7df
+matches 69 a837b6035cac9965
+captures 0 af63bd4c8601b7df
+matches 0 af63bd4c8601b7df
+captures 0 af63bd4c8601b7df
+matches 357 363a01d287ca80e5
+captures 0 af63bd4c8601b7df
+matches 68 39dd6c171c5eee23
+captures 0 af63bd4c8601b7df
+query error 1 18
+query error 1 2
+query error 5 6
+query error 3 9
+query 1 f38bd83085ce5092
+matches 0 af63bd4c8601b7df
+captures 0 af63bd4c8601b7df
+matches 0 af63bd4c8601b7df
+captures 0 af63bd4c8601b7df
+matches 0 af63bd4c8601b7df
+captures 0 af63bd4c8601b7df
+matches 0 af63bd4c8601b7df
+captures 0 af63bd4c8601b7df
+matches 0 af63bd4c8601b7df
+captures 0 af63bd4c8601b7df
+query error 1 8
+query error 1 2
+query error 2 9
+query error 1 0
+query error 1 19
+query 9 846456aafb0293cf
+matches 233 45c458d5f241deea
+captures 233 4163c272bfe3a6dc
+matches 2 8a8a587f4cf36a92
+captures 1 de0cbe71ec9ec448
+matches 17 b14b3af357768b69
+captures 16 8b20e0c4463e3085
+matches 233 45c458d5f241deea
+captures 233 4163c272bfe3a6dc
+matches 0 af63bd4c8601b7df
+captures 0 af63bd4c8601b7df
+query 2 ae7b2676d54dd484
+matches 52 9e46e810766327dc
+captures 52 21f09e6135e7ecfc
+matches 0 af63bd4c8601b7df
+captures 0 af63bd4c8601b7df
+matches 0 af63bd4c8601b7df
+captures 0 af63bd4c8601b7df
+matches 1 64bcd68cedb13e7e
+captures 1 de1f0f77e42d301a
+matches 52 9e46e810766327dc
+captures 52 21f09e6135e7ecfc
+query 1 29b95f24fc1c919a
+matches 1 4cf348a8e2e1fd42
+captures 1 a361b8f986015726
+matches 0 af63bd4c8601b7df
+captures 0 af63bd4c8601b7df
+matches 0 af63bd4c8601b7df
+captures 0 af63bd4c8601b7df
+matches 0 af63bd4c8601b7df
+captures 0 af63bd4c8601b7df
+matches 0 af63bd4c8601b7df
+captures 0 af63bd4c8601b7df
+query 2 40a33e993c23fa6b
+matches 78 4bdbcd276f523c55
+captures 78 7c750c4d0d3e756f
+matches 78 4bdbcd276f523c55
+captures 78 7c750c4d0d3e756f
+matches 0 af63bd4c8601b7df
+captures 0 af63bd4c8601b7df
+matches 0 af63bd4c8601b7df
+captures 0 af63bd4c8601b7df
+matches 78 4bdbcd276f523c55
+captures 78 7c750c4d0d3e756f
+query 4 21cbd9a9d338bc71
+matches 101 9d858fee6b6f0a10
+captures 125 a2c3d154fd201908
+matches 0 af63bd4c8601b7df
+captures 0 af63bd4c8601b7df
+matches 101 9d858fee6b6f0a10
+captures 111 ad4cb57654dcbabe
+matches 32 5567bc4b1c5db32c
+captures 39 45eea5f20d48107a
+matches 18 91fa17525a7e4a6a
+captures 20 8dacc50129037d9d
+query error 1 34
+query 1 10bd879aacb52738
+matches 0 af63bd4c8601b7df
+captures 0 af63bd4c8601b7df
+query error 1 1
+query error 1 65
+query error 1 89
+query error 3 9
+query error 1 146
+query error 1 185
+query 1 e70c79557489fdc1
+matches 166 fe2af5391ac09336
+captures 166 2a62124fcb6131f0
+query error 1 106
+query error 1 2
+query error 1 9
+query error 1 10
+query error 1 6
+query error 2 1
+query error 1 8
+query error 1 15
+query 4 892e4ca274269738
+matches 101 9d858fee6b6f0a10
+captures 125 a2c3d154fd201908
+query error 2 9
+query error 1 11
+query error 1 2
+query error 1 0
+query error 1 9
+query error 1 121
+query error 1 52
+query error 1 9
+query error 1 0
+query error 3 9
+query error 1 163
+query error 2 1
+query 0 08328807b4eb6fed
+matches 0 af63bd4c8601b7df
+captures 0 af63bd4c8601b7df
+query error 1 1
+query error 1 8
+query error 1 20
+query error 1 6
+query error 1 71
+query error 1 1
+query error 1 6
+query error 1 0
+query error 1 165
+query error 1 3
+query 2 0b48ffd692cd3751
+matches 78 4bdbcd276f523c55
+captures 78 7c750c4d0d3e756f
+query error 1 27
+query error 1 17
+query error 1 17
+query 4 f0215a46ee936bbc
+matches 74 0735298d64d38831
+captures 154 45e851887237d2de
+query error 1 152
+query error 1 96
+query error 2 9
+query error 2 1
+query error 1 27
+query error 1 153
+query error 1 110
+query error 1 4
+query error 5 0
+query error 1 173
+query error 1 7
+query error 1 11
+query error 1 63
+query error 1 1
+query error 1 0
+query error 1 9
+query error 1 2
+query error 1 0
+query error 1 103
+query 0 08328807b4eb6fed
+matches 0 af63bd4c8601b7df
+captures 0 af63bd4c8601b7df
+query error 1 287
+query error 1 1
+query 7 151579b00b4f8d97
+matches 390 44f61cd39ae0b78b
+captures 31 2b724fe911a9ec79
+query error 1 39
+query error 1 6
+query error 1 1
+query error 1 80
+query error 1 25
+query error 1 9
+query error 1 2
+query error 1 67
+query error 1 26
+query error 1 1
+query 4 50096343dbfe5fe2
+matches 122 d319b331527de3e5
+captures 122 e5d3744e1dc5134d
+query error 1 2
+query error 1 257
+query error 1 1
+query error 1 17
+query error 1 14
+query error 1 122
+query error 1 0
+query error 1 25
+query 2 924313f6dd166ce0
+matches 52 9e46e810766327dc
+captures 52 21f09e6135e7ecfc
+query error 1 13
+query error 2 1
+query error 1 3
+query error 1 0
+query error 1 65
+query error 1 309
+query 2 b526178300642803
+matches 385 5917a41ee00f4c48
+captures 385 5d7adb58da496506
+query error 1 12
+query error 1 7
+query error 1 16
+query error 1 0
+query error 1 33
+query error 1 2
+query error 2 9
+query 4 c8f1c34f666501ef
+matches 74 0735298d64d38831
+captures 154 45e851887237d2de
+query error 2 8
+query error 1 0
+query error 1 2
+query error 1 53
+query error 2 9
+query error 1 44
+query 3 af741560d5f119f7
+matches 50 e02484de42c176b7
+captures 130 773dcb42c45dbb1c
+query error 1 2
+query error 1 8
+query error 1 99
+query error 1 0
+query error 1 5
+query error 1 8
+query error 1 2
+query error 2 9
+query error 1 3

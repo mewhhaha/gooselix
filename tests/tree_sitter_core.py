@@ -105,12 +105,12 @@ def first_difference(expected, actual):
 class Reference:
     """The C library and the grammars as shared libraries."""
 
-    def __init__(self, sources, build):
+    def __init__(self, sources, build, program=REFERENCE):
         self.sources = sources
         self.build = build
         self.binary = build / "reference"
         library, = sources.glob("tree-house-bindings-*/vendor")
-        self.compile("-O2", "-I", library / "include", "-I", library / "src", REFERENCE, "-ldl", "-o", self.binary)
+        self.compile("-O2", "-I", library / "include", "-I", library / "src", program, "-ldl", "-o", self.binary)
 
     def compile(self, *arguments):
         compiler = os.environ.get("CC", "cc")
