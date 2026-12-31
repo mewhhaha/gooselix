@@ -47,6 +47,7 @@ extern fn hx_fsync(fd: i64) -> i64;
 extern fn hx_writer_start(fd: i32[:]) -> i64;
 extern fn hx_worker_isolate(keep: i64) -> i64;
 extern fn hx_reader_isolate(keep: i64) -> i64;
+extern fn hx_lead_group() -> i64;
 extern fn hx_writer_exit(code: i64);
 extern fn hx_spawn(command: const u8[:], dir: const u8[:], fds: i32[:], flags: i64) -> i64;
 extern fn hx_pipe_send(data: const u8[:], fd: i64) -> i64;

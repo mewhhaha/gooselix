@@ -1,12 +1,12 @@
-// helix-vcs/src/git.rs. Use the user's Git plumbing with separate argv entries,
-// no shell expansion, and no worktree writes. The baseline is the committed
-// blob, including when a second version has already been staged.
+// Revisions of local reviews and the changed files of helix-vcs/src/git.rs.
+// Use the user's Git plumbing with separate argv entries, no shell expansion,
+// and no worktree writes.
 namespace vcs;
 
 import std;
 import platform.process;
 import vcs.status;
-import vcs.attributes;
+import vcs.baseline;
 import stdx.path;
 
 root struct ReviewRevision {
@@ -80,77 +80,10 @@ fn get_head_commit(file: const u8[:], out: u8[>..]&) -> bool {
     return real_file(file, path) && resolve(dirname(path), "HEAD", out);
 }
 
-fn get_current_head_name(file: const u8[:], out: u8[>..]&) -> bool {
-    var name: u8[>..] = [];
-    var path: u8[>..] = [];
-    if !real_file(file, path) || !git_line(dirname(path), "rev-parse\x00--symbolic-full-name\x00HEAD", name) {
-        return false;
-    }
-    if name != "HEAD" { out.append(branch_name(name)); return true; }
-    var id: u8[>..] = [];
-    if !get_head_commit(file, id) { return false; }
-    out.append(id[..8]);
-    true
-}
-
-fn read_attributes(cwd: const u8[:], name: const u8[:]) -> Attributes {
-    var args: u8[>..] = [];
-    format(args, ATTRIBUTES, name);
-    var attrs: u8[>..] = [];
-    if git(cwd, args, attrs) { return attributes(attrs); }
-    Attributes {}
-}
-
-fn blob_tab(entry: const u8[:]) -> i64 {
-    // Reject directories, symlinks and submodules even when the object
-    // listed by ls-tree has type blob.
-    if !starts_with(entry, "100644 blob ") && !starts_with(entry, "100755 blob ") { return -1; }
-    let tab = find(entry, "\t");
-    if tab != 52 && tab != 76 { return -1; }
-    tab
-}
-
-fn read_blob(file: const u8[:], commit: const u8[:], out: u8[>..]&, err: u8[>..]&,
-             allow_missing: bool, trusted: bool = false) -> bool {
-    let dir = dirname(file);
-    let name = basename(file);
-    if name.len == 0 || find(file, "\x00") >= 0 { return false; }
-    var args: u8[>..] = [];
-    format(args, "ls-tree\x00-z\x00", commit, "\x00--\x00", name);
-    var entry: u8[>..] = [];
-    if !git(dir, args, entry) { return false; }
-    if entry.len == 0 { return allow_missing; }
-    let tab = blob_tab(entry);
-    if tab < 0 { return false; }
-    args.clear();
-    let attr = read_attributes(dir, name);
-    if trusted && attr.filter {
-        // Explicit trust allows Git's normal worktree conversion pipeline,
-        // including ident attributes, encoding and configured smudge filters.
-        var prefix: u8[>..] = [];
-        if !git(dir, "rev-parse\x00--show-prefix", prefix) { return false; }
-        if ends_with(prefix, "\n") { prefix.pop_n(1); }
-        format(args, "cat-file\x00--filters\x00--path=", prefix, name, "\x00", entry[12..tab]);
-        return git(dir, args, out);
-    }
-    format(args, "cat-file\x00blob\x00", entry[12..tab]);
-    var data: u8[>..] = [];
-    if !git(dir, args, data) { return false; }
-    var settings: u8[>..] = [];
-    if attr.eol < 0 && find(data, "\n") >= 0 { let _ = git(dir, EOL_CONFIG, settings); }
-    return worktree_checked(attr, settings, entry[12..tab], data, out, err);
-}
-
-fn get_diff_base(file: const u8[:], out: u8[>..]&, trusted: bool = false) -> bool {
-    var path: u8[>..] = [];
-    var ignored: u8[>..] = [];
-    return real_file(file, path) && read_blob(path, "HEAD", out, ignored, false, trusted && path == file);
-}
-
 fn get_revision_file(file: const u8[:], commit: const u8[:], out: u8[>..]&, err: u8[>..]&) -> bool {
     var revision: u8[>..] = [];
     var path: u8[>..] = [];
-    return real_file(file, path) && resolve(dirname(path), commit, revision) && read_blob(path, revision, out, err, true);
+    return real_file(file, path) && resolve(dirname(path), commit, revision) && read_revision(path, revision, out, err);
 }
 
 fn get_review_base(file: const u8[:], reference: const u8[:], rev: ReviewRevision&,
@@ -170,7 +103,7 @@ fn get_review_base(file: const u8[:], reference: const u8[:], rev: ReviewRevisio
     if git_line(dir, "symbolic-ref\x00-q\x00HEAD", reference_name) {
         rev.branch.append(branch_name(reference_name));
     }
-    return read_blob(path, rev.base_commit, out, err, true);
+    return read_revision(path, rev.base_commit, out, err);
 }
 
 fn get_root(cwd: const u8[:], root: u8[>..]&) -> bool {

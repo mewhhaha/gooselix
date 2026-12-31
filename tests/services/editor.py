@@ -299,25 +299,30 @@ class Session(terminal.Terminal):
         expected = "headertyping\nBASE00000\nkeep00000\nBASE00001\nkeep00001\nEDIT00002\n"
         self.assertTrue(path.read_text().startswith(expected))
 
+    def slow_checkout(self):
+        # The baseline waits for a filter command from the user's own
+        # configuration. The command records its process and its child's.
+        program = self.file("bin/slow", b"""#!/bin/sh
+sleep 30 & echo $$ $! > "$ROOT/.git/waiting.new"
+mv "$ROOT/.git/waiting.new" "$ROOT/.git/waiting"
+i=0
+while [ ! -f "$ROOT/.git/proceed" ] && [ "$i" -lt 400 ]; do
+    sleep 0.02
+    i=$((i+1))
+done
+kill $!
+cat
+""")
+        program.chmod(0o755)
+        self.file("config/git/config", f"[filter \"slow\"]\n\tsmudge = {program}\n".encode())
+        self.file(".git/info/attributes", b"*.rs filter=slow\n")
+        self.env.update(ROOT=str(self.root), XDG_CONFIG_HOME=str(self.root / "config"), GOOSELIX_LSP="")
+
     def test_background_git(self):
         Motions.git(self, "init", "--initial-branch=background")
         Motions.git(self, "add", "main.rs")
         Motions.git(self, "commit", "-m", "Initial")
-        git = shutil.which("git")
-        wrapper = self.file("bin/git", b"""#!/bin/sh
-if [ ! -f .git/proceed ]; then
-    echo waiting > .git/waiting
-    i=0
-    while [ ! -f .git/proceed ] && [ "$i" -lt 400 ]; do
-        sleep 0.02
-        i=$((i+1))
-    done
-fi
-exec "$ORIGINAL_GIT" "$@"
-""")
-        wrapper.chmod(0o755)
-        self.env.update(PATH=str(wrapper.parent) + ":" + self.env["PATH"], ORIGINAL_GIT=git,
-                        GOOSELIX_LSP="")
+        self.slow_checkout()
         self.start(self.source.name)
         self.send(b"Atyping\x1b[27u")
         self.expect(b"typing")
@@ -336,6 +341,24 @@ exec "$ORIGINAL_GIT" "$@"
         self.expect(b"more text.rs")
         self.send(b":qa!\r")
         self.finish()
+
+    def test_cancel_checkout(self):
+        Motions.git(self, "init", "--initial-branch=main")
+        Motions.git(self, "add", "main.rs")
+        Motions.git(self, "commit", "-m", "Initial")
+        self.slow_checkout()
+        self.start(self.source.name)
+        gate = self.root / ".git/waiting"
+        until = time.monotonic() + 5
+        while not gate.exists() and time.monotonic() < until:
+            time.sleep(0.01)
+        processes = gate.read_text().split()
+        self.assertEqual(len(processes), 2)
+        self.send(b":qa!\r")
+        self.finish()
+        while any(Path("/proc", pid).exists() for pid in processes) and time.monotonic() < until:
+            time.sleep(0.01)
+        self.assertFalse([pid for pid in processes if Path("/proc", pid).exists()])
 
     def test_cancel_git_picker(self):
         Motions.git(self, "init", "--initial-branch=cancel")
