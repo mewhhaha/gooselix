@@ -47,7 +47,7 @@ fn change_kind(c: u8) -> ChangeKind {
 struct StatusMeta {
     mode: u8 = NO_REWRITE, oid: const u8[:] = "",
     head_mode: u8 = NO_REWRITE, head_oid: const u8[:] = "",
-    marker: i64 = -1,
+    marker: i64 = -1, gitlink: bool = false,
 }
 
 fn entry_mode(raw: const u8[:]) -> u8 {
@@ -135,7 +135,7 @@ fn parse_status<F>(data: const u8[:]) -> bool {
                                                 entry_mode(fields[5]) == REGULAR && fields[4] != fields[5], .. };
         let source_mode = if unstaged == ChangeKind.Untracked { NO_REWRITE } else { mode };
         let meta = StatusMeta { mode: source_mode, oid: fields[7], head_mode: entry_mode(fields[3]),
-                                head_oid: fields[6], marker: marker };
+                                head_oid: fields[6], marker: marker, gitlink: fields[4] == "160000" };
         if !F(change, meta) { break; }
     }
     true

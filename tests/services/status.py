@@ -713,6 +713,65 @@ def check(reference_dir=None, moves=False):
         repo.git("config", "submodule.sample.ignore", "none")
         compare(repo, "corrected policy", expected)
 
+        # The lookup order for .gitmodules is worktree, index, then HEAD.
+        # An empty file is authoritative. A symlink does not get followed.
+        for origin, change in (
+            ("removed", "\tdeleted"), ("staged", "deleted\t"), ("link", "\tmodified"),
+            ("empty", "\tmodified"), ("empty index", "modified\tdeleted"),
+            ("wrong path", "modified\t"), ("undeclared", ""),
+        ):
+            repo = create({"a": "original"})
+            module = add_module(repo, create({"b": "before"}))
+            config = repo.root / ".gitmodules"
+            if origin in ("removed", "link"):
+                config.unlink()
+                if origin == "link":
+                    config.symlink_to("a")
+            elif origin in ("staged", "undeclared"):
+                repo.git("rm", ".gitmodules")
+                if origin == "undeclared":
+                    repo.git("commit", "-m", "remove declarations")
+            elif origin in ("empty", "empty index"):
+                config.write_bytes(b"")
+                if origin == "empty index":
+                    repo.git("add", ".gitmodules")
+                    config.unlink()
+            elif origin == "wrong path":
+                repo.git("config", "--file", ".gitmodules", "submodule.sample.path", "other")
+                repo.git("add", ".gitmodules")
+            for stage in ("clean", "untracked", "dirty", "ahead", "staged", "missing", "file"):
+                if stage == "untracked":
+                    module.write("data", "untracked")
+                if stage == "dirty":
+                    module.write("b", "changed")
+                if stage == "ahead":
+                    module.git("commit", "-am", "change")
+                if stage == "staged":
+                    repo.git("add", path)
+                    module.write("b", "again")
+                if stage == "missing":
+                    module.root.rename(root / ("saved " + origin))
+                if stage == "file":
+                    repo.write(path, "plain")
+                for ignore in policies:
+                    repo.git("config", "submodule.sample.ignore", ignore)
+                    x = "modified" if stage in ("staged", "missing", "file") else ""
+                    y = ""
+                    if stage == "missing":
+                        y = "deleted"
+                    elif stage == "file":
+                        y = "untracked"
+                    elif origin in ("removed", "staged", "link"):
+                        if ((stage == "untracked" and ignore == "none") or
+                                (stage == "ahead" and ignore != "all") or
+                                (stage in ("dirty", "staged") and ignore in ("none", "untracked"))):
+                            y = "modified"
+                    declaration = f"{change}\t.gitmodules\n" if change else ""
+                    module_row = f"{x}\t{y}\t{path}\n" if x or y else ""
+                    if change.endswith("\t") and y:
+                        declaration, module_row = module_row, declaration
+                    compare(repo, f"{origin} {stage} {ignore}", declaration + module_row)
+
         # Exact pairs are removed before estimating 1,000 possible comparisons.
         # Empty blobs and unmatched links remain part of that estimate.
         for count, extra, expected in [(50, None, 20), (51, None, 0), (50, "exact", 21),

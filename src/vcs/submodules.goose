@@ -30,7 +30,6 @@ struct Submodule {
     ignore: Ignore = Ignore.None,
     linked: bool = false,
     listed: bool = false,
-    hide_at: i64 = -1,
 }
 
 // Append each checkout's children to the same bounded queue. During a
@@ -48,6 +47,30 @@ fn have_submodules(root: const u8[:]) -> bool {
     path::join(root, ".gitmodules", file);
     let meta = path::metadata(file, false);
     path::regular(meta) && meta.size > 0 && meta.size <= MODULE_METADATA_LIMIT
+}
+
+// If .gitmodules was removed from the worktree, use the index blob
+// and then HEAD. Porcelain already provides both object names for
+// deleted or replaced files, so ordinary repositories need no extra
+// Git process. An existing empty file overrides both fallbacks.
+fn module_blob(root: const u8[:], listing: const u8[:], args: u8[>..]&) -> bool {
+    if find(listing,".gitmodules\x00") < 0 { return false; }
+    var file: u8[>..] = [];
+    path::join(root,".gitmodules",file);
+    let meta = path::metadata(file,false);
+    if meta.exists && (meta.mode & 0xf000) != 0xa000 { return false; }
+    let _ = parse_status(listing) { c, info =>
+        if c.path == ".gitmodules" {
+            let from_head = c.staged == ChangeKind.Deleted && info.head_mode == REGULAR;
+            let oid = if from_head { info.head_oid } else { info.oid };
+            if (from_head || info.mode == REGULAR) && valid_oid(oid) {
+                format(args,"config\x00-z\x00--no-includes\x00--blob\x00",oid,
+                       "\x00--get-regexp\x00^submodule\\..*\\.(path|ignore)$");
+            }
+            false
+        } else { true }
+    };
+    args.len > 0
 }
 
 fn valid_module(path: const u8[:]) -> bool {
@@ -158,27 +181,30 @@ fn module_index(modules: Submodules&, listing: const u8[:]) {
 // A missing gitlink or a staged change remains visible even under
 // ignore=all. Apply that rule at each level before propagating dirtiness.
 fn module_status(modules: Submodules&, status: u8[:], root: const u8[:]) -> bool {
-    if modules.first == modules.entries.len { return status.len > 0; }
+    if modules.first == modules.entries.len && find(status," 160000 160000 ") < 0 { return status.len > 0; }
     var dirty = false;
+    var hidden: i64[>..] = [];
     let _ = parse_status(status) { change, meta =>
-        var hidden = false;
-        if meta.mode == NO_REWRITE && meta.marker >= 0 && change.unstaged != ChangeKind.None {
+        var hide = false;
+        if meta.gitlink && meta.marker >= 0 && change.unstaged != ChangeKind.None {
+            // gix reports checkout HEAD changes only for paths declared
+            // in the active .gitmodules. Other transitions still apply.
+            let moved = status[meta.marker] == 'M';
+            hide = moved;
             for &entry in modules.entries[modules.first..] {
                 if entry.linked && modules.names[entry.path_a..entry.path_b] == change.path {
                     entry.listed = true;
-                    if (entry.ignore == Ignore.All || entry.ignore == Ignore.Invalid) && status[meta.marker] == 'M' {
-                        hidden = true;
-                        entry.hide_at = meta.marker;
-                    }
+                    hide = moved && (entry.ignore == Ignore.All || entry.ignore == Ignore.Invalid);
                     break;
                 }
             }
+            if hide { hidden.push(meta.marker); }
         }
-        if change.staged != ChangeKind.None || (!hidden && change.unstaged != ChangeKind.None) { dirty = true; }
+        if change.staged != ChangeKind.None || (!hide && change.unstaged != ChangeKind.None) { dirty = true; }
         true
     };
+    for at in hidden { status[at] = '.'; }
     for entry in modules.entries[modules.first..] {
-        if entry.hide_at >= 0 { status[entry.hide_at] = '.'; }
         if modules.failure < 0 && entry.linked && entry.ignore == Ignore.Invalid &&
            module_checkout(root,modules.names[entry.full_a..entry.path_b],false) {
             modules.failure = entry.top;

@@ -196,8 +196,10 @@ fn query_renames(job: GitJob&) {
 }
 
 fn after_listing(job: GitJob&) {
-    if have_submodules(job.cwd) { optional_step(job, Step.ModulePaths, SUBMODULE_PATHS); }
-    else { query_renames(job); }
+    if have_submodules(job.cwd) { optional_step(job, Step.ModulePaths, SUBMODULE_PATHS); return; }
+    var args: u8[>..] = [];
+    if module_blob(job.cwd,job.data,args) { optional_step(job, Step.ModulePaths, args); }
+    else { after_modules(job); }
 }
 
 fn module_step(job: GitJob&, step: Step, command: const u8[:]) {
