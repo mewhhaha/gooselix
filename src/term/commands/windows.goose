@@ -58,7 +58,15 @@ fn close(e: Editor&, all: bool, force: bool, cmd: const u8[:] = "") {
     let view = e.tree.focus;
     tui::remove(e.tree,view);
     discard_view(e,view);
-    activate(e,e.tree.focus,e.tree.nodes[e.tree.focus].doc);
+    activate_in_mode(e,e.mode);
+}
+
+// Editor::close and Editor::close_document show another document without
+// leaving Select or Insert mode.
+fn activate_in_mode(e: Editor&, mode: Mode) {
+    let view = e.tree.focus;
+    activate(e,view,e.tree.nodes[view].doc);
+    e.mode = mode;
 }
 
 // Drop the closed document from each pane's history first. A pane that
@@ -83,15 +91,14 @@ fn close_buffer(e: Editor&, id: i64, force: bool) -> bool {
             discard_view(e,view);
         }
     }
+    let mode = e.mode;
     if e.tree.count == 0 {
         var next = -1;
         for doc,i in e.docs { if doc.active { next = i; break; } }
         if next < 0 { next = new_scratch(e); }
         switch(e,next,0,false);
-    } else if e.doc == id {
-        let view = e.tree.focus;
-        activate(e,view,e.tree.nodes[view].doc);
-    }
+        e.mode = mode;
+    } else if e.doc == id { activate_in_mode(e,mode); }
     return true;
 }
 

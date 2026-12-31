@@ -132,7 +132,7 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
 
 fn render_info(e: const Editor&, f: tui::Frame&) {
     if !e.config.auto_info { return; }
-    if e.pending.len > 0 && tui::has_callback_info(e.pending) {
+    if e.pending.len > 0 && !e.callback_help_hidden && tui::has_callback_info(e.pending) {
         tui::pending_info(f,e.pending,e.pending_ch,e.registers);
     } else if e.prefix.len != 0 && !e.sticky_help_hidden {
         let mode = if e.sticky.len > 0 { e.sticky_mode } else { e.mode };

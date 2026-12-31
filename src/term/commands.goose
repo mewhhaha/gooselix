@@ -208,6 +208,7 @@ fn execute(e: Editor&, cmd: const u8[:]) {
         e.pending.clear();
         e.pending.append(cmd);
         e.pending_ch = -1;
+        e.callback_help_hidden = false;
         if cmd == "insert_char_interactive" || cmd == "append_char_interactive" {
             e.pending_mode = e.mode;
             insert_mode(e,cmd == "append_char_interactive");

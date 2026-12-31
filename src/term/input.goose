@@ -146,6 +146,9 @@ fn handle_key(e: Editor&, key: const u8[:]) {
         else { e.pending_keys.clear(); }
         return;
     }
+    // Looking up another replayed key hides the help of the callback, which
+    // still waits for the next key typed after the dot.
+    if e.pending.len > 0 { e.callback_help_hidden = true; }
     if mode == Mode.Insert && !repeating_insert(e) { keys::encode(key,e.last_insert); }
     if key == "esc" && e.prefix.len > 0 {
         if e.prefix.len > e.sticky.len {
@@ -216,7 +219,7 @@ fn handle_key(e: Editor&, key: const u8[:]) {
     if e.pending.len > 0 || e.labels.len > 0 {
         e.pending_keys.clear();
         if e.prefix.len > 0 { e.pending_keys.append(e.prefix); e.pending_keys.push(' '); }
-        e.pending_keys.append(key);
+        e.pending_keys.append(if repeating_insert(e) { "." } else { key });
     }
     e.prefix.clear();
     e.prefix.append(e.sticky);
