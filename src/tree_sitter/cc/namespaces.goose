@@ -40,7 +40,11 @@ fn flatten_namespaces(u: Unit&) {
             while past < u.tokens.len && !next_is(u,past,';') { if next_is(u,past,'=') { is_alias = true; } past += 1; }
             if !is_alias { at = past+1; continue; }
         }
-        if token.kind == NAME && known[token.word] && next_is(u,at+1,SCOPE) { at += 2; continue; }
+        if token.kind == NAME && known[token.word] && next_is(u,at+1,SCOPE) {
+            at += 2;
+            if at < u.tokens.len { u.tokens[at].flags |= QUALIFIED; }
+            continue;
+        }
         // `::name` at the start of a name.
         if next_is(u,at,SCOPE) && (kept == 0 || (u.tokens[kept-1].kind != NAME && !next_is(u,kept-1,'>'))) { at += 1; continue; }
         at += 1;

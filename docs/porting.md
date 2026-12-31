@@ -76,16 +76,23 @@ crate, unpacked beside the grammar sources:
 python3 -B tests/tree_sitter_core.py --sources build/ts_all/runtime/grammars/sources
 ```
 
-Four scanners differ on purpose or by accident of memory: `djot` reads
-uninitialized variables, `rst` overwrites the state that it restores, `jsonnet`
-keeps its state in globals across documents, and `earthfile` can loop forever
-in C, where the port gives up.
+A few scanners have undefined results in C. `djot` reads uninitialized
+variables. `jsonnet` keeps its state in globals across documents. On some
+broken input `earthfile` loops forever and `markdown` crashes, where the port
+gives up on the parse.
 
 `tests/tree_sitter_query.py` does the same for compiled queries, matches,
 captures and cursor limits, with good and broken queries. Every error has the
 kind and offset of the C library. `tests/tree_sitter_worker.py` compares the
 replies of [parser workers](../src/tree_sitter/worker.goose) with those of the
 C helper that they replace. Both take `--sources` too.
+
+`tests/tree_sitter_scanner.py` checks the compiler for external scanners.
+`features.c` and `features.cc` in its [directory](../tests/tree_sitter_scanner)
+exercise the supported language, and their output is compared with what a C or
+C++ compiler has produced. `faults.c` breaks the rules of memory, and damaged
+`.tsg` files must be refused or stay in their own memory. `--record` runs the
+real compilers to write the expected output anew.
 
 Some behavior of the C code is not ported because it is undefined there. An
 alias that error recovery looks up past the last production does not exist

@@ -14,6 +14,7 @@ import tree_sitter.cc.objects;
 import tree_sitter.cc.overloads;
 import tree_sitter.cc.templates;
 import tree_sitter.cc.cplusplus;
+import tree_sitter.cc.lambda;
 
 // ---- token cursor --------------------------------------------------------
 
@@ -343,6 +344,7 @@ recursive fn primary(u: Unit&) -> i64 {
                 expect(u,')');
                 return value;
             }
+            if first.word == '[' && u.cplusplus { return lambda(u); }
         },
         _ => {},
     }
@@ -371,7 +373,7 @@ recursive fn named_value(u: Unit&, name: Token) -> i64 {
         if value >= 0 { return value; }
     }
     if is_keyword(u,name.word) { u.at -= 1; fail(u,"unexpected word"); }
-    let index = lookup(u,name.word);
+    let index = lookup_token(u,name);
     if index < 0 { return builtin(u,name); }
     symbol_value(u,index)
 }
@@ -380,6 +382,7 @@ fn symbol_value(u: Unit&, index: i64) -> i64 {
     let symbol = u.symbols[index];
     match symbol.kind {
         LOCAL_SYMBOL => {
+            if u.current >= 0 && symbol.value < u.functions[u.current].first_local { fail(u,"a variable of another function"); }
             let node = new_node(u,LOCAL,symbol.ty,symbol.value);
             if kind_of(u,symbol.ty) != REFERENCE { return node; }
             u.nodes[node].ty = pointer_to(u,base_of(u,symbol.ty)) as i32;
@@ -388,6 +391,7 @@ fn symbol_value(u: Unit&, index: i64) -> i64 {
         GLOBAL_SYMBOL => new_node(u,GLOBAL,symbol.ty,index),
         FUNCTION_SYMBOL => new_node(u,FUNCTION_NODE,symbol.ty,symbol.value),
         CONSTANT_SYMBOL => number(u,symbol.value,symbol.ty),
+        CAPTURE_SYMBOL => captured_value(u,symbol),
         _ => { u.at -= 1; fail(u,"unexpected type name"); 0 },
     }
 }
@@ -492,7 +496,7 @@ fn literal_number(u: Unit&, token: Token) -> i64 {
 fn string_literal(u: Unit&) -> i64 {
     var wide = false;
     var i = u.at;
-    while u.tokens[i].kind == STRING { if is_wide(spelling(u,u.tokens[i])) { wide = true; } i += 1; }
+    while u.tokens[i].kind == STRING { check_closed(u,u.tokens[i]); if is_wide(spelling(u,u.tokens[i])) { wide = true; } i += 1; }
     let element = if wide { string_element(u,token(u)) } else { I8 };
     let address = allocate(u,0,8);
     let size = size_of(u,element);

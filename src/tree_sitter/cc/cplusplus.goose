@@ -33,7 +33,7 @@ recursive fn object_value(u: Unit&, name: Token) -> i64 {
         u.at -= 1;
         return typed_value(u,specifiers(u).ty);
     }
-    let index = lookup(u,name.word);
+    let index = lookup_token(u,name);
     if index < 0 { return -1; }
     let symbol = u.symbols[index];
     match symbol.kind {

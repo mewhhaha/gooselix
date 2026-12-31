@@ -277,7 +277,8 @@ fn restore_position(f: const Forest&, c: TreeCursor&) {
     var position = parent.position;
     for i in last.child_index {
         // The first child starts where the parent does.
-        position = length_add(position,if i == 0 { subtree_size(f,children[0]) } else { subtree_total_size(f,children[i]) });
+        let size = if i == 0 { subtree_size(f,children[0]) } else { subtree_total_size(f,children[i]) };
+        position = length_add(position,size);
     }
     if last.child_index > 0 { position = length_add(position,subtree_padding(f,last.subtree)); }
     last.position = position;

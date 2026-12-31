@@ -12,6 +12,7 @@ import tree_sitter.cc.expression;
 import tree_sitter.cc.declaration;
 import tree_sitter.cc.objects;
 import tree_sitter.cc.templates;
+import tree_sitter.cc.lambda;
 
 // Names that constructors and destructors have among the methods.
 const CONSTRUCTOR = KW_THIS;
@@ -195,6 +196,7 @@ recursive fn class_member(u: Unit&, ty: i64, class: i64, start: i64) -> i64 {
     }
     loop {
         let declared = if at(u,':') { Declared { ty: base.ty, .. } } else { declarator(u,base.ty) };
+        if declared.word < 0 && (!at(u,':') || kind_of(u,declared.ty) == FUNCTION) { fail(u,"expected a name"); }
         if base.storage & IS_TYPEDEF != 0 { let _ = declare(u,TYPE_SYMBOL,declared.word,declared.ty,0); }
         else if kind_of(u,declared.ty) == FUNCTION {
             add_function(u,class,declared.word,declared.ty,base.storage & IS_STATIC != 0);
@@ -214,6 +216,7 @@ fn is_constructor(u: const Unit&, class: i64) -> bool {
 recursive fn field(u: Unit&, ty: i64, last: i64, declared: Declared) -> i64 {
     var member = Member { word: declared.word as i32, ty: declared.ty as i32, offset: 0, .. };
     if accept(u,':') {
+        if !is_integer(u,declared.ty) { fail(u,"bit-field of another type than an integer"); }
         let bits = integer_constant(u,ternary(u));
         member.bits = if bits == 0 { -1 } else { bits as! i32 };
     } else if !u.types[declared.ty].complete && !(kind_of(u,declared.ty) == ARRAY && at(u,';')) { fail(u,"member has an incomplete type"); }
@@ -296,21 +299,20 @@ fn defer_body(u: Unit&, function: i64) {
 
 // `result Class::name(...) { ... }` outside of the class.
 fn define_method(u: Unit&, class: i64, word: i64, plain: i64) {
-    var i: i64 = u.classes[class].methods;
     let ty = method_type(u,class,plain);
-    while i >= 0 {
-        let function: i64 = u.methods[i].function;
-        let known: i64 = u.functions[function].ty;
-        if u.methods[i].word == word && u.functions[function].body_at < 0 &&
-           (same_parameters(u,known,ty) || (u.functions[function].is_static && same_parameters(u,known,plain))) {
+    var function = find_method(u,u.classes[class].ty,word);
+    while function >= 0 {
+        let entry = u.functions[function];
+        let known: i64 = entry.ty;
+        if entry.body_at < 0 && (same_parameters(u,known,ty) || (entry.is_static && same_parameters(u,known,plain))) {
             // The parameters have the names of this declaration.
             let kept: i64 = u.types[known].first;
-            let shown: i64 = u.types[if u.functions[function].is_static { plain } else { ty }].first;
+            let shown: i64 = u.types[if entry.is_static { plain } else { ty }].first;
             for k in u.types[known].count { u.parameters[kept+k*PARAMETER+1] = u.parameters[shown+k*PARAMETER+1]; }
             defer_body(u,function);
             return;
         }
-        i = u.methods[i].next;
+        function = entry.overload;
     }
     fail(u,"no such method in the class");
 }
@@ -398,7 +400,7 @@ recursive fn construct_members(u: Unit&, ty: i64, list: Target&) {
 
 fn this_object(u: Unit&) -> i64 {
     let index = lookup(u,KW_THIS);
-    if index < 0 || u.symbols[index].kind != LOCAL_SYMBOL { fail(u,"no object here"); }
+    if !is_variable(u,index) { fail(u,"no object here"); }
     dereference(u,symbol_value(u,index))
 }
 

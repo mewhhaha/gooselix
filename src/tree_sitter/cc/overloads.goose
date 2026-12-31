@@ -136,6 +136,7 @@ recursive fn known_call(u: Unit&, callee: i64, ty: i64, object: i64, mark: i64) 
     var first = -1;
     var last = -1;
     var count = 0;
+    if object >= 0 && kind.count == 0 { fail(u,"expected a method"); }
     if object >= 0 { link_argument(u,first,last,cast(u,object,u.parameters[kind.first])); count = 1; }
     for i in given {
         let node: i64 = u.arguments[mark+i];

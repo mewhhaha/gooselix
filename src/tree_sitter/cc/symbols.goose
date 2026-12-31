@@ -15,6 +15,7 @@ const TAG_SYMBOL = 5;
 const FIELD_SYMBOL = 6;     // value: member of the class around this scope
 const METHOD_SYMBOL = 7;    // value: function
 const TEMPLATE_SYMBOL = 8;  // value: template
+const CAPTURE_SYMBOL = 9;   // value: member of the lambda around this scope
 
 fn declare(u: Unit&, kind: i64, word: i64, ty: i64, value: i64) -> i64 {
     let index = u.symbols.len as i32;
@@ -43,6 +44,15 @@ fn leave_scope(u: Unit&) {
 }
 
 fn lookup(u: const Unit&, word: i64) -> i64 { u.symbol_of[word] }
+
+// Names after `namespace::` do not see the ones of classes and functions.
+fn lookup_token(u: const Unit&, token: Token) -> i64 {
+    let nearest: i64 = u.symbol_of[token.word];
+    if token.flags & QUALIFIED == 0 { return nearest; }
+    var i = nearest;
+    while i >= 0 && u.symbols[i].scope > 0 { i = u.symbols[i].previous; }
+    if i >= 0 { i } else { nearest }
+}
 
 fn new_local(u: Unit&, ty: i64, word: i64 = -1) -> i64 {
     u.locals.push(Local { ty: ty as i32, word: word as i32, .. });

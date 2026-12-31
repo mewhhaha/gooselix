@@ -18,7 +18,7 @@ FIXTURES = ROOT / "tests/tree_sitter_scanner"
 # Has the headers of Tree-sitter for scanners.
 HTML = ROOT / "tests/tree_sitter_core/html/src"
 # File, number of tests, number of scanners.
-FEATURES = [("features.c", 9, 4), ("features.cc", 5, 1)]
+FEATURES = [("features.c", 9, 4), ("features.cc", 7, 1)]
 FAULTS = 19
 
 PRELUDE = '#include "transcript.h"\n'

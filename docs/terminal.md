@@ -615,12 +615,21 @@ Grammar names allow ASCII letters, digits, `_`, `+`, `-` and
 bytes. A language name can contain Unicode and select another grammar by
 setting `grammar`.
 
-The builder checks the parser, selected scanner, headers under `src` and
-ancestor `common` directories, including shared headers beside a local
+The builder checks the parser, selected scanner, C and C++ files under `src`
+and ancestor `common` directories, including shared headers beside a local
 dialect. A build stamp records content digests and the size and time of the
 Gooselix executable, so another version builds the grammars anew. If a build
-fails, the previous grammar stays in place. Concurrent builds use a separate lock for
-each grammar. A waiting builder checks the stamp again before starting.
+fails, the previous grammar stays in place. Concurrent builds use a separate
+lock for each grammar. A waiting builder checks the stamp again before starting.
+
+An external scanner may be written in C11 with the usual GNU extensions, or in
+C++ with classes, single inheritance, overloads, references, templates of
+classes and functions, `auto`, range loops, lambdas and the common containers
+and algorithms of the standard library. The [builder](../src/tree_sitter/cc) has
+its own headers for the C library functions that Tree-sitter lets scanners
+use. Virtual methods, exceptions that are caught, multiple inheritance,
+member templates, template specializations and inline assembly are not
+supported and give an error with the file and line.
 
 Building and using a grammar never runs native code. Parse tables are data,
 and scanners run in an interpreter that checks every memory access and
