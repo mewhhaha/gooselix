@@ -1,0 +1,31 @@
+; Queries for tests/tree_sitter_query.py, separated by blank lines. The
+; broken ones come after the good ones.
+(node_rule (definition) @name (rule (alternation) @choices))
+(sequence (rule (node (identifier) @first)) . (rule) @second)
+(repetition (_) @repeated) @star
+(optional (rule (sequence (_)+ @parts)))
+(label (label_name) @label (rule (_) @what))
+
+(alternation (rule) @left "|" (rule) @right)
+(alternation "|" @pipe)
+(token (token_identifier) @token)
+((token) @a . (token) @b)
+(rule [(token) (node)] @leaf)
+
+(grammar (node_rule)* @rules)
+(grammar . (comment)* @doc . (node_rule) @rule)
+(_ (_) @child)
+
+((identifier) @id (#match? @id "^[A-Z]"))
+((definition) @def (#eq? @def "Item"))
+["(" ")" "*" "?"] @op
+
+(rule (rule))
+
+(grammar (sequence))
+
+(token "'" . "'")
+
+(label name: (identifier))
+
+(node_rule (definition) @name

@@ -23,6 +23,23 @@ CSI = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]")
 LEAVE = b"\x1b[?1049l"
 
 
+def grandchild(pid, timeout):
+    """Wait for a background job to start a child. Return both process IDs."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        parents = {}
+        for path in Path("/proc").glob("[0-9]*/stat"):
+            try:
+                parents[int(path.parent.name)] = int(path.read_text().rpartition(")")[2].split()[1])
+            except (FileNotFoundError, ProcessLookupError):
+                pass
+        for child, parent in parents.items():
+            if parents.get(parent) == pid:
+                return child, parent
+        time.sleep(0.01)
+    raise AssertionError(f"process {pid} has no grandchild")
+
+
 class Frames:
     """Track cells reused by the diff renderer, using its absolute cursor moves.
 

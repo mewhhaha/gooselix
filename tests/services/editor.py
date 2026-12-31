@@ -1076,8 +1076,8 @@ templates = [{{ name = "variables", request = "launch", args = {{}} }}]
         self.env["GOOSELIX_LSP"] = ""
         if native:
             runtime = Path(__file__).resolve().parents[2] / "build/ts_check/runtime"
-            if not (runtime / "grammars/rust.so").exists():
-                self.skipTest("make test-grammars installs the native Rust grammar")
+            if not (runtime / "grammars/rust.tsg").exists():
+                self.skipTest("make test-grammars installs the Rust grammar")
             self.env["GOOSELIX_RUNTIME"] = str(runtime)
         else:
             self.env["GOOSELIX_RUNTIME"] = str(self.root / "no-grammar")
@@ -1145,28 +1145,20 @@ templates = [{{ name = "variables", request = "launch", args = {{}} }}]
     def test_workspace_tag_cancellation(self):
         # A parser which stops reading must not stall later queries, even
         # when the source has filled its pipe before parsing could start.
+        # The parser waits forever for someone to write its grammar.
         self.env.update(GOOSELIX_LSP="", GOOSELIX_RUNTIME=str(self.root / "runtime"))
         (self.root / ".git").mkdir()
         self.file(".ignore", b"runtime/\n")
         active = self.file("active.txt", b"open\n")
         self.file("blocked.rs", b"fn delayedTag() {}\n// " + b"x" * (2 * 1024 * 1024))
         self.file("replacement.py", b"def readyReplacement():\n    pass\n")
-        self.file("runtime/grammars/rust.so", b"fixture")
-        self.file("runtime/grammars/gooselix-tree-sitter-4", b"""#!/usr/bin/env python3
-from pathlib import Path
-import os, time
-Path("parser.pid").write_text(f"{os.getpid()} {os.getppid()}")
-time.sleep(10)
-""").chmod(0o755)
+        (self.root / "runtime/grammars").mkdir(parents=True)
+        os.mkfifo(self.root / "runtime/grammars/rust.tsg")
         self.start(active.name)
         self.send(b" S")
         self.expect(b"0/0")
         self.send(b"\x1b[200~delayedTag\x1b[201~")
-        deadline = time.monotonic() + 4
-        marker = self.root / "parser.pid"
-        while (not marker.exists() or not marker.stat().st_size) and time.monotonic() < deadline:
-            time.sleep(0.01)
-        parser, worker = map(int, marker.read_text().split())
+        parser, worker = terminal.grandchild(self.app.pid, 4)
         start = time.monotonic()
         self.send(b"\x7f" * 10 + b"\x1b[200~readyReplacement\x1b[201~")
         self.wait_tag_rows("1/1", "readyReplacement")
@@ -1192,8 +1184,8 @@ time.sleep(10)
 
     def test_native_syntax_workspace(self):
         runtime = Path(__file__).resolve().parents[2] / "build/ts_check/runtime"
-        if not (runtime / "grammars/rust.so").exists():
-            self.skipTest("make test-grammars installs the native Rust grammar")
+        if not (runtime / "grammars/rust.tsg").exists():
+            self.skipTest("make test-grammars installs the Rust grammar")
         self.env.update(GOOSELIX_LSP="", GOOSELIX_RUNTIME=str(runtime))
         (self.root / ".git").mkdir()
         target = self.file("src/native.rs", b"enum NativeChoice { A, B }\nfn NativeOther() {}\n")

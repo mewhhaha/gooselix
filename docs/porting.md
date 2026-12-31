@@ -63,6 +63,43 @@ GOOSELIX_RUNTIME="$PWD/build/ts_check/runtime" make xtask ARGS="indent-check rus
 
 `indent-check` runs the fork's 76 fixtures from [tests/indent](../tests/indent). It compares exact leading whitespace and simulates Enter before each line ending. Typing too little indentation fails the check. Extra indentation without a leading outdent is reported for review. Each selected file needs its grammar and any embedded grammars used by that fixture. The grammar test targets select the corresponding subset.
 
+`python3 -B tests/tree_sitter_core.py` runs edit scripts through the
+[Tree-sitter port](../src/tree_sitter/parser.goose) and compares the stored
+subtrees, cursor walks, node functions and changed ranges with recorded output
+of the C library for four small grammars. With grammar sources it builds the
+C library and compares both directly, for all grammars or those in
+`--languages`. This needs a C compiler and the
+[tree-house-bindings 0.3.2](https://crates.io/crates/tree-house-bindings/0.3.2)
+crate, unpacked beside the grammar sources:
+
+```sh
+python3 -B tests/tree_sitter_core.py --sources build/ts_all/runtime/grammars/sources
+```
+
+A few scanners have undefined results in C. `djot` reads uninitialized
+variables. `jsonnet` keeps its state in globals across documents. On some
+broken input `earthfile` loops forever and `markdown` crashes, where the port
+gives up on the parse.
+
+`tests/tree_sitter_query.py` does the same for compiled queries, matches,
+captures and cursor limits, with good and broken queries. Every error has the
+kind and offset of the C library. `tests/tree_sitter_worker.py` compares the
+replies of [parser workers](../src/tree_sitter/worker.goose) with those of the
+C helper that they replace. Both take `--sources` too.
+
+`tests/tree_sitter_scanner.py` checks the compiler for external scanners.
+`features.c` and `features.cc` in its [directory](../tests/tree_sitter_scanner)
+exercise the supported language, and their output is compared with what a C or
+C++ compiler has produced. `faults.c` breaks the rules of memory, and damaged
+`.tsg` files must be refused or stay in their own memory. `--record` runs the
+real compilers to write the expected output anew.
+
+Some behavior of the C code is not ported because it is undefined there. An
+alias that error recovery looks up past the last production does not exist
+in the port. C reads whatever follows the table. C also fails an assertion if
+a query disables a pattern that starts with `_`, and wraps the number of
+consumed captures of a match at 4,096.
+
 `python3 -B tests/query_inheritance.py` compares all 1,190 bundled query
 files with the embedded copies and checks 911 custom queries. It preserves
 line endings, inherited file order, repeated parents and whitespace at
@@ -91,7 +128,11 @@ An additional comparison samples real files from the Helix checkout and the gram
 python3 -B tests/grammar_sources.py --reference ../helix/target/debug/xtask
 ```
 
-With the default seed and pinned sources, 763 of 773 files in 40 languages had identical dumps across a sample of 316,988 spans. In the other ten files a predicate result in the Rust build depended on where a token fell across Ropey chunks. Gooselix evaluates the full token. The script classifies a result as position-sensitive only if adding blank lines to the beginning of the file leaves the Goose dump unchanged and makes the Rust dump match it. Other differences fail the comparison. Use `--strict` to fail on every difference.
+The sources without the twelve grammars on codeberg.org and git.sr.ht give 766 files in 39 languages with 279,891 spans for the default seed. All dumps are identical but for six position-sensitive ones and two of deeply nested HTML. In the six a predicate result in the Rust build depends on where a token falls across Ropey chunks, while Gooselix evaluates the full token. The script calls a result position-sensitive only if adding blank lines to the beginning of the file leaves the Goose dump unchanged and makes the Rust dump match it. It prints those that are not known yet with their spans. Other differences fail the comparison. Use `--strict` to fail on every difference.
+
+[tests/reference_spans.py](../tests/reference_spans.py) has the known cases in a reduced form with their exact spans: `#eq?` and `#any-of?` for eleven tokens in C, HTML, Nix, Python and Rust. It moves each token byte by byte across the boundary between two chunks, in separate files and with edits in one editor session. The spans have to stay the same at every position. With `--reference` it also confirms that Helix has these spans, except where the token is in both chunks. `make test-grammars` runs it for the grammars at hand.
+
+The two others are examples of the HTML grammar with 1,200 and 1,980 nested elements. The scanner rebuilds the list of open elements for each tag, which takes the machine that runs scanners 0.2 to 0.5 seconds. On a busy computer that exceeds the 500 ms for a parse, and the file has no highlights. The compiled scanner of Helix needs 20 ms.
 
 ## Regenerating data
 
@@ -215,7 +256,7 @@ The keymap tests pass the same TOML through both editors. They cover command lis
 The completion checks cover 181 insert sessions, including filtered word suggestions, Unicode prefixes, directed selections, macro recording, cancellations, counted repeats and undo boundaries. Run `python3 -B tests/repeat.py --reference ../helix/target/debug/hx` with an interactive Helix build to compare the resulting files through a pseudo-terminal. The regular test target checks the same sessions offline. A separate language-server fixture verifies that dot reuses the accepted edit without requesting the completion a second time.
 
 The language editing suite replays 893 sessions with no installed grammars
-and the same 893 with native Rust and Go parsers. It checks insertions, closing
+and the same 893 with Rust and Go parsers. It checks insertions, closing
 delimiters, spaces and backspaces with global and per-language auto-pairs.
 Eight sessions use Tab to complete a language name containing whitespace,
 a quote, punctuation, non-ASCII text or NUL. The resulting comment syntax
@@ -238,7 +279,7 @@ In 140 sessions the test waits for the terminal to report a successful
 configuration reload before editing again. Refreshing re-detects the
 language for each open file and preserves the document's current indentation
 and line ending.
-Run `make test-grammars-extended` to prepare the native runtime.
+Run `make test-grammars-extended` to prepare the runtime.
 
 ```sh
 python3 -B tests/language_editing.py --reference ../helix/target/debug/hx

@@ -77,7 +77,7 @@ fn advance_tag_walk(until: i64) -> bool {
 fn worker_query(pattern: const u8[:]) {
     reset_tag_scan();
     if pattern.len < 3 || ts::cancelled() { return; }
-    // A replacement query may have canceled a read from a native parser.
+    // A replacement query may have canceled a read from a parser.
     // Retry that parser immediately for the next immutable snapshot.
     ts::parser_failures.clear();
     if !compile_tags(pattern) {

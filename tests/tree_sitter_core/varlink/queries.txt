@@ -1,0 +1,43 @@
+; Queries for tests/tree_sitter_query.py, separated by blank lines. The
+; broken ones come after the good ones.
+(method name: (method_name) @name input: (struct)? @in output: (struct)? @out)
+(typedef value: (struct member: (struct_field name: (struct_field_name) @field))) @record
+(typedef value: (enum member: (enum_member_name)+ @members))
+(struct_field type: (type (maybe) @maybe))
+(struct_field !type) @untyped
+
+(_ name: _ @any-name)
+(_ keyword: _ @keyword)
+(struct . (struct_field) @first)
+(struct (struct_field) @last .)
+(struct (struct_field) @a . "," . (struct_field) @b)
+(dict value: (_) @value)
+(array value: (_) @value)
+
+(interface (interface_declaration name: (interface_name) @interface) declaration: (_)* @all)
+(interface declaration: (_ name: (_) @declared))
+(comment)+ @comments
+[(typedef) (error) (method)] @declaration
+(typeref) @ref
+["string" "int" "bool"] @builtin
+[(bool) (int)] @simple
+
+(type (maybe (type (array (type) @innermost))))
+(ERROR) @error
+(MISSING _) @missing
+
+((struct_field name: (_) @n type: (_) @t) (#not-eq? @n @t))
+
+(struct name: (struct_field_name))
+
+(method output: (enum))
+
+(method in: (struct))
+
+(typedef value: (method))
+
+(array "(")
+
+(interface declaration: (typeref))
+
+(struct (struct_field) @a ("," (struct_field) @b)+ (#eq? @a @b @d))

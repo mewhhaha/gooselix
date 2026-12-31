@@ -276,10 +276,8 @@ fn too_large(error: u8[>..]&) -> bool { error.append("Could not allocate buffer"
 fn encode_worktree(text: const u8[:], codec: const u8[:], out: u8[>..]&, error: u8[>..]&) -> bool {
     let at = hx::valid_bytes(text);
     if at < text.len {
-        let size,incomplete = encoding::invalid_unit(text,at);
         error.append("Input was not UTF-8 encoded: ");
-        if incomplete { format(error,"incomplete utf-8 byte sequence from index ",at); }
-        else { format(error,"invalid utf-8 sequence of ",size," bytes from index ",at); }
+        encoding::describe_invalid(text,at,error);
         return false;
     }
     // Encoders of UTF-16 labels write UTF-8.

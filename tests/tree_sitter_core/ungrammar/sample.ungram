@@ -1,0 +1,27 @@
+// A small tree of a language, with a few mistakes.
+File = Item*
+
+Item =
+  Function
+| Struct
+| 'use' path:Path ';'?
+
+Function =
+  Attr* Visibility? 'fn' Name '(' (Param (',' Param)* ','?)? ')'
+  ('->' ret:Type)? body:Block
+
+Struct = 'struct' Name '{' fields:Field* '}'
+Param = Name ':' Type
+Field = Name ':' Type ','
+
+Path =
+  (qualifier:Path '::')? segment:Name
+
+Type = Path | '&' 'mut'? Type | '[' Type ';' 'int_number' ']'
+Attr = '#' '[' Path ']'
+Visibility = 'pub' ('(' 'in'? Path ')')?
+
+Broken = 'a' | | 'b' )
+Name = 'ident'
+Quote = '\'' 'ü' label: 'x'
+Block = '{' (Item | Block)* '}'

@@ -390,7 +390,7 @@ fn preview_revision(f: Frame&, text: const u8[:]) -> i64 {
 
 fn native_highlights(f: Frame&, language: i64, text: const u8[:],
                      first: i64, past: i64, opts: const Options&, remember: bool) -> bool {
-    if language < 0 || !ts::installed() { return false; }
+    if language < 0 { return false; }
     var marks: ts::Mark[>..] = [];
     let colors = if opts.rainbow_brackets { f.theme.rainbow_length } else { 0 };
     if !ts::highlights(language,text,first,past,opts.revision,colors,marks) { return false; }

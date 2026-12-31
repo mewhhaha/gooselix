@@ -1,0 +1,88 @@
+; Queries for tests/tree_sitter_query.py, separated by blank lines. The
+; broken ones come after the good ones.
+(pair key: (string (string_content) @key) value: (_) @value) @pair
+(array "," @comma . (number) @after)
+(object . (pair) @first)
+(object (pair) @last .)
+((pair) @a . (pair) @b)
+
+(_value) @any
+(_value/number) @number
+(_value/string) @text
+(object (pair value: (_value/array (number)+ @numbers)))
+
+(document (object (pair)* @pairs))
+(array (number)? @maybe (string)* @strings)
+[(true) (false)] @bool
+[(null) "," ":" (number)] @mixed
+(array [(number) @n (string) @s]+)
+
+(array (array (array (_) @deep)))
+(array (_)* @all)
+(pair key: (_) @k !value)
+(object !key) @no-key
+(ERROR) @error
+(MISSING) @missing
+(ERROR (_) @inside)
+
+((string) @s (#eq? @s "\"a\""))
+((number) @n (#any-of? @n "1" "2" "3") (#set! kind "small"))
+((pair key: (_) @k value: (_) @v) (#not-eq? @k @v))
+((string (escape_sequence) @e)? @whole (#match? @whole "^.\\n\\t\\\\u00\"$"))
+
+(_) @node
+
+"," @comma
+"{" @open
+("[" @open _ @x "]" @close)
+(array . "[" . (_) @first . "," . (_) @second)
+(comment)? @c
+
+(pair key: (string) @name @key @again value: (object (pair) @inner)?) @outer
+(object (pair (array (object)))) @list
+; Groups
+((number) (number)) @last-of-two
+((comment)* . (pair) @commented)
+
+[(object [(pair) (comment)]+ @member) (array [(number) (array)]+ @member)] @container
+
+(_ (_ (_ (number) @fourth)))
+(object (pair)+ @x (pair)+ @y)
+
+(object (nonsense))
+
+(pair colour: (string))
+
+(pair key: (string) @s (#eq? @t "x"))
+
+(number (string))
+
+(array (number)
+
+(string "unterminated)
+
+(array ])
+
+((number) @n (#eq? @n "a")
+
+(#eq? 1)
+
+(array (number)+ @)
+
+[
+
+(true (true))
+
+(object !size)
+
+(_value/pair)
+
+(pair . . (string))
+
+(#)
+
+(MISSING nothing)
+
+é
+
+(array (number) @n)) (x

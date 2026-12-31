@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare structural editing with the fork's Tree-sitter cursor and query engine.
 
-Install the pinned native parser set with make test-grammars-extended.
+Install the pinned parser set with make test-grammars-extended.
 Pass --reference-dir to compare each action against a built Rust checkout.
 """
 

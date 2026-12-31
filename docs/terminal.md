@@ -15,7 +15,7 @@ Tree-sitter setup below enables query-based coloring and syntax-aware motions.
 | `helix-core/src/doc_formatter.rs` and `helix-view/src/view.rs` | `src/term/ui/formatter.goose` translates logical lines to wrapped screen rows, including tabs and inlay widths. |
 | `helix-term/src/ui/` | `src/term/ui/` draws documents, prompts, pickers, completions, popups, status lines, color previews, and cursor effects. |
 | `helix-core/src/syntax.rs` and `syntax/` | `src/core/syntax/` loads queries, runs predicates, resolves embedded languages and local references, and exposes captures and trees. `src/term/ui/syntax.goose` maps capture names to theme styles and provides the lexical fallback. |
-| `helix-loader/src/grammar.rs` | `src/loader/grammar.goose` reads grammar sources, fetches pinned revisions, and builds native parsers. |
+| `helix-loader/src/grammar.rs` | `src/loader/grammar.goose` reads grammar sources, fetches pinned revisions, and compiles them. |
 
 The editor uses UTF-8 byte offsets. Each terminal cell keeps its source byte
 so mouse clicks and selections survive wide glyphs, soft wraps, indentation,
@@ -435,7 +435,7 @@ jump can target the empty line after a
 final newline. An uncached disk preview waits for 75 ms of stable selection,
 then runs in a separate instance of the same Goose executable. The editor
 keeps processing keys while that worker reads the file or directory, decodes
-the text and queries optional native grammars. A new selection cancels the
+the text and queries optional grammars. A new selection cancels the
 previous request and wakes a worker waiting for its parser. Only one request
 can run and one can wait. Headless mode and environments without a usable
 `/proc/self/exe` retain synchronous previews.
@@ -605,12 +605,11 @@ animates from the position before the prefix, including a `gw` jump that
 scrolls the view. Scrolling without moving the document cursor resets the
 animation. So do focus, view and mode changes.
 
-## Optional native grammars
+## Optional grammars
 
 The following example fetches and builds four grammars for the current
 user. Omit `GOOSELIX_GRAMMARS` to honor the `use-grammars` setting and
-build the full configured set. Building the full set requires many Git
-downloads and considerable compiler time.
+build the full configured set. The full set requires many Git downloads.
 
 ```sh
 export GOOSELIX_GRAMMARS=rust,python,javascript,html
@@ -619,9 +618,10 @@ build/hx -g build
 build/hx example.py
 ```
 
-The build uses Git, curl, tar, a C compiler called
-`cc`, and `c++` for grammars with C++ scanners. It consumes generated
-`src/parser.c` files. Grammar source settings come from the embedded
+Fetching uses Git. The build needs no other program. It reads the
+generated `src/parser.c` of each grammar and its external scanner, and
+compiles both to a `.tsg` file with the parse tables, lexer automata and
+scanner bytecode. Grammar source settings come from the embedded
 `languages.toml`, then user `helix/languages.toml` and
 `gooselix/languages.toml`. Grammar definitions and language settings use
 the same typed TOML parser and three-level merge. An entry with just a
@@ -637,43 +637,49 @@ if that list is valid. Run `python3 -B tests/grammar_config.py
 --reference-dir ../helix/target/debug/deps` after `make build/test_grammar`
 to compare 2,686 layered configurations with the Rust loader.
 
-Grammar library identifiers allow ASCII letters, digits, `_`, `+`, `-` and
-`.`. They must not start with a dot or a hyphen. They can use up to 252
-bytes, leaving room for `.so`. A language name can contain Unicode and
-select a library by setting `grammar`.
+Grammar names allow ASCII letters, digits, `_`, `+`, `-` and
+`.`. They must not start with a dot or a hyphen. They can use up to 251
+bytes. A language name can contain Unicode and select another grammar by
+setting `grammar`.
 
-The builder checks the parser, selected scanner, headers under `src` and
-ancestor `common` directories, including shared headers beside a local
-dialect. A build stamp records content digests, compiler paths, sizes,
-modification times, flags and include/library environment variables.
-The native helper tracks its own C sources, headers and compiler. If a
-compile fails, the previous working library stays in place.
-Concurrent builds use separate locks for each library and for the helper.
-A waiting builder checks the stamp again before starting the compiler.
-For ordinary grammar names the library uses the same `.build-lock` and
-`.stamp` paths as Helix. Switching builders can trigger a rebuild because
-the compiler settings and stamp formats differ.
+The builder checks the parser, selected scanner, C and C++ files under `src`
+and ancestor `common` directories, including shared headers beside a local
+dialect. A build stamp records content digests and the size and time of the
+Gooselix executable, so another version builds the grammars anew. If a build
+fails, the previous grammar stays in place. Concurrent builds use a separate
+lock for each grammar. A waiting builder checks the stamp again before starting.
 
-Use trusted sources and runtime directories. The build compiles and
-executes native code with the user's permissions. The grammar commands
-read a project's `.helix/languages.toml` only with a current on-disk
-`:workspace-trust` record. Changes anywhere in `.helix/` invalidate
-that record. Relaxing the editor's trust level does not opt a project
-into native builds.
+An external scanner may be written in C11 with the usual GNU extensions, or in
+C++ with classes, single inheritance, overloads, references, templates of
+classes and functions, `auto`, range loops, lambdas and the common containers
+and algorithms of the standard library. The [builder](../src/tree_sitter/cc) has
+its own headers for the C library functions that Tree-sitter lets scanners
+use. Virtual methods, exceptions that are caught, multiple inheritance,
+member templates, template specializations and inline assembly are not
+supported and give an error with the file and line.
+
+Building and using a grammar never runs native code. Parse tables are data,
+and scanners run in an interpreter that checks every memory access and
+bounds the number of steps. A faulty scanner fails the parse. The grammar
+commands still read a project's `.helix/languages.toml` only with a current
+on-disk `:workspace-trust` record. Changes anywhere in `.helix/` invalidate
+that record. Relaxing the editor's trust level does not opt a project into
+grammar builds.
 
 `-g fetch` skips local grammar directories. Both commands report individual
 failures and continue working on the rest of the selection. Add `--strict`
 to return a nonzero exit status for any failed grammar. Errors that stop
-the whole job, including an invalid configuration, a missing Git installation
-or a failed parser runtime checksum, always return a nonzero status.
+the whole job, including an invalid configuration or a missing Git
+installation, always return a nonzero status.
 Independent grammar jobs run in parallel, with four workers by default.
 Set `GOOSELIX_GRAMMAR_JOBS` to a number from 1 through 32 to change
 that limit. Use 1 for a serial build on machines with limited memory.
 
 The grammar commands install into `GOOSELIX_RUNTIME`, then `HELIX_RUNTIME`
 if the first variable is unset, or `$XDG_CONFIG_HOME/gooselix/runtime`
-by default. Sources go under `grammars/sources`. Libraries and the
-versioned parser helper go under `grammars`.
+by default. Sources go under `grammars/sources`, and `.tsg` files under
+`grammars`. The editor does not use the `.so` files that Helix or older
+versions of Gooselix have built.
 
 The editor checks each runtime file independently in the following order.
 
@@ -684,32 +690,34 @@ The editor checks each runtime file independently in the following order.
 5. The `runtime` directory beside the installed ELF
 6. Embedded queries
 
-Keep these locations trusted because a runtime can supply native libraries
-and executables. To override just one query, place it at
+To override just one query, place it at
 `queries/<language>/<kind>.scm`. A present empty file disables the lower
 copy. Each `; inherits:` directive uses the same lookup order for its parents.
 After adding or removing bundled files, run `python3 scripts/import_themes.py`
 and `python3 scripts/import_highlights.py` to refresh the embed lists.
 
-The statically compiled wtime host cannot load a grammar with `dlopen`.
-The native adapter in `src/core/syntax/bridge.c` owns the C parser, tree,
-and query handles in a separate process. The build uses Tree-sitter sources
-from `tree-house-bindings` 0.3.2 and verifies the downloaded archive against
-the checksum in the original Helix lockfile. The Goose side sends source
-bytes, included ranges, and query text over local pipes. It receives byte
-offsets and capture metadata. Language selection, query inheritance,
-predicate evaluation, nested injections, local names, rainbow brackets,
-and styling run in Goose.
+The parser and query engine in [src/tree_sitter](../src/tree_sitter) are a
+port of Tree-sitter's C library as pinned by Helix (`tree-house-bindings`
+0.3.2). Trees, error recovery, incremental parsing, query analysis and
+capture order match the original. The [license](../src/tree_sitter/LICENSE-tree-sitter)
+applies to these files.
 
-Version 8 of the helper accepts sources up to the editor’s document limit
-or 1 GiB, whichever is smaller. Older helpers accept up to 32 MiB.
-Versions 7 and 8 accept a replacement for a known source revision.
-Goose tracks the unchanged prefix and suffix through transactions, undo and
-redo. It sends the intervening bytes and the starting row and byte column
-on the next syntax request. The helper edits its previous tree and reads
-the new source through a gap buffer. A fresh parser, an untracked change,
-an injection or an older helper still receives the full source. Rebuild
-the helper with `hx -g build` after updating the editor.
+Each parser runs in a [worker process](../src/tree_sitter/worker.goose) that
+the editor forks when it first needs a grammar. A worker loads one grammar
+and closes every descriptor except its socket. A parse that fails or takes
+too long can then be dropped without affecting the editor. The editor
+[sends](../src/core/syntax/transport.goose) source bytes, included ranges
+and query text, and receives byte offsets and capture metadata. Each range of
+an injection starts at row and column zero, as in Helix. Language
+selection, query inheritance, predicate evaluation, nested injections, local
+names, rainbow brackets, and styling run in the editor process.
+
+A worker accepts sources up to the editor’s document limit or 1 GiB,
+whichever is smaller. The editor tracks the unchanged prefix and suffix of a
+document through transactions, undo and redo. It sends the intervening bytes
+and the starting row and byte column on the next syntax request. The worker
+edits its previous tree and reads the new source through a gap buffer. A new
+worker, an untracked change or an injection receives the full source.
 
 A pool retains up to six active parser processes. Injected code
 and transient previews use different trees from edited documents. For
@@ -725,12 +733,11 @@ viewport. After an edit it checks the transaction history for an unchanged
 prefix and verifies the enclosing scopes against the updated tree. This
 works even beyond 16 MiB. For an untracked change it compares source bytes
 if a copy of the prefix fits in the cache.
-Each parse uses Helix’s 500 ms deadline. The helper checks the deadline
-during parser progress and while supplying source in chunks of up to
-64 KiB. It discards incomplete trees. A timeout temporarily switches the
+Each parse uses Helix’s 500 ms deadline. The worker discards incomplete
+trees. A timeout temporarily switches the
 affected document to lexical highlighting. A separate two-second guard
-covers unresponsive helpers while the editor waits for a response.
-If a native helper times out while displaying a suggestion, subsequent
+covers unresponsive workers while the editor waits for a response.
+If a worker times out while displaying a suggestion, subsequent
 suggestions on the same document revision use the lexical fallback for
 five seconds. This delay leaves the underlying document, later revisions
 and unrelated previews free to use their own parsers.
@@ -750,24 +757,22 @@ keeps the first and last child in bounded mode and records the parser's
 child lookup result for hidden token gaps. Embedded syntax ranges exclude
 only nonempty children and merge adjacent pieces of the same capture.
 For identical ranges, the deepest embedded language supplies the highlight.
-Version 4 of the helper reports the direct parent of each capture so
-rainbow queries can distinguish delimiters from comparison operators.
+Rainbow queries receive the direct parent of each capture to distinguish
+delimiters from comparison operators.
 A shared scope stack preserves the surrounding colors across language
 injections. A language entry in `languages.toml` may override the global
 `editor.rainbow-brackets` setting with `rainbow-brackets = true` or
 `rainbow-brackets = false`. Open buffers and file previews both honor it.
-Version 5 preserves the byte offset, row and byte column of an embedded
-language when passing its source to Tree-sitter. The parser sees the same
+Embedded languages keep the byte offset, row and byte column of their
+source in the document. The parser sees the same
 coordinates as in the document even when the fragment arrives on its own.
 This affects error recovery for partial expressions such as preprocessor
 arguments.
 
-Version 6 returns highlights in Tree-sitter capture order. This resolves
+Highlights arrive in Tree-sitter capture order. This resolves
 ties between nodes covering the same bytes, including Dart identifiers
 and RON fields. Captures from a repeated pattern share the operands of
-their predicates. The editor still accepts versions 2 through 5, with
-subtree sizes available since version 3. Rebuild with `gooselix -g build`
-to use the latest helper.
+their predicates.
 
 ## Verification and limits
 
@@ -911,14 +916,14 @@ to use the latest helper.
 - `make build/test_tui_bench` builds a rendering benchmark. Run
   `build/test_tui_bench --allow-files / --allow-env '*' -- 10000` from the
   repository root. Set `GOOSELIX_RUNTIME="$PWD/build/ts_check/runtime"`
-  to repeat with the native Rust grammar after the integration tests.
+  to repeat with the Rust grammar after the integration tests.
   Both runs measure cursor motion with inlays and diagnostics, including a
   single 65,000-byte wrapped line with 64 hints. Both runs also measure
   120,000 selections with a stationary primary cursor, a moving primary
   cursor and cursor columns enabled. A fourth case puts 600 selections
   on a single wrapped line with 64 hints. Three more cases ingest 15,000
   diagnostics, color values or color values with swatches per frame.
-  The native run measures
+  That run measures
   scrolling and editing with Rust macro arguments
   and with two Rust documents of up to 12,000 lines each side by side.
   When Markdown is installed it also exercises Rustdoc injections.
@@ -940,7 +945,7 @@ constructs. It saves up to 4,096 lexer states at complete line boundaries,
 increasing the distance between checkpoints as the file grows. Across
 edits, undo and redo, the lexer only reuses states before the first
 changed byte. If the necessary transactions have fallen out of the last
-128 changes, it starts again at the beginning of the file. It cannot reproduce a full parse. The native protocol limits
+128 changes, it starts again at the beginning of the file. It cannot reproduce a full parse. The worker protocol limits
 query text, range storage and individual replies to 32 MiB each. Decoded
 syntax records must also fit in the build’s stack reserve. The injection
 walker visits children iteratively and stops cycles that would parse the

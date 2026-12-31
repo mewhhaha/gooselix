@@ -142,7 +142,8 @@ fn send(handle: i64, data: const u8[:], cancel_fd: i64 = -1) -> bool {
     var errors: u8[>..] = [];
     let until = clock_ns()+5000000000;
     while pos < data.len {
-        let n = unix::hx_send(data[pos..],c.io);
+        // A forked child has a packet socket, and reads no more than this.
+        let n = unix::hx_send(data[pos..min(pos+32768,data.len)],c.io);
         if n > 0 { pos += n; continue; }
         if n != -11 || clock_ns() >= until { return false; }
         errors.clear();

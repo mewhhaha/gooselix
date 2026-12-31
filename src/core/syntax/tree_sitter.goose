@@ -20,26 +20,13 @@ fn activate(language: const u8[:]) {
 // tree. Include ancestors, the last preceding leaf and following siblings.
 fn layer_nodes(layer: Layer, spans: const Span[:], text: const u8[:], out: Node[>..]&,
                first: i64 = 0, past: i64 = -1, revision: i64 = -1, branch_limit: i64 = -1) -> bool {
-    var a = max(first,layer.start);
+    let a = max(first,layer.start);
     let b = if past < 0 { layer.end } else { min(past,layer.end) };
     if b < a || layer.end > text.len || layer.start < 0 { return false; }
-    var step = 2;
-    loop {
-        if !request_ranges(layer.language,text[layer.start..layer.end],"nodes",a-layer.start,b-layer.start,
-                           if layer.parent < 0 { revision } else { -1 },
-                           layer_ranges(layer,spans),layer.start,layer.id,branch_limit,
-                           layer.parent >= 0,layer.origin) || !decode_nodes(layer,out) { return false; }
-        if branch_limit >= 0 || a == layer.start || !legacy_node_seek { return true; }
-        // Versions 2 and 3 jumped to the last child when a byte seek
-        // landed in an invisible terminator. A missing predecessor at the
-        // left edge calls for an earlier seek on the same parsed tree.
-        var i = 0;
-        while i < out.len && out[i].start < a { i += 1; }
-        if i == 0 || i == out.len || out[i].parent != i-1 { return true; }
-        a = max(layer.start,a-step);
-        step *= 2;
-        out.clear();
-    }
+    return request_ranges(layer.language,text[layer.start..layer.end],"nodes",a-layer.start,b-layer.start,
+                          if layer.parent < 0 { revision } else { -1 },
+                          layer_ranges(layer,spans),layer.start,layer.id,branch_limit,
+                          layer.parent >= 0) && decode_nodes(layer,out);
 }
 
 // A compact wire record expands into a node with inline kind and

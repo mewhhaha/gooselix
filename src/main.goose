@@ -5,7 +5,7 @@ import os;
 import version;
 import term.ui.preview;
 import core.history;
-import loader.grammar;
+import loader.grammar_build;
 import term.application;
 import term.args;
 import term.config;

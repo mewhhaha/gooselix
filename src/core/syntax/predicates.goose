@@ -4,6 +4,7 @@
 namespace ts;
 import std;
 import core.syntax;
+import core.line_ending;
 import platform.linux;
 import core.syntax.transport;
 import core.search.matcher;
@@ -11,7 +12,7 @@ import core.search.compiler;
 
 struct Step { kind: i64, id: i64 = -1, text: const u8[:] = "" }
 struct RawCapture {
-    id: i64, start: i64, end: i64, row: i64, end_row: i64, kind: const u8[:],
+    id: i64, start: i64, end: i64, kind: const u8[:],
     child_first: i64, child_end: i64, subtree: i64 = 1, omit: bool = false,
     parent_start: i64 = 0, parent_subtree: i64 = -1,
 }
@@ -43,8 +44,12 @@ fn integer(s: const u8[:]) -> i64 {
     return if starts_with(s,"-") { -value } else { value };
 }
 
+fn has_break(text: const u8[:], first: i64, past: i64) -> bool { find(text[first..past],"\n") >= 0 }
+
+// Indent queries observe a hypothetical line break at `newline` before the
+// editor has inserted it into the source document.
 fn predicate(text: const u8[:], raw: RawCapture[:], group: Group&, op: const u8[:],
-             args: const Step[:], regex: const hxre::Program&, machine: hxre::Machine&) -> bool {
+             args: const Step[:], regex: const hxre::Program&, machine: hxre::Machine&, newline: i64) -> bool {
     if op == "make-range!" && args.len >= 3 {
         let start = argument(raw,group,args[1].id);
         let end = argument(raw,group,args[2].id);
@@ -61,12 +66,13 @@ fn predicate(text: const u8[:], raw: RawCapture[:], group: Group&, op: const u8[
     if op == "select-adjacent!" && other >= 0 {
         // Go backwards through the documentation run. A blank line
         // separates earlier comments from the definition being tagged.
-        var row = raw[other].row;
+        var start = raw[other].start;
         for j in group.past-group.first {
             let item .= raw[group.past-j-1];
             if item.id != args[0].id { continue; }
-            if item.end_row+1 < row || item.row > row { item.omit = true; }
-            else { row = item.row; }
+            if (item.end < start && hx::count_newlines(text[item.end..start],start-item.end) > 1) ||
+               (item.start > start && has_break(text,start,item.start)) { item.omit = true; }
+            else { start = item.start; }
         }
         return true;
     }
@@ -82,8 +88,12 @@ fn predicate(text: const u8[:], raw: RawCapture[:], group: Group&, op: const u8[
         else if op == "kind-eq?" || op == "not-kind-eq?" { pass = c.kind == value; }
         else if op == "any-of?" || op == "not-any-of?" { pass = is_one_of(word,args[1..]); }
         else if op == "same-line?" || op == "not-same-line?" {
-            pass = other >= 0 && c.row == raw[other].row;
-        } else if op == "one-line?" || op == "not-one-line?" { pass = c.row == c.end_row; }
+            let first = if other >= 0 { min(c.start,raw[other].start) } else { 0 };
+            let last = if other >= 0 { max(c.start,raw[other].start) } else { 0 };
+            pass = other >= 0 && !(first < newline && newline <= last) && !has_break(text,first,last);
+        } else if op == "one-line?" || op == "not-one-line?" {
+            pass = !(c.start < newline && newline < c.end) && !has_break(text,c.start,c.end);
+        }
         else if op == "strip!" && args.len >= 2 {
             // Shipped tag queries remove comment delimiters at the
             // boundaries. Keep the remaining byte range in source space.
@@ -107,7 +117,7 @@ fn predicate(text: const u8[:], raw: RawCapture[:], group: Group&, op: const u8[
 }
 
 fn apply_predicates(text: const u8[:], raw: RawCapture[:], groups: Group[:],
-                    patterns: Pattern[:], steps: const Step[:]) {
+                    patterns: Pattern[:], steps: const Step[:], newline: i64) {
     var regex = hxre::Program {};
     var machine = hxre::Machine {};
     var error: u8[>..] = [];
@@ -148,7 +158,7 @@ fn apply_predicates(text: const u8[:], raw: RawCapture[:], groups: Group[:],
             var item = pattern.tail;
             while item >= 0 {
                 let group .= groups[item];
-                if group.keep { group.keep = predicate(text,raw,group,op,args,regex,machine); }
+                if group.keep { group.keep = predicate(text,raw,group,op,args,regex,machine,newline); }
                 item = group.next;
             }
         }
@@ -191,9 +201,9 @@ fn matches(text: const u8[:], names: const u8[:][>..]&, patterns: Pattern[>..]&,
     var r = Read {};
     if !metadata(r,names,patterns,steps) { return false; }
     // RawCapture contains a borrowed kind slice, so bytes_of cannot be
-    // applied to it. Budget thirteen 64-bit words per raw record.
+    // applied to it. Budget eleven 64-bit words per raw record.
     let budget = unix::document_limit();
-    let raw_limit = min(300000,budget/104);
+    let raw_limit = min(300000,budget/88);
     let group_limit = min(300000,budget/56);
     let span = [Span { .. }];
     let child_limit = budget/bytes_of(span).len;
@@ -201,7 +211,7 @@ fn matches(text: const u8[:], names: const u8[:][>..]&, patterns: Pattern[>..]&,
         let id = number(r);
         let descriptor = number(r);
         var count = descriptor;
-        if ranked && capture_order {
+        if ranked {
             // Store cursor order separately so a quantified capture list
             // and its predicates need to be decoded and evaluated once.
             count = descriptor & 65535;
@@ -222,18 +232,12 @@ fn matches(text: const u8[:], names: const u8[:][>..]&, patterns: Pattern[>..]&,
         let first = raw.len;
         for _ in count {
             var item = RawCapture { id: number(r), start: number(r), end: number(r),
-                                    row: number(r), end_row: number(r), kind: bytes(r),
+                                    kind: bytes(r),
                                     child_first: children.len, child_end: children.len, .. };
             if ranked || parents { item.subtree = number(r); }
             if parents {
                 item.parent_start = number(r)+base;
                 item.parent_subtree = number(r);
-            }
-            // Indent queries observe the hypothetical line break before
-            // the editor has inserted it into the source document.
-            if newline >= 0 {
-                if item.start >= newline { item.row += 1; }
-                if item.end > newline { item.end_row += 1; }
             }
             if injection {
                 let length = number(r);
@@ -252,6 +256,6 @@ fn matches(text: const u8[:], names: const u8[:][>..]&, patterns: Pattern[>..]&,
         patterns[id].tail = groups.len - 1;
     }
     if r.failed { return false; }
-    apply_predicates(text,raw,groups,patterns,steps);
+    apply_predicates(text,raw,groups,patterns,steps,newline);
     true
 }

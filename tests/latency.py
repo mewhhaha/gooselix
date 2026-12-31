@@ -40,22 +40,20 @@ def frame(master, keys=b"", screen=None):
     return elapsed
 
 
-def python_parsers(pid):
-    """Only count the Python document parser, excluding comment injections."""
+def parsers(pid):
+    """Forked parsers look like the editor, but have no terminal."""
     result = subprocess.run(["ps", "--ppid", str(pid), "-o", "pid="], text=True, capture_output=True)
     if result.returncode and result.stderr:
         result.check_returncode()
     children = result.stdout.split()
-    helpers = set()
+    found = set()
     for child in children:
         try:
-            path = Path(f"/proc/{child}")
-            if ((path / "exe").resolve().name.startswith("gooselix-tree-sitter-")
-                    and b"tree_sitter_python" in (path / "cmdline").read_bytes().split(b"\0")):
-                helpers.add(child)
+            if os.readlink(f"/proc/{child}/fd/0") == "/dev/null":
+                found.add(child)
         except (FileNotFoundError, ProcessLookupError):
             pass
-    return helpers
+    return found
 
 
 def measure_selection(master, screen, length, count):
@@ -241,7 +239,7 @@ def bench(editor, root, size, place, count, runtime=None, lexical=False, length=
                 frame(master, screen=screen)
             else:
                 raise RuntimeError("Editor did not enter insert mode")
-        before = python_parsers(process.pid) if runtime else set()
+        before = parsers(process.pid) if runtime else set()
         if history:
             keys = b"AB"
             for edit in (b"A", b"iB"):
@@ -256,7 +254,7 @@ def bench(editor, root, size, place, count, runtime=None, lexical=False, length=
         else:
             keys = bytes(65 + i % 26 for i in range(count))
             samples = [frame(master, bytes([key])) for key in keys]
-        retained = not runtime or bool(before & python_parsers(process.pid))
+        retained = not runtime or bool(before) and before <= parsers(process.pid)
         os.write(master, b"\x1b[27u:wq\r")
         if process.wait(timeout=30):
             raise RuntimeError(f"Editor failed with exit status {process.returncode}")
@@ -315,7 +313,7 @@ def main():
                         help="Measure the primary selection length on ASCII and mixed UTF-8 files")
     args = parser.parse_args()
     runtime = args.grammar_runtime.resolve() if args.grammar_runtime else None
-    if runtime and not (runtime / "grammars/python.so").is_file():
+    if runtime and not (runtime / "grammars/python.tsg").is_file():
         parser.error("Build the Python grammar before benchmarking")
     python = runtime is not None or args.lexical
     filename = "large.py" if python else "large.txt"

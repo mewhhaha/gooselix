@@ -17,7 +17,6 @@ struct Layer {
     start: i64,
     end: i64,
     parent: i64 = -1,
-    origin: Origin = Origin {},
     depth: i64 = 0,
     id: i64 = -1,
     first: i64 = 0,
@@ -58,7 +57,7 @@ fn layer_query(layer: Layer, spans: const Span[:], text: const u8[:], kind: cons
     if b < a { return false; }
     return query_ranges(layer.language,text[layer.start..layer.end],kind,a-layer.start,b-layer.start,
                         out,if layer.parent < 0 { revision } else { -1 },
-                        layer_ranges(layer,spans),layer.start,newline,layer.id,layer.parent >= 0,layer.origin);
+                        layer_ranges(layer,spans),layer.start,newline,layer.id,layer.parent >= 0);
 }
 
 // tree-house's injection query searches the first two lines of the
@@ -241,8 +240,7 @@ fn prioritize(queue: Candidate[>..]&, results: const Capture[:], host: Layer,
             if entry.sequence < 0 { entry.sequence = sequence; sequence += 1; }
         }
         spans.pop_n(spans.len-scratch);
-        // Keep layer creation in source order for byte lookups and
-        // original row/column coordinates.
+        // Keep layer creation in source order for byte lookups.
         sort(queue[first..past]) { a,b => source_order(a,b) };
         first = past;
     }
@@ -262,8 +260,6 @@ fn add_children(parent: i64, text: const u8[:], results: const Capture[:],
     }
     let host = layers[parent];
     if !prioritize(queue,results,host,spans,limits.spans) { return false; }
-    var origin = host.origin;
-    var previous = host.start;
     for c,i in queue {
         if c.used { continue; }
         if layers.len >= limits.layers { return false; }
@@ -304,22 +300,6 @@ fn add_children(parent: i64, text: const u8[:], results: const Capture[:],
             ancestor = outer.parent;
         }
         if !cycle {
-            // Children are visited in source order. Advance from the
-            // preceding origin to avoid rescanning long single lines.
-            if document_coordinates && layer.start > previous {
-                let piece = text[previous..layer.start];
-                if piece.len >= 4096 && hx::lines_indexed(text.len,revision) {
-                    origin.row = hx::line_number(text,layer.start,revision);
-                    origin.column = layer.start-hx::line_pos(text,origin.row,revision);
-                } else {
-                    let rows = hx::count_newlines(piece,piece.len);
-                    origin.row += rows;
-                    if rows == 0 { origin.column += piece.len; }
-                    else { origin.column = piece.len-hx::line_start(piece,piece.len); }
-                }
-                previous = layer.start;
-            }
-            layer.origin = origin;
             layer_serial += 1;
             layer.id = layer_serial;
             layers.push(layer);
@@ -436,7 +416,7 @@ fn query_injections(layer: Layer, spans: const Span[:], text: const u8[:],
 fn indexed_layers(index: InjectionIndex&, language: i64, text: const u8[:],
                   first: i64, past: i64, revision: i64, out: Layer[>..]&, spans: Span[>..]&,
                   unavailable: bool) -> bool {
-    if !installed() || text.len > source_limit { return false; }
+    if text.len > source_limit() { return false; }
     if parser_for(language,parser_role(revision),revision) < 0 { return false; }
     // Stable for this immutable layer stack only. Even callers without a
     // persistent revision reuse the tree across related syntax queries.

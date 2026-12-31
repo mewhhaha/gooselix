@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check split indentation with the native grammars from make test-grammars-extended.
+"""Check split indentation with the grammars from make test-grammars-extended.
 
 Pass --repo to add Helix's pinned Rust source corpus. The default tests
 verify digests captured from the fork's indent_for_newline. A local Rust
