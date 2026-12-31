@@ -23,11 +23,11 @@ HOST_FLAGS = --library --target wasm-direct --wasm-memory64 --wasm-max-pages 128
 LINK_FLAGS = --backend $(BACKEND) --host $(BUILD)/host.wasm
 SRC := $(BUILD)/host-src/entry.goose $(shell find src -name '*.goose' ! -name 'test_*.goose') \
        theme.toml base16_theme.toml $(wildcard runtime/themes/*.toml) languages.toml \
-       $(wildcard runtime/queries/*/*.scm src/core/syntax/*.c) \
+       $(wildcard runtime/queries/*/*.scm src/tree_sitter/cc/*.txt) \
        runtime/tutor src/view/whatwg.bin src/view/chardetng.bin src/tui/goose_highlights.scm src/term/usage.txt Makefile
 UNITS := platform encoding transaction history snapshot languages core core_lines core_command_line core_fuzzy core_loader core_syntax \
          editor tui tui_color tui_preview tui_cursor grammar tree_sitter
-TESTS := $(addprefix $(BUILD)/test_,$(UNITS) keys codecs detector paths core_walk core_parity core_workspace cases config language_config parser_core services words writer lsp_types dap_types)
+TESTS := $(addprefix $(BUILD)/test_,$(UNITS) keys codecs detector paths core_walk core_parity core_workspace cases config language_config parser_core query worker services words writer lsp_types dap_types)
 RUN_FLAGS := --allow-files / --allow-env '*' --
 PGO := $(BUILD)/pgo
 VARIANTS := $(BUILD)/native $(PGO)/instrumented $(PGO)
@@ -112,6 +112,8 @@ test: check all $(TESTS) $(BUILD)/xtask
 	$(PYTHON) -B tests/language_detection.py --binary $(BUILD)/test_languages
 	$(PYTHON) -B tests/query_inheritance.py --binary $(BUILD)/test_tree_sitter
 	$(PYTHON) -B tests/tree_sitter_core.py --binary $(BUILD)/test_parser_core
+	$(PYTHON) -B tests/tree_sitter_query.py --binary $(BUILD)/test_query
+	$(PYTHON) -B tests/tree_sitter_worker.py --binary $(BUILD)/test_worker
 	$(PYTHON) -B tests/keys.py
 	$(PYTHON) -B tests/debug_text.py
 	$(PYTHON) -B tests/codecs.py

@@ -9,7 +9,6 @@ import stdx.path;
 import stdx.directory;
 import stdx.file_digest;
 import stdx.wtime.digest;
-import platform.process;
 import platform.linux;
 
 struct InputPath { start: i64, end: i64 }
@@ -40,7 +39,7 @@ fn shared_headers(inputs: Inputs&, src: const u8[:], root_dir: const u8[:]) {
     }
 }
 
-fn collect_inputs(inputs: Inputs&, driver: bool) -> bool {
+fn collect_inputs(inputs: Inputs&) -> bool {
     var dir: u8[>..] = [];
     var resolved: u8[>..] = [];
     var children: u8[>..] = [];
@@ -68,7 +67,7 @@ fn collect_inputs(inputs: Inputs&, driver: bool) -> bool {
             let info = path::metadata(name);
             if path::directory(info) {
                 input_name(inputs,name,true);
-            } else if path::extension(child) == "h" || (driver && path::extension(child) == "c") {
+            } else if path::extension(child) == "h" {
                 if !path::regular(info) { return false; }
                 input_name(inputs,name);
             }
@@ -82,17 +81,13 @@ fn stamp_field(data: u8[>..]&, value: const u8[:]) {
     data.append(value);
 }
 
-fn compiler_stamp(program: const u8[:], args: const u8[:], data: u8[>..]&) -> bool {
-    var exe: u8[>..] = [];
-    if !proc::which(program,exe) { print("Could not locate ",program); return false; }
-    let meta = path::metadata(exe);
+// The program is the compiler, so another build of it compiles anew.
+fn compiler_stamp(data: u8[>..]&) -> bool {
+    let meta = path::metadata("/proc/self/exe");
     if !path::regular(meta) { return false; }
-    stamp_field(data,program);
-    stamp_field(data,exe);
     binary::write_u64le(data,meta.size as u64);
     binary::write_u64le(data,meta.mtime as! u64);
-    stamp_field(data,args);
-    return true;
+    true
 }
 
 fn stamp_inputs(names: const u8[:], files: InputPath[>..]&, data: u8[>..]&) -> bool {
@@ -112,19 +107,10 @@ fn stamp_inputs(names: const u8[:], files: InputPath[>..]&, data: u8[>..]&) -> b
     true
 }
 
-fn build_stamp(inputs: Inputs&, cc: const u8[:], cpp: const u8[:],
-               bridge: const u8[:], out: u8[>..]&) -> bool {
+fn build_stamp(inputs: Inputs&, out: u8[>..]&) -> bool {
     var data: u8[>..] = [];
-    if !compiler_stamp("cc",cc,data) { return false; }
-    if cpp.len > 0 && !compiler_stamp("c++",cpp,data) { return false; }
-    stamp_field(data,bridge);
-    for key in ["CPATH","C_INCLUDE_PATH","CPLUS_INCLUDE_PATH","LIBRARY_PATH",
-                "SDKROOT","INCLUDE","LIB","CL","_CL_","LINK"] {
-        var value: u8[>..] = [];
-        if env(key,value) { stamp_field(data,key); stamp_field(data,value); }
-    }
-    if !collect_inputs(inputs,bridge.len > 0) || !stamp_inputs(inputs.names,inputs.files,data) { return false; }
-    out.append("gooselix v2\n");
+    if !compiler_stamp(data) || !collect_inputs(inputs) || !stamp_inputs(inputs.names,inputs.files,data) { return false; }
+    out.append("gooselix v3\n");
     wrt::sha256_hex(data,out);
     return true;
 }

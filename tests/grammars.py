@@ -7,6 +7,8 @@ import unittest
 
 from cli import EXE, Sandbox
 
+FIXTURES = Path(__file__).resolve().parent / "tree_sitter_core"
+
 
 class GrammarCLI(Sandbox):
     def setUp(self):
@@ -17,11 +19,7 @@ class GrammarCLI(Sandbox):
                         GOOSELIX_RUNTIME=str(self.root / "runtime"), GIT_ALLOW_PROTOCOL="file",
                         GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0")
         self.sources = self.root / "runtime/grammars/sources"
-        # The offline fetch tests need no C runtime or downloads. Build tests
-        # below use the verified upstream source from test-grammars.
-        self.vendor = self.sources / "tree-house-bindings-0.3.2/vendor"
-        (self.vendor / "src").mkdir(parents=True)
-        (self.vendor / "src/lib.c").touch()
+        self.outputs = self.sources.parent
         self.config = self.file("config/helix/languages.toml")
         self.remote = self.root / "local git source"
         self.remote.mkdir()
@@ -248,36 +246,46 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
         self.assertIn("Git is required", self.command("-g", "build", rc=1))
 
     def test_long_grammar_checkout(self):
-        for size in (65, 252, 253):
+        for size in (65, 251, 252):
             name = "g" * size
             self.env["GOOSELIX_GRAMMARS"] = name
             self.config.write_text(self.grammar(name))
             with self.subTest(length=size):
-                if size > 252:
+                if size > 251:
                     self.assertIn("Invalid grammar configuration", self.command("-g", "fetch", rc=1))
                 else:
                     self.assertIn("1/1 grammars ready", self.command("-g", "fetch", "--strict"))
                     self.assertEqual((self.sources / name / "version").read_text(), "first\n")
 
-    @unittest.skipUnless(os.environ.get("GOOSELIX_TEST_GRAMMAR_RUNTIME"), "needs the parser runtime")
-    def test_long_native_grammar(self):
-        grammars = Path(os.environ["GOOSELIX_TEST_GRAMMAR_RUNTIME"]) / "grammars"
-        shutil.copytree(grammars / "sources" / self.vendor.parent.name / "vendor",
-                        self.vendor, dirs_exist_ok=True)
-        parser = self.root / "sample/src"
-        shutil.copytree(grammars / "sources/html/src", parser)
-        name = "g" * 252
+    def sources_of(self, grammar, path):
+        """Copy the generated sources of a grammar to PATH/src."""
+        target = self.root / path / "src"
+        shutil.copytree(FIXTURES / grammar / "src", target)
+        return target
+
+    def local(self, path="local", name="sample"):
+        self.env["GOOSELIX_GRAMMARS"] = name
+        self.config.write_text(f'[[grammar]]\nname="{name}"\nsource={{path="{path}"}}\n')
+        return self.outputs / f"{name}.tsg"
+
+    def rename_symbol(self, parser, name):
+        """Change what the output has to contain."""
+        text = (FIXTURES / "json/src/parser.c").read_text()
+        parser.write_text(text.replace('[sym_string] = "string"', f'[sym_string] = "{name}"'))
+
+    def test_long_grammar_and_language_names(self):
+        name = "g" * 251
         alias = "🐝" * 40
-        source = parser / "parser.c"
-        source.write_text(f"#define tree_sitter_html tree_sitter_{name}\n" + source.read_text())
-        self.env.update(GOOSELIX_GRAMMARS=name, NO_COLOR="1")
-        self.config.write_text(
-            f"[[grammar]]\nname='{name}'\nsource={{path='sample'}}\n"
-            f"[[language]]\nname='{alias}'\nscope='source.example'\nfile-types=['custom']\n"
-            f"grammar='{name}'\n"
-        )
+        parser = self.sources_of("html", "sample") / "parser.c"
+        parser.write_text(parser.read_text().replace("tree_sitter_html", f"tree_sitter_{name}"))
+        scanner = parser.with_name("scanner.c")
+        scanner.write_text(scanner.read_text().replace("tree_sitter_html", f"tree_sitter_{name}"))
+        target = self.local("sample", name)
+        self.env["NO_COLOR"] = "1"
+        with self.config.open("a") as out:
+            out.write(f"[[language]]\nname='{alias}'\nscope='source.example'\nfile-types=['custom']\n"
+                      f"grammar='{name}'\n")
         self.assertIn("1/1 grammars ready", self.command("-g", "build", "--strict"))
-        target = self.sources.parent / f"{name}.so"
         previous = target.stat().st_ino
         self.assertIn("1/1 grammars ready", self.command("-g", "build", "--strict"))
         self.assertEqual(target.stat().st_ino, previous)
@@ -293,8 +301,7 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
         with self.config.open("a") as out:
             out.write(f"[[language]]\nname='{child}'\nscope='source.embedded'\nfile-types=[]\n"
                       f"grammar='{name}'\nauto-pairs={{'?'='!'}}\n")
-        # Place the library and query in different runtime directories
-        # while using the versioned helper in the original runtime.
+        # Place the grammar and the query in different runtime directories.
         alternate = self.root / "config/helix/runtime/grammars"
         alternate.mkdir(parents=True)
         target.rename(alternate / target.name)
@@ -304,193 +311,141 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
         self.assertEqual(self.snapshot("9li?<esc>", "test.custom")["text"], "<script> ?!   </script>\n")
         self.assertEqual(self.snapshot("i?<esc>", "test.custom")["text"], "?<script>    </script>\n")
 
-    def compilers(self):
-        # Record actual compiler invocations without downloading the native
-        # runtime. Save the helper's stdin instead of linking a parser host.
-        self.env["PATH"] = str(self.root / "compiler") + ":" + self.env["PATH"]
-        log = self.file("compiled")
-        for compiler in ("cc", "c++"):
-            tool = self.file(f"compiler/{compiler}", b"""#!/usr/bin/env python3
-from pathlib import Path
-import sys
-tool = Path(__file__)
-args = sys.argv[1:]
-driver = "src/lib.c" in args
-with (tool.parents[1] / "compiled").open("a") as log:
-    print("bridge" if driver else tool.name, file=log)
-if driver:
-    Path(args[args.index("-o") + 1]).write_bytes(sys.stdin.buffer.read())
-else:
-    import os
-    exe = """ + repr(shutil.which(compiler) or "/missing").encode() + b"""
-    os.execv(exe, [exe] + args)
-""")
-            tool.chmod(0o755)
-        return log
-
-    @unittest.skipUnless(shutil.which("cc"), "needs the host C compiler")
     def test_concurrent_builds(self):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Barrier
 
-        log = self.compilers()
-        self.env["GOOSELIX_GRAMMARS"] = "sample"
-        self.config.write_text('[[grammar]]\nname="sample"\nsource={path="local"}\n')
-        parser = self.file("local/src/parser.c", b"int parser(void) { return 7; }\n")
-        stamp = self.sources.parent / "sample.stamp"
-        target = self.sources.parent / "sample.so"
+        target = self.local()
+        parser = self.sources_of("json", "local") / "parser.c"
+        stamp = target.with_name("sample.tsg.stamp")
 
-        def concurrent(*expected):
-            log.write_text("")
+        def concurrent():
             start = Barrier(6)
 
             def build(_):
                 start.wait(timeout=20)
-                return self.command("-g", "build", "--strict")
+                output = self.command("-g", "build", "--strict")
+                return output, target.stat().st_ino
 
             with ThreadPoolExecutor(start.parties) as pool:
-                for output in pool.map(build, range(start.parties)):
-                    self.assertIn("1/1 grammars ready", output)
-            self.assertEqual(log.read_text().split(), list(expected))
+                results = list(pool.map(build, range(start.parties)))
+            for output, _ in results:
+                self.assertIn("1/1 grammars ready", output)
+            # The first one to get the lock has built it for all.
+            self.assertEqual({inode for _, inode in results}, {target.stat().st_ino})
             self.assertEqual(list(target.parent.glob("*.tmp")), [])
             return target.read_bytes()
 
-        first = concurrent("bridge", "cc")
-        self.assertTrue(target.with_suffix(".build-lock").is_file())
+        first = concurrent()
+        self.assertIn(b"string_content", first)
+        self.assertTrue(target.with_name("sample.tsg.build-lock").is_file())
         self.assertTrue(stamp.is_file())
-        parser.write_bytes(b"int parser(void) { return 8; }\n")
-        second = concurrent("cc")
-        self.assertNotEqual(first, second)
+        self.rename_symbol(parser, "renamed")
+        second = concurrent()
+        self.assertIn(b"renamed", second)
         # Another builder using the same runtime has replaced the output.
         target.write_bytes(first)
         stamp.write_bytes(b"another builder's stamp")
-        self.assertEqual(concurrent("cc"), second)
+        self.assertEqual(concurrent(), second)
         current = stamp.read_bytes()
         parser.write_bytes(b"invalid C\n")
         self.command("-g", "build", "--strict", rc=1)
         self.assertEqual(target.read_bytes(), second)
         self.assertEqual(stamp.read_bytes(), current)
 
-    @unittest.skipUnless(shutil.which("cc"), "needs the host C compiler")
     def test_local_source_resolution(self):
-        self.compilers()
-        self.env["GOOSELIX_GRAMMARS"] = "sample"
         (self.root / "project/entry").mkdir(parents=True)
         (self.root / "alias").symlink_to("project/entry")
-        self.file("project/dialect/src/parser.c", b"int parser(void) { return 7; }\n")
-        self.file("~/dialect/src/parser.c", b"int parser(void) { return 8; }\n")
-        self.file("dialect/src/parser.c", b"int parser(void) { return 9; }\n")
-        target = self.sources.parent / "sample.so"
+        for path, name in [("project/dialect", "linked"), ("~/dialect", "literal"), ("dialect", "ordinary")]:
+            self.rename_symbol(self.sources_of("json", path) / "parser.c", name)
 
         def build(path, rc=0):
-            self.config.write_text(f'[[grammar]]\nname="sample"\nsource={{path="{path}"}}\n')
+            target = self.local(path)
             self.command("-g", "build", "--strict", rc=rc)
             return target.read_bytes()
 
-        ordinary = build("dialect")
-        linked = build("alias/../dialect")
-        self.assertNotEqual(linked, ordinary)
-        self.assertEqual(linked, build("project/dialect"))
-        literal = build("~/dialect")
-        self.assertNotIn(literal, (ordinary, linked))
-        self.assertEqual(literal, build("missing/../dialect", rc=1))
+        self.assertIn(b"ordinary", build("dialect"))
+        self.assertIn(b"linked", build("alias/../dialect"))
+        self.assertIn(b"linked", build("project/dialect"))
+        self.assertIn(b"literal", build("~/dialect"))
+        self.assertIn(b"literal", build("missing/../dialect", rc=1))
 
-    @unittest.skipUnless(shutil.which("cc"), "needs the host C compiler")
     def test_large_header(self):
-        log = self.compilers()
-        self.env["GOOSELIX_GRAMMARS"] = "sample"
-        self.config.write_text('[[grammar]]\nname="sample"\nsource={path="local"}\n')
-        self.file("local/src/parser.c", b"int parser(void) { return 7; }\n")
-        header = self.file("local/src/include/shared.h")
+        target = self.local()
+        header = self.sources_of("json", "local") / "include/shared.h"
+        header.parent.mkdir()
         with header.open("wb") as file:
             file.seek(17 * 1024 * 1024)
             file.write(b"A")
 
-        def build(*expected):
-            log.write_text("")
+        def build():
             self.assertIn("1/1 grammars ready", self.command("-g", "build", "--strict"))
-            self.assertEqual(log.read_text().split(), list(expected))
+            return target.stat().st_ino
 
-        build("bridge", "cc")
-        build()
+        first = build()
+        self.assertEqual(build(), first)
         info = header.stat()
         with header.open("r+b") as file:
             file.seek(-1, os.SEEK_END)
             file.write(b"B")
         os.utime(header, ns=(info.st_atime_ns, info.st_mtime_ns))
-        build("cc")
-        build()
+        second = build()
+        self.assertNotEqual(second, first)
+        self.assertEqual(build(), second)
 
-    @unittest.skipUnless(shutil.which("cc") and shutil.which("c++"), "needs the host compilers")
     def test_build_inputs(self):
-        log = self.compilers()
-        self.env["GOOSELIX_GRAMMARS"] = "sample"
-        self.config.write_text('[[grammar]]\nname="sample"\nsource={path="local"}\n')
-        base = self.root / "project/dialect"
-        self.file("project/dialect/src/parser.c", b"int parser(void) { return 7; }\n")
+        target = self.local()
+        base = self.sources_of("html", "project/dialect").parent
         (self.root / "local").symlink_to(base)
         header = self.file("project/common/shared.h", b"#define RESULT 1\n")
         linked = self.file("headers/value.h", b"#define MORE 2\n")
         nested = self.file("project/dialect/common/sub/line\nbreak.h")
         (base / "src/include").symlink_to(linked.parent)
         (base / "src/include/cycle").symlink_to(base / "src")
-        scanner = self.file("project/dialect/src/scanner.cc", (
-            b'#include "../../common/shared.h"\n#include "include/value.h"\n'
-            b'extern "C" int scanner(void) { return RESULT + MORE; }\n'
-        ))
-        target = self.sources.parent / "sample.so"
+        scanner = base / "src/scanner.c"
+        original = scanner.read_text()
+        scanner.write_text('#include "../../common/shared.h"\n#include "include/value.h"\n' + original
+                           + "\nint tree_sitter_html_number(void) { static int number = RESULT + MORE; return number; }\n")
 
-        def build(*expected):
-            log.write_text("")
+        def build(changed):
+            before = target.stat().st_ino if target.exists() else None
             self.assertIn("1/1 grammars ready", self.command("-g", "build", "--strict"))
-            self.assertEqual(log.read_text().split(), list(expected))
+            self.assertEqual(target.stat().st_ino != before, changed)
             return target.read_bytes()
 
-        first = build("bridge", "c++", "cc")
-        self.assertTrue(first.startswith(b"\x7fELF"))
+        first = build(True)
+        self.assertTrue(first.startswith(b"gooseTSG"), first[:8])
         header.touch()
         self.file("project/dialect/src/node-types.json", b"[]")
-        self.assertEqual(first, build())
+        build(False)
         header.write_bytes(b"#define RESULT 9\n")
-        second = build("c++", "cc")
+        second = build(True)
         self.assertNotEqual(first, second)
         linked.write_bytes(b"#define MORE 3\n")
-        self.assertNotEqual(second, build("c++", "cc"))
+        self.assertNotEqual(second, build(True))
         nested.write_bytes(b"// update\n")
-        build("c++", "cc")
+        build(True)
         scanner.write_bytes(scanner.read_bytes() + b"\n")
-        build("c++", "cc")
-        (self.vendor / "src/lib.c").write_text("/* changed */\n")
-        build("bridge")
-        self.env["CPATH"] = str(base / "src")
-        build("bridge", "c++", "cc")
-        with (self.root / "compiler/c++").open("ab") as tool:
-            tool.write(b"\n")
-        build("c++", "cc")
-        with (self.root / "compiler/cc").open("ab") as tool:
-            tool.write(b"\n")
-        previous = build("bridge", "c++", "cc")
+        previous = build(True)
         scanner.write_text("#error broken\n")
         self.assertIn("0/1 grammars ready", self.command("-g", "build", "--strict", rc=1))
         self.assertEqual(target.read_bytes(), previous)
+        # The grammar has external tokens, so it needs its scanner.
         scanner.unlink()
-        self.assertNotEqual(previous, build("cc"))
-        build()
+        self.assertIn("no external scanner", self.command("-g", "build", "--strict", rc=1))
+        scanner.write_text(original)
+        self.assertNotEqual(previous, build(True))
+        build(False)
         self.assertFalse(list(target.parent.glob("*.tmp*")))
 
-    @unittest.skipUnless(os.environ.get("GOOSELIX_TEST_GRAMMAR_RUNTIME"), "needs the parser runtime")
-    def test_build_strict_and_retain_previous_library(self):
-        actual = Path(os.environ["GOOSELIX_TEST_GRAMMAR_RUNTIME"])
-        shutil.copytree(actual / "grammars/sources" / self.vendor.parent.name / "vendor",
-                        self.vendor, dirs_exist_ok=True)
+    def test_build_strict_and_retain_previous_grammar(self):
         self.config.write_text('use-grammars = { only = ["sample", "missing"] }\n'
                                '[[grammar]]\nname="sample"\nsource={path="my parser"}\n'
                                '[[grammar]]\nname="missing"\nsource={path="missing"}\n')
-        source = self.file("my parser/src/parser.c", b"int test_export(void) { return 1; }\n")
-        target = self.sources.parent / "sample.so"
+        source = self.sources_of("json", "my parser") / "parser.c"
+        target = self.outputs / "sample.tsg"
         self.assertIn("1/2 grammars ready", self.command("-g", "build"))
         original = target.read_bytes()
-        self.assertTrue(original.startswith(b"\x7fELF"))
         self.assertIn("1/2 grammars ready", self.command("-g", "build", "--strict", rc=1))
         source.write_text("invalid C code\n")
         self.assertIn("0/2 grammars ready", self.command("--strict", "-g", "build", rc=1))

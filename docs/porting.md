@@ -68,7 +68,9 @@ GOOSELIX_RUNTIME="$PWD/build/ts_check/runtime" make xtask ARGS="indent-check rus
 subtrees, cursor walks, node functions and changed ranges with recorded output
 of the C library for four small grammars. With grammar sources it builds the
 C library and compares both directly, for all grammars or those in
-`--languages`:
+`--languages`. This needs a C compiler and the
+[tree-house-bindings 0.3.2](https://crates.io/crates/tree-house-bindings/0.3.2)
+crate, unpacked beside the grammar sources:
 
 ```sh
 python3 -B tests/tree_sitter_core.py --sources build/ts_all/runtime/grammars/sources
@@ -78,6 +80,18 @@ Four scanners differ on purpose or by accident of memory: `djot` reads
 uninitialized variables, `rst` overwrites the state that it restores, `jsonnet`
 keeps its state in globals across documents, and `earthfile` can loop forever
 in C, where the port gives up.
+
+`tests/tree_sitter_query.py` does the same for compiled queries, matches,
+captures and cursor limits, with good and broken queries. Every error has the
+kind and offset of the C library. `tests/tree_sitter_worker.py` compares the
+replies of [parser workers](../src/tree_sitter/worker.goose) with those of the
+C helper that they replace. Both take `--sources` too.
+
+Some behavior of the C code is not ported because it is undefined there. An
+alias that error recovery looks up past the last production does not exist
+in the port. C reads whatever follows the table. C also fails an assertion if
+a query disables a pattern that starts with `_`, and wraps the number of
+consumed captures of a match at 4,096.
 
 `python3 -B tests/query_inheritance.py` compares all 1,190 bundled query
 files with the embedded copies and checks 911 custom queries. It preserves

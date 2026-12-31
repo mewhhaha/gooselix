@@ -282,7 +282,10 @@ fn builtin_macro(u: Unit&, token: Token) -> Token {
     if token.word == KW_FILE {
         let file .= u.files[token.file];
         result.kind = STRING;
-        format(u.text,"\"",u.text[file.name_at..file.name_at+file.name_len],"\"");
+        // Without the directories, so that the code is the same wherever
+        // the sources are.
+        let name = u.text[file.name_at..file.name_at+file.name_len];
+        format(u.text,"\"",name[rfind(name,"/")+1..],"\"");
     } else {
         result.kind = NUMBER;
         var number: i64 = token.line;
