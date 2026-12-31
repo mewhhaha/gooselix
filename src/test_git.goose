@@ -4,6 +4,8 @@ import std;
 import os;
 import git.config;
 import git.glob;
+import git.ignore;
+import git.attributes;
 import stdx.path;
 
 fn dump_config(common: const u8[:], git_dir: const u8[:], branch: const u8[:], trusted: bool, out: u8[>..]&) {
@@ -25,6 +27,56 @@ fn dump_config(common: const u8[:], git_dir: const u8[:], branch: const u8[:], t
     }
 }
 
+// A worktree with config, but without objects.
+fn open_worktree(repo: git::Repo&, c: git::Config&, root: const u8[:]) -> bool {
+    repo.work_dir.append(root);
+    repo.has_work_dir = true;
+    path::join(root,".git",repo.git_dir);
+    repo.common_dir.append(repo.git_dir);
+    var layout = git::RepoFormat {};
+    return git::load_config(c,repo.common_dir,repo.git_dir,"",true,layout);
+}
+
+// Each path starts with d for a directory or f for a file.
+fn check_ignores(root: const u8[:], out: u8[>..]&) {
+    var repo = git::Repo {};
+    var c = git::Config {};
+    var stack = git::IgnoreStack {};
+    var map = git::BlobMap {};
+    var input: u8[>..] = [];
+    read_stdin(input);
+    if !open_worktree(repo,c,root) || !git::open_ignores(stack,c,repo.common_dir) { out.append("error\n"); return; }
+    for line in split(input,0) {
+        if line.len == 0 { continue; }
+        let file = line[1..];
+        let slash = max(0,path::last_separator(file,'/'));
+        if !git::enter_ignores(stack,repo,map,file[..slash]) { out.append("error\n"); return; }
+        out.append(if git::ignored(stack,file,line[0] == 'd') { "1" } else { "0" });
+    }
+}
+
+fn check_attributes(root: const u8[:], out: u8[>..]&) {
+    var repo = git::Repo {};
+    var c = git::Config {};
+    var stack = git::AttributeStack {};
+    var map = git::BlobMap {};
+    var input: u8[>..] = [];
+    read_stdin(input);
+    if !open_worktree(repo,c,root) || !git::open_attributes(stack,c,repo.common_dir) { out.append("error\n"); return; }
+    for file in split(input,0) {
+        if file.len == 0 { continue; }
+        if !git::find_attributes(stack,repo,map,file) { out.append("error\n"); return; }
+        for name in git::SELECTED {
+            let state = git::attribute_state(stack,name);
+            if state == git::State.Set { out.push('+'); }
+            if state == git::State.Unset { out.push('-'); }
+            if state == git::State.Unspecified { out.push('!'); }
+            if state == git::State.Value { out.push('='); out.append(git::attribute_value(stack,name)); }
+        }
+        out.push(0);
+    }
+}
+
 fn main() {
     var out: u8[>..] = [];
     defer { write_stdout(out); }
@@ -38,6 +90,11 @@ fn main() {
         arg(3,b);
         arg(4,d);
         dump_config(a,b,d,arg_count() > 5,out);
+    }
+    if command == "ignore" || command == "attributes" {
+        var root: u8[>..] = [];
+        arg(2,root);
+        if command == "ignore" { check_ignores(root,out); } else { check_attributes(root,out); }
     }
     if command == "wild" {
         var text: u8[>..] = [];
