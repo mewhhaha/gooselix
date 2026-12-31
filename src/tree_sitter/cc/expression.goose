@@ -9,6 +9,11 @@ import tree_sitter.cc.nodes;
 import tree_sitter.cc.declaration;
 import tree_sitter.cc.initializer;
 import tree_sitter.cc.statement;
+import tree_sitter.cc.classes;
+import tree_sitter.cc.objects;
+import tree_sitter.cc.overloads;
+import tree_sitter.cc.templates;
+import tree_sitter.cc.cplusplus;
 
 // ---- token cursor --------------------------------------------------------
 
@@ -79,12 +84,14 @@ recursive fn assignment(u: Unit&) -> i64 {
     if next.kind != PUNCTUATION { return left; }
     if next.word == '=' {
         u.at += 1;
+        if has_object(u,left) { let value = argument_value(u); return assigned(u,left,value); }
         return assign(u,left,assignment(u));
     }
     let op = assignment_operator(next.word);
     if op == 0 { return left; }
     u.at += 1;
     let right = assignment(u);
+    if has_object(u,left) { return object_operator(u,next.word,left,right); }
     update(u,op,left,right,false)
 }
 
@@ -99,9 +106,12 @@ recursive fn ternary(u: Unit&) -> i64 {
         let result = conditional(u,held,held,ternary(u));
         return new_node(u,COMMA,type_of(u,result),store,result);
     }
+    u.choices += 1;
     let yes = expression(u);
     expect(u,':');
     let no = assignment(u);
+    u.choices -= 1;
+    if has_object(u,yes) || has_object(u,no) { return object_choice(u,test,yes,no); }
     conditional(u,test,yes,no)
 }
 
@@ -122,12 +132,16 @@ recursive fn binary_expression(u: Unit&, least: i64) -> i64 {
         let strength = precedence(next);
         if strength < least { return left; }
         u.at += 1;
+        let chooses = next.word == AND_AND || next.word == OR_OR;
+        if chooses { u.choices += 1; }
         let right = binary_expression(u,strength+1);
+        if chooses { u.choices -= 1; }
         left = join(u,next.word,left,right);
     }
 }
 
 fn join(u: Unit&, word: i64, left: i64, right: i64) -> i64 {
+    if has_object(u,left) || has_object(u,right) { return object_operator(u,word,left,right); }
     if word == AND_AND || word == OR_OR {
         let a = condition(u,left);
         let b = condition(u,right);
@@ -143,26 +157,34 @@ fn join(u: Unit&, word: i64, left: i64, right: i64) -> i64 {
     binary(u,op,left,right)
 }
 
-fn at_type(u: const Unit&) -> bool { starts_type(u,token(u)) }
+fn at_type(u: const Unit&) -> bool { starts_type_at(u,u.at) }
+
+fn is_prefix(word: i64) -> bool {
+    match word { '-', '+', '!', '~', '*', '&', INCREMENT, DECREMENT => true, _ => false }
+}
+
+recursive fn prefix(u: Unit&, word: i64, value: i64) -> i64 {
+    if has_object(u,value) && word != '&' { return unary_operator(u,word,value); }
+    match word {
+        '-' => negate(u,decay(u,value)),
+        '+' => { let plain = decay(u,value); cast(u,plain,promoted(u,type_of(u,plain))) },
+        '!' => not_of(u,value),
+        '~' => complement_of(u,decay(u,value)),
+        '*' => dereference(u,value),
+        '&' => address_of(u,value),
+        _ => update(u,if word == INCREMENT { ADD } else { SUB },value,number(u,1),false),
+    }
+}
 
 recursive fn unary(u: Unit&) -> i64 {
     let first = token(u);
     if first.kind == PUNCTUATION {
-        let word: i64 = first.word;
-        u.at += 1;
-        match word {
-            '-' => { return negate(u,decay(u,unary(u))); },
-            '+' => { let value = decay(u,unary(u)); return cast(u,value,promoted(u,type_of(u,value))); },
-            '!' => { return not_of(u,unary(u)); },
-            '~' => { return complement_of(u,decay(u,unary(u))); },
-            '*' => { return dereference(u,unary(u)); },
-            '&' => { return address_of(u,unary(u)); },
-            INCREMENT => { return update(u,ADD,unary(u),number(u,1),false); },
-            DECREMENT => { return update(u,SUB,unary(u),number(u,1),false); },
-            '(' => { if at_type(u) { return cast_expression(u); } },
-            _ => {},
+        if is_prefix(first.word) {
+            u.at += 1;
+            if u.cplusplus && first.word == '&' && at_method_name(u) { return method_address(u); }
+            return prefix(u,first.word,unary(u));
         }
-        u.at -= 1;
+        if first.word == '(' && starts_type_at(u,u.at+1) { u.at += 1; return cast_expression(u); }
     }
     if first.kind == NAME {
         if first.word == KW_SIZEOF { u.at += 1; return number(u,size_of(u,operand_type(u)),U64); }
@@ -181,6 +203,7 @@ recursive fn cast_expression(u: Unit&) -> i64 {
     let ty = type_name_here(u);
     expect(u,')');
     if at(u,'{') { return postfix(u,compound_literal(u,ty)); }
+    if class_index(u,ty) >= 0 { return cast_object(u,unary(u),ty); }
     let value = decay(u,unary(u));
     if is_record(u,ty) && type_of(u,value) == ty { return value; }
     cast(u,value,ty)
@@ -200,14 +223,17 @@ recursive fn compound_literal(u: Unit&, declared: i64) -> i64 {
 // The operand of sizeof: a type in parentheses or an expression that is
 // not evaluated.
 recursive fn operand_type(u: Unit&) -> i64 {
-    if at(u,'(') && starts_type(u,ahead(u,1)) {
+    if at(u,'(') && starts_type_at(u,u.at+1) {
         u.at += 1;
         let ty = type_name_here(u);
         expect(u,')');
         if !at(u,'{') { return measured(u,ty); }
         return measured(u,type_of(u,compound_literal(u,ty)));
     }
-    measured(u,type_of(u,unary(u)))
+    let mark = u.temporaries.len;
+    let ty = type_of(u,unary(u));
+    u.temporaries.pop_n(u.temporaries.len-mark);
+    measured(u,ty)
 }
 
 fn measured(u: Unit&, ty: i64) -> i64 {
@@ -225,16 +251,27 @@ recursive fn postfix(u: Unit&, start: i64) -> i64 {
                 u.at += 1;
                 let index = expression(u);
                 expect(u,']');
+                if has_object(u,value) { value = object_operator(u,INDEX_OPERATOR,value,index); continue; }
                 value = dereference(u,binary(u,ADD,value,index));
             },
-            '(' => { u.at += 1; value = call(u,value); },
-            '.' => { u.at += 1; value = select(u,value,member_name(u)); },
+            '(' => { u.at += 1; value = if u.cplusplus { object_call_expression(u,value) } else { call(u,value) }; },
+            '.' => {
+                u.at += 1;
+                if u.cplusplus { value = if accept(u,'*') { method_pointer(u,value) } else { object_member(u,value) }; }
+                else { value = select(u,value,member_name(u)); }
+            },
             ARROW => {
                 u.at += 1;
-                value = select(u,dereference(u,value),member_name(u));
+                if u.cplusplus {
+                    value = pointed_object(u,value);
+                    value = if accept(u,'*') { method_pointer(u,value) } else { object_member(u,value) };
+                } else { value = select(u,dereference(u,value),member_name(u)); }
             },
-            INCREMENT => { u.at += 1; value = update(u,ADD,value,number(u,1),true); },
-            DECREMENT => { u.at += 1; value = update(u,SUB,value,number(u,1),true); },
+            INCREMENT, DECREMENT => {
+                u.at += 1;
+                value = if has_object(u,value) { postfix_operator(u,next.word,value) }
+                    else { update(u,if next.word == INCREMENT { ADD } else { SUB },value,number(u,1),true) };
+            },
             _ => { return value; },
         }
     }
@@ -269,7 +306,7 @@ recursive fn call(u: Unit&, callee: i64) -> i64 {
     while !accept(u,')') {
         if arguments > 0 { expect(u,','); }
         var value = assignment(u);
-        if arguments < count { value = convert(u,value,u.parameters[u.types[ty].first+arguments*2]); }
+        if arguments < count { value = convert(u,value,u.parameters[u.types[ty].first+arguments*PARAMETER]); }
         else {
             if count >= 0 && !u.types[ty].variadic { fail(u,"too many arguments"); }
             value = default_promotion(u,decay(u,value));
@@ -287,7 +324,7 @@ recursive fn call(u: Unit&, callee: i64) -> i64 {
 fn finish_call(u: Unit&, target: i64, ty: i64, first: i64, arguments: i64) -> i64 {
     var callee = target;
     if op_of(u,callee) == DEREFERENCE && kind_of(u,type_of(u,callee)) == FUNCTION { callee = u.nodes[callee].a; }
-    new_node(u,CALL,base_of(u,ty),callee,first,-1,arguments)
+    completed_call(u,new_node(u,CALL,base_of(u,ty),callee,first,-1,arguments))
 }
 
 // ---- primary expressions -------------------------------------------------
@@ -330,6 +367,10 @@ recursive fn named_value(u: Unit&, name: Token) -> i64 {
         return static_string(u,word_text(u,function));
     }
     if name.word == KW_GENERIC { return generic_selection(u); }
+    if u.cplusplus {
+        let value = object_value(u,name);
+        if value >= 0 { return value; }
+    }
     if is_keyword(u,name.word) { u.at -= 1; fail(u,"unexpected word"); }
     let index = lookup(u,name.word);
     if index < 0 { return builtin(u,name); }

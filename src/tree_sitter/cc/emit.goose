@@ -325,6 +325,7 @@ recursive fn conditional_value(u: Unit&, entry: Node, wanted: i64) -> i64 {
 recursive fn statements_value(u: Unit&, list: i64, wanted: i64) -> i64 {
     let d = target_register(u,wanted);
     let mark = u.emit.top;
+    let first = u.cleanups.len;
     var i: i64 = u.nodes[list].a;
     while i >= 0 {
         let next: i64 = u.nodes[i].next;
@@ -333,6 +334,8 @@ recursive fn statements_value(u: Unit&, list: i64, wanted: i64) -> i64 {
         u.emit.top = mark;
         i = next;
     }
+    clean_up(u,first);
+    u.cleanups.pop_n(u.cleanups.len-first);
     d
 }
 
@@ -466,24 +469,45 @@ recursive fn statement_code(u: Unit&, node: i64) {
     let frame = u.emit.frame;
     match entry.op {
         BLOCK => {
+            let first = u.cleanups.len;
             var i: i64 = entry.a;
             while i >= 0 { statement_code(u,i); i = u.nodes[i].next; }
+            clean_up(u,first);
+            u.cleanups.pop_n(u.cleanups.len-first);
         },
+        CLEANUP => { u.cleanups.push(Cleanup { node: entry.a, flag: entry.b }); },
         EXPRESSION => { effect(u,entry.a); },
         IF => { choose(u,entry.a,entry.b,entry.c) { side => statement_code(u,side); }; },
         LOOP => { loop_code(u,entry.a,entry.b,entry.c,true); },
         DO => { loop_code(u,entry.a,entry.b,-1,false); },
         SWITCH => { switch_code(u,entry); },
-        BREAK => { jump(u,u.emit.break_label); },
-        CONTINUE => { jump(u,u.emit.continue_label); },
+        BREAK => { clean_up(u,u.emit.loop_cleanup); jump(u,u.emit.break_label); },
+        CONTINUE => { clean_up(u,u.emit.continue_cleanup); jump(u,u.emit.continue_label); },
         RETURN => { return_code(u,entry.a); },
-        GOTO => { jump(u,body_label(u,entry.a)); },
+        GOTO => { clean_up(u,u.emit.first_cleanup+u.label_living[entry.a]); jump(u,body_label(u,entry.a)); },
         LABEL => { place_label(u,body_label(u,entry.a)); },
         ZERO => { clear_place(u,entry.a); },
         _ => {},
     }
     u.emit.top = mark;
     u.emit.frame = frame;
+}
+
+// Runs the cleanups above `first`, the latest one first.
+recursive fn clean_up(u: Unit&, first: i64) {
+    var i = u.cleanups.len;
+    while i > first {
+        i -= 1;
+        let entry = u.cleanups[i];
+        if entry.flag < 0 { effect(u,entry.node); continue; }
+        let mark = u.emit.top;
+        let skip = new_code_label(u);
+        let flag = place(u,new_node(u,LOCAL,BOOL,entry.flag));
+        put_jump(u,code::JUMP_ZERO,load_place(u,flag,BOOL,-1),0,skip);
+        u.emit.top = mark;
+        effect(u,entry.node);
+        place_label(u,skip);
+    }
 }
 
 fn never(u: const Unit&, test: i64) -> bool {
@@ -494,6 +518,10 @@ fn never(u: const Unit&, test: i64) -> bool {
 recursive fn loop_code(u: Unit&, test: i64, body: i64, step: i64, tests_first: bool) {
     let break_label = u.emit.break_label;
     let continue_label = u.emit.continue_label;
+    let loop_cleanup = u.emit.loop_cleanup;
+    let continue_cleanup = u.emit.continue_cleanup;
+    u.emit.loop_cleanup = u.cleanups.len;
+    u.emit.continue_cleanup = u.cleanups.len;
     let top = new_code_label(u);
     let end = new_code_label(u);
     let again = new_code_label(u);
@@ -512,12 +540,16 @@ recursive fn loop_code(u: Unit&, test: i64, body: i64, step: i64, tests_first: b
     place_label(u,end);
     u.emit.break_label = break_label;
     u.emit.continue_label = continue_label;
+    u.emit.loop_cleanup = loop_cleanup;
+    u.emit.continue_cleanup = continue_cleanup;
 }
 
 recursive fn switch_code(u: Unit&, entry: Node) {
     let break_label = u.emit.break_label;
+    let loop_cleanup = u.emit.loop_cleanup;
     let end = new_code_label(u);
     u.emit.break_label = end;
+    u.emit.loop_cleanup = u.cleanups.len;
     let otherwise = if entry.value >= 0 { body_label(u,entry.value) } else { end };
     let first = u.cases.len;
     var i: i64 = entry.c;
@@ -534,6 +566,7 @@ recursive fn switch_code(u: Unit&, entry: Node) {
     if entry.b >= 0 { statement_code(u,entry.b); }
     place_label(u,end);
     u.emit.break_label = break_label;
+    u.emit.loop_cleanup = loop_cleanup;
 }
 
 // Jumps to the case of a value: by table where the cases are dense, else
@@ -595,11 +628,16 @@ recursive fn return_code(u: Unit&, node: i64) {
     if node >= 0 && is_record(u,type_of(u,node)) {
         let to = u.homes[u.emit.result_home].register;
         copy_bytes(u,to,aggregate(u,node),size_of(u,type_of(u,node)));
+        clean_up(u,u.emit.first_cleanup);
         if !inlined { put(u,code::RETURN,to); }
     } else if node < 0 || kind_of(u,type_of(u,node)) == VOID {
         if node >= 0 { effect(u,node); }
+        clean_up(u,u.emit.first_cleanup);
         if !inlined { put(u,code::RETURN,0); }
-    } else if inlined { let _ = value(u,node,u.emit.result); }
-    else { put(u,code::RETURN,value(u,node)); }
+    } else {
+        let result = value(u,node,if inlined { u.emit.result } else { -1 });
+        clean_up(u,u.emit.first_cleanup);
+        if !inlined { put(u,code::RETURN,result); }
+    }
     if inlined { jump(u,u.emit.return_label); }
 }

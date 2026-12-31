@@ -65,6 +65,22 @@ fn include(u: Unit&, file: File&, token: Token) {
     }
     path::join(u.include_dir,name,candidate);
     if include_path(u,candidate) { return; }
+    if u.cplusplus { include_cplusplus(u,name,token); } else { include_system(u,name,token); }
+}
+
+// C++ has one text for all headers of its own, and <cname> for <name.h>.
+fn include_cplusplus(u: Unit&, name: const u8[:], token: Token) {
+    if is_cplusplus_header(name) {
+        if !read_once(u,"c++") { open_file(u,"c++",CPLUSPLUS); }
+        return;
+    }
+    if name.len < 2 || name[0] != 'c' || find(name,".") >= 0 { include_system(u,name,token); return; }
+    var plain: u8[>..] = [];
+    format(plain,name[1..],".h");
+    include_system(u,plain,token);
+}
+
+fn include_system(u: Unit&, name: const u8[:], token: Token) {
     if read_once(u,name) { return; }
     let header, known = system_header(name);
     if !known {

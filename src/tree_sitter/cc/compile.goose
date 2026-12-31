@@ -15,6 +15,9 @@ import tree_sitter.cc.initializer;
 import tree_sitter.cc.statement;
 import tree_sitter.cc.emit;
 import tree_sitter.cc.calls;
+import tree_sitter.cc.namespaces;
+import tree_sitter.cc.classes;
+import tree_sitter.cc.cplusplus;
 
 // The file scope of the unit, in `u.tokens`.
 fn parse(u: Unit&, file: const u8[:], include_dir: const u8[:]) {
@@ -23,23 +26,46 @@ fn parse(u: Unit&, file: const u8[:], include_dir: const u8[:]) {
     open_words(u);
     open_types(u);
     preprocess(u,file);
+    if u.cplusplus { flatten_namespaces(u); }
     while token(u).kind != END { external_declaration(u); }
+    parse_demanded(u);
+}
+
+// A function that runs the initializers of static objects, then creates
+// the scanner.
+fn started(u: Unit&, create: i64) -> i64 {
+    let ty: i64 = u.functions[create].ty;
+    u.functions.push(Function { word: KW_STATIC, ty: ty as i32, .. });
+    let function = u.functions.len-1;
+    let outer = begin_function(u,function,ty);
+    var list = list_block(u);
+    for step in u.startup { add_statement(u,list,wrap_expression(u,plain_call_node(u,step))); }
+    add_statement(u,list,new_node(u,RETURN,VOID,plain_call_node(u,create)));
+    end_function(u,function,list.compound,outer);
+    function
+}
+
+fn plain_call_node(u: Unit&, function: i64) -> i64 {
+    let ty: i64 = u.functions[function].ty;
+    let callee = new_node(u,FUNCTION_NODE,ty,function);
+    new_node(u,CALL,base_of(u,ty),callee,-1,-1,0)
 }
 
 // Fills the scanner's part of `lang` with the five functions named in
 // `entries`. False with a message in `u.error` if that is impossible.
 fn compile(u: Unit&, file: const u8[:], include_dir: const u8[:], entries: const u8[:], lang: language::Language&) -> bool {
     parse(u,file,include_dir);
-    u.homes.resize(u.locals.len,Home {});
     // Instruction 0 is a trap, for functions without code.
     put(u,code::TRAP,0);
     for name in split(entries,0) {
         if name.len == 0 { continue; }
-        let function = find_function(u,name);
+        var function = find_function(u,name);
         if function < 0 || u.functions[function].body < 0 { fail_missing(u,name); }
+        if u.startup.len > 0 && lang.scan_entries.len == language::SCAN_CREATE { function = started(u,function); }
         need(u,function);
         lang.scan_entries.push(function as u32);
     }
+    u.homes.resize(u.locals.len,Home {});
     for i in u.functions.len { if u.functions[i].needed { need(u,i); } }
     var next = 0;
     while next < u.queue.len {

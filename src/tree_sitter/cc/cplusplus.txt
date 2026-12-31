@@ -1,0 +1,601 @@
+// The parts of the C++ library that scanners use. Every C++ header is this
+// one text. Iterators are plain pointers, and the containers that hash or
+// link in a real library are sorted vectors here: the order of a map or set
+// is that of the keys, and an insertion moves the elements after it.
+#pragma once
+#include <stddef.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
+#include <wctype.h>
+#include <stdio.h>
+
+// ---- functions on values and ranges ---
+
+template <typename T> const T &min(const T &a, const T &b) { return b < a ? b : a; }
+template <typename T> const T &max(const T &a, const T &b) { return a < b ? b : a; }
+template <typename T> void swap(T &a, T &b) { T held(a); a = b; b = held; }
+template <typename T> T &move(T &value) { return value; }
+template <typename T> T &forward(T &value) { return value; }
+template <typename I> long distance(I first, I last) { return last-first; }
+template <typename I> I next(I it) { return it+1; }
+template <typename I> I prev(I it) { return it-1; }
+
+template <typename I, typename T> I find(I first, I last, const T &value) {
+  while (first != last && !(*first == value)) ++first;
+  return first;
+}
+template <typename I, typename F> I find_if(I first, I last, F test) {
+  while (first != last && !test(*first)) ++first;
+  return first;
+}
+template <typename I, typename T> long count(I first, I last, const T &value) {
+  long total = 0;
+  for (; first != last; ++first) if (*first == value) ++total;
+  return total;
+}
+template <typename I, typename F> long count_if(I first, I last, F test) {
+  long total = 0;
+  for (; first != last; ++first) if (test(*first)) ++total;
+  return total;
+}
+template <typename I, typename F> bool any_of(I first, I last, F test) { return find_if(first, last, test) != last; }
+template <typename I, typename F> bool none_of(I first, I last, F test) { return find_if(first, last, test) == last; }
+template <typename I, typename F> bool all_of(I first, I last, F test) {
+  for (; first != last; ++first) if (!test(*first)) return false;
+  return true;
+}
+template <typename I, typename J> bool equal(I first, I last, J other) {
+  for (; first != last; ++first, ++other) if (!(*first == *other)) return false;
+  return true;
+}
+template <typename I, typename O> O copy(I first, I last, O out) {
+  for (; first != last; ++first, ++out) *out = *first;
+  return out;
+}
+template <typename O, typename N, typename T> O fill_n(O out, N total, const T &value) {
+  for (; total > 0; --total, ++out) *out = value;
+  return out;
+}
+template <typename I, typename T> void fill(I first, I last, const T &value) {
+  for (; first != last; ++first) *first = value;
+}
+template <typename I> void reverse(I first, I last) {
+  while (first < last && first < --last) { swap(*first, *last); ++first; }
+}
+template <typename I, typename T> I lower_bound(I first, I last, const T &value) {
+  while (first < last) {
+    I middle = first+(last-first)/2;
+    if (*middle < value) first = middle+1; else last = middle;
+  }
+  return first;
+}
+template <typename I, typename T> bool binary_search(I first, I last, const T &value) {
+  I at = lower_bound(first, last, value);
+  return at != last && !(value < *at);
+}
+template <typename I> void sort(I first, I last) {
+  for (I at = first; at != last; ++at)
+    for (I other = at; other != first && *other < *(other-1); --other) swap(*other, *(other-1));
+}
+
+template <typename T> struct numeric_limits {
+  static T min() { return (T)-1 > (T)0 ? (T)0 : (T)(1UL << (sizeof(T)*8-1)); }
+  static T max() { return (T)-1 > (T)0 ? (T)-1 : (T)((1UL << (sizeof(T)*8-1))-1); }
+  static T lowest() { return min(); }
+};
+
+template <typename A, typename B> struct pair {
+  typedef A first_type;
+  typedef B second_type;
+  A first;
+  B second;
+  pair() : first(), second() {}
+  pair(const A &a, const B &b) : first(a), second(b) {}
+  bool operator==(const pair &other) const { return first == other.first && second == other.second; }
+  bool operator<(const pair &other) const {
+    return first < other.first || (!(other.first < first) && second < other.second);
+  }
+};
+template <typename A, typename B> pair<A, B> make_pair(A a, B b) { return pair<A, B>(a, b); }
+
+// ---- sequences ---
+
+template <typename T> struct reverse_iterator {
+  T *__at;
+  reverse_iterator() : __at(0) {}
+  explicit reverse_iterator(T *at) : __at(at) {}
+  T *base() const { return __at; }
+  T &operator*() const { return *(__at-1); }
+  T *operator->() const { return __at-1; }
+  T &operator[](long index) const { return *(__at-1-index); }
+  reverse_iterator &operator++() { --__at; return *this; }
+  reverse_iterator &operator--() { ++__at; return *this; }
+  reverse_iterator operator++(int) { reverse_iterator old(__at); --__at; return old; }
+  reverse_iterator operator--(int) { reverse_iterator old(__at); ++__at; return old; }
+  reverse_iterator operator+(long count) const { return reverse_iterator(__at-count); }
+  reverse_iterator operator-(long count) const { return reverse_iterator(__at+count); }
+  long operator-(const reverse_iterator &other) const { return other.__at-__at; }
+  bool operator==(const reverse_iterator &other) const { return __at == other.__at; }
+  bool operator<(const reverse_iterator &other) const { return other.__at < __at; }
+};
+
+// Zero bytes are an empty one.
+template <typename T> struct vector {
+  typedef T value_type;
+  typedef T &reference;
+  typedef const T &const_reference;
+  typedef size_t size_type;
+  typedef ptrdiff_t difference_type;
+  typedef T *iterator;
+  typedef const T *const_iterator;
+  typedef reverse_iterator<T> reverse_iterator;
+  typedef reverse_iterator const_reverse_iterator;
+
+  T *__first;
+  T *__last;
+  T *__limit;
+
+  vector() : __first(0), __last(0), __limit(0) {}
+  explicit vector(size_t count) : vector() { resize(count); }
+  vector(size_t count, const T &value) : vector() { assign(count, value); }
+  vector(const T *first, const T *last) : vector() { assign(first, last); }
+  vector(const vector &other) : vector() { assign(other.__first, other.__last); }
+  ~vector() { clear(); free(__first); }
+  vector &operator=(const vector &other) {
+    if (this != &other) assign(other.__first, other.__last);
+    return *this;
+  }
+
+  iterator begin() const { return __first; }
+  iterator end() const { return __last; }
+  const_iterator cbegin() const { return __first; }
+  const_iterator cend() const { return __last; }
+  reverse_iterator rbegin() const { return reverse_iterator(__last); }
+  reverse_iterator rend() const { return reverse_iterator(__first); }
+  reverse_iterator crbegin() const { return reverse_iterator(__last); }
+  reverse_iterator crend() const { return reverse_iterator(__first); }
+  size_t size() const { return __last-__first; }
+  size_t capacity() const { return __limit-__first; }
+  size_t max_size() const { return PTRDIFF_MAX/sizeof(T); }
+  bool empty() const { return __first == __last; }
+  T *data() const { return __first; }
+  T &operator[](size_t index) const { return __first[index]; }
+  T &at(size_t index) const { if (index >= size()) abort(); return __first[index]; }
+  T &front() const { return *__first; }
+  T &back() const { return *(__last-1); }
+
+  void reserve(size_t count) {
+    if (count <= capacity()) return;
+    size_t used = size();
+    __first = (T *)realloc(__first, count*sizeof(T));
+    __last = __first+used;
+    __limit = __first+count;
+  }
+  void __grow() { if (__last == __limit) reserve(__first == __last ? 4 : size()*2); }
+  void push_back(const T &value) {
+    if (__last == __limit) {
+      T held(value);
+      __grow();
+      new (__last) T(held);
+    } else new (__last) T(value);
+    ++__last;
+  }
+  void __append(const T &value) { push_back(value); }
+  void pop_back() { --__last; __last->~T(); }
+  void push_front(const T &value) { insert(__first, value); }
+  void pop_front() { erase(__first); }
+  void clear() { while (__last != __first) pop_back(); }
+  void resize(size_t count) {
+    while (size() > count) pop_back();
+    reserve(count);
+    while (size() < count) { new (__last) T(); ++__last; }
+  }
+  void resize(size_t count, const T &value) {
+    while (size() > count) pop_back();
+    while (size() < count) push_back(value);
+  }
+  void shrink_to_fit() {}
+  void assign(size_t count, const T &value) {
+    T held(value);
+    clear();
+    while (count-- > 0) push_back(held);
+  }
+  void assign(const T *first, const T *last) {
+    clear();
+    reserve(last-first);
+    for (; first != last; ++first) push_back(*first);
+  }
+  iterator insert(const T *position, const T &value) {
+    size_t index = position-__first;
+    T held(value);
+    __grow();
+    memmove(__first+index+1, __first+index, (size()-index)*sizeof(T));
+    new (__first+index) T(held);
+    ++__last;
+    return __first+index;
+  }
+  iterator insert(const T *position, const T *first, const T *last) {
+    size_t index = position-__first;
+    size_t at = index;
+    for (; first != last; ++first) insert(__first+at++, *first);
+    return __first+index;
+  }
+  iterator erase(const T *position) { return erase(position, position+1); }
+  iterator erase(const T *first, const T *last) {
+    T *to = __first+(first-__first);
+    for (const T *at = first; at != last; ++at) at->~T();
+    memmove(to, last, (__last-last)*sizeof(T));
+    __last -= last-first;
+    return to;
+  }
+  void swap(vector &other) {
+    T *first = __first, *last = __last, *limit = __limit;
+    __first = other.__first; __last = other.__last; __limit = other.__limit;
+    other.__first = first; other.__last = last; other.__limit = limit;
+  }
+  bool operator==(const vector &other) const { return size() == other.size() && equal(__first, __last, other.__first); }
+  bool operator<(const vector &other) const {
+    size_t i = 0;
+    for (; i < size() && i < other.size(); ++i) {
+      if (__first[i] < other.__first[i]) return true;
+      if (other.__first[i] < __first[i]) return false;
+    }
+    return i < other.size();
+  }
+};
+
+template <typename T> struct deque : vector<T> {};
+template <typename T> struct list : vector<T> {};
+
+template <typename T, typename S = vector<T> > struct stack {
+  S c;
+  bool empty() const { return c.empty(); }
+  size_t size() const { return c.size(); }
+  T &top() const { return c.back(); }
+  void push(const T &value) { c.push_back(value); }
+  void emplace(const T &value) { c.push_back(value); }
+  void pop() { c.pop_back(); }
+};
+
+template <typename T, typename S = vector<T> > struct queue {
+  S c;
+  bool empty() const { return c.empty(); }
+  size_t size() const { return c.size(); }
+  T &front() const { return c.front(); }
+  T &back() const { return c.back(); }
+  void push(const T &value) { c.push_back(value); }
+  void pop() { c.pop_front(); }
+};
+
+template <typename T, size_t N> struct array {
+  T __items[N];
+  T *begin() { return __items; }
+  T *end() { return __items+N; }
+  T *data() { return __items; }
+  size_t size() const { return N; }
+  bool empty() const { return N == 0; }
+  T &operator[](size_t index) { return __items[index]; }
+  T &at(size_t index) { if (index >= N) abort(); return __items[index]; }
+  T &front() { return __items[0]; }
+  T &back() { return __items[N-1]; }
+  void fill(const T &value) { for (size_t i = 0; i < N; ++i) __items[i] = value; }
+};
+
+// ---- strings ---
+
+template <typename C> struct basic_string {
+  typedef C value_type;
+  typedef size_t size_type;
+  typedef C *iterator;
+  typedef const C *const_iterator;
+  typedef reverse_iterator<C> reverse_iterator;
+  static const size_t npos = -1;
+
+  C *__text;
+  size_t __length;
+  size_t __room;
+
+  static size_t __measure(const C *text) { size_t n = 0; while (text[n]) ++n; return n; }
+
+  basic_string() : __text(0), __length(0), __room(0) {}
+  basic_string(const C *text) : basic_string() { append(text, __measure(text)); }
+  basic_string(const C *text, size_t length) : basic_string() { append(text, length); }
+  basic_string(const C *first, const C *last) : basic_string() { append(first, last-first); }
+  basic_string(size_t count, C value) : basic_string() { append(count, value); }
+  basic_string(const basic_string &other) : basic_string() { append(other.__text, other.__length); }
+  ~basic_string() { free(__text); }
+  basic_string &operator=(const basic_string &other) {
+    if (this != &other) { __length = 0; append(other.__text, other.__length); }
+    return *this;
+  }
+  basic_string &operator=(const C *text) { return assign(text, __measure(text)); }
+  basic_string &operator=(C value) { clear(); push_back(value); return *this; }
+
+  size_t size() const { return __length; }
+  size_t length() const { return __length; }
+  size_t capacity() const { return __room; }
+  bool empty() const { return __length == 0; }
+  C *begin() const { return __text; }
+  C *end() const { return __text+__length; }
+  reverse_iterator rbegin() const { return reverse_iterator(end()); }
+  reverse_iterator rend() const { return reverse_iterator(begin()); }
+  const C *c_str() const {
+    if (!__text) { __text = (C *)calloc(1, sizeof(C)); }
+    return __text;
+  }
+  const C *data() const { return c_str(); }
+  C &operator[](size_t index) const { return ((C *)c_str())[index]; }
+  C &at(size_t index) const { if (index >= __length) abort(); return __text[index]; }
+  C &front() const { return __text[0]; }
+  C &back() const { return __text[__length-1]; }
+
+  // One more unit than `count`, for the zero at the end.
+  void reserve(size_t count) {
+    if (__text && count <= __room) return;
+    if (count < __room*2) count = __room*2;
+    __text = (C *)realloc(__text, (count+1)*sizeof(C));
+    __room = count;
+    __text[__length] = 0;
+  }
+  basic_string &append(const C *text, size_t length) {
+    if (length == 0) return *this;
+    long inside = text >= __text && text < __text+__length ? text-__text : -1;
+    reserve(__length+length);
+    memmove(__text+__length, inside >= 0 ? __text+inside : text, length*sizeof(C));
+    __length += length;
+    __text[__length] = 0;
+    return *this;
+  }
+  basic_string &append(const C *text) { return append(text, __measure(text)); }
+  basic_string &append(const C *first, const C *last) { return append(first, last-first); }
+  basic_string &append(const basic_string &other) { return append(other.__text, other.__length); }
+  basic_string &append(size_t count, C value) { while (count-- > 0) push_back(value); return *this; }
+  basic_string &assign(const C *text, size_t length) {
+    basic_string made(text, length);
+    swap(made);
+    return *this;
+  }
+  basic_string &assign(const C *text) { return assign(text, __measure(text)); }
+  basic_string &assign(const C *first, const C *last) { return assign(first, last-first); }
+  basic_string &assign(const basic_string &other) { return *this = other; }
+  basic_string &assign(size_t count, C value) { clear(); return append(count, value); }
+  void push_back(C value) {
+    reserve(__length+1);
+    __text[__length] = value;
+    __text[++__length] = 0;
+  }
+  void __append(C value) { push_back(value); }
+  void pop_back() { __text[--__length] = 0; }
+  void clear() { __length = 0; if (__text) __text[0] = 0; }
+  void resize(size_t count, C value = 0) {
+    while (__length < count) push_back(value);
+    if (__length > count) { __length = count; __text[count] = 0; }
+  }
+  void shrink_to_fit() {}
+  void swap(basic_string &other) {
+    C *text = __text; size_t length = __length, room = __room;
+    __text = other.__text; __length = other.__length; __room = other.__room;
+    other.__text = text; other.__length = length; other.__room = room;
+  }
+  basic_string &operator+=(const basic_string &other) { return append(other.__text, other.__length); }
+  basic_string &operator+=(const C *text) { return append(text, __measure(text)); }
+  basic_string &operator+=(C value) { push_back(value); return *this; }
+  basic_string operator+(const basic_string &other) const { basic_string all(*this); all += other; return all; }
+  basic_string operator+(const C *text) const { basic_string all(*this); all += text; return all; }
+  basic_string operator+(C value) const { basic_string all(*this); all += value; return all; }
+
+  basic_string &erase(size_t position = 0, size_t count = npos) {
+    if (position > __length) abort();
+    if (count > __length-position) count = __length-position;
+    if (count == 0) return *this;
+    memmove(__text+position, __text+position+count, (__length-position-count+1)*sizeof(C));
+    __length -= count;
+    return *this;
+  }
+  iterator erase(const C *position) { size_t index = position-__text; erase(index, 1); return __text+index; }
+  basic_string &insert(size_t position, const basic_string &other) {
+    if (position > __length) abort();
+    basic_string all(__text, position);
+    all += other;
+    all.append(__text+position, __length-position);
+    swap(all);
+    return *this;
+  }
+  basic_string substr(size_t position = 0, size_t count = npos) const {
+    if (position > __length) abort();
+    return basic_string(__text+position, count < __length-position ? count : __length-position);
+  }
+  size_t copy(C *out, size_t count, size_t position = 0) const {
+    if (position > __length) abort();
+    if (count > __length-position) count = __length-position;
+    memmove(out, __text+position, count*sizeof(C));
+    return count;
+  }
+
+  int __compare(const C *text, size_t length) const {
+    for (size_t i = 0; i < __length && i < length; ++i) {
+      if (__text[i] == text[i]) continue;
+      if (sizeof(C) == 1) return (unsigned char)__text[i] < (unsigned char)text[i] ? -1 : 1;
+      return __text[i] < text[i] ? -1 : 1;
+    }
+    return __length < length ? -1 : __length > length ? 1 : 0;
+  }
+  int compare(const basic_string &other) const { return __compare(other.__text, other.__length); }
+  int compare(const C *text) const { return __compare(text, __measure(text)); }
+  int compare(size_t position, size_t count, const basic_string &other) const { return substr(position, count).compare(other); }
+  bool operator==(const basic_string &other) const {
+    return __length == other.__length && memcmp(__text, other.__text, __length*sizeof(C)) == 0;
+  }
+  bool operator==(const C *text) const { return compare(text) == 0; }
+  bool operator!=(const basic_string &other) const { return !(*this == other); }
+  bool operator!=(const C *text) const { return compare(text) != 0; }
+  bool operator<(const basic_string &other) const { return compare(other) < 0; }
+
+  size_t find(const C *text, size_t position, size_t length) const {
+    for (; position+length <= __length; ++position)
+      if (memcmp(__text+position, text, length*sizeof(C)) == 0) return position;
+    return npos;
+  }
+  size_t find(const C *text, size_t position = 0) const { return find(text, position, __measure(text)); }
+  size_t find(const basic_string &other, size_t position = 0) const { return find(other.__text, position, other.__length); }
+  size_t find(C value, size_t position = 0) const { return find(&value, position, 1); }
+  size_t rfind(C value, size_t position = npos) const {
+    for (size_t i = position < __length ? position+1 : __length; i > 0; --i) if (__text[i-1] == value) return i-1;
+    return npos;
+  }
+  size_t find_first_of(const C *any, size_t position = 0) const {
+    for (; position < __length; ++position) for (const C *at = any; *at; ++at) if (*at == __text[position]) return position;
+    return npos;
+  }
+  bool starts_with(const basic_string &other) const { return __length >= other.__length && __compare_front(other); }
+  bool __compare_front(const basic_string &other) const { return memcmp(__text, other.__text, other.__length*sizeof(C)) == 0; }
+  bool ends_with(const basic_string &other) const {
+    return __length >= other.__length &&
+      memcmp(__text+__length-other.__length, other.__text, other.__length*sizeof(C)) == 0;
+  }
+};
+
+typedef basic_string<char> string;
+typedef basic_string<wchar_t> wstring;
+typedef basic_string<unsigned short> u16string;
+typedef basic_string<unsigned int> u32string;
+
+inline string operator+(const char *text, const string &other) { string all(text); all += other; return all; }
+inline string operator+(char value, const string &other) { string all(1, value); all += other; return all; }
+inline bool operator==(const char *text, const string &other) { return other == text; }
+inline bool operator!=(const char *text, const string &other) { return other != text; }
+inline string to_string(long value) {
+  char digits[24];
+  int at = 24;
+  unsigned long rest = value < 0 ? 0UL-value : value;
+  do { digits[--at] = '0'+rest%10; rest /= 10; } while (rest);
+  if (value < 0) digits[--at] = '-';
+  return string(digits+at, 24-at);
+}
+
+// ---- maps and sets ---
+
+template <typename K, typename V> struct map {
+  typedef K key_type;
+  typedef V mapped_type;
+  typedef pair<K, V> value_type;
+  typedef pair<K, V> *iterator;
+  typedef const pair<K, V> *const_iterator;
+  typedef size_t size_type;
+  vector<pair<K, V> > __items;
+
+  map() {}
+  map(const pair<K, V> *first, const pair<K, V> *last) { insert(first, last); }
+
+  iterator begin() const { return __items.begin(); }
+  iterator end() const { return __items.end(); }
+  const_iterator cbegin() const { return __items.begin(); }
+  const_iterator cend() const { return __items.end(); }
+  size_t size() const { return __items.size(); }
+  bool empty() const { return __items.empty(); }
+  void clear() { __items.clear(); }
+  iterator lower_bound(const K &key) const {
+    iterator first = __items.begin(), last = __items.end();
+    while (first < last) {
+      iterator middle = first+(last-first)/2;
+      if (middle->first < key) first = middle+1; else last = middle;
+    }
+    return first;
+  }
+  iterator find(const K &key) const {
+    iterator at = lower_bound(key);
+    return at != end() && !(key < at->first) ? at : end();
+  }
+  size_t count(const K &key) const { return find(key) != end() ? 1 : 0; }
+  bool contains(const K &key) const { return find(key) != end(); }
+  V &operator[](const K &key) {
+    iterator at = lower_bound(key);
+    if (at == end() || key < at->first) at = __items.insert(at, pair<K, V>(key, V()));
+    return at->second;
+  }
+  V &at(const K &key) const {
+    iterator found = find(key);
+    if (found == end()) abort();
+    return found->second;
+  }
+  pair<iterator, bool> insert(const pair<K, V> &item) {
+    iterator at = lower_bound(item.first);
+    if (at != end() && !(item.first < at->first)) return pair<iterator, bool>(at, false);
+    return pair<iterator, bool>(__items.insert(at, item), true);
+  }
+  void insert(const pair<K, V> *first, const pair<K, V> *last) { for (; first != last; ++first) insert(*first); }
+  pair<iterator, bool> emplace(const K &key, const V &value) { return insert(pair<K, V>(key, value)); }
+  void __append(const pair<K, V> &item) { insert(item); }
+  iterator erase(iterator at) { return __items.erase(at); }
+  size_t erase(const K &key) {
+    iterator at = find(key);
+    if (at == end()) return 0;
+    __items.erase(at);
+    return 1;
+  }
+};
+template <typename K, typename V> struct unordered_map : map<K, V> {
+  unordered_map() {}
+};
+
+template <typename K> struct set {
+  typedef K key_type;
+  typedef K value_type;
+  typedef K *iterator;
+  typedef const K *const_iterator;
+  typedef size_t size_type;
+  vector<K> __items;
+
+  set() {}
+  set(const K *first, const K *last) { for (; first != last; ++first) insert(*first); }
+
+  iterator begin() const { return __items.begin(); }
+  iterator end() const { return __items.end(); }
+  size_t size() const { return __items.size(); }
+  bool empty() const { return __items.empty(); }
+  void clear() { __items.clear(); }
+  iterator lower_bound(const K &key) const {
+    iterator first = __items.begin(), last = __items.end();
+    while (first < last) {
+      iterator middle = first+(last-first)/2;
+      if (*middle < key) first = middle+1; else last = middle;
+    }
+    return first;
+  }
+  iterator find(const K &key) const {
+    iterator at = lower_bound(key);
+    return at != end() && !(key < *at) ? at : end();
+  }
+  size_t count(const K &key) const { return find(key) != end() ? 1 : 0; }
+  bool contains(const K &key) const { return find(key) != end(); }
+  pair<iterator, bool> insert(const K &key) {
+    iterator at = lower_bound(key);
+    if (at != end() && !(key < *at)) return pair<iterator, bool>(at, false);
+    return pair<iterator, bool>(__items.insert(at, key), true);
+  }
+  void __append(const K &key) { insert(key); }
+  iterator erase(iterator at) { return __items.erase(at); }
+  size_t erase(const K &key) {
+    iterator at = find(key);
+    if (at == end()) return 0;
+    __items.erase(at);
+    return 1;
+  }
+};
+template <typename K> struct unordered_set : set<K> {
+  unordered_set() {}
+};
+
+template <typename T> struct unique_ptr {
+  T *__at;
+  unique_ptr() : __at(0) {}
+  explicit unique_ptr(T *at) : __at(at) {}
+  ~unique_ptr() { delete __at; }
+  T *get() const { return __at; }
+  T &operator*() const { return *__at; }
+  T *operator->() const { return __at; }
+  T *release() { T *held = __at; __at = 0; return held; }
+  void reset(T *at = 0) { delete __at; __at = at; }
+};

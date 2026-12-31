@@ -27,6 +27,9 @@ const AND_ALSO = 15;
 const OR_ELSE = 16;
 const STATEMENTS = 17;      // a: block whose last expression is the value
 const VARIABLE_ARGUMENTS = 18;
+const METHOD_NODE = 19;     // a: address of the object, b: function; or
+                            // value 1 and b: pointer to a method. Only for
+                            // a call, which replaces it
 // Binary operations
 const ADD = 20;
 const SUB = 21;
@@ -42,6 +45,8 @@ const EQ = 30;
 const NE = 31;
 const LT = 32;
 const LE = 33;
+// `{...}` as an argument, replaced once its type is known
+const LIST_NODE = 34;       // value: token
 // Places
 const LOCAL = 40;           // a: local
 const GLOBAL = 41;          // a: symbol
@@ -63,6 +68,8 @@ const GOTO = 60;            // a: label
 const LABEL = 61;           // a: label
 const ZERO = 62;            // a: place
 const EMPTY = 63;
+const CLEANUP = 64;         // a runs at the end of the block, or b: a local
+                            // tells whether it does
 
 fn add_node(u: Unit&, node: Node) -> i64 {
     u.nodes.push(node);
@@ -102,6 +109,10 @@ recursive fn is_place(u: const Unit&, node: i64) -> bool {
 recursive fn address_of(u: Unit&, node: i64) -> i64 {
     let entry = u.nodes[node];
     if entry.op == DEREFERENCE { return cast(u,entry.a,pointer_to(u,entry.ty)); }
+    if entry.op == COMMA {
+        let address = address_of(u,entry.b);
+        return new_node(u,COMMA,type_of(u,address),entry.a,address);
+    }
     if !is_place(u,node) && entry.op != FUNCTION_NODE { fail(u,"cannot take the address of a value"); }
     if entry.op == LOCAL { u.locals[entry.a].addressed = true; }
     if entry.op == MEMBER && u.members[entry.b].bits > 0 { fail(u,"cannot take the address of a bit-field"); }
