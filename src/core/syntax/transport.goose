@@ -48,16 +48,33 @@ fn failure_revision(role: i64, revision: i64) -> i64 {
 
 // A missing grammar is a property of the installed runtime. A timeout or
 // closed parser pipe can be specific to one input. Avoid immediately
-// retrying it for each query slot, without disabling other documents.
+// retrying it for each query slot, without disabling other documents. The
+// editor stands still while a stuck parser has its time, so each failure in
+// a row doubles the wait before the next attempt.
 struct ParserFailure {
     language: i64 = -1,
-    role: i64, document: i64, revision: i64, until: i64,
+    role: i64, document: i64, revision: i64, until: i64 = 0, delay: i64 = 0,
 }
+const FIRST_DELAY = 5000000000;
+const LAST_DELAY = 80000000000;
 var parser_failures: ParserFailure[>..] = [];
 
+fn failure_of(language: i64, role: i64, document: i64, revision: i64) -> i64 {
+    for &entry,i in parser_failures {
+        if entry.role == role && entry.language == language && entry.document == document &&
+           (document >= 0 || entry.revision == revision) { return i; }
+    }
+    -1
+}
+
 fn remember_failure(language: i64, role: i64, revision: i64) {
-    let entry = ParserFailure { language: language, role: role, document: if role == DOCUMENT { document_for(revision) } else { -1 },
-                                revision: failure_revision(role,revision), until: clock_ns()+5000000000, .. };
+    let document = if role == DOCUMENT { document_for(revision) } else { -1 };
+    let source = failure_revision(role,revision);
+    let known = failure_of(language,role,document,source);
+    let delay = if known < 0 { FIRST_DELAY } else { min(parser_failures[known].delay*2,LAST_DELAY) };
+    let entry = ParserFailure { language: language, role: role, document: document, revision: source,
+                                until: clock_ns()+delay, delay: delay };
+    if known >= 0 { parser_failures[known] = entry; return; }
     if parser_failures.len < MAX_PARSERS*2 { parser_failures.push(entry); return; }
     var oldest = 0;
     for &item,i in parser_failures { if item.until < parser_failures[oldest].until { oldest = i; } }
@@ -65,21 +82,17 @@ fn remember_failure(language: i64, role: i64, revision: i64) {
 }
 
 fn parser_delayed(language: i64, role: i64, document: i64, revision: i64) -> bool {
-    if parser_failures.len == 0 { return false; }
-    let now = clock_ns();
-    var i = 0;
-    while i < parser_failures.len {
-        if parser_failures[i].until <= now {
-            parser_failures[i] = parser_failures[parser_failures.len-1];
-            parser_failures.pop_n(1);
-            continue;
-        }
-        let entry .= parser_failures[i];
-        if entry.role == role && entry.language == language && entry.document == document &&
-           (document >= 0 || entry.revision == revision) { return true; }
-        i += 1;
-    }
-    false
+    let known = failure_of(language,role,document,revision);
+    known >= 0 && parser_failures[known].until > clock_ns()
+}
+
+fn forget_failure(language: i64, role: i64, revision: i64) {
+    if parser_failures.len == 0 { return; }
+    let document = if role == DOCUMENT { document_for(revision) } else { -1 };
+    let known = failure_of(language,role,document,failure_revision(role,revision));
+    if known < 0 { return; }
+    parser_failures[known] = parser_failures[parser_failures.len-1];
+    parser_failures.pop_n(1);
 }
 
 fn bind_document(document: i64, revision: i64) {
@@ -491,6 +504,7 @@ fn request_ranges(language: i64, text: const u8[:], kind: const u8[:],
     if !reuse {
         p.source_size = text.len;
         p.change = SourceChange {};
+        forget_failure(language,p.role,revision);
     }
     p.loaded |= flag;
     p.layer_id = layer_id;

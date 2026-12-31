@@ -438,6 +438,24 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
         build(False)
         self.assertFalse(list(target.parent.glob("*.tmp*")))
 
+    def test_exhausted_compiler(self):
+        """Sources that end one build do not end the others."""
+        nested = self.sources_of("html", "nested")
+        scanner = nested / "scanner.c"
+        scanner.write_text(scanner.read_text() + "static int deep(int a) { " + "if (a) ; else " * 200000 + "; return 0; }\n")
+        self.sources_of("json", "good")
+        self.config.write_text("".join(f'[[grammar]]\nname="{name}"\nsource={{path="{name}"}}\n' for name in ("nested", "good")))
+        self.env["GOOSELIX_GRAMMARS"] = "nested,good"
+        for jobs in ("1", "4"):
+            self.env["GOOSELIX_GRAMMAR_JOBS"] = jobs
+            output = self.command("-g", "build", "--strict", rc=1)
+            self.assertIn("nested: stopped by signal 11", output)
+            self.assertIn("1/2 grammars ready", output)
+        # A name is all that a source file can hide behind.
+        scanner.unlink()
+        os.mkfifo(scanner)
+        self.assertIn(f"Cannot read grammar input {scanner}", self.command("-g", "build", "--strict", rc=1))
+
     def test_build_strict_and_retain_previous_grammar(self):
         self.config.write_text('use-grammars = { only = ["sample", "missing"] }\n'
                                '[[grammar]]\nname="sample"\nsource={path="my parser"}\n'

@@ -4,6 +4,7 @@
 typedef struct Link { struct Link *next; int value; } Link;
 
 static int zero;
+static char large[1 << 18];
 static int depth(int n) { char space[256] = {0}; space[n % 256] = 1; return depth(n + 1) + space[0]; }
 
 // Each of these is an error that ends a native scanner, or goes on forever.
@@ -30,7 +31,10 @@ static void run_test(int test) {
     case 16: memset(text, 0, 1 << 30); break;
     case 17: { Link *loop = malloc(sizeof(Link)); loop->next = loop; while (loop) loop = loop->next; break; }
     case 18: say("%d", (int)strlen((const char *)8)); break;
-    case 19: for (int i = 0; i < 1 << 28; i++) text[i] = 1; break;
+    case 19: for (;;) memset(large, zero++, sizeof(large)); break;
+    case 20: memset(large, 1, sizeof(large) - 1); for (;;) zero += strlen(large) + strcmp(large, large); break;
+    case 21: for (int i = 0; i < 1 << 28; i++) text[i] = 1; break;
+    case 22: for (;; zero++) for (int i = 0; i < (int)sizeof(large); i++) large[i] = zero; break;
   }
 }
 static bool run_scan(int test, TSLexer *lexer, const bool *valid_symbols) { return false; }

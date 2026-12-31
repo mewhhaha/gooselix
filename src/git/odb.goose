@@ -6,6 +6,7 @@ import std;
 import platform.linux;
 import stdx.path;
 import stdx.remove;
+import git.attributes;
 import git.files;
 import git.hash;
 import git.inflate;
@@ -13,31 +14,6 @@ import git.loose;
 import git.pack;
 import git.refs;
 import git.store;
-
-// gix-quote's undo of C-style quotes, with exactly three octal digits.
-// Bytes after the closing quote are ignored.
-fn unquote(text: const u8[:], out: u8[>..]&) -> bool {
-    var at = 1;
-    while at < text.len && text[at] != '"' {
-        if text[at] != '\\' { out.push(text[at]); at++; continue; }
-        if at+1 == text.len { return false; }
-        let c = text[at+1];
-        at += 2;
-        if c >= '0' && c <= '3' {
-            if at+2 > text.len { return false; }
-            let high = text[at]-'0';
-            let low = text[at+1]-'0';
-            if high > 7 || low > 7 { return false; }
-            out.push((c-'0')*64+high*8+low);
-            at += 2;
-            continue;
-        }
-        let i = find("nrtabvf\"\\",[c]);
-        if i < 0 { return false; }
-        out.push("\n\r\t\x07\x08\x0b\x0c\"\\"[i]);
-    }
-    true
-}
 
 fn list_alternates(repo: Repo&, dir: Span, seen: u8[>..]&, pending: Span[>..]&) -> bool {
     var name: u8[>..] = [];
@@ -49,7 +25,7 @@ fn list_alternates(repo: Repo&, dir: Span, seen: u8[>..]&, pending: Span[>..]&) 
         if line.len == 0 || line[0] == '#' { continue; }
         var other: u8[>..] = [];
         if line[0] == '"' {
-            if !unquote(line,other) { return false; }
+            if unquote_c(line,other) < 0 { return false; }
         } else { other.append(line); }
         // Relative names always start at the objects of this repository.
         var full: u8[>..] = [];
@@ -104,10 +80,10 @@ fn list_packs(repo: Repo&) {
         let path = add_text(repo,dir,"multi-pack-index");
         let size = regular_size(in_text(repo,path),false);
         if size >= 0 && repo.multi_pack {
-            var index = PackIndex { file:StoreFile { path, size }, pack:repo.packs.len };
+            var index = PackIndex { file:StoreFile { path:path, size:size }, pack:repo.packs.len };
             if open_multi(repo,index,multi) {
                 repo.indexes.push(index);
-                for name in split(multi[..multi.len-1],'\x00') {
+                for name in split(multi[..max(0,multi.len-1)],'\x00') {
                     let dot = path::last_separator(name,'.');
                     add_pack(repo,dir,if dot > 0 { name[..dot] } else { name });
                 }
@@ -197,8 +173,9 @@ fn read_base(repo: Repo&, first: i64, start: i64, out: u8[>..]&) -> Kind {
     repo.links.clear();
     repo.deltas.clear();
     // Bases named by object can form a cycle. Compare with an entry that
-    // is moved ahead at every power of two.
+    // is moved ahead whenever the chain has doubled.
     var seen = Link { pack:-1, offset:0, delta:Span {} };
+    var renewal = 1;
     loop {
         let cached = repo.slots[tree_slot(pack,offset)];
         if cached.pack == pack && cached.offset == offset {
@@ -227,7 +204,7 @@ fn read_base(repo: Repo&, first: i64, start: i64, out: u8[>..]&) -> Kind {
         if head.entry == Entry.Offset { offset = head.base; continue; }
 
         if pack == seen.pack && offset == seen.offset { return Kind.Broken; }
-        if repo.links.len & (repo.links.len-1) == 0 { seen = repo.links[repo.links.len-1]; }
+        if repo.links.len >= renewal { seen = repo.links[repo.links.len-1]; renewal = repo.links.len*2; }
         pack, offset = find_packed(repo,head.name);
         if offset < 0 { return Kind.Broken; }
         if pack < 0 {
@@ -237,18 +214,24 @@ fn read_base(repo: Repo&, first: i64, start: i64, out: u8[>..]&) -> Kind {
     }
 }
 
+// The most that the deltas of one object may write. A few bytes per delta
+// can copy the whole base, without end in practice.
+let REBUILD_LIMIT = 1 << 35;
+
 fn read_packed(repo: Repo&, pack: i64, offset: i64, out: u8[>..]&) -> Kind {
     let kind = read_base(repo,pack,offset,out);
     if !is_object(kind) { return kind; }
     let limit = size_limit(repo);
     // Rebuild from out into work and back again.
     var swapped = false;
+    var written = 0;
     for n in repo.links.len {
         let link = repo.links[repo.links.len-1-n];
         let delta = repo.deltas[link.delta.start..link.delta.end];
         let ok = if swapped { apply_delta(repo.work,delta,out,limit) } else { apply_delta(out,delta,repo.work,limit) };
-        if !ok { return Kind.Broken; }
         swapped = !swapped;
+        written += if swapped { repo.work.len } else { out.len };
+        if !ok || written > REBUILD_LIMIT { return Kind.Broken; }
         if kind == Kind.Tree && make_room(repo,if swapped { repo.work.len } else { out.len }) {
             remember_tree(repo,link,if swapped { repo.work[..] } else { out[..] });
         }

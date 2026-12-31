@@ -20,13 +20,19 @@ struct Change {
 
 root struct Changes { text: u8[>..] = [], list: Change[>..] = [] }
 
+// More changes than anyone can look at. A few small trees that contain each
+// other can stand for any number of files.
+let CHANGE_LIMIT = 1 << 21;
+let CHANGE_TEXT = 1 << 28;
+
 fn clear_changes(c: Changes&) { c.text.clear(); c.list.clear(); }
 
 fn change_path(c: const Changes&, i: i64) -> const u8[:] { c.text[c.list[i].path.start..c.list[i].path.end] }
 
 fn add_change(c: Changes&, file: const u8[:], kind: Found, mode: i64 = 0, id: Id = Id {}) -> bool {
     let limit = unix::document_limit();
-    if c.list.len >= limit/bytes_of([Change { path:Span {}, kind:kind, .. }]).len || file.len > limit-c.text.len { return false; }
+    if c.list.len >= min(CHANGE_LIMIT,limit/bytes_of([Change { path:Span {}, kind:kind, .. }]).len) ||
+       file.len > min(CHANGE_TEXT,limit)-c.text.len { return false; }
     let start = c.text.len;
     c.text.append(file);
     c.list.push(Change { path:Span { start:start, end:c.text.len }, kind:kind, mode:mode, id:id, .. });

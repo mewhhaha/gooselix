@@ -1085,7 +1085,11 @@ fn interrupted_parser() {
     ts::bind_document(12,104);
     ts::bind_completion(preview+4,104);
     assert(ts::parser_for("rust",ts::TRANSIENT,preview+4) >= 0);
-    ts::remember_failure(syntax::language_id("rust"),ts::DOCUMENT,103);
+    // Every failure in a row doubles the wait, up to a limit.
+    for n in 6 {
+        ts::remember_failure(syntax::language_id("rust"),ts::DOCUMENT,103);
+        assert(ts::parser_failures[ts::parser_failures.len-1].delay == min(ts::FIRST_DELAY << n,ts::LAST_DELAY));
+    }
     ts::invalidate();
     assert(ts::parser_failures.len == 0);
     ts::shutdown();

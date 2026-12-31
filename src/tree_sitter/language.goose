@@ -60,11 +60,6 @@ const SCAN_DESERIALIZE = 4;
 // scan_functions has this plus a number for a function of the machine.
 const NATIVE_ENTRY = 1 << 24;
 
-const REGULAR = 0;
-const ANONYMOUS = 1;
-const SUPERTYPE_SYMBOL = 2;
-const AUXILIARY = 3;
-
 root struct Language {
     abi_version: i64 = 0,
     symbol_count: i64 = 0,
@@ -231,14 +226,6 @@ fn is_reserved_word(lang: const Language&, state: i64, symbol: i64) -> bool {
     false
 }
 
-// The external tokens that are valid in an external lex state, one byte
-// each. State zero has none and C returns NULL for it.
-fn enabled_external_tokens(lang: const Language&, external_lex_state: i64) -> const u8[:] {
-    if external_lex_state == 0 { return lang.external_states[..0]; }
-    let at = external_lex_state*lang.external_token_count;
-    lang.external_states[at..at+lang.external_token_count]
-}
-
 // Another state can behave identically to this one in query analysis. The
 // tables of ABI 13 do not say so.
 fn state_is_primary(lang: const Language&, state: i64) -> bool {
@@ -282,14 +269,6 @@ fn symbol_for_name(lang: const Language&, name: const u8[:], is_named: bool) -> 
         if name_at(lang.symbol_name_at,lang.symbol_names,i) == name { return lang.public_symbol_map[i]; }
     }
     0
-}
-
-fn symbol_type(lang: const Language&, symbol: i64) -> i64 {
-    let flags = symbol_metadata(lang,symbol);
-    if flags & (VISIBLE|NAMED) == VISIBLE|NAMED { return REGULAR; }
-    if flags & VISIBLE != 0 { return ANONYMOUS; }
-    if flags & SUPERTYPE != 0 { return SUPERTYPE_SYMBOL; }
-    AUXILIARY
 }
 
 fn supertypes(lang: const Language&) -> const u16[:] {
@@ -594,7 +573,7 @@ fn valid_counts(lang: const Language&) -> bool {
 
 fn valid_name_table(at: const u32[:], names: const u8[:], count: i64) -> bool {
     if at.len != count+1 || at[0] != 0 || at[count] != names.len { return false; }
-    for i in count { if at[i+1] <= at[i] || names[at[i+1]-1] != 0 { return false; } }
+    for i in count { if at[i+1] <= at[i] || at[i+1] > names.len || names[at[i+1]-1] != 0 { return false; } }
     true
 }
 
@@ -704,7 +683,8 @@ fn valid_lex_modes(lang: const Language&) -> bool {
        (tokens > 0 && lang.external_states.len % tokens != 0) { return false; }
     for state in lang.state_count {
         let mode = lex_mode_for_state(lang,state);
-        if (mode.lex_state >= lang.lex_states && mode.lex_state != NO_LEX_STATE) ||
+        // Error recovery reads tokens in state zero, so it needs a lexer.
+        if (mode.lex_state >= lang.lex_states && (mode.lex_state != NO_LEX_STATE || state == 0)) ||
            (mode.external_lex_state > 0 && (mode.external_lex_state+1)*tokens > lang.external_states.len) ||
            (mode.external_lex_state > 0 && tokens == 0) ||
            (mode.reserved_word_set_id > 0 &&

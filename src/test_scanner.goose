@@ -5,10 +5,13 @@
 //                          what each scan finds in the text
 //   faults FILE TESTS      print whether each test stops the scanner
 //   compile FILE           print the message for a scanner that has errors
+//   grammar DIR            print the message for a grammar that has errors, or
+//                          run its scanner
 //   damage DIR             load damaged forms of a compiled grammar and run
 //                          a scanner whose code was changed
 import std;
 import os;
+import stdx.path;
 import tree_sitter.language;
 import tree_sitter.lexer;
 import tree_sitter.length;
@@ -178,12 +181,32 @@ fn scan_from_quietly(lang: const language::Language&, s: scanner::Scanner&) {
     }
 }
 
+// The sources may be damaged in any way.
+fn grammar() {
+    var dir: u8[>..] = [];
+    var error: u8[>..] = [];
+    var data: u8[>..] = [];
+    var lang = language::Language {};
+    text_arg(2,dir);
+    if !cc::read_grammar(dir,lang,error,path::parent(dir)) { print(error); return; }
+    language::encode(lang,data);
+    if !language::decode(lang,data) { print("inconsistent"); return; }
+    if lang.external_token_count > 0 {
+        var s = scanner::Scanner {};
+        start(lang,s,0);
+        scan_from_quietly(lang,s);
+        scanner::destroy(lang,s);
+    }
+    print("ok");
+}
+
 fn main() -> i32 {
     var mode: u8[>..] = [];
     text_arg(1,mode);
     if mode == "run" { run(); }
     else if mode == "faults" { faults(); }
     else if mode == "compile" { var lang = language::Language {}; if scanner_language(lang) { print("compiled"); } }
+    else if mode == "grammar" { grammar(); }
     else if mode == "damage" { damage(); }
     else { return 1; }
     0

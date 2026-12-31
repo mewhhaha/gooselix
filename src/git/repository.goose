@@ -153,7 +153,9 @@ fn owned_by_user(name: const u8[:]) -> bool {
 
 fn apply_settings(repo: Repo&, config: Config&, trusted: bool) {
     let names,has_names = config_string(config,"gitoxide.core.refsNamespace");
-    if has_names && names.len > 0 {
+    var scope: u8[>..] = [];
+    format(scope,"refs/",names);
+    if has_names && valid_ref_name(scope) {
         for part in split(names,'/') { format(repo.ref_prefix,"refs/namespaces/",part,"/"); }
     }
     let limit,has_limit = config_string(config,"gitoxide.objects.allocLimit");

@@ -157,7 +157,35 @@ def check_fixtures(args, scratch):
             recorded.write_text("\n".join(lines) + "\n")
         elif difference := first_difference(recorded.read_text().splitlines(), lines):
             failures.append(f"{folder.name}: {difference}")
-    return failures + check_storage(args, scratch), parses
+    return failures + check_storage(args, scratch) + check_damage(args, scratch), parses
+
+
+# Changes to a grammar that once stopped the program or kept it busy.
+DAMAGE = {
+    "html": [257, 3040, 24103, 70271, 107715],
+    "json": [6, 320, 54767],
+    "ungrammar": [1454, 33792, 43601],
+    "varlink": [69, 35622, 55119],
+}
+
+
+def check_damage(args, scratch):
+    """A damaged grammar is refused or finishes, whatever the result."""
+    failures = []
+    for name, changes in DAMAGE.items():
+        folder = FIXTURES / name
+        sample, = folder.glob("sample.*")
+        lines = [f"open {sample}", "damage 0 1500", *(f"damage {change} {change + 1}" for change in changes)]
+        script = scratch / f"{name}-damage"
+        script.write_text("\n".join(lines) + "\n")
+        try:
+            output = goose(args.binary, folder / "src", script)
+        except (RuntimeError, subprocess.TimeoutExpired) as error:
+            failures.append(f"damage: {name}: {error}")
+            continue
+        if sum(line.startswith("valid") for line in output) != len(lines) - 1:
+            failures.append(f"damage: {name}: {output}")
+    return failures
 
 
 def check_storage(args, scratch):

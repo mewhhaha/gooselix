@@ -112,6 +112,12 @@ fn below(file: const u8[:], dir: const u8[:]) -> bool {
     dir.len == 0 || (file.len > dir.len && file[dir.len] == '/' && starts_with(file,dir))
 }
 
+// A damaged index can name files outside the worktree. gix fails there.
+fn climbs(file: const u8[:]) -> bool {
+    for part in split(file,'/') { if part == ".." { return true; } }
+    false
+}
+
 // Make dir current and return its descriptor or a negative Linux error.
 fn enter_directory(w: Worktree&, dir: const u8[:]) -> i64 {
     if dir == w.dir { return w.steps[w.steps.len-1].fd; }
@@ -125,7 +131,7 @@ fn enter_directory(w: Worktree&, dir: const u8[:]) -> i64 {
         let start = if w.dir.len == 0 { 0 } else { w.dir.len+1 };
         let slash = index(dir[start..],'/');
         let end = if slash < 0 { dir.len } else { start+slash };
-        let fd = unix::hx_enter_at(dir[start..end],w.steps[w.steps.len-1].fd);
+        let fd = if climbs(dir[start..end]) { EIO } else { unix::hx_enter_at(dir[start..end],w.steps[w.steps.len-1].fd) };
         if fd < 0 {
             w.missing.clear();
             w.missing.append(dir[..end]);
@@ -254,7 +260,7 @@ fn compare_entry(w: Worktree&, f: Filters&, s: AttributeStack&, repo: Repo&, map
                  file: const u8[:], e: IndexEntry, written: i64) -> Check {
     let parent = enter_directory(w,parent_dir(file));
     var stat = FileStat {};
-    let status = if parent < 0 { parent } else { stat_file(parent,file_name(file),stat) };
+    let status = if parent < 0 { parent } else if climbs(file_name(file)) { EIO } else { stat_file(parent,file_name(file),stat) };
     if status < 0 { return if gone(status) { Check.Removed } else { Check.Failed }; }
     let found = stat.mode & MODE_TYPE;
     if found == MODE_TREE { return if e.mode & MODE_TYPE == MODE_COMMIT { Check.Module } else { Check.Removed }; }

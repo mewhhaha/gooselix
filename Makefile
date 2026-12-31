@@ -111,8 +111,8 @@ SUITES := tests/xtask.py tests/pgo.py tests/history_changes.py tests/core_walk.p
           tests/dap_templates.py tests/dap_progress.py tests/dap_threads.py tests/dap_breakpoints.py \
           tests/dap_positions.py tests/dap_variables.py tests/dap_packets.py tests/services/words.py \
           tests/services/hunks.py tests/services/diagnostic_sources.py tests/services/git_filters.py \
-          tests/services/git_store.py tests/services/git_library.py tests/services/git_clean.py \
-          tests/services/rename_similarity.py tests/services/snippets.py tests/services/integration.py \
+          tests/services/git_store.py tests/services/git_damage.py tests/services/git_library.py \
+          tests/services/git_clean.py tests/services/rename_similarity.py tests/services/snippets.py tests/services/integration.py \
           tests/services/debug_sessions.py tests/services/workspace_edits.py \
           tests/services/language_commands.py tests/services/completion_menu.py \
           tests/services/initialize_roots.py tests/services/save_kinds.py tests/services/file_watchers.py \
@@ -137,7 +137,7 @@ tests/health.py: SUITE_ARGS = --quick --binary $(BUILD)/hx
 tests/buffers.py: SUITE_ARGS = --quick
 tests/dap_types.py: SUITE_ARGS = --binary $(BUILD)/test_dap_types
 tests/lsp_arguments.py tests/lsp_files.py tests/lsp_progress.py tests/lsp_client_requests.py: SUITE_ARGS = --binary $(BUILD)/test_services
-tests/services/git_filters.py tests/services/git_store.py: SUITE_ARGS = --binary $(BUILD)/test_store
+tests/services/git_filters.py tests/services/git_store.py tests/services/git_damage.py: SUITE_ARGS = --binary $(BUILD)/test_store
 tests/services/git_library.py tests/services/git_clean.py tests/services/rename_similarity.py: SUITE_ARGS = --binary $(BUILD)/test_git
 tests/services/review.py: SUITE_ARGS = --editor $(BUILD)/hx
 SUITE_ENV := GOOSELIX_XTASK="$(abspath $(BUILD)/xtask)" GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/test_services)" \

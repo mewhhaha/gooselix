@@ -282,7 +282,7 @@ recursive fn initialize_elements(u: Unit&, target: Target&, ty: i64, offset: i64
             last = if accept(u,ELLIPSIS) { integer_constant(u,ternary(u)) } else { index };
             expect(u,']');
         }
-        if last < index || (count >= 0 && last >= count) || last >= MAX_DATA { fail(u,"array index out of range"); }
+        if index < 0 || last < index || (count >= 0 && last >= count) || last >= MAX_DATA { fail(u,"array index out of range"); }
         let start = u.at;
         for i in index..last+1 {
             u.at = start;
@@ -302,6 +302,8 @@ recursive fn initialize_designated(u: Unit&, target: Target&, first: i64, start:
         if at(u,'[') && kind_of(u,ty) == ARRAY {
             u.at += 1;
             let index = integer_constant(u,ternary(u));
+            let count: i64 = u.types[ty].count;
+            if index < 0 || (if count >= 0 { index >= count } else { index >= MAX_DATA }) { fail(u,"array index out of range"); }
             expect(u,']');
             ty = base_of(u,ty);
             offset += index*size_of(u,ty);

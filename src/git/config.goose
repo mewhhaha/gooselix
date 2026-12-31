@@ -37,6 +37,10 @@ root struct Config {
 }
 
 let INCLUDE_DEPTH: i64 = 10;
+// Files that include each other more than once multiply at every level.
+let INCLUDE_LIMIT = 1 << 22;
+// What a file counts for besides its size, because each one moves sections.
+let INCLUDE_COST = 1 << 10;
 let LARGEST: i64 = 0x7fffffffffffffff;
 
 fn clear_config(c: Config&) {
@@ -433,6 +437,8 @@ fn xdg_file(name: const u8[:], out: u8[>..]&) -> bool {
 }
 
 root struct IncludeContext {
+    // How much the included files have contained so far.
+    size: i64 = 0,
     git_dir: u8[>..] = [],
     branch: u8[>..] = [],
     file: u8[>..] = [],
@@ -555,6 +561,8 @@ recursive fn resolve_includes(c: Config&, from: i64, search: i64, depth: i64, x:
             if !path::regular(path::metadata(file)) { continue; }
             text.clear();
             if read_all(file,text) < 0 { return include_failure(c,s,"Could not read included configuration"); }
+            x.size += text.len+file.len+INCLUDE_COST;
+            if x.size > INCLUDE_LIMIT { return include_failure(c,s,"Too much included configuration"); }
             let start = c.sections.len;
             if !parse_config(c,text,file,s.source,s.trusted) { return false; }
             if !resolve_includes(c,start,from,depth+1,x) { return false; }
@@ -776,13 +784,20 @@ fn safe_directory(c: const Config&, name: const u8[:]) -> bool {
 }
 
 // The user can list repositories whose configuration is safe despite the
-// trust they were opened with. External filters still need the workspace.
+// trust they were opened with.
 fn trust_safe_directories(c: Config&, dir: const u8[:]) {
     let safe = safe_directory(c,dir);
+    // All sections of a file share its name.
+    var checked = -1;
+    var trusted = false;
     for i in c.sections.len {
         let s = c.sections[i];
         if trusted_section(s) || s.file == s.file_end { continue; }
-        let file = section_file(c,s);
-        if (safe && path::in_tree(file,dir)) || safe_directory(c,file) { c.sections[i].trusted = true; }
+        if s.file != checked {
+            let file = section_file(c,s);
+            checked = s.file;
+            trusted = (safe && path::in_tree(file,dir)) || safe_directory(c,file);
+        }
+        if trusted { c.sections[i].trusted = true; }
     }
 }

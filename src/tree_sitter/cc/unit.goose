@@ -190,6 +190,7 @@ root struct Unit {
     cplusplus: bool = false,
     error: u8[>..] = [],
     include_dir: u8[>..] = [],
+    source_root: u8[>..] = [],      // what includes may reach, if not empty
 
     text: u8[>..] = [],
     files: File[>..] = [],

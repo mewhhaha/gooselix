@@ -154,7 +154,8 @@ fn accept(p: Parser&, version: i64, lookahead: u64) {
 // the root.
 fn root_from(p: Parser&, trees: const u64[:]) -> u64 {
     var at = trees.len-1;
-    while has(p.f,trees[at],EXTRA) { at -= 1; }
+    // Only a damaged grammar accepts nothing but extras.
+    while at > 0 && has(p.f,trees[at],EXTRA) { at -= 1; }
     let start = trees[at];
     p.w.trees.clear();
     p.w.trees.append(trees[..at]);

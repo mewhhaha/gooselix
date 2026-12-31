@@ -9,14 +9,17 @@ import tree_sitter.cc.unit;
 import tree_sitter.cc.tokens;
 import tree_sitter.cc.headers;
 
-const MAX_INCLUDES = 64;
+const MAX_INCLUDES = 64;        // at a time
+const MAX_FILES = 4096;         // in all, because files can include each other twice
 const MAX_PARAMETERS = 64;
 const MAX_EXPANSION = 1 << 22;
+const MAX_NESTING = 256;        // of brackets, as in clang
 
 // ---- files ---------------------------------------------------------------
 
 fn open_file(u: Unit&, name: const u8[:], text: const u8[:]) {
     if u.open_files.len >= MAX_INCLUDES { fail_at(u,Token {},"includes are nested too deeply"); }
+    if u.files.len >= MAX_FILES { fail_at(u,Token {},"too many includes"); }
     let at = load_text(u,text);
     // The text ends in a line break and three zeros, for lookahead.
     let past = u.text.len-3;
@@ -37,6 +40,7 @@ fn include_path(u: Unit&, spelled: const u8[:]) -> bool {
     // The runtime opens no path with `..` in it.
     var file: u8[>..] = [];
     if !path::canonicalize(spelled,file) { return false; }
+    if u.source_root.len > 0 && !path::in_tree(file,u.source_root) { return false; }
     if read_once(u,file) { return true; }
     var text: u8[>..] = [];
     if !file_exists(file) || !read_file(file,text) { return false; }
@@ -435,11 +439,13 @@ fn substitute(u: Unit&, entry: Macro, name: Token, raw: const Span[:], full: con
 }
 
 fn insert(u: Unit&, token: Token, paste: bool) {
+    if u.expanded.len > MAX_EXPANSION { fail_at(u,token,"macro expansion is too large"); }
     if !paste { u.expanded.push(token); return; }
     let left = u.expanded.pop();
     if left.kind == PLACEMARKER { u.expanded.push(token); return; }
     if token.kind == PLACEMARKER { u.expanded.push(left); return; }
     let at = u.text.len;
+    make_room(u,left.len+token.len);
     u.text.append(spelling(u,left));
     u.text.append(spelling(u,token));
     let past = u.text.len;
@@ -459,6 +465,7 @@ fn stringify(u: Unit&, span: Span, hash: Token) -> Token {
         let token = u.pool[i];
         if i > span.first && token.flags & AFTER_SPACE != 0 { u.text.push(' '); }
         let quoted = token.kind == STRING || token.kind == CHARACTER;
+        make_room(u,token.len);
         for ch in spelling(u,token) {
             if quoted && (ch == '"' || ch == '\\') { u.text.push('\\'); }
             u.text.push(ch);
@@ -609,7 +616,7 @@ fn integer_text(text: const u8[:]) -> i64 {
 
 fn preprocess(u: Unit&, file: const u8[:]) {
     var text: u8[>..] = [];
-    if !read_file(file,text) { fail_at(u,Token {},"cannot read the scanner"); }
+    if !path::regular(path::metadata(file)) || !read_file(file,text) { fail_at(u,Token {},"cannot read the scanner"); }
     predefine(u,"__STDC__","1");
     predefine(u,"__STDC_VERSION__","201112L");
     predefine(u,"__STDC_HOSTED__","1");
@@ -623,8 +630,14 @@ fn preprocess(u: Unit&, file: const u8[:]) {
     predefine(u,"__CHAR_BIT__","8");
     if u.cplusplus { predefine(u,"__cplusplus","201402L"); }
     open_file(u,file,text);
+    var depth = 0;
     loop {
         let token = next_expanded(u);
+        if token.kind == PUNCTUATION {
+            match token.word { '(', '[', '{' => { depth += 1; }, ')', ']', '}' => { depth -= 1; }, _ => {}, }
+            if depth > MAX_NESTING { fail_at(u,token,"brackets are nested too deeply"); }
+        }
+        if u.tokens.len > MAX_EXPANSION { fail_at(u,token,"the scanner is too large"); }
         u.tokens.push(token);
         if token.kind == END { break; }
     }

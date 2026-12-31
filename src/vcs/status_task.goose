@@ -147,6 +147,8 @@ fn collect_status(task: StatusTask&, wait: bool = false) -> bool {
             task.valid = code == 0;
             task.pid = -1;
         }
+        // The last row of a worker that failed can be incomplete.
+        if !task.valid { task.rows.clear(); }
         stop_status(task);
         task.complete = true;
     }

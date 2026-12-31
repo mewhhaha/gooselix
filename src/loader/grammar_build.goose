@@ -18,8 +18,9 @@ fn command(program: const u8[:], args: const u8[:], dir: const u8[:], data: cons
     var err: u8[>..] = [];
     let status = proc::run(program,args,dir,data,out,err);
     if status == 0 { return true; }
-    print(program," failed (",status,") ",trim(err));
-    false
+    var what: u8[>..] = [];
+    format(what,program," failed (",status,") ");
+    complain(what,trim(err))
 }
 
 fn execute(program: const u8[:], args: const u8[:], dir: const u8[:], data: const u8[:] = "") -> bool {
@@ -102,6 +103,12 @@ fn publish_build(tmp: const u8[:], output: const u8[:], stamp_path: const u8[:],
     return write_file_atomic(stamp_path,stamp);
 }
 
+fn failed_build(source: const Source&, reason: const u8[:]) -> bool {
+    var what: u8[>..] = [];
+    format(what,source.name,": ");
+    complain(what,reason)
+}
+
 fn build(source: const Source&, dir: const u8[:], dest: const u8[:]) -> bool {
     var src: u8[>..] = [];
     path::join(dir,source.subpath,src);
@@ -109,7 +116,7 @@ fn build(source: const Source&, dir: const u8[:], dest: const u8[:]) -> bool {
     src.append("src");
     var parser: u8[>..] = [];
     path::join(src,"parser.c",parser);
-    if !file_exists(parser) { print("Missing ",parser,". Run -g fetch first"); return false; }
+    if !file_exists(parser) { parser.append(". Run -g fetch first"); return complain("Missing ",parser); }
     var output: u8[>..] = [];
     format(output,dest,"/",source.name,".tsg");
     var base: u8[>..] = [];
@@ -135,9 +142,9 @@ fn build(source: const Source&, dir: const u8[:], dest: const u8[:]) -> bool {
     var language = language::Language {};
     var data: u8[>..] = [];
     var error: u8[>..] = [];
-    if !cc::read_grammar(src,language,error) { print(source.name,": ",error); return false; }
+    if !cc::read_grammar(src,language,error,header_root) { return failed_build(source,error); }
     language::encode(language,data);
-    if !language::decode(language,data) { print(source.name,": the grammar is inconsistent"); return false; }
+    if !language::decode(language,data) { return failed_build(source,"the grammar is inconsistent"); }
     let tmp = temporary(output);
     if !write_file(tmp,data) { let _ = delete_file(tmp); return false; }
     return publish_build(tmp,output,stamp_path,stamp);
@@ -175,7 +182,9 @@ fn run_parallel(action: const u8[:], plan: const Plan&, filter: const u8[:],
             print(action," ",source.name);
             flush_stdout();
             var fd: i32[1] = [-1];
-            let pid = if jobs > 1 { unix::hx_writer_start(fd[..]) } else { -1 };
+            // Also for a single job, so that sources which exhaust the
+            // compiler do not end the whole command.
+            let pid = unix::hx_writer_start(fd[..]);
             if pid == 0 {
                 // Grammar commands run before editor services start. Keep
                 // wtime's preopened directories for read_file and stat.
@@ -200,7 +209,9 @@ fn run_parallel(action: const u8[:], plan: const Plan&, filter: const u8[:],
                 active[keep] = job;
                 keep += 1;
             } else if code != 0 {
-                print(action," failed for ",plan.grammars[job.grammar].name);
+                let source .= plan.grammars[job.grammar];
+                if code > 128 { print(source.name,": stopped by signal ",code-128,". The sources may be nested too deeply"); }
+                print(action," failed for ",source.name);
                 failed += 1;
             }
         }

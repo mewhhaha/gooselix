@@ -110,10 +110,13 @@ fn close_file(repo: Repo&, file: StoreFile&) {
     repo.open_files--;
 }
 
-// Repositories can have more packs than a process has descriptors.
+// Repositories can have more packs than a process has descriptors. Only a
+// multi-pack-index can be another file when it is opened again.
 fn close_oldest(repo: Repo&) {
     var oldest = repo.clock+1;
-    for &index in repo.indexes { if index.file.fd >= 0 { oldest = min(oldest,index.file.used); } }
+    for &index in repo.indexes {
+        if index.file.fd >= 0 && index.format != IndexFormat.Multi { oldest = min(oldest,index.file.used); }
+    }
     for &pack in repo.packs { if pack.fd >= 0 { oldest = min(oldest,pack.used); } }
     for &index in repo.indexes { if index.file.used == oldest { close_file(repo,index.file); } }
     for &pack in repo.packs { if pack.used == oldest { close_file(repo,pack); } }

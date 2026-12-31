@@ -11,6 +11,8 @@ import git.repository;
 import git.tree;
 import binary;
 import vcs.baseline;
+import vcs.status;
+import vcs.status_task;
 import platform.linux;
 
 fn inflate_file(name: const u8[:], size: i64, repeat: i64) {
@@ -215,6 +217,26 @@ fn convert_files(dir: const u8[:]) {
     write_stdout(out);
 }
 
+// Read everything that the editor would read of a repository that may be
+// damaged, in this process, so that a trap or a hang shows. Print the rows
+// of the status and the size of the baseline.
+fn survey(dir: const u8[:], file: const u8[:], trusted: bool) {
+    var root: u8[>..] = [];
+    var error: u8[>..] = [];
+    var rows: u8[>..] = [];
+    let found = vcs::for_each_changed_file(dir,trusted,root,error) { change => vcs::append_row(change,rows) };
+    print(if found { "status" } else { "no status" },if error.len > 0 { ": " } else { "" },error);
+    vcs::status_rows(rows) { change =>
+        print(vcs::label(change.staged),"\t",vcs::label(change.unstaged),"\t",change.path);
+        true
+    };
+    var base: u8[>..] = [];
+    var branch: u8[>..] = [];
+    let known = vcs::find_baseline(file,trusted,base) { name => branch.append(name) };
+    if known { print("baseline ",base.len); }
+    if branch.len > 0 { print("branch ",branch); }
+}
+
 fn main() {
     let av = args();
     if av.len > 3 && av[1] == "inflate" {
@@ -225,6 +247,7 @@ fn main() {
     if av.len == 2 && av[1] == "baselines" { print_baselines(); }
     if av.len == 3 && av[1] == "convert" { convert_files(av[2]); }
     if av.len == 5 && av[1] == "describe" { describe(av[2],av[3] == "yes",av[4]); }
+    if av.len == 5 && av[1] == "survey" { survey(av[2],av[3],av[4] == "yes"); }
     if av.len == 3 && av[1] == "index" { list_index(av[2]); }
     if av.len == 3 && av[1] == "tree" { list_tree(av[2]); }
     if av.len == 4 && av[1] == "objects" { print_objects(av[2],av[3]); }

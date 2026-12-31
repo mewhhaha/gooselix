@@ -15,8 +15,11 @@ const MEMORY = 1 << 26;             // a power of two, for cheap checks
 const REGISTERS = 1 << 16;
 const CALL_DEPTH = 1 << 12;
 // Jumps back and calls in one scan. A scan of a large file advances every
-// few steps, so this only ends one that goes nowhere.
-const STEPS = 1 << 28;
+// few steps, so this only ends one that goes nowhere. It takes about as long
+// as the editor allows for a parse.
+const STEPS = 1 << 26;
+// What the memory functions may touch in one call of the scanner.
+const MAX_TOUCHED = 1 << 30;
 // The heap grows in steps, and some of it stays mapped past the last block:
 // scanners exist that read a little too far without harm.
 const HEAP_STEP = 1 << 16;
@@ -79,7 +82,7 @@ struct Image {
 const IMAGES = 1 << 12;
 const IMAGE_SLOTS = 1 << 15;
 const LEAST_IMAGE_STATE = 64;       // shorter ones are quick to deserialize
-const IMAGE_STEP = 256;             // bytes that are saved in the time of a step
+const IMAGE_STEP = 64;              // bytes that are saved in the time of a step
 const PAGE = 1 << 12;
 const MAX_PAGES = 64;
 const IMAGE_LIMIT = 1 << 25;
@@ -273,10 +276,12 @@ fn for_blocks<F>(s: Scanner&, first: i64) {
 
 // ---- library -------------------------------------------------------------
 
+fn touch(size: i64) -> bool { touched += size; touched <= MAX_TOUCHED }
+
 fn text_length(at: i64) -> i64, bool {
     if !mapped(at,1) { return 0, false; }
     let end = position(memory[at..code::LEXER_BASE+room],0);
-    return end, end >= 0;
+    return end, end >= 0 && touch(end);
 }
 
 fn order(a: u8, b: u8) -> i64 { (a as i64)-b }
@@ -292,7 +297,7 @@ fn compare_text(a: i64, b: i64, size: i64) -> i64, bool {
         if !mapped(a+i,1) || !mapped(b+i,1) { return 0, false; }
         let x = memory[a+i];
         let y = memory[b+i];
-        if x != y || x == 0 { return order(x,y), true; }
+        if x != y || x == 0 { return order(x,y), touch(i); }
     }
     return 0, true;
 }
@@ -320,16 +325,18 @@ inline fn upper(ch: i64) -> i64 { if ch >= 'a' && ch <= 'z' { ch-32 } else { ch 
 // Runs a native function on the arguments a, b and c. False on a fault.
 fn native(s: Scanner&, l: sitter::Lexer&, index: i64, a: i64, b: i64, c: i64) -> i64, bool {
     match index {
-        code::MALLOC => { return allocate(s,a), true; },
+        // Finding the size class takes about as long as this many bytes.
+        code::MALLOC => { return allocate(s,a), touch(256); },
         code::CALLOC => {
             if a < 0 || b < 0 || (b > 0 && a > MEMORY/b) { return 0, true; }
             let at = allocate(s,a*b);
+            if !touch(a*b) { return 0, false; }
             if at != 0 { fill(memory[at..at+a*b],0); }
             return at, true;
         },
         code::REALLOC => {
             if a != 0 && !is_block(s,a,LIVE) { return 0, false; }
-            return reallocate(s,a,b), true;
+            return reallocate(s,a,b), touch(max(b,0));
         },
         code::FREE => {
             if a == 0 { return 0, true; }
@@ -338,21 +345,21 @@ fn native(s: Scanner&, l: sitter::Lexer&, index: i64, a: i64, b: i64, c: i64) ->
             return 0, true;
         },
         code::MEMCPY, code::MEMMOVE => {
-            if !mapped(a,c) || !mapped(b,c) { return 0, false; }
+            if !mapped(a,c) || !mapped(b,c) || !touch(c) { return 0, false; }
             if c > 0 { note_write(a); memory[a..a+c].move_from(memory[b..b+c]); }
             return a, true;
         },
         code::MEMSET => {
-            if !mapped(a,c) { return 0, false; }
+            if !mapped(a,c) || !touch(c) { return 0, false; }
             if c > 0 { note_write(a); fill(memory[a..a+c],b as! u8); }
             return a, true;
         },
         code::MEMCMP => {
-            if !mapped(a,c) || !mapped(b,c) { return 0, false; }
+            if !mapped(a,c) || !mapped(b,c) || !touch(c) { return 0, false; }
             return compare_memory(a,b,c), true;
         },
         code::MEMCHR => {
-            if !mapped(a,c) { return 0, false; }
+            if !mapped(a,c) || !touch(c) { return 0, false; }
             let at = if c > 0 { position(memory[a..a+c],b as! u8) } else { -1 };
             return if at < 0 { 0 } else { a+at }, true;
         },
@@ -371,7 +378,7 @@ fn native(s: Scanner&, l: sitter::Lexer&, index: i64, a: i64, b: i64, c: i64) ->
             let result, ok = compare_text(a,b,limit);
             return result, ok;
         },
-        code::STRNCPY => { return a, copy_text(a,b,c); },
+        code::STRNCPY => { return a, copy_text(a,b,c) && touch(c); },
         code::TOLOWER, code::TOWLOWER => { return lower(a), true; },
         code::TOUPPER, code::TOWUPPER => { return upper(a), true; },
         // Scanners call these through the pointers in the TSLexer, mostly in a
@@ -414,6 +421,7 @@ inline fn in_set(value: i64, i: const code::Instruction&) -> bool {
 // The state of the machine while it does not run in `simple_code`.
 var window = 0;                     // register 0 of the current function
 var steps = 0;                      // left for this scan
+var touched = 0;                    // bytes, by memory functions
 var stack = 0;                      // first free address of the stack
 var depth = 0;                      // calls that have not returned
 // Whether the token ends at the lexer's position. It is told so when it is
@@ -797,6 +805,7 @@ fn run(s: Scanner&, l: sitter::Lexer&, entry: i64) -> i64 {
     stack = code::STACK_BASE;
     depth = 0;
     steps = STEPS;
+    touched = 0;
     note_position(l);
     var pc = entry;
     loop {
@@ -1103,7 +1112,7 @@ fn deserialize(lang: const language::Language&, s: Scanner&, bytes: const u8[:])
         registers[1] = if length > 0 { code::BUFFER_BASE } else { 0 };
         registers[2] = length;
         let _ = call(lang,s,language::SCAN_DESERIALIZE);
-        if keep && (STEPS-steps)*IMAGE_STEP > s.top-code::DATA_BASE { save_image(s); }
+        if keep && (STEPS-steps)*IMAGE_STEP+touched > s.top-code::DATA_BASE { save_image(s); }
     }
     is_changed = false;
 }
