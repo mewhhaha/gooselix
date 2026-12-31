@@ -29,6 +29,8 @@ root struct Markdown {
     values: bool = false,
     inline_text: bool = false,
     html_code: bool = false,
+    // The pending row has events, although they may add no text.
+    started: bool = false,
     measured_rows: i64 = 0,
     text: u8[>..] = [],
     spans: Highlight[>..] = [],
@@ -170,11 +172,20 @@ fn md_text(doc: Markdown&, theme: const Theme&, text: const u8[:], style: Style,
     md_styled(doc,theme,text[start..],style);
 }
 
-fn md_code_span(doc: Markdown&, theme: const Theme&, source: const u8[:]) {
+// Each byte of a line break becomes a space, two for the breaks in returns.
+// Offset is the position of source in the text that returns refers to.
+fn md_code_span(doc: Markdown&, theme: const Theme&, source: const u8[:], offset: i64, returns: const i64[:]) {
     var normalized: u8[>..] = [];
     if find(source,"\n") >= 0 {
-        normalized.append(source);
-        for &c in normalized { if c == '\n' { c = ' '; } }
+        var next = 0;
+        while next < returns.len && returns[next] < offset { next++; }
+        for c,i in source {
+            normalized.push(if c == '\n' { ' ' } else { c });
+            if next < returns.len && returns[next] == offset+i {
+                normalized.push(' ');
+                next++;
+            }
+        }
     }
     let item = if normalized.len > 0 { normalized[..] } else { source };
     let style = get_style(theme,"markup.raw.inline");
@@ -186,7 +197,7 @@ fn md_code_span(doc: Markdown&, theme: const Theme&, source: const u8[:]) {
 // Paired link events keep nested images on the same style stack as
 // emphasis. The label contents have already been tokenized once.
 fn inline_markdown(doc: Markdown&, theme: const Theme&, text: const u8[:], base: Style,
-                   indent: i64, open_heading: bool) {
+                   indent: i64, open_heading: bool, offset: i64, returns: const i64[:]) {
     var tokens: InlineToken[>..] = [];
     var pairs: EmphasisPair[>..] = [];
     var styles: Style[>..] = [];
@@ -220,7 +231,8 @@ fn inline_markdown(doc: Markdown&, theme: const Theme&, text: const u8[:], base:
                 pair = matched.inner;
             }
         } else if token.event == InlineEvent.Code {
-            md_code_span(doc,theme,text[start+token.value..end-token.value]);
+            let first = start+token.value;
+            md_code_span(doc,theme,text[first..end-token.value],offset+first,returns);
         } else if token.event == InlineEvent.Link || token.event == InlineEvent.Image {
             style = normal;
             styles.push(style);
@@ -315,7 +327,7 @@ fn markdown_code(doc: Markdown&, theme: const Theme&, source: const u8[:], tag: 
 }
 
 fn md_pending(doc: Markdown&, pending: Markdown&, force: bool) -> bool {
-    if !force && pending.text.len == 0 { return false; }
+    if !force && !pending.started && pending.text.len == 0 { return false; }
     let start = doc.text.len;
     for span in pending.spans {
         var next = span;
@@ -327,6 +339,7 @@ fn md_pending(doc: Markdown&, pending: Markdown&, force: bool) -> bool {
     doc.text.push('\n');
     pending.text.clear();
     pending.spans.clear();
+    pending.started = false;
     true
 }
 
@@ -402,6 +415,8 @@ fn md_render_blocks(doc: Markdown&, theme: const Theme&, plan: const MarkdownBlo
             if pending.text.len == 0 { md_prefix(pending,depth); }
             if ev.value != 0 { pending.html_code = ev.value > 0; }
             append_markdown(pending,content,raw);
+            // The CRLF of a tag is an event that shows nothing in this row.
+            if content.len > 0 { pending.started = true; }
         } else if kind == BlockKind.Code {
             md_completed(doc,pending);
             if pending.text.len == 0 { md_prefix(pending,depth); }
@@ -428,7 +443,7 @@ fn md_render_blocks(doc: Markdown&, theme: const Theme&, plan: const MarkdownBlo
             }
             let tight = kind == BlockKind.Paragraph && ev.list >= 0 && !plan.lists[ev.list].loose;
             if !tight && pending.text.len == 0 { md_prefix(pending,depth); }
-            inline_markdown(pending,theme,content,style,depth,ev.open_heading);
+            inline_markdown(pending,theme,content,style,depth,ev.open_heading,ev.first,plan.returns);
             if !tight {
                 let _ = md_pending(doc,pending,depth > 0);
                 doc.text.push('\n');

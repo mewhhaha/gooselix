@@ -277,8 +277,8 @@ Nonempty output appears as a fenced shell code block. It opens at
 column two and shifts left when needed. It follows the cursor when
 the cursor changes screen rows. It uses the same border and
 scrolling controls as hover. Code blocks expand each tab to four spaces.
-Control bytes such as ESC and backspace appear as visible symbols so
-command output cannot change the terminal state.
+As in Helix, control bytes such as ESC and backspace take no cell and never
+reach the terminal, so command output cannot change its state.
 
 In Insert mode, `Ctrl-x` requests completion. Use `Ctrl-n` and `Ctrl-p`
 to select a suggestion. The menu shows up to ten rows at once and keeps
@@ -337,7 +337,16 @@ can reuse the completion documentation. Each cache retains up to 4 MiB
 of content, styles and line breaks. Theme, syntax and color settings
 invalidate the cached content. A resize reflows it.
 The `editor.popup-border` choices are `"none"`, `"all"`, `"menu"`, and
-`"popup"`. Very small viewports omit borders to conserve space.
+`"popup"`. As in Helix, a popup in an area of up to three rows or columns
+has no border.
+
+A line ending in CRLF adds a blank row to a code block, and a line break
+inside inline code shows as two spaces. Helix displays both this way
+because the Markdown parser reports the line feed separately.
+
+Pasted text goes to a prompt or picker. The workspace trust and language
+server action dialogs ignore it. Helix passes it to the editor underneath,
+where it would change the document while the question is open.
 
 ## Opening files and links
 
@@ -762,6 +771,20 @@ to use the latest helper.
 
 ## Verification and limits
 
+- `python3 -B tests/frames.py` replays 46 sessions in a pseudo-terminal and
+  compares every cell, color, cursor shape and Kitty image on the screen
+  with 869 frames recorded from Helix. The sessions in
+  `tests/frame_cases.py` cover splits, scrolling, resizing, soft wrap,
+  gutters, the status line, pickers, prompts, completion and Markdown
+  popups, inline diagnostics, the file explorer, mouse input, themes,
+  color previews, cursor smear and shell output. `tests/frame_server.py`
+  is the language server they use. Neither editor loads grammars. After
+  adding a session, record it from a debug build of the fork with
+  `--record ../helix/target/debug/hx NAME`. `tests/frames.json` never holds
+  Gooselix output.
+- `python3 -B tests/prompt_paths.py` completes nested, quoted, escaped and
+  Unicode paths with Tab and Shift-Tab. It cancels or accepts each one and
+  checks the prompt, its cursor and the name of the opened file.
 - `make test` exercises the offline path, including input, rendering,
   previews, theme loading, clipping, split movement, and grammar settings.
   `tests/tui_cursor.py` independently decodes the generated Kitty packets
@@ -828,8 +851,8 @@ to use the latest helper.
   for 3,251 nested list, quote and code block examples, 1,168 cases
   covering block-level `<code>` tags and indentation in lists, 7,260
   heading and whitespace cases, 3,790 link definition and nested
-  inline cases, 3,925 reference labels and 8,502 inline link and
-  image cases. The inline parser uses a bracket stack, so nested
+  inline cases, 3,925 reference labels, 8,502 inline link and
+  image cases and 5,687 documents with CRLF line endings. The inline parser uses a bracket stack, so nested
   images and links need no recursive label rendering. A matched
   link disables open links around it and leaves images active.
   The label tests also check
@@ -839,7 +862,8 @@ to use the latest helper.
   These tests run offline using reference digests.
   Add `--reference-dir /path/to/target/debug/deps` to compare directly
   with Helix. This also checks 1,135 distinct pulldown-cmark 0.13.4
-  inputs from the Cargo cache and seven additional examples. Pass
+  inputs from the Cargo cache and seven additional examples, each with
+  LF and with CRLF. Pass
   `--spec` to select the parser's `tests/suite/spec.rs` file explicitly.
   If only that file is available, the parser corpus consists of its
   652 CommonMark examples. Adding `--helix ../helix` also
@@ -923,9 +947,45 @@ walker visits children iteratively and stops cycles that would parse the
 same language at the same offsets. Its layer and range tables each use up
 to 32 MiB or the build's document limit, whichever is smaller. On exhaustion
 it keeps complete layers already collected. Very large responses, incompatible grammars, and unsupported queries can fall back to
-lexical or structural behavior.
+lexical or structural behavior. A language defined in the user's
+configuration without a grammar stays plain, as in Helix.
 The integration suite covers a subset of the grammar catalog. Initial
 parsing of an opened document runs synchronously. The first jump deep into a
 long wrapped line must establish line breaks up to the target. Popup Markdown
-implements common documentation formatting, language-tagged code fences,
-and color previews. It covers a subset of CommonMark extensions.
+enables strikethrough as its only extension to CommonMark, as Helix does.
+Tables, footnotes and task lists appear as ordinary text.
+
+### Known differences from Helix
+
+These displays differ for the same input every time:
+
+- A two-cell character cut by the edge of a pane or popup is blank in
+  Gooselix. Helix can draw it across the edge.
+- A built-in language without an installed grammar gets the lexical colors
+  described above. Helix shows plain text.
+- With `max-wrap` set to 0 or 1, text continues after a wide word grapheme
+  where Helix stops drawing the line.
+- Path completion keeps the typed directory after quotes and backslashes,
+  as described under [Prompts and popups](#prompts-and-popups).
+- When `:goto` rejects its argument, Helix keeps the selection it saved for
+  the preview. Canceling a later `:goto` returns to that old selection.
+  Gooselix returns to the selection from before the canceled prompt.
+- Helix panics in windows of about three by five cells. Gooselix draws
+  what fits.
+
+These depend on timing or on the terminal, and are not gaps in the port:
+
+- Signature help and completion arrive from separate requests. Which one
+  is drawn first depends on the server.
+- The in-between frames of cursor smear and spinners depend on when the
+  editor wakes up. The final position and the path of the animation are
+  the same.
+- Output from a job that finishes while the editor exits may or may not
+  be shown.
+- Both editors use the keyboard protocol, colors, styled underlines and
+  Kitty images only after the terminal announces them. With `COLORTERM`
+  set but empty Helix also resets the background color on exit.
+  Gooselix disables automatic wrapping while it runs, which has no effect
+  on a frame.
+- Malformed UTF-8 from the terminal is dropped and the next key is kept.
+  An Escape directly before an arrow key's sequence counts as Alt.
