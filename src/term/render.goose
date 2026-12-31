@@ -198,6 +198,11 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
         let options = picker_preview_options(e);
         let id = picker_preview_doc(e);
         if id >= 0 { svc::decorate_diagnostics(f,e.docs[id].path); }
+        // Column widths only grow, and a reopened picker keeps them.
+        if f.picker_opened != e.picker_opened {
+            f.picker_opened = e.picker_opened;
+            f.picker_table.clear();
+        }
         tui::picker(f,e.title,e.query,e.filtered,e.choice,e.picker_total,e.picker_pos,
                     picker_preview_text(e),e.preview_name,e.preview_line,options,e.candidates.len,
                     e.picker == "global_search",e.picker_busy && e.picker_due < 0,e.picker_path,e.preview_last_line,

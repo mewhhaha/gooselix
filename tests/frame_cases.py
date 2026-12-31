@@ -186,9 +186,15 @@ CASES = {
         b"w", b"j", b"izz", ESC, b"v3l", ESC, b"x", b"d", b"u", config="lsp.display-inlay-hints = true\n"),
     "server popups": served(
         b" k", b"\x04", b"\x04", b"\x15", ESC, b" s", b"be", ESC, b"20j", b" h", b"l"),
+    "reopened server pickers": served(
+        b" s", b"be", b"\r", b" '", b"\x15", DOWN, ESC, b" '", ESC, b":new\r", b" '", DOWN, b"\r",
+        b" d", DOWN, b"\r", b" '", DOWN, b"\r", b" D", ESC, b" '", ESC, b" '"),
     "completion": served(
         b"o", b"al", b"\x0e", b"\x0e", b"\x0e", ESC, b"o", b"foo(", b"1,", ESC, b"ofoo ", ESC, b"o.", ESC,
         b"jllla", b"b\x7f\x7f", ESC, b"i", ESC),
+    "views of prompt commands": case(
+        b"ix\x1b", b"3G%", b":hsplit\r", b"\x17k", b":vsplit\r", b"l", b"ggd", b"ge", b":earlier\r", b"l",
+        b"\x1b\x1b;", b"vggy", b"ge", b":later\r", b":vsplit b.txt\r", size=(16, 60)),
     "locations on long lines": case(
         b"l", b":goto 1", ESC, b":goto 1\r", b" j", b"\x1b[B\r", b"h", b" /end", b"\r", b"h", b":goto 2\r",
         b"/end", ESC, b"/end\r", files=LONG, args=("long.txt:31:200",), size=(12, 40)),

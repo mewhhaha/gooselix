@@ -288,6 +288,7 @@ root struct Editor {
     popup_offset: i64 = 0,
     request: u8[>..] = [],
     request_arg: u8[>..] = [],
+    picker_opened: i64 = 0,
     last_picker: u8[>..] = [],
     last_title: u8[>..] = [],
     completion: bool = false,

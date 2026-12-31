@@ -28,6 +28,7 @@ import term.ui.line;
 import term.ui.picker_match;
 import term.ui.preview;
 import lsp.commands;
+import lsp.last_menu;
 import lsp.symbols;
 
 fn picker_begin(e: Editor&, kind: const u8[:], title: const u8[:]) {
@@ -57,6 +58,7 @@ fn picker_begin(e: Editor&, kind: const u8[:], title: const u8[:]) {
         e.registers.last_search = e.picker_reg;
     }
     e.picker_count = e.count;
+    e.picker_opened += 1;
     e.picker_pos = 0;
     e.picker_total = 0;
     e.picker_split = 0;
@@ -642,7 +644,10 @@ fn picker_command(e: Editor&, cmd: const u8[:]) -> bool {
     } else if cmd == "buffer_picker" { picker_buffers(e); }
     else if cmd == "jumplist_picker" { picker_jumps(e); }
     else if cmd == "last_picker" {
-        if e.last_picker.len == 0 { fail(e,"no last picker"); return true; }
+        if e.last_picker.len == 0 || (e.last_picker == "service" && !svc::reopen_menu()) {
+            fail(e,"no last picker");
+            return true;
+        }
         e.picker.clear();
         e.picker.append(e.last_picker);
         e.title.clear();
@@ -654,9 +659,8 @@ fn picker_command(e: Editor&, cmd: const u8[:]) -> bool {
 }
 
 fn hide_picker(e: Editor&) {
+    let dialog = e.service_dialog;
     e.service_dialog = false;
-    e.service_preview = false;
-    e.dynamic_symbols = false;
     e.last_picker.clear();
     cancel_scan();
     pick::cancel_preview();
@@ -665,7 +669,8 @@ fn hide_picker(e: Editor&) {
     e.picker_accept = -1;
     e.picker_register = false;
     e.last_title.clear();
-    if e.picker != "service" && e.picker_total <= 1000000 {
+    if !dialog && e.picker_total <= 1000000 {
+        if e.picker == "service" { svc::keep_menu(); }
         e.last_picker.append(e.picker);
         e.last_title.append(e.title);
     }

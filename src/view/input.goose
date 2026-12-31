@@ -334,9 +334,11 @@ fn decode(d: InputDecoder&, bytes: const u8[:], final: bool, key: u8[>..]&) -> i
         } else if bytes[1] != '_' || bytes[2] == 'G' { return read_report(d,bytes); }
     }
     // Traditional Alt-prefixed arrows are ESC followed by ESC [ <key>.
-    let alt = bytes.len >= 3 && bytes[1] == 27 && bytes[2] == '[';
+    // Any other ESC ESC is Alt-Escape, which termina reads as one Escape.
+    if bytes[1] == 27 && bytes.len == 2 && !final { return 0; }
+    let alt = bytes[1] == 27 && bytes.len > 2 && bytes[2] == '[';
     let start = if alt { 2 } else { 1 };
-    if bytes[start] == 27 { key.append("esc"); return 1; }
+    if bytes[start] == 27 { key.append("esc"); return 2; }
     if bytes[start] != '[' && bytes[start] != 'O' {
         let n = decode_char(bytes[start..], final, key, ALT, d.shifted_char);
         return if n == 0 { 0 } else { start + n };

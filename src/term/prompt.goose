@@ -153,6 +153,10 @@ fn finish_prompt(e: Editor&, commit: bool) {
     } else if kind == "command_mode" {
         if input.len > 0 && input != reg::get(previous,0) { let _ = reg::prepend(e.registers,':',input); }
         typed(e,input);
+        if keeps_view(input) {
+            e.follow = false;
+            e.tree.nodes[e.tree.focus].vp.refresh = tui::ViewRefresh.Preserve;
+        }
         e.prompt_goto = false;
         e.prompt_ranges.clear();
     } else if starts_with(kind,"shell_") {
@@ -163,6 +167,20 @@ fn finish_prompt(e: Editor&, commit: bool) {
         if !cmdline::expand(e,input,expanded,err) { fail(e,err); return; }
         shell_selections(e,expanded,kind);
     } else { request(e,kind,input); }
+}
+
+// A prompt does not end like a key with Editor::ensure_cursor_in_view.
+// These commands change the text, the cursor or the size of the view and
+// leave the scroll position to the next key.
+fn keeps_view(input: const u8[:]) -> bool {
+    let command,tail,_ = cmdline::split_command(input);
+    let id = keys::typed(command);
+    if id < 0 { return false; }
+    let name = keys::TYPABLE[id].name;
+    if name == "vsplit" || name == "hsplit" { return trim(tail).len == 0; }
+    name == "earlier" || name == "later" ||
+        ((starts_with(name,"clipboard-paste-") || starts_with(name,"primary-clipboard-paste-")) &&
+         !ends_with(name,"-replace"))
 }
 
 // The previewed line can have scrolled the view. Unlike a canceled search,
