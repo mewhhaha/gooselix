@@ -974,6 +974,8 @@ These displays differ for the same input every time:
 - With `max-wrap` set to 0 or 1, Helix stops at a wide word character in the
   last column of a row and leaves the rest of the pane or message blank.
   Gooselix shows the text.
+- When the configured theme lacks `ui.selection`, Helix starts with its
+  default theme but without syntax colors. Gooselix keeps the colors.
 - Path completion keeps the typed directory after quotes and backslashes,
   as described under [Prompts and popups](#prompts-and-popups).
 - Helix panics in windows of about three by five cells. Gooselix draws
