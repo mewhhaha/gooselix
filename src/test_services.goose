@@ -317,6 +317,16 @@ fn test_repository(dir: const u8[:]) {
     vcs::cancel_status(task);
     vcs::reap_jobs(true);
     assert(unix::hx_stop(scan,0) < 0 && !task.complete && task.rows.len == 0);
+    // A worker that fails in the middle of a row leaves none.
+    var fd: i32[1] = [-1];
+    task.pid = unix::hx_writer_start(fd[..]);
+    if task.pid == 0 {
+        let sent = vcs::send_part(fd[0],vcs::ROWS,"M");
+        unix::hx_writer_exit(if sent { 1 } else { 2 });
+    }
+    task.fd = fd[0];
+    while !vcs::collect_status(task) { sleep_ms(1); }
+    assert(!task.valid && task.rows.len == 0);
     vcs::start_status(svc::status_task,dir,false);
     svc::suspend_git();
     assert(svc::status_task.pid < 0 && svc::status_task.fd < 0 && vcs::retiring.len == 0);
