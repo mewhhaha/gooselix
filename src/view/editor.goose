@@ -237,7 +237,10 @@ root struct Editor {
     prompt_styles: walk::EntryKind[>..] = [],
     prompt_matches: reg::Span[>..] = [],
     prompt_dirty: bool = true,
-    prompt_goto: bool = false,
+    // Character positions to return to when :goto is canceled. As in Helix
+    // they outlive the prompt until a :goto succeeds or is canceled.
+    goto_ranges: hx::Range[>..] = [],
+    goto_primary: i64 = 0,
     prompt_theme: u8[>..] = [],
     prompt_options: u8[>..] = [],
     prompt_complete: i64 = -1,

@@ -196,8 +196,8 @@ fn read_command(primary: bool, out: u8[>..]&, err: u8[>..]&) -> bool {
         return false;
     }
     if kind == "custom" {
-        let i = if primary && selected.commands[2].end >= 0 { 2 } else { 0 };
-        return execute(bytes(storage,selected.commands[i]),bytes(storage,selected.args[i]),"",out,err);
+        // As in Helix, reading the primary selection ignores yank-primary.
+        return execute(bytes(storage,selected.commands[0]),bytes(storage,selected.args[0]),"",out,err);
     }
     if kind == "wayland" {
         return execute("wl-paste",if primary { "-p\0--no-newline" } else { "--no-newline" },"",out,err);

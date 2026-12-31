@@ -84,15 +84,39 @@ fn set_theme(e: Editor&, name: const u8[:], specified: bool, preview: bool) {
     }
 }
 
+// The first :goto since the last one that succeeded or was canceled keeps
+// the selection, even if its argument turns out to be invalid.
+fn remember_goto(e: Editor&) {
+    if e.goto_ranges.len > 0 { return; }
+    append_characters(active_text(e),e.ranges,e.goto_ranges);
+    e.goto_primary = e.primary;
+}
+
+fn cancel_goto(e: Editor&) {
+    if e.goto_ranges.len == 0 { return; }
+    if character_bytes(active_text(e),e.goto_ranges) {
+        e.ranges.clear();
+        e.ranges.append(e.goto_ranges);
+        e.primary = e.goto_primary;
+        normalize(e);
+        // The previewed line can have scrolled the view. Unlike a canceled
+        // search, it scrolls only as far as the old cursor needs.
+        e.follow = true;
+    }
+    e.goto_ranges.clear();
+}
+
 // Update moves the cursor without changing the jump list. Validation stores
 // the selection from before the first update, even after several digits.
 fn command_goto(e: Editor&, number: i64, preview: bool) {
-    if preview { e.prompt_goto = true; }
-    else if e.prompt_goto && e.prompt_ranges.len > 0 {
-        checkpoint(e);
-        let view = e.tree.focus;
-        let _ = remember(e.jumps[view],view,e.doc,e.prompt_ranges,e.prompt_primary);
-    } else { push_jump(e); }
+    if !preview {
+        if character_bytes(active_text(e),e.goto_ranges) {
+            checkpoint(e);
+            let view = e.tree.focus;
+            let _ = remember(e.jumps[view],view,e.doc,e.goto_ranges,e.goto_primary);
+        }
+        e.goto_ranges.clear();
+    }
     if number == 0 { return; }
     // The view follows every digit, not only the final line number.
     let pos = hx::line_pos(active_text(e),min(number-1,last_row(e)),e.docs[e.doc].revision);
@@ -254,6 +278,7 @@ fn typed(e: Editor&, line: const u8[:]) {
             message(e,if cmd == "earlier" { "Already at oldest change" } else { "Already at newest change" });
         } else { travel(e,if cmd == "earlier" { -steps } else { steps },true,time); }
     } else if cmd == "goto" {
+        remember_goto(e);
         let num,problem = cmdline::unsigned_number(arg);
         if problem.len > 0 { command_error(e,cmd,problem); return; }
         command_goto(e,num,false);

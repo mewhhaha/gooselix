@@ -347,6 +347,12 @@ CASES = {
     "completion": served(
         b"o", b"al", b"\x0e", b"\x0e", b"\x0e", ESC, b"o", b"foo(", b"1,", ESC, b"ofoo ", ESC, b"o.", ESC,
         b"jllla", b"b\x7f\x7f", ESC, b"i", ESC),
+    "wide hints and labels": served(
+        b"40l", b"3h", b"h", b"h", b"h", b"h", b"h", b"h", b":vs\r", b"40l", b"3h", b"h", b"h", b"h", b"oal", b"\x0e", b"\x0e",
+        languages=SERVER.replace('.py"', '.py", "wide"'), config="lsp.display-inlay-hints = true\n", size=(24, 27)),
+    "suggestions in every pane": served(
+        b":vs\r", b"oa", b"\x0e\x0e", b"\x0e", b"\x0e", b"\x10", ESC, b"h", b":hs\r", b"oal", b"\x0e", b"\x0e", b"x", b"\x17k",
+        size=(24, 80)),
     "completion below the mouse": served(
         b"oal", press(12, 5, DOWNWARD), b"\x0e", b"\x0e", press(12, 5, DOWNWARD), b"\x0e", b"\x03", ESC,
         b"oal", b"\x0e", press(12, 5, DOWNWARD) * 2, b"\x10", b"x", ESC, size=(14, 66)),
@@ -355,7 +361,7 @@ CASES = {
         b"\x1b\x1b;", b"vggy", b"ge", b":later\r", b":vsplit b.txt\r", size=(16, 60)),
     "locations on long lines": case(
         b"l", b":goto 1", ESC, b":goto 1\r", b" j", b"\x1b[B\r", b"h", b" /end", b"\r", b"h", b":goto 2\r",
-        b"/end", ESC, b"/end\r", files=LONG, args=("long.txt:31:200",), size=(12, 40)),
+        b"/end", ESC, b"/end\r", b":goto x\r", b"gg", b":goto 40", ESC, files=LONG, args=("long.txt:31:200",), size=(12, 40)),
     "statusline": case(
         *OPTION_TOUR, config='color-modes = true\npopup-border = "all"\n'
         'cursor-shape = { insert = "bar", normal = "block", select = "underline" }\n'
@@ -401,6 +407,14 @@ CASES = {
         b":primary-clipboard-paste-replace\r", b":clipboard-yank-join -\r", b":clipboard-paste-after\r",
         b":clipboard-paste-before\r", b":clipboard-paste-replace\r", b"u",
         files={"a.txt": b"one two\n  three four_five\n\nsix\n"}, config=UNBOUND_KEYS, size=(20, 80)),
+    "custom clipboard commands": case(
+        b'"*p', b"w", b'"+yw', b'"+yy', b'"*P', b"%", b'"*y', b'"*p', b":show-clipboard-provider\r", b":reg\r",
+        files={"a.txt": b"one two\n", "clip": b"CLIP", "prim": b"PRIM"}, size=(20, 80), config="""
+clipboard-provider.custom.yank = { command = "cat", args = ["clip"] }
+clipboard-provider.custom.paste = { command = "tee", args = ["clip"] }
+clipboard-provider.custom.yank-primary = { command = "cat", args = ["prim"] }
+clipboard-provider.custom.paste-primary = { command = "tee", args = ["prim"] }
+"""),
     "movements without keys": case(
         b"Q", ESC, b"5gg", b"Qb", b"Qb", b"Qa", b"Qd", b"Qc", b"9gg4wvQf", b"Qg", b"Qh", b"Qj", b"Qi", b"Qk", ESC, b"Zn",
         b"2Zn", b"3Zo", b"Zl", b"2Zl", b"Zm", b"2Zm", b"kvZq", b"Zp", b"*Zt", b"/", ESC, b"gg", b"vZr", ESC, b"Zs",

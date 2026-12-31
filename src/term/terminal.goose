@@ -423,6 +423,9 @@ fn present_frame(e: Editor&, tty: Terminal&, frame: tui::Frame&, out: u8[>..]&) 
         tui::mouse_capture(out,tty.mouse);
     }
     render(e,frame,tty.cols,tty.rows,out);
+    // A key makes the view follow the cursor once. Hints and colors that
+    // arrive afterwards can push the cursor out of the view, as in Helix.
+    e.follow = false;
     if !unix::write_all(tty.output,out) { return false; }
     if frame.graphics.placement_pending { tui::start_terminal_playback(frame.graphics,clock_ns()); }
     true

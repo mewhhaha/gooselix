@@ -95,39 +95,45 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
     let modified = hx::modified(doc.branch);
     let clip = opts.diagnostics.other_lines == 0 && svc::large_diagnostics();
     let height = max(1,node.area.height-1);
+    // The fork edits the document for a preview.
+    var edits: svc::Edit[>..] = [];
+    var replacement: u8[>..] = [];
+    var ranges: hx::Range[>..] = [];
+    var selected = -1;
+    if id == e.doc && e.completion && e.completion_selected >= 0 && e.config.preview_completion {
+        selected = svc::completion_preview(e.completion_selected,replacement,edits,ranges);
+    }
     if focused {
         let row = if clip { hx::line_number(active_text(e),cursor(e),doc.revision) } else { -1 };
         svc::decorate(f,doc.path,view,node.vp.top,height,row);
         if e.labels.len > 0 { tui::jump_labels(f,active_text(e),e.labels,e.alphabet); }
-        if e.completion && e.completion_selected >= 0 && e.config.preview_completion {
-            var edits: svc::Edit[>..] = [];
-            var replacement: u8[>..] = [];
-            var ranges: hx::Range[>..] = [];
-            let selected = svc::completion_preview(e.completion_selected,replacement,edits,ranges);
-            if edits.len > 0 {
-                // The fork edits the document for a preview.
-                let moved = e.menu_ranges.len > 0;
-                let from = if moved { e.menu_ranges[..] } else { e.ranges[..] };
-                tui::draw_completion_view(f,node.area,e.tree.nodes[view].vp,active_text(e),from,
-                                           if moved { e.menu_primary } else { e.primary },
-                                           file,mode_name(e.mode),true,true,opts,edits,replacement,ranges,selected,doc.path);
-                return;
-            }
+        if edits.len > 0 {
+            let moved = e.menu_ranges.len > 0;
+            let from = if moved { e.menu_ranges[..] } else { e.ranges[..] };
+            tui::draw_completion_view(f,node.area,e.tree.nodes[view].vp,active_text(e),from,
+                                       if moved { e.menu_primary } else { e.primary },
+                                       file,mode_name(e.mode),true,true,opts,edits,replacement,ranges,selected,doc.path);
+            return;
         }
         tui::draw_view(f,node.area,e.tree.nodes[view].vp,active_text(e),e.ranges,e.primary,
                        file,mode_name(e.mode),modified,true,opts,doc.path);
     } else {
         let index = state_index(e,view,id);
         var fallback: hx::Range[1] = [hx::point(0)];
-        let ranges = if index < 0 { fallback[..] } else { stored_ranges(e.views[index]) };
+        let own = if index < 0 { fallback[..] } else { stored_ranges(e.views[index]) };
         let primary = if index < 0 { 0 } else { e.views[index].primary };
         let text = if e.doc == id { active_text(e)[..] } else { stored_text(doc) };
-        let row = if clip && primary >= 0 && primary < ranges.len {
-            hx::line_number(text,hx::cursor(text,ranges[primary]),doc.revision)
+        let row = if clip && primary >= 0 && primary < own.len {
+            hx::line_number(text,hx::cursor(text,own[primary]),doc.revision)
         } else { -1 };
         svc::decorate(f,doc.path,view,node.vp.top,height,row);
-        tui::draw_view(f,node.area,e.tree.nodes[view].vp,text,ranges,primary,
-                       file,mode_name(e.mode),modified,false,opts,doc.path);
+        if edits.len > 0 {
+            tui::draw_completion_view(f,node.area,e.tree.nodes[view].vp,text,own,primary,file,
+                                       mode_name(e.mode),true,false,opts,edits,replacement,[],-1,doc.path);
+        } else {
+            tui::draw_view(f,node.area,e.tree.nodes[view].vp,text,own,primary,
+                           file,mode_name(e.mode),modified,false,opts,doc.path);
+        }
         // A geometry change can move an inactive viewport. Preserve that
         // actual offset when the user next focuses this view.
         if index >= 0 { e.views[index].vp = e.tree.nodes[view].vp; }

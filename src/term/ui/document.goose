@@ -175,13 +175,17 @@ fn draw_virtual(f: Frame&, text: const u8[:], x: i64, y: i64, line: Rect, source
     while p < text.len && at < right(line) {
         let end = hx::next_grapheme(text,p,true);
         let width = hx::grapheme_width(text,p,at-x+offset,tab_width,end);
-        if at >= line.x && at + width <= right(line) {
-            let base = patch(cell_at(f,at,y).style,style);
+        let first = max(at,line.x);
+        let past = min(at+width,right(line));
+        let blank = text[p] == '\t' || text[p] == '\n' || text[p..end] == "\r\n";
+        // A wide grapheme cut at the left edge leaves only its style.
+        if first < past && (at+width <= right(line) || blank) {
+            let base = patch(cell_at(f,first,y).style,style);
             let paint = if color != INHERIT { color_swatch(base,color) }
                         else if hx::char_is_whitespace(hx::char_at(text,p)) { patch(base,whitespace) }
                         else { base };
-            if text[p] == '\t' || text[p] == '\n' || text[p..end] == "\r\n" {
-                for j in width { put(f,at+j,y," ",1,paint,source); }
+            if blank || first > at {
+                for j in first..past { put(f,j,y," ",1,paint,source); }
             } else { put(f,at,y,text[p..end],width,paint,source); }
         }
         at += width;

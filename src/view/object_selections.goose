@@ -47,14 +47,17 @@ fn clear_expansions(e: Editor&, view: i64, first: i64 = 0) {
     e.syntax_ranges.pop_n(e.syntax_ranges.len-at);
 }
 
-// Helix stores character positions, even if a later edit changes their
-// UTF-8 width. Walk the normalized endpoints in increasing order.
 fn remember_expansion(e: Editor&, ranges: const hx::Range[:], primary: i64) {
     let view = e.tree.focus;
     if ranges.len > selection_limit()-e.syntax_ranges.len { clear_expansions(e,view); }
     if ranges.len > selection_limit()-e.syntax_ranges.len { return; }
     e.syntax_stack.push(Expansion { view:view,start:e.syntax_ranges.len,count:ranges.len,primary:primary });
-    let text = active_text(e);
+    append_characters(active_text(e),ranges,e.syntax_ranges);
+}
+
+// Helix stores character positions, even if a later edit changes their
+// UTF-8 width. Walk the normalized endpoints in increasing order.
+fn append_characters(text: const u8[:], ranges: const hx::Range[:], out: hx::Range[>..]&) {
     var pos = 0;
     var count = 0;
     for r in ranges {
@@ -65,13 +68,14 @@ fn remember_expansion(e: Editor&, ranges: const hx::Range[:], primary: i64) {
         var saved = r;
         saved.anchor = if r.anchor <= r.head { a } else { b };
         saved.head = if r.anchor <= r.head { b } else { a };
-        e.syntax_ranges.push(saved);
+        out.push(saved);
         pos = hi;
         count = b;
     }
 }
 
-fn expansion_bytes(text: const u8[:], ranges: hx::Range[:]) -> bool {
+// Turn stored character positions back into bytes, if all are in the text.
+fn character_bytes(text: const u8[:], ranges: hx::Range[:]) -> bool {
     var pos = 0;
     var count = 0;
     for &r in ranges {
@@ -99,7 +103,7 @@ fn restore_expansion(e: Editor&) -> bool {
         let saved = e.syntax_stack[i];
         if saved.view != view { continue; }
         let ranges = e.syntax_ranges[saved.start..saved.start+saved.count];
-        if !expansion_bytes(active_text(e),ranges) || !hx::contains_selection(e.ranges,ranges) {
+        if !character_bytes(active_text(e),ranges) || !hx::contains_selection(e.ranges,ranges) {
             clear_expansions(e,view);
             return false;
         }

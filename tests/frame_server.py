@@ -57,6 +57,13 @@ ANSWERS = {
     "textDocument/documentHighlight": [{"range": span(0, 0, 0, 5)}, {"range": span(3, 0, 3, 5)}],
     "shutdown": None,
 }
+# Two-cell characters that panes and menus cut at their edges.
+WIDE = {
+    "textDocument/inlayHint": [{"position": {"line": 0, "character": 5}, "label": "漢字かな交じり文の長いヒント"}],
+    "textDocument/completion": [
+        {"label": "al漢字かな交じり文の長い長い名前", "kind": 5, "deprecated": True, "detail": "漢字かな交じり文 " * 2},
+        {"label": "al", "kind": 6, "documentation": "漢字かな交じり文 " * 5}],
+}
 
 
 def send(message):
@@ -82,7 +89,7 @@ def main():
             send({"method": "textDocument/publishDiagnostics", "params": {
                 "uri": message["params"]["textDocument"]["uri"], "diagnostics": list(diagnostics())}})
         elif method in ANSWERS:
-            send({"id": message["id"], "result": ANSWERS[method]})
+            send({"id": message["id"], "result": (WIDE if "wide" in sys.argv else ANSWERS).get(method, ANSWERS[method])})
         elif method == "exit":
             return
 

@@ -63,7 +63,6 @@ fn start_prompt(e: Editor&, kind: const u8[:]) -> bool {
     e.prompt_matches.clear();
     if kind == "search" || kind == "rsearch" { snapshot_search(e); }
     e.prompt_dirty = true;
-    e.prompt_goto = false;
     e.prompt_theme.clear();
     e.prompt_options.clear();
     e.prompt_complete = -1;
@@ -133,13 +132,12 @@ fn finish_prompt(e: Editor&, commit: bool) {
     if !commit && regex {
         restore_prompt_ranges(e);
         restore_prompt_view(e);
-    } else if !commit && e.prompt_goto && is_goto_command(input) { cancel_goto(e); }
-    if !commit { e.prompt_goto = false; }
+    } else if !commit && is_goto_command(input) { cancel_goto(e); }
     e.prompt_theme.clear();
     e.prompt_kind.clear();
     e.prompt_label.clear();
     e.prompt.clear();
-    if !commit || (!regex && !e.prompt_goto) { e.prompt_ranges.clear(); }
+    if !commit || !regex { e.prompt_ranges.clear(); }
     e.prompt_options.clear();
     if !commit {
         if kind == "dap_parameter" { dap::cancel_parameters(); }
@@ -162,8 +160,6 @@ fn finish_prompt(e: Editor&, commit: bool) {
             e.follow = false;
             e.tree.nodes[e.tree.focus].vp.refresh = tui::ViewRefresh.Preserve;
         }
-        e.prompt_goto = false;
-        e.prompt_ranges.clear();
     } else if starts_with(kind,"shell_") {
         if input.len == 0 { return; }
         if input != reg::get(previous,0) { let _ = reg::prepend(e.registers,'|',input); }
@@ -191,13 +187,6 @@ fn keeps_view(input: const u8[:]) -> bool {
          !ends_with(name,"-replace"))
 }
 
-// The previewed line can have scrolled the view. Unlike a canceled search,
-// it scrolls only as far as the old cursor needs.
-fn cancel_goto(e: Editor&) {
-    restore_prompt_ranges(e);
-    e.follow = true;
-}
-
 fn is_goto_command(input: const u8[:]) -> bool {
     let command,tail,_ = cmdline::split_command(input);
     let id = keys::typed(command);
@@ -212,7 +201,7 @@ fn preview_command(e: Editor&) {
     let id = keys::typed(command);
     if id < 0 {
         let n,problem = cmdline::unsigned_number(command);
-        if problem.len == 0 && trim(tail).len == 0 { command_goto(e,n,true); }
+        if problem.len == 0 && trim(tail).len == 0 { remember_goto(e); command_goto(e,n,true); }
         return;
     }
     let name = keys::TYPABLE[id].name;
@@ -226,11 +215,8 @@ fn preview_command(e: Editor&) {
     if arg == "--" { token = cmdline::next_token(tail,pos,false,false,arg,err); }
     let present = token.kind != cmdline::TokenKind.End;
     if name == "theme" { set_theme(e,arg,present,true); return; }
-    if !present {
-        if e.prompt_goto { cancel_goto(e); }
-        e.prompt_goto = false;
-        return;
-    }
+    if !present { cancel_goto(e); return; }
+    remember_goto(e);
     let num,problem = cmdline::unsigned_number(arg);
     if problem.len > 0 { command_error(e,name,problem); return; }
     command_goto(e,num,true);
