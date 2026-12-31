@@ -77,6 +77,7 @@ fn compile(u: Unit&, file: const u8[:], include_dir: const u8[:], entries: const
         u.code[jump.at] = code::link(u.code[jump.at],u.label_at[jump.target]);
     }
     for jump in u.jumps { u.code[jump.at] = code::link(u.code[jump.at] & 0xffffffffff,final_target(u,jump.at)); }
+    mark_searches(u);
     for call in u.calls { u.code[call.at] |= (u.functions[call.target].entry as! u64) << 32; }
     if u.code.len > code::MAX_CODE { fail(u,"scanner is too large"); }
     lang.scan_code.append(u.code);
@@ -84,6 +85,16 @@ fn compile(u: Unit&, file: const u8[:], include_dir: const u8[:], entries: const
     for &entry in lang.scan_entries { entry = u.functions[entry].entry as! u32; }
     for function in u.functions { lang.scan_functions.push(max(function.entry,0) as! u32); }
     true
+}
+
+// Loops that look for something in an array can do so in one instruction.
+fn mark_searches(u: Unit&) {
+    var at = 0;
+    while at < u.code.len {
+        let operation = code::operation_of(u.code[at]);
+        if operation >= code::TABLE && operation <= code::INDEX_64 && code::seeks(u.code[..],at) { u.code[at] += (code::SEEK-code::TABLE) as u64; }
+        at += code::instruction_words(u.code[at]);
+    }
 }
 
 // Follows jumps to jumps, but not around a circle of them.

@@ -132,7 +132,10 @@ recursive fn value(u: Unit&, node: i64, wanted: i64 = -1) -> i64 {
         NOT, AND_ALSO, OR_ELSE => truth_value(u,node,wanted),
         STATEMENTS => statements_value(u,entry.a,wanted),
         VARIABLE_ARGUMENTS => into(u,u.homes[u.functions[u.emit.function].rest].register,wanted),
-        _ => operation_value(u,entry,wanted),
+        _ => {
+            let element = if entry.op == ADD && size_of(u,entry.ty) == 8 && !is_float(u,node) { element_address(u,node,wanted) } else { -1 };
+            if element >= 0 { element } else { operation_value(u,entry,wanted) }
+        },
     }
 }
 
@@ -149,6 +152,8 @@ recursive fn address_value(u: Unit&, target: i64, node: i64, wanted: i64) -> i64
         set_register(u,d,function_address(u,function));
         return d;
     }
+    let element = element_address(u,target,wanted);
+    if element >= 0 { return element; }
     let mark = u.emit.top;
     let at = place(u,target);
     if at.register >= 0 && at.offset == 0 { return into(u,at.register,wanted); }
@@ -413,10 +418,26 @@ recursive fn branch(u: Unit&, node: i64, label: i64, sense: bool) {
     else if entry.op == CAST_NODE && !is_float(u,node) && !is_float(u,entry.a) &&
             contains_kind(kind_of(u,entry.ty),kind_of(u,type_of(u,entry.a))) { branch(u,entry.a,label,sense); }
     else if !(entry.op == CALL && branch_on_call(u,node,label,sense)) {
-        let register = value(u,node);
-        put_jump(u,if sense { code::JUMP_NONZERO } else { code::JUMP_ZERO },register,0,label);
+        let at, tested = tested_place(u,node,1);
+        if at.register >= 0 && !at.direct && fits(at.offset,20) {
+            put_jump(u,if sense { code::JUMP_NONZERO_8 } else { code::JUMP_ZERO_8 },at.register,at.offset,label);
+        } else {
+            let register = if tested { load_place(u,at,entry.ty,-1) } else { value(u,node) };
+            put_jump(u,if sense { code::JUMP_NONZERO } else { code::JUMP_ZERO },register,0,label);
+        }
     }
     u.emit.top = mark;
+}
+
+// The place of an object of some size, which a jump may be able to test in
+// memory. False without any code for other values.
+recursive fn tested_place(u: Unit&, node: i64, size: i64) -> Place, bool {
+    let op = op_of(u,node);
+    let ty = type_of(u,node);
+    if (op != MEMBER && op != DEREFERENCE) || !is_scalar(u,ty) || size_of(u,ty) != size || is_float(u,node) { return Place {}, false; }
+    let sum, _ = element_sum(u,node);
+    if sum >= 0 || (op == MEMBER && u.nodes[node].b >= 0 && u.members[u.nodes[node].b].bits > 0) { return Place {}, false; }
+    return place(u,node), true;
 }
 
 recursive fn compare(u: Unit&, entry: Node, label: i64, sense: bool) {
@@ -429,7 +450,14 @@ recursive fn compare(u: Unit&, entry: Node, label: i64, sense: bool) {
         let other = if on_left { entry.b } else { entry.a };
         if (on_left || on_right) && constant == 0 { branch(u,other,label,!equal); return; }
         if (on_left || on_right) && fits(constant,20) {
-            put_jump(u,if equal { code::JUMP_EQ_I } else { code::JUMP_NE_I },value(u,other),constant,label);
+            let ty = type_of(u,other);
+            let at, tested = tested_place(u,other,if kind_of(u,ty) == I32 { 4 } else { 0 });
+            if at.register >= 0 && !at.direct && at.offset == 0 {
+                put_jump(u,if equal { code::JUMP_EQ_32 } else { code::JUMP_NE_32 },at.register,constant,label);
+                return;
+            }
+            let register = if tested { load_place(u,at,ty,-1) } else { value(u,other) };
+            put_jump(u,if equal { code::JUMP_EQ_I } else { code::JUMP_NE_I },register,constant,label);
             return;
         }
         let a = value(u,entry.a);
@@ -635,7 +663,7 @@ recursive fn return_code(u: Unit&, node: i64) {
     let inlined = u.emit.return_label >= 0;
     if node >= 0 && is_record(u,type_of(u,node)) {
         let to = u.homes[u.emit.result_home].register;
-        copy_bytes(u,to,aggregate(u,node),size_of(u,type_of(u,node)));
+        aggregate_at(u,node,to,true);
         clean_up(u,u.emit.first_cleanup);
         if !inlined { put(u,code::RETURN,to); }
     } else if node < 0 || kind_of(u,type_of(u,node)) == VOID {

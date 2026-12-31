@@ -17,7 +17,7 @@ const NEGATE = 6;
 const COMPLEMENT = 7;
 const NOT = 8;
 const COMMA = 9;            // a, then b
-const ASSIGN = 10;          // place a = b
+const ASSIGN = 10;          // place a = b, a new object if value is 1
 const UPDATE = 11;          // place a = b, where OLD in b is its previous
                             // value and also the result if value is 1
 const OLD = 12;
@@ -381,47 +381,49 @@ fn select_member(u: Unit&, record: i64, found: Found) -> i64 {
 // ---- constants -----------------------------------------------------------
 
 // The value of a static initializer: a number or an address in the image.
-recursive fn constant_value(u: Unit&, node: i64) -> i64, bool {
+// With `reads` also what an object in the image has at first, which code that
+// runs later must not take for its value.
+recursive fn constant_value(u: Unit&, node: i64, reads: bool = true) -> i64, bool {
     let entry = u.nodes[node];
     if entry.op == NUMBER_NODE { return entry.value, true; }
     if entry.op == FLOAT_NODE { return entry.value, true; }
     if entry.op == ADDRESS_NODE {
-        let address, known = constant_address(u,entry.a);
+        let address, known = constant_address(u,entry.a,reads);
         return address, known;
     }
     if entry.op == CAST_NODE {
-        let value, known = constant_value(u,entry.a);
+        let value, known = constant_value(u,entry.a,reads);
         let to = kind_of(u,entry.ty);
         let from = kind_of(u,type_of(u,entry.a));
         if is_float_kind(from) != is_float_kind(to) { return 0, false; }
         return wrapped(to,value), known;
     }
     if entry.op >= ADD && entry.op <= LE {
-        let a, first = constant_value(u,entry.a);
-        let b, second = constant_value(u,entry.b);
+        let a, first = constant_value(u,entry.a,reads);
+        let b, second = constant_value(u,entry.b,reads);
         if !first || !second || is_float_kind(kind_of(u,entry.ty)) { return 0, false; }
         let value, known = fold(u,entry.op,kind_of(u,type_of(u,entry.a)),a,b);
         return wrapped(kind_of(u,entry.ty),value), known;
     }
     if entry.op == CONDITIONAL {
-        let test, known = constant_value(u,entry.a);
+        let test, known = constant_value(u,entry.a,reads);
         if !known { return 0, false; }
-        let value, usable = constant_value(u,if test != 0 { entry.b } else { entry.c });
+        let value, usable = constant_value(u,if test != 0 { entry.b } else { entry.c },reads);
         return value, usable;
     }
     if entry.op == NOT {
-        let value, known = constant_value(u,entry.a);
+        let value, known = constant_value(u,entry.a,reads);
         return if value == 0 { 1 } else { 0 }, known;
     }
     if entry.op == AND_ALSO || entry.op == OR_ELSE {
-        let a, first = constant_value(u,entry.a);
-        let b, second = constant_value(u,entry.b);
+        let a, first = constant_value(u,entry.a,reads);
+        let b, second = constant_value(u,entry.b,reads);
         let value = if entry.op == AND_ALSO { a != 0 && b != 0 } else { a != 0 || b != 0 };
         return if value { 1 } else { 0 }, first && second;
     }
     // A const object of static storage, as C++ and extensions allow.
-    if (entry.op == GLOBAL || entry.op == STATIC || entry.op == MEMBER) && is_integer(u,entry.ty) {
-        let address, known = constant_address(u,node);
+    if reads && (entry.op == GLOBAL || entry.op == STATIC || entry.op == MEMBER) && is_integer(u,entry.ty) {
+        let address, known = constant_address(u,node,reads);
         if !known || address < code::DATA_BASE || address-code::DATA_BASE+size_of(u,entry.ty) > u.data.len { return 0, false; }
         var value = 0;
         for i in size_of(u,entry.ty) { value |= (u.data[address-code::DATA_BASE+i] as i64) << (i*8); }
@@ -430,7 +432,7 @@ recursive fn constant_value(u: Unit&, node: i64) -> i64, bool {
     return 0, false;
 }
 
-recursive fn constant_address(u: Unit&, node: i64) -> i64, bool {
+recursive fn constant_address(u: Unit&, node: i64, reads: bool = true) -> i64, bool {
     let entry = u.nodes[node];
     if entry.op == GLOBAL { return u.symbols[entry.a].value, u.symbols[entry.a].value > 0; }
     if entry.op == STATIC { return entry.value, true; }
@@ -439,11 +441,11 @@ recursive fn constant_address(u: Unit&, node: i64) -> i64, bool {
         return code::FUNCTION_BASE+(entry.a as i64), true;
     }
     if entry.op == DEREFERENCE {
-        let value, known = constant_value(u,entry.a);
+        let value, known = constant_value(u,entry.a,reads);
         return value, known;
     }
     if entry.op == MEMBER {
-        let base, known = constant_address(u,entry.a);
+        let base, known = constant_address(u,entry.a,reads);
         return base+entry.value, known;
     }
     return 0, false;

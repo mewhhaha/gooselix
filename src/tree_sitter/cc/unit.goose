@@ -121,6 +121,7 @@ struct Function {
     locals: i32 = 0,
     parameters: i32 = 0,
     result: i32 = -1,       // local that holds the address for a returned structure
+    returned: i32 = -1,     // local of a structure that every return names, -2 if they differ
     rest: i32 = -1,         // local that points at variable arguments
     weight: i32 = 0,
     entry: i32 = -1,

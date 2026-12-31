@@ -34,7 +34,7 @@ import binary;
 import tree_sitter.opcodes;
 
 let MAGIC: const u8[:] = "gooseTSG";
-const VERSION = 2;
+const VERSION = 3;
 const HEADER = 24;
 
 const ERROR = 0xffff;
@@ -732,7 +732,7 @@ fn valid_scanner(lang: const Language&) -> bool {
     var at = 0;
     while at < code.len {
         starts[at] = true;
-        at += instruction_words(code[at]);
+        at += code::instruction_words(code[at]);
     }
     if at != code.len { return false; }
     at = 0;
@@ -742,7 +742,8 @@ fn valid_scanner(lang: const Language&) -> bool {
         if code::is_jump(operation) && !is_start(starts,(word >> 40) as i64) { return false; }
         if operation == code::CALL && !is_start(starts,(word >> 32) as i64) { return false; }
         if operation == code::ENTER && (word as! i64) < 0 { return false; }
-        let past = at+instruction_words(word);
+        if operation >= code::SEEK && operation <= code::SEEK_64 && !code::seeks(code,at) { return false; }
+        let past = at+code::instruction_words(word);
         if operation == code::SWITCH {
             for target in code[at+2..past] { if !is_start(starts,(target >> 40) as i64) { return false; } }
         }
@@ -754,11 +755,3 @@ fn valid_scanner(lang: const Language&) -> bool {
 }
 
 fn is_start(starts: const bool[:], at: i64) -> bool { at < starts.len && starts[at] }
-
-fn instruction_words(word: u64) -> i64 {
-    match (word & 0xff) as i64 {
-        code::SET_WIDE => 2,
-        code::SWITCH => ((word >> 32) & 0x7fffffff) as i64+3,
-        _ => 1,
-    }
-}

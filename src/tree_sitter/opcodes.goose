@@ -129,14 +129,20 @@ const JUMP_GT_S_I = 120;
 const JUMP_GT_U_I = 121;
 const JUMP_GE_S_I = 122;
 const JUMP_GE_U_I = 123;
+// These test memory: the byte at a+immediate, or the signed 32 bits at a
+// against an immediate, which is mostly the lookahead of the lexer.
+const JUMP_ZERO_8 = 124;
+const JUMP_NONZERO_8 = 125;
+const JUMP_EQ_32 = 126;
+const JUMP_NE_32 = 127;
 // a-first table: the next word is the first value, then follow c targets
 // and the target for every other value.
-const SWITCH = 124;
+const SWITCH = 102;
 
 const ENTER = 128;          // a = c bytes of stack memory
 const CALL = 129;           // window at a, target c
 const CALL_POINTER = 130;   // window at a, function address in b
-const NATIVE = 131;         // arguments and result at a, function c
+const NATIVE = 131;         // arguments and result at a except the first in b, function c
 const RETURN = 132;         // a
 const CLASSIFY = 133;       // a = character class bits c of b
 const LOWER = 134;
@@ -183,6 +189,12 @@ const INDEX_U16 = 180;
 const INDEX_S32 = 181;
 const INDEX_U32 = 182;
 const INDEX_64 = 183;
+// The same loads as the first of a loop that `seeks` accepts, which go on
+// to the first element where the loop has something to do.
+const SEEK = 184;
+const SEEK_64 = 197;
+const ADDRESS_TABLE = 198;  // a = the address itself
+const ADDRESS_INDEX = 199;
 
 const MAX_CODE = 1 << 18;   // words
 
@@ -253,4 +265,49 @@ fn pack_jump(operation: i64, a: i64, b: i64) -> u64 { (operation | a << 8 | (b &
 
 fn link(word: u64, target: i64) -> u64 { (word & 0xffffffffff) | (target as! u64) << 40 }
 
-fn is_jump(operation: i64) -> bool { operation >= JUMP && operation <= JUMP_GE_U_I }
+fn is_jump(operation: i64) -> bool { operation >= JUMP && operation <= JUMP_NE_32 }
+
+fn operation_of(word: u64) -> i64 { (word & 0xff) as i64 }
+fn register_a(word: u64) -> i64 { ((word >> 8) & 0xfff) as i64 }
+fn register_b(word: u64) -> i64 { ((word >> 20) & 0xfff) as i64 }
+fn register_c(word: u64) -> i64 { ((word >> 32) & 0xfff) as i64 }
+fn jump_target(word: u64) -> i64 { (word >> 40) as i64 }
+
+fn instruction_words(word: u64) -> i64 {
+    match operation_of(word) {
+        SET_WIDE => 2,
+        SWITCH => ((word >> 32) & 0x7fffffff) as i64+3,
+        _ => 1,
+    }
+}
+
+// Whether the load of an array element at `at` starts a search:
+//
+//   at: value = array[index]
+//       jump to next if value ...
+//       ...
+//   next: index += 1
+//       jump to at if index < limit
+fn seeks(code: const u64[:], at: i64) -> bool {
+    let load = code[at];
+    let is_table = operation_of(load) < INDEX || (operation_of(load) >= SEEK && operation_of(load) < SEEK+INDEX-TABLE);
+    let index = if is_table { register_b(load) } else { register_c(load) };
+    let value = register_a(load);
+    if value == index || (!is_table && register_b(load) == value) || at+1 >= code.len { return false; }
+    let skip = code[at+1];
+    let next = jump_target(skip);
+    if operation_of(skip) < JUMP_EQ || operation_of(skip) > JUMP_GE_U_I || next <= at || next+1 >= code.len { return false; }
+    let step = code[next];
+    if operation_of(step) < ADD_I || operation_of(step) > ADD_U32_I || step >> 32 != 1 { return false; }
+    if register_a(step) != index || register_b(step) != index { return false; }
+    let test = code[next+1];
+    let is_test = operation_of(test) == JUMP_LT_S || operation_of(test) == JUMP_LT_U || operation_of(test) == JUMP_LT_S_I || operation_of(test) == JUMP_LT_U_I;
+    if !is_test || register_a(test) != index || jump_target(test) != at { return false; }
+    // One side of the first jump is the element. The other and the limit
+    // stay the same.
+    let has_other = operation_of(skip) < JUMP_EQ_I;
+    let other = if register_a(skip) == value { register_b(skip) } else { register_a(skip) };
+    if register_a(skip) != value && (!has_other || register_b(skip) != value) { return false; }
+    if has_other && (other == value || other == index) { return false; }
+    operation_of(test) >= JUMP_EQ_I || (register_b(test) != value && register_b(test) != index)
+}

@@ -314,6 +314,15 @@ recursive fn return_statement(u: Unit&) -> i64 {
         value = if kind_of(u,ty) == VOID { cast(u,decay(u,value),VOID) } else { convert(u,value,ty) };
     }
     expect(u,';');
+    new_return(u,value)
+}
+
+// Notes which local the function returns, so that it can live where the
+// caller wants the result.
+fn new_return(u: Unit&, value: i64) -> i64 {
+    let name = if value >= 0 && op_of(u,value) == LOCAL && is_record(u,type_of(u,value)) { u.nodes[value].a } else { -2 };
+    let known = u.functions[u.current].returned;
+    u.functions[u.current].returned = if known == -1 || known == name { name } else { -2 };
     new_node(u,RETURN,VOID,value)
 }
 
@@ -342,6 +351,6 @@ recursive fn object_return(u: Unit&, ty: i64) -> i64 {
     u.arguments.push(node as i32);
     let make = construct(u,result,first);
     add_statement(u,list,finish(u,mark,make));
-    add_statement(u,list,new_node(u,RETURN,VOID,result));
+    add_statement(u,list,new_return(u,result));
     list.compound
 }

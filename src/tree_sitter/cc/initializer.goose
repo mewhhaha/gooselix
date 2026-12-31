@@ -92,7 +92,70 @@ recursive fn local_initializer(u: Unit&, declared: i64, local: i64) -> i64, i64 
         target.cleared = 0;
     }
     initialize(u,target,ty,0);
+    copy_constants(u,compound,ty,local);
     return compound, ty;
+}
+
+const COPIED_STORES = 4;
+
+// Replaces the stores of an initializer with one copy of a static object if
+// it has only constants.
+fn copy_constants(u: Unit&, compound: i64, ty: i64, local: i64) {
+    var count = 0;
+    var i: i64 = u.nodes[compound].a;
+    while i >= 0 {
+        if op_of(u,i) != ZERO {
+            if !is_constant_store(u,i) { return; }
+            count += 1;
+        }
+        i = u.nodes[i].next;
+    }
+    if count < COPIED_STORES { return; }
+    let address = allocate(u,size_of(u,ty),u.types[ty].align);
+    i = u.nodes[compound].a;
+    while i >= 0 {
+        if op_of(u,i) != ZERO {
+            let assignment = u.nodes[u.nodes[i].a];
+            let part = u.nodes[assignment.a];
+            let constant, _ = constant_value(u,assignment.b,false);
+            write_constant(u,address+(if part.op == MEMBER { part.value } else { 0 }),assignment.ty,constant);
+        }
+        i = u.nodes[i].next;
+    }
+    let copy = new_node(u,ASSIGN,ty,new_node(u,LOCAL,ty,local),new_node(u,STATIC,ty,-1,-1,-1,address));
+    u.nodes[compound].a = new_node(u,EXPRESSION,VOID,copy) as i32;
+}
+
+// Whether an initializer has only constants.
+fn is_constant_object(u: Unit&, compound: i64) -> bool {
+    if op_of(u,compound) != BLOCK { return false; }
+    var i: i64 = u.nodes[compound].a;
+    while i >= 0 {
+        if op_of(u,i) != ZERO && !is_constant_store(u,i) && !is_static_copy(u,i) { return false; }
+        i = u.nodes[i].next;
+    }
+    true
+}
+
+fn is_static_copy(u: const Unit&, statement: i64) -> bool {
+    if op_of(u,statement) != EXPRESSION || op_of(u,u.nodes[statement].a) != ASSIGN { return false; }
+    let assignment = u.nodes[u.nodes[statement].a];
+    !is_scalar(u,assignment.ty) && op_of(u,assignment.b) == STATIC
+}
+
+// Whether a statement stores a number in a whole part of a local.
+fn is_constant_store(u: Unit&, statement: i64) -> bool {
+    if op_of(u,statement) != EXPRESSION || op_of(u,u.nodes[statement].a) != ASSIGN { return false; }
+    let assignment = u.nodes[u.nodes[statement].a];
+    let part = u.nodes[assignment.a];
+    if !is_scalar(u,assignment.ty) || (part.op == MEMBER && part.b >= 0 && u.members[part.b].bits > 0) { return false; }
+    let _, known = constant_value(u,assignment.b,false);
+    known
+}
+
+fn write_constant(u: Unit&, address: i64, ty: i64, constant: i64) {
+    let bits = if kind_of(u,ty) == F32 { bits_of_f32(float_of(constant) as f32) as i64 } else { constant };
+    for i in size_of(u,ty) { u.data[address-code::DATA_BASE+i] = (bits >> (i*8)) as! u8; }
 }
 
 // The part of the object at an offset.
@@ -107,11 +170,12 @@ fn store(u: Unit&, target: Target&, ty: i64, offset: i64, value: i64, member: i6
     let converted = convert(u,value,ty);
     if target.local >= 0 {
         if offset >= target.cleared && !is_record(u,ty) {
-            let constant, known = constant_value(u,converted);
+            let constant, known = constant_value(u,converted,false);
             if known && constant == 0 { return; }
         }
         target.cleared = max(target.cleared,offset+size_of(u,ty));
         let assignment = assign(u,target_place(u,target,ty,offset,member),converted);
+        u.nodes[assignment].value = 1;
         add_statement(u,target,new_node(u,EXPRESSION,VOID,assignment));
         return;
     }
@@ -124,16 +188,14 @@ fn store(u: Unit&, target: Target&, ty: i64, offset: i64, value: i64, member: i6
     }
     let constant, known = constant_value(u,converted);
     if !known { store_later(u,target,ty,offset,converted); return; }
-    var bits = constant;
-    if kind_of(u,ty) == F32 { bits = bits_of_f32(float_of(constant) as f32) as i64; }
-    let at = target.address+offset-code::DATA_BASE;
     if member >= 0 && u.members[member].bits > 0 {
+        let at = target.address+offset-code::DATA_BASE;
         let field = u.members[member];
         let mask = ((1 as u64 << field.bits)-1) as! i64;
-        for i in size_of(u,ty) { u.data[at+i] |= (((bits & mask) << field.shift) >> (i*8)) as! u8; }
+        for i in size_of(u,ty) { u.data[at+i] |= (((constant & mask) << field.shift) >> (i*8)) as! u8; }
         return;
     }
-    for i in size_of(u,ty) { u.data[at+i] = (bits >> (i*8)) as! u8; }
+    write_constant(u,target.address+offset,ty,constant);
 }
 
 fn store_later(u: Unit&, target: Target&, ty: i64, offset: i64, value: i64) {

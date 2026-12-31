@@ -229,8 +229,80 @@ static void arrays(void) {
   array_delete(&list);
 }
 
+// Searches of arrays, which one instruction can do.
+#define SEARCH(type, first, limit_type, limit, compare)                                                                \
+  do {                                                                                                                 \
+    static const type items[] = {3, 250, 7, 128, 255, 9, 0, 200, 1, 127, 6};                                           \
+    type copied[11];                                                                                                   \
+    limit_type end = limit;                                                                                            \
+    int at = -1, times = 0;                                                                                            \
+    memcpy(copied, items, sizeof(items));                                                                              \
+    for (limit_type i = first; i < end; i++) if (items[i] compare) { at = (int)i; times++; if (times == 2) break; }    \
+    say(" %d/%d", at, times);                                                                                          \
+    at = -1;                                                                                                           \
+    for (limit_type i = first; i < end; i++) { if (!(copied[i] compare)) continue; at = (int)i; break; }               \
+    say("/%d", at);                                                                                                    \
+  } while (0)
+#define SEARCHES(type, wanted)                                                                                         \
+  SEARCH(type, 0, int, 11, == wanted); SEARCH(type, 2, unsigned, 11, != (type)3); SEARCH(type, 0, size_t, 11, < wanted);  \
+  SEARCH(type, 1, int64_t, 11, > wanted); SEARCH(type, 0, int, 5, <= 6); SEARCH(type, 0, unsigned, 9, >= wanted);      \
+  SEARCH(type, 0, int, 0, == 3); SEARCH(type, 5, int, 2, != 0); say(";")
+
+typedef struct { uint16_t low; int32_t high; } Range;
+
+static bool in_ranges(const Range *ranges, unsigned count, int32_t c) {
+  for (unsigned i = 0; i < count; i++) if (c >= ranges[i].low && c <= ranges[i].high) return true;
+  return false;
+}
+
+static void search_all(int wanted) {
+  SEARCHES(int8_t, wanted); SEARCHES(uint8_t, wanted); SEARCHES(int16_t, wanted); SEARCHES(uint16_t, wanted);
+  SEARCHES(int32_t, wanted); SEARCHES(uint32_t, (uint32_t)wanted); SEARCHES(int64_t, wanted);
+  const Range ranges[] = {{10, 20}, {30, 40}, {50, 100000}};
+  for (int c = 5; c < 60; c += 5) say("%d", in_ranges(ranges, 3, c));
+  say("\n");
+}
+static void searches(void) { search_all(127); }
+static void low_searches(void) { search_all(-56); }
+
+// Structures as results, which can be made in place.
+typedef struct { int kind; struct { char *text; uint32_t size, capacity; } name; } Item;
+typedef struct { Item *contents; uint32_t size; } Items;
+
+static Item item_new(void) { Item item; item.kind = 127; item.name.text = NULL; item.name.size = item.name.capacity = 0; return item; }
+static Item item_of(int kind) { return (Item){.kind = kind, .name = {.size = kind * 2}}; }
+static Item item_either(int kind) { Item a = item_new(), b = item_of(kind); if (kind > 2) return a; return b; }
+static Item item_next(const Item *item) { Item next = *item; next.kind++; next.name.size += item->name.size; return next; }
+static Item item_again(int depth) {
+  Item item = item_of(depth);
+  if (depth > 0) { Item inner = item_again(depth - 1); item.name.size += inner.name.size; }
+  return item;
+}
+
+static void results(void) {
+  static Item places[4];
+  static int calls = 0;
+  calls++;
+  Item counted = {calls, {NULL, (uint32_t)places[0].kind + 1, 1}};
+  Items items = {places, 0};
+  for (int i = 0; i < 4; i++) {
+    Item item = item_either(i);
+    if (i == 1) item = item_next(&item);
+    items.contents[items.size++] = item;
+  }
+  items.contents[3] = item_next(&items.contents[1]);
+  places[1] = (Item){.kind = places[1].name.size, .name = {.size = places[1].kind}};
+  places[2] = (Item){0};
+  Item (*make)(int) = items.size > 3 ? item_again : item_of;
+  Item last = make(5);
+  for (int i = 0; i < 4; i++) say("%d:%u ", places[i].kind, places[i].name.size);
+  say("%d:%u %d\n", last.kind, last.name.size, item_next(&last).kind);
+  say("%d:%u\n", counted.kind, counted.name.size);
+}
+
 static void run_test(int test) {
-  void (*const TESTS[])(void) = {integers, reals, records, statics, flow, functions, macros, library, arrays};
+  void (*const TESTS[])(void) = {integers, reals, records, statics, flow, functions, macros, library, arrays, searches, low_searches,
+                                 results};
   TESTS[test]();
 }
 

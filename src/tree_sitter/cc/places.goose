@@ -89,8 +89,30 @@ recursive fn aggregate(u: Unit&, node: i64) -> i64 {
         COMMA => { effect(u,entry.a); aggregate(u,entry.b) },
         STATEMENTS => statements_value(u,entry.a,-1),
         CONDITIONAL => conditional_value(u,entry,-1),
-        _ => base_register(u,place(u,node)),
+        _ => {
+            let element = element_address(u,node,-1);
+            if element >= 0 { element } else { base_register(u,place(u,node)) }
+        },
     }
+}
+
+// Puts an aggregate value at an address. A new object is not visible to
+// what computes its value, which then can be built in place.
+recursive fn aggregate_at(u: Unit&, node: i64, to: i64, is_new: bool) {
+    let entry = u.nodes[node];
+    if entry.op == CALL && is_new { let _ = call_value(u,node,-1,to); return; }
+    if entry.op == COMMA && op_of(u,entry.a) == STATEMENTS && op_of(u,entry.b) == LOCAL {
+        let parts: i64 = u.nodes[entry.a].a;
+        if is_new || is_constant_object(u,parts) {
+            let temporary: i64 = u.nodes[entry.b].a;
+            let home = u.homes[temporary];
+            u.homes[temporary] = Home { kind: AT_POINTER, register: to as i32, .. };
+            statement_code(u,parts);
+            u.homes[temporary] = home;
+            return;
+        }
+    }
+    copy_bytes(u,to,aggregate(u,node),size_of(u,entry.ty));
 }
 
 fn base_register(u: Unit&, at: Place) -> i64 {
@@ -173,8 +195,21 @@ fn element_sum(u: const Unit&, node: i64) -> i64, i64 {
 // Loads base[index].member in one instruction, or returns -1 without any
 // if a node is something else.
 recursive fn load_element(u: Unit&, node: i64, wanted: i64) -> i64 {
+    if kind_of(u,type_of(u,node)) == F32 { return -1; }
+    let operation = load_operation(kind_of(u,type_of(u,node)))-code::LOAD_S8;
+    element(u,node,operation+code::TABLE,operation+code::INDEX,wanted)
+}
+
+// The address of such an element, or of any sum with a multiple.
+recursive fn element_address(u: Unit&, node: i64, wanted: i64) -> i64 {
+    let at, _ = element_sum(u,node);
+    if at < 0 || op_of(u,u.nodes[at].b) != MUL { return -1; }
+    element(u,node,code::ADDRESS_TABLE,code::ADDRESS_INDEX,wanted)
+}
+
+recursive fn element(u: Unit&, node: i64, table_operation: i64, index_operation: i64, wanted: i64) -> i64 {
     let at, offset = element_sum(u,node);
-    if at < 0 || kind_of(u,type_of(u,node)) == F32 { return -1; }
+    if at < 0 { return -1; }
     let sum = u.nodes[at];
     var index: i64 = sum.b;
     var size = 1;
@@ -182,13 +217,12 @@ recursive fn load_element(u: Unit&, node: i64, wanted: i64) -> i64 {
     if scaled && factor > 0 && factor < 256 { size = factor; index = u.nodes[index].a; }
     let table, static = known_value(u,sum.a);
     if static && (table+offset < 0 || table+offset >= 1 << 24) { return -1; }
-    let operation = load_operation(kind_of(u,type_of(u,node)))-code::LOAD_S8;
     let mark = u.emit.top;
     if static {
         let source = value(u,index);
         u.emit.top = mark;
         let d = target_register(u,wanted);
-        u.code.push(code::pack_table(operation+code::TABLE,d,source,size,table+offset));
+        u.code.push(code::pack_table(table_operation,d,source,size,table+offset));
         return d;
     }
     var base = pointed(u,sum.a);
@@ -197,7 +231,7 @@ recursive fn load_element(u: Unit&, node: i64, wanted: i64) -> i64 {
     let source = value(u,index);
     u.emit.top = mark;
     let d = target_register(u,wanted);
-    u.code.push(code::pack_index(operation+code::INDEX,d,base.register,source,size,base.offset));
+    u.code.push(code::pack_index(index_operation,d,base.register,source,size,base.offset));
     d
 }
 
@@ -254,7 +288,7 @@ recursive fn assignment_value(u: Unit&, entry: Node, wanted: i64, used: bool) ->
     let at = place(u,entry.a);
     if is_aggregate(u,entry.ty) {
         let to = base_register(u,at);
-        copy_bytes(u,to,aggregate(u,entry.b),size_of(u,entry.ty));
+        aggregate_at(u,entry.b,to,entry.value == 1);
         return into(u,to,wanted);
     }
     if at.direct {
