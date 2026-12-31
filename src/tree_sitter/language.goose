@@ -538,9 +538,8 @@ fn valid_name_table(at: const u32[:], names: const u8[:], count: i64) -> bool {
 }
 
 fn valid_names(lang: const Language&) -> bool {
-    let fields = if lang.field_count > 0 { lang.field_count+1 } else { 0 };
     valid_name_table(lang.symbol_name_at,lang.symbol_names,total_symbol_count(lang)) &&
-        valid_name_table(lang.field_name_at,lang.field_names,fields)
+        (lang.field_count == 0 || valid_name_table(lang.field_name_at,lang.field_names,lang.field_count+1))
 }
 
 // Entries and their actions alternate, so a single walk checks them all.
@@ -641,7 +640,7 @@ fn valid_alias_map(lang: const Language&) -> bool {
 fn valid_lex_modes(lang: const Language&) -> bool {
     let tokens = lang.external_token_count;
     if lang.external_symbol_map.len != tokens || !below(lang.external_symbol_map[..],lang.symbol_count) ||
-       (tokens > 0 && lang.external_states.len % tokens != 0) || lang.external_states.len < tokens { return false; }
+       (tokens > 0 && lang.external_states.len % tokens != 0) { return false; }
     for state in lang.state_count {
         let mode = lex_mode_for_state(lang,state);
         if (mode.lex_state >= lang.lex_states && mode.lex_state != NO_LEX_STATE) ||
