@@ -1,7 +1,6 @@
 """Black-box service checks against the actual editor and its terminal loop."""
 import json
 import os
-import select
 from pathlib import Path
 import shutil
 import subprocess
@@ -299,8 +298,8 @@ class Session(terminal.Terminal):
         expected = "headertyping\nBASE00000\nkeep00000\nBASE00001\nkeep00001\nEDIT00002\n"
         self.assertTrue(path.read_text().startswith(expected))
 
-    def slow_checkout(self):
-        # The baseline waits for a filter command from the user's own
+    def slow_filter(self, operation="smudge"):
+        # The scan waits for a filter command from the user's own
         # configuration. The command records its process and its child's.
         program = self.file("bin/slow", b"""#!/bin/sh
 sleep 30 & echo $$ $! > "$ROOT/.git/waiting.new"
@@ -314,7 +313,7 @@ kill $!
 cat
 """)
         program.chmod(0o755)
-        self.file("config/git/config", f"[filter \"slow\"]\n\tsmudge = {program}\n".encode())
+        self.file("config/git/config", f"[filter \"slow\"]\n\t{operation} = {program}\n".encode())
         self.file(".git/info/attributes", b"*.rs filter=slow\n")
         self.env.update(ROOT=str(self.root), XDG_CONFIG_HOME=str(self.root / "config"), GOOSELIX_LSP="")
 
@@ -322,7 +321,7 @@ cat
         Motions.git(self, "init", "--initial-branch=background")
         Motions.git(self, "add", "main.rs")
         Motions.git(self, "commit", "-m", "Initial")
-        self.slow_checkout()
+        self.slow_filter()
         self.start(self.source.name)
         self.send(b"Atyping\x1b[27u")
         self.expect(b"typing")
@@ -346,92 +345,48 @@ cat
         Motions.git(self, "init", "--initial-branch=main")
         Motions.git(self, "add", "main.rs")
         Motions.git(self, "commit", "-m", "Initial")
-        self.slow_checkout()
+        self.slow_filter()
         self.start(self.source.name)
-        gate = self.root / ".git/waiting"
         until = time.monotonic() + 5
+        processes = self.filter_processes(until)
+        self.send(b":qa!\r")
+        self.finish()
+        self.expect_exit(processes, until)
+
+    def filter_processes(self, until):
+        gate = self.root / ".git/waiting"
         while not gate.exists() and time.monotonic() < until:
             time.sleep(0.01)
         processes = gate.read_text().split()
         self.assertEqual(len(processes), 2)
-        self.send(b":qa!\r")
-        self.finish()
+        return processes
+
+    def expect_exit(self, processes, until):
         while any(Path("/proc", pid).exists() for pid in processes) and time.monotonic() < until:
             time.sleep(0.01)
         self.assertFalse([pid for pid in processes if Path("/proc", pid).exists()])
 
     def test_cancel_git_picker(self):
         Motions.git(self, "init", "--initial-branch=cancel")
-        wrapper = self.file("bin/git", b"""#!/bin/sh
-for arg in "$@"; do
-    if [ "$arg" = status ]; then
-        echo waiting > .git/scanning
-        i=0
-        while [ ! -f .git/proceed ] && [ "$i" -lt 400 ]; do
-            sleep 0.02
-            i=$((i+1))
-        done
-    fi
-done
-exec "$ORIGINAL_GIT" "$@"
-""")
-        wrapper.chmod(0o755)
-        self.env.update(PATH=str(wrapper.parent) + ":" + self.env["PATH"],
-                        ORIGINAL_GIT=shutil.which("git"), GOOSELIX_LSP="")
+        Motions.git(self, "add", "main.rs")
+        Motions.git(self, "commit", "-m", "Initial")
+        self.slow_filter("clean")
+        self.file("config/helix/config.toml", b"[editor.workspace-trust]\nlevel = 'insecure'\n")
+        # The size stays the same, so the filter has to decide.
+        self.source.write_text("qr\n")
+        os.utime(self.source, ns=(1600000000000000000,) * 2)
         self.start(self.source.name)
         self.send(b" g")
         self.expect(b"unstaged")
-        gate = self.root / ".git/scanning"
-        until = time.monotonic() + 2
-        while not gate.exists() and time.monotonic() < until:
-            time.sleep(0.01)
-        self.assertTrue(gate.is_file())
+        until = time.monotonic() + 5
+        processes = self.filter_processes(until)
         self.send(b"part\x1b[27uAediting\x1b[27u")
         self.expect(b"editing")
+        # Closing the picker stops the filter and the processes it started.
+        self.expect_exit(processes, until)
         self.file(".git/proceed")
-        # A stale status job cannot reopen the picker over subsequent input.
-        self.send(b"A buffer\x1b[27u:wq\r")
-        self.finish()
-        self.assertEqual(self.source.read_text(), "prediting buffer\n")
-
-    def test_cancel_git_helper(self):
-        # A wrapper can exit before a child that inherited its output
-        # socket. Wait for EOF on a separate pipe to test the child itself.
-        Motions.git(self, "init", "--initial-branch=cancel")
-        fifo = self.root / ".git/helper"
-        os.mkfifo(fifo)
-        fd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
-        self.addCleanup(os.close, fd)
-        wrapper = self.file("bin/git", b"""#!/usr/bin/env python3
-import os, sys, time
-from pathlib import Path
-if "status" in sys.argv:
-    if os.fork():
-        os._exit(0)
-    with open(".git/helper", "wb", buffering=0) as pipe:
-        pipe.write(b"ready")
-        until = time.monotonic() + 10
-        while not Path(".git/proceed").exists() and time.monotonic() < until:
-            time.sleep(.025)
-    os._exit(0)
-os.execv(os.environ["ORIGINAL_GIT"], sys.argv)
-""")
-        wrapper.chmod(0o755)
-        self.env.update(PATH=str(wrapper.parent) + ":" + self.env["PATH"],
-                        ORIGINAL_GIT=shutil.which("git"), GOOSELIX_LSP="")
-        self.start(self.source.name)
-        self.send(b" g")
-        self.expect(b"unstaged")
-        try:
-            self.assertTrue(select.select([fd], [], [], 5)[0], "Git helper never started")
-            self.assertEqual(os.read(fd, 16), b"ready")
-            self.send(b"part\x1b[27uAediting\x1b[27u")
-            self.expect(b"editing")
-            self.assertTrue(select.select([fd], [], [], 2)[0], "Git helper survived cancellation")
-            self.assertEqual(os.read(fd, 16), b"")
-        finally:
-            self.file(".git/proceed")
-        self.send(b":q!\r")
+        # A stale scan cannot reopen the picker over subsequent input.
+        self.send(b"A buffer\x1b[27u:q!\r")
         self.finish()
 
     def test_git_bad_submodule_policy(self):
@@ -462,6 +417,57 @@ os.execv(os.environ["ORIGINAL_GIT"], sys.argv)
         self.expect(b"modified")
         self.send(b"\x1b[27u:qa!\r")
         self.finish()
+
+    def test_git_broken_declarations(self):
+        self.env["GOOSELIX_LSP"] = ""
+        Motions.git(self, "init", "--initial-branch=main")
+        Motions.git(self, "add", self.source.name)
+        Motions.git(self, "commit", "-m", "Original")
+        self.file("staged.txt", b"still available\n")
+        Motions.git(self, "add", "staged.txt")
+        self.file(".gitmodules", b"# hi\n[submodule oops\n!!!!\n")
+        message = "no diff provider returns success"
+        state = self.snapshot("<space>g", self.source.name)
+        self.assertEqual(state["status"], message, state)
+        self.assertTrue(state["error"])
+        self.start(self.source.name)
+        self.send(b" g")
+        self.expect(message.encode())
+        self.send(b"\x1b[27u")
+        self.file(".gitmodules", b"# hi\n")
+        self.send(b" g")
+        self.expect(b"staged.txt")
+        self.send(b"%staged added\r")
+        self.expect(b"still available")
+        self.send(b":qa!\r")
+        self.finish()
+
+    def test_git_display_settings(self):
+        self.env["GOOSELIX_LSP"] = ""
+        Motions.git(self, "init", "--initial-branch=main")
+        path = self.file("tracked.txt", b"original\n")
+        Motions.git(self, "add", self.source.name, path.name)
+        Motions.git(self, "commit", "-m", "Original")
+        path.write_bytes(b"changed contents\n")
+        config = self.root / ".git/config"
+        saved = config.read_bytes()
+        config.write_bytes(saved + b"[diff]\n\trenameLimit = bad\n")
+        self.start(self.source.name)
+        for text in (saved, None):
+            self.send(b" g")
+            self.expect(b"tracked.txt")
+            self.send(b"%unstaged modified\r")
+            self.expect(b"changed contents")
+            self.send(b":bc\r")
+            if text:
+                config.write_bytes(text)
+        self.send(b":qa!\r")
+        self.finish()
+
+    def test_git_missing_repository(self):
+        state = self.snapshot("<space>g", self.source.name)
+        self.assertEqual(state["status"], "no diff provider returns success", state)
+        self.assertTrue(state["error"])
 
     def test_git_encoding_diagnostic(self):
         self.env["GOOSELIX_LSP"] = ""

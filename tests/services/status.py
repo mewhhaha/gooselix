@@ -110,6 +110,233 @@ def competing_moves():
         yield {n: text() for n in names("a")}, {n: text() for n in names("b")}
 
 
+NO_PROVIDER = "no diff provider returns success"
+IO_ERROR = "IO error while writing blob or reading file metadata or changing filetype"
+OLD = (1600000000000000000,) * 2
+
+
+def embed(repo, name, files):
+    """Record a repository inside of another one, without a declaration."""
+    directory = repo.root / name
+    directory.mkdir(parents=True)
+    child = Repo(directory, None, None)
+    child.init(files)
+    repo.git("add", "--no-warn-embedded-repo", name)
+    return child
+
+
+def check_orphans(create, compare, root):
+    """Issue 1: files in a gitlink that is an ordinary directory now."""
+    for name in ("b", "dir/nested repo"):
+        for phase in ("added", "committed", "changed"):
+            repo = create({"a": "original", ".gitignore": "*.log\n"})
+            child = embed(repo, name, {"c": "child"})
+            if phase != "added":
+                repo.git("commit", "-qm", "link")
+            if phase == "changed":
+                child.write("c", "next")
+                child.git("commit", "-qam", "next")
+                repo.git("add", name)
+            staged = {"added": f"added\t\t{name}\n", "committed": "", "changed": f"modified\t\t{name}\n"}[phase]
+            title = f"orphan {name} {phase}"
+            compare(repo, title + " repository", staged)
+            child.write("new", "file")
+            compare(repo, title + " untracked in repository", staged)
+            (child.root / ".git").rename(Path(tempfile.mkdtemp(dir=root)) / "git")
+            (child.root / "c").unlink()
+            rows = f"\tuntracked\t{name}/new\n"
+            compare(repo, title + " directory", rows + staged)
+            child.write("new.log", "ignored by the parent")
+            child.write(".gitignore", "hidden\n")
+            child.write("hidden", "ignored here")
+            child.write("deep/:(literal)*", "odd name")
+            rows = f"\tuntracked\t{name}/.gitignore\n\tuntracked\t{name}/deep/:(literal)*\n" + rows
+            compare(repo, title + " rules", rows + staged)
+            repo.write(".gitignore", f"{name}/\n")
+            compare(repo, title + " ignored", "\tmodified\t.gitignore\n" + staged)
+
+
+def check_declarations(create, compare):
+    """Issue 2: invalid syntax is not a missing declaration."""
+    broken = ["# hi\n[submodule oops\n!!!!\n", "[submodule \"lib\"]\n\tpath\n=\n", "[submodule \"lib\"\n",
+              "[submodule \"lib\"]\n\tpath = \"lib\n", "[submodule \"lib\"]\n\tpath = \\x\n"]
+    declaration = "[submodule \"lib\"]\n\tpath = lib\n"
+    changed, clean = "\tmodified\tlib\n", ""
+    valid = [("missing", None, clean), ("empty", "", clean), ("no section", "path = lib\n", clean), ("comment", "# lib\n; lib\n", clean),
+             ("no path", "[submodule \"lib\"]\n\turl = x\n", clean), ("implicit path", "[submodule \"lib\"]\n\tpath\n", clean),
+             ("other section", "[module \"lib\"]\n\tpath = lib\n", clean), ("declared", declaration, changed),
+             ("same line", "[submodule \"lib\"]path=lib;x", changed), ("dotted", "[submodule.lib]\npath = lib\n", changed),
+             ("continued", "[SubModule \"lib\"]\n PATH = l\\\nib # x\n", changed),
+             ("quoted", "\ufeff[submodule \"l\\ib\"]\r\n\tpath = \"li\"b\r\n", changed),
+             ("empty ignore", declaration + "\tignore =\n", None), ("invalid ignore", declaration + "\tignore = some\n", None),
+             ("valid ignore", declaration + "\tignore = all\n", clean)]
+    for origin in ("worktree", "index", "HEAD"):
+        def declare(text):
+            repo = create({"a": "original", "b": "removed"})
+            child = embed(repo, "lib", {"c": "child"})
+            if text is not None:
+                repo.write(".gitmodules", text)
+                repo.git("add", ".gitmodules")
+            repo.git("commit", "-qm", "link")
+            child.write("c", "dirty")
+            repo.write("a", "staged")
+            repo.git("add", "a")
+            (repo.root / "b").unlink()
+            rows = ""
+            if text is not None and origin == "index":
+                (repo.root / ".gitmodules").unlink()
+                rows = "\tdeleted\t.gitmodules\n"
+            if text is not None and origin == "HEAD":
+                repo.git("rm", "-q", ".gitmodules")
+                rows = "deleted\t\t.gitmodules\n"
+            return repo, rows
+
+        for i, text in enumerate(broken):
+            repo, _ = declare(text)
+            compare(repo, f"broken declaration {i} in {origin}", "", NO_PROVIDER)
+            if origin == "worktree":
+                # The rows come back with the next scan of a sound file.
+                repo.write(".gitmodules", declaration)
+                compare(repo, f"corrected declaration {i}",
+                        f"\tmodified\t.gitmodules\n\tdeleted\tb\n{changed}modified\t\ta\n")
+                (repo.root / ".gitmodules").unlink()
+                compare(repo, f"broken declaration {i} behind a missing file", "", NO_PROVIDER)
+                (repo.root / ".gitmodules").symlink_to("a")
+                compare(repo, f"broken declaration {i} behind a link", "", NO_PROVIDER)
+        for title, text, module in valid:
+            repo, rows = declare(text)
+            failure = "" if module is not None else "Could not determine status for submodule at 'lib'"
+            first, last = (rows, "modified\t\ta\n") if rows.startswith("\t") else ("", rows + "modified\t\ta\n")
+            compare(repo, f"{title} in {origin}", first + "\tdeleted\tb\n" + (module or "") + last, failure)
+
+    # The declarations of a submodule matter for that submodule alone.
+    repo = create({"a": "original"})
+    child = embed(repo, "lib", {"c": "child"})
+    embed(child, "nested", {"d": "grandchild"})
+    child.write(".gitmodules", broken[0])
+    child.git("add", ".gitmodules")
+    child.git("commit", "-qm", "broken")
+    repo.write(".gitmodules", declaration)
+    repo.git("add", "lib", ".gitmodules")
+    repo.write("a", "changed")
+    compare(repo, "broken nested declaration", "\tmodified\ta\nadded\t\t.gitmodules\nadded\t\tlib\n",
+            "Could not determine status for submodule at 'lib'")
+    repo.git("config", "submodule.lib.ignore", "all")
+    compare(repo, "ignored broken nested declaration", "\tmodified\ta\nadded\t\t.gitmodules\nadded\t\tlib\n")
+
+
+def check_diff_settings(create, compare, root):
+    """Issue 3: settings for the display of a diff do not hide changes."""
+    settings = {"diff.renameLimit": "bad", "merge.renameLimit": "bad", "diff.renames": "bad", "status.renameLimit": "bad",
+                "status.renames": "bad", "diff.algorithm": "bad", "diff.noprefix": "bad", "color.status": "bad"}
+
+    def states():
+        yield "clean", create({"a": "original"}), ""
+        repo = create({"a": "original", "b": "removed\n", "old": "one\ntwo\n", "gone": "three\nfour\n"})
+        repo.write("a", "staged")
+        repo.git("add", "a")
+        yield "staged", repo, "modified\t\ta\n"
+        repo.write("a", "again")
+        (repo.root / "b").unlink()
+        repo.write("new", "untracked\n")
+        rows = "modified\tmodified\ta\n\tdeleted\tb\n\tuntracked\tnew\n"
+        yield "unstaged", repo, rows
+        repo.git("mv", "old", "moved")
+        yield "staged rename", repo, rows + "renamed\t\told -> moved\n"
+        (repo.root / "gone").rename(repo.root / "back")
+        yield "worktree rename", repo, ("modified\tmodified\ta\n\tdeleted\tb\n\trenamed\tgone -> back\n"
+                                        "\tuntracked\tnew\nrenamed\t\told -> moved\n")
+        repo = create({"a": "base"})
+        repo.git("checkout", "-qb", "other")
+        repo.write("a", "theirs")
+        repo.git("commit", "-qam", "theirs")
+        repo.git("checkout", "-q", "main")
+        repo.write("a", "ours")
+        repo.git("commit", "-qam", "ours")
+        assert repo.invoke(["git"], ["merge", "other"]).returncode == 1
+        yield "conflict", repo, "\tconflict\ta\n"
+        repo = Repo(tempfile.mkdtemp(dir=root), None, None)
+        repo.git("init", "--initial-branch=main")
+        repo.write("a", "first")
+        repo.git("add", "a")
+        repo.write("b", "untracked")
+        yield "unborn", repo, "\tuntracked\tb\nadded\t\ta\n"
+
+    for title, repo, rows in states():
+        compare(repo, title, rows)
+        config = repo.root / ".git/config"
+        saved = config.read_bytes()
+        for key, value in settings.items():
+            repo.git("config", key, value)
+            before = config.read_bytes(), (repo.root / ".git/index").read_bytes(), (repo.root / "a").read_bytes()
+            compare(repo, f"{title} with {key}", rows)
+            assert before == (config.read_bytes(), (repo.root / ".git/index").read_bytes(), (repo.root / "a").read_bytes())
+            config.write_bytes(saved)
+
+
+def check_links(create, compare, root):
+    """Issue 4: a symlink in place of a file, as long as the file was."""
+    content = b"twelve bytes"
+    for executable in (False, True):
+        for staged in (False, True):
+            for target in ("missing", "long file", "short file", "directory", "loop"):
+                for name in ("a" * len(content), "b" * (len(content) + 1), "c"):
+                    repo = create({"file": "original" if staged else content, "z": "independent"})
+                    file = repo.write("file", content)
+                    if executable:
+                        file.chmod(0o755)
+                    repo.git("add", "file")
+                    if not staged:
+                        repo.git("commit", "-qm", "mode", "--allow-empty")
+                    repo.write("z", "staged")
+                    repo.git("add", "z")
+                    file.unlink()
+                    file.symlink_to(name)
+                    if target == "directory":
+                        (repo.root / name).mkdir()
+                    elif target == "loop":
+                        (repo.root / name).symlink_to("file")
+                    elif target != "missing":
+                        repo.write(name, "long enough for a comparison" if target == "long file" else "short")
+                    broken = executable and len(name) == len(content) and target != "long file"
+                    first = "" if target in ("missing", "directory") or name > "file" else f"\tuntracked\t{name}\n"
+                    x = "modified" if staged else ""
+                    rows = f"{x}\t\tfile\n" if staged and broken else ""
+                    if not broken:
+                        first += f"{x}\tmodified\tfile\n"
+                    compare(repo, f"link {executable} {staged} {target} {len(name)}",
+                            first + rows + "modified\t\tz\n", IO_ERROR if broken else "")
+
+    # Helix compares the start of what the link names with the old file. If
+    # that is not in the worktree, the editor lists the link as modified
+    # without reading its target. This shows only when Git ignores the mode.
+    outside = root / "outside"
+    outside.write_bytes(content + b" and more")
+    for name, rows, reference in ((outside, "\tmodified\tfile\n", False), ("inside", "\tuntracked\tinside\n", True)):
+        size = len(str(name))
+        text = (content + b" and more" + b"." * size)[:size]
+        repo = create({"file": text})
+        (repo.root / "file").chmod(0o755)
+        repo.git("add", "file")
+        repo.git("commit", "-qm", "mode")
+        repo.git("config", "core.fileMode", "false")
+        (repo.root / "file").unlink()
+        (repo.root / "file").symlink_to(name)
+        (outside if name is outside else repo.root / name).write_bytes(text + b"tail")
+        compare(repo, f"readable target {size}", rows, live=reference)
+
+
+def check_large(create, compare):
+    """The rows of a long listing arrive in several packets."""
+    repo = create({"old\tname": "content\n"})
+    repo.git("mv", "old\tname", "moved\nname")
+    names = [f"work/{i} new file.rs" for i in range(5000)]
+    for name in names:
+        repo.write(name, "")
+    compare(repo, "long listing", "".join(f"\tuntracked\t{name}\n" for name in sorted(names)) +
+            "renamed\t\told\tname -> moved\nname\n")
+
+
 def check(reference_dir=None, moves=False):
     with tempfile.TemporaryDirectory(dir=ROOT / "build") as directory:
         root = Path(directory)
@@ -121,7 +348,7 @@ def check(reference_dir=None, moves=False):
             repo.init(files)
             return repo
 
-        def compare(repo, title, expected, diagnostic=""):
+        def compare(repo, title, expected, diagnostic="", live=True):
             nonlocal checked
             command = [str(SERVICES), "--allow-files", "/", "--allow-env", "*", "--", "--status"]
             result = repo.invoke(command, [str(repo.root)])
@@ -130,13 +357,19 @@ def check(reference_dir=None, moves=False):
             assert result.stderr == failure, (title, result.stderr, failure)
             if expected is not None:
                 assert result.stdout == expected.encode(), (title, result.stdout, expected)
-            if reference:
+            if reference and live:
                 rust = repo.invoke([str(reference)], [])
                 assert rust.returncode == 0, (title, rust.stderr)
                 assert rust.stderr == failure, (title, rust.stderr, failure)
                 assert rust.stdout == result.stdout, (title, rust.stdout, result.stdout)
             checked += 1
             return result.stdout
+
+        check_orphans(create, compare, root)
+        check_declarations(create, compare)
+        check_diff_settings(create, compare, root)
+        check_links(create, compare, root)
+        check_large(create, compare)
 
         # Compare components, then compare the staged-only paths separately.
         repo = create({"a/dir": "file", "a-z": "file"})
