@@ -58,10 +58,7 @@ fn place_label(u: Unit&, label: i64) {
     u.last_label = u.code.len;
 }
 
-fn jump(u: Unit&, label: i64) {
-    let back = u.label_at[label] >= 0;
-    put_jump(u,if back { code::LOOP } else { code::JUMP },0,0,label);
-}
+fn jump(u: Unit&, label: i64) { put_jump(u,code::JUMP,0,0,label); }
 
 fn put_jump(u: Unit&, operation: i64, a: i64, b: i64, label: i64) {
     u.jumps.push(Fixup { at: u.code.len as i32, target: label as i32 });
@@ -510,9 +507,21 @@ recursive fn clean_up(u: Unit&, first: i64) {
     }
 }
 
-fn never(u: const Unit&, test: i64) -> bool {
-    let value, known = known_value(u,test);
-    known && value == 0
+// Whether an expression has neither effects nor calls of functions in the
+// scanner.
+recursive fn is_short(u: const Unit&, node: i64) -> bool {
+    let entry = u.nodes[node];
+    match entry.op {
+        NUMBER_NODE, FLOAT_NODE, FUNCTION_NODE, LOCAL, GLOBAL, STATIC => true,
+        ADDRESS_NODE, CAST_NODE, NEGATE, COMPLEMENT, NOT, DEREFERENCE, MEMBER => is_short(u,entry.a),
+        CALL => {
+            let callee = u.nodes[entry.a];
+            callee.op == FUNCTION_NODE && u.functions[callee.a].body < 0 &&
+                native_index(function_name(u,callee.a)) >= code::TOLOWER && is_short(u,entry.b)
+        },
+        _ => (entry.op == AND_ALSO || entry.op == OR_ELSE || (entry.op >= ADD && entry.op <= LE)) &&
+            is_short(u,entry.a) && is_short(u,entry.b),
+    }
 }
 
 recursive fn loop_code(u: Unit&, test: i64, body: i64, step: i64, tests_first: bool) {
@@ -527,16 +536,15 @@ recursive fn loop_code(u: Unit&, test: i64, body: i64, step: i64, tests_first: b
     let again = new_code_label(u);
     u.emit.break_label = end;
     u.emit.continue_label = again;
+    // A test that is short enough to be there twice saves a jump each time.
+    let twice = tests_first && test >= 0 && is_short(u,test);
+    if twice { branch(u,test,end,false); }
     place_label(u,top);
-    if tests_first && test >= 0 { branch(u,test,end,false); }
+    if tests_first && test >= 0 && !twice { branch(u,test,end,false); }
     statement_code(u,body);
     place_label(u,again);
     if step >= 0 { statement_code(u,step); }
-    // `do ... while (0)` has nothing to repeat.
-    if tests_first || !never(u,test) {
-        if !tests_first { branch(u,test,end,false); }
-        jump(u,top);
-    }
+    if tests_first && !twice { jump(u,top); } else { branch(u,test,top,true); }
     place_label(u,end);
     u.emit.break_label = break_label;
     u.emit.continue_label = continue_label;

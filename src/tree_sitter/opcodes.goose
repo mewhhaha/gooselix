@@ -111,7 +111,6 @@ const COPY = 100;           // c bytes from the address in b to that in a
 const CLEAR = 101;          // c zero bytes at a
 
 const JUMP = 104;
-const LOOP = 105;           // a jump back, which counts towards the limit
 const JUMP_ZERO = 106;
 const JUMP_NONZERO = 107;
 const JUMP_EQ = 108;        // compares a and b
@@ -166,6 +165,27 @@ const FLOAT_TO_U = 161;
 const LOAD_F32 = 162;
 const STORE_F32 = 163;
 
+// Loads from an array. An index in a register is multiplied with a size of
+// up to 255. The order of the operations is that of the other loads.
+const TABLE = 170;          // a = memory at b*size+offset: see pack_table
+const TABLE_S8 = 170;
+const TABLE_U8 = 171;
+const TABLE_S16 = 172;
+const TABLE_U16 = 173;
+const TABLE_S32 = 174;
+const TABLE_U32 = 175;
+const TABLE_64 = 176;
+const INDEX = 177;          // a = memory at b+c*size+offset: see pack_index
+const INDEX_S8 = 177;
+const INDEX_U8 = 178;
+const INDEX_S16 = 179;
+const INDEX_U16 = 180;
+const INDEX_S32 = 181;
+const INDEX_U32 = 182;
+const INDEX_64 = 183;
+
+const MAX_CODE = 1 << 18;   // words
+
 // ---- memory layout -------------------------------------------------------
 
 // Nothing is mapped below this address, so a null pointer always faults.
@@ -218,6 +238,16 @@ const LEXER_SIZE = 64;
 fn pack(operation: i64, a: i64, b: i64, c: i64) -> u64 {
     (operation | a << 8 | (b & 0xfff) << 20 | c << 32) as! u64
 }
+
+// The size takes 8 bits. An offset has 24 bits in a table, else 12.
+fn pack_table(operation: i64, a: i64, b: i64, size: i64, offset: i64) -> u64 {
+    pack(operation,a,b,size) | (offset as! u64) << 40
+}
+fn pack_index(operation: i64, a: i64, b: i64, c: i64, size: i64, offset: i64) -> u64 {
+    pack(operation,a,b,c) | (size as! u64) << 44 | (offset as! u64) << 52
+}
+fn table_address(i: u64, index: i64) -> i64 { index*((i >> 32) & 255) as i64+(i >> 40) as i64 }
+fn index_address(i: u64, base: i64, index: i64) -> i64 { base+index*((i >> 44) & 255) as i64+(i >> 52) as i64 }
 
 // Without a target, which `link` adds.
 fn pack_jump(operation: i64, a: i64, b: i64) -> u64 { (operation | a << 8 | (b & 0xfffff) << 20) as! u64 }

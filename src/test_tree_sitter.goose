@@ -174,10 +174,8 @@ fn highlight_precedence() {
     marks.clear();
     let source = "interface T { foo(x: string): void; }\n";
     assert(ts::highlights("typescript",source,0,source.len,-1,0,marks));
-    if ts::subtree_sizes {
-        assert(scope_count(source,marks,"keyword.operator","void") == 1);
-        assert(scope_count(source,marks,"type.builtin","void") == 0);
-    }
+    assert(scope_count(source,marks,"keyword.operator","void") == 1);
+    assert(scope_count(source,marks,"type.builtin","void") == 0);
 }
 
 // Go inserts invisible terminators. A byte seek into one of these
@@ -270,10 +268,8 @@ fn injection_coordinates() {
     assert(layers.len == 3);
     let layer = layers[2];
     assert(layer.language == syntax::language_id("javascript") && layer.start == at-9);
-    if ts::document_coordinates {
-        assert(layers[1].origin.row == 420 && layers[1].origin.column == 9);
-        assert(layer.origin.row == 420 && layer.origin.column == 31);
-    }
+    assert(layers[1].origin.row == 420 && layers[1].origin.column == 9);
+    assert(layer.origin.row == 420 && layer.origin.column == 31);
     var branch: ts::Node[>..] = [];
     assert(ts::layer_branch(layer,spans,text,branch,at,53010));
     var name = false;
@@ -292,10 +288,9 @@ fn injection_coordinates() {
 // under the normal deadline. Test a separate absolute-offset injection.
 fn large_source() {
     ts::shutdown();
-    assert(ts::installed());
     let offset = ts::MAX_PAYLOAD+1024;
     let code = "function sample(x) { return x; }";
-    if ts::source_limit < offset+code.len { return; }
+    if ts::source_limit() < offset+code.len { return; }
     var text: u8[>..] = [];
     text.resize(offset,' ');
     text.append(code);
@@ -389,7 +384,6 @@ fn main() {
     ts::activate("unknown");
     assert(ts::nodes("hello").len == 0);
     if arg_count() < 2 { print("Tree-sitter query tests passed"); return; }
-    assert(ts::installed());
     if mode == "limits" { decoded_limits(); return; }
     let macros = "macro_rules! current { ($editor:expr) => {{ let view = $crate::view_mut!($editor); }}; }";
     var macro_marks: ts::Mark[>..] = [];
@@ -448,7 +442,6 @@ fn rainbow_scopes() {
         assert(scope_count(html,marks,"rainbow.0","[") == 1);
         assert(scope_count(html,marks,"rainbow.1","(") == 1);
     }
-    if !ts::rainbow_parents { return; }
     let rust = "fn f() { if a < b && b > c { g((a,b)) } let flags = i | j; }";
     marks.clear();
     assert(ts::highlights("rust",rust,0,rust.len,1841,6,marks));
@@ -944,7 +937,7 @@ fn compare_document(e: const editor::Editor&, edited: bool) {
     ts::bind_document(e.doc,revision);
     let parser = ts::parser_for("python",ts::DOCUMENT,revision);
     assert(parser >= 0);
-    if edited && ts::incremental {
+    if edited {
         let change = ts::parsers[parser].change;
         assert(change.revision == revision && change.size == source.len);
         assert(change.first + change.tail > 20);
@@ -1017,8 +1010,7 @@ fn document_changes() {
 
 fn parse_deadline() {
     ts::shutdown();
-    if !ts::installed() || !ts::incremental { return; }
-    // A name can cross the helper's 64 KiB input chunk boundary.
+    // A name can cross the boundary between two packets.
     var text: u8[>..] = [];
     text.push('#');
     text.resize(65530,'x');
@@ -1066,7 +1058,7 @@ fn interrupted_parser() {
     assert(ts::highlights("rust",first,0,first.len,101,0,marks));
     let parser = ts::parser_for("rust",ts::DOCUMENT,101);
     assert(parser >= 0);
-    // Simulate a helper that exits between requests. No clock sleeps or
+    // Simulate a worker that exits between requests. No clock sleeps or
     // deliberately slow grammar are required.
     proc::close(ts::parsers[parser].handle);
     marks.clear();

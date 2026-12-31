@@ -95,8 +95,8 @@ fn preview_jobs() {
     assert(slot >= 0 && !pick::previews[slot].partial);
     var runtime: u8[>..] = [];
     if env("GOOSELIX_RUNTIME",runtime) {
-        runtime.append("/grammars/rust.so");
-        if ts::installed() && file_exists(runtime) {
+        runtime.append("/grammars/rust.tsg");
+        if file_exists(runtime) {
             let entry .= pick::previews[slot];
             assert(entry.syntax.parsed && entry.mark_end > entry.end);
             var f = tui::Frame {};

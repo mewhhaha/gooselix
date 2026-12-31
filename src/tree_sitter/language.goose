@@ -725,7 +725,7 @@ fn valid_lexer(lang: const Language&) -> bool {
 fn valid_scanner(lang: const Language&) -> bool {
     let code = lang.scan_code[..];
     if lang.scan_entries.len == 0 { return code.len == 0 && lang.scan_functions.len == 0; }
-    if lang.scan_entries.len != 5 || code.len < 2 || code.len >= NATIVE_ENTRY { return false; }
+    if lang.scan_entries.len != 5 || code.len < 2 || code.len > code::MAX_CODE { return false; }
     if (code[code.len-1] & 0xff) as i64 != code::RETURN { return false; }
     var starts: bool[>..] = [];
     starts.resize(code.len,false);

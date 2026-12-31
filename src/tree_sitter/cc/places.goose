@@ -143,7 +143,67 @@ fn load_place(u: Unit&, at: Place, ty: i64, wanted: i64) -> i64 {
     d
 }
 
+// The sum of a pointer and an index in the address of a place, and the
+// constant offset beside it. -1 if there is no index.
+fn element_sum(u: const Unit&, node: i64) -> i64, i64 {
+    var offset = 0;
+    var i = node;
+    var is_address = false;
+    loop {
+        let entry = u.nodes[i];
+        match entry.op {
+            MEMBER => {
+                if entry.b >= 0 && u.members[entry.b].bits > 0 { return -1, 0; }
+                offset += entry.value;
+            },
+            DEREFERENCE => { is_address = true; },
+            ADDRESS_NODE => { is_address = false; },
+            CAST_NODE => { if !is_address || !is_pointer(u,type_of(u,entry.a)) { return -1, 0; } },
+            ADD => {
+                let step, constant = known_value(u,entry.b);
+                if !constant { return i, offset; }
+                offset += step;
+            },
+            _ => { return -1, 0; },
+        }
+        i = entry.a;
+    }
+}
+
+// Loads base[index].member in one instruction, or returns -1 without any
+// if a node is something else.
+recursive fn load_element(u: Unit&, node: i64, wanted: i64) -> i64 {
+    let at, offset = element_sum(u,node);
+    if at < 0 || kind_of(u,type_of(u,node)) == F32 { return -1; }
+    let sum = u.nodes[at];
+    var index: i64 = sum.b;
+    var size = 1;
+    let factor, scaled = if op_of(u,index) == MUL { known_value(u,u.nodes[index].b) } else { known_value(u,index) };
+    if scaled && factor > 0 && factor < 256 { size = factor; index = u.nodes[index].a; }
+    let table, static = known_value(u,sum.a);
+    if static && (table+offset < 0 || table+offset >= 1 << 24) { return -1; }
+    let operation = load_operation(kind_of(u,type_of(u,node)))-code::LOAD_S8;
+    let mark = u.emit.top;
+    if static {
+        let source = value(u,index);
+        u.emit.top = mark;
+        let d = target_register(u,wanted);
+        u.code.push(code::pack_table(operation+code::TABLE,d,source,size,table+offset));
+        return d;
+    }
+    var base = pointed(u,sum.a);
+    base.offset += offset;
+    if base.register < 0 || base.offset < 0 || base.offset >= 1 << 12 { base = Place { register: base_register(u,base), .. }; }
+    let source = value(u,index);
+    u.emit.top = mark;
+    let d = target_register(u,wanted);
+    u.code.push(code::pack_index(operation+code::INDEX,d,base.register,source,size,base.offset));
+    d
+}
+
 recursive fn load(u: Unit&, node: i64, wanted: i64) -> i64 {
+    let element = load_element(u,node,wanted);
+    if element >= 0 { return element; }
     let mark = u.emit.top;
     let at = place(u,node);
     if !at.direct { u.emit.top = mark; }
