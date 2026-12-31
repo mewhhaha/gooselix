@@ -17,8 +17,10 @@ const REGISTERS = 1 << 16;
 const WINDOW = 1 << 12;             // the most a function can address
 const CALL_DEPTH = 1 << 12;
 // Jumps back and calls in one scan. A scan of a large file advances every
-// few steps, so this only ends one that goes nowhere.
+// few steps, so this only ends one that goes nowhere. A deadline of the
+// parse ends it earlier.
 const STEPS = 1 << 28;
+const STEPS_PER_CHECK = 1 << 16;
 // The heap grows in steps, and some of it stays mapped past the last block:
 // scanners exist that read a little too far without harm.
 const HEAP_STEP = 1 << 16;
@@ -448,7 +450,7 @@ fn run(lang: const language::Language&, s: Scanner&, l: sitter::Lexer&, entry: i
             code::LOOP => {
                 pc = (i >> 40) as i64;
                 steps -= 1;
-                if steps < 0 { break; }
+                if is_stuck(l,steps) { break; }
             },
             code::JUMP_ZERO => { if r[a] == 0 { pc = (i >> 40) as i64; } },
             code::JUMP_NONZERO => { if r[a] != 0 { pc = (i >> 40) as i64; } },
@@ -494,7 +496,7 @@ fn run(lang: const language::Language&, s: Scanner&, l: sitter::Lexer&, entry: i
                     }
                 }
                 steps -= 1;
-                if steps < 0 || depth == CALL_DEPTH || a > REGISTERS-2*WINDOW { break; }
+                if is_stuck(l,steps) || depth == CALL_DEPTH || a > REGISTERS-2*WINDOW { break; }
                 return_code[depth] = pc;
                 return_window[depth] = window;
                 return_stack[depth] = stack;
@@ -564,6 +566,10 @@ fn run(lang: const language::Language&, s: Scanner&, l: sitter::Lexer&, entry: i
     }
     s.failed = true;
     0
+}
+
+inline fn is_stuck(l: sitter::Lexer&, steps: i64) -> bool {
+    steps & (STEPS_PER_CHECK-1) == 0 && (steps == 0 || sitter::source_expired(l.source))
 }
 
 inline fn outside(at: i64, room: u64) -> bool { ((at-code::DATA_BASE) as! u64) >= room }
