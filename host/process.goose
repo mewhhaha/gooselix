@@ -335,6 +335,10 @@ export fn hx_writer_start(fd: i64, count: i64) -> i64 {
     return pid;
 }
 
+// Child-only. A worker that starts commands leads their group, so that
+// one signal ends all of them.
+export fn hx_lead_group() -> i64 { call(sys::SETPGID,0,0) }
+
 // Child-only cleanup. CLONE above gives each worker its own descriptor
 // table. Keep its result socket and stdio, but release lock files, other
 // worker endpoints, and language, syntax and debugger connections.

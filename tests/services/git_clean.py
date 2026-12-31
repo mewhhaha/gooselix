@@ -4,11 +4,13 @@ import argparse
 from hashlib import sha256
 import os
 from pathlib import Path
+import struct
 import subprocess
 import tempfile
 
-from git_filters import BLOBS, PROFILES, SERVICES, compile_adapter, pack, unpack
+from git_filters import BLOBS, PROFILES, ROOT, compile_adapter, unpack
 
+SERVICES = Path(os.environ.get("GOOSELIX_TEST_SERVICES", ROOT / "build/test_services")).resolve()
 EXPECTED = "8283adc64738240d067840786eebe0bc277346eebeb559e924bd27473c29a962"
 REFERENCE = r"""
 use std::io::{self, Read, Write};
@@ -67,6 +69,10 @@ SETTINGS = [
     ("false", "latin1 SHIFT_JIS,UTF-16BE"), ("true", "ISO-2022-JP, windows-1252,gb18030"),
 ]
 ATTRS = ["text", "crlf", "eol", "ident", "working-tree-encoding"]
+
+
+def pack(data):
+    return struct.pack("<H", len(data)) + data
 
 
 def check(root, reference):

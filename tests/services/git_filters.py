@@ -10,7 +10,6 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-SERVICES = Path(os.environ.get("GOOSELIX_TEST_SERVICES", ROOT / "build/test_services")).resolve()
 sys.path.insert(0, str(ROOT / "tests"))
 from core_reference import compile_adapter
 
@@ -67,11 +66,6 @@ SETTINGS = [
     ("+01", "native"), ("2", "native"), ("-1", "native"), ("00", "crlf"),
     ("-9223372036854775808", "native"), ("9223372036854775807", "native"),
 ]
-ATTRS = ["crlf", "ident", "filter", "eol", "text", "working-tree-encoding"]
-
-
-def pack(data):
-    return struct.pack("<H", len(data)) + data
 
 
 def unpack(data):
@@ -87,7 +81,7 @@ def unpack(data):
             pos += size
 
 
-def check(root, reference):
+def check(root, binary, reference):
     repo = root / "repo"
     repo.mkdir()
     env = dict(PATH=os.environ["PATH"], HOME=str(root), XDG_CONFIG_HOME=str(root), GIT_CONFIG_NOSYSTEM="1",
@@ -110,27 +104,18 @@ def check(root, reference):
     (repo / ".gitattributes").write_text("".join(
         f"p{i}-* {profile}\n" for i, profile in enumerate(PROFILES) if profile
     ))
-    attrs = git("check-attr", "-z", "--stdin", *ATTRS, data=b"\0".join(names) + b"\0").split(b"\0")
-    width = 3 * len(ATTRS)
-    assert len(attrs) == width * len(names) + 1
-    inputs = []
-    for k in range(len(names)):
-        blob = k % len(BLOBS)
-        row = b"\0".join(attrs[k * width:(k + 1) * width]) + b"\0"
-        inputs.append(pack(row) + pack(ids[blob]) + pack(BLOBS[blob]))
-
+    lines = b"\n".join(names) + b"\n"
     digest = sha256()
     checked = 0
     for auto, eol in SETTINGS:
         git("config", "core.autocrlf", auto)
         git("config", "core.eol", eol)
-        config = git("config", "-z", "--get-regexp", r"^core\.(autocrlf|eol)$")
-        data = b"".join(pack(config) + row for row in inputs)
-        output = subprocess.check_output([SERVICES, "--", "--git-filters"], input=data)
+        output = subprocess.check_output([binary, "--allow-files", "/", "--allow-env", "*", "--", "convert", str(repo)],
+                                         input=lines, env=env)
         rows = list(unpack(output))
         assert len(rows) == len(names)
         if reference:
-            raw = subprocess.check_output([reference], cwd=repo, input=b"\n".join(names) + b"\n", env=env)
+            raw = subprocess.check_output([reference], cwd=repo, input=lines, env=env)
             expected = list(unpack(raw))
             assert len(expected) == 2 * len(names)
             for k, actual in enumerate(rows):
@@ -146,6 +131,7 @@ def check(root, reference):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", type=Path, default=ROOT / "build/test_store")
     parser.add_argument("--reference-dir", type=Path, help="directory with Helix's compiled dependencies")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
@@ -153,7 +139,7 @@ def main():
         reference = None
         if args.reference_dir:
             reference = compile_adapter(args.reference_dir.resolve(), root, "filters", REFERENCE, ["helix_vcs"])
-        check(root, reference)
+        check(root, args.binary.resolve(), reference)
 
 
 if __name__ == "__main__":

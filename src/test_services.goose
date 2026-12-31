@@ -46,7 +46,7 @@ import lsp.transport;
 import dap.transport;
 import lsp.protocol;
 import lsp.jsonrpc;
-import vcs.lib;
+import vcs.baseline;
 import os;
 import vcs.diff.worker;
 import core.diff;
@@ -301,22 +301,23 @@ fn test_repository(dir: const u8[:]) {
     format(file, dir, "/sub/-file *.txt");
     var base: u8[>..] = [];
     var head: u8[>..] = [];
-    assert(vcs::prepare_vcs(file, base, head));
-    assert(base == "feature\n" && head == "feature");
-    var job = vcs::GitJob {};
+    var baseline = vcs::BaseJob {};
     for trust in [false, true] {
-        vcs::start_base(job, file, trust);
-        assert(job.step == vcs::Step.Head && proc::alive(job.handle));
-        let end = rpc::now() + 3000;
-        while !vcs::pump_job(job) && rpc::now() < end { sleep_ms(1); }
-        assert(job.success && job.data == base && job.branch == head);
+        base.clear();
+        head.clear();
+        vcs::start_base(baseline, file, trust);
+        assert(vcs::pump_base(baseline, true) && baseline.success);
+        base.append(baseline.data);
+        head.append(baseline.branch);
+        assert(base == "feature\n" && head == "feature");
     }
-    vcs::start_base(job, file, false);
-    let handle = job.handle;
-    vcs::cancel_job(job);
-    assert(!proc::alive(handle) && job.step == vcs::Step.Idle);
+    vcs::start_base(baseline, file, false);
+    let worker = baseline.pid;
+    vcs::cancel_base(baseline);
     vcs::reap_jobs(true);
+    assert(unix::hx_stop(worker,0) < 0 && baseline.pid < 0 && baseline.fd < 0);
     assert(vcs::retiring.len == 0);
+    var job = vcs::GitJob {};
     vcs::start_status(job, dir);
     assert(vcs::pump_job(job, true) && job.success && job.cwd == dir);
     var snapshot: u8[>..] = [];
@@ -352,10 +353,9 @@ fn test_repository(dir: const u8[:]) {
     base.clear();
     assert(vcs::get_review_base(file, "main", revision, base, failure) && base.len == 0);
     file.clear(); format(file, dir, "/untracked");
-    assert(!vcs::get_diff_base(file, base));
-    vcs::start_base(job, file, false);
-    assert(vcs::pump_job(job, true) && !job.success && job.branch == head);
-    vcs::cancel_job(job);
+    vcs::start_base(baseline, file, false);
+    assert(vcs::pump_base(baseline, true) && !baseline.success && baseline.branch == head);
+    vcs::cancel_base(baseline);
     var count = 0;
     let ok = vcs::for_each_changed_file(dir, failure) { c =>
         if c.path == "sub/-file *.txt" {
@@ -7334,28 +7334,6 @@ fn clean_cases() {
     write_stdout(answer);
 }
 
-fn filter_cases() {
-    var data: u8[>..] = [];
-    read_stdin(data);
-    var answer: u8[>..] = [];
-    var result: u8[>..] = [];
-    var at = 0;
-    while at < data.len {
-        let config = filter_input(data,at);
-        let attributes = vcs::attributes(filter_input(data,at));
-        let oid = filter_input(data,at);
-        let blob = filter_input(data,at);
-        result.clear();
-        let ok = vcs::worktree(attributes,config,oid,blob,result);
-        assert(result.len < 65535);
-        if !ok { answer.append("\xff\xff"); continue; }
-        answer.push((result.len&255) as u8);
-        answer.push((result.len>>8) as u8);
-        answer.append(result);
-    }
-    write_stdout(answer);
-}
-
 fn main() {
     if arg_count() > 1 {
         let av = args();
@@ -7379,7 +7357,6 @@ fn main() {
         if av[1] == "--blob-name" { blob_name_cases(); return; }
         if av[1] == "--similarity" { similarity_cases(); return; }
         if av[1] == "--git-clean" { clean_cases(); return; }
-        if av[1] == "--git-filters" { filter_cases(); return; }
         if av[1] == "--status" && av.len == 3 { dump_status(av[2]); return; }
         if av[1] == "--hunks" || av[1] == "--changes" { hunk_cases(av[1] == "--changes"); return; }
     }

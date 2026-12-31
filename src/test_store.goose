@@ -1,11 +1,16 @@
 import std;
 import os;
 import git.inflate;
+import git.attributes;
 import git.commit;
+import git.filter;
 import git.index;
+import git.mapping;
 import git.odb;
 import git.repository;
 import git.tree;
+import binary;
+import vcs.baseline;
 import platform.linux;
 
 fn inflate_file(name: const u8[:], size: i64, repeat: i64) {
@@ -151,6 +156,65 @@ fn list_index(dir: const u8[:]) {
     write_stderr(out);
 }
 
+fn print_field(out: u8[>..]&, present: bool, data: const u8[:]) {
+    binary::write_u32le(out,if present { data.len as u32 } else { 0xffffffff });
+    if present { out.append(data); }
+}
+
+// Print the branch and the baseline of each file on stdin, with and
+// without a trusted workspace.
+fn print_baselines() {
+    var names: u8[>..] = [];
+    read_stdin(names);
+    var out: u8[>..] = [];
+    var job = vcs::BaseJob {};
+    for name in split(names,'\0') {
+        if name.len == 0 { continue; }
+        for trusted in [false,true] {
+            vcs::start_base(job,name,trusted);
+            assert(vcs::pump_base(job,true));
+            print_field(out,job.named,job.branch);
+            print_field(out,job.success,job.data);
+        }
+    }
+    vcs::cancel_base(job);
+    write_stdout(out);
+}
+
+// Print the worktree form of the committed files on stdin.
+fn convert_files(dir: const u8[:]) {
+    var names: u8[>..] = [];
+    read_stdin(names);
+    var repo = git::Repo {};
+    var config = git::Config {};
+    var error: u8[>..] = [];
+    var filters = git::Filters {};
+    var attributes = git::AttributeStack {};
+    var branch: u8[>..] = [];
+    var id = git::Id {};
+    assert(git::discover(repo,config,dir,true) && git::head(repo,branch,id) == git::Head.Branch);
+    assert(git::open_filters(filters,attributes,repo,config,false,error));
+    var blob: u8[>..] = [];
+    let tree,ok = git::commit_tree(repo,id,blob);
+    assert(ok);
+    let map = git::BlobMap {};
+    var out: u8[>..] = [];
+    var result: u8[>..] = [];
+    for name in split(names,'\n') {
+        if name.len == 0 { continue; }
+        var entry = git::TreeEntry {};
+        assert(git::tree_entry(repo,tree,name,entry) == git::Lookup.Found);
+        blob.clear();
+        result.clear();
+        assert(git::read_object(repo,entry.id,blob) == git::Kind.Blob);
+        let conversion,known = git::conversion_at(filters,attributes,repo,map,name,error);
+        let converted = known && git::to_worktree(filters,conversion,name,blob,result,error);
+        binary::write_u16le(out,if converted { result.len as u16 } else { 0xffff });
+        if converted { out.append(result); }
+    }
+    write_stdout(out);
+}
+
 fn main() {
     let av = args();
     if av.len > 3 && av[1] == "inflate" {
@@ -158,6 +222,8 @@ fn main() {
         let repeat,_ = parse_int(if av.len > 4 { av[4] } else { "1" });
         inflate_file(av[2],size,repeat);
     }
+    if av.len == 2 && av[1] == "baselines" { print_baselines(); }
+    if av.len == 3 && av[1] == "convert" { convert_files(av[2]); }
     if av.len == 5 && av[1] == "describe" { describe(av[2],av[3] == "yes",av[4]); }
     if av.len == 3 && av[1] == "index" { list_index(av[2]); }
     if av.len == 3 && av[1] == "tree" { list_tree(av[2]); }

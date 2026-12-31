@@ -1,7 +1,8 @@
 // Editor integration for helix-vcs and the change motions in commands.rs.
 namespace svc;
 
-import vcs.lib;
+import vcs.baseline;
+import vcs.diff.worker;
 import vcs.jobs;
 import vcs.status_task;
 import platform.linux;
@@ -14,9 +15,9 @@ import lsp.documents;
 // Two independently pumped lookups let a slow filter or large object make
 // progress in a hidden split while the foreground buffer starts immediately.
 // Replies are tied to the open document's ticket, never to the current view.
-struct Lookup { job: vcs::GitJob& }
-var base_job = vcs::GitJob {};
-var background_job = vcs::GitJob {};
+struct Lookup { job: vcs::BaseJob& }
+var base_job = vcs::BaseJob {};
+var background_job = vcs::BaseJob {};
 var lookups = [ Lookup { base_job }, Lookup { background_job } ];
 var next_ticket: i64 = 1;
 var git_diff = vcs::DiffWorker {};
@@ -65,7 +66,7 @@ fn suspend_git() {
 }
 
 fn stop_git() {
-    for lookup in lookups { vcs::cancel_job(lookup.job); }
+    for lookup in lookups { vcs::cancel_base(lookup.job); }
     vcs::cancel_job(status_job);
     vcs::cancel_status(status_task);
     vcs::reset(git_diff);
@@ -78,19 +79,19 @@ fn ensure_git(index: i64, encoding_name: const u8[:], allow: bool, force: bool =
     let old = documents[index].git;
     if !force && old.ticket > 0 && old.trusted == allow && vcs::bytes(old.encoding) == encoding_name { return; }
     for lookup in lookups {
-        if lookup.job.document == index { vcs::cancel_job(lookup.job); }
+        if lookup.job.document == index { vcs::cancel_base(lookup.job); }
     }
     vcs::queue_cache(documents[index].git, encoding_name, allow, next_ticket, rpc::now());
     next_ticket++;
     event::request_redraw(redraw);
 }
 
-fn matches_lookup(job: const vcs::GitJob&) -> bool {
+fn matches_lookup(job: const vcs::BaseJob&) -> bool {
     let i = job.document;
     return i >= 0 && i < documents.len && job.ticket != 0 && job.ticket == documents[i].git.ticket;
 }
 
-fn start_lookup(job: vcs::GitJob&, index: i64) {
+fn start_lookup(job: vcs::BaseJob&, index: i64) {
     let doc .= documents[index];
     vcs::start_base(job, stored(doc.file), doc.git.trusted);
     job.document = index;
@@ -100,7 +101,7 @@ fn start_lookup(job: vcs::GitJob&, index: i64) {
 
 fn dispatch_lookups(now: i64, flush: bool) {
     for lookup in lookups {
-        if lookup.job.ticket != 0 && !matches_lookup(lookup.job) { vcs::cancel_job(lookup.job); }
+        if lookup.job.ticket != 0 && !matches_lookup(lookup.job) { vcs::cancel_base(lookup.job); }
     }
     if foreground >= 0 {
         let due = documents[foreground].git.queued;
@@ -135,12 +136,12 @@ fn load_base(cache: vcs::Cache&, bytes: const u8[:]) {
     }
 }
 
-fn finish_lookup(job: vcs::GitJob&) {
-    if !matches_lookup(job) { vcs::cancel_job(job); return; }
+fn finish_lookup(job: vcs::BaseJob&) {
+    if !matches_lookup(job) { vcs::cancel_base(job); return; }
     let cache .= documents[job.document].git;
     vcs::set_branch(cache, job.branch);
     if job.success { load_base(cache, job.data); }
-    vcs::cancel_job(job);
+    vcs::cancel_base(job);
     event::request_redraw(redraw);
 }
 
@@ -150,7 +151,7 @@ fn poll_git(flush: bool) {
     for lookup in lookups {
         let job .= lookup.job;
         if job.ticket == 0 { continue; }
-        if job.step == vcs::Step.Idle || vcs::pump_job(job, flush && job.document == foreground) {
+        if vcs::pump_base(job, flush && job.document == foreground) {
             finish_lookup(job);
         }
     }

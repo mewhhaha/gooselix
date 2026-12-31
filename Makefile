@@ -157,7 +157,7 @@ test: check all $(TESTS) $(BUILD)/xtask
 	$(PYTHON) -B tests/services/words.py
 	$(PYTHON) -B tests/services/hunks.py
 	$(PYTHON) -B tests/services/diagnostic_sources.py
-	GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/test_services)" $(PYTHON) -B tests/services/git_filters.py
+	$(PYTHON) -B tests/services/git_filters.py --binary $(BUILD)/test_store
 	$(PYTHON) -B tests/services/git_store.py --binary $(BUILD)/test_store
 	GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/test_services)" $(PYTHON) -B tests/services/git_clean.py
 	GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/test_services)" $(PYTHON) -B tests/services/rename_similarity.py
