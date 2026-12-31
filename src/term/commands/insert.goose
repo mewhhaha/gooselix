@@ -208,47 +208,6 @@ fn insert_mode(e: Editor&, append: bool) {
     normalize(e);
 }
 
-fn try_restore_indent(e: Editor&) {
-    let branch = e.docs[e.doc].branch;
-    if !branch.pending { return; }
-    hx::compose_revision(e.history,branch.current);
-    let rev = e.history.revisions[branch.current];
-    if rev.end != rev.first+1 { return; }
-    let step = e.history.steps[rev.first];
-    if step.end != step.first+1 { return; }
-    let patch = e.history.patches[step.first];
-    if patch.deleted != patch.inserted || patch.old_start == 0 { return; }
-    let pos = cursor(e);
-    if patch.old_start+patch.end-patch.inserted != pos || pos >= active_text(e).len { return; }
-    let start = hx::line_start(active_text(e),pos);
-    if start <= patch.old_start || pos != hx::line_end(active_text(e),pos) || pos == start { return; }
-    let first = hx::next_grapheme(active_text(e),patch.old_start);
-    if !hx::str_is_line_ending(active_text(e)[patch.old_start..first]) { return; }
-    var p = first;
-    while p < pos {
-        if !hx::char_is_whitespace(hx::char_at(active_text(e),p)) { return; }
-        p = hx::next_char(active_text(e),p);
-    }
-    var t = hx::Transaction {};
-    hx::delete(t,start,pos);
-    let _ = apply(e,t);
-}
-
-fn normal_mode(e: Editor&, finish: bool = true) {
-    if e.mode == Mode.Normal { return; }
-    e.mode = Mode.Normal;
-    try_restore_indent(e);
-    if e.restore_cursor {
-        for &r in e.ranges {
-            let head = if r.head > r.anchor { hx::prev_grapheme(active_text(e),r.head,true) } else { hx::hi(r) };
-            r = hx::range(hx::lo(r),head);
-        }
-        normalize(e);
-        e.restore_cursor = false;
-    }
-    if finish && finishing_repeat(e) { checkpoint(e); }
-}
-
 fn insert_with_indent(e: Editor&, end_of_line: bool) {
     let ext = e.mode == Mode.Select;
     e.mode = Mode.Insert;

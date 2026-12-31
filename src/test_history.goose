@@ -2,6 +2,7 @@
 // Keep the two full snapshots here only, not in the editor.
 import std;
 import core.graphemes;
+import core.chars;
 import core.history;
 import core.selection;
 import core.transaction;
@@ -61,6 +62,17 @@ fn batch(seed: rng&) {
         assert(after[p.new_start..fresh] == h.data[p.inserted..p.end]);
     }
     assert(before[old..] == after[fresh..]);
+    // A forward jump before committing keeps its previous scalar ordinal.
+    // Compare every boundary to a direct walk through both snapshots.
+    var c = hx::CommittedCursor {};
+    old = 0;
+    fresh = 0;
+    loop {
+        assert(hx::committed_byte(h,h.steps[0],after,c,old) == fresh);
+        if old == before.len { break; }
+        old = hx::next_char(before,old);
+        if fresh < after.len { fresh = hx::next_char(after,fresh); }
+    }
     assert(hx::travel(h,b,text,ranges,primary,-1));
     assert(text == before && primary == old_primary && ranges == old_ranges);
     assert(hx::travel(h,b,text,ranges,primary,1));

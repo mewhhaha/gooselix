@@ -5,6 +5,7 @@ namespace editor;
 import term.logging;
 import os;
 import core.selection;
+import core.chars;
 import core.search;
 import core.search.preview;
 import core.search.matcher;
@@ -477,6 +478,49 @@ fn state_index(e: const Editor&, view: i64, doc: i64) -> i64 {
     return -1;
 }
 
+// helix-view/src/editor.rs. Leaving Insert mode also finishes any
+// deferred whitespace cleanup and restores the head after an append.
+fn try_restore_indent(e: Editor&) {
+    let branch = e.docs[e.doc].branch;
+    if !branch.pending { return; }
+    hx::compose_revision(e.history,branch.current);
+    let rev = e.history.revisions[branch.current];
+    if rev.end != rev.first+1 { return; }
+    let step = e.history.steps[rev.first];
+    if step.end != step.first+1 { return; }
+    let patch = e.history.patches[step.first];
+    if patch.deleted != patch.inserted || patch.old_start == 0 { return; }
+    let pos = cursor(e);
+    if patch.old_start+patch.end-patch.inserted != pos || pos >= active_text(e).len { return; }
+    let start = hx::line_start(active_text(e),pos);
+    if start <= patch.old_start || pos != hx::line_end(active_text(e),pos) || pos == start { return; }
+    let first = hx::next_grapheme(active_text(e),patch.old_start);
+    if !hx::str_is_line_ending(active_text(e)[patch.old_start..first]) { return; }
+    var p = first;
+    while p < pos {
+        if !hx::char_is_whitespace(hx::char_at(active_text(e),p)) { return; }
+        p = hx::next_char(active_text(e),p);
+    }
+    var t = hx::Transaction {};
+    hx::delete(t,start,pos);
+    let _ = apply(e,t);
+}
+
+fn normal_mode(e: Editor&, finish: bool = true) {
+    if e.mode == Mode.Normal { return; }
+    e.mode = Mode.Normal;
+    try_restore_indent(e);
+    if e.restore_cursor {
+        for &r in e.ranges {
+            let head = if r.head > r.anchor { hx::prev_grapheme(active_text(e),r.head,true) } else { hx::hi(r) };
+            r = hx::range(hx::lo(r),head);
+        }
+        normalize(e);
+        e.restore_cursor = false;
+    }
+    if finish && finishing_repeat(e) { checkpoint(e); }
+}
+
 fn save_view(e: Editor&) {
     if e.doc < 0 || e.tree.count == 0 { return; }
     checkpoint(e);
@@ -591,6 +635,7 @@ fn leave_document(e: Editor&, target: i64) {
 // traversal do not push jumps or change the pane's buffer history.
 fn switch(e: Editor&, doc: i64, split: i64 = 0, record: bool = true) {
     if doc < 0 || doc >= e.docs.len || !e.docs[doc].active { return; }
+    if record && e.doc >= 0 && e.docs[e.doc].active { normal_mode(e,false); }
     save_view(e);
     let source = e.tree.focus;
     if split == 0 && record { leave_document(e,doc); }
@@ -620,12 +665,24 @@ fn switch(e: Editor&, doc: i64, split: i64 = 0, record: bool = true) {
 // even when they name the same document. Both paths clone the view history.
 fn split_current(e: Editor&, split: i64) {
     let source = e.tree.focus;
+    // The new pane takes the pre-switch selection, while the old pane
+    // returns to Normal mode and restores its own append cursor.
+    var saved: hx::Range[>..] = [];
+    let primary = e.primary;
+    if e.mode != Mode.Normal { saved.append(e.ranges); }
     switch(e,e.doc,split);
     restore_view(e,source);
+    if saved.len > 0 {
+        e.ranges.clear();
+        e.ranges.append(saved);
+        e.primary = primary;
+        normalize(e);
+    }
 }
 
 fn focus(e: Editor&, view: i64) {
     if view == e.tree.focus || !tui::is_view(e.tree,view) { return; }
+    normal_mode(e,false);
     save_view(e);
     activate(e,view,e.tree.nodes[view].doc);
 }
@@ -789,12 +846,16 @@ fn jump_to(e: Editor&, state: ViewState) {
     e.ranges.clear();
     e.ranges.append(stored_ranges(state));
     e.primary = state.primary;
+    let branch = e.docs[e.doc].branch;
+    if branch.pending { hx::committed_ranges(e.history,branch.current,active_text(e),e.ranges); }
     normalize(e);
     e.follow = true;
 }
 
 fn jump(e: Editor&, delta: i64) {
-    checkpoint(e);
+    // Backward may save the current selection. Forward only reads an
+    // existing entry, even when invoked by a custom Insert binding.
+    if delta < 0 { checkpoint(e); }
     let view = e.tree.focus;
     let index = next_jump(e.jumps[view],delta,view,e.doc,e.ranges,e.primary);
     if index < 0 { return; }

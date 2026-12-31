@@ -195,6 +195,8 @@ A relative `--log` path is opened in the launch directory. A relative `--config`
 
 Another 12,336 [selection sessions](../tests/keymaps.py) check mode changes, primary selection rotation and deletion, direction flips and EOF points next to nonempty ranges. They include custom Insert bindings where `exit_select_mode` leaves the editor in Insert mode.
 
+An additional 12,800 sessions cover moving between buffers and panes, creating splits and navigating the jump list while editing. A switch restores an append cursor and removes temporary indentation before saving the old view. A split of the current file copies the selection as it stood before that restoration. A forward jump can read a saved selection without committing the current insert. Its scalar offsets are converted to bytes using the pending patches and the current text.
+
 The keymap tests pass the same TOML through both editors. They cover command lists, cancellation of nested insert bindings, sticky menus, Unicode chords and the action repeated by dot. When a binding moves the cursor and switches to Insert mode, dot runs the action that entered Insert and replays the following input.
 
 The completion checks cover 181 insert sessions, including filtered word suggestions, Unicode prefixes, directed selections, macro recording, cancellations, counted repeats and undo boundaries. Run `python3 -B tests/repeat.py --reference ../helix/target/debug/hx` with an interactive Helix build to compare the resulting files through a pseudo-terminal. The regular test target checks the same sessions offline. A separate language-server fixture verifies that dot reuses the accepted edit without requesting the completion a second time.

@@ -181,6 +181,70 @@ fn checkpoint(h: History&, branch: Branch&, ranges: const Range[:], primary: i64
     branch.pending = false;
 }
 
+// Jump entries and the last committed edit are held in byte offsets.
+// During Insert mode Helix can read one of them before appending changes
+// to history. Its scalar ordinal stays fixed in the *new* text. Walk
+// the previous text through retained spans and deleted patch bytes,
+// without reverting the document or materializing another copy.
+struct CommittedCursor {
+    patch: i64 = 0,
+    previous: i64 = 0,
+    current: i64 = 0,
+    result: i64 = 0,
+}
+
+fn committed_byte(h: const History&, step: Step, text: const u8[:],
+                  c: CommittedCursor&, target: i64) -> i64 {
+    if step.first == step.end { return min(target,text.len); }
+    let first = h.patches[step.first].old_start;
+    if target <= first { return target; }
+    if c.previous < first {
+        c.previous = first;
+        c.current = first;
+        c.result = first;
+    }
+    var ordinal = 0;
+    while c.previous < target {
+        let i = step.first+c.patch;
+        if i >= step.end || c.previous < h.patches[i].old_start {
+            var end = target;
+            if i < step.end { end = min(end,h.patches[i].old_start); }
+            let size = end-c.previous;
+            ordinal += utf8_length(text[c.current..c.current+size]);
+            c.current += size;
+            c.previous = end;
+        } else {
+            let p = h.patches[i];
+            let start = p.deleted+c.previous-p.old_start;
+            let end = min(p.inserted,start+target-c.previous);
+            ordinal += utf8_length(h.data[start..end]);
+            c.previous += end-start;
+            if end == p.inserted {
+                c.patch++;
+                c.current = p.new_start+p.end-p.inserted;
+            }
+        }
+    }
+    let offset = utf8_offset(text[c.result..],ordinal);
+    c.result = if offset < 0 { text.len } else { c.result+offset };
+    c.result
+}
+
+fn committed_ranges(h: History&, id: i64, text: const u8[:], ranges: Range[:]) {
+    compose_revision(h,id);
+    let rev = h.revisions[id];
+    if rev.end != rev.first+1 { return; }
+    let step = h.steps[rev.first];
+    var c = CommittedCursor {};
+    for &r in ranges {
+        let start = committed_byte(h,step,text,c,lo(r));
+        let end = committed_byte(h,step,text,c,hi(r));
+        let forward = r.head >= r.anchor;
+        r.anchor = if forward { start } else { end };
+        r.head = if forward { end } else { start };
+    }
+}
+
 fn replay<F>(h: const History&, id: i64, reverse: bool, text: u8[>..]&, w: TextWindow&,
           ranges: Range[>..]&, primary: i64&) {
     let revision = h.revisions[id];

@@ -102,3 +102,23 @@ Z = "select_mode"
                 for keys in ["v", "v<esc>", "vQ", "vZ<esc>", "iQ", "aQ", "iZ", "aZ",
                              "iQx<esc>", "iZ<esc>", "aQx<esc>", "aZ<esc>"]:
                     yield dict(input=text, ranges=ranges, primary=primary, keys=keys, keymap=mappings)
+
+
+def switch_modes():
+    commands = ["goto_next_buffer", "goto_previous_buffer", "goto_last_accessed_file",
+                "goto_last_modified_file", "hsplit", "vsplit", "hsplit_new", "vsplit_new",
+                "rotate_view", "rotate_view_reverse", "jump_view_down", "jump_view_up",
+                "jump_view_left", "jump_view_right", "jump_backward", "jump_forward"]
+    for cmd in commands:
+        keymap = "".join(f'[keys.{mode}]\nQ = "{cmd}"\n' for mode in ("normal", "select", "insert"))
+        for text, ranges, primary in [
+            ("x", [[0, 1]], 0),
+            ("αβç e\u0301\n日!🐣\n", [[0, 0], [10, 10]], 1),
+            ("(abc def)\nfoo bar 12\n", [[4, 2], [16, 12], [21, 21]], 1),
+            ("   first\r\n second\r\ns3\r\n", [[3, 8], [17, 11]], 0),
+        ]:
+            for prefix in ["", "<C-w>v", "<C-w>s", ":new<ret>iabc<esc>", "ge<C-o>"]:
+                for before in ["v", "i", "a", "aZ", "iX", "o", "i<ret>", "a<ret>"]:
+                    for after in ["", "<esc>gn", "<esc><C-w>w", "<esc>u", "<esc><C-o>"]:
+                        keys = prefix + before + "Q" + after
+                        yield dict(input=text, ranges=ranges, primary=primary, keys=keys, keymap=keymap)

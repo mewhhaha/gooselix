@@ -21,13 +21,14 @@ import differential as d
 from registers import register_cases
 from search_commands import search_commands, search_selections, selection_previews, motion_previews, open_regex_prompts
 from settings import setting_groups
-from keymaps import keymaps, selection_modes
+from keymaps import keymaps, selection_modes, switch_modes
 from transforms import (
     adjacent_pairs, argument_commands, command_previews, encoding_commands, insert_edges,
     language_commands, shell_filters, transforms,
 )
 
 EXPECTED = {
+    "switch_modes": "3822db5a49d92512966c6b16b42f978949f3828e5bc4e300f3674c953746684f",
     "selection_modes": "c0b2b1e37f14eb76059aef2f3a1d548cb62e087e3eee58eba388ecdb73bb3d4d",
     "open_regex_prompts": "29618c2133ffe13ced5a45b0ed00cbbe9f337c330d6d35de8bfdfe5c2c61136f",
     "motion_previews": "ac461611dfe18738ac2246ea2bf73bfde9889f29a28f47c2b141c3cea5ce222e",
@@ -212,6 +213,7 @@ def main():
         check(work, "registers", list(register_cases()), oracle)
         check(work, "keymaps", list(keymaps()), oracle)
         check(work, "selection_modes", list(selection_modes()), oracle)
+        check(work, "switch_modes", list(switch_modes()), oracle)
         # Theme previews need the same bundled runtime on both sides.
         os.environ["HELIX_RUNTIME"] = str(ROOT / "runtime")
         for group in [transforms, command_previews, encoding_commands, shell_filters, insert_edges,
