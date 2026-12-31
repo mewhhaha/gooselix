@@ -4,7 +4,7 @@ The reference is [mewhhaha/helix, commit a4148d28](https://github.com/mewhhaha/h
 
 ## Source layout
 
-The [file-by-file index](module-map.md) tracks all 281 Rust files in the pinned revision. Run `python3 scripts/port_inventory.py ../helix --check` to verify its routes against Git and the local targets. Five files have no separate implementation. Two define Rust-only macros, two re-export modules and one implements the alternative Crossterm backend. The Linux editor uses the Termina input and output conventions.
+The [file-by-file index](module-map.md) tracks all 281 Rust files in the pinned revision. Run `python3 scripts/port_inventory.py ../helix --check` to verify its routes against Git and the local targets. Five files have no separate implementation. Two define Rust-only macros, two re-export modules and one implements the Crossterm backend, which Helix builds only for Windows. On Linux Helix and Gooselix both follow Termina's input and output conventions, so no terminal behavior is missing here. Both editors ask for and restore the same terminal modes under twelve values of `TERM` and related variables. Gooselix also turns off automatic wrapping while it runs.
 
 | Helix source | Gooselix | Porting approach |
 | --- | --- | --- |

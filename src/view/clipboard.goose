@@ -8,6 +8,8 @@ import stdx.string_list;
 import platform.process;
 import platform.linux;
 import view.encoding;
+import stdx.path;
+import term.logging;
 
 struct Span { start: i64 = 0, end: i64 = -1 }
 struct Options {
@@ -19,6 +21,8 @@ struct Options {
 var selected = Options {};
 var storage: u8[>..] = [];
 var tty: i64 = -1;
+// Why the last transfer failed, in the words of Helix's ClipboardError.
+var failure: u8[>..] = [];
 
 fn available(bin: const u8[:]) -> bool {
     var path: u8[>..] = [];
@@ -122,13 +126,36 @@ fn valid(c: Options) -> bool {
     c.name != "custom" || (c.commands[0].end >= 0 && c.commands[1].end >= 0)
 }
 
+// Exchange data with a program. Text it returns has to be valid UTF-8.
+fn command(program: const u8[:], args: const u8[:], write: bool, src: const u8[:], out: u8[>..]&) -> bool {
+    if !string_list::usable(args) {
+        failure.append("nul byte found in provided data");
+        return false;
+    }
+    let status = proc::run(program,args,"",src,out);
+    if status < 0 { path::os_error(failure,status); return false; }
+    if status > 0 {
+        var message: u8[>..] = [];
+        format(message,"clipboard provider ",program," failed with stderr: \"\"");
+        hxlog::record(hxlog::ERROR,"helix_view::clipboard::external",message);
+        failure.append("clipboard provider command failed");
+        return false;
+    }
+    if !write && !encoding::valid_utf8(out) {
+        failure.append("could not convert terminal output to UTF-8: ");
+        encoding::utf8_error(out,failure);
+        return false;
+    }
+    true
+}
+
 fn transfer(primary: bool, write: bool, src: const u8[:], out: u8[>..]&) -> bool {
+    failure.clear();
     let kind = provider();
-    if kind == "none" { return write; }
-    if kind == "termcode" {
-        if !write { return false; }
+    if kind == "none" || kind == "termcode" {
+        if !write { failure.append("This clipboard provider does not support reading"); return false; }
         // Never mix terminal controls into a noninteractive buffer stream.
-        if tty < 0 { return true; }
+        if kind == "none" || tty < 0 { return true; }
         var packet: u8[>..] = [];
         packet.append(if primary { "\x1b]52;p;" } else { "\x1b]52;c;" });
         base64::encode(packet,src);
@@ -136,33 +163,38 @@ fn transfer(primary: bool, write: bool, src: const u8[:], out: u8[>..]&) -> bool
         return unix::write_all(tty,packet);
     }
     if kind == "custom" {
-        let i = (if primary { 2 } else { 0 })+(if write { 1 } else { 0 });
-        let program = bytes(storage,selected.commands[i]);
-        if program.len == 0 { return write; }
-        let args = bytes(storage,selected.args[i]);
-        if !string_list::usable(args) { return false; }
-        return proc::run(program,args,"",src,out) == 0 && (write || encoding::valid_utf8(out));
+        var i = (if primary { 2 } else { 0 })+(if write { 1 } else { 0 });
+        // Helix always reads with the ordinary command. Prefer the one for
+        // the primary selection when the configuration has it.
+        if i == 2 && selected.commands[i].end < 0 { i = 0; }
+        if selected.commands[i].end < 0 { return true; }
+        return command(bytes(storage,selected.commands[i]),bytes(storage,selected.args[i]),write,src,out);
     }
     if kind == "wayland" {
-        if write { return proc::run("wl-copy",if primary { "-p\0--type\0text/plain" } else { "--type\0text/plain" },"",src,out) == 0; }
-        return proc::run("wl-paste",if primary { "-p\0--no-newline" } else { "--no-newline" },"","",out) == 0;
+        if write { return command("wl-copy",if primary { "-p\0--type\0text/plain" } else { "--type\0text/plain" },write,src,out); }
+        return command("wl-paste",if primary { "-p\0--no-newline" } else { "--no-newline" },write,src,out);
     }
     if kind == "x-clip" || kind == "x-sel" {
         var args: u8[>..] = [];
         args.append(if write { "-i" } else { "-o" });
         if !primary { args.append(if kind == "x-clip" { "\0-selection\0clipboard" } else { "\0-b" }); }
-        return proc::run(if kind == "x-clip" { "xclip" } else { "xsel" },args,"",src,out) == 0;
+        return command(if kind == "x-clip" { "xclip" } else { "xsel" },args,write,src,out);
     }
-    if primary { return write; }
+    // The others have no primary selection. It reads as empty text.
+    if primary { return true; }
     if kind == "tmux" {
-        return proc::run("tmux",if write { "load-buffer\0-w\0-" } else { "save-buffer\0-" },"",src,out) == 0;
+        return command("tmux",if write { "load-buffer\0-w\0-" } else { "save-buffer\0-" },write,src,out);
     }
     if kind == "win32-yank" {
-        return proc::run("win32yank.exe",if write { "-i\0--crlf" } else { "-o\0--lf" },"",src,out) == 0;
+        return command("win32yank.exe",if write { "-i\0--crlf" } else { "-o\0--lf" },write,src,out);
     }
-    if kind == "pasteboard" { return proc::run(if write { "pbcopy" } else { "pbpaste" },"","",src,out) == 0; }
-    if kind == "termux" {
-        return proc::run(if write { "termux-clipboard-set" } else { "termux-clipboard-get" },"","",src,out) == 0;
-    }
-    false
+    if kind == "pasteboard" { return command(if write { "pbcopy" } else { "pbpaste" },"",write,src,out); }
+    return command(if write { "termux-clipboard-set" } else { "termux-clipboard-get" },"",write,src,out);
+}
+
+fn clear(primary: bool) {
+    var ignored: u8[>..] = [];
+    if transfer(primary,true,"",ignored) { return; }
+    hxlog::record(hxlog::ERROR,"helix_view::register",if primary { "Failed to clear primary clipboard: " }
+                  else { "Failed to clear system clipboard: " },failure);
 }

@@ -379,7 +379,7 @@ fn read_register(e: const Editor&, name: i64, out: reg::Values&, limit: i64 = -1
 
 fn register_write_error(e: const Editor&, name: i64, out: u8[>..]&) {
     if e.registers.capacity_error { out.append(reg::SIZE_ERROR); }
-    else if name == '+' || name == '*' { out.append("No working clipboard provider"); }
+    else if name == '+' || name == '*' { out.append(clipboard::failure); }
     else {
         out.append("Register ");
         push_utf8(out,name);

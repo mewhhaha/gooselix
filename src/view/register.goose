@@ -7,6 +7,7 @@ import stdx.pool;
 import platform.linux;
 import core.selection;
 import view.clipboard;
+import term.logging;
 
 struct Span { start: i64 = 0, end: i64 = 0 }
 root struct Values {
@@ -277,7 +278,11 @@ fn read(regs: const Registers&, name: i64, text: const u8[:], ranges: const hx::
 
     if write_only_clipboard() { saved(regs,name,out,limit); return; }
     var got: u8[>..] = [];
-    if !clipboard::transfer(name == '*',false,"",got) { return; }
+    if !clipboard::transfer(name == '*',false,"",got) {
+        hxlog::record(hxlog::ERROR,"helix_view::register",if name == '*' { "Failed to read primary clipboard: " }
+                      else { "Failed to read system clipboard: " },clipboard::failure);
+        return;
+    }
     if contents_are_saved(regs,name,got) { saved(regs,name,out,limit); }
     else { add(out,got); }
 }
@@ -308,13 +313,9 @@ fn push(regs: Registers&, name: i64, value: const u8[:], err: u8[>..]&) -> bool 
         return false;
     }
     if name == '*' || name == '+' {
-        if write_only_clipboard() {
-            err.append("This clipboard provider does not support reading");
-            return false;
-        }
         var got: u8[>..] = [];
         if !clipboard::transfer(name == '*',false,"",got) {
-            err.append("clipboard provider command failed");
+            err.append(clipboard::failure);
             return false;
         }
         let index = slot(regs,name);
@@ -336,7 +337,7 @@ fn push(regs: Registers&, name: i64, value: const u8[:], err: u8[>..]&) -> bool 
         if !push_value(regs,index,value,err) { return false; }
         var out: u8[>..] = [];
         if !clipboard::transfer(name == '*',true,joined,out) {
-            err.append("clipboard provider command failed");
+            err.append(clipboard::failure);
             return false;
         }
         return true;

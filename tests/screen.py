@@ -137,6 +137,8 @@ class Screen:
                 self.reset()
             elif code in (4, 24):
                 self.underline = 0 if code == 24 else int(rest[0]) if rest else 1
+            elif code == 21:
+                self.underline = 2
             elif code in MODIFIERS:
                 self.modifiers.add(MODIFIERS[code])
             elif code in CLEARS:

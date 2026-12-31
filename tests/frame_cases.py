@@ -170,6 +170,14 @@ CASES = {
         b"\x1b[O", b"\x1b[I", b"\x1b[200~multi\nline\tpaste\x1b[201~", b"i\x1b[200~x\ry\r\nz\x1b[201~", ESC,
         b" f\x1b[200~b.txt\x1b[201~", ESC, b":\x1b[200~echo a\nb\x1b[201~", b"\r", b"/\x1b[200~be\x1b[201~", b"\r",
         b"v\x1b[200~Q\x1b[201~", ESC, b"f\x1b[200~e\x1b[201~", b"\x1b[200~\x1b[201~", b"u"),
+    "underlines and modifiers": case(
+        b":theme lines\r", b"%", ESC, b":set cursorline true\r", b"j", b"5l", b"v2w", ESC, config="undercurl = true\n",
+        themes={"lines": '"ui.text" = { underline = { style = "curl", color = "red" } }\n'
+                '"ui.selection" = { bg = "blue", underline = { style = "dotted" } }\n'
+                '"ui.linenr" = { underline = { style = "double_line" }, modifiers = ["dim", "italic",'
+                ' "crossed_out", "slow_blink", "rapid_blink", "hidden"] }\n'
+                '"ui.cursorline.primary" = { underline = { style = "dashed", color = "#102030" } }\n'
+                '"ui.statusline" = { underline = { style = "line", color = 7 }, modifiers = ["reversed", "bold"] }\n'}),
     "cursor smear": case(
         b"w", b"5j", b"gg", b"jw", b"3jl", b"i", b"x", ESC, b"ve", ESC, b" ", ESC, b":", ESC, b"\x17v",
         b"\x17w", b"\x04", b"ge", b"gg", b"jjglhh", b"4j", b"\x1b[O", b"\x1b[I", b"wwgg", b"gw", b"ab", (10, 40),

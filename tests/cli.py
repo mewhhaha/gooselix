@@ -1764,6 +1764,32 @@ undercurl = true
             self.assertEqual(state["status"], expected)
             self.assertFalse(state["error"])
 
+    def test_clipboard_command_failures(self):
+        # The messages are those of helix_view::clipboard::ClipboardError.
+        def provider(yank, paste, extra=""):
+            self.file("config/helix/config.toml", f"""[editor.clipboard-provider.custom]
+yank = {{ command = "sh", args = ["-c", {json.dumps(yank)}] }}
+paste = {{ command = {json.dumps(paste)}, args = ["clip"] }}
+{extra}""".encode())
+
+        for paste, message in (("missing-program", "No such file or directory (os error 2)"),
+                               ("false", "clipboard provider command failed")):
+            provider("exit 3", paste)
+            for keys in ("<space>y", '"+y', '"*y', ":clipboard-yank-join ,<ret>"):
+                state = self.snapshot(keys, data=b"text\n")
+                # Without a command for the primary selection a write to it succeeds.
+                expected = ("yanked 1 selection to register *", False) if "*" in keys else (message, True)
+                self.assertEqual((state["status"], state["error"]), expected)
+            self.assertEqual(self.snapshot("<space>p", data=b"text\n")["text"], "text\n")
+        provider("printf '\\377'", "tee")
+        self.assertEqual(self.snapshot('/t<ret>"+*', data=b"text\n")["status"],
+                         "could not convert terminal output to UTF-8: invalid utf-8 sequence of 1 bytes from index 0")
+        # Without a command for the primary selection it reads the clipboard.
+        self.file("prim", b"P")
+        for extra, text in (("", "tCext\n"), ('yank-primary = { command = "cat", args = ["prim"] }', "tPext\n")):
+            provider("printf C", "tee", extra)
+            self.assertEqual(self.snapshot('"*p', data=b"text\n")["text"], text)
+
     def test_directory_changes_and_trust(self):
         user = b'keys.normal.F7 = ":echo user"\n[editor]\nscrolloff = 3\n'
         self.file("config/helix/config.toml", user)
