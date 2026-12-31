@@ -339,15 +339,19 @@ fn describe(t: const toml::Tree&, c: Check&, base: i64, err: u8[>..]&) {
     }
 }
 
-fn check_language(t: const toml::Tree&, c: Check&, id: i64, err: u8[>..]&) -> bool {
+fn check_language(t: const toml::Tree&, c: Check&, id: i64) -> bool {
     let name = toml::member(t,id,"name");
     c.builtin = false;
     c.comment_key = '-';
     for &language,i in syntax::LANGUAGES {
         if language.name == toml::text(t,name) { c.builtin = true; c.comment_key = COMMENT_KEYS[i]; }
     }
-    if check(t,c,id,LANGUAGE) { return true; }
-    err.append("Failed to parse language config for ");
+    check(t,c,id,LANGUAGE)
+}
+
+fn name_language(t: const toml::Tree&, id: i64, err: u8[>..]&) {
+    let name = toml::member(t,id,"name");
+    err.append(" for ");
     if name < 0 { err.append("unknown language"); }
     else {
         err.append("language ");
@@ -356,13 +360,9 @@ fn check_language(t: const toml::Tree&, c: Check&, id: i64, err: u8[>..]&) -> bo
             rpc::value(err,node);
         }
     }
-    err.append(": ");
-    describe(t,c,-1,err);
-    false
 }
 
-fn check_servers(t: const toml::Tree&, c: Check&, err: u8[>..]&) -> bool {
-    let section = toml::member(t,0,"language-server");
+fn check_servers(t: const toml::Tree&, c: Check&, section: i64) -> bool {
     var i = toml::first(t,section);
     if section >= 0 && !toml::is_table(t,section) { wrong(t,c,section,"a map"); i = -1; }
     while i >= 0 {
@@ -370,27 +370,26 @@ fn check_servers(t: const toml::Tree&, c: Check&, err: u8[>..]&) -> bool {
         if !check(t,c,i,SERVER) { c.trail.push(i); break; }
         i = t.entries[i].next;
     }
-    if c.err.len == 0 { return true; }
-    err.append("Failed to parse language config : ");
-    describe(t,c,section,err);
-    false
+    c.err.len == 0
 }
 
 // helix-core/src/config.rs::user_lang_loader names the first language that
 // fails. An error elsewhere leaves a space where the language would be.
-fn validate(t: const toml::Tree&, err: u8[>..]&) -> bool {
+// Without that context the message is the one of user_lang_config.
+fn validate(t: const toml::Tree&, err: u8[>..]&, context: bool = true) -> bool {
     var c = Check {};
     let list = toml::member(t,0,"language");
-    if list >= 0 && !toml::is_array(t,list) {
-        wrong(t,c,list,"a sequence");
-        err.append("Failed to parse language config : ");
-        describe(t,c,list,err);
-        return false;
+    if list >= 0 && !toml::is_array(t,list) { wrong(t,c,list,"a sequence"); }
+    var i = if c.err.len == 0 { toml::first(t,list) } else { -1 };
+    while i >= 0 && check_language(t,c,i) { i = t.entries[i].next; }
+    let section = toml::member(t,0,"language-server");
+    let base = if c.err.len > 0 { list } else { section };
+    if c.err.len == 0 && check_servers(t,c,section) { return true; }
+    if context {
+        err.append("Failed to parse language config");
+        if i >= 0 { name_language(t,i,err); } else { err.push(' '); }
+        err.append(": ");
     }
-    var i = toml::first(t,list);
-    while i >= 0 {
-        if !check_language(t,c,i,err) { return false; }
-        i = t.entries[i].next;
-    }
-    check_servers(t,c,err)
+    describe(t,c,if context && i >= 0 { -1 } else { base },err);
+    false
 }

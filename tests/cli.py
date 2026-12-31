@@ -204,6 +204,21 @@ class CLI(Sandbox):
                      ("--hsplit", "--vsplit"), ("--keys",), ("-z",)]:
             self.assertIn(b"gooselix:", self.invoke(*args, rc=1))
 
+    def test_health_of_broken_files(self):
+        file = self.file("config/helix/config.toml", b"editor.x = 1\n")
+        out = self.invoke("--health", "clipboard").decode()
+        self.assertTrue(out.startswith("\x1b[0;31mConfiguration file malformed\x1b[m\nunknown field `x`,"), out)
+        self.assertTrue(out.endswith("\n\n"), out)
+        file.unlink()
+        # The report reads the same TOML values as the editor, but its
+        # message has the path within the file and not the language.
+        self.file("config/helix/languages.toml", b'[[language]]\nname = "x"\n')
+        command = [EXE, "--health", "toml"]
+        run = subprocess.run(command, env=self.env, cwd=self.root, capture_output=True, text=True, timeout=30)
+        self.assertEqual(run.stderr, "\x1b[0;31mError parsing user language config\x1b[m: missing field `scope`\n"
+                                     "in `language`\n\n\x1b[0;33mUsing default language config\x1b[m\n")
+        self.assertIn("Configured language servers", run.stdout)
+
     def test_health(self):
         self.assertIn(b"\x1b[0;31mLanguage 'unknown' not found\x1b[m", self.invoke("--health", "unknown"))
         self.env["NO_COLOR"] = "1"
@@ -1496,7 +1511,7 @@ comment-tokens = ["##"]
     def test_language_config_errors(self):
         self.file("config/helix/languages.toml", b'[[language]]\nname="rust"\nindent.tab-width=0\n')
         self.assertIn(b"tab width must be a value from 1 to 16 inclusive\nin `indent.tab-width`", self.invoke("--strict", "--headless", "empty.rs", rc=1))
-        self.assertIn(b"tab width must be a value from 1 to 16 inclusive\nin `indent.tab-width`", self.invoke("--strict", "--health", "rust", rc=1))
+        self.assertIn(b"tab width must be a value from 1 to 16 inclusive\nin `language.indent.tab-width`", self.invoke("--strict", "--health", "rust", rc=1))
 
         for override in (
             b'name="rust"\ncomment-token="!"',
