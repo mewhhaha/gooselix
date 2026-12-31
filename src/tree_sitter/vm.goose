@@ -866,7 +866,7 @@ fn seek(i: const code::Instruction&, jump: const code::Instruction&, window: i64
 }
 
 // How many of `count` elements lie in the scanner's memory.
-fn in_memory(at: i64, step: i64, count: i64) -> i64 {
+inline fn in_memory(at: i64, step: i64, count: i64) -> i64 {
     if outside(at,room) { return 0; }
     if step == 0 { return count; }
     min(count,(if step > 0 { code::LEXER_BASE+room-1-at } else { code::LEXER_BASE-at })/step+1)
@@ -874,7 +874,7 @@ fn in_memory(at: i64, step: i64, count: i64) -> i64 {
 
 // The values to pass over: those from `least` up to `span` more, in unsigned
 // order, or all others.
-fn range_to_pass(relation: i64, other: i64) -> i64, u64, bool {
+inline fn range_to_pass(relation: i64, other: i64) -> i64, u64, bool {
     let least = if relation >= code::IS_LESS_U { 0 } else { -0x7fffffffffffffff-1 };
     let below = other as! u64-least as! u64;
     match relation {
@@ -1111,7 +1111,13 @@ fn deserialize(lang: const language::Language&, s: Scanner&, bytes: const u8[:])
 
 fn image_slot(state: const u8[:]) -> i64 {
     var hash: u64 = 14695981039346656037;
-    for byte in state { hash = (hash ^ byte)*1099511628211; }
+    var at = 0;
+    while at+8 <= state.len {
+        hash = (hash ^ word_of(state,at))*1099511628211;
+        hash ^= hash >> 29;
+        at += 8;
+    }
+    for byte in state[at..] { hash = (hash ^ byte)*1099511628211; }
     ((hash >> 32) as! i64) & (IMAGE_SLOTS-1)
 }
 

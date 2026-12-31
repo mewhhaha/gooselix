@@ -15,6 +15,7 @@ fn fuse(f: Flow&) {
             var i = f.code[at];
             clean_access(i);
             if i.op == code::CALL || i.op == code::CALL_POINTER { take_arguments(f,i); }
+            if extends_last(f,here,at,i) { continue; }
             if (i.op == code::ZERO_16 || i.op == code::SIGN_16) && is_last_use(f,here,at,i.b) { name_result(f,i); }
             if !fuse_with_last(f,i) { emit_copy(f,i); }
             join_last(f,here,at);
@@ -94,6 +95,18 @@ fn resizing(load: i64, width: i64) -> i64 {
     if width == 1 && from == 4 { return code::RESIZE_32_8; }
     if from != 1 || width == 1 || width == 8 { return -1; }
     (if width == 2 { code::RESIZE_S8_16 } else { code::RESIZE_S8_32 })+load-code::LOAD_S8
+}
+
+// Whether the last instruction can load a value the way in which `i` extends it.
+// It does so then.
+fn extends_last(f: Flow&, here: i64, at: i64, i: const code::Instruction&) -> bool {
+    if i.op < code::SIGN_8 || i.op >= code::LOAD || f.next_code.len <= f.next_blocks[f.next_blocks.len-1].first { return false; }
+    let last .= f.next_code[f.next_code.len-1];
+    let kind = [0,2,4,1,3,5][i.op-code::SIGN_8];
+    if !is_load(last.op) || last.a != i.b || width_of(last.op) != 1 << (kind >> 1) || (i.a != i.b && !is_last_use(f,here,at,i.b)) { return false; }
+    last.op = ((last.op as i64-code::LOAD)/7*7+code::LOAD+kind) as! u8;
+    last.a = i.a;
+    true
 }
 
 // Lets the last instruction put a sum that `i` extends into the register of the
