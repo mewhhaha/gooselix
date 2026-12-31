@@ -308,14 +308,15 @@ fn large_source() {
     ts::shutdown();
 }
 
-// In a small build this 160 KiB file fits in the document and wire
+// In a small build this 200 KiB file fits in the document and wire
 // buffers, but its full tree and its highlight list both exceed the
 // decoded record budget. Narrower queries must still work on the tree.
+// Escapes take the least memory in the parser.
 fn decoded_limits() {
     var text: u8[>..] = [];
-    text.append("data = [");
-    for _ in 80000 { text.append("1,"); }
-    text.append("]\n");
+    text.append("a = 1 + '");
+    for _ in 100000 { text.append("\\n"); }
+    text.append("'\n");
     ts::activate("python");
     ts::bind_document(21,341);
     var nodes: ts::Node[>..] = [];
@@ -324,7 +325,7 @@ fn decoded_limits() {
     assert(ts::layers("python",text,0,20,341,layers,spans));
     assert(!ts::layer_nodes(layers[0],spans,text,nodes,0,text.len,341));
     assert(nodes.len == 0 && ts::last_error.len == 0);
-    assert(ts::layer_branch(layers[0],spans,text,nodes,8,341));
+    assert(ts::layer_branch(layers[0],spans,text,nodes,12,341));
     assert(nodes.len > 0 && nodes.len < 256);
     var caps: ts::Capture[>..] = [];
     assert(ts::query("python",text,"highlights",0,16,caps,341));
@@ -336,7 +337,7 @@ fn decoded_limits() {
     assert(caps.len == before*2);
     var marks: ts::Mark[>..] = [];
     assert(ts::highlights("python",text,0,16,341,3,marks));
-    assert(scope_count(text,marks,"constant.numeric.integer","1") == 4);
+    assert(scope_count(text,marks,"constant.numeric.integer","1") == 1);
     ts::shutdown();
     print("Tree-sitter record limits passed");
 }
