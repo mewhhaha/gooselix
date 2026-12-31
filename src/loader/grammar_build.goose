@@ -66,9 +66,9 @@ fn current_build(output: const u8[:], stamp_path: const u8[:], expected: const u
     return file_exists(output) && read_file(stamp_path,old) && old == expected;
 }
 
-// A fresh output needs no write access. Otherwise use the same per-grammar
-// lock and stamp paths as helix-loader. A second caller may have already
-// finished its build by the time the lock becomes available.
+// A fresh output needs no write access. Otherwise lock it like helix-loader,
+// whose locks and stamps for its .so files have other names. A second caller
+// may have already finished its build by the time the lock is available.
 fn prepare_build(output: const u8[:], base: const u8[:], stamp: const u8[:],
                  stamp_path: u8[>..]&) -> i64,bool {
     format(stamp_path,base,".stamp");
@@ -118,7 +118,7 @@ fn build(source: const Source&, dir: const u8[:], dest: const u8[:]) -> bool {
     if source.name.len > 192 {
         format(base,dest,"/.gooselix-");
         wrt::sha256_hex(source.name,base);
-    } else { path::join(dest,source.name,base); }
+    } else { base.append(output); }
     var inputs = Inputs {};
     input_name(inputs,parser);
     // A local path may already point at the dialect subdirectory.

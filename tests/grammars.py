@@ -317,7 +317,7 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
 
         target = self.local()
         parser = self.sources_of("json", "local") / "parser.c"
-        stamp = target.with_suffix(".stamp")
+        stamp = target.with_name("sample.tsg.stamp")
 
         def concurrent():
             start = Barrier(6)
@@ -338,7 +338,7 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
 
         first = concurrent()
         self.assertIn(b"string_content", first)
-        self.assertTrue(target.with_suffix(".build-lock").is_file())
+        self.assertTrue(target.with_name("sample.tsg.build-lock").is_file())
         self.assertTrue(stamp.is_file())
         self.rename_symbol(parser, "renamed")
         second = concurrent()
