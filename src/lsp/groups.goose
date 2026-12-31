@@ -63,17 +63,10 @@ fn multiple(method: const u8[:]) -> bool {
     method == req::WorkspaceSymbolRequest
 }
 
-fn clear_groups(keep_completion: bool = false) {
-    if !keep_completion { completion_window = CompletionWindow {}; }
-    var count = 0;
-    for i in answers.len {
-        var entry = answers[i];
-        if keep_completion && entry.meta.method == req::Completion {
-            answers[count] = entry;
-            count++;
-        } else { reset_queue(entry.queue); release_rows(entry.stored); }
-    }
-    answers.pop_n(answers.len - count);
+fn clear_groups() {
+    completion_window = CompletionWindow {};
+    for &entry in answers { reset_queue(entry.queue); release_rows(entry.stored); }
+    answers.clear();
     waiting_hover.clear();
     waiting_actions.entries.clear();
     waiting_actions.bytes.clear();
@@ -109,7 +102,7 @@ fn collect(c: Connection, meta: rpc::Request, value: json::WireNode?) {
         }
     } else if meta.method == req::HoverRequest {
         var body: u8[>..] = [];
-        lsp::hover(value, body);
+        if lsp::hover_result(value) { lsp::hover(value, body); }
         if waiting_hover.len + body.len <= unix::document_limit() {
             item.a = waiting_hover.len;
             waiting_hover.append(body);
@@ -131,7 +124,7 @@ fn pending(group: i64) -> bool {
 }
 
 fn display_group(r: rpc::Request) {
-    if r.version != buffer.version { return; }
+    if stale_request(r) { return; }
     let symbols = r.method == req::DocumentSymbolRequest || r.method == req::WorkspaceSymbolRequest;
     let workspace = r.method == req::WorkspaceSymbolRequest;
     let actions = r.method == req::CodeActionRequest;

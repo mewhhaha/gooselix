@@ -89,14 +89,9 @@ fn select_frame(index: i64) {
     let path = field(svc_pool::bytes(session().frame_data), frame.path);
     event::request_redraw(svc::redraw);
     if path.len == 0 { return; }
-    if path == svc::buffer.path {
-        svc::select(frame_range(frame,svc::snapshot_text(),svc::buffer.editor_revision));
-    } else {
-        var text: u8[>..] = [];
-        svc::jump(path, frame.line, 0);
-        if !svc::read_target(path, text) { return; }
-        svc::select(frame_range(frame,text));
-    }
+    var text: u8[>..] = [];
+    svc::jump(path, frame.line, 0);
+    if svc::read_target(path, text) { svc::reveal(frame_range(frame,text)); }
 }
 
 fn show_stack(stack: ThreadStack) {

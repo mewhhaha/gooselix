@@ -8,42 +8,78 @@ import stdx.uri;
 namespace req = lsp_request;
 namespace notify = lsp_notification;
 
-var prompt_provider: i64 = 0;
-var prompt_id: u8[>..] = [];
+// Like the layers of the fork's compositor, a newer window/showMessageRequest
+// covers the older ones, which come back once it has an answer.
+struct Question {
+    provider: i64, id: svc_pool::Span = svc_pool::Span {}, params: svc_pool::Span = svc_pool::Span {},
+}
+var questions: Question[>..] = [];
+var asking = false;
+// An open picker keeps its place. The question follows when it closes.
+var may_ask = true;
 
-fn answer_prompt(choice: const u8[:]) {
-    if prompt_provider == 0 { return; }
+fn drop_question() {
+    let last .= questions[questions.len - 1];
+    svc_pool::clear(last.id);
+    svc_pool::clear(last.params);
+    let _ = questions.pop();
+    asking = false;
+}
+
+fn answer_question(choice: const u8[:]) {
+    let last = questions[questions.len - 1];
     var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
-    let id, _ = json::parse(prompt_id, parsed, decoded);
+    let id, _ = json::parse(svc_pool::bytes(last.id), parsed, decoded);
     for c in connections {
-        if c.client.id == prompt_provider && c.wire.handle > 0 {
+        if c.client.id == last.provider && c.wire.handle > 0 {
             let _ = rpc::reply(c.wire, id, choice);
             break;
         }
     }
-    prompt_id.clear();
-    prompt_provider = 0;
+    drop_question();
+}
+
+fn ask_question() {
+    let last = questions[questions.len - 1];
+    var parsed: json::WireNode[>..] = [];
+    var decoded: u8[>..] = [];
+    let params, _ = json::parse(svc_pool::bytes(last.params), parsed, decoded);
+    begin_menu(rpc::text(rpc::field(params, "message", 1)));
+    result.dialog = true;
+    var action .= rpc::first(rpc::field(params, "actions", 2));
+    while action {
+        var bytes: u8[>..] = [];
+        rpc::value(bytes, action);
+        add_item(rpc::string(action, "title"), Item { kind: ItemKind.ServerMessage, provider: last.provider, .. }, bytes);
+        action .= action.next;
+    }
+    asking = true;
+}
+
+fn poll_questions() {
+    if asking && (menu_count() == 0 || menu_item(0).kind != ItemKind.ServerMessage) {
+        // Closing the dialog empties the menu. Another menu only covers it.
+        if menu_count() == 0 { answer_question(""); } else { asking = false; }
+    }
+    if !asking && questions.len > 0 && may_ask && !busy() { ask_question(); }
 }
 
 fn show_message(c: Connection, id: json::WireNode?, params: json::WireNode?) -> bool {
-    var title: u8[>..] = [];
-    title.append(rpc::text(rpc::field(params,"message",1)));
-    var action .= rpc::first(rpc::field(params,"actions",2));
-    if id != null && action != null && prompt_provider == 0 {
-        prompt_provider = c.client.id;
-        rpc::value(prompt_id, id);
-        begin_menu(title);
-        result.dialog = true;
-        while action {
-            var bytes: u8[>..] = [];
-            rpc::value(bytes, action);
-            add_item(rpc::string(action, "title"), Item { kind: ItemKind.ServerMessage, provider: c.client.id, .. }, bytes);
-            action .= action.next;
-        }
+    if id != null && rpc::first(rpc::field(params,"actions",2)) != null {
+        var question = Question { provider: c.client.id, .. };
+        var bytes: u8[>..] = [];
+        rpc::value(bytes, id);
+        svc_pool::set(question.id, bytes);
+        bytes.clear();
+        rpc::value(bytes, params);
+        svc_pool::set(question.params, bytes);
+        questions.push(question);
+        if asking || may_ask { ask_question(); }
         return true;
     }
     if !show_messages { return false; }
+    let title = rpc::text(rpc::field(params,"message",1));
     let level = rpc::number(rpc::field(params,"type",0));
     if level == 1 { status(title, event::Severity.Error); }
     else if level == 2 { status(title, event::Severity.Warning); }
@@ -95,9 +131,8 @@ fn show_document(c: Connection, id: json::WireNode?, params: json::WireNode?) ->
         let selection .= rpc::field(params,"selection",3);
         if rpc::nonnull(selection) {
             let loc = lsp::Location { target, lsp::read_range(selection) };
-            open_location(location_item(c, loc, file), file);
-        }
-        if result.path.len == 0 { jump(file, 0, 0); }
+            open_location(location_item(c, loc), file);
+        } else { visit(file); }
     }
     result.show_document = true;
     let focus,_ = json::as_bool(rpc::field(params,"takeFocus",2));

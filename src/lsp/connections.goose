@@ -541,10 +541,20 @@ fn bind_hidden(only: const u8[:], restart: bool = false) {
     }
 }
 
-// Most interactive commands belong to the current view. An explicit
+// The Rust commands that show a list, a popup or a location use whichever
+// answer arrives, even after an edit or in another file.
+fn outlives_edits(r: rpc::Request) -> bool {
+    r.method == lsp_request::GotoDefinition || r.method == lsp_request::GotoDeclaration ||
+    r.method == lsp_request::GotoImplementation || r.method == lsp_request::GotoTypeDefinition ||
+    r.method == lsp_request::References || r.method == lsp_request::HoverRequest ||
+    r.method == lsp_request::DocumentSymbolRequest || r.method == lsp_request::Rename ||
+    (r.method == lsp_request::DocumentHighlightRequest || r.method == lsp_request::CodeActionRequest) && r.context == 0
+}
+
+// Other interactive requests belong to the current view. An explicit
 // formatter instead stays attached to the document it was issued against.
 fn stale_request(r: rpc::Request) -> bool {
-    if r.version < 0 { return false; }
+    if r.version < 0 || outlives_edits(r) { return false; }
     if r.target < 0 { return r.version != buffer.version; }
     r.target >= documents.len || documents[r.target].version != r.version
 }

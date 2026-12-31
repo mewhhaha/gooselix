@@ -3,8 +3,8 @@
 // a multi-server request retains only its final rows and targets.
 namespace svc;
 
-import lsp.position_cache;
 import lsp.symbols;
+import lsp_types.responses;
 import lsp.incoming;
 import stdx.pool;
 
@@ -12,7 +12,7 @@ namespace req = lsp_request;
 
 struct RowBatch {
     ticket: i64 = 0, provider: i64 = 0, id: i64 = 0, next: i64 = -1,
-    ready: bool = false,
+    ready: bool = false, form: lsp::Listing = lsp::Listing.Locations,
 }
 struct RowStorage {
     items: svc_pool::Span = svc_pool::Span {},
@@ -22,13 +22,15 @@ struct RowStorage {
 
 root struct ProjectedRows {
     items: Item[>..] = [], paths: u8[>..] = [], labels: u8[>..] = [],
-    overflow: bool = false,
+    overflow: bool = false, malformed: bool = false,
 }
 
+// The file of the last document symbol request. Its answer belongs to that
+// file even when another one has the focus by the time it arrives.
+var outlined: u8[>..] = [];
 var rows = RowBatch {};
 var row_parents: i64[>..] = [];
 var staged_rows = ProjectedRows {};
-var row_cursor = lsp::PositionCursor {};
 var waiting_items = slice_pool<Item> {};
 var waiting_paths = slice_pool<u8> {};
 var waiting_labels = slice_pool<u8> {};
@@ -41,6 +43,7 @@ fn release_rows(entry: RowStorage&) {
 
 fn retain_rows(entry: RowStorage&, projected: const ProjectedRows&) {
     let limit = unix::document_limit();
+    if projected.malformed { return; }
     if projected.overflow || !pooled::fits(waiting_items, projected.items.len, limit / 128) ||
        !pooled::fits(waiting_paths, projected.paths.len, limit) || !pooled::fits(waiting_labels, projected.labels.len, limit) {
         status("Language server results exceed memory limit", event::Severity.Error);
@@ -77,14 +80,14 @@ fn append_rows(entry: RowStorage) {
                 svc_pool::view(waiting_labels, entry.labels));
 }
 
-fn push_row(projected: ProjectedRows&, cursor: lsp::PositionCursor&, c: Connection,
-            location: lsp::Location, file: const u8[:], columns: const u8[:][:]) -> bool {
+fn push_row(projected: ProjectedRows&, c: Connection, location: lsp::Location,
+            file: const u8[:], columns: const u8[:][:]) -> bool {
     let limit = unix::document_limit();
     var length = columns.len;
     for label in columns { length += label.len; }
     if projected.items.len >= limit / 128 || projected.paths.len + file.len > limit ||
        projected.labels.len + length > limit { return false; }
-    var item = location_item(c, location, file, cursor);
+    var item = location_item(c, location);
     item.a = projected.paths.len;
     projected.paths.append(file);
     item.b = projected.paths.len;
@@ -97,26 +100,54 @@ fn push_row(projected: ProjectedRows&, cursor: lsp::PositionCursor&, c: Connecti
     true
 }
 
-fn project_row(projected: ProjectedRows&, cursor: lsp::PositionCursor&, c: Connection,
-               node: json::WireNode?, symbols: bool, workspace: bool) -> bool {
+fn project_row(projected: ProjectedRows&, c: Connection, form: lsp::Listing, workspace: bool, node: json::WireNode?) -> bool {
+    if !lsp::listed(form, node) { projected.malformed = true; return false; }
     var file: u8[>..] = [];
-    if !symbols {
+    if form == lsp::Listing.Locations || form == lsp::Listing.Links {
         let loc = lsp::read_location(node);
         if !lsp::decode_uri(loc.uri, file) { return true; }
         var label: u8[>..] = [];
         format(label, path::relative(file, buffer.cwd), ":", loc.range.start.line + 1);
-        return push_row(projected, cursor, c, loc, file, [label[..]]);
+        return push_row(projected, c, loc, file, [label[..]]);
     }
-    let name, kind, container, loc = lsp::read_symbol(node, buffer.uri);
-    if !lsp::decode_uri(if workspace { loc.uri } else { buffer.uri[..] }, file) { return true; }
+    let name, kind, container, loc = lsp::read_symbol(node, outlined);
+    if !lsp::decode_uri(if workspace { loc.uri } else { outlined[..] }, file) { return true; }
     if workspace {
-        return push_row(projected, cursor, c, loc, file, [kind, name, container, path::relative(file, buffer.cwd)]);
+        return push_row(projected, c, loc, file, [kind, name, container, path::relative(file, buffer.cwd)]);
     }
-    push_row(projected, cursor, c, loc, file, [kind, name, container])
+    push_row(projected, c, loc, file, [kind, name, container])
 }
 
 // A short answer can arrive on another connection between polls of a
-// large frame. Build its rows in a separate arena and release it at once.
+// large frame, so its rows need an arena of their own.
+fn build_rows(projected: ProjectedRows&, c: Connection, r: rpc::Request, value: json::WireNode?) {
+    let workspace = r.method == req::WorkspaceSymbolRequest;
+    let single = rpc::object(value) && !workspace && r.method != req::DocumentSymbolRequest && r.method != req::References;
+    let head .= if single { value } else { rpc::first(value) };
+    let form = lsp::listing(r.method, head);
+    if single {
+        if form == lsp::Listing.Links || !project_row(projected, c, form, workspace, head) { projected.malformed = true; }
+        return;
+    }
+    if rpc::nonnull(value) && !rpc::array(value) { projected.malformed = true; return; }
+    var parents: json::WireNode?[>..<] = [];
+    var node .= head;
+    while node {
+        if !project_row(projected, c, form, workspace, node) {
+            projected.overflow = !projected.malformed;
+            return;
+        }
+        let child .= if form == lsp::Listing.Outline { rpc::first(json::member(node, "children")) } else { null };
+        if child {
+            parents.push(node.next);
+            node .= child;
+        } else {
+            node .= node.next;
+            while node == null && parents.len > 0 { node .= parents.pop(); }
+        }
+    }
+}
+
 fn collect_rows(c: Connection, r: rpc::Request, value: json::WireNode?, storage: RowStorage&) {
     if has_rows(c, r) {
         rows.ready = false;
@@ -124,27 +155,12 @@ fn collect_rows(c: Connection, r: rpc::Request, value: json::WireNode?, storage:
         return;
     }
     var projected = ProjectedRows {};
-    var cursor = lsp::PositionCursor {};
-    let workspace = r.method == req::WorkspaceSymbolRequest;
-    if workspace || r.method == req::DocumentSymbolRequest {
-        lsp::each_symbol_node(value) { node =>
-            if !projected.overflow && !project_row(projected, cursor, c, node, true, workspace) { projected.overflow = true; }
-        };
-    } else {
-        let list = rpc::array(value);
-        var node .= if list { rpc::first(value) } else { value };
-        while node {
-            if !project_row(projected, cursor, c, node, false, false) { projected.overflow = true; break; }
-            if !list { break; }
-            node .= node.next;
-        }
-    }
+    build_rows(projected, c, r, value);
     retain_rows(storage, projected);
 }
 
 fn project_rows(c: Connection, r: rpc::Request, array: i64, deadline_ns: i64) -> bool {
     let projected .= staged_rows;
-    let cursor .= row_cursor;
     let workspace = r.method == req::WorkspaceSymbolRequest;
     let symbols = workspace || r.method == req::DocumentSymbolRequest;
     if !symbols && r.method != req::References && r.method != req::GotoDefinition &&
@@ -153,19 +169,23 @@ fn project_rows(c: Connection, r: rpc::Request, array: i64, deadline_ns: i64) ->
     if workspace && !current_symbols(r.context) { return true; }
     if rows.ticket != c.wire.decode_ticket {
         projected.overflow = false;
+        projected.malformed = false;
         projected.items.clear();
         projected.paths.clear();
         projected.labels.clear();
         row_parents.clear();
-        lsp::reset_positions(cursor);
-        rows = RowBatch { ticket: c.wire.decode_ticket, provider: c.client.id, id: r.id,
-                          next: incoming::first(array), .. };
+        let head = incoming::first(array);
+        rows = RowBatch { ticket: c.wire.decode_ticket, provider: c.client.id, id: r.id, next: head,
+                          form: if head >= 0 { lsp::listing(r.method, incoming::node(head)) } else { lsp::Listing.Locations }, .. };
     }
     var count = 0;
     while rows.next >= 0 {
         let node .= incoming::node(rows.next);
-        if !project_row(projected, cursor, c, node, symbols, workspace) { projected.overflow = true; break; }
-        let children = if symbols { incoming::member(rows.next, "children") } else { -1 };
+        if !project_row(projected, c, rows.form, workspace, node) {
+            projected.overflow = !projected.malformed;
+            break;
+        }
+        let children = if rows.form == lsp::Listing.Outline { incoming::member(rows.next, "children") } else { -1 };
         let next = incoming::following(rows.next);
         let child = incoming::first(children);
         if child >= 0 {
@@ -188,14 +208,25 @@ fn has_rows(c: Connection, r: rpc::Request) -> bool {
 }
 
 fn display_rows(r: rpc::Request) {
-    let projected .= staged_rows;
     rows.ready = false;
+    show_rows(r, staged_rows);
+}
+
+fn show_rows(r: rpc::Request, projected: const ProjectedRows&) {
     let workspace = r.method == req::WorkspaceSymbolRequest;
     let symbols = workspace || r.method == req::DocumentSymbolRequest;
     if symbols { begin_symbols(workspace, workspace && r.context != 0); }
     else { begin_menu("Locations", buffer.version); }
     if projected.overflow { status("Language server results exceed memory limit", event::Severity.Error); }
-    else { append_rows(projected.items, projected.paths, projected.labels); }
+    else if !projected.malformed { append_rows(projected.items, projected.paths, projected.labels); }
     if symbols { finish_symbols(); }
     else { finish_locations(r.method); }
+}
+
+// Goto, references and symbols from a single small response.
+fn receive_rows(c: Connection, r: rpc::Request, value: json::WireNode?) {
+    if r.method == req::WorkspaceSymbolRequest && !current_symbols(r.context) { return; }
+    var projected = ProjectedRows {};
+    build_rows(projected, c, r, value);
+    show_rows(r, projected);
 }

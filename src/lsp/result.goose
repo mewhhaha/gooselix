@@ -23,7 +23,8 @@ root struct Result {
     path: u8[>..] = [], url: u8[>..] = [],
     show_document: bool = false, take_focus: bool = false, external: bool = false,
     show_provider: i64 = 0, show_id: u8[>..] = [],
-    row: i64 = 0, col: i64 = 0, split: i64 = 0,
+    // A negative row keeps the selection that the view already has.
+    row: i64 = 0, col: i64 = 0, split: i64 = 0, center: bool = false,
     completion: bool = false, error: bool = false, push_jump: bool = false, show_diagnostic: bool = false,
     edits: Edit[>..] = [],
     // A WorkspaceEdit and the server whose position encoding it uses.
@@ -74,6 +75,7 @@ fn clear_result() {
     result.row = 0;
     result.col = 0;
     result.split = 0;
+    result.center = false;
     result.completion = false;
     result.error = false;
     result.push_jump = false;
@@ -137,6 +139,18 @@ fn jump(path: const u8[:], line: i64, col: i64) {
     result.row = max(line, 0);
     result.col = max(col, 0);
     event::request_redraw(redraw);
+}
+
+// Focus a file as it was last viewed.
+fn visit(path: const u8[:]) {
+    jump(path, 0, 0);
+    result.row = -1;
+}
+
+// Select a range that a command jumped to and center the view on it.
+fn reveal(r: hx::Range) {
+    result.center = true;
+    select(r);
 }
 
 fn edit(start: i64, end: i64, replacement: const u8[:]) {
@@ -247,7 +261,10 @@ fn write_label(dst: u8[>..]&, label: const u8[:]) {
 
 fn add_item(label: const u8[:], action: Item, payload: const u8[:] = "") {
     if menu.items.len != 0 { result.menu.push('\n'); }
-    append_label(label);
+    // The menus in helix-term/src/ui/menu.rs show the first line of a title.
+    let menu_title = action.kind == ItemKind.ServerMessage || action.kind == ItemKind.CodeAction;
+    let first, _, _ = split_once(label, '\n');
+    append_label(if menu_title { first } else { label });
     if label.len == 0 { result.menu.push(' '); }
     add_action(action, payload);
 }
@@ -275,6 +292,6 @@ fn add_action(action: Item, payload: const u8[:]) {
 }
 
 fn open_item(item: Item, payload: const u8[:]) {
-    if item.start >= 0 { result.push_jump = true; select(hx::range(item.start, item.end)); }
+    if item.start >= 0 { result.push_jump = true; reveal(hx::range(item.start, item.end)); }
     else { jump(payload, item.row, item.col); }
 }

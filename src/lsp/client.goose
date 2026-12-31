@@ -339,6 +339,10 @@ fn supports_document(client: const Client&, method: const u8[:]) -> bool {
     else if method == req::DocumentDiagnosticRequest { return client.diagnostic; }
     else if method == req::DocumentColor { return client.colors; }
     else { return true; }
+    capability(client, key)
+}
+
+fn capability(client: const Client&, key: const u8[:]) -> bool {
     var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let caps, _ = json::parse(svc_pool::bytes(client.capabilities), parsed, decoded);

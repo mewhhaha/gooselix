@@ -52,7 +52,7 @@ def server():
     watched = [(source, 1), (source, 3), (renamed, 1), (renamed, 3), (source, 2)]
     version = -1
     resolutions = []
-    hover_count = 0
+    signatures = 0
     pending = None
     while message := read():
         assert message["jsonrpc"] == "2.0"
@@ -144,12 +144,12 @@ def server():
             continue
         elif method == "textDocument/hover":
             assert p["position"] == span()["start"], p
-            hover_count += 1
-            if hover_count > 1:
-                pending = identifier
-                continue
             reply = {"contents": {"kind": "markdown", "value": "💡 help"}}
         elif method == "textDocument/signatureHelp":
+            signatures += 1
+            if signatures > 1:
+                pending = identifier
+                continue
             reply = {"signatures": [{"label": "pr(input)", "documentation": "Show input"}]}
         elif method == "textDocument/documentHighlight":
             reply = [{"range": span()}, {"range": span(1, 0, 2)}]
@@ -226,7 +226,7 @@ def server():
                      "textEdit": {"range": span(), "newText": "print(${1:input})$0"}}
         elif method == "$/cancelRequest":
             if p["id"] == pending:
-                send(id=pending, result={"contents": "stale hover"})
+                send(id=pending, result={"signatures": [{"label": "stale signature"}]})
                 pending = None
             continue
         elif method == "textDocument/didChange":

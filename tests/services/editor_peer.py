@@ -57,6 +57,7 @@ def run(log):
                                              workspaceSymbolProvider=True, documentSymbolProvider=True,
                                              referencesProvider=True, documentHighlightProvider=True,
                                              codeActionProvider=True,
+                                             executeCommandProvider=dict(commands=["fixture.request", "fixture.after"]),
                                              signatureHelpProvider=({} if "INITIAL_SIGNATURE" in os.environ else
                                                                     dict(triggerCharacters=["(", ","])),
                                              renameProvider=dict(prepareProvider=True),
@@ -161,7 +162,7 @@ def run(log):
             else:
                 assert p == dict(command="fixture.after", arguments=[777]), p
                 assert texts == {uri: "helper\n", renamed: "helper();\n"}, texts
-                result = "AFTERRENAME"
+                write(dict(jsonrpc="2.0", method="window/showMessage", params=dict(type=3, message="AFTERRENAME")))
         elif not method and message["id"] == "progress":
             assert message["result"] is None, message
 

@@ -102,7 +102,6 @@ fn begin_save(use_lsp_format: bool, use_actions: bool, tab_width: i64, spaces: b
     saving.active = true;
     saving.index = index;
     saving.path.append(stored(documents[index].file));
-    saving.deadline = rpc::now() + 5000;
     saving.tab_width = max(1, tab_width);
     saving.spaces = spaces;
 }
@@ -117,7 +116,7 @@ fn send_on_save(c: Connection, operation: SaveRequest, method: const u8[:], para
     saving.waiting = id;
     saving.provider = c.client.id;
     saving.version = version;
-    saving.deadline = min(saving.deadline, rpc::now() + c.wire.timeout_ms);
+    saving.deadline = rpc::now() + c.wire.timeout_ms;
     let _ = rpc::flush(c.wire);
     true
 }
@@ -182,6 +181,10 @@ fn queue_save_reply(c: Connection, id: i64, value: json::WireNode?) {
     saving.reply.clear();
     rpc::value(saving.reply, value);
     event::request_redraw(redraw);
+}
+
+fn save_expired(id: i64) {
+    if saving.active && id == saving.waiting { abandon_request(); }
 }
 
 fn take_save_reply(c: Connection) {
@@ -250,7 +253,7 @@ fn apply_save_edit(c: Connection, action: SaveAction) {
 fn save_step(blocking: bool = true) -> bool {
     if !saving.active { return false; }
     let index = saving.index;
-    if rpc::now() >= saving.deadline || index < 0 || index >= documents.len ||
+    if index < 0 || index >= documents.len ||
        !documents[index].servers || !lsp_enabled || stored(documents[index].file) != saving.path {
         cancel_save();
         return false;
@@ -259,7 +262,10 @@ fn save_step(blocking: bool = true) -> bool {
     if saving.waiting > 0 {
         let i = save_client();
         if i < 0 || !associated(documents[index], saving.provider) { cancel_save(); return false; }
-        if saving.version != documents[index].version {
+        // Each request has the server's own timeout. Continue without the
+        // answer so that a slow server cannot keep the file from being written.
+        if rpc::now() >= saving.deadline { abandon_request(); }
+        else if saving.version != documents[index].version {
             // Code actions for the next kind still apply to the latest
             // revision. Stale formatting is skipped but the write proceeds.
             abandon_request();

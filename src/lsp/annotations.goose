@@ -47,7 +47,7 @@ fn publish_highlights(window: i64, ranges: hx::Range[:]) {
     event::request_redraw(redraw);
 }
 
-fn annotation_target(client: const lsp::Client&, r: rpc::Request, consume: bool) -> AnnotationTarget {
+fn annotation_target(client: const lsp::Client&, r: rpc::Request, consume: bool, failed: bool = false) -> AnnotationTarget {
     if r.id <= 0 { return AnnotationTarget {}; }
     if r.method == req::DocumentHighlightRequest { return highlight_target(client, r, consume); }
     if r.method == req::InlayHintRequest {
@@ -59,10 +59,11 @@ fn annotation_target(client: const lsp::Client&, r: rpc::Request, consume: bool)
                win.limit != inlay_limit || !covers(win, win.requested_first, win.requested_last) {
                 return AnnotationTarget {};
             }
-            if consume {
+            if consume && !failed {
                 inlay_windows[i].first = win.requested_first;
                 inlay_windows[i].last = win.requested_last;
             }
+            if consume { inlay_windows[i].failed = failed; }
             return AnnotationTarget { index: win.document, window: i, .. };
         }
         return AnnotationTarget {};
@@ -83,7 +84,7 @@ fn annotation_target(client: const lsp::Client&, r: rpc::Request, consume: bool)
 
 struct AnnotationBatch {
     ticket: i64 = 0, provider: i64 = 0, id: i64 = 0, next: i64 = -1,
-    ordinal: i64 = 0, ready: bool = false,
+    ordinal: i64 = 0, ready: bool = false, malformed: bool = false,
 }
 var annotations = AnnotationBatch {};
 var annotation_cursor = lsp::PositionCursor {};
@@ -126,6 +127,11 @@ fn prepare_annotations(c: Connection, r: rpc::Request, array: i64, payload: cons
     let doc = annotation_document(target.index, c.client.encoding);
     while annotations.next >= 0 {
         let item .= incoming::node(annotations.next);
+        if !lsp::annotation(r.method, item) {
+            annotations.malformed = true;
+            annotations.ready = true;
+            return true;
+        }
         if highlight {
             append_highlight(doc, item, annotation_cursor, target.window >= 0, staged_highlights);
         } else if color {
@@ -164,14 +170,21 @@ fn prepare_annotations(c: Connection, r: rpc::Request, array: i64, payload: cons
     annotations.ready
 }
 
+fn prepared_annotations(c: Connection, r: rpc::Request) -> bool {
+    annotations.ready && annotations.ticket == c.wire.decode_ticket &&
+    annotations.provider == c.client.id && annotations.id == r.id
+}
+
 // Small packets on another connection can arrive during an unfinished
 // projection. Their temporary rows must be independent of that scratch.
 fn receive_annotations(c: Connection, r: rpc::Request, value: json::WireNode?, failed: bool = false) {
-    let target = annotation_target(c.client, r, true);
-    if target.index < 0 || (failed && r.method == req::DocumentHighlightRequest) { return; }
+    let target = annotation_target(c.client, r, true, failed);
+    // Colors and links are replaced even if a server fails. Highlights and
+    // hints keep their old ranges.
+    let kept = r.method == req::DocumentHighlightRequest || r.method == req::InlayHintRequest;
+    if target.index < 0 || (failed && kept) { return; }
     let provider = c.client.id;
-    if annotations.ready && annotations.ticket == c.wire.decode_ticket &&
-       annotations.provider == provider && annotations.id == r.id {
+    if !failed && prepared_annotations(c, r) {
         annotations.ready = false;
         if r.method == req::DocumentHighlightRequest { publish_highlights(target.window, staged_highlights); }
         else if r.method == req::DocumentColor { cache_colors(target.index, provider, staged_colors); }

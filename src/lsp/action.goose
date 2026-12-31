@@ -6,6 +6,7 @@ import lsp.result;
 import lsp.jsonrpc;
 import lsp.connections;
 import lsp.incoming;
+import lsp_types.responses;
 
 struct Action {
     priority: i64, sequence: i64, provider: i64, title: i64, payload: i64, end: i64,
@@ -40,9 +41,12 @@ fn append_actions(c: Connection, items: json::WireNode?, choices: Actions&) {
     let payload = if use_wire { rpc::input(c.wire)[c.wire.consumed - incoming::packet.state.length..c.wire.consumed] }
                   else { "" };
     let limit = unix::document_limit();
+    let kept = choices.entries.len;
+    if rpc::nonnull(items) && !rpc::array(items) { return; }
     var index = 0;
     var item .= rpc::first(items);
     while item {
+        if !lsp::code_action(item) { choices.entries.pop_n(choices.entries.len - kept); return; }
         if !rpc::nonnull(json::member(item, "disabled")) {
             let title = rpc::string(item, "title");
             var encoded: u8[>..] = [];

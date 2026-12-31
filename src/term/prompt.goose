@@ -82,6 +82,8 @@ fn prompt_register_id(e: const Editor&) -> i64 {
     if e.prompt_kind == "command_mode" { return ':'; }
     if starts_with(e.prompt_kind,"shell_") { return '|'; }
     if is_regex_prompt(e.prompt_kind) { return selected_register(e,'/'); }
+    // A register selected before the command keeps the history of new names.
+    if e.prompt_kind == "rename_symbol" { return e.rename_register; }
     return -1;
 }
 
@@ -164,7 +166,10 @@ fn finish_prompt(e: Editor&, commit: bool) {
         var err: u8[>..] = [];
         if !cmdline::expand(e,input,expanded,err) { fail(e,err); return; }
         shell_selections(e,expanded,kind);
-    } else { request(e,kind,input); }
+    } else {
+        if name >= 0 && input.len > 0 && input != reg::get(previous,0) { let _ = push_pattern(e,name,input); }
+        request(e,kind,input);
+    }
 }
 
 fn is_goto_command(input: const u8[:]) -> bool {

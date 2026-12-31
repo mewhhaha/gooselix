@@ -30,7 +30,7 @@ fn tag_menu(workspace: bool, refresh: bool) {
             break;
         }
         if workspace { add_row([kind, name, label], item, file); }
-        else { add_row([kind, name], item); }
+        else { add_row([kind, name], item, file); }
     }
     if menu.items.len == 0 { result.empty_menu = true; }
     if scan.truncated { status("Symbol list exceeds the size limit for this build", event::Severity.Warning); }

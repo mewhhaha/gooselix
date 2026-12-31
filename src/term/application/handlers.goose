@@ -37,11 +37,29 @@ import term.prompt;
 import term.ui.line;
 import term.ui.text_decorations.diagnostics;
 
+// helix-term/src/handlers/prompt.rs closes a prompt when a document or a
+// split takes the focus.
+fn close_prompt(e: Editor&) {
+    if e.prompt_kind.len > 0 { finish_prompt(e,false); }
+}
+
 fn service_jump(e: Editor&, file: const u8[:], row: i64, col: i64) -> bool {
     let split = e.picker_split;
     e.picker_split = 0;
+    if load_document(e,file) < 0 {
+        var reason: u8[>..] = [];
+        let meta = path::metadata(file);
+        if meta.exists && !path::regular(meta) { reason.append("IrregularFile"); }
+        else { reason.append(e.status); }
+        var msg: u8[>..] = [];
+        format(msg,"failed to open path: \"",file,"\": ",reason);
+        fail(e,msg);
+        return false;
+    }
+    close_prompt(e);
     if file == e.docs[e.doc].path { push_jump(e); }
     if !open_resolved(e,file,hx::Position {},split) { return false; }
+    if row < 0 { return true; }
     let start = hx::line_pos(active_text(e),max(0,row),e.docs[e.doc].revision);
     let pos = clamp(start+col,start,hx::line_end(active_text(e),start));
     select(e,hx::point(hx::floor_grapheme(active_text(e),pos)));
@@ -56,12 +74,17 @@ fn show_document(e: Editor&) -> bool {
     if svc::result.external {
         return !e.headless && shell::open_external(svc::result.url);
     }
+    let meta = path::metadata(svc::result.path);
+    if meta.exists && !path::regular(meta) { return false; }
     let id = load_document(e,svc::result.path);
     if id < 0 { return false; }
     let overlay = e.ask_trust || e.service_dialog || e.picker.len > 0 ||
                   e.popup.len > 0 || e.prompt_kind.len > 0 || e.completion;
     let replace = svc::result.take_focus || !overlay;
-    if replace && id != e.doc { switch(e,id); }
+    if replace {
+        close_prompt(e);
+        if id != e.doc { switch(e,id); }
+    }
     if svc::result.selections.len == 0 { return true; }
     let r = svc::result.selections[0];
     if id == e.doc {
@@ -87,6 +110,8 @@ fn service_result(e: Editor&) {
     defer { svc::clear_result(); }
     if svc::result.show_document {
         let success = show_document(e);
+        // The server learns about a newly opened file before the answer.
+        sync_services(e);
         svc::document_shown(success);
         return;
     }
@@ -101,7 +126,9 @@ fn service_result(e: Editor&) {
     }
     if svc::result.path.len > 0 {
         if svc::result.split > 0 { e.picker_split = svc::result.split; }
-        if !service_jump(e,svc::result.path,svc::result.row,svc::result.col) {
+        var file: u8[>..] = [];
+        file.append(svc::result.path);
+        if !service_jump(e,file,svc::result.row,svc::result.col) {
             // Returned byte ranges are relative to the target document.
             if svc::has_workspace_edits() { svc::edits_applied(false); }
             return;
@@ -112,6 +139,7 @@ fn service_result(e: Editor&) {
         let ok = service_edits(e);
         svc::edits_applied(ok);
         if !ok { return; }
+        if svc::result.center { let _ = scroll(e,"align_view_center"); }
     }
     if svc::result.show_diagnostic && (svc::result.path.len > 0 || svc::result.selections.len > 0) {
         let view = e.tree.focus;

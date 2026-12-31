@@ -11,6 +11,7 @@ struct InlayWindow {
     provider: i64 = 0, version: i64 = -1, limit: i64 = 0, lines: i64 = 0,
     first: i64 = -1, last: i64 = -1,
     pending: i64 = 0, requested_first: i64 = -1, requested_last: i64 = -1,
+    failed: bool = false,
 }
 
 var inlay_windows: InlayWindow[>..] = [];
@@ -21,6 +22,7 @@ var hints = lsp::Inlays {};
 var inlay_idle = event::Debounce {};
 
 fn defer_inlays(delay: i64) {
+    for &win in inlay_windows { win.failed = false; }
     if !inlay_hints || !lsp_enabled { event::dismiss(inlay_idle); return; }
     event::schedule(inlay_idle, rpc::now(), delay);
 }
@@ -149,7 +151,10 @@ fn update_inlay(old: InlayWindow) -> InlayWindow {
         win.limit = inlay_limit;
         win.pending = 0;
         win.first = -1;
+        win.failed = false;
     }
+    // A failed request is sent again after the next input.
+    if win.failed { return win; }
     let cached = covers(win, win.first, win.last);
     if win.pending > 0 {
         if covers(win, win.requested_first, win.requested_last) { return win; }

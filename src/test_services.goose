@@ -2010,8 +2010,11 @@ fn test_large_provider_lists() {
                 format(body, "{\"label\":\"ab\\u00e9", j, "\",\"kind\":3,\"detail\":\"test\",",
                        "\"data\": [", i, ",", j, ",\"retained \\\\ opaque payload\"],\"documentation\":\"Doc\"}");
             } else if method == lsp_request::DocumentSymbolRequest {
-                format(body, "{\"name\":\"P", j, "\",\"kind\":5,\"selectionRange\":{\"start\":{\"line\":0,\"character\":0},",
+                format(body, "{\"name\":\"P", j, "\",\"kind\":5,",
+                       "\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":2}},",
+                       "\"selectionRange\":{\"start\":{\"line\":0,\"character\":0},",
                        "\"end\":{\"line\":0,\"character\":1}},\"children\":[{\"name\":\"C", j, "\",\"kind\":6,",
+                       "\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":2}},",
                        "\"selectionRange\":{\"start\":{\"line\":0,\"character\":1},\"end\":{\"line\":0,\"character\":2}}}]}");
             } else {
                 format(body, "{\"uri\":\"file:///work/src/", i, "/", j, ".rs\",",
@@ -2075,8 +2078,10 @@ fn test_large_provider_lists() {
     svc::dismiss();
     svc::clear_result();
 
+    svc::outlined.clear();
+    svc::outlined.append(svc::buffer.uri);
     answer(0, lsp_request::DocumentSymbolRequest, 0);
-    assert(svc::menu.items.len == 2 * count && svc::menu.items[1].end == 1);
+    assert(svc::menu.items.len == 2 * count && svc::menu.items[1].col == 1);
     assert(starts_with(svc::result.menu, "class\tP0\t\nmethod\tC0\t\nclass\tP1\t\n"));
     svc::dismiss();
     svc::clear_result();
@@ -2951,20 +2956,26 @@ fn test_service_responses() {
 }
 
 fn test_symbols() {
-    svc::update_buffer("/test.rs", "fn abc() { }\n", "rust", "/", true);
-    svc::syntax_picker(false);
+    svc::set_enabled(false);
+    svc::sync("/test.rs", "fn abc() { }\n", "rust", "/");
+    svc::syntax_picker(false, "");
     assert(svc::result.menu == "function\tabc");
     svc::clear_result();
     var doc: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse("[{\"name\":\"abc\",\"kind\":12,\"selectionRange\":{\"start\":{\"line\":0,\"character\":3},\"end\":{\"line\":0,\"character\":6}},\"location\":{\"uri\":\"file:///test.rs\",\"range\":{\"start\":{\"line\":0,\"character\":3},\"end\":{\"line\":0,\"character\":6}}}}]", doc, decoded);
     assert(err.len == 0);
-    svc::symbol_picker(svc::connections[0], root, false);
+    svc::outlined.append(svc::buffer.uri);
+    svc::receive_rows(svc::connections[0], rpc::Request { method: lsp_request::DocumentSymbolRequest, .. }, root);
     assert(svc::result.menu == "function\tabc\t");
     svc::clear_result();
-    svc::goto_locations(svc::connections[0], json::member(rpc::first(root), "location"));
+    svc::receive_rows(svc::connections[0], rpc::Request { method: lsp_request::GotoDefinition, .. },
+                      json::member(rpc::first(root), "location"));
+    assert(svc::result.path == "/test.rs" && svc::result.row == -1 && svc::result.center);
     assert(svc::result.selections[0] == hx::range(6, 3));
     svc::clear_result();
+    svc::closed("/test.rs");
+    svc::set_enabled(true);
 }
 
 fn saved_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const u8[:],
@@ -3058,7 +3069,7 @@ fn test_language_server(root: const u8[:]) {
     issue("goto_definition");
     assert(svc::result.selections[0] == hx::range(7, 5));
     issue("goto_declaration");
-    assert(ends_with(svc::result.path, "second.rs") && svc::result.col == 5);
+    assert(ends_with(svc::result.path, "second.rs") && svc::result.row == -1);
     assert(svc::result.selections[0] == hx::range(7, 5));
     issue("goto_reference");
     assert(svc::menu.items.len == 2);
@@ -3165,7 +3176,7 @@ fn test_language_server(root: const u8[:]) {
     assert(svc::result.edits[0].start == 5 && svc::result.edits[0].end == 7);
     assert(svc::result.data == "print(input)" && svc::result.selections[0] == hx::range(11, 16));
     svc::clear_result();
-    assert(svc::command("hover", "", 5, 5, 7));
+    assert(svc::command("signature_help", "", 5, 5, 7));
     let _ = svc::poll();
     svc::sync(file, "💡 print(input)\npr\n", "rust", root);
     assert(svc::command("goto_next_tabstop", "", 11, 11, 16));
@@ -4539,6 +4550,7 @@ fn test_apply_results() {
     assert(c.wire.handle == 0);
     c.wire.handle = 100;
     c.client.id = 101;
+    svc_pool::set(c.client.capabilities, "{\"executeCommandProvider\":{\"commands\":[]}}");
     for ok in [false, true] {
         let start = c.wire.packets.len;
         svc::language_request(c, json::member(root, "id"), "workspace/applyEdit", root);
@@ -4672,12 +4684,12 @@ fn test_dialog_menu() {
     c.client.id = 42;
     assert(svc::show_message(c, json::member(root, "id"), root));
     assert(svc::result.dialog && svc::result.title == "Pick a target" && svc::result.menu == "first\nsecond");
-    assert(svc::prompt_provider == 42 && svc::prompt_id == "12");
+    assert(svc::asking && svc::questions[0].provider == 42 && svc_pool::bytes(svc::questions[0].id) == "12");
     svc::clear_result();
     assert(!svc::result.dialog && !svc::busy());
     svc::accept(1);
     c.client.id = previous;
-    assert(svc::prompt_provider == 0 && svc::prompt_id.len == 0 && svc::menu.items.len == 0);
+    assert(!svc::asking && svc::questions.len == 0 && svc::menu.items.len == 0);
 }
 
 fn test_word_preview() {
@@ -5551,9 +5563,15 @@ fn test_tag_worker() {
     svc::clear_result();
 }
 
+fn receive_symbols(root: json::WireNode?, context: i64) {
+    let meta = rpc::Request { method: lsp_request::WorkspaceSymbolRequest, context: context, .. };
+    svc::receive_rows(svc::connections[0], meta, root);
+}
+
 fn test_dynamic_symbols() {
     svc::clear_result();
-    svc::update_buffer("/work/main.rs", "one\ntwo\n", "rust", "/work", true);
+    svc::set_enabled(false);
+    svc::sync("/work/main.rs", "one\ntwo\n", "rust", "/work");
     svc::start_workspace_symbols();
     assert(svc::result.dynamic_symbols && svc::result.empty_menu && !svc::result.refresh_menu);
     let stale = svc::symbol_generation;
@@ -5564,9 +5582,9 @@ fn test_dynamic_symbols() {
     var decoded: u8[>..] = [];
     let root, err = json::parse("[{\"name\":\"two\",\"kind\":12,\"location\":{\"uri\":\"file:///work/main.rs\",\"range\":{\"start\":{\"line\":1,\"character\":0},\"end\":{\"line\":1,\"character\":3}}}},{\"name\":\"second\",\"kind\":16,\"location\":{\"uri\":\"file:///work/second.rs\",\"range\":{\"start\":{\"line\":2,\"character\":1},\"end\":{\"line\":4,\"character\":0}}}}]", nodes, decoded);
     assert(err.len == 0);
-    svc::symbol_picker(svc::connections[0], root, true, stale);
+    receive_symbols(root, stale);
     assert(!svc::busy());
-    svc::symbol_picker(svc::connections[0], root, true, svc::symbol_generation);
+    receive_symbols(root, svc::symbol_generation);
     assert(svc::result.dynamic_symbols && svc::result.preview && svc::result.refresh_menu);
     svc::clear_result();
     var path: u8[>..] = [];
@@ -5578,8 +5596,10 @@ fn test_dynamic_symbols() {
     svc::accept(0);
     assert(svc::result.selections[0] == hx::range(7, 4));
     svc::clear_result();
-    svc::symbol_picker(svc::connections[0], root, true, svc::symbol_generation);
+    receive_symbols(root, svc::symbol_generation);
     assert(!svc::busy() && svc::menu.items.len == 0);
+    svc::closed("/work/main.rs");
+    svc::set_enabled(true);
 }
 
 // Compare many pairs in a single Wasm invocation. NUL separates records
@@ -5742,7 +5762,7 @@ fn test_persistent_diagnostics() {
     assert(svc::menu.items[0].row == 0 && svc::menu.items[1].col == 4);
     svc::clear_result();
     svc::accept(0);
-    assert(svc::result.show_diagnostic && svc::result.row == 0);
+    assert(svc::result.show_diagnostic && svc::result.selections[0] == hx::range(3, 0));
     svc::clear_result();
     publish_fixture("file:///src/βeta/missing.rs", items);
     assert(svc::reports.len == 2 && svc::diagnostic_records().entries.len == 1);
@@ -6825,8 +6845,7 @@ fn client_request_cases() {
                 row.append(svc::menu.data[item.a..item.b]);
             }
             row.push(']');
-            svc::prompt_provider = 0;
-            svc::prompt_id.clear();
+            svc::drop_question();
             svc::dismiss();
         } else if svc::result.show_document {
             json::format_string(row,svc::result.url);

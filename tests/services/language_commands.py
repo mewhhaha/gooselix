@@ -1,0 +1,271 @@
+"""Answers to interactive language server commands: late, malformed, failed and out of range.
+
+Every expectation holds for the fork as well. Pass --reference to check it there.
+"""
+import argparse
+from pathlib import Path
+import time
+
+from scripted import editors, script
+from workspace_edits import ESC, LANGUAGES, insert, result
+
+FILES = {"main.probe": "one two\nthree\n", "b.probe": "".join(f"line {i}\n" for i in range(60))}
+COMMANDS = ("definition", "references", "hover", "codeAction", "documentSymbol", "rename")
+CAPABILITIES = {name + "Provider": True for name in COMMANDS}
+
+
+def span(row, start, end, last=None):
+    return dict(start=dict(line=row, character=start), end=dict(line=row if last is None else last, character=end))
+
+
+def failure(peer, message):
+    peer.raw(dict(jsonrpc="2.0", id=message["id"], error=dict(code=-1, message="boom")))
+
+
+class Session:
+    def __init__(self, s, editor="", languages=LANGUAGES, **capabilities):
+        self.s = s
+        self.held = []
+        s.configure(languages, editor)
+        self.root = s.base / "w"
+        self.root.mkdir()
+        for name, text in FILES.items():
+            (self.root / name).write_text(text)
+        s.auto["initialize"] = result(dict(capabilities=dict(textDocumentSync=1, **{**CAPABILITIES, **capabilities})))
+        s.start(self.root / "main.probe")
+        s.take("textDocument/didOpen")
+        s.settle()
+        self.peer = s.peers[0]
+        s.drain()
+
+    def location(self, name, *place):
+        return dict(uri=(self.root / name).as_uri(), range=span(*place))
+
+    def edit(self, text):
+        return dict(changes={(self.root / "main.probe").as_uri(): [insert(text)]})
+
+    def on(self, name, value):
+        self.s.auto["textDocument/" + name] = result(value)
+
+    def hold(self, name):
+        self.held.clear()
+        self.s.auto["textDocument/" + name] = lambda peer, message: self.held.append(message)
+
+    def release(self, value):
+        self.peer.result(self.held.pop(), value)
+        self.s.settle()
+
+    def press(self, keys, status=None):
+        self.s.keys(keys)
+        self.s.settle()
+        if status is not None:
+            assert self.s.status == status, (keys, self.s.status, status, self.s.text())
+
+    def reset(self):
+        self.press(ESC + ESC + ":o w/main.probe\r")
+        self.press("gg0")
+
+    def shows(self, *texts):
+        for text in texts:
+            assert text in self.s.text(), (text, self.s.text())
+
+    def at(self, name, position):
+        """The statusline names the document and the one-based position."""
+        line = self.s.screen.row(22)
+        assert f"w/{name}" in line and line.endswith(" " + position), (name, position, line)
+
+    def replies(self):
+        return [m for _, m in self.s.drain() if "method" not in m]
+
+
+def locations(s):
+    d = Session(s)
+    for value in (None, [], [dict(uri="untitled:x", range=span(0, 0, 1))]):
+        d.on("definition", value)
+        d.press("gd", "No definition found.")
+    s.auto["textDocument/definition"] = failure
+    d.press("gd", "No definition found.")
+    # A single target opens in the middle of the view with its symbol selected backwards.
+    d.on("definition", d.location("b.probe", 30, 0, 4))
+    d.press("gd")
+    d.at("b.probe", "31:1")
+    assert s.screen.row(10).split() == ["31", "line", "30"], s.text()
+    d.press("d")
+    assert s.screen.row(10).split() == ["31", "30"], s.text()
+    d.press("u")
+    d.reset()
+    # The document opens even if the position doesn't exist in it.
+    d.on("definition", [d.location("b.probe", 900, 1, 3)])
+    d.press("gd")
+    d.at("b.probe", "61:1")
+    d.reset()
+    link = dict(targetUri=d.location("b.probe", 0, 0, 0)["uri"], targetRange=span(9, 0, 4),
+                targetSelectionRange=span(9, 2, 3))
+    d.on("definition", [link])
+    d.press("gd")
+    d.at("b.probe", "10:1")
+    d.reset()
+    # One malformed entry spoils the list.
+    d.on("references", [d.location("b.probe", 1, 0, 1), dict(uri="x")])
+    d.press("gr", "No references found.")
+
+
+def late(s):
+    """Edits, splits and other documents don't invalidate these answers."""
+    d = Session(s)
+    target = d.location("main.probe", 1, 0, 5)
+    for act in ("iq" + ESC, ":o w/b.probe\r", ":vs\r", "v"):
+        d.hold("definition")
+        d.press("gd")
+        d.press(act)
+        d.release(target)
+        d.at("main.probe", "2:1")
+        d.reset()
+        d.press("\x17o")
+        d.press(":e!\r")
+    d.hold("hover")
+    d.press(" k")
+    d.press("iq" + ESC)
+    d.release(dict(contents="explained"))
+    d.shows("explained")
+    d.press(ESC)
+    # A jump closes a prompt. The text typed so far is gone.
+    d.hold("definition")
+    d.press("gd")
+    d.press(":abc")
+    d.release(target)
+    d.at("main.probe", "2:1")
+    assert ":abc" not in s.text(), s.text()
+
+
+def renames(s):
+    d = Session(s)
+    d.hold("rename")
+    d.press(" r")
+    d.press("X\r")
+    d.press("iq" + ESC)
+    d.release(d.edit("R"))
+    assert s.status == "Rename target changed before the server responded", s.text()
+    assert s.screen.row(0).split()[1] == "qone", s.text()
+    d.press("u")
+    # The names have a history of their own, in the selected register.
+    d.press('"a r')
+    d.press("Y\r")
+    d.release(d.edit("R"))
+    d.press("u")
+    d.press('"a r\x15\x10')
+    d.shows("rename-to:oneY")
+    d.press(ESC)
+    s.auto["textDocument/rename"] = failure
+    d.press(" r")
+    d.press("Z\r", "protocol error: ServerError(-1): boom")
+
+
+def prepares(s):
+    d = Session(s, renameProvider=dict(prepareProvider=True))
+    for value, shown in ((span(0, 1, 2), "rename-to:n"), (dict(range=span(0, 0, 3), placeholder="ph"), "rename-to:ph"),
+                         (dict(defaultBehavior=True), "rename-to:one")):
+        d.on("prepareRename", value)
+        d.press("gg r")
+        d.shows(shown)
+        d.press(ESC)
+    s.auto["textDocument/prepareRename"] = failure
+    d.press("gg r", "protocol error: ServerError(-1): boom")
+
+
+def commands(s):
+    """A server that declares no commands gets none, whether an action or a prompt names them."""
+    d = Session(s)
+    d.on("codeAction", [dict(title="plain", command="x"), dict(title="nested", command=dict(title="b", command="y"))])
+    for keys in ("\r", "\x0e\r"):
+        d.press(" a")
+        d.press(keys, "Language server does not support executing commands")
+    assert "workspace/executeCommand" not in s.received()[0]
+
+
+def exits(s):
+    d = Session(s)
+    d.hold("hover")
+    d.press(" k")
+    d.peer.close()
+    s.settle()
+    assert s.status == "Language server exited: one", s.text()
+    d.press("gd", "No definition found.")
+
+
+def questions(s):
+    """A newer question covers the older one. Prompts keep their text below both."""
+    d = Session(s)
+    actions = [dict(title="Yes", data=dict(z=1)), dict(title="No")]
+    d.press(":abc")
+    for key in ("first", "second"):
+        d.peer.call("window/showMessageRequest", dict(type=1, message=key, actions=actions), key)
+        s.settle()
+        d.shows(key)
+    d.press("\x0e\r")
+    assert d.replies() == [dict(id="second", result=actions[1])]
+    d.shows("first", ":abc")
+    d.press("\r")
+    assert d.replies() == [dict(id="first", result=actions[0])]
+    d.shows(":abc")
+
+
+def documents(s):
+    """The server learns of a document before the answer that it was shown."""
+    d = Session(s)
+    d.peer.call("window/showDocument", dict(uri=d.location("b.probe", 0, 0, 0)["uri"], selection=span(40, 1, 3)))
+    s.settle()
+    sent = [m.get("method") or m["result"] for _, m in s.drain()]
+    assert sent.index("textDocument/didOpen") < sent.index(dict(success=True)), sent
+    d.at("b.probe", "41:2")
+
+
+def annotations(s):
+    d = Session(s, "[editor]\nidle-timeout = 50\n[editor.lsp]\ndisplay-inlay-hints = true\n",
+                inlayHintProvider=True, documentHighlightProvider=True)
+    hint = dict(position=dict(line=0, character=3), label=": T")
+    d.on("inlayHint", [hint])
+    d.press("ix" + ESC)
+    d.shows("xon: Te two")
+    # A failed or malformed answer keeps the old hints.
+    s.auto["textDocument/inlayHint"] = failure
+    d.press("ix" + ESC, "protocol error: ServerError(-1): boom")
+    d.shows("xxon: Te two")
+    d.on("inlayHint", [hint, dict(label="no position")])
+    d.press("ix" + ESC)
+    assert s.status.startswith("failed to parse: "), s.text()
+    d.shows("xxxon: Te two")
+    d.on("inlayHint", [])
+    d.press("ix" + ESC)
+    d.shows("xxxxone two")
+
+
+def slow_format(s):
+    """Saving waits for a formatter as long as the server's own timeout allows."""
+    d = Session(s, languages=LANGUAGES.replace("[[language]]", "[[language]]\nauto-format = true"),
+                documentFormattingProvider=True)
+    d.hold("formatting")
+    d.press(":w\r")
+    time.sleep(5.5)
+    d.release([insert("formatted ")])
+    s.wait(lambda: (d.root / "main.probe").read_text().startswith("formatted one"), "save")
+
+
+CASES = [locations, late, renames, prepares, commands, exits, questions, documents, annotations, slow_format]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--reference", type=Path)
+    parser.add_argument("names", nargs="*")
+    args = parser.parse_args()
+    cases = [case for case in CASES if not args.names or case.__name__ in args.names]
+    for exe in editors(args.reference):
+        for case in cases:
+            with script(exe) as s:
+                case(s)
+        print(f"{len(cases)} language command sessions passed for {exe}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

@@ -486,6 +486,8 @@ fn interactive(e: Editor&) -> bool {
             dirty = true;
         }
         if write_tick(e) { sync_services(e); dirty = true; }
+        // Keys that were typed before a server's question must not answer it.
+        svc::may_ask = e.picker.len == 0 && !input.pending;
         if service_tick(e) { dirty = true; }
         if shell_tick(e) { dirty = true; }
         if pick::preview_tick() { e.preview_index = -1; dirty = true; }

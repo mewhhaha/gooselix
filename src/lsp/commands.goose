@@ -295,9 +295,11 @@ fn send_request(c: Connection, method: const u8[:], arg: const u8[:],
                 cursor: i64, start: i64, end: i64, auto: bool = false, group: i64 = 0, incomplete: bool = false) -> bool {
     var params: u8[>..] = [];
     if method == req::DocumentHighlightRequest && !auto { focus(cursor, start, end, focus_view); }
+    if method == req::DocumentSymbolRequest { outlined.clear(); outlined.append(buffer.uri); }
     request_params(c, method, arg, cursor, start, end, params, auto, incomplete);
     send_changes(c);
-    let target = if method == req::Formatting || method == req::RangeFormatting { foreground } else { -1 };
+    let formatting = method == req::Formatting || method == req::RangeFormatting;
+    let target = if formatting || method == req::Rename { foreground } else { -1 };
     // Each fresh interactive request supersedes a pending one of the same kind.
     var i = 0;
     while i < c.wire.pending.len {
@@ -429,19 +431,34 @@ fn prepare_rename(cursor: i64, start: i64, end: i64) -> bool {
     true
 }
 
-fn prepared(c: Connection, value: json::WireNode?) {
+// At most one outstanding preparation can open a prompt.
+fn preparing_rename(c: Connection) -> bool {
     if !rename_target.pending || rename_target.provider != c.client.id ||
-       rename_target.version != buffer.version { return; }
+       rename_target.version != buffer.version { return false; }
     rename_target.pending = false;
+    true
+}
+
+fn prepared(c: Connection, value: json::WireNode?) {
+    if !preparing_rename(c) { return; }
     if !rpc::nonnull(value) {
         status("lsp did not respond to prepare rename request", event::Severity.Error);
         return;
     }
-    let placeholder, ok = json::as_string(json::member(value, "placeholder"));
-    if ok { rename_prompt(placeholder); return; }
-    if rpc::enabled(value, "defaultBehavior") { rename_prompt(rename_word()); return; }
+    let bare = lsp::range_value(value);
+    if !bare {
+        let placeholder, ok = json::as_string(json::member(value, "placeholder"));
+        let _, fallback = json::as_bool(json::member(value, "defaultBehavior"));
+        if ok && lsp::range_field(value, "range") { rename_prompt(placeholder); }
+        else if fallback { rename_prompt(rename_word()); }
+        else {
+            status("failed to parse: data did not match any variant of untagged enum PrepareRenameResponse",
+                   event::Severity.Error);
+        }
+        return;
+    }
     let range = lsp::lsp_range_to_range(current_document(c), lsp::read_range(value));
-    if range.anchor < 0 || range.head < 0 || !rpc::object(json::member(value, "start")) {
+    if range.anchor < 0 || range.head < 0 {
         status("lsp sent invalid selection range for rename", event::Severity.Error);
         return;
     }
@@ -474,6 +491,10 @@ fn execute_payload(c: Connection, command: const u8[:], args: const u8[:]) {
     p.append(",\"arguments\":");
     p.append(if args.len > 0 { args } else { "[]" });
     p.push('}');
+    if !lsp::capability(c.client, "executeCommandProvider") {
+        status("Language server does not support executing commands", event::Severity.Error);
+        return;
+    }
     if has_workspace_edits() {
         result.command_provider = c.client.id;
         result.after_command.append(p);
@@ -669,7 +690,7 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
     }
     if name == "syntax_symbol_picker" || name == "syntax_workspace_symbol_picker" {
         cancel_symbol_query();
-        syntax_picker(name == "syntax_workspace_symbol_picker");
+        syntax_picker(name == "syntax_workspace_symbol_picker", "Syntax tree is not available on this buffer");
         return true;
     }
     if name == "format_selections" && buffer.ranges.len > 1 {
@@ -747,15 +768,16 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
     else if location_error(method) { return true; }
     else if name == "lsp_or_syntax_symbol_picker" || name == "lsp_or_syntax_workspace_symbol_picker" {
         cancel_symbol_query();
-        syntax_picker(name == "lsp_or_syntax_workspace_symbol_picker");
+        syntax_picker(name == "lsp_or_syntax_workspace_symbol_picker",
+                      "No language server supporting document symbols or syntax info available");
     } else if method == req::DocumentSymbolRequest {
         status("No configured language server supports document symbols", event::Severity.Error);
     } else if method == req::WorkspaceSymbolRequest {
         status("No configured language server supports workspace symbols", event::Severity.Error);
     } else {
         var message: u8[>..] = [];
-        format(message, "No configured language server supports ", method);
-        status(message, event::Severity.Warning);
+        format(message, "No configured language server supports ", lsp::feature(method));
+        status(message, event::Severity.Error);
     }
     true
 }

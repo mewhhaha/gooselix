@@ -171,7 +171,7 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
     }
     let keep = !switched && completion_edit.ranges.len > 0 && completion_request.version == buffer.version;
     if !keep { cancel_completion(); }
-    clear_groups(keep);
+    if !keep { discard_group(lsp_request::Completion); }
     update_buffer(file, text, language, cwd, switched, current_changes, editor_revision);
     if keep { continue_completion(); }
     changed_to = buffer.version;
@@ -257,7 +257,7 @@ fn stop() {
     var batch: rpc::Closing[>..] = [];
     dap::begin_shutdown(batch);
     let adapters = batch.len;
-    answer_prompt("");
+    while questions.len > 0 { answer_question(""); }
     queue_close(connections,"",batch);
     rpc::close_many(batch, if batch.len > adapters { 250 } else { 80 });
     dap::finish_shutdown();
@@ -294,12 +294,10 @@ fn command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64, end: i6
 
 fn accept(index: i64, budget: hx::EditBudget = hx::EditBudget {}) {
     if index < 0 || index >= menu_count() { dismiss(); return; }
-    if menu.version >= 0 && menu.version != buffer.version {
-        dismiss();
-        status("Document changed while picker was open");
-        return;
-    }
     let item = menu_item(index);
+    // Other items name a place or an action in protocol terms, which are
+    // resolved against the text they meet.
+    if item.kind == ItemKind.Completion && menu.version >= 0 && menu.version != buffer.version { dismiss(); return; }
     var bytes: u8[>..] = [];
     bytes.append(completion_payload(item));
     dismiss();
@@ -309,9 +307,7 @@ fn accept(index: i64, budget: hx::EditBudget = hx::EditBudget {}) {
 fn poll() -> bool {
     poll_git(false);
     dap::poll();
-    if prompt_provider != 0 && (menu_count() == 0 || menu_item(0).kind != ItemKind.ServerMessage) {
-        answer_prompt("");
-    }
+    poll_questions();
     send_prepared_command();
     poll_highlights();
     poll_action_hints();

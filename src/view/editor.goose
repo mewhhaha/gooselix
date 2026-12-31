@@ -221,7 +221,7 @@ root struct Editor {
     prompt_left: i64 = 0,
     prompt_wrap: i64 = 0,
     prompt_history: i64 = -1,
-    prompt_register: bool = false,
+    prompt_register: bool = false, rename_register: i64 = -1,
     prompt_original: u8[>..] = [],
     prompt_offsets: i64[>..] = [],
     prompt_ends: i64[>..] = [],
@@ -330,7 +330,7 @@ fn message(e: Editor&, msg: const u8[:]) {
 }
 
 fn fail(e: Editor&, msg: const u8[:]) {
-    hxlog::record(hxlog::WARN,"helix_view::editor",msg);
+    hxlog::record(hxlog::DEBUG,"helix_view::editor",msg);
     message(e,msg);
     e.error = true;
     if e.strict { e.exit_code = 1; }
