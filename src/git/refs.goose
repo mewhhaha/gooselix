@@ -69,14 +69,6 @@ fn ref_path(repo: Repo&, name: const u8[:], out: u8[>..]&) {
     out.append(local);
 }
 
-fn next_line(text: const u8[:], at: i64&) -> const u8[:] {
-    let start = at;
-    while at < text.len && text[at] != '\n' { at++; }
-    let end = if at > start && text[at-1] == '\r' { at-1 } else { at };
-    at = min(at+1,text.len);
-    text[start..end]
-}
-
 // Load packed-refs once. gix trusts the order of a file that claims to
 // be sorted, and any other file must be valid as a whole.
 fn load_packed_refs(repo: Repo&) -> bool {
