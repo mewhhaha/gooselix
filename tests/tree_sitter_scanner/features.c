@@ -1,0 +1,265 @@
+#include "transcript.h"
+#include "tree_sitter/alloc.h"
+#include "tree_sitter/array.h"
+#include <ctype.h>
+#include <limits.h>
+#include <stddef.h>
+#include <wctype.h>
+
+// ---- arithmetic and conversions ---
+
+static void integers(void) {
+  volatile int8_t a = 127, b = 1;
+  int8_t wrapped = a + b;
+  uint8_t byte = 250;
+  byte += 10;
+  int16_t s = -32768;
+  uint32_t u = 3000000000u;
+  int32_t negative = (int32_t)u;
+  uint64_t big = 0xffffffffffffffffULL;
+  say("%d %d %d %d %lu\n", wrapped, byte, (int16_t)(s - 1), negative, big);
+  say("%d %d %d %d\n", -7 / 2, -7 % 2, 7 / -2, 7 % -2);
+  say("%u %d %d\n", 0u - 1, -1 < 0u, (int8_t)-1 < (uint8_t)0);
+  say("%d %u %ld\n", -16 >> 2, 0x80000000u >> 31, (int64_t)-1 >> 63);
+  say("%d %d\n", (unsigned char)'\xff', (signed char)'\xff');
+  say("%lu %lu %lu %lu\n", sizeof(char), sizeof(long), sizeof 'a', sizeof(int[7]));
+  say("%d %d %d\n", 1 ? -1 : 1u > 0, 5 > 3 > 1, !!42);
+  int x = 5;
+  int y = x++ + ++x;
+  x <<= 3;
+  x ^= 0x0f;
+  x |= 1 << 10;
+  x %= 1000;
+  say("%d %d %d\n", x, y, (x, y));
+  say("%ld %lx %o\n", LONG_MIN, ~0UL, 0755);
+}
+
+static void reals(void) {
+  double half = 1.0 / 2;
+  float third = 1.0f / 3;
+  int cut = (int)-2.75;
+  unsigned up = (unsigned)3.99;
+  say("%d %d %d %u %d\n", (int)(half * 100), (int)(third * 1000000), cut, up, half < third);
+  double sum = 0;
+  for (int i = 0; i < 10; i++) sum += 0.1;
+  say("%d %d\n", sum == 1.0, (int)(sum * 1e6));
+}
+
+// ---- objects ---
+
+typedef struct {
+  unsigned kind : 3;
+  int delta : 5;
+  unsigned : 0;
+  uint16_t rest;
+  bool flag : 1;
+} Bits;
+
+typedef union {
+  uint32_t word;
+  uint8_t bytes[4];
+  struct { uint16_t low, high; };
+} Word;
+
+typedef struct Node {
+  struct Node *next;
+  char name[8];
+  struct { int x, y; } at;
+  int items[];
+} Node;
+
+static Bits make_bits(int delta) { return (Bits){.kind = 9, .delta = delta, .flag = true}; }
+
+static int moved(Bits bits) { bits.delta += 1; return bits.delta; }
+
+static void records(void) {
+  Bits bits = make_bits(-3);
+  Bits copy = bits;
+  copy.delta = 15;
+  copy.delta++;
+  say("%u %d %d %d %d %lu\n", bits.kind, bits.delta, copy.delta, bits.flag, moved(bits), sizeof(Bits));
+  Word word = {.word = 0x01020304};
+  word.bytes[3] = 0xff;
+  say("%x %x %x %lu\n", word.word, word.low, word.high, sizeof(Word));
+  Node *node = ts_calloc(1, sizeof(Node) + 3 * sizeof(int));
+  *node = (Node){.name = "ab", .at = {.y = 4}};
+  node->next = node;
+  node->items[2] = 7;
+  say("%s %d %d %d %lu %lu\n", node->next->next->name, node->at.x, node->at.y, node->items[2], sizeof(Node), offsetof(Node, at.y));
+  ts_free(node);
+}
+
+static const struct { const char *name; int values[3]; } TABLE[] = {
+  {"one", {1}},
+  [2] = {"three", {3, 3, 3}},
+  {.values[1] = 4, .name = "four"},
+};
+static const char LETTERS[] = {'a', [3] = 'd', 'e'};
+static int counter(void) { static int count = 40; return ++count; }
+
+static void statics(void) {
+  for (unsigned i = 0; i < sizeof TABLE / sizeof *TABLE; i++) {
+    say("%s %d %d %d;", TABLE[i].name ? TABLE[i].name : "-", TABLE[i].values[0], TABLE[i].values[1], TABLE[i].values[2]);
+  }
+  counter();
+  say(" %lu %d %d\n", sizeof LETTERS, LETTERS[4], counter() - counter());
+  int grid[2][3] = {{1, 2, 3}, {4}};
+  int (*row)[3] = grid + 1;
+  int *last = &grid[1][2];
+  say("%d %d %ld %lu\n", (*row)[0], row[-1][2], last - grid[0], sizeof *row);
+}
+
+// ---- control flow ---
+
+static int classify(int c) {
+  switch (c) {
+    case 'a' ... 'f': return 1;
+    case 'x':
+      c++;
+    case 'y': c++; break;
+    case 1000: case -5: return 2;
+    default:
+      if (c > 100000) return 3;
+  }
+  return c;
+}
+
+static int duff(int count) {
+  int steps = 0;
+  switch (count % 4) {
+    case 0: do { steps += 1;
+    case 3:      steps += 10;
+    case 2:      steps += 100;
+    case 1:      steps += 1000;
+            } while ((count -= 4) > 0);
+  }
+  return steps;
+}
+
+static void flow(void) {
+  say("%d %d %d %d %d %d\n", classify('c'), classify('x'), classify('y'), classify(-5), classify(1 << 20), classify('z'));
+  say("%d %d\n", duff(7), duff(8));
+  int total = 0;
+  for (int i = 0;; i++) {
+    if (i % 2) continue;
+    if (i > 10) break;
+    total += i;
+  }
+  int tries = 0;
+again:
+  if (tries++ < 3) goto again;
+  do { total++; } while (0);
+  while (total > 20) { int i = total; total = i - 7; }
+  say("%d %d\n", total, tries);
+  int calls = 0;
+  if (calls++ && calls++) calls += 100;
+  if (calls++ || calls++) calls += 10;
+  say("%d\n", calls);
+}
+
+// ---- functions ---
+
+typedef int (*Operation)(int, int);
+static int add(int a, int b) { return a + b; }
+static int subtract(int a, int b) { return a - b; }
+static Operation choose(char name) { return name == '+' ? add : &subtract; }
+static int ackermann(int m, int n) { return m == 0 ? n + 1 : n == 0 ? ackermann(m - 1, 1) : ackermann(m - 1, ackermann(m, n - 1)); }
+static int sum(int count, ...) {
+  va_list list;
+  va_start(list, count);
+  int total = 0;
+  while (count-- > 0) total += va_arg(list, int);
+  va_end(list);
+  return total;
+}
+static inline void swap(int *a, int *b) { int held = *a; *a = *b; *b = held; }
+
+static void functions(void) {
+  Operation both[] = {choose('+'), choose('-')};
+  int a = 3, b = 9;
+  swap(&a, &b);
+  say("%d %d %d %d\n", both[0](a, b), (*both[1])(a, b), ackermann(2, 3), sum(4, 1, 2, 3, -10));
+}
+
+// ---- macros ---
+
+#define TEXT(x) #x
+#define EXPANDED(x) TEXT(x)
+#define JOIN(a, b) a##b
+#define COUNT(...) (sizeof((int[]){__VA_ARGS__}) / sizeof(int))
+#define LOG(format, ...) say(format "|", ##__VA_ARGS__)
+#define SELF SELF + 1
+#define LEVEL 2
+#if LEVEL > 1 && defined(LEVEL) && !defined(MISSING) && MISSING == 0
+#define CHOSEN "yes"
+#elif LEVEL
+#define CHOSEN "no"
+#endif
+
+static void macros(void) {
+  int JOIN(va, lue) = 6, SELF_1 = 1;
+  LOG("plain");
+  LOG("%d %d", value, SELF_1);
+  say("%s %s %s %d %s\n", TEXT(a "b" 'c'), EXPANDED(LEVEL), CHOSEN, (int)COUNT(1, 2, 3), EXPANDED(SELF));
+}
+
+// ---- library ---
+
+static void library(void) {
+  char buffer[32] = "overlap";
+  memmove(buffer + 2, buffer, 8);
+  say("%s %d %d %lu\n", buffer, strcmp("abc", "abd") < 0, strncmp("abc", "abd", 2), strlen("a\0b"));
+  say("%s %s %d\n", strchr("key=value", '='), strstr("haystack", "st"), memcmp("a\xff", "a\x01", 2) > 0);
+  int bits = 0;
+  for (int c = 0; c < 128; c++) {
+    bits = bits * 31 + (isalpha(c) != 0) + 2 * (isdigit(c) != 0) + 4 * (isspace(c) != 0) + 8 * (ispunct(c) != 0) + 16 * (isxdigit(c) != 0);
+  }
+  say("%d %c%c %d\n", bits, toupper('q'), tolower('Q'), isalnum('_'));
+  say("%d %d %d %x %x\n", iswalpha(L'e') != 0, iswspace(0x20) != 0, iswdigit('5') != 0, towupper(L'x'), towlower(L'X'));
+  say("[%5d|%-5d|%05d|%x|%c|%.2s|%%|%u]\n", 42, 42, -42, 0xbeef, 'z', "abc", 4000000000u);
+}
+
+static void arrays(void) {
+  Array(uint16_t) list = array_new();
+  for (int i = 0; i < 100; i++) array_push(&list, i * i);
+  uint16_t last = array_pop(&list), more = 77;
+  array_erase(&list, 0);
+  array_insert(&list, 1, more);
+  say("%u %u %u %u %u\n", list.size, last, *array_get(&list, 1), *array_back(&list), *array_front(&list));
+  array_delete(&list);
+}
+
+static void run_test(int test) {
+  void (*const TESTS[])(void) = {integers, reals, records, statics, flow, functions, macros, library, arrays};
+  TESTS[test]();
+}
+
+// ---- the lexer ---
+
+// 0: a word with mark_end after it, 1: columns, 2: the end of the text,
+// 3: characters above ASCII
+static bool run_scan(int test, TSLexer *lexer, const bool *valid_symbols) {
+  if (!valid_symbols[1]) return false;
+  lexer->result_symbol = 1;
+  while (iswspace(lexer->lookahead)) lexer->advance(lexer, true);
+  switch (test) {
+    case 0:
+      while (iswalnum(lexer->lookahead)) lexer->advance(lexer, false);
+      lexer->mark_end(lexer);
+      while (!lexer->eof(lexer) && lexer->lookahead != '\n') lexer->advance(lexer, false);
+      return true;
+    case 1: {
+      uint32_t column = lexer->get_column(lexer);
+      lexer->advance(lexer, false);
+      return lexer->get_column(lexer) == column + 1 && column > 0;
+    }
+    case 2:
+      while (!lexer->eof(lexer)) lexer->advance(lexer, false);
+      return lexer->lookahead == 0;
+    default: {
+      int wide = 0;
+      for (; !lexer->eof(lexer); lexer->advance(lexer, false)) wide += lexer->lookahead > 127;
+      return wide == 2;
+    }
+  }
+}

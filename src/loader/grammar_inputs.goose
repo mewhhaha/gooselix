@@ -39,6 +39,12 @@ fn shared_headers(inputs: Inputs&, src: const u8[:], root_dir: const u8[:]) {
     }
 }
 
+// What a scanner may include.
+fn is_source(extension: const u8[:]) -> bool {
+    for known in ["h","hpp","inc","c","cc","cpp"] { if extension == known { return true; } }
+    false
+}
+
 fn collect_inputs(inputs: Inputs&) -> bool {
     var dir: u8[>..] = [];
     var resolved: u8[>..] = [];
@@ -67,7 +73,7 @@ fn collect_inputs(inputs: Inputs&) -> bool {
             let info = path::metadata(name);
             if path::directory(info) {
                 input_name(inputs,name,true);
-            } else if path::extension(child) == "h" {
+            } else if is_source(path::extension(child)) {
                 if !path::regular(info) { return false; }
                 input_name(inputs,name);
             }
