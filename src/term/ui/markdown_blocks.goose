@@ -208,19 +208,25 @@ fn md_html(plan: MarkdownBlocks&, body: const u8[:], first: MdLine, need: i64, k
     let offset = plan.source.len;
     var row = first;
     var p = row.next;
+    var mode = 0;
     while true {
         let raw = body[row.base..row.end];
-        if !starts_with(raw,"<code ") && !starts_with(raw,"<code>") &&
-           !(raw == "</code>" && row.end == row.next) {
-            md_strip(plan.source,body,row,need);
-            if row.next > row.end { plan.source.push('\n'); }
-        }
+        let start = plan.source.len;
+        md_strip(plan.source,body,row,need);
+        // Pulldown emits the first line's indentation separately. The
+        // remaining lines include any spaces beyond the container prefix.
+        let part = if row.end == first.end { plan.source.len-(row.end-row.content) } else { start };
+        let open = starts_with(plan.source[part..],"<code ") || starts_with(plan.source[part..],"<code>");
+        if open || (plan.source[part..] == "</code>" && row.end == row.next) {
+            mode = if open { 1 } else { -1 };
+            plan.source.pop_n(plan.source.len-part);
+        } else if row.next > row.end { plan.source.push('\n'); }
         p = row.next;
         if p == body.len || md_html_end(raw,kind) { break; }
         row = md_line(plan,body,p,first.quote);
         if row.quote < first.quote || row.indent < need || (kind >= 6 && row.content == row.end) { break; }
     }
-    plan.events.push(BlockEvent { kind: BlockKind.Html, first: offset, past: plan.source.len,
+    plan.events.push(BlockEvent { kind: BlockKind.Html, first: offset, past: plan.source.len, value: mode,
                                   depth: plan.stack.len, .. });
     p
 }
@@ -240,6 +246,9 @@ fn md_code(plan: MarkdownBlocks&, body: const u8[:], first: MdLine, need: i64, c
         any = true;
     }
     var past = plan.source.len;
+    // Leave trailing blank rows for the list parser. An intervening
+    // blank between two lines of indented code still belongs to the code.
+    var consumed = p;
     while p < body.len {
         let row = md_line(plan,body,p,first.quote);
         if row.quote < first.quote { break; }
@@ -260,12 +269,12 @@ fn md_code(plan: MarkdownBlocks&, body: const u8[:], first: MdLine, need: i64, c
         md_strip(plan.source,body,row,if fenced { first.indent } else { need+4 },true);
         any = true;
         p = row.next;
-        if fenced || !empty { past = plan.source.len; }
+        if fenced || !empty { past = plan.source.len; consumed = p; }
     }
     plan.source.pop_n(plan.source.len-past);
     plan.events.push(BlockEvent { kind: BlockKind.Code, first: offset, past: past,
                                   value: if any { tag } else { -1 }, depth: plan.stack.len, .. });
-    p
+    if fenced { p } else { consumed }
 }
 
 fn md_finish_paragraph(plan: MarkdownBlocks&, level: i64 = 0) {

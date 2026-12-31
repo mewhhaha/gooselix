@@ -14,6 +14,7 @@ from core_reference import compile_adapter
 
 ROOT = Path(__file__).resolve().parents[1]
 NESTED = "b6d7bef7a046cf49b90bc3c1cbd60785358aed478da6821f7e867344e55815aa"
+CODE_BLOCKS = "9e1be9cb48a810742e05c44fce81c6d2ac9e8b931ec064575da4e566e6944f70"
 REFERENCE = r"""
 use arc_swap::ArcSwap;
 use helix_core::syntax;
@@ -117,6 +118,37 @@ def nested():
             yield marker + "```\n" + prefix + "code\n" + prefix + end
 
 
+def html_code():
+    """Helix turns Text events after a block-level <code> opener into inline code."""
+    blocks = (
+        "<code>", "<code title='test'>", "<code>\ntext\n</code>", "  <code>",
+        "<code>sample</code>", "<Code>", "<code\tlang='goose'>", "    <code>",
+        "<div>\n<code>example</code>\n</div>", "<div>\n  <code>\n</div>",
+        "<section>\n<code class='name'>f</code>.\n</section>", "<div>\n</code>",
+        "<pre><code>\n**literal**\n</code></pre>", "<pre>\n<code>\n</code>\n</pre>",
+    )
+    following = (
+        "a *b* c", "***a*** **b** ~c~ ~~d~~", "[**link**](uri)", "# *Foo*",
+        "~~~rust\na\nb\n~~~", "~~~css\nred\n\nblue\n~~~\n\n> *abc*", "    a\n    b",
+        "1. foo\n2. *bar*\n\n> b **c**", "**a &amp; b** and *\\!*\n\n`code`",
+        "~~long\nname~~ and *<https://example.test/>*", "</code>", "</code>\n",
+    )
+    for block, tail in itertools.product(blocks, following):
+        for marker in ("", "> ", "- ", "3. ", "> - ", "- > "):
+            prefix = marker.replace("- ", "  ").replace("3. ", "   ")
+            yield marker + block.replace("\n", "\n" + prefix) + "\n\n" + tail
+
+
+def indented_lists():
+    for marker in ("- ", "1. ", "* ", "+ "):
+        prefix = " " * len(marker)
+        for continuation in ("item", "**more**", "    two", "~~~\na\n~~~", "> nested"):
+            for start in (prefix, marker):
+                for blank in ("", "\n", " \n\n", prefix + "\n"):
+                    after = continuation.replace("\n", "\n" + prefix)
+                    yield marker + "    code\n" + blank + start + after + "\n"
+
+
 def documents(helix):
     paths = subprocess.check_output(["git", "-C", helix, "ls-files", "-z", "*.rs", "*.md"])
     seen = set()
@@ -178,6 +210,11 @@ def main():
         digest = compare(corpus, ref)
         assert digest == NESTED, f"Unexpected nested Markdown output {digest}. Compare with --reference-dir."
         print(f"{len(corpus)} nested Markdown popup comparisons passed")
+        code = itertools.chain(html_code(), indented_lists())
+        corpus = list(enumerate(dict.fromkeys(code)))
+        digest = compare(corpus, ref)
+        assert digest == CODE_BLOCKS, f"Unexpected code block output {digest}. Compare with --reference-dir."
+        print(f"{len(corpus)} HTML and indented code popup comparisons passed")
         if ref:
             extra = examples(args.spec)
             if args.helix:

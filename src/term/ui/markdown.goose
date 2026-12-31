@@ -27,6 +27,7 @@ root struct Markdown {
     swatches: bool = false,
     values: bool = false,
     inline_text: bool = false,
+    html_code: bool = false,
     measured_rows: i64 = 0,
     text: u8[>..] = [],
     spans: Highlight[>..] = [],
@@ -131,12 +132,20 @@ fn inline_markdown(doc: Markdown&, theme: const Theme&, text: const u8[:], base:
     markdown_spans(doc,theme,text,base,0,indent,tokens,pairs,styles);
 }
 
-fn md_text(doc: Markdown&, text: const u8[:], style: Style, info: bool = false) {
+// The fork filters Text events into Code events after a block-level
+// <code> opener. Breaks, inline tags and the Markdown delimiters still
+// follow the usual parser rules, even across intervening block boundaries.
+fn md_styled(doc: Markdown&, theme: const Theme&, text: const u8[:], style: Style) {
+    if doc.html_code { color_code(doc,theme,text,"",get_style(theme,"markup.raw.inline")); }
+    else { append_markdown(doc,text,style); }
+}
+
+fn md_text(doc: Markdown&, theme: const Theme&, text: const u8[:], style: Style, info: bool = false) {
     var p = 0;
     var start = 0;
     while p < text.len {
         if info && text[p] == '\\' && p+1 < text.len && text[p+1] < 128 && hx::char_is_punctuation(text[p+1]) {
-            append_markdown(doc,text[start..p],style);
+            md_styled(doc,theme,text[start..p],style);
             start = p+1;
             p += 2;
             continue;
@@ -149,10 +158,10 @@ fn md_text(doc: Markdown&, text: const u8[:], style: Style, info: bool = false) 
                     var bytes: u8[>..] = [];
                     push_utf8(bytes,entity & 0x1fffff);
                     if entity > 0x1fffff { push_utf8(bytes,entity >> 21); }
-                    append_markdown(doc,text[start..p],style);
+                    md_styled(doc,theme,text[start..p],style);
                     // A standalone zero-width entity produces no cell.
                     if info || entity > 0x1fffff || entity < 128 || ((hx::unicode_attrs(entity)>>13)&3) != 0 {
-                        append_markdown(doc,bytes,style);
+                        md_styled(doc,theme,bytes,style);
                     }
                     p += semi+1;
                     start = p;
@@ -162,7 +171,7 @@ fn md_text(doc: Markdown&, text: const u8[:], style: Style, info: bool = false) 
         }
         p += 1;
     }
-    append_markdown(doc,text[start..],style);
+    md_styled(doc,theme,text[start..],style);
 }
 
 fn md_code_span(doc: Markdown&, theme: const Theme&, source: const u8[:]) {
@@ -183,7 +192,7 @@ fn md_code_span(doc: Markdown&, theme: const Theme&, source: const u8[:]) {
 recursive fn markdown_spans(doc: Markdown&, theme: const Theme&, text: const u8[:],
                             base: Style, depth: i64, indent: i64, tokens: InlineToken[>..]&,
                             pairs: EmphasisPair[>..]&, styles: Style[>..]&) {
-    if depth >= 16 { append_markdown(doc,text,base); return; }
+    if depth >= 16 { md_styled(doc,theme,text,base); return; }
     let first_token = tokens.len;
     let first_pair = pairs.len;
     let first_style = styles.len;
@@ -195,7 +204,7 @@ recursive fn markdown_spans(doc: Markdown&, theme: const Theme&, text: const u8[
     var last_break = -1;
     for i in first_token..last_token {
         let token = tokens[i];
-        if token.first > p { md_text(doc,text[p..token.first],style); }
+        if token.first > p { md_text(doc,theme,text[p..token.first],style); }
         let start = token.first;
         let end = token.past;
         if token.event == InlineEvent.Delimiter {
@@ -203,7 +212,7 @@ recursive fn markdown_spans(doc: Markdown&, theme: const Theme&, text: const u8[
                 styles.pop_n(token.ends);
                 style = if styles.len == first_style { base } else { styles[styles.len-1] };
             }
-            append_markdown(doc,text[start+token.left..end-token.right],style);
+            md_styled(doc,theme,text[start+token.left..end-token.right],style);
             var pair = token.starts;
             while pair >= 0 {
                 let matched = pairs[pair];
@@ -217,7 +226,7 @@ recursive fn markdown_spans(doc: Markdown&, theme: const Theme&, text: const u8[
             let first = if token.event == InlineEvent.Link { start+1 } else { start+2 };
             markdown_spans(doc,theme,text[first..token.value],normal,depth+1,indent,tokens,pairs,styles);
         } else if token.event == InlineEvent.Auto {
-            append_markdown(doc,text[start+1..end-1],normal);
+            md_styled(doc,theme,text[start+1..end-1],normal);
         } else if token.event == InlineEvent.Break {
             if (doc.text.len > 0 && doc.text.len != last_break) || indent > 0 {
                 doc.text.push('\n');
@@ -225,11 +234,11 @@ recursive fn markdown_spans(doc: Markdown&, theme: const Theme&, text: const u8[
                 last_break = doc.text.len;
             }
         } else if token.event == InlineEvent.Escape {
-            append_markdown(doc,text[start+1..end],style);
+            md_styled(doc,theme,text[start+1..end],style);
         }
         p = end;
     }
-    md_text(doc,text[p..],style);
+    md_text(doc,theme,text[p..],style);
     if doc.text.len == last_break && indent == 0 { doc.text.pop_n(1); }
     tokens.pop_n(tokens.len-first_token);
     pairs.pop_n(pairs.len-first_pair);
@@ -384,15 +393,18 @@ fn md_render_blocks(doc: Markdown&, theme: const Theme&, plan: const MarkdownBlo
             blank = true;
         } else if kind == BlockKind.Html {
             if pending.text.len == 0 { md_prefix(pending,depth); }
+            if ev.value != 0 { pending.html_code = ev.value > 0; }
             append_markdown(pending,content,raw);
         } else if kind == BlockKind.Code {
             md_completed(doc,pending);
             if pending.text.len == 0 { md_prefix(pending,depth); }
-            if ev.value >= 0 {
+            if ev.value >= 0 && pending.html_code {
+                color_code(pending,theme,content[ev.value..],"",raw);
+            } else if ev.value >= 0 {
                 let info = content[..ev.value];
                 if contains(info,'&') || contains(info,'\\') {
                     var decoded = Markdown {};
-                    md_text(decoded,info,Style {},true);
+                    md_text(decoded,theme,info,Style {},true);
                     markdown_code(doc,theme,content[ev.value..],decoded.text);
                 } else { markdown_code(doc,theme,content[ev.value..],info); }
                 doc.text.push('\n');

@@ -807,8 +807,9 @@ to use the latest helper.
   grapheme crosses the right edge. Gooselix matches the emitted prefix
   and continues rendering the remaining text on the next row.
 - `python3 -B tests/tui_markdown.py` compares displayed text and emphasis
-  on 3,251 nested list, quote and code block examples with a reference
-  digest. Add `--reference-dir /path/to/target/debug/deps` to run a
+  for 3,251 nested list, quote and code block examples and 1,168 cases
+  covering block-level `<code>` tags, indentation and blank lines in
+  lists. These run offline using reference digests. Add `--reference-dir /path/to/target/debug/deps` to run a
   direct comparison with Helix and check 652 CommonMark examples and seven
   additional cases. The live comparison uses the pulldown-cmark 0.13.4
   test corpus from the Cargo cache. Pass `--spec` to select its

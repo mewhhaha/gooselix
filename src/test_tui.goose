@@ -3187,6 +3187,10 @@ fn test_markdown_layout() {
     assert(doc.text == "Header\n\n• A\n  • B\n\na    b\nc");
     tui::parse_markdown(doc,f.theme,"<div>\n<strong>body</strong>\n</div>\n\nNext");
     assert(doc.text == "<div><strong>body</strong></div>Next");
+    tui::parse_markdown(doc,f.theme,"<code>\n\n**#abc**\n\n~~~rust\na\nb\n~~~",true,true);
+    assert(doc.text == "■ #abc\n\nab" && doc.code.len == 0);
+    tui::parse_markdown(doc,f.theme,"<code>**#abc**</code>",true,true);
+    assert(doc.text == "#abc");
     var unmatched: u8[>..] = [];
     for _ in 12000 { unmatched.push('<'); }
     unmatched.push('>');
