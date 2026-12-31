@@ -124,25 +124,95 @@ def switch_modes():
                         yield dict(input=text, ranges=ranges, primary=primary, keys=keys, keymap=keymap)
 
 
+MAPPED_TEXTS = [
+    ("", [[0, 0]], 0),
+    ("x", [[0, 1]], 0),
+    ("αβç e\u0301\n日!🐣\n", [[0, 0], [10, 10]], 1),
+    ("(abc def)\nfoo bar 12\n", [[2, 4], [12, 16]], 0),
+    ("(abc def)\nfoo bar 12\n", [[4, 2], [16, 12], [21, 21]], 1),
+    ("   first\r\n second\r\ns3\r\n", [[3, 8], [17, 11]], 0),
+    ("a\nb\nc", [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5]], 2),
+    ("foo_bar + 9999\n\t <abc>!\n", [[0, 7], [14, 10], [17, 22]], 1),
+]
+
+
+def mapped_modes():
+    # Keep manual signature help in the terminal suite. Its handler
+    # publishes the result asynchronously after the original key event.
+    commands = """
+    no_op move_char_left move_char_right move_line_up move_line_down move_visual_line_up
+    move_visual_line_down extend_char_left extend_char_right extend_line_up extend_line_down
+    extend_visual_line_up extend_visual_line_down copy_selection_on_next_line
+    copy_selection_on_prev_line move_next_word_start move_prev_word_start move_next_word_end
+    move_prev_word_end move_next_long_word_start move_prev_long_word_start
+    move_next_long_word_end move_prev_long_word_end move_next_sub_word_start
+    move_prev_sub_word_start move_next_sub_word_end move_prev_sub_word_end
+    extend_next_word_start extend_prev_word_start extend_next_word_end extend_prev_word_end
+    extend_next_long_word_start extend_prev_long_word_start extend_next_long_word_end
+    extend_prev_long_word_end extend_next_sub_word_start extend_prev_sub_word_start
+    extend_next_sub_word_end extend_prev_sub_word_end find_till_char find_next_char
+    extend_till_char extend_next_char till_prev_char find_prev_char extend_till_prev_char
+    extend_prev_char repeat_last_motion replace switch_case switch_to_uppercase
+    switch_to_lowercase page_up page_down half_page_up half_page_down page_cursor_up
+    page_cursor_down page_cursor_half_up page_cursor_half_down select_all select_regex
+    split_selection split_selection_on_newline merge_selections merge_consecutive_selections
+    search rsearch search_next search_prev extend_search_next extend_search_prev
+    search_selection search_selection_detect_word_boundaries make_search_word_bounded
+    extend_line extend_line_below extend_line_above select_line_above select_line_below
+    extend_to_line_bounds shrink_to_line_bounds delete_selection delete_selection_noyank
+    change_selection change_selection_noyank collapse_selection flip_selections
+    ensure_selections_forward insert_mode append_mode insert_at_line_start insert_at_line_end
+    open_below open_above normal_mode select_mode exit_select_mode add_newline_above
+    add_newline_below goto_file_start goto_file_end extend_to_file_start extend_to_file_end
+    goto_window_top goto_window_center goto_window_bottom goto_last_accessed_file
+    goto_last_modified_file goto_last_modification goto_line goto_last_line
+    extend_to_last_line goto_line_start goto_line_end goto_column extend_to_column
+    goto_next_buffer goto_previous_buffer goto_line_end_newline goto_first_nonwhitespace
+    trim_selections extend_to_line_start extend_to_first_nonwhitespace
+    extend_to_line_end_newline smart_tab insert_tab insert_newline insert_char_interactive
+    append_char_interactive delete_char_backward delete_char_forward delete_word_backward
+    delete_word_forward kill_to_line_start kill_to_line_end undo redo earlier later
+    commit_undo_checkpoint yank yank_joined replace_with_yanked paste_after paste_before
+    indent unindent format_selections join_selections join_selections_space keep_selections
+    remove_selections align_selections keep_primary_selection remove_primary_selection
+    toggle_comments toggle_line_comments toggle_block_comments rotate_selections_forward
+    rotate_selections_backward rotate_selection_contents_forward
+    rotate_selection_contents_backward reverse_selection_contents jump_forward jump_backward
+    save_selection align_view_middle align_view_top align_view_center align_view_bottom
+    scroll_up scroll_down match_brackets surround_add surround_replace surround_delete
+    select_textobject_around select_textobject_inner goto_next_paragraph goto_prev_paragraph
+    increment decrement goto_next_tabstop goto_prev_tabstop rotate_selections_first
+    rotate_selections_last
+    """.split()
+    for cmd in commands:
+        keymap = "".join(f'[keys.{mode}]\nQ = "{cmd}"\n' for mode in ("normal", "select", "insert"))
+        suffix = ""
+        if cmd.startswith(("find_", "extend_till_", "extend_next_char", "extend_prev_char",
+                           "till_prev_", "replace", "insert_char_", "append_char_", "surround_")):
+            suffix = "X"
+        if cmd.startswith("select_textobject"):
+            suffix = "w"
+        if cmd in ("search", "rsearch", "select_regex", "split_selection", "keep_selections", "remove_selections"):
+            suffix = "a<ret>"
+        for text, ranges, primary in MAPPED_TEXTS:
+            # The Rust status message for a multi-range search prints
+            # alternatives in random order. The differential suite retries
+            # those cases with fresh hash sets.
+            if cmd.startswith("search_selection") and len(ranges) > 1:
+                continue
+            for start in ["", "3", "v", "v2", "i", "a", "iZ", "iZ<esc>"]:
+                yield dict(input=text, ranges=ranges, primary=primary, keys=start + "Q" + suffix, keymap=keymap)
+
+
 def last_edits():
     keymap = '[keys.insert]\nQ = "goto_last_modification"\n'
-    texts = [
-        ("", [[0, 0]], 0),
-        ("x", [[0, 1]], 0),
-        ("αβç e\u0301\n日!🐣\n", [[0, 0], [10, 10]], 1),
-        ("(abc def)\nfoo bar 12\n", [[2, 4], [12, 16]], 0),
-        ("(abc def)\nfoo bar 12\n", [[4, 2], [16, 12], [21, 21]], 1),
-        ("   first\r\n second\r\ns3\r\n", [[3, 8], [17, 11]], 0),
-        ("a\nb\nc", [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5]], 2),
-        ("foo_bar + 9999\n\t <abc>!\n", [[0, 7], [14, 10], [17, 22]], 1),
-    ]
     inserts = ["X", "é日🙂", "X<left>Y", "X<right>Y", "x<up>y", "x<down>y", "x<home>y",
                "日<end>é", "x<left><left>Z", "x<ret>y", "x<backspace>Y", "x<del>", "(x)",
                "a<C-s>z", "x<tab>y", "x<ret>z<up>y", "<del><right>x", "<backspace>x",
                "x<left><ret>", "λ<left>字<end>X"]
     simple = ["", "d", "cX<esc>", "yp", "rX", "<gt>", "J", "<C-a>", "R", "yR", "~",
               "iX<esc>u", "iX<esc>uU", "a<esc>", "iX<esc>.u", "iZ<esc>uix<esc><A-u>"]
-    for text, ranges, primary in texts:
+    for text, ranges, primary in MAPPED_TEXTS:
         spec = dict(input=text, ranges=ranges, primary=primary, keymap=keymap)
         edits = simple + [cmd + body + "<esc>" for cmd in ("i", "a", "A", "I", "o", "O", "c") for body in inserts]
         for edit in edits:

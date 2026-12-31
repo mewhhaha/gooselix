@@ -167,6 +167,27 @@ class Terminal(Sandbox):
         self.assertEqual(self.app.wait(timeout=5), rc)
         self.assertEqual(termios.tcgetattr(self.slave), self.before)
 
+    def test_manual_signature_without_provider(self):
+        # The signature handler posts a job, so check the delivered error
+        # on the next terminal frame after each key.
+        mapping = "".join(f'[keys.{mode}]\nQ = "signature_help"\n'
+                          for mode in ("normal", "select", "insert"))
+        self.file("config/helix/config.toml", mapping.encode())
+        self.start(self.file("example.txt", b"call()\n").name)
+        message = b"No configured language server supports signature-help"
+        self.send(b"Q")
+        self.expect(message)
+        self.send(b"v")
+        self.expect(b"SEL")
+        self.send(b"Q")
+        self.expect(message)
+        self.send(b"i")
+        self.expect(b"INS")
+        self.send(b"Q")
+        self.expect(message)
+        self.send(b"\x1b[27u:q!\r")
+        self.finish()
+
     def test_mouse_drag_register_and_middle_button(self):
         self.file("config/helix/config.toml",
                   b'[editor]\ngutters = []\nmouse-yank-register = "a"\nclipboard-provider = "none"\n')

@@ -199,6 +199,8 @@ An additional 12,800 sessions cover moving between buffers and panes, creating s
 
 The `g.` motion uses the first change in the committed transaction that overlaps the original primary selection. If none overlap, it uses the first change. The tests compare 10,929 sessions with typing, automatic pairs, multiple selections, undo, redo and Insert bindings. In 15 other cases the previous position falls beyond the shortened buffer and Rust hits a grapheme assertion. Gooselix clamps the jump to EOF. Separate tests check the jump, another motion and undo.
 
+The mapped command suite binds 187 commands to `Q` in Normal, Select and Insert mode. Its 11,872 comparisons cover counts, typing before dispatch, multibyte text and reversed ranges. A terminal test checks a manual `signature_help` binding once the asynchronous handler has posted its response.
+
 The keymap tests pass the same TOML through both editors. They cover command lists, cancellation of nested insert bindings, sticky menus, Unicode chords and the action repeated by dot. When a binding moves the cursor and switches to Insert mode, dot runs the action that entered Insert and replays the following input.
 
 The completion checks cover 181 insert sessions, including filtered word suggestions, Unicode prefixes, directed selections, macro recording, cancellations, counted repeats and undo boundaries. Run `python3 -B tests/repeat.py --reference ../helix/target/debug/hx` with an interactive Helix build to compare the resulting files through a pseudo-terminal. The regular test target checks the same sessions offline. A separate language-server fixture verifies that dot reuses the accepted edit without requesting the completion a second time.
