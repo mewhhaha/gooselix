@@ -76,8 +76,9 @@ fn warned_entries(index: u8[>..]&, warnings: const u8[:], quotes: const i64[:], 
 }
 
 // The worker consumes attributes in untracked, warned, modified order.
-// Pass only encoded modified paths to ls-files. Most repositories can
-// skip this process entirely, including the executable-bit check.
+// Porcelain already skips unchanged regular files. Its raw fallback
+// reports timestamp-only changes as well, so recheck all modified paths
+// in that case, using the same byte and file-count limits.
 fn encoded_queries(modified: const u8[:], attrs: const u8[:], config: const MoveConfig&,
                    keep: u8[>..]&, args: u8[>..]&) {
     var at = 0;
@@ -86,7 +87,7 @@ fn encoded_queries(modified: const u8[:], attrs: const u8[:], config: const Move
         if name.len == 0 { continue; }
         let start = at;
         let filter = move_filter(attrs,at,name,config);
-        if filter.charset != 0 {
+        if config.raw_status || filter.charset != 0 {
             if args.len == 0 { args.append("ls-files\x00--stage\x00--debug\x00-z\x00--"); }
             format(args,"\x00",name);
             encoded.append(attrs[start..at]);
@@ -140,8 +141,8 @@ fn tracked_queries(tracked: const u8[:], out: u8[>..]&) {
 enum TrackedResult { Skip, Same, Changed, Error }
 
 fn tracked_result(root: const u8[:], row: const u8[:], tab: i64, filter: MoveFilter,
-                  budget: i64&) -> TrackedResult {
-    if filter.charset == 0 { return TrackedResult.Skip; }
+                  budget: i64&, raw: bool = false) -> TrackedResult {
+    if !raw && filter.charset == 0 { return TrackedResult.Skip; }
     let path_name = row[tab+1..];
     let header = find(row[7..tab]," ");
     if header < 0 { return TrackedResult.Skip; }

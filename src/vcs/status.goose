@@ -448,7 +448,7 @@ fn check_tracked(root: const u8[:], tracked: const u8[:], attrs: const u8[:], at
         if tab < 10 || row.len <= tab+1 { continue; }
         let name = row[tab+1..];
         let filter = move_filter(attrs,cursor,name,config);
-        let result = tracked_result(root,row,tab,filter,budget);
+        let result = tracked_result(root,row,tab,filter,budget,config.raw_status);
         if result == TrackedResult.Skip { continue; }
         if result == TrackedResult.Error {
             err.append(TRACKED_IO_ERROR);

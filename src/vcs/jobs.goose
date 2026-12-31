@@ -12,6 +12,7 @@ import vcs.submodules;
 enum Step {
     Idle, Head, Tree, Blob, Attributes, AutoCRLF,
     Root, Drivers, Status, WarnedIndex, SizedIndex, PartialStage, PartialWorktree,
+    RawHead, EmptyTree, RawStage, RawWorktree, RawOthers,
     ModulePaths, ModuleOptions, ModuleFiles, ModuleDrivers, ModuleStatus,
     MoveAttributes, IndexBlobs, Complete,
 }
@@ -256,8 +257,37 @@ fn status_response(job: GitJob&, code: i64) {
         disable_drivers(job.drivers,args);
         args.append(STAGED_LIST);
         next_step(job,Step.PartialStage,args);
+    } else if job.step == Step.Status && code == 128 &&
+              (find(job.warnings,"ignore-submodules") >= 0 || find(job.warnings,"diff.") >= 0 ||
+               find(job.warnings,"status.") >= 0) {
+        job.moves.raw_status = true;
+        next_step(job,Step.RawHead,"rev-parse\x00--verify\x00--quiet\x00HEAD");
+    } else if job.step == Step.RawHead && code == 1 {
+        // An unborn branch compares its index with the empty tree.
+        // Ask Git for the object name without writing the object.
+        next_step(job,Step.EmptyTree,"hash-object\x00-t\x00tree\x00--stdin");
+    } else if job.step == Step.RawHead || job.step == Step.EmptyTree {
+        if ends_with(job.output,"\n") { job.output.pop_n(1); }
+        if code != 0 || !valid_oid(job.output) { finish_job(job,false); return; }
+        var args: u8[>..] = [];
+        disable_drivers(job.drivers,args);
+        format(args,RAW_INDEX,"\x00",job.output,"\x00--");
+        next_step(job,Step.RawStage,args);
+    } else if job.step == Step.RawStage {
+        if code != 0 || !raw_changes(job.output,job.data,true,job.cwd) { finish_job(job,false); return; }
+        var args: u8[>..] = [];
+        disable_drivers(job.drivers,args);
+        args.append(RAW_WORKTREE);
+        next_step(job,Step.RawWorktree,args);
+    } else if job.step == Step.RawWorktree {
+        if code != 0 || !raw_changes(job.output,job.data,false) { finish_job(job,false); return; }
+        next_step(job,Step.RawOthers,RAW_OTHERS);
+    } else if job.step == Step.RawOthers {
+        if code != 0 || !raw_others(job.output,job.data) { finish_job(job,false); return; }
+        job.have_listing = true;
+        after_listing(job);
     } else if job.step == Step.PartialStage {
-        if code != 0 || !partial_stage(job.output,job.data) { finish_job(job,false); return; }
+        if code != 0 || !raw_changes(job.output,job.data,true,job.cwd) { finish_job(job,false); return; }
         job.have_listing = true;
         var args: u8[>..] = [];
         disable_drivers(job.drivers,args);

@@ -5995,7 +5995,7 @@ fn test_partial_status() {
         var listing: u8[>..] = [];
         var input: u8[>..] = [];
         var removed = -1;
-        assert(vcs::partial_stage(stage,listing));
+        assert(vcs::raw_changes(stage,listing,true));
         input.append(rows[..cut]);
         assert(vcs::partial_worktree(input,listing,removed));
         input.append(rows[cut..]);
@@ -6003,8 +6003,15 @@ fn test_partial_status() {
         assert(input.len == 0 && listing == expected);
     }
     var listing: u8[>..] = [];
-    assert(!vcs::partial_stage(stage[..stage.len-1],listing) && listing.len == 0);
-    assert(!vcs::partial_stage(":100644 100644 bad hash M\0file\0",listing) && listing.len == 0);
+    assert(!vcs::raw_changes(stage[..stage.len-1],listing,true) && listing.len == 0);
+    assert(!vcs::raw_changes(":100644 100644 bad hash M\0file\0",listing,true) && listing.len == 0);
+    var raw: u8[>..] = [];
+    format(raw,":100644 000000 ",oid," ",next," D\0old\tfile\0");
+    format(raw,":100755 100755 ",next," ",oid," M\0path\0");
+    assert(vcs::raw_changes(stage,listing,true));
+    assert(!vcs::raw_others("new\nfile",listing));
+    assert(vcs::raw_others("new\nfile\0",listing));
+    assert(vcs::raw_changes(raw,listing,false) && listing == expected);
 }
 
 fn test_background_status() {

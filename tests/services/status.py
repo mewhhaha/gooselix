@@ -487,9 +487,15 @@ def check(reference_dir=None, moves=False):
                 repo.git("commit", "-m", branch)
             merge = repo.invoke(["git"], ["merge", "other"])
             assert merge.returncode == 1, merge.stderr
-            compare(repo, kind, "\tuntracked\ta\n" if kind == "DU" else "\tconflict\ta\n")
-            (repo.root / "a").unlink()
-            compare(repo, kind + " missing", "\tconflict\ta\n")
+            for state in ("present", "missing"):
+                if state == "missing":
+                    (repo.root / "a").unlink()
+                left = kind == "DU" and state == "present"
+                expected = "\tuntracked\ta\n" if left else "\tconflict\ta\n"
+                compare(repo, f"{kind} {state}", expected)
+                repo.git("config", "diff.ignoreSubmodules", "invalid")
+                compare(repo, f"raw {kind} {state}", expected)
+                repo.git("config", "--unset", "diff.ignoreSubmodules")
 
         # Local-only clone, with different logical and checkout names.
         repo = create({"a": "parent"})
@@ -771,6 +777,49 @@ def check(reference_dir=None, moves=False):
                     if change.endswith("\t") and y:
                         declaration, module_row = module_row, declaration
                     compare(repo, f"{origin} {stage} {ignore}", declaration + module_row)
+
+        # A bad display setting can stop porcelain before any output.
+        # Compare the fallback with the regular result on the same files.
+        def compare_raw(repo, case):
+            expected = compare(repo, case, None).decode()
+            for key in ("diff.ignoreSubmodules", "diff.algorithm", "diff.renames", "status.renames",
+                        "status.showUntrackedFiles", "diff.context", "diff.mnemonicPrefix"):
+                repo.git("config", key, "invalid")
+                compare(repo, f"{case} with {key}", expected)
+                repo.git("config", "--unset", key)
+
+        repo = Repo(tempfile.mkdtemp(dir=root), None, None)
+        repo.git("init", "--initial-branch=main")
+        repo.write("a", "new")
+        repo.git("add", "a")
+        repo.write("b", "untracked")
+        compare_raw(repo, "unborn branch")
+        repo.write("a", "updated")
+        repo.write("intent", "later")
+        repo.git("add", "-N", "intent")
+        compare_raw(repo, "unborn with intent and edit")
+        repo = create({"a": "original", "b": "second", "c": "third", "d": "fourth"})
+        compare_raw(repo, "clean index")
+        os.utime(repo.root / "a", ns=(1600000000000000000,) * 2)
+        compare_raw(repo, "only timestamp changed")
+        repo.write("b", "change")
+        repo.git("add", "b")
+        repo.write("b", "again!")
+        (repo.root / "c").chmod(0o755)
+        (repo.root / "d").unlink()
+        compare_raw(repo, "staged, modified, mode and missing")
+        repo.write("new", "fourth")
+        compare_raw(repo, "unstaged rename")
+        repo.git("mv", "a", "renamed\tpath")
+        compare_raw(repo, "staged rename")
+        (repo.root / "renamed\tpath").rename(repo.root / "moved\nagain")
+        compare_raw(repo, "rename chain")
+        repo = create({"a": "superproject"})
+        module = add_module(repo, create({"b": "child"}))
+        module.write("b", "dirty")
+        compare_raw(repo, "dirty checkout")
+        module.git("commit", "-am", "change")
+        compare_raw(repo, "checkout HEAD changed")
 
         # Exact pairs are removed before estimating 1,000 possible comparisons.
         # Empty blobs and unmatched links remain part of that estimate.

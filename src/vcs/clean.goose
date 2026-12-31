@@ -28,7 +28,7 @@ struct MoveConfig {
     algorithm: diff::Algorithm = diff::Algorithm.Myers,
     check: u64[4] = [0;4],
     explicit: bool = false,
-    invalid: bool = false, tracked_failure: bool = false,
+    invalid: bool = false, tracked_failure: bool = false, raw_status: bool = false,
 }
 
 // Use the first matching alias as a stable byte-sized key for each codec.
