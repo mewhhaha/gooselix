@@ -19,9 +19,9 @@ let DISTANCE_TABLE = 402;
 
 // Packs are too large to keep in Wasm memory. Read a bounded window at
 // an explicit offset, so that several readers can share a descriptor.
-root struct Inflater {
+struct Inflater {
     fd: i64 = -1, next: i64 = 0, end: i64 = 0,
-    window: u8[>..] = [], at: i64 = 0,
+    window: u8[8+WINDOW] = [0;8+WINDOW], at: i64 = 0, filled: i64 = 0,
     bits: u64 = 0, count: i64 = 0,
     failed: bool = false,
     literals: u32[LITERAL_TABLE] = [0;LITERAL_TABLE],
@@ -33,8 +33,8 @@ fn open_stream(z: Inflater&, fd: i64, start: i64, end: i64) {
     z.fd = fd;
     z.next = start;
     z.end = end;
-    z.window.clear();
     z.at = 0;
+    z.filled = 0;
     z.bits = 0;
     z.count = 0;
     z.failed = false;
@@ -44,25 +44,21 @@ fn open_stream(z: Inflater&, fd: i64, start: i64, end: i64) {
 // them already, and a stored block has to return them.
 fn fill_window(z: Inflater&, hint: i64) -> bool {
     let start = max(z.at-8,0);
-    let left = z.window.len-start;
-    if start > 0 {
-        z.window[..left].move_from(z.window[start..]);
-        z.window.pop_n(start);
-        z.at -= start;
-    }
-    let size = min(z.end-z.next,clamp(hint,64,WINDOW));
+    z.window[..z.filled-start].move_from(z.window[start..z.filled]);
+    z.filled -= start;
+    z.at -= start;
+    let size = min(z.end-z.next,clamp(hint,64,WINDOW-z.filled));
     if size <= 0 { return false; }
-    z.window.resize(left+size,0);
-    let n = unix::hx_pread(z.window[left..],z.fd,z.next);
-    z.window.pop_n(size-clamp(n,0,size));
+    let n = unix::hx_pread(z.window[z.filled..z.filled+size],z.fd,z.next);
     if n <= 0 { z.failed = n < 0; z.next = z.end; return false; }
     z.next += n;
+    z.filled += n;
     true
 }
 
 fn add_bytes(z: Inflater&) {
     while z.count <= 56 {
-        if z.at == z.window.len && !fill_window(z,WINDOW) { return; }
+        if z.at == z.filled && !fill_window(z,WINDOW) { return; }
         z.bits |= (z.window[z.at] as u64) << z.count;
         z.at++;
         z.count += 8;
@@ -239,7 +235,7 @@ fn inflate_codes(z: Inflater&, out: u8[:], start: i64) -> i64, Inflated {
     loop {
         // One length and distance take at most 48 bits.
         if z.count < 48 {
-            if z.at+8 <= z.window.len {
+            if z.at+8 <= z.filled {
                 z.bits |= binary::u64le(z.window,z.at) << z.count;
                 z.at += (63-z.count) >> 3;
                 z.count |= 56;
@@ -298,8 +294,8 @@ fn inflate_stored(z: Inflater&, out: u8[:], start: i64) -> i64, Inflated {
     let end = start+count;
     while at < end {
         if at == out.len { return at,Inflated.Full; }
-        if z.at == z.window.len && !fill_window(z,WINDOW) { return at,Inflated.Truncated; }
-        let n = min(min(end,out.len)-at,z.window.len-z.at);
+        if z.at == z.filled && !fill_window(z,WINDOW) { return at,Inflated.Truncated; }
+        let n = min(min(end,out.len)-at,z.filled-z.at);
         out[at..at+n].move_from(z.window[z.at..z.at+n]);
         z.at += n;
         at += n;
@@ -325,7 +321,8 @@ fn adler32(data: const u8[:]) -> i64 {
 // Fill out, which must have the size of the object. Return the number
 // of bytes written.
 fn inflate(z: Inflater&, out: u8[:]) -> i64, Inflated {
-    let _ = fill_window(z,out.len+(out.len >> 8)+64);
+    // A pack entry follows its header in the window.
+    if z.at == z.filled { let _ = fill_window(z,out.len+(out.len >> 8)+64); }
     let head = (take_bits(z,8) << 8) | take_bits(z,8);
     if z.count < 0 { return 0,Inflated.Truncated; }
     // Deflate with a window of up to 32 KiB and no preset dictionary.
