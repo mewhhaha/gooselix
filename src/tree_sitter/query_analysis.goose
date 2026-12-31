@@ -60,7 +60,19 @@ fn has_supertype(state: const WalkState&, symbol: i64) -> bool {
     false
 }
 
+// A child that the parse table allows next, in a production of the parent.
+// `visible` is the symbol it shows, or zero.
+struct Move { node: u64, symbol: u16, target: u16, visible: u16, field: u16 }
+
+const MAX_MOVES = 1048576;
+
 // States live in a pool. A set holds their numbers in sorted order.
+// A symbol after which the parse table goes from one state to another. An
+// extra stays in its state.
+struct Transition { symbol: u16, target: u16, extra: bool }
+
+struct MoveSet { key: u64 = 0, moves: Extent = Extent {} }
+
 root struct Walk {
     pool: WalkState[>..] = [],
     unused: u32[>..] = [],
@@ -69,6 +81,13 @@ root struct Walk {
     deeper: u32[>..] = [],
     final_steps: u16[>..] = [],
     finished_parents: u16[>..] = [],
+    // The moves by graph, parse state and child index. Most patterns of a
+    // query walk the same parts of the grammar.
+    moves: Move[>..] = [],
+    known: MoveSet[>..] = [],
+    known_count: i64 = 0,
+    transitions: Transition[>..] = [],
+    transitions_of: Extent[>..] = [],
     aborted: bool = false,
 }
 
@@ -137,18 +156,18 @@ fn walk_patterns(b: const QueryBuilder&, lang: const language::Language&, graphs
             continue;
         }
         empty(w, next);
-        for j in current.len {
+        var j = 0;
+        while j < current.len {
             let state = w.pool[current[j]];
             // Advance the states that lag behind first. The others wait
             // until those have caught up, which merges equal ones.
+            j += 1;
             if next.len > 0 {
                 let order = compare_states(state, w.pool[next[next.len - 1]]);
                 if order == 0 { insert_state(w, next, state); continue; }
                 if order > 0 {
-                    for k in j..current.len {
-                        let later = w.pool[current[k]];
-                        add_state(w, next, later);
-                    }
+                    next.append(current[j - 1..]);
+                    current.pop_n(current.len - j + 1);
                     break;
                 }
             }
@@ -170,27 +189,90 @@ fn walk_patterns(b: const QueryBuilder&, lang: const language::Language&, graphs
 fn walk_children(b: const QueryBuilder&, lang: const language::Language&, graphs: const Subgraphs&,
                  w: Walk&, next: u32[>..]&, deeper: u32[>..]&,
                  state: const WalkState&, graph: i64, depth_limit: i64) {
-    let parent = state.stack[top(state)];
-    let parse_state = frame_state(parent);
+    let moves = moves_from(lang, graphs, w, graph, state.stack[top(state)]);
+    for i in moves.start..moves.end {
+        let move = w.moves[i];
+        visit_child(b, lang, w, next, deeper, state, move, depth_limit);
+    }
+}
+
+// Slots of an open-addressing table. Keys are never zero.
+fn move_slot(known: const MoveSet[:], key: u64) -> i64 {
+    let mask = known.len - 1;
+    var at = (((key * 0x9e3779b97f4a7c15) >> 32) as i64) & mask;
+    while known[at].key != 0 && known[at].key != key { at = (at + 1) & mask; }
+    at
+}
+
+fn moves_from(lang: const language::Language&, graphs: const Subgraphs&, w: Walk&, graph: i64, parent: u64) -> Extent {
+    if w.known.len == 0 || w.moves.len > MAX_MOVES {
+        w.moves.clear();
+        w.known.clear();
+        w.known.resize(1024, MoveSet {});
+        w.known_count = 0;
+    } else if w.known_count * 2 > w.known.len {
+        var old: MoveSet[>..] = [];
+        old.append(w.known);
+        w.known.clear();
+        w.known.resize(old.len * 2, MoveSet {});
+        for set in old { if set.key != 0 { w.known[move_slot(w.known, set.key)] = set; } }
+    }
+    let state = frame_state(parent);
     let child = frame_child(parent);
-    var it = language::lookaheads(lang, parse_state);
+    let key = ((graph + 1) as u64) << 32 | (state as u64) << 16 | (child as u64);
+    let slot = move_slot(w.known, key);
+    if w.known[slot].key != key {
+        let start = w.moves.len;
+        list_moves(lang, graphs, w, graph, state, child);
+        w.known[slot] = MoveSet { key: key, moves: Extent { start: start, end: w.moves.len } };
+        w.known_count += 1;
+    }
+    w.known[slot].moves
+}
+
+fn list_moves(lang: const language::Language&, graphs: const Subgraphs&, w: Walk&,
+              graph: i64, state: i64, child: i64) {
+    let known = transitions_from(lang, w, state);
+    for i in known.start..known.end {
+        let step = w.transitions[i];
+        if !passes(graphs, graph, step.target) { continue; }
+        let symbol: i64 = step.symbol;
+        for &node in nodes_from(graphs, graph, step.target, if step.extra { child } else { child + 1 }) {
+            let production = node_production(node);
+            let alias = language::alias_at(lang, production, child);
+            let visible = if alias != 0 { alias }
+                else if (language::symbol_metadata(lang, symbol) & language::VISIBLE) != 0 { language::public_symbol(lang, symbol) }
+                else { 0 };
+            w.moves.push(Move {
+                node: node, symbol: step.symbol, target: step.target, visible: visible as! u16,
+                field: child_field(lang, production, child) as! u16,
+            });
+        }
+    }
+}
+
+fn transitions_from(lang: const language::Language&, w: Walk&, state: i64) -> Extent {
+    if w.transitions_of.len == 0 { w.transitions_of.resize(lang.state_count, Extent { start: -1, end: 0 }); }
+    if w.transitions_of[state].start < 0 {
+        let start = w.transitions.len;
+        list_transitions(lang, w.transitions, state);
+        w.transitions_of[state] = Extent { start: start, end: w.transitions.len };
+    }
+    w.transitions_of[state]
+}
+
+fn list_transitions(lang: const language::Language&, out: Transition[>..]&, state: i64) {
+    var it = language::lookaheads(lang, state);
     while language::next(lang, it) {
-        var target = parse_state;
-        var position = child;
+        var target = it.next_state;
+        var extra = false;
         if it.action_count > 0 {
             let action = lang.parse_actions[it.first_action + it.action_count - 1];
             if language::action_type(action) != language::SHIFT { continue; }
-            if !language::shift_extra(action) {
-                target = language::shift_state(action);
-                position += 1;
-            }
-        } else if it.next_state != 0 {
-            target = it.next_state;
-            position += 1;
-        } else { continue; }
-        for &node in nodes_from(graphs, graph, target, position) {
-            visit_child(b, lang, w, next, deeper, state, node, it.symbol, target, depth_limit);
-        }
+            extra = language::shift_extra(action);
+            target = if extra { state } else { language::shift_state(action) };
+        } else if target == 0 { continue; }
+        out.push(Transition { symbol: it.symbol as! u16, target: target as! u16, extra: extra });
     }
 }
 
@@ -206,16 +288,15 @@ fn child_field(lang: const language::Language&, production: i64, child: i64) -> 
 // Take one child of a production as the next node of the walk.
 fn visit_child(b: const QueryBuilder&, lang: const language::Language&, w: Walk&,
                next: u32[>..]&, deeper: u32[>..]&, state: const WalkState&,
-               node: u64, symbol: i64, target: i64, depth_limit: i64) {
+               move: Move, depth_limit: i64) {
     let step .= b.steps[state.step];
     let parent = state.stack[top(state)];
-    let production = node_production(node);
-    let alias = language::alias_at(lang, production, frame_child(parent));
-    let visible = if alias != 0 { alias }
-        else if (language::symbol_metadata(lang, symbol) & language::VISIBLE) != 0 { language::public_symbol(lang, symbol) }
-        else { 0 };
+    let node = move.node;
+    let symbol: i64 = move.symbol;
+    let target: i64 = move.target;
+    let visible: i64 = move.visible;
     var field = frame_field(parent);
-    if field == 0 { field = child_field(lang, production, frame_child(parent)); }
+    if field == 0 { field = move.field; }
 
     var after = state;
     var at = top(after);

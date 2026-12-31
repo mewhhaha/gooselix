@@ -26,6 +26,13 @@ root struct Subgraphs {
     nodes: Extent[>..] = [],
     start_states: u16[>..] = [],
     all_nodes: u64[>..] = [],
+    // One bit per graph and parse state, set if any node has the state.
+    passed: u64[>..] = [],
+    row: i64 = 0,
+}
+
+fn passes(g: const Subgraphs&, graph: i64, state: i64) -> bool {
+    (g.passed[graph * g.row + (state >> 6)] >> (state & 63)) & 1 != 0
 }
 
 fn find_graph(g: const Subgraphs&, symbol: i64) -> i64 {
@@ -205,6 +212,7 @@ fn build_graphs(g: Subgraphs&, b: const QueryBuilder&, lang: const language::Lan
     reset(before, lang.state_count);
     scan_table(lang, slots, starts, ends, before);
 
+    g.row = (lang.state_count + 63) / 64;
     var seen: u64[>..] = [];
     for graph, symbol in slots {
         // No state completes the symbol, so no node can have it.
@@ -217,5 +225,8 @@ fn build_graphs(g: Subgraphs&, b: const QueryBuilder&, lang: const language::Lan
         g.symbols.push(symbol as u16);
         g.starts.push(Extent { start: first, end: g.start_states.len });
         g.nodes.push(Extent { start: start, end: g.all_nodes.len });
+        let row = g.passed.len;
+        g.passed.resize(row + g.row, 0);
+        for node in g.all_nodes[start..] { g.passed[row + (node_state(node) >> 6)] |= 1 << (node_state(node) & 63); }
     }
 }
