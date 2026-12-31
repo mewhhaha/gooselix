@@ -143,7 +143,7 @@ fn erase_finished(c: QueryCursor&, at: i64) {
 
 fn finish(c: QueryCursor&, state: QueryState) {
     c.finished.push(state);
-    c.finished[c.finished.len - 1].order = c.next_order;
+    c.finished[c.finished.len - 1].order = c.next_order as! u32;
     c.next_order += 1;
 }
 
@@ -220,7 +220,7 @@ fn add_state(c: QueryCursor&, q: const Query&, entry: PatternEntry) {
         }
         at -= 1;
     }
-    insert_state(c, at, QueryState { start_depth: start & 0xffff, step: entry.step, pattern: entry.pattern, needs_parent: depth == 1, .. });
+    insert_state(c, at, QueryState { start_depth: (start & 0xffff) as u16, step: entry.step as! u16, pattern: entry.pattern as! u16, needs_parent: depth == 1, .. });
 }
 
 fn insert_state(c: QueryCursor&, at: i64, state: QueryState) {
@@ -247,7 +247,7 @@ fn acquire_or_steal(c: QueryCursor&, q: const Query&, f: const sitter::Forest&, 
 
 fn capture_node(c: QueryCursor&, q: const Query&, f: const sitter::Forest&, at: i64, step: const QueryStep&, node: sitter::Node) {
     if c.states[at].dead { return; }
-    if c.states[at].list == NO_LIST { c.states[at].list = acquire_or_steal(c, q, f, -1); }
+    if c.states[at].list == NO_LIST { c.states[at].list = acquire_or_steal(c, q, f, -1) as! i32; }
     let list = c.states[at].list;
     if list == NO_LIST { c.states[at].dead = true; return; }
     for id in step.captures {
@@ -263,7 +263,7 @@ fn copy_state(c: QueryCursor&, q: const Query&, f: const sitter::Forest&, at: i6
         let list = acquire_or_steal(c, q, f, at);
         if list == NO_LIST { return false; }
         copy_captures(c, list, copy.list);
-        copy.list = list;
+        copy.list = list as! i32;
     }
     insert_state(c, at + 1, copy);
     true
@@ -408,7 +408,7 @@ fn advance_state(c: QueryCursor&, q: const Query&, f: const sitter::Forest&, lan
                  at: i64, visit: const Visit&, definite: bool&) -> i64 {
     c.states[at].has_alternatives = false;
     let step .= q.steps[c.states[at].step];
-    if c.states[at].start_depth + step.depth != c.depth { return at + 1; }
+    if c.states[at].start_depth as i64 + step.depth != c.depth { return at + 1; }
     let later = visit.status.has_later_siblings &&
         !((has(step, STEP_IMMEDIATE) && visit.named) || c.states[at].seeking_immediate) &&
         !(step.field != 0 && step.field == visit.status.field && !visit.status.can_have_later_siblings_with_this_field);
@@ -554,7 +554,7 @@ fn walk(c: QueryCursor&, q: const Query&, f: const sitter::Forest&, lang: const 
 // ---- results -------------------------------------------------------------
 
 fn identify(c: QueryCursor&, state: QueryState&) {
-    if state.id == NO_ID { state.id = c.next_id; c.next_id += 1; }
+    if state.id == NO_ID { state.id = c.next_id as! u32; c.next_id += 1; }
 }
 
 // Read a match's captures with captured(c, match.list) before the next

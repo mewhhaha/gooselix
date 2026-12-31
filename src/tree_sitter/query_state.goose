@@ -15,15 +15,16 @@ struct CaptureList { start: i64 = 0, len: i64 = 0, class: i64 = -1 }
 
 const NO_ID = 0xffffffff;
 
+// Small, since adding and removing states moves all later ones.
 struct QueryState {
-    id: i64 = NO_ID,
-    list: i64 = NO_LIST,
+    id: u32 = NO_ID,
+    list: i32 = NO_LIST,
     // Order of discovery among finished states.
-    order: i64 = 0,
-    start_depth: i64,
-    step: i64,
-    pattern: i64,
-    consumed: i64 = 0,
+    order: u32 = 0,
+    start_depth: u16,
+    step: u16,
+    pattern: u16,
+    consumed: u32 = 0,
     // The next step must match the very next sibling.
     seeking_immediate: bool = true,
     // Another state has the same captures at another step, so this one must
