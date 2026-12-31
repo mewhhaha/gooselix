@@ -1,0 +1,66 @@
+// Compiles an external scanner to code for the scanner machine.
+namespace cc;
+import std;
+import tree_sitter.language;
+import tree_sitter.opcodes;
+import tree_sitter.cc.unit;
+import tree_sitter.cc.tokens;
+import tree_sitter.cc.preprocess;
+import tree_sitter.cc.types;
+import tree_sitter.cc.symbols;
+import tree_sitter.cc.nodes;
+import tree_sitter.cc.expression;
+import tree_sitter.cc.declaration;
+import tree_sitter.cc.initializer;
+import tree_sitter.cc.statement;
+import tree_sitter.cc.emit;
+import tree_sitter.cc.calls;
+
+// The file scope of the unit, in `u.tokens`.
+fn parse(u: Unit&, file: const u8[:], include_dir: const u8[:]) {
+    u.cplusplus = !ends_with(file,".c");
+    u.include_dir.append(include_dir);
+    open_words(u);
+    open_types(u);
+    preprocess(u,file);
+    while token(u).kind != END { external_declaration(u); }
+}
+
+// Fills the scanner's part of `lang` with the five functions named in
+// `entries`. False with a message in `u.error` if that is impossible.
+fn compile(u: Unit&, file: const u8[:], include_dir: const u8[:], entries: const u8[:], lang: language::Language&) -> bool {
+    parse(u,file,include_dir);
+    u.homes.resize(u.locals.len,Home {});
+    // Instruction 0 is a trap, for functions without code.
+    put(u,code::TRAP,0);
+    for name in split(entries,0) {
+        if name.len == 0 { continue; }
+        let function = find_function(u,name);
+        if function < 0 || u.functions[function].body < 0 { fail_missing(u,name); }
+        need(u,function);
+        lang.scan_entries.push(function as u32);
+    }
+    for i in u.functions.len { if u.functions[i].needed { need(u,i); } }
+    var next = 0;
+    while next < u.queue.len {
+        next += 1;
+        function_code(u,u.queue[next-1]);
+    }
+    for jump in u.jumps {
+        if u.label_at[jump.target] < 0 { fail(u,"jump into code that is not there"); }
+        u.code[jump.at] = code::link(u.code[jump.at],u.label_at[jump.target]);
+    }
+    for call in u.calls { u.code[call.at] |= (u.functions[call.target].entry as! u64) << 32; }
+    if u.code.len >= language::NATIVE_ENTRY { fail(u,"scanner is too large"); }
+    lang.scan_code.append(u.code);
+    lang.scan_data.append(u.data);
+    for &entry in lang.scan_entries { entry = u.functions[entry].entry as! u32; }
+    for function in u.functions { lang.scan_functions.push(max(function.entry,0) as! u32); }
+    true
+}
+
+fn fail_missing(u: Unit&, name: const u8[:]) {
+    var what: u8[>..] = [];
+    format(what,"the scanner does not define ",name);
+    fail(u,what);
+}

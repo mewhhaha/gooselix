@@ -2,7 +2,7 @@
 // grammar is loaded from the `.tsg` file that `hx -g build` writes instead
 // of a shared object. See LICENSE-tree-sitter for the upstream notice.
 //
-// .tsg format, version 1. All integers are little-endian.
+// .tsg format, version 2. All integers are little-endian.
 //
 //   8 bytes    "gooseTSG"
 //   u64        format version
@@ -20,7 +20,10 @@
 // - field_map_slices and supertype_map_slices have index | length << 16.
 // - names are zero-terminated in one section, located by an offset each.
 // - lex_* hold the automata compiled from ts_lex and ts_lex_keywords (see
-//   lex.goose). scan_* hold the external scanner (see vm.goose).
+//   lex.goose).
+// - scan_* hold the external scanner (see vm.goose): its instructions, the
+//   image of its static data, where each function starts and where the five
+//   entry points do.
 //
 // The hash rejects damaged files. `valid` then checks every index stored in
 // a table, so the parser may follow them without further tests.
@@ -28,9 +31,10 @@ namespace language;
 import std;
 import os;
 import binary;
+import tree_sitter.opcodes;
 
 let MAGIC: const u8[:] = "gooseTSG";
-const VERSION = 1;
+const VERSION = 2;
 const HEADER = 24;
 
 const ERROR = 0xffff;
@@ -46,6 +50,15 @@ const SHIFT = 0;
 const REDUCE = 1;
 const ACCEPT = 2;
 const RECOVER = 3;
+
+// Indices into scan_entries.
+const SCAN_CREATE = 0;
+const SCAN_DESTROY = 1;
+const SCAN_SCAN = 2;
+const SCAN_SERIALIZE = 3;
+const SCAN_DESERIALIZE = 4;
+// scan_functions has this plus a number for a function of the machine.
+const NATIVE_ENTRY = 1 << 24;
 
 const REGULAR = 0;
 const ANONYMOUS = 1;
@@ -104,6 +117,12 @@ root struct Language {
     lex_wide_at: u32[>..] = [],
     lex_wide_start: u32[>..] = [],
     lex_wide_class: u16[>..] = [],
+
+    // All empty for a grammar without an external scanner.
+    scan_code: u64[>..] = [],
+    scan_data: u8[>..] = [],
+    scan_functions: u32[>..] = [],
+    scan_entries: u32[>..] = [],
 }
 
 // ---- parse actions -------------------------------------------------------
@@ -423,6 +442,7 @@ fn sections<F>(lang: Language&) {
     F(&lang.supertype_symbols); F(&lang.supertype_map_slices); F(&lang.supertype_map_entries);
     F(&lang.lex_state_at); F(&lang.lex_code); F(&lang.lex_columns);
     F(&lang.lex_wide_at); F(&lang.lex_wide_start); F(&lang.lex_wide_class);
+    F(&lang.scan_code); F(&lang.scan_data); F(&lang.scan_functions); F(&lang.scan_entries);
 }
 
 fn encode(lang: Language&, out: u8[>..]&) {
@@ -510,7 +530,7 @@ fn below<T>(items: const T[:], limit: i64) -> bool {
 
 fn valid(lang: const Language&) -> bool {
     valid_counts(lang) && valid_names(lang) && valid_actions(lang) && valid_parse_table(lang) &&
-        valid_symbols(lang) && valid_lex_modes(lang) && valid_lexer(lang)
+        valid_symbols(lang) && valid_lex_modes(lang) && valid_lexer(lang) && valid_scanner(lang)
 }
 
 fn valid_counts(lang: const Language&) -> bool {
@@ -697,4 +717,48 @@ fn valid_lexer(lang: const Language&) -> bool {
         }
     }
     true
+}
+
+// The machine checks what a scanner does to memory. That it stays in its
+// code is checked here: every target has to start an instruction, and none
+// may follow the last one.
+fn valid_scanner(lang: const Language&) -> bool {
+    let code = lang.scan_code[..];
+    if lang.scan_entries.len == 0 { return code.len == 0 && lang.scan_functions.len == 0; }
+    if lang.scan_entries.len != 5 || code.len < 2 || code.len >= NATIVE_ENTRY { return false; }
+    if (code[code.len-1] & 0xff) as i64 != code::RETURN { return false; }
+    var starts: bool[>..] = [];
+    starts.resize(code.len,false);
+    var at = 0;
+    while at < code.len {
+        starts[at] = true;
+        at += instruction_words(code[at]);
+    }
+    if at != code.len { return false; }
+    at = 0;
+    while at < code.len {
+        let word = code[at];
+        let operation = (word & 0xff) as i64;
+        if code::is_jump(operation) && !is_start(starts,(word >> 40) as i64) { return false; }
+        if operation == code::CALL && !is_start(starts,(word >> 32) as i64) { return false; }
+        if operation == code::ENTER && (word as! i64) < 0 { return false; }
+        let past = at+instruction_words(word);
+        if operation == code::SWITCH {
+            for target in code[at+2..past] { if !is_start(starts,(target >> 40) as i64) { return false; } }
+        }
+        at = past;
+    }
+    for entry in lang.scan_entries { if !is_start(starts,entry) { return false; } }
+    for entry in lang.scan_functions { if entry < NATIVE_ENTRY && !is_start(starts,entry) { return false; } }
+    true
+}
+
+fn is_start(starts: const bool[:], at: i64) -> bool { at < starts.len && starts[at] }
+
+fn instruction_words(word: u64) -> i64 {
+    match (word & 0xff) as i64 {
+        code::SET_WIDE => 2,
+        code::SWITCH => ((word >> 32) & 0x7fffffff) as i64+3,
+        _ => 1,
+    }
 }
