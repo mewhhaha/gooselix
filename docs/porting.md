@@ -132,7 +132,7 @@ The sources without the twelve grammars on codeberg.org and git.sr.ht give 766 f
 
 [tests/reference_spans.py](../tests/reference_spans.py) has the known cases in a reduced form with their exact spans: `#eq?` and `#any-of?` for eleven tokens in C, HTML, Nix, Python and Rust. It moves each token byte by byte across the boundary between two chunks, in separate files and with edits in one editor session. The spans have to stay the same at every position. With `--reference` it also confirms that Helix has these spans, except where the token is in both chunks. `make test-grammars` runs it for the grammars at hand.
 
-The two others are examples of the HTML grammar with 1,200 and 1,980 nested elements. The scanner rebuilds the list of open elements for each tag, which takes the machine that runs scanners 0.2 to 0.5 seconds. On a busy computer that exceeds the 500 ms for a parse, and the file has no highlights. The compiled scanner of Helix needs 20 ms.
+The two others are examples of the HTML grammar with 1,200 and 1,980 nested elements. The scanner rebuilds the list of open elements for each tag, which takes the machine that runs scanners 0.2 and 0.4 seconds. The compiled scanner of Helix needs 20 ms. On a busy computer that exceeds the 500 ms for a parse, and the file has no highlights. With `--jobs 1` these two are identical as well.
 
 ## Regenerating data
 
