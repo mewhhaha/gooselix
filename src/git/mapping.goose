@@ -34,7 +34,7 @@ fn find_blob(map: const BlobMap&, file: const u8[:]) -> i64 {
 }
 
 fn compare_paths(a: const u8[:], b: const u8[:]) -> i64 {
-    for i in min(a.len,b.len) { if a[i] != b[i] { return (a[i] as i64)-(b[i] as i64); } }
+    for i in min(a.len,b.len) { if a[i] != b[i] { return a[i]-(b[i] as i64); } }
     a.len-b.len
 }
 
