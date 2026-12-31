@@ -35,6 +35,9 @@ root struct MarkdownBlocks {
     lists: MdList[>..] = [],
     events: BlockEvent[>..] = [],
     source: u8[>..] = [],
+    // Paragraph breaks in source that were CRLF, which code spans show as
+    // two spaces. The other text omits the carriage return.
+    returns: i64[>..] = [],
 }
 
 struct MdLine {
@@ -111,6 +114,8 @@ fn md_strip(out: u8[>..]&, body: const u8[:], row: MdLine, need: i64, code: bool
     // Code renders each such event as a separate group of lines.
     if code && col > need && p < row.end { out.push('\n'); }
     out.append(body[p..row.end]);
+    // So does the normalized line feed that follows the text of a CRLF row.
+    if code && p < row.end && row.next == row.end+2 { out.push('\n'); }
 }
 
 fn md_setext(line: const u8[:]) -> i64 {
@@ -219,9 +224,11 @@ fn md_html(plan: MarkdownBlocks&, body: const u8[:], first: MdLine, need: i64, k
         // remaining lines include any spaces beyond the container prefix.
         let part = if row.end == first.end { plan.source.len-(row.end-row.content) } else { start };
         let open = starts_with(plan.source[part..],"<code ") || starts_with(plan.source[part..],"<code>");
-        if open || (plan.source[part..] == "</code>" && row.end == row.next) {
+        // A CRLF or the end of the text leaves the tag alone in its event.
+        if open || (plan.source[part..] == "</code>" && row.next != row.end+1) {
             mode = if open { 1 } else { -1 };
             plan.source.pop_n(plan.source.len-part);
+            if row.next == row.end+2 { plan.source.push('\n'); }
         } else if row.next > row.end { plan.source.push('\n'); }
         p = row.next;
         if p == body.len || md_html_end(raw,kind) { break; }
@@ -447,6 +454,7 @@ fn md_blocks(plan: MarkdownBlocks&, body: const u8[:]) {
     var p = 0;
     var blank = false;
     while p < body.len {
+        let after_return = p > 1 && body[p-2] == '\r';
         var row = md_line(plan,body,p);
         p = row.next;
         if row.content == row.end || (plan.paragraph < 0 && trim_start(body[row.content..row.end]).len == 0) {
@@ -472,6 +480,7 @@ fn md_blocks(plan: MarkdownBlocks&, body: const u8[:]) {
             }
             let current = depth == plan.stack.len && row.quote == plan.quote;
             if row.quote <= plan.quote && (!valid || !md_interrupt(s,current,marker,width,number)) {
+                if after_return { plan.returns.push(plan.source.len); }
                 plan.source.push('\n');
                 md_strip(plan.source,body,row,need);
                 continue;
