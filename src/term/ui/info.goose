@@ -24,7 +24,7 @@ fn info(f: Frame&, title: const u8[:], body: const u8[:], fixed: i64 = 0) {
     var rows: TextLine[>..] = [];
     item_lines(body,rows);
     var width = if rows.len == 0 { title.len } else { 0 };
-    for row in rows { width = max(width,text_width(body[row.start..row.end])); }
+    for row in rows { width = max(width,span_width(body[row.start..row.end])); }
     if fixed > 0 { width = fixed; }
     let w = min(f.bounds.width,width+4);
     let h = min(f.bounds.height,max(1,rows.len)+2);

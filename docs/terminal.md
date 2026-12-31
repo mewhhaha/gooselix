@@ -477,6 +477,11 @@ yank-primary = { command = "wl-paste", args = ["--primary", "--no-newline"] }
 paste-primary = { command = "wl-copy", args = ["--primary"] }
 ```
 
+Without `yank-primary` the primary register reads the output of `yank`, as
+in Helix. Helix also does so when `yank-primary` is set and never runs that
+command. Gooselix runs it. A program that is missing, fails or prints
+invalid UTF-8 is reported with the message of Helix and logged.
+
 Use `:get clipboard-provider` to check the resolved settings. Each argument
 is passed literally, including empty strings. A NUL inside an argument
 prevents the command from running.

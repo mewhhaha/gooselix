@@ -14,21 +14,16 @@ fn paragraph(f: Frame&, a: Rect, text: const u8[:], rows: const TextLine[:],
         let row = rows[index];
         let y = a.y + index - first;
         if spans.len == 0 {
-            let _ = set_string(f, a.x, y, text[row.start..row.end], a.width, base);
+            let _ = set_string(f, a.x, y, text[row.start..row.end], a.width, base, false, true);
             continue;
         }
         var p = row.start;
         var col = 0;
         while p < row.end && col < a.width {
             let end = hx::next_grapheme(text,p,true);
-            let width = hx::grapheme_width(text,p,col,4,end);
+            let width = hx::unicode_span_width(text,p,end);
             if col + width > a.width { break; }
-            let style = patch(base, overlay_at(overlay,spans,p));
-            if text[p] == '\t' {
-                for j in width { put(f,a.x + col + j,y," ",1,style); }
-            } else {
-                put(f,a.x + col,y,text[p..end],width,style);
-            }
+            if width > 0 { put(f,a.x + col,y,text[p..end],width,patch(base,overlay_at(overlay,spans,p))); }
             col += width;
             p = end;
         }

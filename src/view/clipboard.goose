@@ -10,6 +10,7 @@ import stdx.string_list;
 import platform.process;
 import platform.linux;
 import view.encoding;
+import term.logging;
 
 struct Span { start: i64 = 0, end: i64 = -1 }
 struct Options {
@@ -138,7 +139,12 @@ fn execute(program: const u8[:], args: const u8[:], src: const u8[:], out: u8[>.
     }
     let status = proc::run(program,args,"",src,out);
     if status < 0 { path::os_error(err,status); }
-    if status > 0 { err.append("clipboard provider command failed"); }
+    if status > 0 {
+        var message: u8[>..] = [];
+        format(message,"clipboard provider ",program," failed with stderr: \"\"");
+        hxlog::record(hxlog::ERROR,"helix_view::clipboard::external",message);
+        err.append("clipboard provider command failed");
+    }
     return status == 0;
 }
 
@@ -203,4 +209,11 @@ fn read_command(primary: bool, out: u8[>..]&, err: u8[>..]&) -> bool {
     if kind == "tmux" { return execute("tmux","save-buffer\0-","",out,err); }
     if kind == "win32-yank" { return execute("win32yank.exe","-o\0--lf","",out,err); }
     return execute(if kind == "pasteboard" { "pbpaste" } else { "termux-clipboard-get" },"","",out,err);
+}
+
+fn clear(primary: bool) {
+    var err: u8[>..] = [];
+    if write(primary,"",err) { return; }
+    hxlog::record(hxlog::ERROR,"helix_view::register",if primary { "Failed to clear primary clipboard: " }
+                  else { "Failed to clear system clipboard: " },err);
 }

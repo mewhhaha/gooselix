@@ -14,7 +14,7 @@ fn text_required_size(text: const u8[:], limit: i64) -> i64,i64 {
     var start = 0;
     while start < text.len {
         let end = hx::line_end(text,start);
-        let n = text_width(text[start..end]);
+        let n = span_width(text[start..end]);
         width = max(width,min(n,limit));
         height += 1;
         if n > limit && limit > 0 { height += n/limit; }

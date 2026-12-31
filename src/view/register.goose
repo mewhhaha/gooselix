@@ -8,6 +8,7 @@ import platform.linux;
 import core.selection;
 import view.clipboard;
 import view.encoding;
+import term.logging;
 
 struct Span { start: i64 = 0, end: i64 = 0 }
 root struct Values {
@@ -284,7 +285,11 @@ fn read(regs: const Registers&, name: i64, text: const u8[:], ranges: const hx::
     if clipboard::write_only() { saved(regs,name,out,limit); return; }
     var got: u8[>..] = [];
     var err: u8[>..] = [];
-    if !clipboard::read(name == '*',got,err) { return; }
+    if !clipboard::read(name == '*',got,err) {
+        hxlog::record(hxlog::ERROR,"helix_view::register",if name == '*' { "Failed to read primary clipboard: " }
+                      else { "Failed to read system clipboard: " },err);
+        return;
+    }
     if contents_are_saved(regs,name,got) { saved(regs,name,out,limit); }
     else { add(out,got); }
 }

@@ -117,9 +117,8 @@ fn set_buffer_language(e: Editor&, name: const u8[:], supplied: bool) {
 fn typed_register(e: Editor&, cmd: const u8[:], arg: const u8[:], value: const u8[:], n: i64) {
     var msg: u8[>..] = [];
     if cmd == "clear-register" && n == 0 {
-        var ignored: u8[>..] = [];
-        let _ = clipboard::write(false,"",ignored);
-        let _ = clipboard::write(true,"",ignored);
+        clipboard::clear(false);
+        clipboard::clear(true);
         reg::clear(e.registers,-1);
         message(e,"All registers cleared");
         return;
@@ -132,10 +131,8 @@ fn typed_register(e: Editor&, cmd: const u8[:], arg: const u8[:], value: const u
     }
     if cmd == "clear-register" {
         var found = ch == '*' || ch == '+';
-        if found {
-            var ignored: u8[>..] = [];
-            let _ = clipboard::write(ch == '*',"",ignored);
-        } else {
+        if found { clipboard::clear(ch == '*'); }
+        else {
             for entry in e.registers.list {
                 if entry.name == ch && entry.items.end > entry.items.start { found = true; break; }
             }

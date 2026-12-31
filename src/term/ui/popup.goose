@@ -142,7 +142,7 @@ fn text_popup(f: Frame&, body: const u8[:], panel: PopupKind) {
     var width = 0;
     for line in lines {
         let value = body[line.start..line.end];
-        width = max(width,text_width(value));
+        width = max(width,span_width(value));
         if panel != PopupKind.Variables { continue; }
         if starts_with(value,"▸ ") {
             spans.push(Highlight { start: line.start, end: line.end, style: heading, .. });

@@ -280,8 +280,12 @@ fn rename_path(e: Editor&, source: const u8[:], target: const u8[:], overwrite: 
                directory: bool = false, prefix: const u8[:] = "") -> bool {
     if source == target { return true; }
     let id = document_id(e,source);
-    if target.len >= 4096 || document_id(e,target) >= 0 {
-        fail(e,"Destination invalid or already open");
+    if document_id(e,target) >= 0 { fail(e,"A buffer for this file is already open"); return false; }
+    if target.len >= 4096 {
+        var msg: u8[>..] = [];
+        format(msg,prefix,"Could not move file: ");
+        path::os_error(msg,-36);
+        fail(e,msg);
         return false;
     }
     let on_disk = path::metadata(source,false).exists;
