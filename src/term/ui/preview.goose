@@ -304,13 +304,12 @@ fn preview_worker() -> i32 {
     ts::cancel_fd = 0;
     if ts::cancelled() { return 0; }
     let meta = path::metadata(request.file);
-    let native = request.syntax && ts::installed();
     let prefix = request.line < 0 && path::regular(meta) && meta.size > PREVIEW_PREFIX;
     var text: u8[>..] = [];
-    let kind = read_preview(request.file,meta,text,prefix && !native,request.options);
+    let kind = read_preview(request.file,meta,text,prefix && !request.syntax,request.options);
     var marks: u8[>..] = [];
     var info = PreviewSyntax {};
-    if native && kind == PREVIEW_FILE && text.len > 0 && !ts::cancelled() {
+    if request.syntax && kind == PREVIEW_FILE && text.len > 0 && !ts::cancelled() {
         info = worker_highlights(request,text,name,marks);
         ts::shutdown();
     }

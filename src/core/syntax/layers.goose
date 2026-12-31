@@ -306,7 +306,7 @@ fn add_children(parent: i64, text: const u8[:], results: const Capture[:],
         if !cycle {
             // Children are visited in source order. Advance from the
             // preceding origin to avoid rescanning long single lines.
-            if document_coordinates && layer.start > previous {
+            if layer.start > previous {
                 let piece = text[previous..layer.start];
                 if piece.len >= 4096 && hx::lines_indexed(text.len,revision) {
                     origin.row = hx::line_number(text,layer.start,revision);
@@ -436,7 +436,7 @@ fn query_injections(layer: Layer, spans: const Span[:], text: const u8[:],
 fn indexed_layers(index: InjectionIndex&, language: i64, text: const u8[:],
                   first: i64, past: i64, revision: i64, out: Layer[>..]&, spans: Span[>..]&,
                   unavailable: bool) -> bool {
-    if !installed() || text.len > source_limit { return false; }
+    if text.len > source_limit() { return false; }
     if parser_for(language,parser_role(revision),revision) < 0 { return false; }
     // Stable for this immutable layer stack only. Even callers without a
     // persistent revision reuse the tree across related syntax queries.

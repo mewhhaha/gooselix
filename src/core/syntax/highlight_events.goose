@@ -52,8 +52,7 @@ fn event_before(a: const Mark&, b: const Mark&) -> bool {
     let local_a = a.pattern == LOCAL_REFERENCE;
     let local_b = b.pattern == LOCAL_REFERENCE;
     if local_a != local_b { return local_b; }
-    if capture_order { return a.index < b.index; }
-    mark_before(a,b)
+    a.index < b.index
 }
 
 fn highlight_query(q: HighlightQuery&, language: const u8[:], text: const u8[:],

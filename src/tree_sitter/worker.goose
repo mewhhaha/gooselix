@@ -635,9 +635,26 @@ fn answer(layered: bool&) -> bool {
     send_reply(status)
 }
 
-fn serve(fd: i64, grammar: const u8[:]) {
+fn serve(fd: i64) {
     channel = fd;
-    if !language::load(lang, grammar) { return; }
     var layered = false;
     while answer(layered) {}
+}
+
+// The body of a forked child. It gets the socket to the editor and shares
+// nothing else with it. Diagnostics of a runtime error must not reach the
+// terminal, and a signal can stop it although the editor blocks them.
+fn run(fd: i64, grammar: const u8[:]) {
+    if language::load(lang, grammar) {
+        let _ = unix::hx_worker_isolate(fd);
+        for i in 3 {
+            if i == fd { continue; }
+            let _ = unix::hx_close(i);
+            let _ = unix::hx_open("/dev/null", 2, 0);
+        }
+        let _ = unix::hx_signals(0);
+        serve(fd);
+    }
+    unix::hx_writer_exit(0);
+    abort("parser did not exit");
 }

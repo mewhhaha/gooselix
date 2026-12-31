@@ -201,7 +201,7 @@ fn matches(text: const u8[:], names: const u8[:][>..]&, patterns: Pattern[>..]&,
         let id = number(r);
         let descriptor = number(r);
         var count = descriptor;
-        if ranked && capture_order {
+        if ranked {
             // Store cursor order separately so a quantified capture list
             // and its predicates need to be decoded and evaluated once.
             count = descriptor & 65535;

@@ -520,27 +520,14 @@ fn resolve_marks(marks: Mark[>..]&, ranges: const Span[:], out: Mark[>..]&,
     var i = 0;
     while i < marks.len {
         // The last capture for a span wins unless a resolved local
-        // overrides it. Older helpers only return whole matches, so
-        // approximate that order by subtree size and pattern index.
+        // overrides it.
         var best = i;
         let start = marks[i].start;
         let end = marks[i].end;
         while i < marks.len && marks[i].start == start && marks[i].end == end {
-            if capture_order {
-                if marks[i].subtree == 0 || (marks[best].subtree > 0 && marks[i].index > marks[best].index) {
-                    best = i;
-                }
-                i += 1;
-                continue;
+            if marks[i].subtree == 0 || (marks[best].subtree > 0 && marks[i].index > marks[best].index) {
+                best = i;
             }
-            let subtree = marks[i].subtree;
-            var latest = marks[i].index;
-            while i+1 < marks.len && marks[i+1].start == start && marks[i+1].end == end &&
-                  marks[i+1].subtree == subtree {
-                i += 1;
-                latest = max(latest,marks[i].index);
-            }
-            if latest >= marks[best].index || marks[i].pattern > marks[best].pattern { best = i; }
             i += 1;
         }
         // The query iterator yields a host capture starting at the

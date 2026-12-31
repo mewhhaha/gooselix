@@ -274,28 +274,16 @@ C-A = ":echo alternate"
         self.file("obsolete.rs", b"fn delayed() {}\n")
         self.file("current.txt", b"latest selection\n")
         self.env["GOOSELIX_RUNTIME"] = str(self.root / ".runtime")
-        self.file(".runtime/grammars/rust.so")
-        helper = self.file(".runtime/grammars/gooselix-tree-sitter-3", b"""#!/usr/bin/env python3
-import os
-from pathlib import Path
-import time
-Path("waiting").write_text(str(os.getpid()))
-time.sleep(10)
-""")
-        helper.chmod(0o755)
+        # The parser waits forever for someone to write its grammar.
+        (self.root / ".runtime/grammars").mkdir(parents=True)
+        os.mkfifo(self.root / ".runtime/grammars/rust.tsg")
         self.start("start.txt")
         proc = Path("/proc", str(self.app.pid), "exe")
         if not proc.exists() or proc.resolve().name.startswith("qemu-"):
             self.skipTest("preview subprocesses need native /proc/self/exe")
         self.send(b" fobsolete")
         terminal.Terminal.expect(self, b"obsolete.rs")
-        marker = self.root / "waiting"
-        until = time.monotonic() + 3
-        while time.monotonic() < until and not (marker.exists() and marker.stat().st_size):
-            time.sleep(0.01)
-        self.assertTrue(marker.exists())
-        parser = Path("/proc", marker.read_text())
-        self.assertTrue(parser.exists())
+        parser = Path("/proc", str(terminal.grandchild(self.app.pid, 3)[0]))
         self.send(b"\x7f" * len("obsolete") + b"current")
         # A stale parser should not consume its two-second query timeout.
         terminal.Terminal.expect(self, b"latest selection", timeout=1.5)
