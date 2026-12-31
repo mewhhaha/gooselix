@@ -837,7 +837,9 @@ to use the latest helper.
   Select mode. It checks each result on the status line before the next key.
 - Run `python3 -B tests/latency.py --wrap --size-mib 4 16 32` to measure
   the first jump to the end of one wrapped line, then horizontal motion,
-  vertical motion and typing near that point. Each run checks the cursor
+  vertical motion and typing near that point. It also jumps back to a
+  marker halfway through the line and times moving left after the jump.
+  Each run checks the cursor
   updates and verifies every byte in the saved ASCII, CJK or mixed file.
 - Run `python3 -B tests/latency.py --selection --size-mib 8 64` to
   time selecting a whole file and moving the head of the selection.

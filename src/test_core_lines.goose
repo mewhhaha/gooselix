@@ -168,6 +168,52 @@ fn checkpoint_tests(seed: rng&) {
     hx::invalidate_lines();
 }
 
+// Each repeated unit is seven graphemes and twelve display cells. Jump
+// back outside the dense window and verify every kind of lookup against
+// those exact offsets, including points inside tabs and wide characters.
+fn distant_columns() {
+    let unit = "a\t漢é🙂 \t";
+    let count = 262144;
+    var text: u8[>..] = [];
+    for _ in count { text.append(unit); }
+    let revision = 23001;
+    hx::index_lines(text,revision);
+    let far = hx::column_at_byte(text,0,text.len,4,revision);
+    assert(far.raw == count*7 && far.visual == count*12);
+    let slot = hx::cached_column_line(0,4,revision);
+    let stride = hx::column_lines[slot].stride;
+    assert(stride > hx::SAMPLE_INTERVAL);
+    var random = rng { s: 84333 };
+    for _ in 512 {
+        let n = rand_int(random,count);
+        let at = n*unit.len;
+        let checkpoint = hx::lookup_column(slot,at,hx::ColumnUnit.Byte);
+        assert(checkpoint.byte <= at && at-checkpoint.byte < stride+64);
+        let col = hx::column_at(text,0,n*7,hx::ColumnUnit.Raw,4,revision);
+        assert(col.byte == at && col.visual == n*12 && col.leading == (n == 0));
+        for offset in unit.len {
+            let expected = walk(unit,0,offset,100,4);
+            let got = hx::column_at_byte(text,0,at+offset,4,revision);
+            assert(got.byte == at+expected.byte && got.raw == n*7+expected.raw);
+            assert(got.visual == n*12+expected.visual);
+        }
+        for visual in 12 {
+            let expected = walk(unit,0,unit.len,visual,4);
+            let got = hx::column_at_visual(text,0,n*12+visual,4,revision);
+            assert(got.byte == at+expected.byte && got.raw == n*7+expected.raw);
+        }
+    }
+    let cut = hx::column_samples[slot*hx::COLUMN_SAMPLES+91].byte;
+    var t = hx::Transaction {};
+    hx::change(t,cut,cut,"́");
+    assert(hx::prepare(t,text.len));
+    hx::apply_text(text,t);
+    hx::update_lines(text,t,revision,revision+1);
+    assert(hx::column_lines[slot].samples == 91);
+    assert(hx::column_at_byte(text,0,text.len,4,revision+1) == walk(text,0,text.len,10000000,4));
+    hx::invalidate_lines();
+}
+
 // Verify every logical boundary in a large index against one scalar scan.
 // Alternate local and distant edits with batches that force a rebuild.
 fn shifted_chunks() {
@@ -237,6 +283,7 @@ fn shifted_chunks() {
 }
 
 fn main() {
+    distant_columns();
     shifted_chunks();
     var seed = rng { s: 58954 };
     boundary_tests();

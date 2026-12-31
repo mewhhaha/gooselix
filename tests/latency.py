@@ -121,6 +121,7 @@ def measure_dense(master, screen, size, count):
 
 WRAP_UNITS = {"wrap-ascii": b"abcdefghijklmnop", "wrap-cjk": "漢字漢字字 ".encode(),
               "wrap-mixed": "红色α🙂a   ".encode()}
+WRAP_MIDDLE = b"    @     "
 WRAP_END = b"        _.X\n"
 
 
@@ -131,19 +132,28 @@ def measure_wrap(master, screen, size, place, count):
         elapsed = frame(master, keys, screen)
         for _ in range(10):
             after = "".join(screen.rows[26]).strip()
-            if after != before and (expected is None or after.endswith(expected)):
+            if (after != before and (expected is None or after.endswith(expected))
+                    and (keys != b"gli" or "INS" in after)):
                 return elapsed
             elapsed += frame(master, screen=screen)
         raise RuntimeError(f"No cursor update after {keys!r}, saw {after!r}")
 
-    end = size * 65536 * len(WRAP_UNITS[place].decode()) + len(WRAP_END) - 1
+    half = size * 32768 * len(WRAP_UNITS[place].decode())
+    end = 2 * half + len(WRAP_MIDDLE) + len(WRAP_END) - 1
     jump = sample(b"gl", f"1:{end}")
     horizontal = [sample(key, f"1:{end - (key == b'h')}") for _ in range(count) for key in (b"h", b"l")]
     vertical = [sample(key) for _ in range(count) for key in (b"k", b"j")]
+    middle = half + WRAP_MIDDLE.index(b"@") + 1
+    sample(b"/@\r", f"1:{middle}")
+    # Repeated left steps here previously measured from the line origin.
+    left = []
+    for _ in range(count):
+        left.append(sample(b"h", f"1:{middle - 1}"))
+        sample(b"l", f"1:{middle}")
     sample(b"gli", f"1:{end}")
     assert "INS" in "".join(screen.rows[26])
     typing = [sample(b"Q", f"1:{end + i + 1}") for i in range(count)]
-    return jump, {"horizontal": horizontal, "vertical": vertical, "typing": typing}
+    return jump, {"horizontal": horizontal, "vertical": vertical, "middle left": left, "typing": typing}
 
 
 def bench(editor, root, size, place, count, runtime=None, lexical=False, length=None, history=False):
@@ -169,10 +179,13 @@ def bench(editor, root, size, place, count, runtime=None, lexical=False, length=
             os.write(master, b"\x1b[27u:wq!\r")
             if process.wait(timeout=30):
                 raise RuntimeError(f"Editor failed with exit status {process.returncode}")
-            block = WRAP_UNITS[place] * 65536
+            block = WRAP_UNITS[place] * 32768
             with (root / filename).open("rb") as f:
-                for _ in range(size):
-                    assert f.read(len(block)) == block, "Unexpected change inside the long line"
+                for half in range(2):
+                    if half:
+                        assert f.read(len(WRAP_MIDDLE)) == WRAP_MIDDLE
+                    for _ in range(size):
+                        assert f.read(len(block)) == block, "Unexpected change inside the long line"
                 assert f.read() == WRAP_END[:-2] + b"Q" * count + WRAP_END[-2:]
             summary = "  ".join(f"{key} {statistics.median(samples):.2f}" for key, samples in rates.items())
             print(f"{editor}  {size:3d} MiB {place:10}  first jump {jump:.2f} ms  medians in ms  {summary}", flush=True)
@@ -340,10 +353,17 @@ def main():
         for size in args.size_mib:
             for place, data in scenarios:
                 with (root / filename).open("wb") as file:
-                    for _ in range(size):
-                        file.write(data)
                     if args.wrap:
+                        half = data[:len(data) // 2]
+                        for part in range(2):
+                            if part:
+                                file.write(WRAP_MIDDLE)
+                            for _ in range(size):
+                                file.write(half)
                         file.write(WRAP_END)
+                    else:
+                        for _ in range(size):
+                            file.write(data)
                     if place == "forward":
                         file.seek(-2, os.SEEK_END)
                         file.write(b"Z")

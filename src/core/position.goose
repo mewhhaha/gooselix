@@ -27,12 +27,14 @@ fn first_non_whitespace(text: const u8[:], pos: i64) -> i64 {
     return i;
 }
 
-// One checkpoint per 1024 bytes, up to 512 per line and eight recently
-// used lines. Starting at a checkpoint never changes segmentation context.
+// Each of eight lines has a dense, movable window and a sparse index
+// over the entire measured prefix. Both keep complete grapheme boundaries.
 // Both counters are needed for tabs, wide glyphs and combining marks.
 const COLUMN_INTERVAL = 1024;
 const COLUMN_LINES = 8;
 const COLUMN_POINTS = 512;
+const COLUMN_SAMPLES = 256;
+const SAMPLE_INTERVAL = 4096;
 struct Column {
     byte: i64 = 0,
     raw: i64 = 0,
@@ -46,9 +48,11 @@ struct GraphemePositionCache {
     first: i64 = 0,
     count: i64 = 0,
     last: Column = Column {},
+    samples: i64 = 0, stride: i64 = SAMPLE_INTERVAL,
 }
 var column_lines: GraphemePositionCache[COLUMN_LINES] = [GraphemePositionCache {}; COLUMN_LINES];
 var column_points: Column[COLUMN_LINES * COLUMN_POINTS] = [Column {}; COLUMN_LINES * COLUMN_POINTS];
+var column_samples: Column[COLUMN_LINES * COLUMN_SAMPLES] = [Column {}; COLUMN_LINES * COLUMN_SAMPLES];
 var column_clock = 0;
 var column_epoch = -1;
 var column_revision = -1;
@@ -68,6 +72,11 @@ fn invalidate_columns(first: i64, old_revision: i64, new_revision: i64) {
         while line.count > 0 && column_points[column_index(i,line.count-1)].byte >= first {
             line.count -= 1;
         }
+        let base = i*COLUMN_SAMPLES;
+        while line.samples > 0 && column_samples[base+line.samples-1].byte >= first {
+            line.samples--;
+        }
+        if line.samples == 0 { line.stride = SAMPLE_INTERVAL; }
     }
     column_revision = new_revision;
 }
@@ -96,6 +105,20 @@ fn record_column(slot: i64, value: Column) {
     if line.count == COLUMN_POINTS { line.first = (line.first+1)%COLUMN_POINTS; line.count -= 1; }
     column_points[column_index(slot,line.count)] = value;
     line.count += 1;
+
+    let base = slot*COLUMN_SAMPLES;
+    let last = if line.samples == 0 { line.start } else { column_samples[base+line.samples-1].byte };
+    if value.byte-last < line.stride { return; }
+    if line.samples == COLUMN_SAMPLES {
+        // The line origin is implicit. Preserve every second sample,
+        // including the last one, and double future spacing.
+        line.samples /= 2;
+        line.stride *= 2;
+        for i in line.samples { column_samples[base+i] = column_samples[base+i*2+1]; }
+        if value.byte-last < line.stride { return; }
+    }
+    column_samples[base+line.samples] = value;
+    line.samples++;
 }
 
 enum ColumnUnit { Byte, Visual, Raw }
@@ -116,7 +139,18 @@ fn lookup_column(slot: i64, target: i64, unit: ColumnUnit) -> Column {
         if column_key(column_points[column_index(slot,mid)],unit) <= target { a = mid+1; }
         else { b = mid; }
     }
-    let prev = if a == 0 { Column { byte:line.start, .. } } else { column_points[column_index(slot,a-1)] };
+    var prev = if a == 0 { Column { byte:line.start, .. } } else { column_points[column_index(slot,a-1)] };
+    if a == 0 || a == line.count {
+        let base = slot*COLUMN_SAMPLES;
+        a = 0;
+        b = line.samples;
+        while a < b {
+            let mid = a+(b-a)/2;
+            if column_key(column_samples[base+mid],unit) <= target { a = mid+1; }
+            else { b = mid; }
+        }
+        if a > 0 && column_samples[base+a-1].byte > prev.byte { prev = column_samples[base+a-1]; }
+    }
     if prev.byte < line.last.byte && column_key(line.last,unit) <= target { return line.last; }
     return prev;
 }
@@ -139,7 +173,13 @@ fn column_at(text: const u8[:], start: i64, target: i64, unit: ColumnUnit,
         col = lookup_column(slot,target,unit);
         let count = column_lines[slot].count;
         let newest = if count == 0 { start } else { column_points[column_index(slot,count-1)].byte };
-        next = newest + COLUMN_INTERVAL;
+        if count > 0 && (col.byte < column_points[column_index(slot,0)].byte ||
+                         col.byte-newest >= COLUMN_INTERVAL) {
+            // A jump outside the dense window starts a new one. Do not
+            // keep extending only the furthest position ever visited.
+            column_lines[slot].count = 0;
+            next = col.byte + COLUMN_INTERVAL;
+        } else { next = newest + COLUMN_INTERVAL; }
     }
     while col.byte < text.len {
         let remaining = target - column_key(col,unit);
