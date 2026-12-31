@@ -624,15 +624,15 @@ fn javascript_predicates() {
 
 fn scope_precedence() {
     var candidates: ts::Mark[>..] = [];
-    // The Rust highlighter sees a wrapper immediately, or only after
-    // the child when the query depends on a later sibling.
+    // In the order of the captures: a wrapper comes before its child, or
+    // after it when the query depends on a later sibling.
     ts::mark(candidates,0,1,"type.builtin",91,2);
     ts::mark(candidates,0,1,"keyword.operator",6,1);
     ts::mark(candidates,2,3,"variable.other.member",1,1);
     ts::mark(candidates,2,3,"variable",0,1);
     ts::mark(candidates,2,3,"namespace",3,2);
-    ts::mark(candidates,4,5,"function",21,1);
     ts::mark(candidates,4,5,"variable.other.member",17,2);
+    ts::mark(candidates,4,5,"function",21,1);
     var out: ts::Mark[>..] = [];
     assert(ts::resolve_marks(candidates,ts::no_ranges,out));
     assert(out.len == 3 && out[0].name == "keyword.operator");

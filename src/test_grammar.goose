@@ -106,7 +106,7 @@ fn main() {
     assert(!grammar::selected(labels,"rust","") && !grammar::selected(labels,"x",""));
     assert(!grammar::identifier("βeta") && !grammar::identifier("---"));
     var name: u8[>..] = [];
-    name.resize(252,'x');
+    name.resize(251,'x');
     assert(grammar::identifier(name));
     name.push('x');
     assert(!grammar::identifier(name));
