@@ -217,6 +217,7 @@ fn score_paths(cursor: i64, matcher: fuzzy::Matcher&, divisor: i64, cutoff: i64,
     let start = path_at_cursor(cursor, dir, file);
     if start < 0 || dir != path_directory { return; }
     path_start = start;
+    local_columns = path_columns;
     inline fn include(index: i64, raw: i64) {
         let score = raw / divisor;
         candidates.push(Ranked { score, score <= cutoff, false, 1, index as u32, .. });
@@ -230,7 +231,6 @@ fn score_paths(cursor: i64, matcher: fuzzy::Matcher&, divisor: i64, cutoff: i64,
         for &entry, slot in path_filters {
             if entry.query == filter_text {
                 for hit in path_hits[entry.first..entry.past] { include(hit.index,hit.raw); }
-                local_columns = entry.columns;
                 return;
             }
             if incremental && starts_with(filter_text,entry.query) &&
@@ -245,7 +245,6 @@ fn score_paths(cursor: i64, matcher: fuzzy::Matcher&, divisor: i64, cutoff: i64,
     let save = cached && filter_text.len <= 256;
     let letters = path_letters(filter_text);
     let first = path_hits.len;
-    var display: u8[>..] = [];
     fn check(i: i64) {
         let option .= path_options[i];
         if !cached && incremental && !option.matched { return; }
@@ -257,9 +256,6 @@ fn score_paths(cursor: i64, matcher: fuzzy::Matcher&, divisor: i64, cutoff: i64,
         if raw < 0 { return; }
         include(i,raw);
         if save { path_hits.push(PathHit { i as u32, raw as i32 }); }
-        display.clear();
-        if label.len > local_columns[0] && local_columns[0] < 120 { write_label(display,label); }
-        measure_local(display,path_kind(option.mode));
     }
     // A longer prefix only needs to examine the earlier hits. The order
     // is still directory order, even after displaying a ranked page.
@@ -269,7 +265,7 @@ fn score_paths(cursor: i64, matcher: fuzzy::Matcher&, divisor: i64, cutoff: i64,
         for i in path_count { check(i); }
     }
     if save {
-        var entry = PathFilter { first:first, past:path_hits.len, columns:local_columns, .. };
+        var entry = PathFilter { first:first, past:path_hits.len, .. };
         entry.query.append(filter_text);
         path_filters.push(entry);
     }
@@ -451,13 +447,13 @@ fn render_completions(cursor: i64, incremental: bool) {
     var label: u8[>..] = [];
     for entry, i in local.items {
         let text = local.labels[entry.a..entry.b];
+        label.clear();
+        write_label(label, text);
+        measure_local(label, local_kind(entry), local_columns);
         let raw = completion::filter_score(matcher, text);
         if raw < 0 { continue; }
         let score = raw / divisor;
         candidates.push(Ranked { score, score <= cutoff, false, 1, (path_count + i) as u32, .. });
-        label.clear();
-        write_label(label, text);
-        measure_local(label, local_kind(entry));
     }
     if candidates.len == 0 { return; }
     order_matches(candidates, menu.order);

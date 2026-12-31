@@ -320,13 +320,14 @@ fn snapshot_search(e: Editor&) {
     }
 }
 
-// Use single-line labels but retain exact bytes for multiline selections.
+// Keep each label on one line. Like the line break it replaces, the control
+// character takes no cell. Accepting a label inserts its exact bytes.
 fn search_options(e: Editor&) {
     for span,i in e.prompt_matches {
         let item = e.prompt_original[span.start..span.end];
         if !starts_with(item,e.prompt) { continue; }
         if e.prompt_offsets.len > 0 { e.prompt_options.push('\n'); }
-        format_replaced(e.prompt_options,item,"\n","⏎");
+        format_replaced(e.prompt_options,item,"\n","\x01");
         finish_option(e,i);
     }
 }
