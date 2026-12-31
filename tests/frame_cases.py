@@ -36,6 +36,8 @@ FILES = {
     "control\x01\x7f.txt": b"control\n",
 }
 
+# The output popup is a block of shell code, which would depend on a grammar.
+PLAIN_SHELL = '[[language]]\nname = "bash"\ninjection-regex = "^never$"\n'
 BASE = '[editor]\nlsp.enable = false\nclipboard-provider = "none"\n'
 
 UP, DOWN, LEFT, RIGHT = (b"\x1b[" + key for key in (b"A", b"B", b"D", b"C"))
@@ -178,6 +180,16 @@ CASES = {
                 ' "crossed_out", "slow_blink", "rapid_blink", "hidden"] }\n'
                 '"ui.cursorline.primary" = { underline = { style = "dashed", color = "#102030" } }\n'
                 '"ui.statusline" = { underline = { style = "line", color = 7 }, modifiers = ["reversed", "bold"] }\n'}),
+    "shell filters": case(
+        b"%|tr a-z A-Z\r", b"u", b"%s\\w+\r", b"|cat; echo x\r", b"\x1b;", b",", b"|echo err >&2; exit 4\r",
+        b"|nonexistent\r", b"!echo hi\r", b"!printf 'a\\nb'\r", b"!printf '\\377x'\r",
+        b"!echo %{cursor_line} %sh{echo in}\r", b"%s\\w+\r", b"$grep -q a\r", b"$false\r", ESC,
+        files={"a.txt": b"alpha beta\ngamma\ndelta\n"}),
+    "shell output": case(
+        b":pipe tr a b\r", b":insert-output echo 1\r", b":append-output echo 2\r", b":sh echo e >&2; exit 3\r",
+        ESC, b":run-shell-command seq 60\r", b"\x04", b"\x04", b"\x15", ESC, b":sh kill -9 $$\r", ESC,
+        b":sh printf '\\033[31mred\\tx\\r\\nb\\001l\\177u\\re\\302\\205'\r", ESC, b":echo %sh{echo a; echo b}\r",
+        b":echo %sh{false}\r", files={"a.txt": b"alpha beta\ngamma\ndelta\n"}, languages=PLAIN_SHELL),
     "cursor smear": case(
         b"w", b"5j", b"gg", b"jw", b"3jl", b"i", b"x", ESC, b"ve", ESC, b" ", ESC, b":", ESC, b"\x17v",
         b"\x17w", b"\x04", b"ge", b"gg", b"jjglhh", b"4j", b"\x1b[O", b"\x1b[I", b"wwgg", b"gw", b"ab", (10, 40),

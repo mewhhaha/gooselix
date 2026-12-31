@@ -57,7 +57,7 @@ fn diagnostic_text(f: const Frame&, d: Diagnostic) -> const u8[:] {
 fn diagnostic_paragraph(f: Frame&, body: Rect, y: i64, limit: i64, text: const u8[:],
                         style: Style, lines: TextLine[>..]&) -> i64 {
     let width = min(body.width,100);
-    let _ = wrap_text(text,width,true,lines,-1,limit-y,true);
+    let _ = wrap_text(text,width,true,lines,-1,limit-y);
     for row,i in lines {
         var x = right(body)-row.width;
         var p = row.start;

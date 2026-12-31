@@ -23,8 +23,10 @@ fn breakable(text: const u8[:], p: i64) -> bool {
     ch != 0xa0 && ch != 0x202f && hx::char_is_space(ch)
 }
 
+// Widgets measure with UnicodeWidthStr. Tabs that were not expanded before
+// and other control characters take no cell and are not drawn.
 fn wrap_text(text: const u8[:], width: i64, trim_leading: bool, rows: TextLine[>..]&,
-             max_wrap: i64 = -1, max_rows: i64 = 0x7fffffffffffffff, raw_tabs: bool = false) -> i64 {
+             max_wrap: i64 = -1, max_rows: i64 = 0x7fffffffffffffff) -> i64 {
     rows.clear();
     if width <= 0 || max_rows <= 0 { return 0; }
     var widest = 0;
@@ -43,7 +45,7 @@ fn wrap_text(text: const u8[:], width: i64, trim_leading: bool, rows: TextLine[>
             var space = false;
             while p < end {
                 let next = hx::next_grapheme(text,p,true);
-                let w = if raw_tabs && text[p] == '\t' { 0 } else { hx::grapheme_width(text,p,col,4,next) };
+                let w = hx::unicode_span_width(text,p,next);
                 let is_space = breakable(text, p);
                 if is_space && !space { break_at = p; break_width = col; }
                 if col + w > width {
