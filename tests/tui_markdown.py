@@ -15,6 +15,7 @@ from core_reference import compile_adapter
 ROOT = Path(__file__).resolve().parents[1]
 NESTED = "b6d7bef7a046cf49b90bc3c1cbd60785358aed478da6821f7e867344e55815aa"
 CODE_BLOCKS = "9e1be9cb48a810742e05c44fce81c6d2ac9e8b931ec064575da4e566e6944f70"
+BLOCK_SPACES = "39aa733e6b43778be00efe2dac051a901867ef98b18096d8f486eed5d3886fe9"
 REFERENCE = r"""
 use arc_swap::ArcSwap;
 use helix_core::syntax;
@@ -149,6 +150,35 @@ def indented_lists():
                     yield marker + "    code\n" + blank + start + after + "\n"
 
 
+def block_spaces():
+    for gap in (" ", "  ", "\t", "\t ", " \t", "\f", "\v", " \f", "\f ", "\u00a0"):
+        for level in ("#", "##", "######", "#######"):
+            for tail in ("", "word", "##", "*x*", "##  ", "word ###", " *a* ###", "\\#", "x\t##"):
+                for body in (level + gap + tail, level + " word" + gap + tail,
+                             level + " " + tail + gap, level + " " + tail + "##" + gap):
+                    yield body
+                    yield "> " + body + "\n"
+        for start in ("-", "+", "1.", "12)", "> ", "**", "_ _", "***", "~~", "p", "a\\", "a *b*"):
+            for tail in ("", "*", "_", "x", "# a", "    body", "~~~"):
+                yield start + gap + tail
+                yield start + gap + "\n" + tail
+                yield "abc\n" + start + gap + tail
+        for line in ("a", "## b", "1. item", "---", "    code", "=== ", "a  ", "*word*", ""):
+            yield gap + line
+            yield "a\n" + gap + line + "\nb"
+            yield "a" + gap + "\n" + line + "\nb"
+
+
+def heading_tails():
+    for text in ("word", "a*", "a_", "a~", "a**", "*a*", "**a**", "**a**x", "~~a~~",
+                 "a `a`", "[a](u)", "[foo]", "a#", "#", "a.", "a\\*", "\\!", "<b>",
+                 "<https://foo>", "a&", "&amp;", "&#65;", "a]", "a)", "a\\", "a😀",
+                 "**x***", "***x*", "a\\#", "é", "x *y*", "東京`abc`"):
+        for gap in ("\f", " \f", "\t", " \t", "\v ", "\t ", "   ", "\u00a0"):
+            for tail in ("", " ##", "###", "###\n", "   \n", "more", " *x*"):
+                yield "# " + text + gap + tail
+
+
 def documents(helix):
     paths = subprocess.check_output(["git", "-C", helix, "ls-files", "-z", "*.rs", "*.md"])
     seen = set()
@@ -206,15 +236,17 @@ def main():
         if args.reference_dir:
             ref = compile_adapter(args.reference_dir.resolve(), Path(work), "reference",
                                   REFERENCE, ["helix_term", "helix_core", "arc_swap"])
-        corpus = list(enumerate(dict.fromkeys(nested())))
-        digest = compare(corpus, ref)
-        assert digest == NESTED, f"Unexpected nested Markdown output {digest}. Compare with --reference-dir."
-        print(f"{len(corpus)} nested Markdown popup comparisons passed")
-        code = itertools.chain(html_code(), indented_lists())
-        corpus = list(enumerate(dict.fromkeys(code)))
-        digest = compare(corpus, ref)
-        assert digest == CODE_BLOCKS, f"Unexpected code block output {digest}. Compare with --reference-dir."
-        print(f"{len(corpus)} HTML and indented code popup comparisons passed")
+        groups = (
+            ("nested Markdown", nested(), NESTED),
+            ("HTML and indented code", itertools.chain(html_code(), indented_lists()), CODE_BLOCKS),
+            ("heading and block whitespace", itertools.chain(block_spaces(), heading_tails()), BLOCK_SPACES),
+        )
+        for name, sources, expected in groups:
+            corpus = list(enumerate(dict.fromkeys(sources)))
+            digest = compare(corpus, ref)
+            if digest != expected:
+                raise AssertionError(f"Unexpected {name} output {digest}. Compare with --reference-dir.")
+            print(f"{len(corpus)} {name} popup comparisons passed")
         if ref:
             extra = examples(args.spec)
             if args.helix:

@@ -125,11 +125,12 @@ fn markdown_entity(value: const u8[:]) -> i64 {
     number
 }
 
-fn inline_markdown(doc: Markdown&, theme: const Theme&, text: const u8[:], base: Style, indent: i64 = 0) {
+fn inline_markdown(doc: Markdown&, theme: const Theme&, text: const u8[:], base: Style,
+                   indent: i64, open_heading: bool) {
     var tokens: InlineToken[>..] = [];
     var pairs: EmphasisPair[>..] = [];
     var styles: Style[>..] = [];
-    markdown_spans(doc,theme,text,base,0,indent,tokens,pairs,styles);
+    markdown_spans(doc,theme,text,base,0,indent,tokens,pairs,styles,open_heading);
 }
 
 // The fork filters Text events into Code events after a block-level
@@ -140,7 +141,8 @@ fn md_styled(doc: Markdown&, theme: const Theme&, text: const u8[:], style: Styl
     else { append_markdown(doc,text,style); }
 }
 
-fn md_text(doc: Markdown&, theme: const Theme&, text: const u8[:], style: Style, info: bool = false) {
+fn md_text(doc: Markdown&, theme: const Theme&, text: const u8[:], style: Style,
+           info: bool = false, open_heading: bool = false) {
     var p = 0;
     var start = 0;
     while p < text.len {
@@ -171,6 +173,7 @@ fn md_text(doc: Markdown&, theme: const Theme&, text: const u8[:], style: Style,
         }
         p += 1;
     }
+    if open_heading && start > 0 && trim_start(text[start..]).len == 0 { return; }
     md_styled(doc,theme,text[start..],style);
 }
 
@@ -191,7 +194,7 @@ fn md_code_span(doc: Markdown&, theme: const Theme&, source: const u8[:]) {
 // iterative, so deeply nested emphasis never consumes the call stack.
 recursive fn markdown_spans(doc: Markdown&, theme: const Theme&, text: const u8[:],
                             base: Style, depth: i64, indent: i64, tokens: InlineToken[>..]&,
-                            pairs: EmphasisPair[>..]&, styles: Style[>..]&) {
+                            pairs: EmphasisPair[>..]&, styles: Style[>..]&, open_heading: bool = false) {
     if depth >= 16 { md_styled(doc,theme,text,base); return; }
     let first_token = tokens.len;
     let first_pair = pairs.len;
@@ -238,7 +241,14 @@ recursive fn markdown_spans(doc: Markdown&, theme: const Theme&, text: const u8[
         }
         p = end;
     }
-    md_text(doc,theme,text[p..],style);
+    // ATX headings extend the last text token up to the closer. If
+    // whitespace is all that follows a closing delimiter, code span or
+    // entity at the end of the line, there is no final text token.
+    if open_heading && last_token > first_token && trim_start(text[p..]).len == 0 {
+        let last = tokens[last_token-1];
+        if last.event == InlineEvent.Code || last.left == last.past-last.first { p = text.len; }
+    }
+    md_text(doc,theme,text[p..],style,false,open_heading);
     if doc.text.len == last_break && indent == 0 { doc.text.pop_n(1); }
     tokens.pop_n(tokens.len-first_token);
     pairs.pop_n(pairs.len-first_pair);
@@ -421,7 +431,7 @@ fn md_render_blocks(doc: Markdown&, theme: const Theme&, plan: const MarkdownBlo
             }
             let tight = kind == BlockKind.Paragraph && ev.list >= 0 && !plan.lists[ev.list].loose;
             if !tight && pending.text.len == 0 { md_prefix(pending,depth); }
-            inline_markdown(pending,theme,content,style,depth);
+            inline_markdown(pending,theme,content,style,depth,ev.open_heading);
             if !tight {
                 let _ = md_pending(doc,pending,depth > 0);
                 doc.text.push('\n');

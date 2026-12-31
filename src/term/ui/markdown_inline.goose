@@ -113,8 +113,10 @@ fn inline_tokens(text: const u8[:], refs: const MarkdownReference[:], labels: co
         }
         if c == '\n' || (c == '\\' && p+1 < text.len && text[p+1] == '\n') {
             var first = p;
-            if c == '\n' { while first > 0 && text[first-1] == ' ' { first -= 1; } }
-            else { p += 1; }
+            if c == '\n' {
+                let floor = if tokens.len > first_token { tokens[tokens.len-1].past } else { 0 };
+                while first > floor && is_space(text[first-1]) { first -= 1; }
+            } else { p += 1; }
             p += 1;
             while p < text.len && (text[p] == ' ' || text[p] == '\t') { p += 1; }
             tokens.push(InlineToken { first: first, past: p, event: InlineEvent.Break, .. });
