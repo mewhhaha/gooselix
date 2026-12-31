@@ -1,0 +1,643 @@
+// One parser, isolated in a child process of the editor. A grammar or a
+// source that trips it costs a syntax tree and never the session, and the
+// editor can drop a parse that takes too long. The worker owns a grammar,
+// the text and incremental tree of one document and its compiled queries.
+// Predicates, styles and all other policy stay with the editor.
+//
+// Wire format: little-endian u32 numbers, and byte strings prefixed by
+// their length. A request starts with six numbers: query slot, first and
+// last byte, source length, query length, and included range count. Then
+// come the source, a pair of offsets per range, and the query.
+// - A source length of 0xffffffff keeps the previous tree. An empty query
+//   keeps the one in its slot.
+// - Bit 31 of the source length marks a replacement. Its other bits give
+//   the size of the new text, preceded by five numbers: previous length,
+//   lengths of the unchanged prefix and suffix, and row and byte column of
+//   the start. Only a whole document accepts replacements.
+// - Bit 31 of the range count marks an extract from a larger document. The
+//   byte, row and column where it starts follow the source. All other
+//   offsets, in both directions, count from the start of the extract.
+// - Slot zero asks for nodes. Bit 31 of its last byte asks for the branch
+//   at the first byte instead. The other bits then limit the siblings on
+//   each side, with zero for all.
+// Each reply is a status, a byte count and that many bytes of records.
+namespace tsworker;
+
+import std;
+import os;
+import platform.linux;
+import platform.worker;
+import tree_sitter.parser;
+import tree_sitter.query_analysis;
+import tree_sitter.query_cursor;
+import tree_sitter.query_set;
+
+const MAX_SOURCE = 1073741824;
+const MAX_REPLY = 33554432;
+const MAX_RECORDS = 300000;
+const PACKET = 32768;
+const PARSE_NS = 500000000;
+// The editor waits two seconds for a reply.
+const QUERY_NS = 2000000000;
+const KEEP_SOURCE = 0xffffffff;
+const HIGH = 0x80000000;
+
+const HIGHLIGHTS = 1;
+const INDENT_CHILDREN = 4;
+const RAINBOWS = 7;
+
+const OK = 0;
+const NO_TREE = 1;
+const BAD_QUERY = 2;
+const TOO_LARGE = 3;
+
+var lang = language::Language {};
+var forest = sitter::Forest {};
+var tree = sitter::Tree {};
+var builder = query::QueryBuilder {};
+var queries = query::QuerySet {};
+var cursor = query::QueryCursor {};
+var walker = sitter::TreeCursor {};
+var probe = sitter::TreeCursor {};
+
+// The text as `head` bytes at the start, `tail` bytes at the end and a gap
+// between them where the last change ended.
+var text: u8[>..] = [];
+var head: i64 = 0;
+var tail: i64 = 0;
+// Where the text starts in the whole document. Positions in the tree count
+// from there, so that columns are right.
+var origin: i64 = 0;
+
+// ---- requests ------------------------------------------------------------
+
+var channel: i64 = -1;
+var inbox: u8[>..] = [];
+var taken: i64 = 0;
+
+fn next_packet() -> bool {
+    var packet: u8[PACKET] = [0; PACKET];
+    loop {
+        let n = unix::hx_receive(packet[..], channel);
+        if n > 0 {
+            inbox.clear();
+            inbox.append(packet[..n]);
+            taken = 0;
+            return true;
+        }
+        if n == -11 { let _ = unix::hx_poll(channel, -1, 1, -1); }
+        else if n != -4 { return false; }
+    }
+}
+
+// Pass each piece of the next bytes to F. False means that the editor has
+// closed the connection.
+fn receive<F>(count: i64) -> bool {
+    var left = count;
+    while left > 0 {
+        if taken == inbox.len && !next_packet() { return false; }
+        let n = min(left, inbox.len - taken);
+        F(inbox[taken..taken + n]);
+        taken += n;
+        left -= n;
+    }
+    true
+}
+
+fn receive_bytes(out: u8[>..]&, count: i64) -> bool {
+    if count > unix::document_limit() - out.len { return false; }
+    receive(count) { piece => out.append(piece); }
+}
+
+fn receive_numbers(out: i64[:]) -> bool {
+    var at = 0;
+    out.fill(0);
+    receive(out.len * 4) { piece =>
+        for byte in piece {
+            out[at / 4] |= (byte as i64) << (at % 4 * 8);
+            at += 1;
+        }
+    }
+}
+
+// ---- replies -------------------------------------------------------------
+
+var reply: u8[>..] = [];
+var full: bool = false;
+
+fn put(bytes: const u8[:]) {
+    if full || bytes.len > MAX_REPLY - reply.len { full = true; return; }
+    reply.append(bytes);
+}
+
+fn number(n: i64) {
+    let word: u32[1] = [n as! u32];
+    put(bytes_of(word));
+}
+
+fn string(s: const u8[:]) {
+    number(s.len);
+    put(s);
+}
+
+fn send_reply(status: i64) -> bool {
+    let header: u32[2] = [status as u32, reply.len as u32];
+    if !unix::send_packet(channel, bytes_of(header)) { return false; }
+    var at = 0;
+    while at < reply.len {
+        let end = min(at + PACKET, reply.len);
+        if !unix::send_packet(channel, reply[at..end]) { return false; }
+        at = end;
+    }
+    true
+}
+
+// ---- parsing -------------------------------------------------------------
+
+fn measure(start: sitter::Point, bytes: const u8[:]) -> sitter::Point {
+    var at = start;
+    for byte in bytes {
+        if byte == '\n' { at.row += 1; at.column = 0; } else { at.column += 1; }
+    }
+    at
+}
+
+// Parse the text again, reusing what an edited tree still has in common
+// with it. A parse that takes too long leaves no tree.
+fn parse_text(ranges: const sitter::Range[:]) {
+    var source = sitter::Source {
+        head: text[..head], tail: text[text.len - tail..], origin: origin,
+        deadline_ns: clock_ns() + PARSE_NS, ..
+    };
+    var result = sitter::Tree {};
+    let old: const sitter::Tree? = if tree.root != 0 { &tree } else { null };
+    let ok = sitter::parse(forest, lang, source, ranges, old, result);
+    sitter::delete_tree(forest, tree);
+    if !ok { return; }
+    tree.root = result.root;
+    tree.ranges.append(result.ranges);
+}
+
+fn edit(first: i64, old_end: i64, new_end: i64, start: sitter::Point, before: sitter::Point, after: sitter::Point) {
+    sitter::edit_tree(forest, tree, sitter::InputEdit {
+        start_byte: first as u32, old_end_byte: old_end as u32, new_end_byte: new_end as u32,
+        start: start, old_end: before, new_end: after,
+    });
+}
+
+// Take a complete source. If a tree is left, find the part that changed.
+fn replace_text(count: i64, unchanged: bool&) -> bool {
+    move_gap(head + tail);
+    var old: u8[>..] = [];
+    if tree.root != 0 { old.append(text[..head]); }
+    text.clear();
+    if !receive_bytes(text, count) { return false; }
+    head = count;
+    tail = 0;
+    if tree.root == 0 { return true; }
+    var first = 0;
+    while first < min(old.len, count) && old[first] == text[first] { first += 1; }
+    var old_end = old.len;
+    var end = count;
+    unchanged = first == old_end && first == end;
+    if unchanged { return true; }
+    while old_end > first && end > first && old[old_end - 1] == text[end - 1] { old_end -= 1; end -= 1; }
+    let start = measure(sitter::Point {}, text[..first]);
+    edit(first, old_end, end, start, measure(start, old[first..old_end]), measure(start, text[first..end]));
+    true
+}
+
+fn move_gap(at: i64) {
+    let gap = text.len - head - tail;
+    if at < head { text[at + gap..head + gap].move_from(text[at..head]); }
+    else { text[head..at].move_from(text[head + gap..at + gap]); }
+    tail += head - at;
+    head = at;
+}
+
+fn replace_part(count: i64) -> bool {
+    var change: i64[5] = [0; 5];
+    if !receive_numbers(change[..]) { return false; }
+    let size = head + tail;
+    let first = change[1];
+    let rest = change[2];
+    let limit = min(MAX_SOURCE, unix::document_limit());
+    if tree.root == 0 || change[0] != size || first > size || rest > size - first ||
+       count > limit - first - rest || change[3] > first || change[4] > first { return false; }
+    move_gap(first);
+    let start = sitter::Point { row: change[3] as u32, column: change[4] as u32 };
+    let before = measure(start, text[text.len - tail..text.len - rest]);
+    if first + count + rest > text.len {
+        // Leave room for the next few keys.
+        let old = text.len;
+        text.resize(min(limit, first + count + rest + 8192), 0);
+        text[text.len - rest..].move_from(text[old - rest..old]);
+    }
+    head = first;
+    tail = rest;
+    let complete = receive(count) { piece =>
+        text[head..head + piece.len].copy_from(piece);
+        head += piece.len;
+    };
+    if !complete { return false; }
+    edit(first, size - rest, head, start, before, measure(start, text[first..head]));
+    true
+}
+
+// Read the ranges that belong to an embedded language, and where its text
+// starts.
+fn receive_ranges(given: i64, out: sitter::Range[>..]&) -> bool {
+    var at = sitter::Point {};
+    origin = 0;
+    var count = given;
+    if count >= HIGH {
+        var start: i64[3] = [0; 3];
+        if !receive_numbers(start[..]) || start[0] > MAX_SOURCE - head ||
+           start[1] > start[0] || start[2] > start[0] { return false; }
+        origin = start[0];
+        at = sitter::Point { row: start[1] as u32, column: start[2] as u32 };
+        count -= HIGH;
+    }
+    if count > MAX_REPLY / 24 { return false; }
+    var last = 0;
+    for _ in count {
+        var pair: i64[2] = [0; 2];
+        if !receive_numbers(pair[..]) || pair[0] < last || pair[1] < pair[0] || pair[1] > head { return false; }
+        let start = measure(at, text[last..pair[0]]);
+        at = measure(start, text[pair[0]..pair[1]]);
+        out.push(sitter::Range {
+            start_byte: (origin + pair[0]) as u32, end_byte: (origin + pair[1]) as u32, start: start, end: at,
+        });
+        last = pair[1];
+    }
+    true
+}
+
+// ---- nodes ---------------------------------------------------------------
+
+// A hidden empty production can precede a visible child at the same byte.
+// A lookup by position stops there and returns the visible ancestor, while
+// the cursor skips it.
+fn follows_empty(c: const sitter::TreeCursor&) -> bool {
+    var n = c.stack.len - 1;
+    while n > 0 {
+        let entry .= c.stack[n];
+        let parent = c.stack[n - 1].subtree;
+        if entry.child_index > 0 {
+            let before = sitter::subtree_child(forest, parent, entry.child_index as i64 - 1);
+            return sitter::subtree_padding(forest, entry.subtree).bytes == 0 && sitter::subtree_size(forest, before).bytes == 0;
+        }
+        if sitter::has(forest, parent, sitter::VISIBLE) { break; }
+        n -= 1;
+    }
+    false
+}
+
+// A record has start, end, one-based parent, flags, type and field. The
+// flags stand for: named, has a child at the requested byte, an empty node
+// that a lookup finds, a node after an empty hidden one, has children.
+fn put_node(root: sitter::Node, node: sitter::Node, parent: i64, field: i64, child_for_byte: bool, follows: bool) {
+    let start = sitter::node_start(node);
+    let end = sitter::node_end(forest, node);
+    var flags = if sitter::node_is_named(forest, lang, node) { 1 } else { 0 };
+    if child_for_byte { flags |= 2; }
+    if sitter::node_child_count(forest, node) > 0 { flags |= 16; }
+    if start == end {
+        let point = sitter::node_descendant_for_byte_range(forest, lang, root, start, start);
+        if !sitter::is_null(point) && sitter::node_start(point) == start && sitter::node_end(forest, point) == end { flags |= 4; }
+    } else if follows { flags |= 8; }
+    number(start - origin);
+    number(end - origin);
+    number(parent);
+    number(flags);
+    string(sitter::node_type(forest, lang, node));
+    string(language::field_name_for_id(lang, field));
+}
+
+struct Window { parent: i64, left: i64, tail: bool }
+
+// Walk the ancestors at one byte and list their children in preorder. Skip
+// the subtrees of siblings. With a limit, keep the siblings around the byte
+// and both ends of a long list.
+fn put_branch(at: i64, limit: i64) {
+    let root = sitter::root_node(forest, tree);
+    let at_end = at == sitter::node_end(forest, root);
+    var stack: Window[>..<] = [];
+    var index = 0;
+    sitter::cursor_reset(walker, root);
+    while !full {
+        let node = sitter::cursor_node(forest, lang, walker);
+        let start = sitter::node_start(node);
+        let end = sitter::node_end(forest, node);
+        let inside = sitter::node_child_count(forest, node) > 0 && start <= at &&
+            (at == start || at < end || (at_end && at == end));
+        // Hidden tokens can fill the gap before a visible sibling, so only
+        // the search knows which child has the byte.
+        var found = false;
+        if inside {
+            sitter::cursor_reset(probe, node);
+            found = sitter::cursor_first_child_for(forest, lang, probe, at) >= 0;
+        }
+        put_node(root, node, if stack.len > 0 { stack[stack.len - 1].parent } else { 0 },
+                 sitter::cursor_field(forest, lang, walker), found, follows_empty(walker));
+        index += 1;
+        if index > MAX_RECORDS { full = true; return; }
+        if inside {
+            let parent = index;
+            let window, extra = open_window(root, node, at, limit, parent);
+            index += extra;
+            stack.push(window);
+            continue;
+        }
+        while stack.len > 0 && !next_in_window(stack[stack.len - 1]) { stack.pop(); }
+        if stack.len == 0 { return; }
+    }
+}
+
+// Move into a node, to the first child to list. Return the children to
+// list, and the number of records written for those before them.
+fn open_window(root: sitter::Node, node: sitter::Node, at: i64, limit: i64, parent: i64) -> Window, i64 {
+    let count = sitter::node_child_count(forest, node);
+    if limit == 0 || count <= 2 * limit + 3 {
+        if !sitter::cursor_first_child(forest, lang, walker) { full = true; }
+        return Window { parent: parent, left: count - 1, tail: false }, 0;
+    }
+    var pivot = sitter::cursor_first_child_for(forest, lang, walker, at);
+    if pivot < 0 {
+        if !sitter::cursor_last_child(forest, lang, walker) { full = true; }
+        pivot = count - 1;
+    }
+    var first = 0;
+    var extra = 0;
+    if pivot > limit + 1 {
+        put_node(root, sitter::node_child(forest, lang, node, 0), parent,
+                 sitter::node_field_for_child(forest, lang, node, 0), false, false);
+        extra = 1;
+        first = pivot - limit;
+    }
+    let last = if pivot + limit + 2 < count { pivot + limit } else { count - 1 };
+    for _ in first..pivot { if !sitter::cursor_previous_sibling(forest, lang, walker) { full = true; break; } }
+    return Window { parent: parent, left: last - first, tail: last + 1 < count }, extra;
+}
+
+// Move to the next child of a window. False means that the cursor is back
+// at the parent.
+fn next_in_window(w: Window&) -> bool {
+    if w.left > 0 {
+        w.left -= 1;
+        if !sitter::cursor_next_sibling(forest, lang, walker) { full = true; }
+        return true;
+    }
+    if !sitter::cursor_parent(forest, lang, walker) { full = true; return true; }
+    if !w.tail { return false; }
+    w.tail = false;
+    if !sitter::cursor_last_child(forest, lang, walker) { full = true; }
+    true
+}
+
+// Enter a node of a restricted list. Start at the last child before the
+// range, whose last descendants precede it, and keep one sibling after it.
+fn enter_range(node: sitter::Node, first: i64, past: i64) -> bool {
+    let start = sitter::node_start(node);
+    if start > past { return false; }
+    if sitter::node_end(forest, node) < first { return sitter::cursor_last_child(forest, lang, walker); }
+    if start >= first { return sitter::cursor_first_child(forest, lang, walker); }
+    if sitter::cursor_first_child_for(forest, lang, walker, first - 1) >= 0 {
+        let _ = sitter::cursor_previous_sibling(forest, lang, walker);
+        return true;
+    }
+    if !sitter::cursor_last_child(forest, lang, walker) { return false; }
+    if sitter::node_end(forest, sitter::cursor_node(forest, lang, walker)) < first { return true; }
+    // A hidden subtree can end with an invisible terminator. A search that
+    // lands there fails although later siblings exist. Look further back
+    // for a visible predecessor.
+    let _ = sitter::cursor_parent(forest, lang, walker);
+    var step = 2;
+    while step < first - start {
+        if sitter::cursor_first_child_for(forest, lang, walker, first - step) >= 0 { return true; }
+        step *= 2;
+    }
+    sitter::cursor_first_child(forest, lang, walker)
+}
+
+fn put_nodes(first: i64, past: i64) {
+    let root = sitter::root_node(forest, tree);
+    var parents: i64[>..<] = [];
+    var index = 0;
+    sitter::cursor_reset(walker, root);
+    loop {
+        let node = sitter::cursor_node(forest, lang, walker);
+        put_node(root, node, if parents.len > 0 { parents[parents.len - 1] } else { 0 },
+                 sitter::cursor_field(forest, lang, walker), false, follows_empty(walker));
+        if full { return; }
+        index += 1;
+        if enter_range(node, first, past) { parents.push(index); continue; }
+        while sitter::node_start(sitter::cursor_node(forest, lang, walker)) > past ||
+              !sitter::cursor_next_sibling(forest, lang, walker) {
+            if !sitter::cursor_parent(forest, lang, walker) { return; }
+            parents.pop();
+        }
+    }
+}
+
+// ---- captures ------------------------------------------------------------
+
+fn put_metadata(q: const query::Query&) {
+    number(q.capture_names.len);
+    for i in q.capture_names.len { string(query::capture_name(q, i)); }
+    number(q.patterns.len);
+    for i in q.patterns.len {
+        let steps = query::predicates_for(q, i);
+        number(steps.len);
+        for step in steps {
+            number(step.kind);
+            if step.kind == query::PREDICATE_STRING { string(query::string_value(q, step.value)); }
+            else if step.kind == query::PREDICATE_CAPTURE { number(step.value); }
+        }
+    }
+}
+
+fn text_equals(start: i64, end: i64, value: const u8[:]) -> bool {
+    if value.len != end - start { return false; }
+    if start < 0 || end > head + tail { return false; }
+    let split = clamp(head - start, 0, value.len);
+    let gap = text.len - tail - head;
+    text[start..start + split] == value[..split] && text[start + split + gap..end + gap] == value[split..]
+}
+
+// The cursor can keep a match alive after it returned the first operand. A
+// literal that is known to be wrong must release its slot before the next
+// capture, or a later match is lost at the cursor's limit. The editor
+// evaluates all other predicates.
+fn literal_rejected(q: const query::Query&, match_: const query::Match&, captures: const query::Capture[:]) -> bool {
+    let steps = query::predicates_for(q, match_.pattern);
+    let capture = captures[match_.selected];
+    if steps.len < 4 || steps[0].kind != query::PREDICATE_STRING ||
+       steps[1].kind != query::PREDICATE_CAPTURE || steps[1].value != capture.index { return false; }
+    let name = query::string_value(q, steps[0].value);
+    if name != "eq?" && name != "any-of?" { return false; }
+    let start = sitter::node_start(capture.node) - origin;
+    let end = sitter::node_end(forest, capture.node) - origin;
+    for step, i in steps[2..] {
+        if step.kind == query::PREDICATE_DONE { return i > 0; }
+        if step.kind != query::PREDICATE_STRING { return false; }
+        if text_equals(start, end, query::string_value(q, step.value)) { return false; }
+    }
+    false
+}
+
+struct Group { id: i64 = 0, count: i64 = 0 }
+var groups: Group[>..] = [];
+
+// Write each match, or each capture of the highlights in the order of the
+// text. A match with predicates needs its operands every time. Refer back
+// to them unless the match has grown.
+fn put_captures(slot: i64, first: i64, past: i64) {
+    let q = query::stored(queries, slot);
+    put_metadata(q);
+    cursor.match_limit = 256;
+    cursor.deadline = clock_ns() + QUERY_NS;
+    let _ = query::set_byte_range(cursor.included, first, past);
+    query::begin(cursor, sitter::root_node(forest, tree));
+    groups.clear();
+    var match_ = query::Match {};
+    var group = 0;
+    while !full && (if slot == HIGHLIGHTS { query::next_capture(cursor, q, forest, lang, match_) }
+                    else { query::next_match(cursor, q, forest, lang, match_) }) {
+        let captures = query::captured(cursor, match_.list);
+        if slot != HIGHLIGHTS {
+            put_group(match_.pattern, captures, 0, slot);
+            group += 1;
+            continue;
+        }
+        if literal_rejected(q, match_, captures) { query::remove_match(cursor, match_.id); continue; }
+        if captures.len == 1 || query::predicates_for(q, match_.pattern).len == 0 {
+            put_group(match_.pattern, captures[match_.selected..match_.selected + 1], 0, slot);
+            group += 1;
+            continue;
+        }
+        if match_.id >= MAX_RECORDS { full = true; return; }
+        while groups.len <= match_.id { groups.push(Group {}); }
+        let known .= groups[match_.id];
+        if known.count == captures.len {
+            number(HIGH | known.id);
+            number(match_.selected << 16);
+            continue;
+        }
+        known = Group { id: group, count: captures.len };
+        put_group(match_.pattern, captures, match_.selected, slot);
+        group += 1;
+    }
+}
+
+fn put_group(pattern: i64, given: const query::Capture[:], selected: i64, slot: i64) {
+    // Both fields have 16 bits, like the original's capture count.
+    let captures = given[..min(given.len, 65535)];
+    number(pattern);
+    number(captures.len | selected << 16);
+    for &capture in captures { put_capture(capture, slot); }
+}
+
+fn put_capture(capture: const query::Capture&, slot: i64) {
+    let node = capture.node;
+    let end = sitter::node_end_position(forest, node);
+    number(capture.index);
+    number(node.position.bytes - origin);
+    number(end.bytes - origin);
+    number(node.position.row);
+    number(end.row);
+    string(sitter::node_type(forest, lang, node));
+    if slot == HIGHLIGHTS || slot == RAINBOWS { number(sitter::node_descendant_count(forest, node)); }
+    if slot == RAINBOWS {
+        let parent = sitter::node_parent(forest, lang, node);
+        let missing = sitter::is_null(parent);
+        number(if missing { 0 } else { sitter::node_start(parent) - origin });
+        number(if missing { 0 } else { sitter::node_descendant_count(forest, parent) });
+    }
+    if slot == INDENT_CHILDREN { put_children(node); }
+}
+
+fn put_children(node: sitter::Node) {
+    number(sitter::node_child_count(forest, node));
+    sitter::cursor_reset(walker, node);
+    var more = sitter::cursor_first_child(forest, lang, walker);
+    while more && !full {
+        let child = sitter::cursor_node(forest, lang, walker);
+        number(sitter::node_start(child) - origin);
+        number(sitter::node_end(forest, child) - origin);
+        number(if sitter::node_is_named(forest, lang, child) { 1 } else { 0 });
+        more = sitter::cursor_next_sibling(forest, lang, walker);
+    }
+}
+
+// ---- main loop -----------------------------------------------------------
+
+fn receive_query(slot: i64, size: i64) -> i64, bool {
+    if size > MAX_REPLY { return 0, false; }
+    var source: u8[>..] = [];
+    if !receive_bytes(source, size) { return 0, false; }
+    let error, offset = query::compile(builder, lang, source);
+    if error != 0 {
+        queries.present[slot] = false;
+        number(error);
+        number(offset);
+        return BAD_QUERY, true;
+    }
+    let q = query::view(builder);
+    query::store(queries, slot, q);
+    return OK, true;
+}
+
+// Answer one request. False ends the worker, after a malformed request or
+// once the editor has gone.
+fn answer(layered: bool&) -> bool {
+    var request: i64[6] = [0; 6];
+    if !receive_numbers(request[..]) { return false; }
+    let slot = request[0];
+    let first = request[1];
+    let past = request[2];
+    let size = request[3];
+    if slot >= query::SLOTS { return false; }
+    reply.clear();
+    full = false;
+    if size != KEEP_SOURCE && size >= HIGH {
+        if layered || request[5] != 0 || !replace_part(size - HIGH) { return false; }
+        parse_text([]);
+    } else if size != KEEP_SOURCE {
+        var ranges: sitter::Range[>..] = [];
+        let layers = request[5] != 0;
+        if layered || layers { sitter::delete_tree(forest, tree); }
+        var unchanged = false;
+        if size > MAX_SOURCE || !replace_text(size, unchanged) { return false; }
+        if (layered || layers) && !receive_ranges(request[5], ranges) { return false; }
+        layered = layers;
+        if !unchanged { parse_text(ranges); }
+    }
+    var status = OK;
+    if request[4] > 0 {
+        let result, open = receive_query(slot, request[4]);
+        if !open { return false; }
+        status = result;
+    }
+    if tree.root == 0 { status = NO_TREE; }
+    if status == OK {
+        if slot == 0 && past >= HIGH { put_branch(first + origin, past - HIGH); }
+        else if slot == 0 { put_nodes(first + origin, past + origin); }
+        else if !queries.present[slot] { status = BAD_QUERY; }
+        else {
+            put_captures(slot, first + origin, past + origin);
+            if cursor.timed_out { status = NO_TREE; }
+        }
+    }
+    if full { status = TOO_LARGE; }
+    if full || cursor.timed_out { reply.clear(); }
+    cursor.timed_out = false;
+    send_reply(status)
+}
+
+fn serve(fd: i64, grammar: const u8[:]) {
+    channel = fd;
+    if !language::load(lang, grammar) { return; }
+    var layered = false;
+    while answer(layered) {}
+}
