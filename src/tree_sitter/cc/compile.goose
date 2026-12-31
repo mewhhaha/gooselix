@@ -16,6 +16,7 @@ import tree_sitter.cc.statement;
 import tree_sitter.cc.emit;
 import tree_sitter.cc.calls;
 import tree_sitter.cc.finish;
+import tree_sitter.cc.answers;
 import tree_sitter.cc.namespaces;
 import tree_sitter.cc.classes;
 import tree_sitter.cc.cplusplus;
@@ -75,9 +76,10 @@ fn compile(u: Unit&, file: const u8[:], include_dir: const u8[:], entries: const
         next += 1;
         function_code(u,u.queue[next-1]);
     }
+    give_answers(u);
     if u.output.len > code::MAX_CODE || u.output_tables.len > code::MAX_TABLES || u.constants.len > code::MAX_CONSTANTS ||
        u.data.len+lang.external_states.len > code::MAX_DATA { fail(u,"scanner is too large"); }
-    for &i in u.output { if i.op == code::CALL { i.target = u.functions[i.target].entry; } }
+    for &i in u.output { if i.op == code::CALL || i.op == code::ASK { i.target = u.functions[i.target].entry; } }
     lang.scan_code.append(u.output);
     lang.scan_constants.append(u.constants);
     lang.scan_tables.append(u.output_tables);

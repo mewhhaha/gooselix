@@ -122,6 +122,7 @@ fn copy_constants(u: Unit&, compound: i64, ty: i64, local: i64) {
         }
         i = u.nodes[i].next;
     }
+    note_constant(u,address,size_of(u,ty));
     let copy = new_node(u,ASSIGN,ty,new_node(u,LOCAL,ty,local),new_node(u,STATIC,ty,-1,-1,-1,address));
     u.nodes[compound].a = new_node(u,EXPRESSION,VOID,copy) as i32;
 }

@@ -104,7 +104,7 @@ fn function_code(u: Unit&, function: i64) {
     u.functions[function].active = false;
     put(u,code::RETURN,0);
     u.code[0].imm = align_up(u.emit.frame_size,16) as i32;
-    u.functions[function].entry = finish_function(u,count,entry.has_payload) as i32;
+    u.functions[function].entry = finish_function(u,function,count,entry.has_payload) as i32;
 }
 
 // ---- calls ---------------------------------------------------------------
@@ -273,7 +273,7 @@ recursive fn lexer_call(u: Unit&, entry: Node, method: i64, wanted: i64) -> i64 
 
 fn can_inline(u: const Unit&, function: i64, arguments: i64) -> bool {
     let entry .= u.functions[function];
-    entry.parameters == arguments && !entry.nested && entry.weight <= (if entry.calls == 1 { SINGLE_WEIGHT } else { INLINE_WEIGHT }) && !entry.active && entry.rest < 0 && u.emit.depth < INLINE_DEPTH &&
+    entry.parameters == arguments && !entry.nested && !entry.searches && entry.weight <= (if entry.calls == 1 { SINGLE_WEIGHT } else { INLINE_WEIGHT }) && !entry.active && entry.rest < 0 && u.emit.depth < INLINE_DEPTH &&
         u.emit.top+entry.locals < MAX_REGISTERS/2
 }
 

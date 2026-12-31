@@ -19,6 +19,7 @@ const IS_TYPEDEF = 1;
 const IS_EXTERN = 2;
 const IS_STATIC = 4;
 const IS_CONSTEXPR = 8;
+const IS_CONST = 16;
 
 struct Specifiers { ty: i64, storage: i64 = 0 }
 
@@ -112,6 +113,7 @@ recursive fn specifiers(u: Unit&) -> Specifiers {
                 KW_EXTERN => { storage |= IS_EXTERN; },
                 KW_STATIC => { storage |= IS_STATIC; },
                 KW_CONSTEXPR => { storage |= IS_CONSTEXPR; },
+                KW_CONST, KW_CONST_1 => { storage |= IS_CONST; },
                 KW_AUTO => { if u.cplusplus { ty = new_type(u,Type { kind: DEPENDENT, .. }); } },
                 KW_TYPENAME => { ty = named_type(u); },
                 KW_CLASS => { ty = record_specifier(u,false); },
@@ -528,7 +530,9 @@ fn declare_global(u: Unit&, declared: Declared, storage: i64) {
     if u.cplusplus && storage & IS_EXTERN == 0 && (is_auto(u,ty) || is_reference(u,ty)) { fail(u,"unsupported type of a static object"); }
     let constructs = u.cplusplus && storage & IS_EXTERN == 0 && needs_construction(u,ty);
     if accept(u,'=') || constructs || (u.cplusplus && (at(u,'{') || at(u,'('))) {
+        let steps = u.startup.len;
         let address, full = static_object(u,ty);
+        if storage & IS_CONST != 0 && is_const_object(u,full) && u.startup.len == steps { note_constant(u,address,size_of(u,full)); }
         // A tentative definition may already have been used as a constant.
         if u.symbols[index].value > 0 { move_object(u,address,u.symbols[index].value,size_of(u,full)); }
         else { u.symbols[index].value = address; }
@@ -537,6 +541,13 @@ fn declare_global(u: Unit&, declared: Declared, storage: i64) {
         u.symbols[index].value = allocate(u,size_of(u,ty),u.types[ty].align);
     }
     if u.types[ty].complete { u.symbols[index].ty = ty as i32; }
+}
+
+// Of a pointer, `const` in front describes what it points at.
+fn is_const_object(u: const Unit&, ty: i64) -> bool {
+    var element = ty;
+    while kind_of(u,element) == ARRAY { element = base_of(u,element); }
+    is_scalar(u,element) == false || is_integer(u,element)
 }
 
 fn move_object(u: Unit&, from: i64, to: i64, size: i64) {
@@ -623,6 +634,9 @@ fn end_function(u: Unit&, index: i64, body: i64, outer: Outer) {
     function.body = body as i32;
     function.locals = (u.locals.len-function.first_local) as i32;
     function.weight = (u.nodes.len-outer.nodes) as i32;
+    if function.parameters == 1 && is_integer(u,u.locals[function.first_local].ty) && is_integer(u,base_of(u,function.ty)) {
+        for node in u.nodes[outer.nodes..] { if node.op == LOOP { function.searches = true; } }
+    }
     u.current = outer.function;
     u.living = outer.living;
     u.choices = outer.choices;

@@ -2,7 +2,7 @@
 // grammar is loaded from the `.tsg` file that `hx -g build` writes instead
 // of a shared object. See LICENSE-tree-sitter for the upstream notice.
 //
-// .tsg format, version 3. All integers are little-endian.
+// .tsg format, version 4. All integers are little-endian.
 //
 //   8 bytes    "gooseTSG"
 //   u64        format version
@@ -781,7 +781,7 @@ fn valid_instruction(lang: const Language&, i: const code::Instruction&) -> bool
     if shape & code::HAS_SET != 0 && (i.imm < 0 || i.imm >= lang.scan_constants.len-1) { return false; }
     if shape & code::JUMPS != 0 && (i.target < 0 || i.target >= code_len) { return false; }
     match i.op {
-        code::CALL => i.b < code::WINDOW && i.c < code::WINDOW && is_register(i.imm) && i.target >= 0 && i.target < code_len,
+        code::CALL, code::ASK => i.b < code::WINDOW && i.c < code::WINDOW && is_register(i.imm) && i.target >= 0 && i.target < code_len,
         code::CALL_POINTER => i.b < code::WINDOW && is_register(i.imm) && is_register(i.target),
         code::SWITCH => i.target >= 0 && i.target < lang.scan_tables.len-i.b,
         code::ENTER => i.imm >= 0,

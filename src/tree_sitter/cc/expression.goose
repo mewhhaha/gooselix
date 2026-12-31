@@ -507,6 +507,7 @@ fn string_literal(u: Unit&) -> i64 {
     }
     for _ in size { u.data.push(0); }
     let ty = array_of(u,element,units+1);
+    note_constant(u,address,size_of(u,ty));
     new_node(u,STATIC,ty,-1,-1,-1,address)
 }
 

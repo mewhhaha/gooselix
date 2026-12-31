@@ -643,6 +643,33 @@ fn simple_code(first: i64) -> i64 {
                 window += i.b;
                 pc = i.target;
             },
+            code::ANSWER => {
+                let ch = registers[window+i.a];
+                if (ch as! u64) < 128 {
+                    let result = (constants[(i.imm+(ch >> 6)) & (code::MAX_CONSTANTS-1)] >> (ch & 63)) & 1;
+                    if depth == 0 { break; }
+                    depth -= 1;
+                    pc = return_code[depth];
+                    window = return_window[depth];
+                    stack = return_stack[depth];
+                    registers[window+program[(pc-1) & (code::MAX_CODE-1)].a] = result;
+                }
+            },
+            code::ASK => {
+                let answer .= program[i.target & (code::MAX_CODE-1)];
+                let ch = registers[window+(if answer.a == 0 { i.c } else { i.imm })];
+                if (ch as! u64) < 128 { registers[window+i.a] = (constants[(answer.imm+(ch >> 6)) & (code::MAX_CONSTANTS-1)] >> (ch & 63)) & 1; continue; }
+                steps -= 1;
+                if steps < 0 || depth == CALL_DEPTH || window+i.b > REGISTERS-2*code::WINDOW { break; }
+                registers[window+i.b] = registers[window+i.c];
+                registers[window+i.b+1] = registers[window+i.imm];
+                return_code[depth] = pc;
+                return_window[depth] = window;
+                return_stack[depth] = stack;
+                depth += 1;
+                window += i.b;
+                pc = i.target;
+            },
             code::CALL_POINTER => {
                 let entry = function_entry(registers[window+i.c]);
                 registers[window+i.b] = registers[window+i.imm];

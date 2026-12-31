@@ -10,10 +10,11 @@ import tree_sitter.cc.coalesce;
 import tree_sitter.cc.tests;
 import tree_sitter.cc.schedule;
 import tree_sitter.cc.fuse;
+import tree_sitter.cc.answers;
 
 const ROUNDS = 5;
 
-fn finish_function(u: Unit&, parameters: i64, has_payload: bool) -> i64 {
+fn finish_function(u: Unit&, function: i64, parameters: i64, has_payload: bool) -> i64 {
     var f = Flow { parameters: parameters, has_payload: has_payload, .. };
     var n = Numbers {};
     var l = Lives {};
@@ -55,7 +56,14 @@ fn finish_function(u: Unit&, parameters: i64, has_payload: bool) -> i64 {
     find_searches(f);
     assign_registers(u,f,l);
     tidy(f);
+    order_blocks(f);
+    find_live(f);
+    let parameter = single_parameter(f);
     fuse(f);
+    if parameter >= 0 && u.functions[function].calls > 0 {
+        u.candidates.push(Candidate { function: function as i32, place: u.output.len as i32, parameter: parameter as i32 });
+        u.output.push(code::Instruction {});
+    }
     write_code(u,f)
 }
 

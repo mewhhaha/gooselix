@@ -129,6 +129,7 @@ struct Function {
     rest: i32 = -1,         // local that points at variable arguments
     weight: i32 = 0,
     calls: i32 = 0,         // in the source
+    searches: bool = false, // looks for its only argument in a loop, see answers.goose
     has_payload: bool = false,  // the machine calls it with a scanner's payload
     has_buffer: bool = false,   // and then with the serialization buffer
     entry: i32 = -1,
@@ -149,6 +150,8 @@ struct Function {
 }
 
 struct Node { op: i32, ty: i32 = 0, a: i32 = -1, b: i32 = -1, c: i32 = -1, next: i32 = -1, value: i64 = 0, at: i32 = 0 }
+
+struct Extent { first: i64, past: i64 }
 
 struct Label { word: i64, label: i64, placed: bool = false }
 
@@ -224,6 +227,8 @@ root struct Unit {
     label_count: i64 = 0,
     switches: i32[>..<] = [],
     data: u8[>..] = [],
+    constant_data: Extent[>..] = [],        // what no code can change
+    candidates: Candidate[>..] = [],        // see answers.goose
     emit: Emitter = Emitter {},
 
     classes: Class[>..] = [],

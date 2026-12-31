@@ -262,6 +262,12 @@ const PAST_TEST = 197;
 // if it is not c then.
 const RAISE_64_NE = 197;
 
+// Returns whether the character a is in the set at constant imm if it is one of
+// ASCII, and goes on otherwise.
+const ANSWER = 198;
+// A call of a function that starts with one, for its first or second argument.
+const ASK = 199;
+
 const ENTER = 200;          // a = imm bytes of stack memory
 // a = result of the function at target, or at address c. The registers from
 // b on are its window. Its first two are copied from registers c and imm, or
@@ -462,12 +468,13 @@ fn shape_of(op: i64) -> i64 {
         SEEK..PAST_SEEK => DEFINES|USES_A|USES_B|USES_C|READS,
         TEST_64_EQ..PAST_TEST => USES_A|USES_B|USES_C|READS|JUMPS,
         RAISE_64_NE => DEFINES|USES_B|USES_C|READS|WRITES|JUMPS,
+        ANSWER => USES_A|HAS_SET,
         RETURN_CONSTANT => ENDS,
         ENTER, RANGE_START, AT_EOF => DEFINES,
         COLUMN => DEFINES|WRITES,
         ADVANCE => WRITES,
         ADVANCE_IF => USES_A|WRITES,
-        CALL => DEFINES|READS|WRITES,
+        CALL, ASK => DEFINES|READS|WRITES,
         CALL_POINTER => DEFINES|USES_C|READS|WRITES,
         ARGUMENT => USES_B,
         NATIVE => DEFINES|USES_B|USES_C|USES_TARGET|READS|WRITES,
