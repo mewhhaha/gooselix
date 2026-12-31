@@ -6,6 +6,10 @@ import git.config;
 import git.glob;
 import git.ignore;
 import git.attributes;
+import git.filter;
+import git.hash;
+import git.index;
+import git.repository;
 import stdx.path;
 
 fn dump_config(common: const u8[:], git_dir: const u8[:], branch: const u8[:], trusted: bool, out: u8[>..]&) {
@@ -77,6 +81,48 @@ fn check_attributes(root: const u8[:], out: u8[>..]&) {
     }
 }
 
+fn index_id(index: const git::Index&, file: const u8[:]) -> git::Id {
+    for e in index.entries { if git::entry_path(index,e) == file { return e.id; } }
+    git::Id {}
+}
+
+// Lines of c for a file to clean or s for a blob to smudge, its path and
+// its bytes in hexadecimal, separated by tabs.
+fn check_filters(root: const u8[:], out: u8[>..]&) {
+    var repo = git::Repo {};
+    var c = git::Config {};
+    var f = git::Filters {};
+    var stack = git::AttributeStack {};
+    var map = git::BlobMap {};
+    var index = git::Index {};
+    var input: u8[>..] = [];
+    var error: u8[>..] = [];
+    var data: u8[>..] = [];
+    var made: u8[>..] = [];
+    read_stdin(input);
+    if !git::discover(repo,c,root,true) || git::read_index(repo,c,index) < 0 { out.append("cannot open\n"); return; }
+    if !git::open_filters(f,stack,repo,c,true,error) { format(out,"error ",error,"\n"); return; }
+    for line in split(input,'\n') {
+        if line.len == 0 { continue; }
+        let tab = find(line[2..],"\t")+2;
+        let file = line[2..tab];
+        error.clear();
+        data.clear();
+        made.clear();
+        var i = tab+1;
+        while i < line.len { data.push((git::hex_value(line[i])*16+git::hex_value(line[i+1])) as! u8); i += 2; }
+        let v,ok = git::conversion_at(f,stack,repo,map,file,error);
+        let id = index_id(index,file);
+        if ok && line[0] == 'c' && git::to_git(f,repo,v,file,id,data,error) { made.append(data); }
+        if ok && line[0] == 's' {
+            let _ = git::to_worktree(f,v,file,data,made,error);
+        }
+        if error.len > 0 { format(out,"error ",error); } else { wrt::digest_hex(made,out); }
+        out.push('\n');
+    }
+    git::close_drivers(f);
+}
+
 fn main() {
     var out: u8[>..] = [];
     defer { write_stdout(out); }
@@ -91,10 +137,12 @@ fn main() {
         arg(4,d);
         dump_config(a,b,d,arg_count() > 5,out);
     }
-    if command == "ignore" || command == "attributes" {
+    if command == "ignore" || command == "attributes" || command == "filters" {
         var root: u8[>..] = [];
         arg(2,root);
-        if command == "ignore" { check_ignores(root,out); } else { check_attributes(root,out); }
+        if command == "ignore" { check_ignores(root,out); }
+        else if command == "filters" { check_filters(root,out); }
+        else { check_attributes(root,out); }
     }
     if command == "wild" {
         var text: u8[>..] = [];

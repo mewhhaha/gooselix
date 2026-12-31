@@ -76,6 +76,35 @@ fn environment(buf: u8[:]) -> i64 {
     return n;
 }
 
+// Put NUL-terminated assignments in place of the variables they name.
+fn set_variables(env: u8[:], len: i64, changes: const u8[:]) -> i64 {
+    var write = 0;
+    var start = 0;
+    for i in len {
+        if env[i] != 0 { continue; }
+        let end = i+1;
+        if !assigned(env[start..end],changes) {
+            for k in start..end { env[write] = env[k]; write++; }
+        }
+        start = end;
+    }
+    if write+changes.len >= env.len { return -7; }
+    for c in changes { env[write] = c; write++; }
+    return write;
+}
+
+fn assigned(variable: const u8[:], changes: const u8[:]) -> bool {
+    var start = 0;
+    while start < changes.len {
+        var i = 0;
+        while variable[i] == changes[start+i] && changes[start+i] != '=' && variable[i] != 0 { i++; }
+        if variable[i] == '=' && changes[start+i] == '=' { return true; }
+        while changes[start] != 0 { start++; }
+        start++;
+    }
+    return false;
+}
+
 fn child_exit(code: i64) { let _ = call(sys::EXIT,code); }
 
 // Report a setup or execve error separately from the command's output.
@@ -109,12 +138,23 @@ export fn hx_spawn(ptr: i64, len: i64, dir: i64, size: i64, fds: i64, count: i64
     var command: u8[262144] = [0;262144];
     var argv: u8[65536] = [0;65536];
     host_copy(host_address(command[..]),span(ptr,len),len);
-    if command[0] == 0 || !index_strings(command[..len],argv[..]) { return -22; }
+    // Assignments for the child end with an empty string.
+    var first = 0;
+    if (flags & 8) != 0 {
+        while first < len && command[first] != 0 {
+            while first < len && command[first] != 0 { first++; }
+            first++;
+        }
+        first++;
+    }
+    if first >= len || command[first] == 0 || !index_strings(command[first..len],argv[..]) { return -22; }
     // The first indexed string is the executable path, then argv[0..].
     if host_load64(host_address(argv[..])+8) == 0 { return -22; }
     var env: u8[262144] = [0;262144];
     var envp: u8[65536] = [0;65536];
-    let env_len = environment(env[..]);
+    var env_len = environment(env[..]);
+    if env_len < 0 { return env_len; }
+    if first > 1 { env_len = set_variables(env[..],env_len,command[..first-1]); }
     if env_len < 0 { return env_len; }
     if !index_strings(env[..env_len], envp[..]) { return -7; }
 
@@ -167,7 +207,7 @@ export fn hx_spawn(ptr: i64, len: i64, dir: i64, size: i64, fds: i64, count: i64
         require_launch(call(sys::DUP3,source,0),report);
         require_launch(call(sys::DUP3,child,1),report);
         require_launch(call(sys::DUP3,errors,2),report);
-        require_launch(call(sys::EXECVE,host_address(command[..]),host_address(argv[..])+8,
+        require_launch(call(sys::EXECVE,host_address(command[..])+first,host_address(argv[..])+8,
                             host_address(envp[..])),report);
         return -1;
     }
