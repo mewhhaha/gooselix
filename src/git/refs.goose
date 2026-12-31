@@ -87,12 +87,14 @@ fn load_packed_refs(repo: Repo&) -> bool {
         for word in split(head[18..],' ') { if word == "sorted" { repo.packed_sorted = true; } }
     }
     repo.packed_start = at;
+    var after_entry = false;
     while !repo.packed_sorted && at < text.len {
         let line = next_line(text,at);
         let peeled = starts_with(line,"^");
         let digits = repo.id_size*2;
         let first = if peeled { 1 } else { 0 };
-        if text[at-1] != '\n' || line.len < first+digits { return false; }
+        if text[at-1] != '\n' || line.len < first+digits || (peeled && !after_entry) { return false; }
+        after_entry = !peeled;
         let id,ok = parse_id(line[first..first+digits],repo.id_size);
         let rest = line[first+digits..];
         if !ok || (if peeled { rest.len > 0 } else { !starts_with(rest," ") || !valid_ref_name(rest[1..]) }) { return false; }
@@ -166,16 +168,19 @@ fn read_ref(repo: Repo&, name: const u8[:], id: Id&, target: u8[>..]&) -> Ref {
 // Follow a symbolic reference like gix, which also tries the name below
 // the usual prefixes. name becomes the full name that was found.
 fn find_ref(repo: Repo&, name: u8[>..]&, id: Id&, target: u8[>..]&) -> Ref {
-    let found = read_ref(repo,name,id,target);
-    if found != Ref.Missing || pseudo_ref(name) { return found; }
+    if pseudo_ref(name) {
+        let found = read_ref(repo,name,id,target);
+        if found != Ref.Missing { return found; }
+    }
+    let whole = starts_with(name,"refs/") || starts_with(name,"main-worktree/") || starts_with(name,"worktrees/");
     var full: u8[>..] = [];
-    for prefix in ["tags/","heads/","remotes/"] {
+    for prefix in ["","tags/","heads/","remotes/"] {
         full.clear();
-        if !starts_with(name,"refs/") { full.append("refs/"); }
+        if !whole { full.append("refs/"); }
         full.append(prefix);
         full.append(name);
-        let other = read_ref(repo,full,id,target);
-        if other != Ref.Missing { name.clear(); name.append(full); return other; }
+        let found = read_ref(repo,full,id,target);
+        if found != Ref.Missing { name.clear(); name.append(full); return found; }
     }
     Ref.Missing
 }

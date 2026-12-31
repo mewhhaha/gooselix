@@ -166,8 +166,10 @@ fn apply_settings(repo: Repo&, config: Config&, trusted: bool) {
     }
     // gix 0.85 reads this setting the wrong way around: replacements apply
     // only where core.useReplaceRefs is off.
-    if config_bool(config,"core.useReplaceRefs") == Setting.Off {
-        let base,has_base = config_string(config,"gitoxide.objects.replaceRefBase");
+    let replace,has_replace = config_string(config,"core.useReplaceRefs",true);
+    let enabled,valid = parse_boolean(replace);
+    if has_replace && valid && !enabled {
+        let base,has_base = config_string(config,"gitoxide.objects.replaceRefBase",true);
         repo.replace_base.append(if has_base { base } else { "refs/replace/" });
     }
 }
