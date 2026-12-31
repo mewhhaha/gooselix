@@ -32,6 +32,8 @@ import git.worktree;
 
 let RENAME_FAILURE = "Could not create diff-cache for similarity checks";
 let TRACKER_FAILURE = "Failure during rename tracking";
+// Submodules can share the ones inside of them, which multiplies the work.
+let MODULE_LIMIT = 1 << 14;
 let FULL_LIST = "The list of changes does not fit in memory";
 
 // The state of a submodule. A failure counts even if there are changes.
@@ -251,7 +253,7 @@ fn request_module(q: Requests&, k: i64, repo: Repo&, modules: const Modules&, gl
         if request_text(q,q.list[parent].git_dir) == found { return false; }
         parent = q.list[parent].parent;
     }
-    if q.list.len >= unix::document_limit()/1024 { return false; }
+    if q.list.len == MODULE_LIMIT { return false; }
     q.list.push(Request {
         git_dir:keep_text(q,found), work_dir:keep_text(q,work), id:id, parent:k, path:keep_text(q,file),
         shallow:ignore == Ignore.Dirty, untracked:ignore != Ignore.Untracked, ..
