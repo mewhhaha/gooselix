@@ -205,13 +205,13 @@ fn md_destination(s: const u8[:], at: i64) -> i64 {
             if c == '>' { return p+1; }
             if c == '<' || c == '\n' || c == '\r' { return -1; }
         } else {
-            if c <= 32 || c == 127 { break; }
+            if c <= 32 { break; }
             if c == '(' { nesting += 1; }
             else if c == ')' {
                 if nesting == 0 { break; }
                 nesting -= 1;
             }
-            if nesting > 32 { return -1; }
+            if nesting > 33 { return -1; }
         }
         p += 1;
     }
@@ -247,7 +247,7 @@ fn md_inline_link(s: const u8[:], at: i64) -> i64 {
     let dest = md_destination(s,first);
     if dest < 0 { return -1; }
     var end = md_skip_space(s,dest);
-    if end > dest && end < s.len && s[end] != ')' {
+    if end < s.len && s[end] != ')' {
         let finish = md_title(s,end);
         if finish < 0 { return -1; }
         end = md_skip_space(s,finish);
@@ -257,65 +257,26 @@ fn md_inline_link(s: const u8[:], at: i64) -> i64 {
 }
 
 fn md_link_tail(text: const u8[:], at: i64, close: i64, refs: const MarkdownReference[:],
-                labels: const u8[:]) -> i64 {
+                labels: const u8[:], rejected: i64&) -> i64 {
     let p = close+1;
     if p < text.len && text[p] == '(' {
         let end = md_inline_link(text,p);
         if end > 0 { return end; }
     }
     if refs.len == 0 { return -1; }
-    let visible = text[at+1..close];
+    var past = p;
     if p < text.len && text[p] == '[' {
         let end = md_label_close(text,p);
-        if end < 0 { return -1; }
-        let label = if end == p+1 { visible } else { text[p+1..end] };
-        if has_reference(label,refs,labels) { return end+1; }
-    } else if has_reference(visible,refs,labels) { return p; }
-    -1
-}
-
-// Links inside images are valid. A finished link inside another link
-// deactivates the enclosing opener and leaves its punctuation literal.
-fn markdown_link(text: const u8[:], at: i64, refs: const MarkdownReference[:],
-                 labels: const u8[:], image: bool) -> i64,i64 {
-    var p = at+1;
-    var stack: i64[..64] = [];
-    var images = 0;
-    var missing_tags = 0;
-    while p < text.len {
-        if text[p] == '\\' && p+1 < text.len { p += 2; continue; }
-        if text[p] == 96 {
-            let start = p;
-            while p < text.len && text[p] == 96 { p += 1; }
-            let end = md_code_end(text,p,p-start);
-            if end > 0 { p = end; }
-            continue;
+        if end == p+1 { past = end+1; }
+        else if end > p+1 && trim_start(text[p+1..end]).len > 0 {
+            if has_reference(text[p+1..end],refs,labels) { return end+1; }
+            // Avoid trying the same missing name again as a shortcut.
+            rejected = end;
+            return -1;
         }
-        if text[p] == '<' && (missing_tags & 1) == 0 {
-            let n,_ = md_angle(text[p..],missing_tags);
-            if n < 0 { missing_tags |= -n; }
-            if n > 0 { p += n; continue; }
-        }
-        if text[p] == '[' {
-            if stack.len == stack.cap { return -1,-1; }
-            stack.push(p);
-            if text[p-1] == '!' { images += 1; }
-        } else if text[p] == ']' {
-            if stack.len == 0 {
-                let end = md_link_tail(text,at,p,refs,labels);
-                if end > 0 { return p,end; }
-                break;
-            }
-            let start = stack[stack.len-1];
-            stack.pop_n(1);
-            let end = md_link_tail(text,start,p,refs,labels);
-            if text[start-1] == '!' { images -= 1; }
-            else if end > 0 && !image && images == 0 { break; }
-            if end > 0 { p = end; continue; }
-        }
-        p += 1;
     }
-    return -1,-1;
+    if close == rejected || md_label_close(text[..p],at) != close { return -1; }
+    if has_reference(text[at+1..close],refs,labels) { past } else { -1 }
 }
 
 fn md_code_end(text: const u8[:], start: i64, run: i64) -> i64 {

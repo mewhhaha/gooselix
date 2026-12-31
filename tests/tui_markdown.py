@@ -19,6 +19,7 @@ BLOCK_SPACES = "39aa733e6b43778be00efe2dac051a901867ef98b18096d8f486eed5d3886fe9
 REFERENCE_BLOCKS = "ae2b7a55ce2759e0c1dd9ffddb709f6d789f069b0d4f0112d3eb2236b5f04e6e"
 LABELS = "516f6a32e8d422ba31ee1210af156335888425954749653540a34601a53d0200"
 FOLDS = "3419fd220bb21a0b1099a43d2a914e230a2dba1cf61186e0a8039ea9af718985"
+INLINE_LINKS = "6d5fa3e93c110805758e9e89991cf1e1e2827d9834018be30afcf835b55078b4"
 REFERENCE = r"""
 use arc_swap::ArcSwap;
 use helix_core::syntax;
@@ -279,6 +280,42 @@ def reference_labels():
             yield "[" + label + "]\n\n[" + label + "]: /target"
 
 
+def inline_links():
+    labels = (
+        "a", "b", "c", "a[b]", "x ![b](y)", "x [b](y)", "x ![b [a](x)](y)",
+        "![b ![a](x)](y)", "[[b]]", "a [b] c", "a _[b]_ c", "a [b] *c*",
+        "`]`", "`[`", "[b][a]", "\\[", "\\]", "<https://ex.net>", "<b a=']'>x</b>",
+        "_a_", "~b~", "a\nb", "*a\nb*", "[]", "", "[[]]", "a \\![b](x)", "a ![b]",
+    )
+    tails = ("", "(u)", "()", "(<u>)", '(<u>"title")', "(a b)", "[b]", "[a]", "[missing]",
+             "[missing][b]", "[b][]", "[missing](x)", "[]", "[", "[ ", "[ ]", "[ [b] ]", "[a\nb]")
+    for label, tail in itertools.product(labels, tails):
+        for marker in ("[", "![", "\\!["):
+            for extra in ("", "\n\n[a]: /alpha\n[b]: /beta\n[a b]: /gamma"):
+                yield marker + label + "]" + tail + extra
+    for run in (1, 2, 4, 8, 15, 16, 17, 32, 63, 64, 65, 128, 512):
+        for prefix, suffix in (("[", "]"), ("![", "]"), ("![", "](img)"), ("[", "](u)")):
+            for body in ("a", "*b*", "x `abc`", "![x](img)", "[a](link)", "`]`"):
+                yield "[" + prefix * run + body + suffix * run + "](target)"
+
+
+def link_emphasis():
+    for outer in ("*", "_", "~~", "**", "***", "~"):
+        for inner in ("*", "_", "~~", "**", "***", "~"):
+            for name in ("left", "é", "a b", "a *b*", "a_b", "`c`", "<https://a.com>"):
+                for start, close in (("[", "](x)"), ("![", "](img)"), ("[", "][key]")):
+                    for side in (
+                        outer + start + inner + name + inner + close + outer,
+                        outer + start + name + inner + close + outer,
+                        outer + "x " + start + inner + name + close + " end" + inner + outer,
+                        outer + start + name + inner + close + " end" + outer,
+                        outer + start + name + close + inner + " end" + outer,
+                        outer + start + name + inner + close + " end" + inner,
+                        "X" + outer + start + inner + name + close + inner + outer + "Y",
+                    ):
+                        yield side + ("\n\n[key]: /target" if "key" in close else "")
+
+
 def documents(helix):
     paths = subprocess.check_output(["git", "-C", helix, "ls-files", "-z", "*.rs", "*.md"])
     seen = set()
@@ -358,6 +395,7 @@ def main():
             ("heading and block whitespace", itertools.chain(block_spaces(), heading_tails()), BLOCK_SPACES),
             ("reference and nested inline", itertools.chain(reference_blocks(), nested_inline()), REFERENCE_BLOCKS),
             ("reference label", reference_labels(), LABELS),
+            ("inline links", itertools.chain(inline_links(), link_emphasis()), INLINE_LINKS),
         )
         for name, sources, expected in groups:
             corpus = list(enumerate(dict.fromkeys(sources)))

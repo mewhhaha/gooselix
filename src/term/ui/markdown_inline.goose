@@ -6,7 +6,7 @@ import core.chars;
 import view.graphics;
 import term.ui.markdown_links;
 
-enum InlineEvent { Escape, Break, Code, Tag, Auto, Link, Image, Delimiter }
+enum InlineEvent { Escape, Break, Code, Tag, Auto, Link, Image, LinkEnd, Delimiter }
 
 struct InlineToken {
     first: i64,
@@ -42,13 +42,27 @@ fn delimiter_flanks(text: const u8[:], at: i64, past: i64) -> bool,bool {
     return open,close;
 }
 
+struct EmphasisScope { floor: i64[9], length: i64 }
+
 // The same nine search floors as pulldown-cmark's InlineStack. Tildes
 // share one floor, while emphasis runs account for the rule of three.
-fn resolve_emphasis(text: const u8[:], from: i64, tokens: InlineToken[>..]&, pairs: EmphasisPair[>..]&) {
+fn resolve_emphasis(text: const u8[:], tokens: InlineToken[>..]&, pairs: EmphasisPair[>..]&) {
     var stack: PendingDelimiter[>..] = [];
     var floor: i64[9] = [0;9];
-    for i in from..tokens.len {
+    var scopes: EmphasisScope[>..] = [];
+    for i in 0..tokens.len {
         let cur = tokens[i];
+        // Emphasis can surround a link but cannot start inside it
+        // and end outside (or vice versa).
+        if cur.event == InlineEvent.Link || cur.event == InlineEvent.Image {
+            scopes.push(EmphasisScope { floor: floor, length: stack.len });
+            for &limit in floor { limit = stack.len; }
+        } else if cur.event == InlineEvent.LinkEnd {
+            let outer = scopes[scopes.len-1];
+            scopes.pop_n(1);
+            floor = outer.floor;
+            stack.pop_n(stack.len-outer.length);
+        }
         if cur.event != InlineEvent.Delimiter { continue; }
         let open,close = delimiter_flanks(text,cur.first,cur.past);
         let c = text[cur.first];
@@ -96,11 +110,41 @@ fn resolve_emphasis(text: const u8[:], from: i64, tokens: InlineToken[>..]&, pai
     }
 }
 
+// Candidate brackets are kept in source order. The parent index forms
+// the stack of unmatched openers. Only matched links need inline tokens.
+struct LinkOpen { first: i64, past: i64, parent: i64 }
+const LINK_MATCHED = -2;
+
+fn md_insert_links(tokens: InlineToken[>..]&, opens: const LinkOpen[:], count: i64) {
+    if count == 0 { return; }
+    var src = tokens.len;
+    tokens.resize(src+count,InlineToken { first: 0, past: 0, event: InlineEvent.Link, .. });
+    var dest = tokens.len;
+    var i = opens.len;
+    while i > 0 && dest > src {
+        i--;
+        let open = opens[i];
+        if open.parent != LINK_MATCHED { continue; }
+        while src > 0 && tokens[src-1].first > open.first {
+            src--;
+            dest--;
+            tokens[dest] = tokens[src];
+        }
+        let kind = if open.past-open.first == 1 { InlineEvent.Link } else { InlineEvent.Image };
+        dest--;
+        tokens[dest] = InlineToken { first: open.first, past: open.past, event: kind, .. };
+    }
+}
+
 fn inline_tokens(text: const u8[:], refs: const MarkdownReference[:], labels: const u8[:],
                  tokens: InlineToken[>..]&, pairs: EmphasisPair[>..]&) {
-    let first_token = tokens.len;
     var p = 0;
     let links = refs.len > 0 || find(text,"](") >= 0;
+    var opens: LinkOpen[>..] = [];
+    var top = -1;
+    var disabled = -1;
+    var rejected = -1;
+    var count = 0;
     var missing_tags = 0;
     // Unmatched backtick runs of the same length need only one search.
     var misses: i64[..64] = [];
@@ -114,7 +158,7 @@ fn inline_tokens(text: const u8[:], refs: const MarkdownReference[:], labels: co
         if c == '\n' || (c == '\\' && p+1 < text.len && text[p+1] == '\n') {
             var first = p;
             if c == '\n' {
-                let floor = if tokens.len > first_token { tokens[tokens.len-1].past } else { 0 };
+                let floor = if tokens.len > 0 { tokens[tokens.len-1].past } else { 0 };
                 while first > floor && is_space(text[first-1]) { first -= 1; }
             } else { p += 1; }
             p += 1;
@@ -140,13 +184,29 @@ fn inline_tokens(text: const u8[:], refs: const MarkdownReference[:], labels: co
             continue;
         }
         if links && (c == '[' || (c == '!' && p+1 < text.len && text[p+1] == '[')) {
-            let start = if c == '[' { p } else { p+1 };
-            let close,end = markdown_link(text,start,refs,labels,c == '!');
-            if close > p {
-                let kind = if c == '!' { InlineEvent.Image } else { InlineEvent.Link };
-                tokens.push(InlineToken { first: p, past: end, event: kind, value: close, .. });
-                p = end;
-                continue;
+            let next = if c == '[' { p+1 } else { p+2 };
+            opens.push(LinkOpen { first: p, past: next, parent: top });
+            top = opens.len-1;
+            p = next;
+            continue;
+        }
+        if c == ']' && top >= 0 {
+            let i = top;
+            let open = opens[i];
+            top = open.parent;
+            let image = open.past-open.first == 2;
+            if image || open.first > disabled {
+                let end = md_link_tail(text,open.past-1,p,refs,labels,rejected);
+                if end > p {
+                    // A completed link disables all enclosing link
+                    // openers. Images may still contain links or images.
+                    if !image { disabled = p; }
+                    opens[i].parent = LINK_MATCHED;
+                    count++;
+                    tokens.push(InlineToken { first: p, past: end, event: InlineEvent.LinkEnd, .. });
+                    p = end;
+                    continue;
+                }
             }
         }
         if c == '<' && (missing_tags & 1) == 0 {
@@ -161,5 +221,6 @@ fn inline_tokens(text: const u8[:], refs: const MarkdownReference[:], labels: co
         }
         p += 1;
     }
-    resolve_emphasis(text,first_token,tokens,pairs);
+    md_insert_links(tokens,opens,count);
+    resolve_emphasis(text,tokens,pairs);
 }

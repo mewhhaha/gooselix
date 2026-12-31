@@ -125,14 +125,6 @@ fn markdown_entity(value: const u8[:]) -> i64 {
     number
 }
 
-fn inline_markdown(doc: Markdown&, theme: const Theme&, text: const u8[:], base: Style,
-                   indent: i64, open_heading: bool) {
-    var tokens: InlineToken[>..] = [];
-    var pairs: EmphasisPair[>..] = [];
-    var styles: Style[>..] = [];
-    markdown_spans(doc,theme,text,base,0,indent,tokens,pairs,styles,open_heading);
-}
-
 // The fork filters Text events into Code events after a block-level
 // <code> opener. Breaks, inline tags and the Markdown delimiters still
 // follow the usual parser rules, even across intervening block boundaries.
@@ -190,23 +182,19 @@ fn md_code_span(doc: Markdown&, theme: const Theme&, source: const u8[:]) {
     } else { color_code(doc,theme,item,"",style); }
 }
 
-// Link labels may contain nested images. Delimiter matching itself is
-// iterative, so deeply nested emphasis never consumes the call stack.
-recursive fn markdown_spans(doc: Markdown&, theme: const Theme&, text: const u8[:],
-                            base: Style, depth: i64, indent: i64, tokens: InlineToken[>..]&,
-                            pairs: EmphasisPair[>..]&, styles: Style[>..]&, open_heading: bool = false) {
-    if depth >= 16 { md_styled(doc,theme,text,base); return; }
-    let first_token = tokens.len;
-    let first_pair = pairs.len;
-    let first_style = styles.len;
+// Paired link events keep nested images on the same style stack as
+// emphasis. The label contents have already been tokenized once.
+fn inline_markdown(doc: Markdown&, theme: const Theme&, text: const u8[:], base: Style,
+                   indent: i64, open_heading: bool) {
+    var tokens: InlineToken[>..] = [];
+    var pairs: EmphasisPair[>..] = [];
+    var styles: Style[>..] = [];
     inline_tokens(text,doc.references,doc.labels,tokens,pairs);
-    let last_token = tokens.len;
     let normal = get_style(theme,"ui.text");
     var style = base;
     var p = 0;
     var last_break = -1;
-    for i in first_token..last_token {
-        let token = tokens[i];
+    for token in tokens {
         if token.first > p { md_text(doc,theme,text[p..token.first],style); }
         let start = token.first;
         let end = token.past;
@@ -220,7 +208,7 @@ recursive fn markdown_spans(doc: Markdown&, theme: const Theme&, text: const u8[
         if token.event == InlineEvent.Delimiter {
             if token.ends > 0 {
                 styles.pop_n(token.ends);
-                style = if styles.len == first_style { base } else { styles[styles.len-1] };
+                style = if styles.len == 0 { base } else { styles[styles.len-1] };
             }
             md_styled(doc,theme,text[start+token.left..end-token.right],style);
             var pair = token.starts;
@@ -233,8 +221,11 @@ recursive fn markdown_spans(doc: Markdown&, theme: const Theme&, text: const u8[
         } else if token.event == InlineEvent.Code {
             md_code_span(doc,theme,text[start+token.value..end-token.value]);
         } else if token.event == InlineEvent.Link || token.event == InlineEvent.Image {
-            let first = if token.event == InlineEvent.Link { start+1 } else { start+2 };
-            markdown_spans(doc,theme,text[first..token.value],normal,depth+1,indent,tokens,pairs,styles);
+            style = normal;
+            styles.push(style);
+        } else if token.event == InlineEvent.LinkEnd {
+            styles.pop_n(1);
+            style = if styles.len == 0 { base } else { styles[styles.len-1] };
         } else if token.event == InlineEvent.Auto {
             md_styled(doc,theme,text[start+1..end-1],normal);
         } else if token.event == InlineEvent.Break {
@@ -251,14 +242,12 @@ recursive fn markdown_spans(doc: Markdown&, theme: const Theme&, text: const u8[
     // ATX headings extend the last text token up to the closer. If
     // whitespace is all that follows a closing delimiter, code span or
     // entity at the end of the line, there is no final text token.
-    if open_heading && last_token > first_token && trim_start(text[p..]).len == 0 {
-        let last = tokens[last_token-1];
+    if open_heading && tokens.len > 0 && trim_start(text[p..]).len == 0 {
+        let last = tokens[tokens.len-1];
         if last.event == InlineEvent.Code || last.left == last.past-last.first { p = text.len; }
     }
     md_text(doc,theme,text[p..],style,false,open_heading);
     if doc.text.len == last_break && indent == 0 { doc.text.pop_n(1); }
-    tokens.pop_n(tokens.len-first_token);
-    pairs.pop_n(pairs.len-first_pair);
 }
 
 // highlighted_code_block uses normal text beneath a grammar's captures.

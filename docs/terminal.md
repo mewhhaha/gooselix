@@ -810,7 +810,11 @@ to use the latest helper.
   for 3,251 nested list, quote and code block examples, 1,168 cases
   covering block-level `<code>` tags and indentation in lists, 7,260
   heading and whitespace cases, 3,790 link definition and nested
-  inline cases, and 3,925 reference labels. The label tests also check
+  inline cases, 3,925 reference labels and 8,502 inline link and
+  image cases. The inline parser uses a bracket stack, so nested
+  images and links need no recursive label rendering. A matched
+  link disables open links around it and leaves images active.
+  The label tests also check
   all 1,112,064 Unicode scalar values against the case folding used by
   `unicase` 2.7.0. The fork uses this library for reference links only.
   Its three-character mappings emit the third character first.
