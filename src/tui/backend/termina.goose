@@ -81,17 +81,12 @@ fn sgr(out: u8[>..]&, start: i64, code: const u8[:] = "") {
 fn diff_modifiers(out: u8[>..]&, start: i64, before: i64, after: i64) {
     let removed = before & ~after;
     var added = after & ~before;
-    // Intensity and blink have shared reset codes. Restore a surviving
-    // attribute even when its bit was already set in the previous cell.
-    if (removed & (BOLD | DIM)) != 0 {
-        sgr(out,start,"22");
-        added |= after & (BOLD | DIM);
-    }
+    // Intensity and blink have shared reset codes. Like Helix, set only dim
+    // again after a reset. Bold text loses its weight behind a dim cell.
+    if (removed & (BOLD | DIM)) != 0 { sgr(out,start,"22"); }
+    if (removed & BOLD) != 0 { added |= after & DIM; }
     if (removed & ITALIC) != 0 { sgr(out,start,"23"); }
-    if (removed & (SLOW_BLINK | RAPID_BLINK)) != 0 {
-        sgr(out,start,"25");
-        added |= after & (SLOW_BLINK | RAPID_BLINK);
-    }
+    if (removed & (SLOW_BLINK | RAPID_BLINK)) != 0 { sgr(out,start,"25"); }
     if (removed & REVERSED) != 0 { sgr(out,start,"27"); }
     if (removed & HIDDEN) != 0 { sgr(out,start,"28"); }
     if (removed & CROSSED_OUT) != 0 { sgr(out,start,"29"); }
