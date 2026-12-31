@@ -379,6 +379,25 @@ fn quantify(p: Program&, src: const u8[:], flags: i64, child: i64, consumes: boo
     return add_node(p,Node { kind: Kind.Repeat, value: child, low: low, high: high, greedy: greedy, .. });
 }
 
+// An alternation of single characters is a class. Without this, a|b|c in a
+// bounded repetition takes several instructions for each character.
+fn choice_node(p: Program&, arms: i64) -> Node {
+    let choice = Node { kind: Kind.Choice, value: arms, .. };
+    var chain = -1;
+    var flags = -1;
+    var arm = arms;
+    while arm >= 0 && p.error.len == 0 {
+        if p.nodes[arm].value < 0 { return choice; }
+        let node = p.nodes[p.nodes[arm].value];
+        if flags < 0 { flags = node.flags; }
+        if node.kind != Kind.Literal || node.next >= 0 || node.flags != flags ||
+           (node.value > 127 && (flags & ASCII) != 0) { return choice; }
+        chain = member(p,Member { kind: Test.Range, a: node.value, b: node.value, next: chain, .. });
+        arm = p.nodes[arm].next;
+    }
+    return Node { kind: Kind.Class, value: class_union(p,chain), flags: flags, .. };
+}
+
 recursive fn expression(p: Program&, src: const u8[:], inherited: i64, depth: i64) -> i64, i64, bool {
     if depth > MAX_DEPTH { fail(p,"too many nested groups"); return -1,0,false; }
     var flags = inherited;
@@ -394,8 +413,7 @@ recursive fn expression(p: Program&, src: const u8[:], inherited: i64, depth: i6
             if c != '|' && alternatives < 0 { return seq,tree_height(arms),arms.consumes; }
             alternatives = add_node(p,Node { kind: Kind.Sequence, value: seq, next: alternatives, .. });
             if c != '|' {
-                let choice = add_node(p,Node { kind: Kind.Choice, value: alternatives, .. });
-                return choice,tree_height(arms),arms.consumes;
+                return add_node(p,choice_node(p,alternatives)),tree_height(arms),arms.consumes;
             }
             p.at += 1;
             seq = -1;

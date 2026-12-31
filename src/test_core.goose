@@ -733,7 +733,7 @@ fn repeated_capture_tests() {
     // bound leaves one viable start. Each group consumes exactly one
     // scalar on the winning path through many overlapping branches.
     names.clear();
-    for _ in 2048 { names.append("(a|x)"); }
+    for _ in 2048 { names.append("(ab|x)"); }
     assert(hxre::compile(p,names,false,false,err) && p.min_bytes == 2048);
     it = hxre::Iter {};
     var passes = [0;2];

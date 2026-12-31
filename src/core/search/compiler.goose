@@ -39,7 +39,7 @@ recursive fn compile_sequence(p: Program&, head: i64, target: i64, depth: i64 = 
     var continuation = target;
     while id >= 0 && p.error.len == 0 {
         p.work += 1;
-        if p.work > MAX_NODES * 2 { fail_size(p); return -1; }
+        if p.work > 20*MAX_STATES { fail_size(p); return -1; }
         let node = p.nodes[id];
         if node.kind == Kind.Group {
             if node.group > 0 {
@@ -61,7 +61,6 @@ recursive fn compile_sequence(p: Program&, head: i64, target: i64, depth: i64 = 
             }
             continuation = combined;
         } else if node.kind == Kind.Repeat {
-            if node.low > MAX_REPEAT || node.high > MAX_REPEAT { fail_size(p); return -1; }
             let stop = continuation;
             var required = node.low;
             if node.high < 0 {
@@ -76,16 +75,11 @@ recursive fn compile_sequence(p: Program&, head: i64, target: i64, depth: i64 = 
                 if required == 0 {
                     continuation = loop_id;
                     if nullable(p,node.value) {
-                        p.exits += 1;
                         continuation = emit(p,branch(body,stop,node.greedy));
                     }
                 }
                 else { continuation = body; required -= 1; }
             } else {
-                if node.high > node.low {
-                    p.exits += 1;
-                    if node.low == 0 && node.high > 1 { p.exits += 1; }
-                }
                 for _ in node.low..node.high {
                     if p.error.len > 0 { return -1; }
                     let body = compile_sequence(p,node.value,continuation,depth+1);
@@ -170,8 +164,6 @@ fn literal_plan(p: Program&) -> bool {
         pc = skip_saves(p,last.next);
     }
     if p.ops[pc].kind != Kind.Accept { return false; }
-    if !literal_fits(p,flags) { fail_size(p); return false; }
-
     p.literal_flags = flags;
     p.boundaries = boundaries;
     let symbols = scalar || (special && (boundaries != 0 || p.groups.len > 1));
@@ -697,7 +689,6 @@ fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[
     p.wildcard = Wildcard {};
     p.entry = 0;
     p.work = 0;
-    p.exits = 0;
     p.min_bytes = 0;
     p.end_window = -1;
     p.nodes.clear();
@@ -746,6 +737,9 @@ fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[
     if p.error.len == 0 {
         // Ordinary short expressions do not justify allocating a table.
         if p.members.len >= 64 { share_classes(p,src); }
+        if !pattern_fits(p,expression_id) { fail_size(p); }
+    }
+    if p.error.len == 0 {
         let accept = emit(p,Op { kind: Kind.Accept, .. });
         p.entry = compile_sequence(p,expression_id,accept);
     }
@@ -761,11 +755,9 @@ fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[
         for op in p.ops { if (op.flags & BYTE_MATCH) != 0 { p.byte_mode = true; break; } }
     }
     if literal_plan(p) { return true; }
-    if p.error.len > 0 { err.append(p.error); return false; }
     if !outer_captures(p,expression_id) || !alternative_plan(p) {
         if p.members.len > 0 && !compile_classes(p) { err.append(p.error); return false; }
         if !run_plan(p,expression_id) { fixed_run_plan(p); }
-        if !classes_fit(p) { fail_size(p); err.append(p.error); return false; }
         if p.run.atom < 0 && p.ops.len > 16 { p.min_bytes = minimum_bytes(p); }
         if p.end_window == 0 { p.end_window = end_window(p); }
         start_plan(p);
