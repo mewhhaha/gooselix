@@ -1,0 +1,63 @@
+// When Insert mode asks for completions, from helix-term/src/handlers/completion.rs
+// and completion/request.rs. The terminal poll loop owns the deadline.
+namespace editor;
+import os;
+import core.chars;
+import lsp.commands;
+import lsp.completion;
+import term.input;
+import term.keymap;
+import view.document;
+import view.editor;
+
+// Entering Insert mode counts as typing. A word waits for completion-timeout
+// after its last letter, a trigger character hardly at all.
+fn trigger_completion(e: Editor&) {
+    if e.headless || !e.config.auto_completion || e.completion { return; }
+    let at = cursor(e);
+    if svc::completion_character(at) {
+        svc::cancel_completion();
+        e.completion_pos = at;
+        e.completion_due = clock_ns()+5000000;
+        e.completion_fast = true;
+        return;
+    }
+    if !follows_word(active_text(e),at,e.config.trigger_len) { return; }
+    if e.completion_due < 0 {
+        if svc::awaiting_completion() || svc::awaiting_local_completion() { return; }
+        e.completion_pos = at;
+        e.completion_fast = false;
+    }
+    delay_completion(e);
+}
+
+fn delay_completion(e: Editor&) {
+    e.completion_due = clock_ns()+(if e.completion_fast { 5 } else { e.config.completion_timeout })*1000000;
+}
+
+// Deleting a part of the word keeps the pending trigger alive, unless the
+// text that caused it is gone.
+fn text_deleted(e: Editor&) {
+    if e.completion_due < 0 { return; }
+    if cursor(e) < e.completion_pos { e.completion_due = -1; }
+    else { delay_completion(e); }
+}
+
+// Keys that narrow or widen the open menu instead of closing it.
+fn filters(e: Editor&, key: const u8[:]) -> bool {
+    var command: u8[>..] = [];
+    let bound,_ = input_binding(e,key,command);
+    if !bound { return keys::printable(key) >= 0; }
+    command == "delete_char_backward" || command == "delete_char_forward" || command == "delete_word_forward"
+}
+
+// The start of the document satisfies any length.
+fn follows_word(text: const u8[:], at: i64, length: i64) -> bool {
+    var p = at;
+    for _ in length {
+        if p == 0 { return true; }
+        p = hx::prev_char(text,p);
+        if !hx::char_is_word(hx::char_at(text,p)) { return false; }
+    }
+    true
+}

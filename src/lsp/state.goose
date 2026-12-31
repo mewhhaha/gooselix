@@ -75,7 +75,7 @@ fn snippet_selection(ranges: const hx::Range[:]) {
 
 // Only the first literal key after entering a placeholder replaces its
 // default. Motion or an unrelated selection change leaves the text intact.
-fn before_insert(ranges: const hx::Range[:], printable: bool) -> bool {
+fn before_insert(ranges: const hx::Range[:], primary: i64, printable: bool) -> bool {
     if !placeholder_pending { return false; }
     placeholder_pending = false;
     if !printable || !snippet::running(active) || busy() { return false; }
@@ -95,6 +95,7 @@ fn before_insert(ranges: const hx::Range[:], printable: bool) -> bool {
         select(hx::point(stop.anchor - removed));
         removed += stop.head - stop.anchor;
     }
+    result.primary = primary;
     true
 }
 

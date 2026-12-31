@@ -165,6 +165,7 @@ test: check all $(TESTS) $(BUILD)/xtask
 	$(PYTHON) -B tests/services/debug_sessions.py
 	$(PYTHON) -B tests/services/workspace_edits.py
 	$(PYTHON) -B tests/services/language_commands.py
+	$(PYTHON) -B tests/services/completion_menu.py
 	$(PYTHON) -B tests/services/initialize_roots.py
 	$(PYTHON) -B tests/services/save_kinds.py
 	$(PYTHON) -B tests/services/file_watchers.py

@@ -12,6 +12,7 @@ import view.files;
 import view.formatter;
 import view.encoding;
 import term.application.handlers;
+import term.handlers.completion;
 import term.handlers.shell;
 import term.commands.edit;
 import term.commands.global_search;
@@ -154,10 +155,13 @@ fn route_key(e: Editor&, key: const u8[:]) {
         }
     }
     let before = e.revision;
-    e.completion_due = -1;
-    let filter = (waiting || (e.completion && e.completion_selected < 0)) && e.mode == Mode.Insert &&
-                 (keys::character(key) >= 32 || key == "backspace" || key == "C-h");
-    if e.completion { clear_status(e); }
+    let inserting = e.mode == Mode.Insert;
+    let commands = e.insert_commands;
+    if e.completion {
+        clear_status(e);
+        if completion_move(e,key) { return; }
+    }
+    let filter = (waiting || (e.completion && e.completion_selected < 0)) && e.mode == Mode.Insert && filters(e,key);
     if e.completion && !filter && completion_input(e,key) {
         if e.revision != before { sync_services(e); }
         return;
@@ -167,7 +171,7 @@ fn route_key(e: Editor&, key: const u8[:]) {
         // replacing a placeholder, unbound modified characters still can.
         let replace = keys::printable(key) >= 0 && keys::override_index(e.config,"insert",e.prefix,key) < 0 &&
                       keys::lookup("insert",e.prefix,key) < 0;
-        if svc::before_insert(e.ranges,replace) {
+        if svc::before_insert(e.ranges,e.primary,replace) {
             service_result(e);
             sync_services(e);
         }
@@ -189,7 +193,8 @@ fn route_key(e: Editor&, key: const u8[:]) {
     if e.pending_directories.len > 0 { next_directory(e); }
     if !e.headless || e.service_active { sync_services(e); }
     if filter && (waiting || e.completion) {
-        if e.mode == Mode.Insert && before != e.revision {
+        if e.mode == Mode.Insert {
+            if before == e.revision { return; }
             svc::selections(e.ranges,e.primary,false,e.request_count);
             if svc::refilter_completion(cursor(e),waiting) {
                 if !svc::menu_ready() && e.completion {
@@ -203,9 +208,9 @@ fn route_key(e: Editor&, key: const u8[:]) {
         }
         dismiss_completion(e);
     }
-    if !e.headless && e.mode == Mode.Insert && before != e.revision && e.config.auto_completion &&
-       keys::character(key) >= 0 && !e.completion {
-        e.completion_due = clock_ns()+e.config.completion_timeout*1000000;
+    if e.mode == Mode.Insert && (!inserting || before != e.revision) {
+        if !inserting || commands == e.insert_commands { trigger_completion(e); }
+        else { text_deleted(e); }
     }
 }
 

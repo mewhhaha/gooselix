@@ -68,8 +68,20 @@ fn shifted_completion(range: Range, offsets: const CompletionShift[:]) -> Range 
     Range { completion_position(range.start, offsets, false), completion_position(range.end, offsets, true) }
 }
 
+// What an item inserts. A server's textEdit is located: other cursors replace
+// the same text around them. Otherwise each cursor replaces its own word.
+struct CompletionEdit {
+    range: hx::Range, text: const u8[:], snippet: bool = false, located: bool = false,
+}
+
+// The CompletionItemKind and the InsertTextFormat of a snippet.
+const SNIPPET_KIND: i64 = 15;
+const SNIPPET_FORMAT: i64 = 2;
+
 fn completion_edit(doc: Document, item: json::WireNode?, cursor: i64, replace: bool,
-                   offsets: const CompletionShift[:] = []) -> hx::Range, const u8[:] {
+                   offsets: const CompletionShift[:] = []) -> CompletionEdit {
+    let is_snippet = rpc::integer(item, "kind") == SNIPPET_KIND ||
+                     rpc::integer(item, "insertTextFormat") == SNIPPET_FORMAT;
     let edit .= json::member(item, "textEdit");
     let new_text, ok = json::as_string(json::member(edit, "newText"));
     if ok {
@@ -77,12 +89,14 @@ fn completion_edit(doc: Document, item: json::WireNode?, cursor: i64, replace: b
                 else if replace { read_range(json::member(edit, "replace")) }
                 else { read_range(json::member(edit, "insert")) };
         let mapped = lsp_range_to_range(doc, shifted_completion(r, offsets));
-        if mapped.anchor >= 0 { return mapped, new_text; }
+        // An edit outside of the document inserts nothing.
+        if mapped.anchor < 0 { return CompletionEdit { hx::point(-1), "", .. }; }
+        return CompletionEdit { mapped, new_text, is_snippet, true };
     }
     let fallback = find_completion_range(doc.text, replace, cursor);
-    let insert = rpc::string(item, "insertText");
-    if insert.len > 0 { return fallback, insert; }
-    return fallback, rpc::string(item, "label");
+    let insert, given = json::as_string(json::member(item, "insertText"));
+    let text = if given { insert } else { rpc::string(item, "label") };
+    CompletionEdit { fallback, text, is_snippet, false }
 }
 
 fn read_edits(nodes: json::WireNode?, out: TextEdit[>..]&) -> bool {

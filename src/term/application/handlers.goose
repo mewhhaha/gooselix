@@ -174,7 +174,7 @@ fn service_result(e: Editor&) {
         e.prompt_pos = e.prompt.len;
     }
     if svc::result.dismiss_signature && e.popup_title == "Signature help" { e.popup.clear(); }
-    if svc::result.popup.len > 0 { show_popup(e,svc::result.title,svc::result.popup); }
+    if svc::result.popup.len > 0 { show_popup(e,svc::result.popup_title,svc::result.popup); }
     if svc::menu_ready() || svc::result.empty_menu {
         if svc::result.completion {
             if svc::result.empty_menu { dismiss_completion(e); return; }
@@ -227,6 +227,7 @@ fn invoke_service(e: Editor&, cmd: const u8[:], arg: const u8[:]) -> bool {
     // A provider can reply after more typing. Keep the undo checkpoint
     // at its request, before any keys that filtered the pending results.
     if e.mode == Mode.Insert && (cmd == "completion" || cmd == "auto_completion") {
+        e.completion_due = -1;
         completion_point(e);
     }
     let handled = svc::command(cmd,arg,cursor(e),hx::lo(primary),hx::hi(primary));
@@ -247,8 +248,7 @@ fn service_tick(e: Editor&) -> bool {
     }
     if e.completion_due >= 0 && clock_ns() >= e.completion_due {
         e.completion_due = -1;
-        if e.mode == Mode.Insert && !e.completion && e.prompt_kind.len == 0 && e.picker.len == 0 &&
-           svc::completion_trigger(cursor(e),e.config.trigger_len) {
+        if e.mode == Mode.Insert && !e.completion && e.prompt_kind.len == 0 && e.picker.len == 0 {
             let _ = invoke_service(e,"auto_completion","");
             return true;
         }
@@ -269,7 +269,8 @@ fn dismiss_completion(e: Editor&) {
     svc::dismiss();
 }
 
-fn completion_input(e: Editor&, key: const u8[:]) -> bool {
+// Keys that the open menu consumes before the editor sees them.
+fn completion_move(e: Editor&, key: const u8[:]) -> bool {
     // Navigation uses the full set of actions, including off-screen rows.
     let n = svc::menu_count();
     if n < 1 { dismiss_completion(e); return false; }
@@ -299,6 +300,11 @@ fn completion_input(e: Editor&, key: const u8[:]) -> bool {
         svc::retrigger_signature();
         return true;
     }
+    false
+}
+
+// Any other key accepts the selected item or closes the menu.
+fn completion_input(e: Editor&, key: const u8[:]) -> bool {
     // A selected item is committed before the next key is processed. Escape
     // also leaves Insert mode. A preview never reaches the language server.
     if e.completion_selected >= 0 {
@@ -311,6 +317,10 @@ fn completion_input(e: Editor&, key: const u8[:]) -> bool {
         sync_services(e);
         return key == "ret";
     }
+    // Asking again keeps the menu that is already open.
+    var command: u8[>..] = [];
+    let _ = input_binding(e,key,command);
+    if command == "completion" { return true; }
     dismiss_completion(e);
     return false;
 }

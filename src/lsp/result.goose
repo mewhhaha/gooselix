@@ -13,7 +13,7 @@ struct Edit { start: i64, end: i64, a: i64, b: i64 }
 
 root struct Result {
     status: u8[>..] = [], clear_status: bool = false,
-    popup: u8[>..] = [], dismiss_signature: bool = false,
+    popup: u8[>..] = [], popup_title: u8[>..] = [], dismiss_signature: bool = false,
     prompt: u8[>..] = [], prompt_kind: u8[>..] = [],
     yank_register: i64 = '+',
     title: u8[>..] = [],
@@ -50,6 +50,7 @@ fn clear_result() {
     result.status.clear();
     result.clear_status = false;
     result.popup.clear();
+    result.popup_title.clear();
     result.dismiss_signature = false;
     result.prompt.clear();
     result.prompt_kind.clear();
@@ -129,7 +130,8 @@ fn select(r: hx::Range) {
 }
 
 fn show(title: const u8[:], content: const u8[:]) {
-    result.title.append(title);
+    // One poll can deliver a popup and a menu. Each keeps its own title.
+    result.popup_title.append(title);
     result.popup.append(content);
     event::request_redraw(redraw);
 }

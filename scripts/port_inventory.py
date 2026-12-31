@@ -56,7 +56,7 @@ MOVED = {
     "term/events": "term/application event/registry",
     "term/handlers": "term/application/handlers term/terminal",
     "term/handlers/code_action_hint": "lsp/action_hint term/render",
-    "term/handlers/completion": "lsp/completion term/application/handlers",
+    "term/handlers/completion": "term/handlers/completion lsp/completion term/application/handlers",
     "term/handlers/completion/item": "core/completion lsp/completion",
     "term/handlers/completion/path": "lsp/path core/completion stdx/path_pattern",
     "term/handlers/completion/request": "lsp/requests lsp/completion",

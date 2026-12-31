@@ -205,19 +205,14 @@ fn trigger_character(c: Connection, cursor: i64) -> const u8[:] {
     ""
 }
 
-fn completion_trigger(cursor: i64, min_length: i64) -> bool {
+// A character before the cursor that asks for completions by itself.
+fn completion_character(cursor: i64) -> bool {
     if cursor <= 0 || cursor > snapshot_text().len { return false; }
-    var server = false;
     for c in connections {
         if !c.client.focused || !c.client.initialized || !lsp::has_feature(c.client, "completion") { continue; }
         if trigger_character(c, cursor).len > 0 { return true; }
-        if !server && lsp::supports(c.client, req::Completion) { server = true; }
     }
-    if awaiting_completion() { return false; }
-    if paths_enabled() && find(completion::path_prefix(snapshot_text(), cursor), "/") >= 0 { return true; }
-    if !server && !words_enabled() { return false; }
-    let needed = if server { min_length } else { max(min_length, word_threshold()) };
-    enough_words(snapshot_text(), cursor, needed)
+    snapshot_text()[cursor - 1] == '/' && paths_enabled()
 }
 
 fn method_for(name: const u8[:]) -> const u8[:] {
@@ -316,13 +311,17 @@ fn send_request(c: Connection, method: const u8[:], arg: const u8[:],
 }
 
 // Called after editing an unselected completion's filter. Complete lists
-// remain local. Only servers returning isIncomplete receive a new request.
+// remain local. Only servers returning isIncomplete receive a new request,
+// and none does if the edit left the filter alone.
 fn refilter_completion(cursor: i64, waiting: bool = false) -> bool {
+    var before: u8[>..] = [];
+    before.append(filter_text);
     if !change_filter(cursor,waiting) { return false; }
     if !awaiting_completion() { completion_request = CompletionTrigger { buffer.version, focus_view, cursor, cursor }; }
     let fresh = hx::fragment(snapshot_text(), completion::word_edit(snapshot_text(), cursor));
     render_completions(cursor, fresh.len > filter_text.len);
     if menu_count() == 0 && !awaiting_local_completion() { return false; }
+    if fresh == before { return true; }
     for queue in completion_queues {
         if !queue.incomplete { continue; }
         let provider = queue.provider;

@@ -3356,7 +3356,7 @@ fn test_adapter(root: const u8[:]) {
     wait_service("response");
     assert(dap::session().thread == 12 && dap::session().selected == 0);
     issue("dap_variables");
-    assert(svc::result.title == "Variables" && svc::result.popup == "▸ Locals\nvalues: list = [42]");
+    assert(svc::result.popup_title == "Variables" && svc::result.popup == "▸ Locals\nvalues: list = [42]");
     issue("dap_variables");
     var expected: u8[>..] = [];
     for i in 20..29 {
@@ -3815,11 +3815,11 @@ fn test_multiple_providers(directory: const u8[:]) {
 fn test_nested_completions() {
     svc::clear_result();
     svc::update_buffer("/source", "f", "rust", "/", true);
-    svc::insert_completion(1, hx::range(0, 1), "foo(${1:bar}, ${3:baz})$0", true, null);
+    svc::insert_completion(1, hx::range(0, 1), "foo(${1:bar}, ${3:baz})$0", true, true, null);
     assert(svc::result.data == "foo(bar, baz)");
     svc::clear_result();
     svc::update_buffer("/source", "foo(bar, baz)", "rust", "/", false);
-    svc::insert_completion(7, hx::range(4, 7), "print(${1:x})$0", true, null);
+    svc::insert_completion(7, hx::range(4, 7), "print(${1:x})$0", true, true, null);
     assert(svc::result.selections[0] == hx::range(10, 11));
     svc::clear_result();
     svc::update_buffer("/source", "foo(print(x), baz)", "rust", "/", false);
@@ -3827,7 +3827,7 @@ fn test_nested_completions() {
     svc::clear_result();
     assert(svc::tabstop(true, 12) && svc::result.selections[0] == hx::range(14, 17));
     svc::clear_result();
-    assert(svc::before_insert([hx::range(14, 17)], true));
+    assert(svc::before_insert([hx::range(14, 17)], 0, true));
     assert(svc::result.edits.len == 1 && svc::result.edits[0].start == 14 && svc::result.edits[0].end == 17);
     svc::clear_result();
     svc::update_buffer("/source", "foo(print(x), )", "rust", "/", false);
@@ -3836,7 +3836,7 @@ fn test_nested_completions() {
     svc::clear_result();
     svc::update_buffer("/source", "ab ab", "rust", "/", true);
     svc::selections([hx::point(2), hx::point(5)], 1, false, 1);
-    svc::insert_completion(5, hx::range(3, 5), "${1:foo} $1 $0", true, null);
+    svc::insert_completion(5, hx::range(3, 5), "${1:foo} $1 $0", true, true, null);
     assert(svc::result.primary == 2 && svc::result.selections.len == 4);
     svc::clear_result();
     svc::update_buffer("/source", "foo foo  foo foo ", "rust", "/", false);
@@ -3846,7 +3846,7 @@ fn test_nested_completions() {
     // remains in the second snippet and its backward direction is retained.
     svc::update_buffer("/source", "abab\n", "rust", "/", true);
     svc::selections([hx::range(3, 2), hx::range(5, 4)], 1, false, 1);
-    svc::insert_completion(4, hx::range(2, 4), "${1:foo} $1 $0", true, null);
+    svc::insert_completion(4, hx::range(2, 4), "${1:foo} $1 $0", true, true, null);
     assert(svc::result.data == "foo foo foo foo " && svc::result.edits.len == 2);
     assert(svc::result.primary == 2 && svc::result.selections.len == 4);
     assert(svc::result.selections[0] == hx::range(3, 0) && svc::result.selections[2] == hx::range(11, 8));
@@ -3855,13 +3855,13 @@ fn test_nested_completions() {
     // anchor before the replaced word. A point would lose that extent.
     svc::update_buffer("/source", "pr\npr\n", "rust", "/", true);
     svc::selections([hx::range(0, 3), hx::range(3, 6)], 1, false, 1);
-    svc::insert_completion(5, hx::range(3, 5), "print", false, null);
+    svc::insert_completion(5, hx::range(3, 5), "print", false, true, null);
     assert(svc::result.primary == 1 && svc::result.selections.len == 2);
     assert(svc::result.selections[0] == hx::range(0, 6) && svc::result.selections[1] == hx::range(6, 12));
     svc::clear_result();
     svc::update_buffer("/source", "ababa\n", "rust", "/", true);
     svc::selections([hx::point(3), hx::point(5)], 1, false, 1);
-    svc::insert_completion(5, hx::range(2, 5), "foo", false, null);
+    svc::insert_completion(5, hx::range(2, 5), "foo", false, true, null);
     assert(svc::result.edits.len == 1 && svc::result.edits[0].start == 0 && svc::result.edits[0].end == 3);
     assert(svc::result.primary == 0 && svc::result.selections[0] == hx::point(3));
     svc::clear_result();
@@ -4199,7 +4199,7 @@ fn test_document_words() {
     svc::sync("/first.name", "shar", "markdown", "/");
     svc::sync_hidden("/other.name", "sharedword\nsharedword\n", "text", "/");
     assert(svc::word_threshold() == 4);
-    assert(!svc::completion_trigger(3, 2) && svc::completion_trigger(4, 2));
+    assert(svc::enough_words("shared", 2, 4) && !svc::enough_words("sha red", 2, 4) && !svc::enough_words("sha ", 4, 1));
     svc::complete(null, 4, true);
     assert(svc::result.menu == "sharedword\tword" && word_index::count("sharedword") == 2);
     svc::clear_result();
@@ -4726,7 +4726,7 @@ fn test_completion_styles() {
     svc::selections([hx::point(2)], 0, false, 1);
     var nodes: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
-    let root, err = json::parse("[{\"label\":\"pr1\",\"kind\":16,\"documentation\":\"#a0ff0c\"},{\"label\":\"pr2\",\"deprecated\":true},{\"label\":\"pr3\",\"tags\":[7,1]},{\"label\":\"pr4\",\"kind\":16,\"documentation\":{\"value\":\"#010203\"},\"deprecated\":true},{\"label\":\"pr5\",\"kind\":16,\"documentation\":\"#xyzzyz\"}]", nodes, decoded);
+    let root, err = json::parse("[{\"label\":\"pr1\",\"kind\":16,\"documentation\":\"#a0ff0c\"},{\"label\":\"pr2\",\"deprecated\":true},{\"label\":\"pr3\",\"tags\":[7,1]},{\"label\":\"pr4\",\"kind\":16,\"documentation\":{\"kind\":\"markdown\",\"value\":\"#010203\"},\"deprecated\":true},{\"label\":\"pr5\",\"kind\":16,\"documentation\":\"#xyzzyz\"}]", nodes, decoded);
     assert(err.len == 0);
     svc::complete(root, 2);
     assert(svc::result.menu == "pr1\tcolor\npr2\npr3\npr4\tcolor\npr5\tcolor");

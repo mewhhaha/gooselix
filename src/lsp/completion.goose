@@ -52,15 +52,15 @@ fn word_threshold() -> i64 {
     word_minimum
 }
 
+// Counts from the start of the word, including letters after the cursor.
 fn enough_words(text: const u8[:], cursor: i64, needed: i64) -> bool {
-    var p = cursor;
-    var n = 0;
-    while p > 0 && n < needed {
-        p = hx::prev_grapheme(text, p);
-        if !hx::char_is_word(hx::char_at(text, p)) { break; }
-        n++;
+    var p = hx::lo(completion::word_edit(text, cursor));
+    if p == cursor { return false; }
+    for _ in needed {
+        if p >= text.len || !hx::char_is_word(hx::char_at(text, p)) { return false; }
+        p = hx::next_grapheme(text, p);
     }
-    n >= needed
+    true
 }
 
 root struct LocalItems {
@@ -532,7 +532,7 @@ fn primary_forward() -> bool {
 }
 
 fn completion_ranges(cursor: i64, target: hx::Range, out: hx::Range[>..]&, row: i64 = 0,
-                     original: bool = false) -> i64 {
+                     original: bool = false, located: bool = true) -> i64 {
     if row == 2 { path_ranges(cursor, target, out); return target.anchor; }
     // WordEditContext computes each prefix independently. Translating an
     // equal suffix (as for an LSP TextEdit) leaves part of longer prefixes.
@@ -546,19 +546,26 @@ fn completion_ranges(cursor: i64, target: hx::Range, out: hx::Range[>..]&, row: 
         return target.anchor;
     }
     // LSP edits follow Transaction::change_by_selection_ignore_overlapping.
-    // Keep document order, allow touching intervals, and retain the prior
-    // cursor if a preceding replacement has already consumed the primary.
+    // Keep document order and allow touching intervals. If a replacement has
+    // consumed the primary, the cursor before it takes over once another one
+    // follows, else the first cursor.
     var primary = target.anchor;
+    var before = -1;
     var last = 0;
     for r, i in buffer.ranges {
         let at = hx::cursor(snapshot_text(), r);
-        let candidate = if i == buffer.primary { target } else {
+        let candidate = if i == buffer.primary { target }
+                        else if !located { lsp::find_completion_range(snapshot_text(), replace_completion, at) } else {
             lsp::completion_range(snapshot_text(), cursor, target, replace_completion, at)
         };
         if candidate.anchor < last {
-            if i == buffer.primary && out.len > 0 { primary = out[out.len - 1].anchor; }
+            if i == buffer.primary && out.len > 0 {
+                primary = out[0].anchor;
+                before = out[out.len - 1].anchor;
+            }
             continue;
         }
+        if before >= 0 { primary = before; before = -1; }
         out.push(if original { r } else { candidate });
         last = candidate.head;
     }
@@ -632,10 +639,10 @@ fn completion_preview(index: i64, out: u8[>..]&, edits: Edit[>..]&, selections: 
     for c in connections {
         if c.client.id == item.provider && c.client.initialized { doc.encoding = c.client.encoding; break; }
     }
-    let target, text = lsp::completion_edit(doc, value, item.index, replace_completion, completion_offsets(item.provider));
-    let primary = completion_ranges(item.index, target, ranges);
-    render_preview(ranges, text, rpc::integer(value, "insertTextFormat") == 2, primary, out, edits,
-                   selections, select_stops)
+    let edit = lsp::completion_edit(doc, value, item.index, replace_completion, completion_offsets(item.provider));
+    if edit.range.anchor < 0 { return -1; }
+    let primary = completion_ranges(item.index, edit.range, ranges, 0, false, edit.located);
+    render_preview(ranges, edit.text, edit.snippet, primary, out, edits, selections, select_stops)
 }
 
 fn completion_preview(index: i64, out: u8[>..]&, edits: Edit[>..]&) -> i64 {
@@ -653,7 +660,7 @@ fn completion_preview(index: i64, out: u8[>..]&) -> i64, i64 {
     return e.start, e.end;
 }
 
-fn insert_completion(cursor: i64, target: hx::Range, text: const u8[:], is_snippet: bool,
+fn insert_completion(cursor: i64, target: hx::Range, text: const u8[:], is_snippet: bool, located: bool,
                      extra: json::WireNode?, row: i64 = 0, provider: i64 = -1,
                      budget: hx::EditBudget = hx::EditBudget {}) {
     // A single replacement can expand at every cursor. Keep the entire
@@ -682,7 +689,8 @@ fn insert_completion(cursor: i64, target: hx::Range, text: const u8[:], is_snipp
         }
     }
     var ranges: hx::Range[>..] = [];
-    let primary = completion_ranges(cursor, target, ranges, row);
+    let primary = if target.anchor < 0 { -1 }
+                  else { completion_ranges(cursor, target, ranges, row, false, located) };
     var edits: Insertion[>..] = [];
     let max_edits = limit / 32 - edit_start;
     if ranges.len > max_edits { failure = hx::EditFailure.Changes; return; }
@@ -749,8 +757,8 @@ fn insert_completion(cursor: i64, target: hx::Range, text: const u8[:], is_snipp
     if inserted.stops.len == 0 && buffer.ranges.len > 0 {
         if buffer.ranges.len > limit / 32 - first { failure = hx::EditFailure.Selection; return; }
         var original: hx::Range[>..] = [];
-        if row == 0 && ranges.len != buffer.ranges.len {
-            let _ = completion_ranges(cursor, target, original, row, true);
+        if row == 0 && ranges.len > 0 && ranges.len != buffer.ranges.len {
+            let _ = completion_ranges(cursor, target, original, row, true, located);
         } else {
             original.append(buffer.ranges);
             result.primary = buffer.primary;
@@ -794,11 +802,11 @@ fn insert_completion(cursor: i64, target: hx::Range, text: const u8[:], is_snipp
 
 fn apply_completion(item: json::WireNode?, cursor: i64, provider: i64 = -1,
                     budget: hx::EditBudget = hx::EditBudget {}) {
-    let target, text = lsp::completion_edit(document(), item, cursor, replace_completion, completion_offsets(provider));
-    insert_completion(cursor, target, text, rpc::integer(item, "insertTextFormat") == 2,
+    let edit = lsp::completion_edit(document(), item, cursor, replace_completion, completion_offsets(provider));
+    insert_completion(cursor, edit.range, edit.text, edit.snippet, edit.located,
                       json::member(item, "additionalTextEdits"), 0, provider, budget);
 }
 
 fn local_completion(item: Item, label: const u8[:], budget: hx::EditBudget = hx::EditBudget {}) {
-    insert_completion(item.index, hx::range(item.start, item.end), label, false, null, item.row, -1, budget);
+    insert_completion(item.index, hx::range(item.start, item.end), label, false, true, null, item.row, -1, budget);
 }

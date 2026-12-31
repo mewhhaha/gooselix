@@ -13,6 +13,7 @@ import stdx.order;
 import lsp.position_cache;
 import core.completion;
 import lsp_types.completion;
+import lsp_types.responses;
 import tui.text;
 
 struct Response { provider: i64, value: json::WireNode? }
@@ -291,16 +292,20 @@ fn prepare_options(c: Connection, array: i64, payload: const u8[:], cursor: i64,
     let limit = unix::document_limit();
     while completion_batch.next >= 0 {
         let item .= incoming::node(completion_batch.next);
-        let label = rpc::string(item, "label");
-        if label.len > 0 {
-            let wire = incoming::array_item(payload, completion_batch.ordinal);
-            let room = label.len + rpc::string(item, "filterText").len + rpc::string(item, "sortText").len;
-            if staged_options.len >= limit / 128 || staged_data.len + wire.len + room > limit {
-                completion_batch.overflow = true;
-                break;
-            }
-            staged_options.push(cache_option(staged_data, item, label, 0, false, wire));
+        if !lsp::completion_item(item) {
+            staged_options.clear();
+            staged_data.clear();
+            completion_batch.next = -1;
+            break;
         }
+        let label = rpc::string(item, "label");
+        let wire = incoming::array_item(payload, completion_batch.ordinal);
+        let room = label.len + rpc::string(item, "filterText").len + rpc::string(item, "sortText").len;
+        if staged_options.len >= limit / 128 || staged_data.len + wire.len + room > limit {
+            completion_batch.overflow = true;
+            break;
+        }
+        staged_options.push(cache_option(staged_data, item, label, 0, false, wire));
         completion_batch.next = incoming::following(completion_batch.next);
         completion_batch.ordinal++;
         if (completion_batch.ordinal & 63) == 0 && clock_ns() >= deadline_ns { return false; }
@@ -402,8 +407,8 @@ fn cache_response(queue: CompletionQueue&, source: Response, cursor: i64) -> boo
     var items: CachedCompletion[>..] = [];
     var item .= rpc::first(list);
     while item {
-        let label = rpc::string(item, "label");
-        if label.len > 0 { items.push(cache_option(data,item,label)); }
+        if !lsp::completion_item(item) { items.clear(); break; }
+        items.push(cache_option(data,item,rpc::string(item,"label")));
         item .= item.next;
     }
     var order = ordering::Order {};
@@ -448,7 +453,7 @@ fn change_filter(cursor: i64, waiting: bool = false) -> bool {
     if !filter_active() && !(waiting && menu.version == filter_version) { return false; }
     if cursor <= 0 || cursor > snapshot_text().len || filter_version == buffer.version { return false; }
     let prefix = hx::fragment(snapshot_text(), completion::word_edit(snapshot_text(), cursor));
-    if prefix.len == 0 || prefix == filter_text ||
+    if prefix.len == 0 ||
         (!starts_with(prefix, filter_text) && !starts_with(filter_text, prefix)) { return false; }
     // A provider with an incomplete list may have a newer base revision.
     // Validate every provider before advancing any of them.

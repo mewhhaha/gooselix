@@ -105,8 +105,9 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
             var ranges: hx::Range[>..] = [];
             let selected = svc::completion_preview(e.completion_selected,replacement,edits,ranges);
             if edits.len > 0 {
+                // The fork edits the document for a preview.
                 tui::draw_completion_view(f,node.area,e.tree.nodes[view].vp,active_text(e),e.ranges,e.primary,
-                                           file,mode_name(e.mode),modified,true,opts,edits,replacement,ranges,selected,doc.path);
+                                           file,mode_name(e.mode),true,true,opts,edits,replacement,ranges,selected,doc.path);
                 return;
             }
         }

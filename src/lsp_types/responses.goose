@@ -1,4 +1,4 @@
-// Response types from helix-lsp-types/src/lib.rs, hover.rs, document_symbols.rs,
+// Response types from helix-lsp-types/src/lib.rs, completion.rs, hover.rs, document_symbols.rs,
 // document_highlight.rs, document_link.rs, color.rs, inlay_hint.rs, rename.rs,
 // code_action.rs and workspace_symbols.rs.
 // One malformed entry fails the whole response, as in the Rust deserializer.
@@ -53,6 +53,27 @@ fn listed(form: Listing, item: json::WireNode?) -> bool {
     }
     let place .= json::member(item,"location");
     optional_text(item,"containerName") && required_text(place,"uri") && range_field(place,"range")
+}
+
+fn optional_number(record: json::WireNode?, key: const u8[:]) -> bool {
+    let value .= json::member(record,key);
+    let _,number = json::as_i64(value);
+    number || !rpc::nonnull(value)
+}
+
+fn documentation(value: json::WireNode?) -> bool {
+    let kind = rpc::string(value,"kind");
+    rpc::string_field(value) || ((kind == "markdown" || kind == "plaintext") && required_text(value,"value"))
+}
+
+// Only the fields that the menu shows are checked. The others stay encoded
+// until the item is previewed or accepted.
+fn completion_item(item: json::WireNode?) -> bool {
+    let tags .= json::member(item,"tags");
+    required_text(item,"label") && optional_text(item,"filterText") && optional_text(item,"sortText") &&
+        optional_number(item,"kind") && rpc::bool_field(json::member(item,"deprecated")) &&
+        rpc::bool_field(json::member(item,"preselect")) && documentation(json::member(item,"documentation")) &&
+        (!rpc::nonnull(tags) || rpc::array(tags))
 }
 
 fn marked_string(value: json::WireNode?) -> bool {

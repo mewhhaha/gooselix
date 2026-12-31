@@ -2191,6 +2191,7 @@ enable = {str(enabled).lower()}
 
     def test_signature_overloads(self):
         self.env["DELAY_SIGNATURE"] = "1"
+        self.file("config/helix/config.toml", b"[editor]\nauto-completion=false\n")
         self.begin()
         self.send(b"A(")
         self.expect(b"SIGNATURE")
