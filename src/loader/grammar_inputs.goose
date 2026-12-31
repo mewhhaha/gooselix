@@ -45,7 +45,15 @@ fn is_source(extension: const u8[:]) -> bool {
     false
 }
 
-fn unreadable(name: const u8[:]) -> bool { print("Cannot read grammar input ",name); false }
+// One write per message keeps those of parallel workers apart.
+fn complain(what: const u8[:], detail: const u8[:]) -> bool {
+    var line: u8[>..] = [];
+    format(line,what,detail,"\n");
+    write_stdout(line);
+    false
+}
+
+fn unreadable(name: const u8[:]) -> bool { complain("Cannot read grammar input ",name) }
 
 fn collect_inputs(inputs: Inputs&) -> bool {
     var dir: u8[>..] = [];
