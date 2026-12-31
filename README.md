@@ -4,7 +4,7 @@ Gooselix is a Linux terminal editor written in [Goose](https://github.com/mewhha
 
 ## Get started
 
-On Linux x86-64, install GNU Make, Python 3.11+, curl, and tar. From the repository root, run
+On Linux x86-64, install GNU Make, curl and tar. From the repository root, run
 
 ```sh
 make bootstrap
@@ -85,6 +85,8 @@ Edits reach disk through write commands. Commands in `--keys` can execute progra
 
 ## Development
 
+The tests need Python 3.11 or newer. Run a single suite by its path, as in `make tests/cli.py`.
+
 | Command | What it checks |
 | --- | --- |
 | `make check` | Goose type checking |
@@ -93,7 +95,7 @@ Edits reach disk through write commands. Commands in `--keys` can execute progra
 | `make xtask ARGS="query-check rust python"` | Compile checkout queries using installed grammars |
 | `make xtask ARGS="indent-check rust python"` | Check reindentation and typing against the original fixtures |
 | `make xtask ARGS="highlight-check rust python"` | Verify exact syntax highlight names in the original fixtures |
-| `make -j2 test` | Core, editor, rendering, real terminal sessions, files, local Git, LSP, DAP and review tests |
+| `make -j4 test` | Core, editor, rendering, real terminal sessions, files, local Git, LSP, DAP and review tests |
 | `python3 -B tests/helix.py -v movement` | Detailed replay of selected upstream integration fixtures after building `build/test_cases` |
 | `make test-buffers` | Replay [12,374 file sessions](docs/porting.md#file-backed-comparisons) covering panes, reads, saves, moves, encodings and EditorConfig |
 | `make bench-words` | Compare serial and parallel word completion on 150,000 distinct words |

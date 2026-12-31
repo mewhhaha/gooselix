@@ -34,18 +34,20 @@ VARIANTS := $(BUILD)/native $(PGO)/instrumented $(PGO)
 
 .PHONY: FORCE all xtask docgen bootstrap clean check run test test-buffers bench-words bench-completions bench-cursor bench-latency test-large test-limits test-grammars test-grammars-extended test-grammars-all install
 .DELETE_ON_ERROR:
+# Keep the modules so a second test run has nothing to compile.
+.PRECIOUS: $(BUILD)/test_%.wasm
 all: $(BUILD)/gooselix $(BUILD)/hx
 
 bootstrap:
-	$(PYTHON) -B scripts/bootstrap.py
+	scripts/bootstrap.sh
 
 $(BUILD):
 	mkdir -p $@
 
 # Keep the editor's size check in sync with --wasm-stack-reserve. The
 # generator updates the timestamp only if the generated program changed.
-$(BUILD)/host-src/entry.goose: host/$(HOST).goose scripts/host.py Makefile FORCE
-	@$(PYTHON) -B scripts/host.py $< "$(STACK_RESERVE)" $@
+$(BUILD)/host-src/entry.goose: host/$(HOST).goose scripts/host.sh Makefile FORCE
+	@scripts/host.sh $< "$(STACK_RESERVE)" $@
 
 $(BUILD)/host.wasm: $(BUILD)/host-src/entry.goose host/$(HOST)/sys.goose host/linux.goose host/process.goose Makefile
 	cp -R host/$(HOST) host/linux.goose host/process.goose $(BUILD)/host-src/
@@ -89,106 +91,69 @@ check:
 run: $(BUILD)/gooselix
 	$< $(ARGS)
 
-test: check all $(TESTS) $(BUILD)/xtask
-	$(BUILD)/xtask $(RUN_FLAGS) docgen --check
-	$(BUILD)/xtask $(RUN_FLAGS) theme-check
-	GOOSELIX_XTASK="$(abspath $(BUILD)/xtask)" $(PYTHON) -B tests/xtask.py
-	@set -e; for t in $(UNITS); do $(BUILD)/test_$$t $(RUN_FLAGS); done
-	$(PYTHON) -B tests/pgo.py
-	$(PYTHON) -B tests/history_changes.py --binary $(BUILD)/test_snapshot
-	$(PYTHON) -B tests/core_walk.py
-	$(PYTHON) -B tests/editorconfig.py --binary $(BUILD)/test_core_walk
-	$(PYTHON) -B tests/workspace_trust.py --binary $(BUILD)/test_core_walk
-	$(PYTHON) -B tests/core_parity.py
-	$(PYTHON) -B tests/core_branch_search.py
-	$(PYTHON) -B tests/search_commands.py
-	$(PYTHON) -B tests/core_prompt.py
-	$(PYTHON) -B tests/core_workspace.py
-	$(PYTHON) -B tests/windows.py
-	$(PYTHON) -B tests/unicode_editing.py
-	$(PYTHON) -B tests/configuration.py --binary $(BUILD)/test_config
-	$(PYTHON) -B tests/config_errors.py
-	$(PYTHON) -B tests/language_config.py --binary $(BUILD)/test_language_config
-	$(PYTHON) -B tests/grammar_config.py --binary $(BUILD)/test_grammar
-	$(PYTHON) -B tests/lsp_roots.py --binary $(BUILD)/test_language_config
-	$(PYTHON) -B tests/language_detection.py --binary $(BUILD)/test_languages
-	$(PYTHON) -B tests/query_inheritance.py --binary $(BUILD)/test_tree_sitter
-	$(PYTHON) -B tests/tree_sitter_core.py --binary $(BUILD)/test_parser_core
-	$(PYTHON) -B tests/tree_sitter_scanner.py --binary $(BUILD)/test_scanner
-	$(PYTHON) -B tests/tree_sitter_query.py --binary $(BUILD)/test_query
-	$(PYTHON) -B tests/tree_sitter_worker.py --binary $(BUILD)/test_worker
-	$(PYTHON) -B tests/keys.py
-	$(PYTHON) -B tests/debug_text.py
-	$(PYTHON) -B tests/codecs.py
-	$(PYTHON) -B tests/detect_encoding.py
-	$(PYTHON) -B tests/paths.py
-	$(PYTHON) -B tests/tui_cursor.py
-	$(PYTHON) -B tests/tui_color.py
-	$(PYTHON) -B tests/tui_cursor_frames.py
-	$(PYTHON) -B tests/tui_themes.py
-	$(PYTHON) -B tests/tui_aliases.py
-	$(PYTHON) -B tests/tui_formatter.py
-	$(PYTHON) -B tests/tui_markdown.py
-	$(PYTHON) -B tests/tui_entities.py
-	$(PYTHON) -B tests/helix.py
-	$(PYTHON) -B tests/cli.py
-	$(PYTHON) -B tests/health.py --quick --binary $(BUILD)/hx
-	$(PYTHON) -B tests/grammars.py
-	$(PYTHON) -B tests/startup.py
-	$(PYTHON) -B tests/exit_status.py
-	$(PYTHON) -B tests/shell.py
-	$(PYTHON) -B tests/workspace_sessions.py
-	$(PYTHON) -B tests/picker_paths.py
-	GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/test_services)" $(PYTHON) -B tests/path_completion.py
-	$(PYTHON) -B tests/buffers.py --quick
-	$(PYTHON) -B tests/permissions.py
-	$(PYTHON) -B tests/repeat.py
-	$(PYTHON) -B tests/language_editing.py
-	GOOSELIX_WRITER_BIN="$(abspath $(BUILD)/test_writer)" $(PYTHON) -B tests/writes.py
-	$(PYTHON) -B tests/terminal.py
-	$(PYTHON) -B tests/tui_protocol.py
-	$(PYTHON) -B tests/frames.py
-	$(PYTHON) -B tests/prompt_paths.py
-	$(PYTHON) -B tests/lsp_types.py
-	$(PYTHON) -B tests/dap_types.py --binary $(BUILD)/test_dap_types
-	$(PYTHON) -B tests/lsp_arguments.py --binary $(BUILD)/test_services
-	$(PYTHON) -B tests/lsp_files.py --binary $(BUILD)/test_services
-	$(PYTHON) -B tests/lsp_progress.py --binary $(BUILD)/test_services
-	$(PYTHON) -B tests/lsp_client_requests.py --binary $(BUILD)/test_services
-	GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/test_services)" $(PYTHON) -B tests/dap_commands.py
-	GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/test_services)" $(PYTHON) -B tests/dap_templates.py
-	GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/test_services)" $(PYTHON) -B tests/dap_progress.py
-	GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/test_services)" $(PYTHON) -B tests/dap_threads.py
-	GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/test_services)" $(PYTHON) -B tests/dap_breakpoints.py
-	GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/test_services)" $(PYTHON) -B tests/dap_positions.py
-	GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/test_services)" $(PYTHON) -B tests/dap_variables.py
-	GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/test_services)" $(PYTHON) -B tests/dap_packets.py
-	$(PYTHON) -B tests/services/words.py
-	$(PYTHON) -B tests/services/hunks.py
-	$(PYTHON) -B tests/services/diagnostic_sources.py
-	$(PYTHON) -B tests/services/git_filters.py --binary $(BUILD)/test_store
-	$(PYTHON) -B tests/services/git_store.py --binary $(BUILD)/test_store
-	$(PYTHON) -B tests/services/git_library.py --binary $(BUILD)/test_git
-	$(PYTHON) -B tests/services/git_clean.py --binary $(BUILD)/test_git
-	$(PYTHON) -B tests/services/rename_similarity.py --binary $(BUILD)/test_git
-	$(PYTHON) -B tests/services/snippets.py
-	$(PYTHON) -B tests/services/integration.py
-	$(PYTHON) -B tests/services/debug_sessions.py
-	$(PYTHON) -B tests/services/workspace_edits.py
-	$(PYTHON) -B tests/services/language_commands.py
-	$(PYTHON) -B tests/services/completion_menu.py
-	$(PYTHON) -B tests/services/initialize_roots.py
-	$(PYTHON) -B tests/services/save_kinds.py
-	$(PYTHON) -B tests/services/file_watchers.py
-	$(PYTHON) -B tests/services/diagnostic_positions.py
-	$(PYTHON) -B tests/services/yank_diagnostic.py
-	$(PYTHON) -B tests/services/workspace_commands.py
-	$(PYTHON) -B tests/services/editor.py
-	$(PYTHON) -B tests/services/history_steps.py
-	$(PYTHON) -B tests/services/transactions.py
-	$(PYTHON) -B tests/services/bursts.py
-	$(PYTHON) -B tests/services/resource_sequences.py
-	$(PYTHON) -B tests/services/review.py --editor $(BUILD)/hx
+# Each suite is a target of its own, so `make -j4 test` runs several at once and
+# `make tests/cli.py` runs one. SUITE_ARGS holds the arguments each needs.
+SUITES := tests/xtask.py tests/pgo.py tests/history_changes.py tests/core_walk.py tests/editorconfig.py \
+          tests/workspace_trust.py tests/core_parity.py tests/core_branch_search.py tests/search_commands.py \
+          tests/core_prompt.py tests/core_workspace.py tests/windows.py tests/unicode_editing.py \
+          tests/configuration.py tests/config_errors.py tests/language_config.py tests/grammar_config.py \
+          tests/lsp_roots.py tests/language_detection.py tests/query_inheritance.py \
+          tests/tree_sitter_core.py tests/tree_sitter_scanner.py tests/tree_sitter_query.py \
+          tests/tree_sitter_worker.py tests/keys.py tests/debug_text.py tests/codecs.py \
+          tests/detect_encoding.py tests/paths.py tests/tui_cursor.py tests/tui_color.py \
+          tests/tui_cursor_frames.py tests/tui_themes.py tests/tui_aliases.py tests/tui_formatter.py \
+          tests/tui_markdown.py tests/tui_entities.py tests/helix.py tests/cli.py tests/health.py \
+          tests/grammars.py tests/startup.py tests/exit_status.py tests/shell.py tests/workspace_sessions.py \
+          tests/picker_paths.py tests/path_completion.py tests/buffers.py tests/permissions.py \
+          tests/repeat.py tests/language_editing.py tests/writes.py tests/terminal.py tests/tui_protocol.py \
+          tests/frames.py tests/prompt_paths.py tests/lsp_types.py tests/dap_types.py tests/lsp_arguments.py \
+          tests/lsp_files.py tests/lsp_progress.py tests/lsp_client_requests.py tests/dap_commands.py \
+          tests/dap_templates.py tests/dap_progress.py tests/dap_threads.py tests/dap_breakpoints.py \
+          tests/dap_positions.py tests/dap_variables.py tests/dap_packets.py tests/services/words.py \
+          tests/services/hunks.py tests/services/diagnostic_sources.py tests/services/git_filters.py \
+          tests/services/git_store.py tests/services/git_library.py tests/services/git_clean.py \
+          tests/services/rename_similarity.py tests/services/snippets.py tests/services/integration.py \
+          tests/services/debug_sessions.py tests/services/workspace_edits.py \
+          tests/services/language_commands.py tests/services/completion_menu.py \
+          tests/services/initialize_roots.py tests/services/save_kinds.py tests/services/file_watchers.py \
+          tests/services/diagnostic_positions.py tests/services/yank_diagnostic.py \
+          tests/services/workspace_commands.py tests/services/editor.py tests/services/history_steps.py \
+          tests/services/transactions.py tests/services/bursts.py tests/services/resource_sequences.py \
+          tests/services/review.py
+UNIT_RUNS := $(addprefix run-,$(UNITS))
+.PHONY: $(SUITES) $(UNIT_RUNS) test-registry
+tests/history_changes.py: SUITE_ARGS = --binary $(BUILD)/test_snapshot
+tests/editorconfig.py tests/workspace_trust.py: SUITE_ARGS = --binary $(BUILD)/test_core_walk
+tests/configuration.py: SUITE_ARGS = --binary $(BUILD)/test_config
+tests/language_config.py tests/lsp_roots.py: SUITE_ARGS = --binary $(BUILD)/test_language_config
+tests/grammar_config.py: SUITE_ARGS = --binary $(BUILD)/test_grammar
+tests/language_detection.py: SUITE_ARGS = --binary $(BUILD)/test_languages
+tests/query_inheritance.py: SUITE_ARGS = --binary $(BUILD)/test_tree_sitter
+tests/tree_sitter_core.py: SUITE_ARGS = --binary $(BUILD)/test_parser_core
+tests/tree_sitter_scanner.py: SUITE_ARGS = --binary $(BUILD)/test_scanner
+tests/tree_sitter_query.py: SUITE_ARGS = --binary $(BUILD)/test_query
+tests/tree_sitter_worker.py: SUITE_ARGS = --binary $(BUILD)/test_worker
+tests/health.py: SUITE_ARGS = --quick --binary $(BUILD)/hx
+tests/buffers.py: SUITE_ARGS = --quick
+tests/dap_types.py: SUITE_ARGS = --binary $(BUILD)/test_dap_types
+tests/lsp_arguments.py tests/lsp_files.py tests/lsp_progress.py tests/lsp_client_requests.py: SUITE_ARGS = --binary $(BUILD)/test_services
+tests/services/git_filters.py tests/services/git_store.py: SUITE_ARGS = --binary $(BUILD)/test_store
+tests/services/git_library.py tests/services/git_clean.py tests/services/rename_similarity.py: SUITE_ARGS = --binary $(BUILD)/test_git
+tests/services/review.py: SUITE_ARGS = --editor $(BUILD)/hx
+SUITE_ENV := GOOSELIX_XTASK="$(abspath $(BUILD)/xtask)" GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/test_services)" \
+             GOOSELIX_WRITER_BIN="$(abspath $(BUILD)/test_writer)"
+
+$(SUITES): all $(TESTS) $(BUILD)/xtask
+	$(SUITE_ENV) $(PYTHON) -B $@ $(SUITE_ARGS)
+
+$(UNIT_RUNS): run-%: $(BUILD)/test_%
+	$< $(RUN_FLAGS)
+
+test-registry: $(BUILD)/xtask
+	$< $(RUN_FLAGS) docgen --check
+	$< $(RUN_FLAGS) theme-check
+
+test: check test-registry $(UNIT_RUNS) $(SUITES)
 
 LARGE_MIB ?= $(if $(filter aarch64,$(ARCH)),32,96)
 test-limits:
