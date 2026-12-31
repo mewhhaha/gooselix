@@ -187,6 +187,7 @@ const HEADER = 16;
 const LEAST_BLOCK = 32;
 const LIVE = 0x5eed;
 const FREED = 0xdead;
+const UNWRITTEN: u8 = 0xfe;
 const FRESH_SIZE = 1 << 20;
 
 // Where the blocks of the running scan start, or past all memory.
@@ -214,7 +215,9 @@ fn is_block(s: const Scanner&, at: i64, mark: i64) -> bool {
     get_64(at-8) == mark && capacity >= LEAST_BLOCK && capacity <= s.top-at
 }
 
-// Zero if the heap is full, as malloc has it.
+// Zero if the heap is full, as malloc has it. The bytes of a block are not
+// zero, as they hardly are in C. The scanner of cmake reads its state before
+// it writes it, and would take a zero there for an open bracket argument.
 fn allocate(s: Scanner&, size: i64) -> i64 {
     if size < 0 || size > MEMORY { return 0; }
     if s.top-fresh() > FRESH_SIZE { settle(s); }
@@ -225,6 +228,7 @@ fn allocate(s: Scanner&, size: i64) -> i64 {
     if !is_fresh && known != 0 && is_block(s,known,FREED) && get_64(known-HEADER) >= capacity {
         s.free[class] = get_64(known);
         set_64(known-8,LIVE);
+        fill(memory[known..known+capacity],UNWRITTEN);
         return known;
     }
     let at = s.top+HEADER;
@@ -232,6 +236,7 @@ fn allocate(s: Scanner&, size: i64) -> i64 {
     grow(s,at+capacity);
     set_64(at-HEADER,capacity);
     set_64(at-8,LIVE);
+    fill(memory[at..at+capacity],UNWRITTEN);
     at
 }
 

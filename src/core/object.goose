@@ -26,6 +26,7 @@ fn expand_selection(text: const u8[:], r: Range, revision: i64 = -1) -> Range {
     var local = true;
     while true {
         let nodes = cursor_tree(text,layer,lo(r));
+        if nodes.len == 0 { return r; }
         var n = if local { covering_node(nodes,lo(r),hi(r),false) } else { 0 };
         while n > 0 && nodes[n].start == lo(r) && nodes[n].end == hi(r) { n = nodes[n].parent; }
         if n > 0 || nodes[n].start != lo(r) || nodes[n].end != hi(r) || layer <= 0 {
@@ -41,13 +42,14 @@ fn shrink_selection(text: const u8[:], r: Range, revision: i64 = -1) -> Range {
     prepare_object_cache(text,revision);
     var layer = layer_for_object_range(lo(r),hi(r));
     let nodes = cursor_tree(text,layer,lo(r));
+    if nodes.len == 0 { return r; }
     let n = covering_node(nodes,lo(r),hi(r),false);
     let node = nodes[n];
     let direct = if node.first >= 0 { nodes[node.first] } else { node };
     var sub = cursor_child_layer(layer,node);
     if sub >= 0 {
         let child = cursor_tree(text,sub,node.start);
-        if sub != layer { return node_range(child[0],r.head >= r.anchor); }
+        if sub != layer && child.len > 0 { return node_range(child[0],r.head >= r.anchor); }
     }
     return node_range(direct,r.head >= r.anchor);
 }
@@ -56,6 +58,7 @@ fn select_sibling(text: const u8[:], r: Range, forward: bool, revision: i64 = -1
     prepare_object_cache(text,revision);
     var layer = layer_for_object_range(lo(r),hi(r));
     let nodes = cursor_tree(text,layer,lo(r));
+    if nodes.len == 0 { return r; }
     var n = covering_node(nodes,lo(r),hi(r),false);
     while n > 0 {
         let sibling = if forward { nodes[n].next } else { nodes[n].prev };
@@ -65,7 +68,8 @@ fn select_sibling(text: const u8[:], r: Range, forward: bool, revision: i64 = -1
     if layer > 0 {
         layer = 0;
         let root = cursor_tree(text,layer,lo(r));
-        return node_range(root[0],forward);
+        if root.len > 0 { return node_range(root[0],forward); }
+        return r;
     }
     return node_range(nodes[0],forward);
 }
@@ -75,6 +79,7 @@ fn child_ranges(text: const u8[:], r: Range, siblings: bool, result: Range[>..]&
     var local = true;
     while true {
         let nodes = cursor_tree(text,layer,lo(r),true);
+        if nodes.len == 0 { break; }
         var n = if local { covering_node(nodes,lo(r),hi(r),false) } else { 0 };
         if siblings {
             if local { n = nodes[n].parent; }
@@ -96,7 +101,7 @@ fn child_ranges(text: const u8[:], r: Range, siblings: bool, result: Range[>..]&
         var sub = cursor_child_layer(layer,node);
         if sub >= 0 {
             let nested = cursor_tree(text,sub,node.start);
-            if sub != layer {
+            if sub != layer && nested.len > 0 {
                 result.pop_n(result.len-count);
                 if nested[0].named { result.push(node_range(nested[0],r.head >= r.anchor)); }
             }
@@ -130,6 +135,7 @@ fn move_parent_node_end(text: const u8[:], r: Range, forward: bool, extend: bool
     prepare_object_cache(text,revision);
     var layer = layer_for_object_range(lo(r),hi(r));
     let nodes = cursor_tree(text,layer,lo(r));
+    if nodes.len == 0 { return r; }
     let idx = covering_node(nodes,lo(r),hi(r),true);
     var head = if forward { nodes[idx].end } else { nodes[idx].start };
     if !forward && head == cursor(text,r) {
@@ -169,20 +175,18 @@ fn scan_siblings(text: const u8[:], nodes: const SyntaxNode[:], from: i64,
 
 fn matching_in_tree(text: const u8[:], nodes: const SyntaxNode[:], pos: i64, fuzzy: bool) -> i64 {
     if pos < 0 || pos >= text.len || (!fuzzy && !is_valid_pair(char_at(text,pos))) { return -1; }
-    var n = if nodes[0].native { descendant(nodes,pos,pos) }
-            else { covering_node(nodes,pos,next_char(text,pos),false) };
+    var n = descendant(nodes,pos,pos);
     while n >= 0 {
         let item = nodes[n];
         let open_at = if item.open_at >= 0 { item.open_at } else { item.start };
-        if item.close >= pos && open_at <= pos && (!item.native || item.open < 128) {
+        if item.close >= pos && open_at <= pos && item.open < 128 {
             if item.close == pos { return open_at; }
             if fuzzy || open_at == pos { return item.close; }
         }
         // A tuple pattern such as Some(value) has a type before the
         // opening parenthesis. These delimiters are siblings of the value.
         let ch = node_scalar(text,item);
-        let pipes = item.native || (item.parent >= 0 && nodes[item.parent].open == '|');
-        if is_valid_pair(ch) && (!item.native || ch < 128) && (ch != '|' || pipes) {
+        if is_valid_pair(ch) && ch < 128 {
             let open,close = get_pair(ch);
             if ch == close {
                 let left = scan_siblings(text,nodes,item.prev,close,open,false,false);
@@ -198,7 +202,7 @@ fn matching_in_tree(text: const u8[:], nodes: const SyntaxNode[:], pos: i64, fuz
             for _ in 16 {
                 if next < 0 { break; }
                 let candidate = node_scalar(text,nodes[next]);
-                if is_close_pair(candidate) && (!item.native || candidate < 128) && (candidate != '|' || pipes) {
+                if is_close_pair(candidate) && candidate < 128 {
                     let open,close = get_pair(candidate);
                     if scan_siblings(text,nodes,nodes[next].prev,close,open,false,false) >= 0 {
                         return nodes[next].start;
@@ -220,6 +224,7 @@ fn matching_in_tree(text: const u8[:], nodes: const SyntaxNode[:], pos: i64, fuz
 fn match_at_cursor(text: const u8[:], pos: i64, fuzzy: bool) -> i64 {
     var layer = layer_at_object(pos);
     let nodes = cursor_tree(text,layer,pos);
+    if nodes.len == 0 { return find_matching_bracket_plaintext(text,pos); }
     return matching_in_tree(text,nodes,pos,fuzzy);
 }
 
@@ -291,6 +296,7 @@ fn pairs_at_cursor(text: const u8[:], r: Range, ch: i64, count: i64) -> i64, i64
     var pairs: Range[>..] = [];
     while true {
         let nodes = cursor_tree(text,layer,pos);
+        if nodes.len == 0 { break; }
         collect_pairs(text,nodes,layer,pos,open,close,remaining,pairs);
         if pairs.len == remaining {
             let pair = pairs[remaining-1];
@@ -310,7 +316,7 @@ fn pairs_at_cursor(text: const u8[:], r: Range, ch: i64, count: i64) -> i64, i64
 
 // Explicit surround accepts named leaves at the edges of a node,
 // but skips named wrappers such as HCL object_start and object_end.
-// The native flag covers children omitted by a bounded branch request.
+// has_children covers those omitted by a bounded branch request.
 fn surround_delimiter(node: SyntaxNode) -> bool {
     !node.named || (node.first < 0 && !node.has_children)
 }
@@ -327,8 +333,8 @@ fn collect_pairs(text: const u8[:], nodes: const SyntaxNode[:], layer: i64, pos:
         var b = -1;
         let left_edge = if item.open_at >= 0 { item.open_at } else { item.start };
         if !item.error && item.open == open && left_edge <= pos && item.close >= pos &&
-           (!item.native || (item.first != item.last && surround_delimiter(nodes[item.first]) &&
-                             surround_delimiter(nodes[item.last]))) {
+           item.first != item.last && surround_delimiter(nodes[item.first]) &&
+           surround_delimiter(nodes[item.last]) {
             a = left_edge;
             b = item.close;
         } else if !item.error && item.first != item.last && open != close {
@@ -368,90 +374,14 @@ fn textobject_pair_syntax(text: const u8[:], r: Range, ch: i64, around: bool, co
     return pair_range(text,r,a,b,around);
 }
 
-// The fallback captures the same three kinds of extents used by the
-// runtime textobject queries. A movement capture takes precedence over
-// around and inside, in that order.
-fn structural_captures(text: const u8[:], nodes: const SyntaxNode[:], ch: i64,
-                       around: bool, hits: Range[>..]&) {
-    for node in nodes {
-        if (ch == 'f' && node.kind == NodeKind.Function) || (ch == 'T' && node.test) ||
-           (ch == 't' && node.kind == NodeKind.Class) {
-            if around { hits.push(node_range(node,true)); }
-            else if node.body >= 0 { hits.push(node_range(nodes[node.body],true)); }
-        } else if ch == 'x' && node.kind == NodeKind.Element {
-            if around { hits.push(node_range(node,true)); }
-            else if node.first != node.last { hits.push(range(nodes[node.first].end,nodes[node.last].start)); }
-        } else if ch == 'c' && node.kind == NodeKind.Comment {
-            if !around || node_text(text,nodes,node.prev).len == 0 || nodes[node.prev].kind != NodeKind.Comment {
-                var end = node.end;
-                var next = node.next;
-                while around && next >= 0 && nodes[next].kind == NodeKind.Comment {
-                    end = nodes[next].end;
-                    next = nodes[next].next;
-                }
-                hits.push(range(node.start,end));
-            }
-        } else if node.named && node.parent >= 0 && (ch == 'a' || ch == 'e') {
-            let open = nodes[node.parent].open;
-            if ch == 'a' && (open == '(' || open == '<' || open == '|') {
-                var end = node.end;
-                if around && node_text(text,nodes,node.next) == "," { end = nodes[node.next].end; }
-                hits.push(range(node.start,end));
-            } else if ch == 'e' && around && (open == '[' || open == '(') {
-                hits.push(node_range(node,true));
-            }
-        }
-    }
-}
-
-// Multiple nodes under the same query match and capture name form a
-// single extent, for example a Rust function together with its attributes.
-fn query_objects(captures: const ts::Capture[:], ch: i64, mode: i64, hits: Range[>..]&) -> bool {
-    if captures.len == 0 { return false; }
-    let base = object_name(ch);
-    var group = -1;
-    var priority = -1;
-    for cap in captures {
-        let name,suffix,ok = split_once(cap.name,'.');
-        if !ok || name != base { continue; }
-        let rank = capture_rank(suffix);
-        if rank < 0 || (mode >= 0 && rank != mode) || rank < priority { continue; }
-        if rank > priority {
-            hits.clear();
-            priority = rank;
-        }
-        if hits.len > 0 && group == cap.group {
-            let last = hits.len - 1;
-            hits[last] = extend_range(hits[last],cap.start,cap.end);
-        } else { hits.push(range(cap.start,cap.end)); }
-        group = cap.group;
-    }
-    return true;
-}
-
-fn object_captures(text: const u8[:], ch: i64, mode: i64, hits: Range[>..]&) {
-    if query_objects(ts::objects(text),ch,mode,hits) { return; }
-    var nodes: SyntaxNode[>..] = [];
-    syntax_tree(text,nodes);
-    structural_captures(text,nodes,ch,mode != 0,hits);
-    if mode < 0 && hits.len == 0 { structural_captures(text,nodes,ch,false,hits); }
-}
-
 fn object_at(text: const u8[:], pos: i64, ch: i64, mode: i64) -> Range {
     let key = ObjectKey { layer:layer_at_object(pos),ch:ch,mode:mode };
     let hit,found = cached_object(key,pos);
     if found { return hit; }
     var hits: Range[>..] = [];
-    if key.layer >= 0 {
-        // A known injection can own this position without providing a
-        // textobject query. Its parent language must not supply a capture.
-        let _ = layer_objects(text,key,hits);
-    } else {
-        var nodes: SyntaxNode[>..] = [];
-        syntax_tree(text,nodes);
-        structural_captures(text,nodes,ch,mode != 0,hits);
-        if mode < 0 && hits.len == 0 { structural_captures(text,nodes,ch,false,hits); }
-    }
+    // A known injection can own this position without providing a
+    // textobject query. Its parent language must not supply a capture.
+    let _ = layer_objects(text,key,hits);
     return record_object(key,hits,pos);
 }
 

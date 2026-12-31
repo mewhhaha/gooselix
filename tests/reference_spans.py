@@ -96,7 +96,8 @@ class Editor(Terminal):
     def check(self, case, env):
         self.env = dict(env, HOME=str(self.root), XDG_CONFIG_HOME=str(self.root / "config"))
         scopes = set(re.findall(r"^(.*)\t", case.spans, re.M))
-        self.file("config/helix/themes/scopes.toml", "".join(f'"{scope}" = "red"\n' for scope in scopes).encode())
+        self.file("config/helix/themes/scopes.toml",
+                  "".join(f'"{scope}" = "red"\n' for scope in {"ui.selection", *scopes}).encode())
         self.file("config/helix/config.toml", b'theme = "scopes"\n')
         starts = case.positions()
         self.file("source", case.moved(starts[0]))

@@ -150,6 +150,8 @@ fn preview_cache(source: LineCache, prefix: i64, change: PreviewEdit,
     cache
 }
 
+// Every pane of the document shows the preview. Only the focused one lets
+// it scroll the view and takes the mouse.
 fn draw_completion_view(f: Frame&, pane: Rect, vp: Viewport&, text: const u8[:],
                          ranges: const hx::Range[:], primary: i64, path: const u8[:],
                          mode: const u8[:], modified: bool, focused: bool, opts: const Options&,
@@ -175,8 +177,9 @@ fn draw_completion_view(f: Frame&, pane: Rect, vp: Viewport&, text: const u8[:],
     var changes: PreviewEdit[>..] = [];
     let shift = preview_changes(text,opts.revision,transaction,changes);
     let reuse = opts.revision >= 0 && f.provisional_revision == opts.revision && f.provisional_edits.len > 0;
-    let unchanged = patch_preview(f,text,transaction,changes,reuse);
-    if !unchanged {
+    if f.provisional_revision != opts.revision { f.provisional_mouse = false; }
+    f.provisional_revision = opts.revision;
+    if !patch_preview(f,text,transaction,changes,reuse) {
         f.provisional_snapshot = next_preview_revision();
         f.provisional_edits.clear();
         f.provisional_edits.append(changes);
@@ -204,19 +207,19 @@ fn draw_completion_view(f: Frame&, pane: Rect, vp: Viewport&, text: const u8[:],
     var options = opts;
     options.revision = f.provisional_snapshot;
     options.cursor_smear = false;
-    if f.provisional_mouse && f.provisional_revision == opts.revision && f.provisional_ranges.len > 0 {
+    if focused && f.provisional_mouse && f.provisional_ranges.len > 0 {
         transient = f.provisional_view;
         mapped.clear();
         mapped.append(f.provisional_ranges);
         active = f.provisional_primary;
         hx::ensure_invariants(displayed,mapped,active);
-    } else {
+    } else if focused {
         f.provisional_mouse = false;
         f.provisional_ranges.clear();
         f.provisional_ranges.append(mapped);
         f.provisional_primary = active;
     }
-    if unchanged {
+    if focused && f.provisional_view.cache.revision == options.revision {
         transient.cache = f.provisional_view.cache;
     } else {
         let source = if opts.revision >= 0 && vp.cache.revision == opts.revision && vp.cache.size == text.len {
@@ -227,15 +230,8 @@ fn draw_completion_view(f: Frame&, pane: Rect, vp: Viewport&, text: const u8[:],
     }
     ts::bind_completion(options.revision,opts.revision);
     draw_view(f,pane,transient,displayed,mapped,active,path,mode,modified,focused,options,absolute_path);
-    // The savepoint restores text and selection but not the view. What a
-    // suggestion or the mouse scrolled stays until the cursor needs a move.
-    vp.left = transient.left;
-    vp.top = preview_row_source(changes,transient.top);
-    vp.wrap_offset = transient.wrap_offset;
-    vp.virtual_offset = transient.virtual_offset;
-    f.provisional = true;
-    f.provisional_view = transient;
-    f.provisional_revision = opts.revision;
+    if focused { keep_preview(f,vp,transient,changes); }
+    else { vp.refresh = transient.refresh; }
     // Hit testing, labels and any callbacks still address the real buffer.
     let a = intersection(f.bounds,clip_bottom(pane,1));
     for y in a.y..bottom(a) {
@@ -247,4 +243,15 @@ fn draw_completion_view(f: Frame&, pane: Rect, vp: Viewport&, text: const u8[:],
             }
         }
     }
+}
+
+fn keep_preview(f: Frame&, vp: Viewport&, transient: Viewport, changes: const PreviewEdit[:]) {
+    // The savepoint restores text and selection but not the view. What a
+    // suggestion or the mouse scrolled stays until the cursor needs a move.
+    vp.left = transient.left;
+    vp.top = preview_row_source(changes,transient.top);
+    vp.wrap_offset = transient.wrap_offset;
+    vp.virtual_offset = transient.virtual_offset;
+    f.provisional = true;
+    f.provisional_view = transient;
 }

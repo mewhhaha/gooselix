@@ -38,7 +38,8 @@ fn inspect_document(lang: const u8[:], points: const u8[:], text: const u8[:], o
             if e.error { out.append(e.status); }
             else {
                 assert(e.popup.len == 0 || e.popup_title == "Hover");
-                out.append(e.popup);
+                // A newline stands for a popup without text.
+                if e.popup != "\n" { out.append(e.popup); }
             }
             out.push('\0');
         }

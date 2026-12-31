@@ -6,7 +6,6 @@ namespace hx;
 import std;
 import core.structure;
 import core.syntax.layers;
-import core.syntax.textobject_cache;
 import core.syntax.tree_sitter;
 
 struct CursorEntry {
@@ -29,31 +28,30 @@ fn clear_cursor_cache() {
 
 // Node indices remain relative to each view. Small trees can be reused by
 // every cursor in a document. On large files ask for only the path to the
-// cursor with siblings for matching, or all siblings for select-all.
+// cursor with siblings for matching, or all siblings for select-all. The
+// result is empty if the document has no syntax tree.
 fn cursor_tree(text: const u8[:], layer: i64&, pos: i64, all: bool = false) -> const SyntaxNode[:] {
     if cursor_serial != object_serial { clear_cursor_cache(); }
     var raw: ts::Node[>..] = [];
     var tree: SyntaxNode[>..] = [];
-    while true {
-        let branch = layer >= 0 && object_layers[layer].end-object_layers[layer].start > 65536;
+    while layer >= 0 {
+        let item = object_layers[layer];
+        let branch = item.end-item.start > 65536;
         let at = if branch { pos } else { -1 };
         for saved in cursor_entries {
             if saved.layer == layer && saved.at == at && (!all || saved.complete) {
                 return cursor_nodes[saved.first..saved.past];
             }
         }
-        if layer >= 0 {
-            let item = object_layers[layer];
-            raw.clear();
-            let ok = if branch {
-                ts::layer_branch(item,object_spans,text,raw,pos,object_revision,if all { 0 } else { 64 })
-            } else { ts::layer_nodes(item,object_spans,text,raw,0,-1,object_revision) };
-            if !ok || !native_tree(text,raw,tree,true) {
-                tree.clear();
-                layer = item.parent;
-                continue;
-            }
-        } else { syntax_tree(text,tree); }
+        raw.clear();
+        tree.clear();
+        let ok = if branch {
+            ts::layer_branch(item,object_spans,text,raw,pos,object_revision,if all { 0 } else { 64 })
+        } else { ts::layer_nodes(item,object_spans,text,raw,0,-1,object_revision) };
+        if !ok || !native_tree(text,raw,tree) {
+            layer = item.parent;
+            continue;
+        }
         if cursor_entries.len >= 64 || cursor_nodes.len+tree.len > 65536 { clear_cursor_cache(); }
         let first = cursor_nodes.len;
         cursor_nodes.append(tree);

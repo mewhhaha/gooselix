@@ -161,11 +161,11 @@ fn route_key(e: Editor&, key: const u8[:]) {
     let commands = e.insert_commands;
     if e.completion {
         clear_status(e);
+        e.follow = true;
         if completion_move(e,key) { return; }
     }
     let filter = (waiting || (e.completion && e.completion_selected < 0)) && e.mode == Mode.Insert && filters(e,key);
     if e.completion && !filter && completion_input(e,key) {
-        e.follow = true;
         if e.revision != before { sync_services(e); }
         return;
     }

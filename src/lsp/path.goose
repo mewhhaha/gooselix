@@ -24,7 +24,7 @@ struct PathOption {
 struct PathHit { index: u32, raw: i32 }
 struct PathFilter {
     query: u8[..256] = "",
-    first: i64, past: i64, columns: i64[2],
+    first: i64, past: i64,
 }
 var path_filters: PathFilter[..8] = [];
 var path_hits: PathHit[>..] = [];
@@ -33,6 +33,8 @@ const PATH_QUEUE: i64 = -2;
 var path_options: PathOption[>..] = [];
 var path_names: u8[>..] = [];
 var path_directory: u8[>..] = [];
+// Column widths cover the whole directory, including filtered names.
+var path_columns: i64[2] = [0;2];
 var path_start: i64 = -1;
 
 // Word rows in a paged menu follow the path rows in provider order.
@@ -54,6 +56,9 @@ fn path_letters(text: const u8[:]) -> u32 {
 fn add_path(entry: const u8[:], mode: u16) {
     path_names.append(entry);
     path_options.push(PathOption { end:path_names.len as u32, letters:path_letters(entry), mode:mode, .. });
+    var label: u8[>..] = [];
+    if entry.len > path_columns[0] { write_label(label,entry); }
+    measure_local(label,path_kind(mode),path_columns);
 }
 
 fn receive_paths() -> bool {
@@ -67,6 +72,7 @@ fn cache_paths(cursor: i64, enabled: bool, asynchronous: bool) {
     path_options.clear();
     path_names.clear();
     path_directory.clear();
+    path_columns = [0;2];
     path_count = 0;
     path_start = -1;
     if !enabled { return; }

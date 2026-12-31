@@ -113,7 +113,16 @@ fn completion_row(f: Frame&, area: Rect, value: const u8[:], widths: const i64[:
     if deprecated || kind == "folder" {
         let overlay = if deprecated { Style { add: CROSSED_OUT, .. } }
                       else { get_style(f.theme,"ui.text.directory") };
-        let width = min(area.width,text_width(label));
+        // The label ends before a wide grapheme that does not fit.
+        var width = 0;
+        var p = 0;
+        while p < label.len {
+            let next = hx::next_grapheme(label,p,true);
+            let cells = text_width(label[p..next]);
+            if width+cells > area.width { break; }
+            width += cells;
+            p = next;
+        }
         set_style(f,rect(area.x,area.y,width,1),patch(overlay,focus));
     }
     if metadata >= 0 && kind == "color" && widths.len > 1 {

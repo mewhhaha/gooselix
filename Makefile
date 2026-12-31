@@ -119,7 +119,10 @@ SUITES := tests/xtask.py tests/pgo.py tests/history_changes.py tests/core_walk.p
           tests/services/diagnostic_positions.py tests/services/yank_diagnostic.py \
           tests/services/workspace_commands.py tests/services/editor.py tests/services/history_steps.py \
           tests/services/transactions.py tests/services/bursts.py tests/services/resource_sequences.py \
-          tests/services/review.py
+          tests/services/review.py tests/services/status.py tests/services/transport.py \
+          tests/services/background.py tests/services/multiple.py tests/services/documents.py \
+          tests/services/workspaces.py tests/services/sessions.py tests/services/diagnostics.py \
+          tests/services/save.py tests/services/async_save.py
 UNIT_RUNS := $(addprefix run-,$(UNITS))
 .PHONY: $(SUITES) $(UNIT_RUNS) test-registry
 tests/history_changes.py: SUITE_ARGS = --binary $(BUILD)/test_snapshot

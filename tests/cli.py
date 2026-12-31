@@ -1732,8 +1732,9 @@ paste-primary = { command = "tee", args = ["primary"] }
         self.assertEqual(self.snapshot(":clipboard-paste-before<ret>")["text"], value.decode())
         self.snapshot("%:primary-clipboard-yank<ret>", data=b"primary text")
         self.assertEqual(primary.read_bytes(), b"primary text")
+        # Helix writes to the primary selection but reads the clipboard.
         self.assertEqual(self.snapshot("%:primary-clipboard-paste-replace<ret>", data=b"x")["text"],
-                         "primary text")
+                         value.decode())
         self.assertEqual(clip.read_bytes(), value)
         # When the clipboard holds our own multi-cursor yank preserve the
         # individual ranges. A changed external value replaces the register.
@@ -1862,11 +1863,11 @@ paste = {{ command = {json.dumps(paste)}, args = ["clip"] }}
         provider("printf '\\377'", "tee")
         self.assertEqual(self.snapshot('/t<ret>"+*', data=b"text\n")["status"],
                          "could not convert terminal output to UTF-8: invalid utf-8 sequence of 1 bytes from index 0")
-        # Without a command for the primary selection it reads the clipboard.
+        # Pasting from the primary selection reads the clipboard in any case.
         self.file("prim", b"P")
-        for extra, text in (("", "tCext\n"), ('yank-primary = { command = "cat", args = ["prim"] }', "tPext\n")):
+        for extra in ("", 'yank-primary = { command = "cat", args = ["prim"] }'):
             provider("printf C", "tee", extra)
-            self.assertEqual(self.snapshot('"*p', data=b"text\n")["text"], text)
+            self.assertEqual(self.snapshot('"*p', data=b"text\n")["text"], "tCext\n")
 
     def test_directory_changes_and_trust(self):
         user = b'keys.normal.F7 = ":echo user"\n[editor]\nscrolloff = 3\n'

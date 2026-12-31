@@ -3009,8 +3009,8 @@ fn test_service_responses() {
 fn test_symbols() {
     svc::set_enabled(false);
     svc::sync("/test.rs", "fn abc() { }\n", "rust", "/");
-    svc::syntax_picker(false, "");
-    assert(svc::result.menu == "function\tabc");
+    svc::syntax_picker(false, "no tree");
+    assert(svc::present() && svc::result.menu == "" && svc::result.status == "no tree");
     svc::clear_result();
     var doc: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
@@ -5274,14 +5274,14 @@ fn test_path_scores() {
         for option, i in svc::path_options {
             let label = svc::path_names[offset..option.end];
             offset = option.end;
-            let raw = fuzzy::score(matcher,label);
-            if raw < 0 { continue; }
-            let score = raw / divisor;
-            expected.push(svc::Ranked { score, score <= cutoff, false, 1, i as u32, .. });
             display.clear();
             svc::write_label(display,label);
             widths[0] = max(widths[0],tui::text_width(display,0,4,120));
             widths[1] = max(widths[1],svc::path_kind(option.mode).len);
+            let raw = fuzzy::score(matcher,label);
+            if raw < 0 { continue; }
+            let score = raw / divisor;
+            expected.push(svc::Ranked { score, score <= cutoff, false, 1, i as u32, .. });
         }
         sort(expected) { a,b => svc::better_completion(a,b) };
         assert(svc::menu_count() == expected.len && svc::local_columns == widths);
@@ -5557,26 +5557,11 @@ fn test_tag_queries() {
     svc::syntax_smart_case = true;
     assert(!svc::compile_tags("foo("));
 
-    let text = "// fn ignored() {}\npub fn outer() { let mut sample = \"fn hidden()\"; fn inner() {} }\nstruct Data {}\n";
-    var symbols: hx::Symbol[>..] = [];
-    tag_fallback::symbols(text, symbols);
-    assert(symbols.len == 4);
-    for expected, i in ["outer", "sample", "inner", "Data"] {
-        let s = symbols[i];
-        assert(text[s.name_start..s.name_end] == expected);
-    }
-    assert(text[symbols[0].start..symbols[0].end] == "pub fn outer() { let mut sample = \"fn hidden()\"; fn inner() {} }");
-    assert(text[symbols[1].start..symbols[1].end] == "let mut sample = \"fn hidden()\";");
-    symbols.clear();
-    let python = "def example():\n    return 'example'\nclass Record:\n    pass\n";
-    tag_fallback::symbols(python, symbols);
-    assert(symbols.len == 2 && python[symbols[0].start..symbols[0].end] == "def example():\n    return 'example'");
-
     svc::clear_tag_cache();
+    let text = "fn alpha() {}\n";
     var meta = path::Metadata { exists: true, device: 1, inode: 2, size: text.len, mtime: 3, .. };
-    var indexed: svc::IndexedTag[>..] = [];
-    svc::index_tags(text, "missing-grammar", indexed);
-    assert(indexed.len > 0);
+    let alpha = svc::Tag { kind: 4, start: 0, end: 13, name: 3, past: 8 };
+    let indexed = [svc::IndexedTag { tag: alpha, row: 0, last_row: 0 }];
     svc::cache_tags("/example.rs", meta, text, indexed);
     assert(svc::cached_tag_file("/example.rs", meta) == 0);
     assert(svc::cached_tag_file("/other.rs", meta) == -1);
@@ -5589,11 +5574,11 @@ fn test_tag_worker() {
     svc::stop_tags();
     svc::clear_result();
     var text: u8[>..] = [];
-    text.append("fn Alpha");
+    text.append("{\"Alpha");
     for i in 70000 { text.push('x'); }
-    text.append("() {}\nfn Beta() {}\n");
-    let file = "/work/standalone.rs";
-    svc::update_buffer(file, text, "missing-grammar", "/work", true);
+    text.append("\": 1,\n\"Beta\": 2}\n");
+    let file = "/work/standalone.json";
+    svc::update_buffer(file, text, "json", "/work", true);
     svc::scan.workspace.append(file);
     let deadline = rpc::now() + 10000;
     assert(svc::launch_tag_worker("alpha"));
@@ -5601,7 +5586,7 @@ fn test_tag_worker() {
     while !svc::poll_tag_worker() && rpc::now() < deadline { sleep_ms(1); }
     assert(svc::scan.rows.len == 1 && svc::tag_channel.partial.len == 0);
     let label = svc::scan.rows[0].name;
-    assert(svc::scan.data[label.a..label.b] == text[3..70008]);
+    assert(svc::scan.data[label.a..label.b] == text[2..70007]);
     svc::reset_tag_scan();
     // Discard the first query even if its packets overtake cancellation.
     assert(svc::launch_tag_worker("alpha"));

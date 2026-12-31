@@ -293,6 +293,12 @@ fn changed_file_picker() {
         menu.changed_files = true;
         result.empty_menu = true;
         result.preview = true;
+        // Say so before the next key can close the picker.
+        var git_dir: u8[>..] = [];
+        if !git::discover_git_dir(buffer.cwd,git_dir) {
+            status(vcs::NO_PROVIDER,event::Severity.Error);
+            return;
+        }
     }
     vcs::start_status(status_task,buffer.cwd,workspace_trusted);
 }

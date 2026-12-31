@@ -51,6 +51,17 @@ EXPORT = """
 """
 
 
+def keep_plain(cases, dest):
+    """Keep what Helix does without a grammar, recorded with the adapter of differential.py."""
+    def same(case):
+        return json.dumps([case.get(key) for key in ("name", "keys", "file", "input", "ranges")])
+
+    old = [json.loads(line) for line in dest.read_text().splitlines()] if dest.exists() else []
+    plain = {same(case): {key: case[key] for key in ("grammar", "plain")} for case in old if "plain" in case}
+    for case in cases:
+        case.update(plain.get(same(case), {}))
+
+
 def export(tree, work):
     helpers = tree / "helix-term/tests/test/helpers.rs"
     src = helpers.read_text()
@@ -130,6 +141,7 @@ def export(tree, work):
         dest = ROOT / "tests/helix" / f"{name}.jsonl"
         dest.parent.mkdir(parents=True, exist_ok=True)
         cases.sort(key=lambda c: (c["name"], c["keys"], c.get("input", "")))
+        keep_plain(cases, dest)
         dest.write_text("".join(json.dumps(c, ensure_ascii=False, sort_keys=True) + "\n"
                                 for c in cases))
         count += len(cases)

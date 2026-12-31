@@ -891,12 +891,11 @@ fn test_document() {
     tui::draw_view(f,tui::screen(50,8),vp,text,ranges,1,"file.txt","insert",true,true,opts);
     assert(f.cursor.x == 7 && f.cursor.y == 1 && f.cursor.kind == tui::BAR);
     assert(vp.cache.row == 1 && vp.cache.raw_column == 0);
-    // Plain text has no syntax overlay. The optional lexical highlighter
-    // still marks pairs for source languages without an installed grammar.
+    // Lexical colors do not know which brackets belong together.
     assert(tui::cell_at(f,12,1).style.bg == f.base.bg);
     tui::begin_frame(f,50,8,"default");
     tui::draw_view(f,tui::screen(50,8),vp,text,ranges,1,"file.goose","insert",true,true,opts);
-    assert(tui::cell_at(f,12,1).style.bg == 0x6c6999);
+    assert(tui::cell_at(f,12,1).style.bg == f.base.bg);
     tui::begin_frame(f,8,2,"default");
     tui::draw_view(f,tui::screen(8,2),vp,text,ranges,0,"","normal",false,true,opts);
     assert(vp.height == 0);
@@ -2763,10 +2762,10 @@ fn test_protocol() {
                        tui::RAPID_BLINK | tui::REVERSED | tui::HIDDEN | tui::CROSSED_OUT, .. };
     let partial = tui::Style { add: tui::BOLD | tui::SLOW_BLINK, .. };
     tui::ansi_style(out,partial,all);
-    assert(out == "\x1b[22;23;25;27;28;29;1;5m");
+    assert(out == "\x1b[22;23;25;27;28;29m");
     out.clear();
     tui::ansi_style(out,tui::Style { add: tui::DIM | tui::RAPID_BLINK, .. },all);
-    assert(out == "\x1b[22;23;25;27;28;29;2;6m");
+    assert(out == "\x1b[22;23;25;27;28;29;2m");
     out.clear();
     tui::ansi_style(out,tui::Style {},tui::base_style());
     assert(out.len == 0);

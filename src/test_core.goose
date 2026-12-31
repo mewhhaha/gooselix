@@ -60,11 +60,7 @@ fn main() {
     wrap_tests();
     date_tests();
     increment_tests();
-    syntax_tests();
     capture_cache_tests();
-    var symbols: hx::Symbol[>..] = [];
-    hx::syntax_symbols("fn foo(x: usize) -> usize { x }\n",symbols);
-    assert(symbols.len == 1 && symbols[0].name_start == 3);
     reverse_tests();
     reverse_window_tests();
     motion_scan_tests();
@@ -1642,47 +1638,6 @@ fn reverse_tests() {
     assert(hx::search(repeated,ranges,primary,"aa",-1,false,true,true,err,"\n",501));
     assert(hx::search_wrapped && !hx::search_exhausted);
     assert(ranges[0] == hx::range(repeated.len-2,repeated.len));
-}
-
-fn syntax_tests() {
-    let s = "fn foo() -> &'static str { \"(hello world)\" }\n";
-    assert(hx::find_matching_bracket_fuzzy(s,34) == 41);
-    assert(hx::find_matching_bracket(s,41) == 27);
-    assert(hx::find_matching_bracket_fuzzy("fn foo() {\n    foo::<bar<>> \n}\n",22) == 26);
-    assert(hx::find_matching_bracket("let f = |x, y| 1;\n",8) == 13);
-    assert(hx::find_matching_bracket("x | y | z",2) == -1);
-    let macro = "\\\nfn foo() {\n    if let Some(_) = None {\n        testing!(\"foo)\");\n    }\n}\n";
-    let r = hx::range(61,60);
-    assert(hx::fragment(macro,hx::textobject_pair_syntax(macro,r,-1,false,1)) == "foo)");
-    assert(hx::fragment(macro,hx::textobject_pair_syntax(macro,r,-1,true,2)) == "(\"foo)\")");
-    assert(hx::fragment(macro,hx::textobject_pair_syntax(macro,r,-1,true,3)) == "{\n        testing!(\"foo)\");\n    }");
-    let list = "let a = [\n    1,\n    2,\n    3,\n    4,\n    5,\n];\n";
-    var ranges: hx::Range[>..] = [hx::range(8,46)];
-    var primary = 0;
-    hx::select_all_children(list,ranges,primary);
-    assert(ranges.len == 5 && ranges[1] == hx::range(21,22));
-    ranges.pop_n(4);
-    ranges.push(hx::range(28,36));
-    hx::select_all_siblings(list,ranges,primary);
-    assert(ranges.len == 2 && primary == 1 && ranges[0] == hx::range(4,5) && ranges[1] == hx::range(8,46));
-    let code = "fn foo() {\n    let result = if true {\n        \"yes\"\n    } else {\n        \"no\"\n    }\n}\n";
-    let moved = hx::move_parent_node_end(code,hx::range(73,77),false,true);
-    let moved2 = hx::move_parent_node_end(code,moved,false,true);
-    assert(moved == hx::range(73,74) && moved2 == hx::range(73,63));
-    assert(hx::move_parent_node_end(code,moved2,false,true) == hx::range(73,58));
-    assert(hx::move_parent_node_end(code,hx::range(77,78),true,false) == hx::range(83,84));
-    let fns = "/// Increments\nfn inc(x: usize) -> usize { x + 1 }\n/// Decrements\nfn dec(x: usize) -> usize { x - 1 }\n";
-    assert(hx::goto_object(fns,hx::range(0,1),'f',1) == hx::range(15,50));
-    assert(hx::goto_object(fns,hx::range(0,1),'f',2) == hx::range(66,101));
-    assert(hx::goto_object(fns,hx::range(15,101),'f',-1) == hx::range(15,50));
-    assert(hx::textobject_syntax(fns,hx::range(43,44),'f',true) == hx::range(15,50));
-    assert(hx::textobject_syntax(fns,hx::range(43,44),'f',false) == hx::range(41,50));
-    let html = "<script>let x = 1;</script>\n";
-    assert(hx::expand_selection(html,hx::range(13,12)) == hx::range(17,12));
-    assert(hx::expand_selection(html,hx::range(18,8)) == hx::range(27,0));
-    assert(hx::shrink_selection(html,hx::range(17,12)) == hx::range(13,12));
-    assert(hx::select_sibling(html,hx::range(13,12),true) == hx::range(14,15));
-    assert(hx::select_sibling(html,hx::range(13,12),false) == hx::range(11,8));
 }
 
 fn check_increment(text: const u8[:], amount: i64, expected: const u8[:]) {

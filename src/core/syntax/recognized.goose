@@ -1,11 +1,11 @@
-// Whether helix-view/src/document.rs would have a syntax tree for a buffer.
+// Whether a buffer without a parsed syntax tree still has lexical colors.
 namespace syntax;
 import core.syntax.config;
 import core.syntax.languages;
 import core.syntax.tree_sitter;
 
-// The built-in profiles can use our structural scanner while a grammar
-// is missing. A user-defined language only has its configured parser.
+// The built-in profiles are colored by the lexer while a grammar is missing.
+// A user-defined language only has its configured parser.
 // In particular an arbitrary file extension must not imply C-like syntax.
 fn recognized(id: i64) -> bool {
     if id < 0 { return false; }

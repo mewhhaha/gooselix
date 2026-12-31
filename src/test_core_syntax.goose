@@ -17,15 +17,17 @@ import core.syntax.node_range;
 // closing delimiter, or leave them inside the preceding expression.
 fn empty_nodes() {
     var nodes: hx::SyntaxNode[>..] = [];
-    let root = hx::add_node(nodes,-1,hx::NodeKind.Document,0,4);
-    let first = hx::add_node(nodes,root,hx::NodeKind.Scope,0,2);
-    let _ = hx::add_node(nodes,first,hx::NodeKind.Identifier,2,2);
-    let body = hx::add_node(nodes,root,hx::NodeKind.Scope,2,4);
-    let open = hx::add_node(nodes,body,hx::NodeKind.Token,2,3);
-    let missing = hx::add_node(nodes,body,hx::NodeKind.Expression,3,3);
-    let id = hx::add_node(nodes,missing,hx::NodeKind.Identifier,3,3);
-    let close = hx::add_node(nodes,body,hx::NodeKind.Token,3,4);
-    for &node in nodes { node.native = true; node.empty_at_point = node.start == node.end; }
+    let root = hx::add_node(nodes,-1,0,4);
+    let first = hx::add_node(nodes,root,0,2);
+    let _ = hx::add_node(nodes,first,2,2);
+    let body = hx::add_node(nodes,root,2,4);
+    let open = hx::add_node(nodes,body,2,3);
+    let missing = hx::add_node(nodes,body,3,3);
+    let id = hx::add_node(nodes,missing,3,3);
+    let close = hx::add_node(nodes,body,3,4);
+    nodes[open].named = false;
+    nodes[close].named = false;
+    for &node in nodes { node.empty_at_point = node.start == node.end; }
     assert(hx::descendant(nodes,2,2) == open);
     assert(hx::descendant(nodes,3,3) == id);
     assert(hx::descendant(nodes,3,4) == close);
@@ -69,7 +71,6 @@ fn main() {
         ts::shutdown();
         return;
     }
-    assert(ts::objects(rust).len > 0);
     let doc = syntax::language_id("rust");
     let literal = "fn f() { let x = json!({\n   \"a\": 1,\n}); }\n";
     assert(hx::pair_language(literal,hx::range(24,25),doc,-1,39) == syntax::language_id("json"));
@@ -81,9 +82,6 @@ fn main() {
     assert(hx::goto_object(rust,hx::range(15,101),'f',-1) == hx::range(15,50));
     assert(hx::textobject_syntax(rust,hx::range(43,44),'f',true) == hx::range(15,50));
     assert(hx::textobject_syntax(rust,hx::range(43,44),'f',false) == hx::range(41,50));
-    var symbols: hx::Symbol[>..] = [];
-    hx::syntax_symbols(rust,symbols);
-    assert(symbols.len == 2 && rust[symbols[1].name_start..symbols[1].name_end] == "dec");
     let code = "fn foo() {\n    let result = if true {\n        \"yes\"\n    } else {\n        \"no\"\n    }\n}\n";
     assert(hx::move_parent_node_end(code,hx::range(77,78),true,false) == hx::range(83,84));
     assert(hx::move_parent_node_end(code,hx::range(63,64),false,false) == hx::range(58,59));
@@ -99,6 +97,8 @@ fn main() {
     let s = "fn foo() -> &'static str { \"(hello world)\" }\n";
     assert(hx::find_matching_bracket_fuzzy(s,34) == 41);
     assert(hx::find_matching_bracket(s,41) == 27);
+    assert(hx::find_matching_bracket("let f = |x, y| 1;\n",8) == 13);
+    assert(hx::find_matching_bracket("x | y | z",2) == -1);
     let macro = "\\\nfn foo() {\n    if let Some(_) = None {\n        testing!(\"foo)\");\n    }\n}\n";
     let r = hx::range(61,60);
     assert(hx::fragment(macro,hx::textobject_pair_syntax(macro,r,-1,false,1)) == "foo)");

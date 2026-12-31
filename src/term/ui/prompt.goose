@@ -92,7 +92,7 @@ fn prompt_line(f: Frame&, line: Rect, prefix: const u8[:], text: const u8[:],
     if text.len == 0 {
         if suggestion.len > 0 {
             let _ = set_string(f,input.x,input.y,suggestion,input.width,
-                               patch(f.background,get_style(f.theme,"ui.text.inactive")));
+                               patch(f.background,get_style(f.theme,"ui.text.inactive")),false,true);
         }
         set_cursor(f,input.x,input.y,kind);
         return;

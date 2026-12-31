@@ -4,7 +4,7 @@ namespace svc;
 import lsp.diagnostics;
 import lsp_types.document_symbols;
 import lsp.tags;
-import core.syntax.recognized;
+import core.syntax.transport;
 
 fn encoding_id(enc: lsp::OffsetEncoding) -> i64 {
     match enc { Utf8 => 8, Utf16 => 16, Utf32 => 32, }
@@ -138,22 +138,17 @@ fn finish_symbols() {
 
 fn syntax_picker(workspace: bool, missing: const u8[:]) {
     stop_tags();
-    if !workspace && !syntax::recognized(syntax::language_id(buffer.language)) {
-        status(missing, event::Severity.Error);
-        return;
-    }
     if workspace {
         symbol_generation++;
         symbol_pending = false;
         symbol_query.clear();
         event::dismiss(symbol_due);
     } else {
-        let _ = scan_tags(buffer.path, snapshot_text(), buffer.language, false);
-        if scan.rows.len == 0 && !ts::available(buffer.language) {
-            stop_tags();
+        if !ts::available(buffer.language) {
             status(missing, event::Severity.Error);
             return;
         }
+        let _ = scan_tags(buffer.path, snapshot_text(), buffer.language, false);
     }
     tag_menu(workspace, false);
     stop_tags();

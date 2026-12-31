@@ -10,7 +10,6 @@ import core.auto_pairs;
 import core.indent;
 import core.selection;
 import core.syntax;
-import core.syntax.recognized;
 import core.syntax.config;
 import core.syntax.transport;
 import core.line_ending;
@@ -66,7 +65,8 @@ struct ViewState {
     end: i64 = 0,
 }
 
-fn has_syntax(doc: const Document&) -> bool { syntax::recognized(doc.language) }
+// Like helix-view/src/document.rs, all structural commands need a grammar.
+fn has_syntax(doc: const Document&) -> bool { ts::available(doc.language) }
 
 // helix-core/src/indent.rs::IndentStyle::from_str. The first
 // character selects the style and the byte count determines its width.

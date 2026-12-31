@@ -119,11 +119,13 @@ fn option_width(data: const u8[:], span: CompletionSpan, last: LabelWidth&) -> i
 
 var local_columns: i64[2] = [0;2];
 
-fn measure_local(label: const u8[:], kind: const u8[:]) {
-    if label.len > local_columns[0] && local_columns[0] < 120 {
-        local_columns[0] = max(local_columns[0], tui::text_width(label, 0, 4, 120));
+// A menu's columns fit every option, including those that the typed word
+// filters out. A row never shows more than 120 cells of a label.
+fn measure_local(label: const u8[:], kind: const u8[:], columns: i64[2]&) {
+    if label.len > columns[0] && columns[0] < 120 {
+        columns[0] = max(columns[0], tui::text_width(label, 0, 4, 120));
     }
-    local_columns[1] = max(local_columns[1], kind.len);
+    columns[1] = max(columns[1], kind.len);
 }
 
 fn ranked_item(index: i64, local: const Item[:]) -> Item {

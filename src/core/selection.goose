@@ -47,10 +47,6 @@ fn contains_selection(outer: const Range[:], inner: const Range[:]) -> bool {
 }
 fn contains_pos(r: Range, pos: i64) -> bool { lo(r) <= pos && pos < hi(r) }
 
-fn extend_range(r: Range, start: i64, end: i64) -> Range {
-    with_direction(range(min(lo(r), start), max(hi(r), end)), r.anchor <= r.head)
-}
-
 // Merging ranges with opposite orientations produces a forward range.
 fn merge(a: Range, b: Range) -> Range {
     with_direction(range(min(lo(a), lo(b)), max(hi(a), hi(b))), a.head >= a.anchor || b.head >= b.anchor)

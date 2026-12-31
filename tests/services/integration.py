@@ -5,20 +5,15 @@ import json
 import socket
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
-import async_save
-import background
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 import child_adapter
-import diagnostics
-import documents
-import multiple
+import small_grammars
+from cli import EXE
 from review import Repo
-import save
-import sessions
-import status
-import transport
-import workspaces
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -97,13 +92,14 @@ def git_status():
 
 def main():
     git_status()
-    status.check()
-    with tempfile.TemporaryDirectory(dir=ROOT / "build") as directory:
+    with (tempfile.TemporaryDirectory(dir=ROOT / "build") as directory,
+          tempfile.TemporaryDirectory(dir=ROOT / "build") as runtime):
         root = Path(directory)
         repository(root)
+        small_grammars.build(EXE, Path(runtime))
         (root / "💡 test.rs").write_text("💡 pr\npr\n")
         (root / "second.rs").write_text("💡 pr\n")
-        env = dict(os.environ, GOOSELIX_TEST_REPOSITORY=directory,
+        env = dict(os.environ, GOOSELIX_TEST_REPOSITORY=directory, GOOSELIX_RUNTIME=runtime,
                    GOOSELIX_LSP=str(ROOT / "tests/services/language_server.py"),
                    GOOSELIX_DAP=str(ROOT / "tests/services/debug_adapter.py"),
                    GOOSELIX_TEST_TERMINAL=str(ROOT / "tests/services/terminal_recorder.py"),
@@ -142,15 +138,6 @@ def main():
         assert (root / ".git" / "spawned.log").read_text() == "disconnected"
         argv = json.loads((root / ".git" / "terminal.json").read_text())
         assert argv == ["--test-terminal", "--", "test program", "$HOME", "literal *"], argv
-    transport.main()
-    background.main()
-    multiple.main()
-    documents.main()
-    workspaces.main()
-    sessions.main()
-    diagnostics.main()
-    save.main()
-    async_save.main()
 
 
 if __name__ == "__main__":

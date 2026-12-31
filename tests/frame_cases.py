@@ -1,8 +1,8 @@
 """Interactive scenarios for tests/frames.py.
 
 Each case lists the raw bytes typed at every step, or a (rows, columns)
-tuple to resize. The files have no language, so that frames do not depend
-on installed grammars, and no step shows the temporary directory.
+tuple to resize. No step shows the temporary directory. The files have no
+language, except in cases with grammars.
 """
 
 from pathlib import Path
@@ -44,6 +44,7 @@ formatter = { command = "%s", args = [%s] }
 '''
 # The output popup is a block of shell code, which would depend on a grammar.
 PLAIN_SHELL = '[[language]]\nname = "bash"\ninjection-regex = "^never$"\n'
+PLAIN_QUERY, PLAIN_JSON = (f'[[language]]\nname = "{name}"\ngrammar = "missing"\n' for name in ("tsq", "json"))
 BASE = '[editor]\nlsp.enable = false\nclipboard-provider = "none"\n'
 
 UP, DOWN, LEFT, RIGHT = (b"\x1b[" + key for key in (b"A", b"B", b"D", b"C"))
@@ -120,6 +121,73 @@ OPTION_TOUR = (
     b"zt", b":vs b.txt\r", b"\x17w", b"G", b"\x02", b":o a.txt\r", b"ge", b"%", ESC,
     b";ggVv12j", b":bc!\r",
 )
+
+MARKUP = {"a.html": b"""<!DOCTYPE html>
+<html lang="en">
+<!-- A comment -->
+<head>
+  <title>One &amp; two</title>
+  <script>
+  {
+    "name": "helix", "list": [1, [2.5, null], {"a": true}],
+    "nested": {"b\\n": ["(", ")"]}
+  }
+  </script>
+</head>
+<body class='a b' data-x>
+  <ul>
+    <li>one
+    <li>two <em>nested <b>tags</b></em>
+  </ul>
+  <p>First<br>line</p>
+  </section>
+</body>
+</html>
+"""}
+DATA = {"a.json": b"""{
+  // A comment
+  "name": "helix",
+  "list": [1, 2.5, null, [3, [4]]],
+  "nested": {
+    "alpha": 1,
+    "beta": {"gamma": [true, false], "delta": "\\u00e9x"},
+    "broken": [1,, 2
+  },
+  "last": 0
+}
+""", "b.json": b'{"alphabet": {}, "other": 3}\n'}
+# A language without a grammar, whose text Gooselix does not color either.
+UNPARSED = """[[language]]
+name = "fk"
+scope = "source.fk"
+file-types = ["fk"]
+comment-token = "//"
+indent = { tab-width = 4, unit = "    " }
+"""
+
+
+def parsed(*steps, config="", files=DATA, **options):
+    return case(*steps, config=config, files=files, args=[next(iter(files))], grammars=True, **options)
+
+
+# Commands without a key of their own, on keys after Z and Q.
+UNBOUND = {
+    "Z": """yank_to_primary_clipboard yank_joined_to_clipboard yank_joined_to_primary_clipboard
+        yank_main_selection_to_primary_clipboard replace_selections_with_primary_clipboard
+        paste_primary_clipboard_after paste_primary_clipboard_before reverse_selection_contents
+        yank_joined rotate_selections_first rotate_selections_last extend_line extend_line_above
+        select_line_above select_line_below extend_to_line_end_newline extend_to_first_nonwhitespace
+        extend_to_file_end goto_file_end make_search_word_bounded""".split(),
+    "Q": """half_page_up half_page_down page_cursor_up page_cursor_down rotate_view_reverse
+        extend_prev_word_end extend_prev_long_word_end extend_next_sub_word_start
+        extend_prev_sub_word_start extend_next_sub_word_end extend_prev_sub_word_end
+        file_picker_in_current_buffer_directory file_explorer_in_current_directory symbol_picker
+        syntax_symbol_picker workspace_symbol_picker syntax_workspace_symbol_picker""".split(),
+}
+UNBOUND_KEYS = "".join(
+    f'[keys.{mode}.{key}]\n' + "".join(f'{chr(97 + i)} = "{name}"\n' for i, name in enumerate(names))
+    for mode in ("normal", "select") for key, names in UNBOUND.items())
+
 
 CASES = {
     "file picker": case(*FILE_PICKER),
@@ -252,6 +320,7 @@ CASES = {
         b" s", b"\x1bo", b"\x1bi", b"\x1bn", b"\x1ba", b"]f", b"mam", b"mif",
         b":tree-sitter-highlight-name\r", ESC, b":tree-sitter-layers\r", ESC, b":tree-sitter-subtree\r",
         ESC, b" S", b"alpha", b"\x1b[B", ESC),
+    "no repository": case(b" g", b"a", b"\r", ESC, b" ga\r", b"l"),
     "diagnostics": served(
         b"j", b"j", b"3j", b"j", b"]d", b"]d", b"[d", b"]D", b"[D", b"ix", ESC, b" d", DOWN, ESC,
         b":set end-of-line-diagnostics disable\r", b"gg", b"j", ESC),
@@ -278,6 +347,12 @@ CASES = {
     "completion": served(
         b"o", b"al", b"\x0e", b"\x0e", b"\x0e", ESC, b"o", b"foo(", b"1,", ESC, b"ofoo ", ESC, b"o.", ESC,
         b"jllla", b"b\x7f\x7f", ESC, b"i", ESC),
+    "wide hints and labels": served(
+        b"40l", b"3h", b"h", b"h", b"h", b"h", b"h", b"h", b":vs\r", b"40l", b"3h", b"h", b"h", b"h", b"oal", b"\x0e", b"\x0e",
+        languages=SERVER.replace('.py"', '.py", "wide"'), config="lsp.display-inlay-hints = true\n", size=(24, 27)),
+    "suggestions in every pane": served(
+        b":vs\r", b"oa", b"\x0e\x0e", b"\x0e", b"\x0e", b"\x10", ESC, b"h", b":hs\r", b"oal", b"\x0e", b"\x0e", b"x", b"\x17k",
+        size=(24, 80)),
     "completion below the mouse": served(
         b"oal", press(12, 5, DOWNWARD), b"\x0e", b"\x0e", press(12, 5, DOWNWARD), b"\x0e", b"\x03", ESC,
         b"oal", b"\x0e", press(12, 5, DOWNWARD) * 2, b"\x10", b"x", ESC, size=(14, 66)),
@@ -286,7 +361,7 @@ CASES = {
         b"\x1b\x1b;", b"vggy", b"ge", b":later\r", b":vsplit b.txt\r", size=(16, 60)),
     "locations on long lines": case(
         b"l", b":goto 1", ESC, b":goto 1\r", b" j", b"\x1b[B\r", b"h", b" /end", b"\r", b"h", b":goto 2\r",
-        b"/end", ESC, b"/end\r", files=LONG, args=("long.txt:31:200",), size=(12, 40)),
+        b"/end", ESC, b"/end\r", b":goto x\r", b"gg", b":goto 40", ESC, files=LONG, args=("long.txt:31:200",), size=(12, 40)),
     "statusline": case(
         *OPTION_TOUR, config='color-modes = true\npopup-border = "all"\n'
         'cursor-shape = { insert = "bar", normal = "block", select = "underline" }\n'
@@ -296,4 +371,61 @@ CASES = {
         ' "file-line-ending", "file-type", "register", "file-indent-style",'
         ' "primary-selection-length"]\nseparator = "|"\n'
         'mode = { normal = "NORMAL", insert = "INSERT", select = "漢" }\n'),
+    "syntax movements": parsed(
+        b"jjwl", b"\x1bo", b"\x1bo", b"\x1bi", b"\x1bn", b"\x1bp", b"\x1ba", b",", b"\x1bI", b",", b"\x1be",
+        b"\x1bb", b"4ggf[mm", b"mm", b"mi[", b"ma{", b"2mam", b"mie", b"mae", b"]e", b"2]e", b"[e", b"mic",
+        b"ggmac", b"]c", b"]f", b"v]e", b"]e", ESC, b"%\x1bs", b"\x1bo", b","),
+    "syntax editing": parsed(
+        b"3ggo", b'"x": {', b"\r", b'"y": [', b"\r", b"1", ESC, b"u", b"U", b"5gg", b"O", b"a", ESC, b"%=", b"\x03",
+        b"\x03", b"ggd", b"u", b"f{r[", b"mm", b"u", b"3ggA\r\r", ESC, b"4ggms(", b"md(", b"mr[{", b"7ggxd", b"p", b".",
+        b"ge", b"o", ESC, b"4gg13li\t", ESC, b"\x1b.", b"2\x1b."),
+    "syntax pickers": parsed(
+        b" s", b"a", b"%kind struct", ESC, b" S", b"alpha", DOWN, b"\r", b" '", ESC, b" s", DOWN, b"\r",
+        files={**DATA, ".git/HEAD": b"ref: refs/heads/main\n"}),
+    "syntax commands": parsed(
+        b"4gg14l", b":tree-sitter-scopes\r", b":tree-sitter-highlight-name\r", b":tree-sitter-layers\r",
+        b"\x1bo:tree-sitter-subtree\r", ESC, b"8gg14l", b":tree-sitter-scopes\r", b":tree-sitter-highlight-name\r",
+        b":tree-sitter-layers\r", b"\x1bo:tree-sitter-subtree\r", ESC, b"%:tree-sitter-subtree\r", b"\x04", ESC,
+        b"3gg:tree-sitter-highlight-name\r", files=MARKUP, size=(40, 100), languages=PLAIN_QUERY),
+    "injected syntax": parsed(
+        b"8gg", b"f{", b"\x1bo", b"\x1bo", b"\x1bo", b"\x1bi", b"mm", b"mix", b"max", b"o1", ESC, b"o[\r", ESC, b"uu",
+        b"6ggdd", b"u", b"14ggo", b"<b>", b"\r", ESC, b"\x03", b"u", b"]x", b"[x", b"v]x", b"]x", ESC, b"17ggO", ESC,
+        b"x\x03", b"%\x03", files=MARKUP, size=(26, 70)),
+    "syntax colors": parsed(
+        b"8ggf[", b":theme gruvbox\r", b":theme github_light\r", b":theme base16_transparent\r", b":theme onedark\r",
+        b":set rainbow-brackets false\r", b"i(", ESC, b"6ggx", b"v3j", ESC, b":sp a.html\r", b"iz", ESC, files=MARKUP,
+        config="rainbow-brackets = true\ncursorline = true\nindent-guides.render = true\n"
+        'whitespace.render = "all"\n', size=(26, 70)),
+    "completed paths and patterns": case(
+        b"o./x\x7f", b"d", ESC, b"o" + b"./dir/ho", ESC, b"gg%*", b"s", ESC, b"/", UP, ESC,
+        files={"a.txt": b"one foo(\n  bar\tx \x01 \r\n z\x7f\xe2\x80\x8bend\n",
+               "dir/hood": b"", "dir/shoe/a": b"", "dir/much_longer_name_of_a_file": b""}),
+    "clipboard commands without keys": case(
+        b"Z", ESC, b"%s\\w+\r", b"Za", b":reg\r", ESC, b"Zb", b":reg\r", ESC, b"Zc", b":reg\r", ESC, b",Zd", b":reg\r",
+        ESC, b"wZe", b"Zf", b"Zg", b"xs\\w+\r", b"2Zc", b"Zi", b"Zh", b"Zk", b"Zj", b":reg\r", ESC,
+        b":primary-clipboard-yank-join ,\r", b":primary-clipboard-paste-after\r", b":primary-clipboard-paste-before\r",
+        b":primary-clipboard-paste-replace\r", b":clipboard-yank-join -\r", b":clipboard-paste-after\r",
+        b":clipboard-paste-before\r", b":clipboard-paste-replace\r", b"u",
+        files={"a.txt": b"one two\n  three four_five\n\nsix\n"}, config=UNBOUND_KEYS, size=(20, 80)),
+    "custom clipboard commands": case(
+        b'"*p', b"w", b'"+yw', b'"+yy', b'"*P', b"%", b'"*y', b'"*p', b":show-clipboard-provider\r", b":reg\r",
+        files={"a.txt": b"one two\n", "clip": b"CLIP", "prim": b"PRIM"}, size=(20, 80), config="""
+clipboard-provider.custom.yank = { command = "cat", args = ["clip"] }
+clipboard-provider.custom.paste = { command = "tee", args = ["clip"] }
+clipboard-provider.custom.yank-primary = { command = "cat", args = ["prim"] }
+clipboard-provider.custom.paste-primary = { command = "tee", args = ["prim"] }
+"""),
+    "movements without keys": case(
+        b"Q", ESC, b"5gg", b"Qb", b"Qb", b"Qa", b"Qd", b"Qc", b"9gg4wvQf", b"Qg", b"Qh", b"Qj", b"Qi", b"Qk", ESC, b"Zn",
+        b"2Zn", b"3Zo", b"Zl", b"2Zl", b"Zm", b"2Zm", b"kvZq", b"Zp", b"*Zt", b"/", ESC, b"gg", b"vZr", ESC, b"Zs",
+        b":vs\r", b":hs\r", b"Qe", b"Qe", config=UNBOUND_KEYS, size=(20, 80)),
+    "pickers without keys": parsed(
+        b"Qn", ESC, b"Qo", b"last", b"\r", b"Qp", ESC, b"Qq", b"other", b"\r", b"Qm", ESC, b"Ql", ESC,
+        b":config-open-workspace\r", b"Ql", ESC, b"Qm", files={**DATA, ".git/HEAD": b"ref: refs/heads/main\n",
+        ".helix/config.toml": b""}, config=UNBOUND_KEYS),
+    "no grammar": case(
+        b"o{\ra(\r", ESC, b"k", b"\x1bo", b"\x1bn", b"\x1ba", b"mm", b"mam", b"]f", b"mif", b" s", b" S", b"abc", ESC,
+        b"x\x03", b"%=", b":tree-sitter-scopes\r", b":tree-sitter-layers\r", b":tree-sitter-subtree\r",
+        b":tree-sitter-highlight-name\r", files={"a.fk": b"one {\n  two(\"three)\")\n}\n"}, args=["a.fk"],
+        languages=UNPARSED + PLAIN_JSON),
 }

@@ -509,7 +509,7 @@ fn request_ranges(language: i64, text: const u8[:], kind: const u8[:],
     let change = p.change;
     let patch = !reuse && p.role == DOCUMENT && p.revision >= 0 &&
                 revision >= 0 && change.revision == revision && change.size == text.len &&
-                ranges.len == 0 && base == 0 && change.first+change.tail > 20;
+                ranges.len == 0 && base == 0;
     let start = if patch { change.first } else { 0 };
     let end = if patch { text.len-change.tail } else { text.len };
     var header: u8[>..] = [];
