@@ -28,6 +28,7 @@ from transforms import (
 )
 
 EXPECTED = {
+    "history_positions": "0f58b98ea713dd35cd60b206a2ee85706ebafda345f03a5261ece2f6a3fb9fe5",
     "mapped_modes": "19fc21e877ddce50b19dafc9dbabd5adf76485defffda85b70dc8a16ce95e885",
     "last_edits": "4ae300e2b8ad133451848adb0b33b3f0fa6754903148b26e8acbb4502ae1dc01",
     "switch_modes": "3822db5a49d92512966c6b16b42f978949f3828e5bc4e300f3674c953746684f",
@@ -109,6 +110,25 @@ def check(work, name, cases, oracle, expected=None):
     assert digest == (expected or EXPECTED[name]), (name, digest, "Use --reference for a direct comparison")
     print(f"{len(rows)} {name} sessions passed", flush=True)
     return rows
+
+
+def history_positions(seed=863004, count=24576):
+    from unicode_editing import state
+
+    rng = random.Random(seed)
+    edits = """iX<esc> aβ<esc> I.<esc> A!<esc> i👩‍💻<esc> o<esc> 2O<esc> i()<esc>
+        i<left>X<right>Y<esc> aλ<home>ç<esc> iü<esc> iλ<ret>λ<esc> i<backspace><esc>
+        i<C-w><esc> i<del><esc> ) ( <A-(> <A-)> <A-;> c日<esc> x C <A-C> <A-s>
+        d J yP yp R ~ r. ms( mm <C-a> <C-x> <gt> <lt> <C-c>""".split()
+    steps = edits + """h l j k w w e b W E B 2w 2b 3e x X % ; v <esc> ~ gh gl gg ge
+        gs gj gk 3G <C-s> <C-o> <C-i> <A-s> u u U <A-u> <A-U> g. g. g. 2g. , <A-,>""".split()
+    tails = ["g.", "vg.", "g.uU", "g.<C-o>", "g.<C-i>", "g.g.", "ggg.", "geg.", "g.u", "uUg.",
+             "g.<esc>iX<esc>g.", "ug.", "<A-u>g.", "<A-U>g.", "uix<esc>g."]
+    initial = list(d.initial_states())
+    for i in range(count):
+        spec = rng.choice(initial) if i % 2 else state(rng)
+        keys = rng.choice(edits) + "".join(rng.choices(steps, k=rng.randint(0, 8))) + rng.choice(tails)
+        yield dict(spec, keys=keys)
 
 
 def check_edit_positions(work, oracle):
@@ -250,6 +270,7 @@ def main():
         check(work, "selection_modes", list(selection_modes()), oracle)
         check(work, "switch_modes", list(switch_modes()), oracle)
         check_edit_positions(work, oracle)
+        check(work, "history_positions", list(history_positions()), oracle)
         check(work, "mapped_modes", list(mapped_modes()), oracle)
         # Theme previews need the same bundled runtime on both sides.
         os.environ["HELIX_RUNTIME"] = str(ROOT / "runtime")
