@@ -1,0 +1,128 @@
+"""Interactive scenarios for tests/frames.py.
+
+Each case lists the raw bytes typed at every step, or a (rows, columns)
+tuple to resize. The files have no language, so that frames do not depend
+on installed grammars, and no step shows the temporary directory.
+"""
+
+PROSE = (
+    "alpha beta gamma delta\n"
+    "\tone tab and trailing  \n"
+    "    four spaces\n"
+    "        eight spaces, then a tab\there\n"
+    " 漢字かな wide 🇺🇸 flag e\u0301 combining\n"
+    "nbsp\u00a0here and\u202fnarrow\n"
+    "\n"
+    "swatch #ff8800 and (brackets [nested {deep}])\n"
+    "a long line " + "with many words that keep going " * 5 + "until the end\n"
+    + "".join(f"line {i} beta\n" for i in range(10, 60))
+).encode()
+
+FILES = {
+    "a.txt": PROSE,
+    "b.txt": b"other\nfile\n",
+    "crlf.txt": b"a\r\nb\r\n",
+    "empty.txt": b"",
+    "binary.dat": b"\0\1\2" * 50,
+    ".hidden": b"hidden\n",
+    "docs/readme.txt": b"Title\n\nsome text\n",
+    "docs/deep/er/still/a_rather_long_file_name_for_a_picker.txt": b"x\n",
+    "sub dir/with space.txt": b"space\n",
+    "漢字.txt": "漢字かな\n".encode() * 5,
+    "tab\there.txt": b"tab\n",
+    "new\nline.txt": b"newline\n",
+    "control\x01\x7f.txt": b"control\n",
+}
+
+BASE = '[editor]\nlsp.enable = false\nclipboard-provider = "none"\n'
+
+UP, DOWN, LEFT, RIGHT = (b"\x1b[" + key for key in (b"A", b"B", b"D", b"C"))
+ESC, TAB, BACKTAB = b"\x1b", b"\t", b"\x1b[Z"
+
+
+def case(*steps, config="", files=FILES, **options):
+    return {"files": files, "config": BASE + config, "steps": list(steps), **options}
+
+
+def click(x, y, button=0):
+    return b"\x1b[<%d;%d;%dM\x1b[<%d;%d;%dm" % (button, x, y, button, x, y)
+
+
+FILE_PICKER = (
+    b" f", DOWN, DOWN, DOWN, b"\x10", b"\x04", b"\x15", b"\x1b[F", b"\x1b[H", b"txt", b" !a",
+    b"\x15", b"^docs", b"\x15", b"\x14", b"\x14", b"zzz", b"\x17", b"%p", b"ath do", b"\x0b",
+    b"\x01", RIGHT, b"\x0b", b"b.txt", b"\x16",
+)
+OPTION_TOUR = (
+    b"5jv3w", ESC, b"\x06", b"i foo(\t\r", ESC, b"\x17v", b"\x17s", b"10l", b"/be\r", b"n",
+    b"zt", b":vs b.txt\r", b"\x17w", b"G", b"\x02", b":o a.txt\r", b"ge", b"%", ESC,
+    b";ggVv12j", b":bc!\r",
+)
+
+CASES = {
+    "file picker": case(*FILE_PICKER),
+    "file picker, 8 rows": case(*FILE_PICKER, size=(8, 24)),
+    "file picker, 3 rows": case(*FILE_PICKER, size=(3, 8)),
+    "file picker, wide": case(*FILE_PICKER, size=(40, 210)),
+    "file explorer": case(
+        b" e", DOWN, b"\r", DOWN, b"\r", DOWN, b"\r", b" E", b"docs", b"\r", b"\r"),
+    "buffers and jumps": case(
+        b":o crlf.txt\r", b":o tab\there.txt\r", b" b", DOWN, b"\r", b" b", b"\x04", ESC,
+        b"%", b"\x13", b" j", DOWN, b"\r", b" '", b"\x0e", b"\r", b"vjj ", b"j", ESC,
+        config='bufferline = "always"\n'),
+    "resize a picker": case(b" f", b"txt", (10, 60), (30, 120), (5, 12), (24, 80), DOWN, ESC),
+    "command palette": case(
+        b" ?", b"goto", DOWN, DOWN, b"\x04", b"\x15", b" %b", b"ind g", b"\r"),
+    "prompts": case(
+        b"/al", b"pha", ESC, b"/[", b"\r", b"/\x12", b"/", ESC, b"s\\w", b"+", b"\r", b",",
+        b"%s", b"alpha", ESC, b"/be\r", b"/", UP, DOWN, ESC, b":echo a b c", b"\x01", b"\x05",
+        b"\x02\x02", b"\x17", b"\x15", ESC, b":e" + UP, ESC, b"|cat", b"\r", b"!echo x", b"\r",
+        b"S,\r", b"K.\r", b"&", b":goto 3", ESC, b":5", b"0", b"\x7f\x7f", b"\r"),
+    "completed arguments": case(
+        b":theme \t", TAB, TAB, TAB * 5, BACKTAB, b"\r", b":theme gru", TAB, ESC, b":set \t",
+        TAB * 3, ESC, b":toggle cur\t", ESC, b":lang r", TAB, ESC, b":w ", ESC, b":write-", ESC,
+        b":help", ESC, b":open ./d", TAB, TAB, ESC, b":cd ", TAB, ESC, b":bc ", TAB, ESC),
+    "info boxes": case(
+        b"g", ESC, b"m", b"i", ESC, b"ma", ESC, b"ms", ESC, b"z", ESC, b"Z", b"j", ESC, b" ",
+        b"w", ESC, b"\x17", b"n", ESC, b"[", ESC, b"]", ESC, b" G", ESC, b"i\x18", ESC, b"r",
+        ESC, b"f", ESC, b"12", b"3", ESC, b'"ay', b'"', ESC, b'"a', ESC, b"i\x12", b"a", ESC),
+    "jump labels": case(
+        b"gw", b"b", b"a", b"vgw", b"c", ESC, b"gw", ESC, b"5ggzt", b"zz", b"zb", b"gt", b"gc",
+        b"gb", b"\x04", b"\x15", b"\x02"),
+    "insert": case(
+        b"i", b"al", b"\x0e", b"\x0e", b"\x03", ESC, b"oxx(", b"[", b"{", b"\r", b"\x7f", b'"',
+        b"'", b"\x17", b"\x15", b"\x0b", b"\x1b[3~", b"\x04", TAB, BACKTAB,
+        b"\x1b[200~pasted\ntext\there\x1b[201~", ESC, b"\x1b[200~p2\n\x1b[201~", b"u", b"U"),
+    "repeat a register paste": case(b'"ay', b"i\x12a", ESC, b".", b"j.", b"i\x12@", ESC, b"."),
+    "mouse": case(
+        click(10, 3), b"\x1b[<0;10;5M", b"\x1b[<32;20;6M", b"\x1b[<0;20;6m", b"\x1b[<65;20;6M",
+        b"\x1b[<64;20;6M", click(2, 4), click(8, 7, 16), click(8, 9, 8), b"\x17v", click(10, 3),
+        click(60, 3), click(40, 3), click(60, 23), click(60, 8, 2), click(60, 8, 1), b"\x1b[I",
+        b"\x1b[O"),
+    "resize splits": case(
+        b"\x17v", b"\x17s", b"\x17v", (24, 30), (6, 30), (4, 9), (3, 4), (24, 80),
+        b"\x17o", (12, 200)),
+    "gutters": case(
+        *OPTION_TOUR, config='gutters.layout = ["spacer", "line-numbers", "diagnostics"]\n'
+        'gutters.line-numbers.min-width = 1\nline-number = "relative"\ncursorline = true\n'
+        "cursorcolumn = true\nrulers = [10, 40, 200]\n"),
+    "soft wrap": case(
+        *OPTION_TOUR, config="soft-wrap.enable = true\nsoft-wrap.max-wrap = 60\n"
+        'soft-wrap.wrap-indicator = "漢>"\ntext-width = 40\n'
+        "soft-wrap.wrap-at-text-width = true\n"),
+    "whitespace and guides": case(
+        *OPTION_TOUR, config='whitespace.render = "all"\nwhitespace.characters.tabpad = "-"\n'
+        'indent-guides = { render = true, character = "┆", skip-levels = 1 }\n'),
+    "selected whitespace": case(
+        *OPTION_TOUR, config='whitespace.render = { default = "all", tab = "none" }\n'
+        'indent-guides = { render = true, rainbow-option = "dim" }\n'),
+    "statusline": case(
+        *OPTION_TOUR, config='color-modes = true\npopup-border = "all"\n'
+        'cursor-shape = { insert = "bar", normal = "block", select = "underline" }\n'
+        '[editor.statusline]\nleft = ["mode", "spacer", "file-base-name", "read-only-indicator",'
+        ' "file-modification-indicator"]\ncenter = ["file-name", "separator",'
+        ' "total-line-numbers"]\nright = ["position-percentage", "file-encoding",'
+        ' "file-line-ending", "file-type", "register", "file-indent-style",'
+        ' "primary-selection-length"]\nseparator = "|"\n'
+        'mode = { normal = "NORMAL", insert = "INSERT", select = "漢" }\n'),
+}

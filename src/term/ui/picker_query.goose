@@ -56,6 +56,8 @@ root struct Columns {
     bytes: u8[>..] = [],
     offsets: i64[FIELD_COUNT+1] = [0;FIELD_COUNT+1],
     active: i64 = -1,
+    // One bit for each column named in the query, even by an empty filter.
+    present: i64 = 0,
 }
 
 fn columns(title: const u8[:]) -> const i64[:] {
@@ -110,6 +112,7 @@ fn local_pattern(c: const Columns&, title: const u8[:], field: i64) -> const u8[
 fn parse_columns(title: const u8[:], input: const u8[:], result: Columns&, cursor: i64 = -1) {
     result.bytes.clear();
     result.active = -1;
+    result.present = 0;
     let fields = columns(title);
     let primary = primary_column(fields);
     var parts: PatternPart[>..] = [];
@@ -165,6 +168,7 @@ fn parse_columns(title: const u8[:], input: const u8[:], result: Columns&, curso
             result.bytes.append(values[part.start..part.end]);
             seen = true;
         }
+        if seen { result.present |= 1 << id; }
     }
     result.offsets[FIELD_COUNT] = result.bytes.len;
 }
@@ -194,6 +198,20 @@ fn service_query(title: const u8[:], input: const u8[:], primary: u8[>..]&) {
     parse_columns(title,input,c);
     primary.clear();
     primary.append(column_pattern(c,primary_column(columns(title))));
+}
+
+// Queries which differ only in separators or in an unfinished column name
+// filter the same rows. Compare their fields before starting over.
+fn query_fields(title: const u8[:], input: const u8[:], out: u8[>..]&) {
+    var c = Columns {};
+    parse_columns(title,input,c);
+    out.clear();
+    for id in FIELD_COUNT {
+        if (c.present >> id) & 1 == 0 { continue; }
+        out.push(id as u8);
+        out.append(column_pattern(c,id));
+        out.push(0);
+    }
 }
 
 fn column_end(row: const u8[:], start: i64, last: bool) -> i64 {

@@ -249,7 +249,7 @@ fn pasted(e: Editor&, data: const u8[:]) {
     if !encoding::valid_utf8(data) { fail(e,"Pasted text is not UTF-8"); return; }
     if e.picker.len > 0 {
         line::replace(e.query,e.picker_pos,e.picker_pos,e.picker_pos,data);
-        refilter(e,true);
+        query_edited(e,true);
     } else if e.prompt_kind.len > 0 {
         line::replace(e.prompt,e.prompt_pos,e.prompt_pos,e.prompt_pos,data);
         update_prompt(e);

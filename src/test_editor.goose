@@ -467,7 +467,7 @@ fn picker_jump_tests() {
     editor::push_jump(e);
     editor::picker_jumps(e);
     assert(e.candidates.len == 3 && e.targets[0].row == 2 && e.targets[1].row == 0 && e.targets[2].row == 1);
-    assert(e.choices == "1\t[scratch]:3\t (*)\t文字\n1\t[scratch]:1\t (*)\ta  \n1\t[scratch]:2\t (*)\té β");
+    assert(e.choices == "1\t[scratch]:3\t (*)\t文字\n1\t[scratch]:1\t (*)\ta\x01\r\n1\t[scratch]:2\t (*)\té β");
     editor::hide_picker(e);
 
     // The label is a snapshot, but the live preview and action resolve

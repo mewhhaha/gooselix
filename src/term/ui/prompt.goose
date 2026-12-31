@@ -83,7 +83,7 @@ fn prompt_highlights(f: const Frame&, text: const u8[:], window: InputWindow,
 fn prompt_line(f: Frame&, line: Rect, prefix: const u8[:], text: const u8[:],
                cursor: i64, style: Style, suggestion: const u8[:] = "",
                regex: bool = false, kind: i64 = BAR) {
-    if area(line) == 0 { return; }
+    if area(line) == 0 { f.cursor = Cursor {}; return; }
     fill(f,line,f.background);
     let _ = set_string(f,line.x,line.y,prefix,line.width,style);
     var input = clip_left(line,text_width(prefix));
@@ -211,7 +211,7 @@ fn prompt_suggestions(f: Frame&, items: const u8[:], selected: i64, documentatio
                         else if styles[i] == walk::EntryKind.Directory { directory }
                         else if styles[i] == walk::EntryKind.Symlink { symlink }
                         else { normal };
-            let _ = set_string(f,x,y,label,max(0,col_width-1),style);
+            let _ = set_string(f,x,y,label,max(0,col_width-1),style,false,true);
         }
     }
     if documentation.len == 0 || f.bounds.height < 2 || a.width < 5 { return; }

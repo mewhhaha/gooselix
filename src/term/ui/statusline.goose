@@ -31,7 +31,7 @@ fn mode_style(f: const Frame&, base: Style, mode: const u8[:]) -> Style {
 fn status_span(parts: StatusParts&, start: i64, style: Style) -> i64 {
     let end = parts.text.len;
     if end > start {
-        parts.width += text_width(parts.text[start..end]);
+        parts.width += span_width(parts.text[start..end]);
         parts.spans.push(StatusSpan { start: start, end: end, style: style });
     }
     end
@@ -173,8 +173,8 @@ fn display_status(f: Frame&, x: i64, y: i64, width: i64, parts: const StatusPart
     for span in parts.spans {
         if used >= width { break; }
         let text = parts.text[span.start..span.end];
-        let count = set_string(f,x+used,y,text,width-used,span.style,true);
-        if count < text_width(text) { break; }
+        let count = set_string(f,x+used,y,text,width-used,span.style,true,true);
+        if count < span_width(text) { break; }
         used += count;
     }
 }

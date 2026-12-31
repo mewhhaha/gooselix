@@ -113,6 +113,8 @@ fn service_result(e: Editor&) {
         svc::edits_applied(ok);
         if !ok { return; }
     }
+    // Every goto, picker and stack frame lands in the middle of the view.
+    if svc::result.center { let _ = scroll(e,"align_view_center"); }
     if svc::result.show_diagnostic && (svc::result.path.len > 0 || svc::result.selections.len > 0) {
         let view = e.tree.focus;
         let at = cursor(e);

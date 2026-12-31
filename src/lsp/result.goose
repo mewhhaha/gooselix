@@ -43,6 +43,7 @@ root struct Result {
     show_provider: i64 = 0, show_id: u8[>..] = [],
     row: i64 = 0, col: i64 = 0, split: i64 = 0,
     completion: bool = false, error: bool = false, push_jump: bool = false, show_diagnostic: bool = false,
+    center: bool = false,
     edits: Edit[>..] = [],
     files: FileEdit[>..] = [],
     operations: ResourceStep[>..] = [],
@@ -98,6 +99,7 @@ fn clear_result() {
     result.completion = false;
     result.error = false;
     result.push_jump = false;
+    result.center = false;
     result.show_diagnostic = false;
     result.edits.clear();
     result.files.clear();
@@ -160,6 +162,7 @@ fn jump(path: const u8[:], line: i64, col: i64) {
     result.path.append(path);
     result.row = max(line, 0);
     result.col = max(col, 0);
+    result.center = true;
     event::request_redraw(redraw);
 }
 
@@ -299,6 +302,6 @@ fn add_action(action: Item, payload: const u8[:]) {
 }
 
 fn open_item(item: Item, payload: const u8[:]) {
-    if item.start >= 0 { result.push_jump = true; select(hx::range(item.start, item.end)); }
+    if item.start >= 0 { result.push_jump = true; result.center = true; select(hx::range(item.start, item.end)); }
     else { jump(payload, item.row, item.col); }
 }

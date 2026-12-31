@@ -140,6 +140,7 @@ test: check all $(TESTS) $(BUILD)/xtask
 	GOOSELIX_WRITER_BIN="$(abspath $(BUILD)/test_writer)" $(PYTHON) -B tests/writes.py
 	$(PYTHON) -B tests/terminal.py
 	$(PYTHON) -B tests/tui_protocol.py
+	$(PYTHON) -B tests/frames.py
 	$(PYTHON) -B tests/lsp_types.py
 	$(PYTHON) -B tests/dap_types.py --binary $(BUILD)/test_dap_types
 	$(PYTHON) -B tests/lsp_arguments.py --binary $(BUILD)/test_services

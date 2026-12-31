@@ -153,7 +153,8 @@ fn offer_names(e: Editor&, names: const u8[:], token: const u8[:], offset: i64, 
     }
     if query.len > 0 {
         sort(matches) { x,y => x.score > y.score || (x.score == y.score && x.a < y.a) };
-    } else if paths {
+    } else if styles.len > 0 {
+        // Buffers keep the order of their documents.
         sort(matches) { x,y => compare(names[x.a..x.b],names[y.a..y.b]) < 0 };
     }
     for hit in matches {

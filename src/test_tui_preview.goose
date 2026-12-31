@@ -67,7 +67,7 @@ fn preview_jobs() {
     for i in 3200 { format(data,"fn hello",i,"() { let x = 1; }\n"); }
     assert(write_file_atomic(file,data) && write_file_atomic(other,"second file"));
     // Debounce without prolonging the delay for a redraw of the same item.
-    assert(pick::request_preview(file,out,-1,config) == pick::PREVIEW_FILE && out.len == 0);
+    assert(pick::request_preview(file,out,-1,config) == pick::PREVIEW_LOADING);
     let first = pick::preview_job.due;
     assert(first > 0 && pick::preview_job.child == 0 && pick::preview_timeout() >= 0);
     let _ = pick::request_preview(file,out,-1,config);
@@ -79,7 +79,7 @@ fn preview_jobs() {
     let stale = pick::preview_job.child;
     assert(proc::alive(stale));
     let _ = pick::request_preview(file,out,-1,config);
-    assert(pick::preview_job.cancelled && out.len == 0);
+    assert(pick::preview_job.cancelled && out == pick::LOADING_PREVIEW);
     finish_preview();
     assert(!proc::alive(stale));
     assert(pick::request_preview(file,out,-1,config) == pick::PREVIEW_FILE);
@@ -87,7 +87,7 @@ fn preview_jobs() {
     let id = pick::prepared_preview(file,out);
     assert(id >= 0 && pick::previews[id].partial && pick::preview_timeout() < 0);
     let _ = pick::request_preview(file,out,2750,config);
-    assert(out.len == 0);
+    assert(out == pick::LOADING_PREVIEW);
     finish_preview();
     let _ = pick::request_preview(file,out,2750,config);
     assert(out == data && pick::preview_timeout() < 0);
@@ -113,12 +113,12 @@ fn preview_jobs() {
     profiles.rows[rust].rainbow_brackets = 0;
     syntax::install_profiles(profiles);
     let _ = pick::request_preview(file,out,2750,config);
-    assert(out.len == 0 && !pick::preview_job.request.rainbow);
+    assert(out == pick::LOADING_PREVIEW && !pick::preview_job.request.rainbow);
     config.view.rainbow_brackets = false;
     profiles.rows[rust].rainbow_brackets = 1;
     syntax::install_profiles(profiles);
     let _ = pick::request_preview(file,out,2750,config);
-    assert(out.len == 0 && pick::preview_job.request.rainbow);
+    assert(out == pick::LOADING_PREVIEW && pick::preview_job.request.rainbow);
     var opts = config.view;
     tui::disk_preview_options(opts,file,data);
     assert(opts.rainbow_brackets);
@@ -126,7 +126,7 @@ fn preview_jobs() {
     syntax::install_profiles(defaults);
     assert(write_file_atomic(file,"updated\n"));
     let _ = pick::request_preview(file,out,-1,config);
-    assert(out.len == 0);
+    assert(out == pick::LOADING_PREVIEW);
     finish_preview();
     let _ = pick::request_preview(file,out,-1,config);
     assert(out == "updated\n");

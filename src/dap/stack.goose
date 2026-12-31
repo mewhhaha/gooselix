@@ -91,6 +91,7 @@ fn select_frame(index: i64) {
     event::request_redraw(svc::redraw);
     if path.len == 0 { return; }
     if path == svc::buffer.path {
+        svc::result.center = true;
         svc::select(frame_range(frame,svc::snapshot_text(),svc::buffer.editor_revision));
     } else {
         var text: u8[>..] = [];
