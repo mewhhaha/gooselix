@@ -582,10 +582,7 @@ fn action_picker(c: Connection, items: json::WireNode?) {
 
 fn perform_action(c: Connection, action: json::WireNode?) {
     let changes .= json::member(action, "edit");
-    if rpc::nonnull(changes) && !workspace_edit(c, changes) {
-        status("Failed to apply workspace edit", event::Severity.Error);
-        return;
-    }
+    if rpc::nonnull(changes) { let _ = workspace_edit(c, changes); }
     let command .= json::member(action, "command");
     if rpc::object(command) {
         execute(c, rpc::string(command, "command"), json::member(command, "arguments"));

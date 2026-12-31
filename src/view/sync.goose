@@ -32,17 +32,8 @@ fn document_trust(e: Editor&, id: i64) -> bool, bool, bool {
 
 fn sync_services(e: Editor&) {
     if e.doc < 0 { return; }
-    for event in e.file_events {
-        let old = e.event_paths[event.first..event.middle];
-        let new = e.event_paths[event.middle..event.end];
-        if event.deleted { svc::did_delete(old,event.directory); }
-        else if old.len == 0 { svc::did_create(new,false,event.overwritten); }
-        else {
-            if new.len > 0 { svc::did_move(old,new,event.directory); }
-            if !event.directory { svc::closed(old); }
-        }
-    }
-    e.file_events.clear();
+    for event in e.closed_paths { svc::closed(e.event_paths[event.first..event.end]); }
+    e.closed_paths.clear();
     let doc = e.docs[e.doc];
     let hidden = e.hidden_changed || e.config_changed;
     if e.synced_doc != e.doc || e.synced_revision != doc.revision || hidden || e.saved_docs.len > 0 {

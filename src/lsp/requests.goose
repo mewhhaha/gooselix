@@ -122,17 +122,11 @@ fn language_request(c: Connection, id: json::WireNode?, method: const u8[:], par
         malformed = !lsp::message_params(params,true);
         if !malformed && show_message(c,id,params) { return; }
     } else if method == req::ApplyWorkspaceEdit {
-        if workspace_edit(c, json::member(params, "edit")) {
-            if has_workspace_edits() {
-                result.workspace_provider = c.client.id;
-                rpc::value(result.workspace_id, id);
-                return;
-            }
-            reply.append("{\"applied\":true}");
-        } else {
-            reply.append("{\"applied\":false,\"failureReason\":\"Invalid target or stale document version\"");
-            if failed_change >= 0 { format(reply, ",\"failedChange\":", failed_change); }
-            reply.push('}');
+        malformed = !workspace_edit(c, json::member(params, "edit"));
+        if !malformed {
+            result.workspace_provider = c.client.id;
+            rpc::value(result.workspace_id, id);
+            return;
         }
     } else if method == req::RegisterCapability || method == req::UnregisterCapability {
         malformed = !register_capabilities(c,params,method == req::RegisterCapability);

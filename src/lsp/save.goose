@@ -170,7 +170,7 @@ fn save_response(c: Connection, value: json::WireNode?) {
         if rpc::object(edit) { rpc::value(saving.data, edit); }
         saving.actions[saving.resolve - 1] = SaveAction { start, saving.data.len, false };
     } else if saving.request == SaveRequest.Formatting && rpc::array(value) {
-        let _ = document_edits(c, stored(documents[saving.index].uri), saving.version, value);
+        let _ = document_edits(c, stored(documents[saving.index].uri), value);
     }
 }
 

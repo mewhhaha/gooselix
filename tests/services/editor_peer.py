@@ -72,6 +72,8 @@ def run(log):
                 Path("old").rename("saved")
                 Path("old").symlink_to("protected", target_is_directory=True)
             result = tree.get("before")
+            if result and p["files"][0].get("oldUri") != result.get("only", p["files"][0].get("oldUri")):
+                result = None
         elif method == "workspace/willRenameFiles":
             assert p["files"] == [dict(oldUri=uri, newUri=(Path.cwd() / "moved.rs").as_uri())]
             assert (Path.cwd() / "main.rs").exists() and not (Path.cwd() / "moved.rs").exists()
@@ -128,6 +130,8 @@ def run(log):
             changes = [edit(uri, "ok"), edit(other, "fn"),
                        dict(kind="rename", oldUri=other, newUri=renamed),
                        edit(renamed, "helper"), edit(uri, "helper")]
+            # The earlier edit of this document has advanced its version.
+            changes[-1]["textDocument"]["version"] = None
             if "DELETE_ACTIVE" in os.environ:
                 changes = [dict(kind="delete", uri=uri)]
                 result = [dict(title="Delete document", command="fixture.request")]

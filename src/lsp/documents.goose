@@ -10,6 +10,8 @@ import slice_pool;
 import platform.linux;
 import stdx.pool;
 import stdx.token_list;
+import stdx.fs;
+import view.encoding;
 import lsp.client;
 import loader.language_config;
 import loader.language_snapshot;
@@ -353,4 +355,13 @@ fn cached_text(path: const u8[:], out: u8[>..]&) -> bool {
     if index == foreground { out.append(snapshot_text()); }
     else { out.append(stored(documents[index].text)); }
     true
+}
+
+fn read_target(file: const u8[:], out: u8[>..]&) -> bool {
+    if cached_text(file, out) { return true; }
+    let metadata = path::metadata(file);
+    if !path::regular(metadata) || !disk::read(file, metadata, out) { return false; }
+    var encoding_name: u8[>..] = [];
+    var bom = false;
+    return encoding::decode_in_place(out, "", encoding_name, bom);
 }

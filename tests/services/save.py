@@ -94,8 +94,20 @@ def server(path, log):
                 changes = [dict(kind="rename", oldUri=other, newUri=moved),
                            dict(textDocument=dict(uri=moved, version=None), edits=[edit(11, "updated")])]
                 send(method="workspace/applyEdit", params=dict(edit=dict(documentChanges=changes)), id="on-save")
-                response = read()
-                assert response["id"] == "on-save" and response["result"]["applied"], response
+                # The changes themselves arrive before the reply.
+                while (response := read()).get("id") != "on-save":
+                    assert response["method"] in ("textDocument/didClose", "textDocument/didOpen",
+                                                  "textDocument/didChange"), response
+                    item = response["params"]["textDocument"]
+                    if response["method"] == "textDocument/didOpen":
+                        docs[item["uri"]] = item["text"]
+                        versions[item["uri"]] = item["version"]
+                    elif response["method"] == "textDocument/didChange":
+                        docs[item["uri"]] = response["params"]["contentChanges"][0]["text"]
+                        versions[item["uri"]] = item["version"]
+                    else:
+                        del docs[item["uri"]]
+                assert response["result"]["applied"] and docs[moved] == "updated\n", (response, docs)
                 print("reply:on-save", file=log, flush=True)
                 other = moved
             word = docs[current].strip()

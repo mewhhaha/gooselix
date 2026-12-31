@@ -9,24 +9,6 @@ import view.register;
 import event.lib;
 import lsp.lib;
 
-struct FileEdit {
-    path_a: i64, path_b: i64, old_a: i64, old_b: i64, new_a: i64, new_b: i64, creation: i64 = -1,
-}
-enum Operation { Create, Rename, Delete }
-struct ResourceStep { kind: Operation, index: i64 }
-// A newly created path has no inode during validation. Its creation
-// index identifies it until the corresponding operation runs.
-struct ResourceState {
-    meta: path::Metadata = path::Metadata {}, creation: i64 = -1, removed: bool = false,
-}
-struct ResourceFile {
-    path_a: i64, path_b: i64, overwrite: bool, directory: bool, recurse: bool,
-    source: ResourceState, step: i64, created: path::Metadata = path::Metadata {},
-}
-struct RenameFile {
-    old_a: i64, old_b: i64, new_a: i64, new_b: i64, overwrite: bool,
-    directory: bool, source: ResourceState, target: ResourceState,
-}
 struct Edit { start: i64, end: i64, a: i64, b: i64 }
 
 root struct Result {
@@ -44,16 +26,13 @@ root struct Result {
     row: i64 = 0, col: i64 = 0, split: i64 = 0,
     completion: bool = false, error: bool = false, push_jump: bool = false, show_diagnostic: bool = false,
     edits: Edit[>..] = [],
-    files: FileEdit[>..] = [],
-    operations: ResourceStep[>..] = [],
-    renames: RenameFile[>..] = [],
-    creates: ResourceFile[>..] = [],
-    deletes: ResourceFile[>..] = [],
+    // A WorkspaceEdit and the server whose position encoding it uses.
+    workspace: u8[>..] = [], edit_provider: i64 = 0, renaming: bool = false,
     workspace_provider: i64 = 0, workspace_id: u8[>..] = [],
     command_provider: i64 = 0, after_command: u8[>..] = [],
-    // Resource operations and hidden-file edits can each occupy a full
-    // document budget. Keep their spans separate from active replacements.
-    paths: u8[>..] = [], original: u8[>..] = [], updated: u8[>..] = [],
+    // A formatted hidden document can occupy a full document budget. Keep
+    // it separate from the active document's replacements.
+    file: u8[>..] = [], original: u8[>..] = [], updated: u8[>..] = [],
     data: u8[>..] = [],
     selections: hx::Range[>..] = [],
     primary: i64 = 0,
@@ -100,16 +79,14 @@ fn clear_result() {
     result.push_jump = false;
     result.show_diagnostic = false;
     result.edits.clear();
-    result.files.clear();
-    result.operations.clear();
-    result.renames.clear();
-    result.creates.clear();
-    result.deletes.clear();
+    result.workspace.clear();
+    result.edit_provider = 0;
+    result.renaming = false;
     result.workspace_provider = 0;
     result.workspace_id.clear();
     result.command_provider = 0;
     result.after_command.clear();
-    result.paths.clear();
+    result.file.clear();
     result.original.clear();
     result.updated.clear();
     result.data.clear();
@@ -118,8 +95,7 @@ fn clear_result() {
 }
 
 fn has_workspace_edits() -> bool {
-    result.edits.len > 0 || result.files.len > 0 || result.renames.len > 0 ||
-    result.creates.len > 0 || result.deletes.len > 0
+    result.edits.len > 0 || result.file.len > 0 || result.workspace.len > 0
 }
 
 fn menu_ready() -> bool { result.menu.len > 0 || result.paged_completion }

@@ -572,7 +572,7 @@ fn file_event(file: const u8[:], kind: i64) {
     }
 }
 
-fn did_move(origin: const u8[:], target: const u8[:], directory: bool = false) {
+fn did_move(origin: const u8[:], target: const u8[:], directory: bool, on_disk: bool) {
     if !file_permitted(origin) || !file_permitted(target) { return; }
     var old: u8[>..] = [];
     var file: u8[>..] = [];
@@ -583,6 +583,7 @@ fn did_move(origin: const u8[:], target: const u8[:], directory: bool = false) {
         lsp::file_operation(c.wire, svc_pool::bytes(c.client.capabilities), "didRename", lsp_notification::DidRenameFiles,
                             file, old, directory);
     }
+    if !on_disk { return; }
     file_event(old, 3);
     file_event(file, 1);
 }

@@ -2938,30 +2938,12 @@ fn test_service_responses() {
     let c = svc::connections[0];
     lsp::inlay_hints(svc::document(), json::member(root, "hints"), c.client.id, svc::hints);
     assert(svc::hints.labels == ": int");
-    assert(svc::workspace_edit(c, root));
-    assert(svc::result.edits.len == 1 && svc::result.data == "xy");
-    // A failed pre-rename edit may have changed both active bytes and
-    // earlier hidden revisions, moving every file that followed them.
-    svc::result.paths.append("/one/two");
-    svc::result.original.append("aabb");
-    svc::result.updated.append("AABB");
-    svc::result.files.push(svc::FileEdit { 0, 4, 0, 2, 0, 2, .. });
-    svc::result.files.push(svc::FileEdit { 4, 8, 2, 4, 2, 4, .. });
-    assert(svc::stage_revision(0, "longer"));
-    assert(svc::result.files[1].new_a == 6 && svc::result.updated == "longerBB");
-    assert(svc::stage_revision(0, ""));
-    assert(svc::result.files[1].new_a == 0 && svc::result.updated == "BB");
-    assert(svc::stage_revision(0, "AA"));
-    let operation = "{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":2}},\"newText\":\"before\"}";
+    assert(svc::workspace_edit(c, root) && svc::has_workspace_edits());
     var staged: u8[>..] = [];
-    format(staged, "{\"documentChanges\":[{\"textDocument\":{\"uri\":\"file:///test\"},\"edits\":[", operation,
-           "]},{\"textDocument\":{\"uri\":\"file:///one\"},\"edits\":[", operation, "]},{\"kind\":\"create\"}]}");
-    var parsed: json::WireNode[>..] = [];
-    var decoded: u8[>..] = [];
-    let changes, error = json::parse(staged, parsed, decoded);
-    assert(error.len == 0);
-    svc::merge_before_operation(c, changes);
-    assert(svc::result.files[1].new_a == 2 && svc::result.updated == "AABB");
+    assert(svc::take_workspace_edit(staged) == c.client.id && !svc::has_workspace_edits());
+    assert(find(staged, "\"changes\":{\"file:///test\"") >= 0);
+    assert(!svc::workspace_edit(c, json::member(root, "hints")) && !svc::busy());
+    assert(svc::document_edits(c, "file:///test", rpc::first(json::member(root, "changes"))));
     assert(svc::result.edits.len == 1 && svc::result.data == "xy");
     svc::clear_result();
     svc::receive_diagnostics(c, "file:///test", -1, "", json::member(root, "hints"));
@@ -3103,14 +3085,24 @@ fn test_language_server(root: const u8[:]) {
     format(renamed, root, "/renamed test.rs");
     svc::did_create(file);
     svc::did_create("/unrelated.py");
-    svc::did_move(file, renamed);
+    svc::did_move(file, renamed, false, true);
     svc::did_delete(renamed);
     issue("prepare_rename");
     assert(svc::result.prompt_kind == "rename_symbol" && svc::result.prompt == "original");
     issue("rename_symbol", "print");
-    assert(svc::result.edits.len == 1 && svc::result.files.len == 1);
-    let ext = svc::result.files[0];
-    assert(svc::result.updated[ext.new_a..ext.new_b] == "💡 print\n");
+    assert(svc::has_workspace_edits() && svc::result.renaming);
+    var staged: u8[>..] = [];
+    let _ = svc::take_workspace_edit(staged);
+    var updated: u8[>..] = [];
+    updated.append(svc::snapshot_text());
+    staged_text(staged, file, updated);
+    assert(starts_with(updated, "💡 print"));
+    var second: u8[>..] = [];
+    format(second, root, "/second.rs");
+    updated.clear();
+    updated.append("💡 pr\n");
+    staged_text(staged, second, updated);
+    assert(updated == "💡 print\n");
     issue("format");
     assert(svc::result.data == "PR");
     issue("format_selections");
@@ -3125,11 +3117,13 @@ fn test_language_server(root: const u8[:]) {
     svc::clear_result();
     svc::accept(0);
     wait_service("response");
-    assert(svc::result.data == "print" && svc::result.edits[0].start == 5);
+    take_staged(file, svc::snapshot_text(), updated);
+    assert(starts_with(updated, "💡 print"));
     issue("code_action");
     svc::clear_result();
     svc::accept(5);
-    assert(svc::result.data == "original" && svc::result.edits[0].start == 5);
+    take_staged(file, svc::snapshot_text(), updated);
+    assert(starts_with(updated, "💡 original"));
     issue("lsp-workspace-command");
     assert(svc::result.menu == "fixture.apply");
     svc::clear_result();
@@ -3752,7 +3746,9 @@ fn test_multiple_providers(directory: const u8[:]) {
     assert(svc::result.menu == "First\nSecond");
     svc::clear_result();
     svc::accept(1);
-    assert(svc::result.edits.len == 1 && svc::result.edits[0].start == 5 && svc::result.data == "Second");
+    var fixed: u8[>..] = [];
+    take_staged(file, svc::snapshot_text(), fixed);
+    assert(fixed == "💡 Second\npr\n");
     issue("completion", "", 7);
     assert(svc::menu.items.len == 2);
     assert(svc::menu.items[0].provider != svc::menu.items[1].provider);
@@ -3961,10 +3957,9 @@ fn test_open_documents(root: const u8[:]) {
     svc::sync(second, "use a\n", "rust", root);
     assert(svc::buffer.version == second_version);
     issue("rename_symbol", "other");
-    assert(svc::result.files.len == 1 && svc::result.edits.len == 0);
-    let edit = svc::result.files[0];
-    assert(svc::result.original[edit.old_a..edit.old_b] == "💡 unsaved\n");
-    assert(svc::result.updated[edit.new_a..edit.new_b] == "💡 other\n");
+    var changed: u8[>..] = [];
+    take_staged(first, "💡 unsaved\n", changed);
+    assert(changed == "💡 other\n");
     svc::clear_result();
     svc::sync_hidden(first, "💡 other\n", "rust", root);
     saved_hidden(first, "💡 other\n", "rust", root);
@@ -4279,53 +4274,65 @@ fn test_spawned_adapter(root: const u8[:], program: const u8[:]) {
     print("Spawned TCP debugger integration passed");
 }
 
-fn check_rename(old: const u8[:], dest: const u8[:], options: const u8[:], expected: bool, moved: bool) {
+fn valid_change(change: const u8[:], expected: bool) {
     var p: u8[>..] = [];
-    p.append("{\"documentChanges\":[{\"kind\":\"rename\",\"oldUri\":\"");
-    lsp::encode_uri(old, p);
-    p.append("\",\"newUri\":\"");
-    lsp::encode_uri(dest, p);
-    p.append("\",\"options\":");
-    p.append(options);
-    p.append("}]}");
+    format(p, "{\"documentChanges\":[", change, "]}");
     var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse(p, parsed, decoded);
     assert(err.len == 0);
-    assert(svc::workspace_edit(svc::connections[0], root) == expected);
-    assert(svc::has_workspace_edits() == moved);
-    if moved {
-        assert(svc::result.renames.len == 1);
-        let entry = svc::result.renames[0];
-        assert(svc::result.paths[entry.old_a..entry.old_b] == old);
-        assert(svc::result.paths[entry.new_a..entry.new_b] == dest);
-        assert(entry.overwrite == (find(options, "overwrite") >= 0));
-    }
-    assert(file_exists(old));
-    svc::clear_result();
+    assert(lsp::workspace_edit(root) == expected);
 }
 
-fn check_resource(file: const u8[:], kind: const u8[:], options: const u8[:], expected: bool, staged: bool) {
-    var p: u8[>..] = [];
-    p.append("{\"documentChanges\":[{\"kind\":");
-    json::format_string(p, kind);
-    p.append(",\"uri\":\"");
-    lsp::encode_uri(file, p);
-    p.append("\",\"options\":");
-    p.append(options);
-    p.append("}]}");
+fn test_change_records() {
+    let span = "\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":1}}";
+    var edit: u8[>..] = [];
+    for version in ["null", "4", "4294967296", "\"4\""] {
+        edit.clear();
+        format(edit, "{\"textDocument\":{\"uri\":\"file:///a\",\"version\":", version, "},\"edits\":[{", span,
+               ",\"newText\":\"b\",\"annotationId\":\"x\"}]}");
+        valid_change(edit, version == "null" || version == "4");
+    }
+    valid_change("{\"textDocument\":{\"uri\":\"file:///a\"},\"edits\":[{\"newText\":\"b\"}]}", false);
+    for kind in ["create", "delete", "rename", "copy"] {
+        edit.clear();
+        format(edit, "{\"kind\":\"", kind, "\",\"uri\":\"file:///a\",\"oldUri\":\"file:///a\",\"newUri\":\"file:///b\"}");
+        valid_change(edit, kind != "copy");
+    }
+    valid_change("{\"kind\":\"rename\",\"oldUri\":\"file:///a\"}", false);
+    valid_change("{\"kind\":\"create\",\"uri\":\"file:///a\",\"options\":{\"overwrite\":1}}", false);
+    valid_change("{\"kind\":\"delete\",\"uri\":\"file:///a\",\"options\":{\"recursive\":true}}", true);
+}
+
+// Apply the part of a staged workspace edit that belongs to one file.
+fn staged_text(staged: const u8[:], file: const u8[:], out: u8[>..]&) {
     var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
-    let root, err = json::parse(p, parsed, decoded);
-    assert(err.len == 0);
-    assert(svc::workspace_edit(svc::connections[0], root) == expected);
-    assert(svc::has_workspace_edits() == staged);
-    if staged {
-        let entry = if kind == "create" { svc::result.creates[0] } else { svc::result.deletes[0] };
-        assert(svc::result.paths[entry.path_a..entry.path_b] == file);
-        assert(entry.overwrite == (find(options, "overwrite") >= 0));
+    let root, _ = json::parse(staged, parsed, decoded);
+    let documents .= json::member(root, "documentChanges");
+    let ordered = rpc::array(documents);
+    var change .= rpc::first(if ordered { documents } else { json::member(root, "changes") });
+    while change {
+        var name: u8[>..] = [];
+        let target = if ordered { rpc::string(json::member(change, "textDocument"), "uri") } else { change.key };
+        if svc::file_name(target, name) && name == file {
+            var edits: lsp::TextEdit[>..] = [];
+            var updated: u8[>..] = [];
+            assert(lsp::read_edits(if ordered { json::member(change, "edits") } else { change }, edits));
+            assert(svc::apply_to_text(out, lsp::OffsetEncoding.Utf16, edits, updated));
+            out.clear();
+            out.append(updated);
+        }
+        change .= change.next;
     }
-    svc::clear_result();
+}
+
+fn take_staged(file: const u8[:], text: const u8[:], out: u8[>..]&) {
+    var staged: u8[>..] = [];
+    let _ = svc::take_workspace_edit(staged);
+    out.clear();
+    out.append(text);
+    staged_text(staged, file, out);
 }
 
 fn test_save_chain(root: const u8[:]) {
@@ -4334,46 +4341,37 @@ fn test_save_chain(root: const u8[:]) {
     var helper: u8[>..] = [];
     format(file, root, "/save.rs");
     format(helper, root, "/helper.rs");
-    var renamed: u8[>..] = [];
-    format(renamed, root, "/renamed file.rs");
-    check_resource(renamed, "create", "{}", true, true);
-    check_resource(helper, "create", "{}", false, false);
-    check_resource(helper, "create", "{\"overwrite\":true,\"ignoreIfExists\":true}", true, true);
-    check_resource(helper, "create", "{\"ignoreIfExists\":true}", true, false);
-    check_resource(helper, "delete", "{}", true, true);
-    check_resource(renamed, "delete", "{\"ignoreIfNotExists\":true}", true, false);
-    check_resource(renamed, "delete", "{}", false, false);
-    check_resource(root, "delete", "{}", false, false);
-    check_resource(helper, "delete", "{\"recursive\":true}", true, true);
-    check_rename(helper, renamed, "{}", true, true);
-    check_rename(helper, file, "{}", false, false);
-    check_rename(helper, file, "{\"ignoreIfExists\":true}", true, false);
-    check_rename(helper, file, "{\"overwrite\":true,\"ignoreIfExists\":true}", true, true);
-    assert(!file_exists(renamed));
     svc::sync(file, "value\n", "rust", root);
     svc::sync_hidden(helper, "helper\n", "rust", root);
-    check_rename(file, helper, "{\"overwrite\":true}", false, false);
-    check_resource(helper, "create", "{\"overwrite\":true}", false, false);
-    check_resource(helper, "delete", "{}", true, true);
     issue("hover", "", 0);
     assert(svc::result.popup == "ready");
     svc::clear_result();
     svc::begin_save(true, true, 4, true);
     var edits = 0;
     while svc::save_step() {
-        if svc::result.edits.len == 0 { continue; }
-        let edit = svc::result.edits[0];
-        let expected = ["fixed", "fixed2", "ordered", "ORDERED"];
-        assert(svc::result.data[edit.a..edit.b] == expected[edits]);
+        if !svc::has_workspace_edits() { continue; }
+        let expected = ["fixed\n", "fixed2\n", "ordered\n", "ORDERED\n"];
         var updated: u8[>..] = [];
-        updated.append(svc::snapshot_text()[..edit.start]);
-        updated.append(svc::result.data[edit.a..edit.b]);
-        updated.append(svc::snapshot_text()[edit.end..]);
-        if edits == 0 {
-            assert(svc::result.files.len == 1);
-            let extra = svc::result.files[0];
-            assert(svc::result.updated[extra.new_a..extra.new_b] == "fixedhelper\n");
+        updated.append(svc::snapshot_text());
+        if svc::result.workspace.len > 0 {
+            var staged: u8[>..] = [];
+            let _ = svc::take_workspace_edit(staged);
+            staged_text(staged, file, updated);
+            if edits == 0 {
+                var helped: u8[>..] = [];
+                helped.append("helper\n");
+                staged_text(staged, helper, helped);
+                assert(helped == "fixedhelper\n");
+            }
+        } else {
+            assert(svc::result.edits.len == 1);
+            let edit = svc::result.edits[0];
+            updated.clear();
+            updated.append(svc::snapshot_text()[..edit.start]);
+            updated.append(svc::result.data[edit.a..edit.b]);
+            updated.append(svc::snapshot_text()[edit.end..]);
         }
+        assert(updated == expected[edits]);
         svc::clear_result();
         svc::sync(file, updated, "rust", root);
         if edits == 0 { svc::sync_hidden(helper, "fixedhelper\n", "rust", root); }
@@ -4431,9 +4429,10 @@ fn test_async_save(root: const u8[:]) {
             svc::clear_result();
             svc::accept(0);
         } else if svc::has_workspace_edits() {
-            assert(svc::result.workspace_provider > 0 && svc::result.files.len == 0);
-            let edit = svc::result.edits[0];
-            assert(svc::result.data[edit.a..edit.b] == "updated");
+            assert(svc::result.workspace_provider > 0);
+            var updated: u8[>..] = [];
+            take_staged(helper, "helper\n", updated);
+            assert(updated == "updated\n");
             svc::edits_applied(true);
             svc::sync(helper, "updated\n", "rust", root);
         }
@@ -4442,11 +4441,12 @@ fn test_async_save(root: const u8[:]) {
         done = !svc::save_step(false);
         if svc::has_workspace_edits() {
             let expected = ["fixed\n", "ordered\n", "ORDERED\n"];
-            assert(svc::result.workspace_provider == 0 && svc::result.edits.len == 0);
-            assert(svc::result.files.len == 1 && edits < expected.len);
-            let change = svc::result.files[0];
-            assert(svc::result.paths[change.path_a..change.path_b] == file);
-            assert(svc::result.updated[change.new_a..change.new_b] == expected[edits]);
+            assert(svc::result.workspace_provider == 0 && svc::result.edits.len == 0 && edits < expected.len);
+            if svc::result.workspace.len > 0 {
+                var updated: u8[>..] = [];
+                take_staged(file, if edits == 0 { "value\n" } else { expected[edits - 1] }, updated);
+                assert(updated == expected[edits]);
+            } else { assert(svc::result.file == file && svc::result.updated == expected[edits]); }
             svc::edits_applied(true);
             svc::clear_result();
             svc::sync_hidden(file, expected[edits], "rust", root);
@@ -4483,9 +4483,7 @@ fn test_async_save(root: const u8[:]) {
     var count = 0;
     while svc::save_step() {
         if !svc::has_workspace_edits() { continue; }
-        assert(svc::result.files.len == 1 && svc::result.edits.len == 0);
-        let change = svc::result.files[0];
-        assert(svc::result.updated[change.new_a..change.new_b] == "NEW\n");
+        assert(svc::result.file == file && svc::result.updated == "NEW\n" && svc::result.edits.len == 0);
         count++;
         svc::clear_result();
         svc::sync_hidden(file, "NEW\n", "rust", root);
@@ -4546,10 +4544,13 @@ fn test_apply_results() {
         svc::language_request(c, json::member(root, "id"), "workspace/applyEdit", root);
         assert(svc::has_workspace_edits() && c.wire.packets.len == start);
         assert(svc::result.workspace_id == "\"a/1\"");
+        if !ok { svc::edit_failed(3, "document has changed"); }
         svc::edits_applied(ok);
         let message = rpc::packet_data(rpc::packets(c.wire)[start]);
         assert(find(message, "\"id\":\"a/1\"") >= 0);
-        assert(find(message, if ok { "\"applied\":true" } else { "\"applied\":false" }) >= 0);
+        assert(find(message, if ok { "{\"applied\":true}" } else {
+            "{\"applied\":false,\"failureReason\":\"document has changed\",\"failedChange\":3}"
+        }) >= 0);
         svc::clear_result();
         let before = c.wire.packets.len;
         svc::perform_action(c, root);
@@ -4557,7 +4558,8 @@ fn test_apply_results() {
         svc::edits_applied(ok);
         svc::clear_result();
         svc::send_prepared_command();
-        assert(queued_contains(c.wire, "workspace/executeCommand", before) == ok);
+        // The fork runs an action's command even if its edit failed.
+        assert(queued_contains(c.wire, "workspace/executeCommand", before));
     }
     c.wire.handle = 0;
     c.client.id = 0;
@@ -7425,6 +7427,7 @@ fn main() {
     test_server_config();
     test_client();
     test_file_events();
+    test_change_records();
     test_progress();
     test_work_done();
     test_connections();

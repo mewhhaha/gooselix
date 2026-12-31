@@ -24,11 +24,9 @@ fn blocking_frame(c: Connection, seq: i64, bytes: const u8[:], postponed: u8[>..
     } else if kind == rpc::Kind.Notification {
         language_notification(c, method, json::member(root, "params"));
         return false;
-    } else if kind == rpc::Kind.Request && method != req::ShowMessageRequest && method != req::ShowDocument {
-        let id .= json::member(root, "id");
-        if method == req::ApplyWorkspaceEdit {
-            let _ = rpc::reply(c.wire, id, "{\"applied\":false,\"failureReason\":\"Editor transaction in progress\"}");
-        } else { language_request(c, id, method, json::member(root, "params")); }
+    } else if kind == rpc::Kind.Request && method != req::ShowMessageRequest && method != req::ShowDocument &&
+              method != req::ApplyWorkspaceEdit {
+        language_request(c, json::member(root, "id"), method, json::member(root, "params"));
         return false;
     }
     if bytes.len + 32 > unix::document_limit() - postponed.len {

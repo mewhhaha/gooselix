@@ -156,7 +156,7 @@ class Motions(Sandbox):
         result = self.snapshot("A<C-x><C-n><ret><esc>", path.name, other.name)
         self.assertEqual(result["text"], "sharedword\n")
         self.file("config/helix/languages.toml", b"[[language]]\nname='rust'\n"
-                  b"word-completion.enable=false\npath-completion=false\n")
+                  b"word-completion.enable=false\npath-completion=false\nlanguage-servers=[]\n")
         rust = self.file("example.rs", b"shar\n")
         result = self.snapshot("A<C-x>", rust.name, other.name)
         self.assertEqual(result["status"], "No completions available")
@@ -1667,36 +1667,34 @@ required-root-patterns = ["no-such-root"]
         self.assertNotIn("didDeleteFiles", (self.root / "peer.log").read_text())
 
     def test_delete_directory_replaced(self):
+        # The server replaces the directory with a link while it is asked.
+        # Remove the link and never what it points at.
         old = self.file("old/item.rs", b"original\n")
         protected = self.file("protected/item.rs", b"safe\n")
         self.env["REPLACE_DIRECTORY"] = "1"
         change = dict(kind="delete", uri=old.parent.as_uri(), options=dict(recursive=True))
-        self.resource_action([dict(kind="delete", uri=self.other.as_uri()), change],
-                             self.source, accepted=False)
+        self.resource_action([change], self.source)
         self.send(b":qa\r")
         self.finish()
-        self.assertTrue(self.other.exists() and old.parent.is_symlink())
+        self.assertFalse(old.parent.is_symlink())
         self.assertEqual((self.root / "saved/item.rs").read_bytes(), b"original\n")
         self.assertEqual(protected.read_bytes(), b"safe\n")
-        self.transcript("workspace/willDeleteFiles")
-        self.assertNotIn("didDeleteFiles", (self.root / "peer.log").read_text())
+        self.transcript("workspace/willDeleteFiles", "workspace/didDeleteFiles")
 
     def test_delete_directory_conflict(self):
-        child = self.file("old/child.rs", b"preserved\n")
+        child = self.file("old/child.rs", b"deleted\n")
         create = dict(kind="create", uri=(child.parent / "new.rs").as_uri())
         # Recreating the directory is valid. Only the repeated create
-        # conflicts, and that must prevent the earlier recursive delete.
+        # conflicts, and the changes before it have already been applied.
         changes = [dict(kind="delete", uri=child.parent.as_uri(), options=dict(recursive=True)),
                    create, create]
         self.resource_action(changes, self.source, accepted=False)
         self.send(b":qa\r")
         self.finish()
-        self.assertEqual(child.read_bytes(), b"preserved\n")
-        self.assertFalse((child.parent / "new.rs").exists())
-        self.transcript("'failedChange': 2")
-        self.assertNotIn("didDeleteFiles", (self.root / "peer.log").read_text())
+        self.assertEqual(list(child.parent.iterdir()), [child.parent / "new.rs"])
+        self.transcript("'failedChange': 2", "didDeleteFiles")
 
-    def test_ordered_rename_rollback(self):
+    def test_ordered_rename_failure(self):
         old = self.file("old/child.rs", b"original\n")
         dest = self.root / "new"
         item = dest / old.name
@@ -1707,11 +1705,9 @@ required-root-patterns = ["no-such-root"]
         self.resource_action(changes, self.source, accepted=False)
         self.send(b":qa\r")
         self.finish()
-        self.assertEqual(old.read_bytes(), b"original\n")
-        self.assertFalse(dest.exists())
-        self.assertEqual(self.other.read_bytes(), b"pr();\n")
-        self.transcript("'failedChange': 2")
-        self.assertNotIn("willRenameFiles", (self.root / "peer.log").read_text())
+        self.assertFalse(old.parent.exists() or item.exists())
+        self.assertEqual(self.other.read_bytes(), b"original\n")
+        self.transcript("'failedChange': 2", "Not a directory (os error 20)")
 
     def test_ordered_invalid_component(self):
         too_long = self.root / ("a" * 256)
@@ -1720,8 +1716,8 @@ required-root-patterns = ["no-such-root"]
                              self.source, accepted=False)
         self.send(b":qa\r")
         self.finish()
-        self.assertEqual(self.other.read_bytes(), b"pr();\n")
-        self.transcript("'failedChange': 1")
+        self.assertFalse(self.other.exists())
+        self.transcript("'failedChange': 1", "File name too long (os error 36)")
 
     def test_ordered_folder_callbacks(self):
         old = self.file("old/child.rs", b"original\n")
@@ -1732,7 +1728,7 @@ required-root-patterns = ["no-such-root"]
         pos = dict(line=0, character=0)
         edit = dict(range=dict(start=pos, end=pos), newText="second ")
         # Only the second willRename callback can address the middle URI.
-        before = dict(changes={(middle / old.name).as_uri(): [edit]})
+        before = dict(changes={(middle / old.name).as_uri(): [edit]}, only=middle.as_uri() + "/")
         self.resource_action(changes, self.source, old, before=before)
         self.assertEqual((new / old.name).read_bytes(), b"original\n")
         self.send(b":wa --no-code-actions --no-format\r:qa\r")
@@ -1794,18 +1790,19 @@ required-root-patterns = ["no-such-root"]
         self.assertEqual((new / "inner/item.rs").read_bytes(), b"source\n")
         self.transcript("workspace/didRenameFiles")
 
-    def test_move_directory_rejects_old_uri_after_move(self):
+    def test_move_directory_old_uri_after_move(self):
         old = self.root / "old"
         new = self.root / "new"
         item = self.file("old/inner/item.rs", b"source\n")
         move = dict(kind="rename", oldUri=old.as_uri(), newUri=new.as_uri())
         edit = dict(textDocument=dict(uri=item.as_uri(), version=None), edits=[])
-        self.resource_action([move, edit], self.source, item, accepted=False)
+        # The old name now stands for a new, unsaved and empty document.
+        self.resource_action([move, edit], self.source, item)
         self.send(b":qa\r")
         self.finish()
-        self.assertFalse(new.exists())
-        self.assertEqual(item.read_bytes(), b"source\n")
-        self.assertNotIn("workspace/didRenameFiles", (self.root / "peer.log").read_text())
+        self.assertFalse(old.exists())
+        self.assertEqual((new / "inner/item.rs").read_bytes(), b"source\n")
+        self.transcript("workspace/didRenameFiles", "textDocument/didOpen " + item.as_uri())
 
     def test_move_directory_symlink(self):
         item = self.file("actual/item.rs", b"source\n")
@@ -1859,7 +1856,8 @@ required-root-patterns = ["no-such-root"]
         if reject:
             self.assertEqual(self.other.read_text(), "pr();\n")
             self.assertEqual(new.read_text(), "existing\n")
-            self.send(b":qa\r")
+            # The two text edits before the rejected rename remain unsaved.
+            self.send(b":qa!\r")
             self.finish()
             self.transcript("reply:rename/helper")
             self.assertNotIn("didRenameFiles", (self.root / "peer.log").read_text())
@@ -1910,9 +1908,9 @@ required-root-patterns = ["no-such-root"]
         self.send(b"\r")
         self.expect(b"APPLIED")
         if reject:
-            self.assertFalse(target.exists())
-            self.assertEqual(self.other.read_text(), "pr();\n")
-            self.send(b":qa\r")
+            self.assertEqual(target.read_text(), "")
+            self.assertFalse(self.other.exists())
+            self.send(b":qa!\r")
             self.finish()
             self.transcript("reply:rename/helper")
             return

@@ -130,10 +130,12 @@ fn language_response(c: Connection, r: rpc::Request, value: json::WireNode?) {
     } else if method == req::PrepareRenameRequest {
         prepared(c, value);
     } else if method == req::Rename {
-        if rpc::nonnull(value) && !workspace_edit(c, value) { status("Unable to rename symbol", event::Severity.Error); }
+        if !rpc::nonnull(value) { return; }
+        if workspace_edit(c, value) { result.renaming = true; }
+        else { status("failed to parse: invalid workspace edit", event::Severity.Error); }
     } else if method == req::Formatting || method == req::RangeFormatting {
         let uri = if r.target < 0 { buffer.uri[..] } else { stored(documents[r.target].uri) };
-        if rpc::nonnull(value) && !document_edits(c, uri, r.version, value) {
+        if rpc::nonnull(value) && !document_edits(c, uri, value) {
             status("Failed to apply formatting edits", event::Severity.Error);
         }
     } else if method == req::Completion {

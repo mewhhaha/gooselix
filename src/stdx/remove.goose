@@ -9,15 +9,8 @@ import stdx.path;
 let DIRECTORY_BATCH: i64 = 4096;
 
 struct Removal {
-    fd: i64, meta: path::Metadata, name: u8[..256] = [],
+    fd: i64, name: u8[..256] = [],
     offset: i64 = 0, end: i64 = 0,
-}
-
-fn matches_entry(parent: i64, name: const u8[:], old: path::Metadata) -> bool {
-    var bytes: u8[256] = [0;256];
-    if unix::hx_stat_at(name,bytes[..],parent,256) != 0 { return false; }
-    let entry = path::stat_fields(bytes[..]);
-    return path::same_file(old,entry) && ((old.mode ^ entry.mode) & 0xf000) == 0;
 }
 
 // linux_dirent64 contains two 64-bit values, a 16-bit record length,
@@ -75,39 +68,33 @@ fn close_directories(stack: const Removal[:]) {
     for &frame in stack { let _ = unix::hx_close(frame.fd); }
 }
 
-fn remove_path(file: const u8[:], old: path::Metadata, recurse: bool) -> bool {
-    let name = path::basename(file);
-    if name.len == 0 || name.len > 255 || name == "." || name == ".." { return false; }
-    // O_PATH. An ordinary unlink only needs search permission on the parent.
-    let parent = unix::hx_open(path::parent(file),0x200000,0);
-    if parent < 0 { return false; }
-    defer { let _ = unix::hx_close(parent); }
-    if !matches_entry(parent,name,old) { return false; }
-    if (old.mode & 0xf000) != 0x4000 { return unix::hx_unlink_at(name,parent,0) == 0; }
-    if !recurse { return unix::hx_unlink_at(name,parent,1) == 0; }
-
-    let root = unix::hx_opendir_at(name,parent);
-    if root < 0 { return false; }
+// std::fs::remove_dir and remove_dir_all. A link to a directory is itself
+// removed by the recursive form and refused by the other.
+fn remove_directory(file: const u8[:], recurse: bool) -> i64 {
+    let AT_FDCWD = -100;
+    if !recurse { return unix::hx_unlink_at(file,AT_FDCWD,1); }
+    let entry,missing = path::metadata_result(file,false);
+    if missing < 0 { return missing; }
+    if !path::directory(entry) { return unix::hx_unlink_at(file,AT_FDCWD,0); }
+    let root = unix::hx_opendir_at(file,AT_FDCWD);
+    if root < 0 { return root; }
     var stack: Removal[>..] = [];
-    var first = Removal { fd:root, meta:old };
-    first.name.append(name);
-    stack.push(first);
+    stack.push(Removal { fd:root });
     defer { close_directories(stack); }
-    if !path::same_file(old,path::descriptor(root)) { return false; }
     var records: u8[>..] = [];
     while stack.len > 0 {
         let i = stack.len-1;
         let fd = stack[i].fd;
         let base = i*DIRECTORY_BATCH;
         if stack[i].offset == stack[i].end {
-            if base+DIRECTORY_BATCH > unix::document_limit() { return false; }
+            if base+DIRECTORY_BATCH > unix::document_limit() { return -12; }
             if records.len < base+DIRECTORY_BATCH { records.resize(base+DIRECTORY_BATCH,0); }
             let n = unix::hx_getdents(records[base..base+DIRECTORY_BATCH],fd);
-            if n < 0 { return false; }
+            if n < 0 { return n; }
             if n == 0 {
-                let up = if i == 0 { parent } else { stack[i-1].fd };
-                if !matches_entry(up,stack[i].name,stack[i].meta) ||
-                   unix::hx_unlink_at(stack[i].name,up,1) < 0 { return false; }
+                let status = if i == 0 { unix::hx_unlink_at(file,AT_FDCWD,1) }
+                             else { unix::hx_unlink_at(stack[i].name,stack[i-1].fd,1) };
+                if status < 0 { return status; }
                 let _ = unix::hx_close(fd);
                 let _ = stack.pop();
                 continue;
@@ -118,26 +105,21 @@ fn remove_path(file: const u8[:], old: path::Metadata, recurse: bool) -> bool {
 
         let start = base+stack[i].offset;
         let item = next_entry(records[base..base+stack[i].end],stack[i].offset);
-        if item.len == 0 { return false; }
+        if item.len == 0 { return -5; }
         if item == "." || item == ".." { continue; }
         // Unlink symlinks themselves, including dangling links. EISDIR
         // is the Linux fallback for filesystems reporting DT_UNKNOWN.
-        if records[start+18] != 4 {
-            let rc = unix::hx_unlink_at(item,fd,0);
-            if rc == 0 || rc == -2 { continue; }
-            if rc != -21 { return false; }
+        if records[start+18] != DT_DIR {
+            let status = unix::hx_unlink_at(item,fd,0);
+            if status == 0 || status == -2 { continue; }
+            if status != -21 { return status; }
         }
         let child = unix::hx_opendir_at(item,fd);
         if child == -2 { continue; }
-        if child < 0 { return false; }
-        let meta = path::descriptor(child);
-        if !meta.exists || meta.device != old.device || meta.inode != path::number(records,start,8) {
-            let _ = unix::hx_close(child);
-            return false;
-        }
-        var frame = Removal { fd:child, meta:meta };
+        if child < 0 { return child; }
+        var frame = Removal { fd:child };
         frame.name.append(item);
         stack.push(frame);
     }
-    true
+    0
 }

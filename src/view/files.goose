@@ -21,7 +21,6 @@ import platform.process;
 import platform.linux;
 import stdx.path;
 import stdx.fs;
-import stdx.remove;
 import view.document;
 import view.editor;
 import view.encoding;
@@ -34,11 +33,11 @@ import lsp.services;
 import lsp.state;
 import lsp.result;
 import lsp.edits;
-import lsp.file_requests;
+import view.workspace_edit;
 
 fn read_document(e: Editor&, name: const u8[:], meta: path::Metadata, preferred: const u8[:],
                  text: u8[>..]&, label: u8[>..]&, bom: bool&, active: bool = false) -> bool {
-    if !path::regular(meta) { fail(e,"Path must be a regular file"); return false; }
+    if !path::regular(meta) { fail(e,"path must be a regular file, symlink, or directory"); return false; }
     if meta.size < 0 || meta.size > unix::document_limit() {
         fail(e,"File exceeds the document size limit for this build");
         return false;
@@ -261,174 +260,18 @@ fn normalize_write(e: Editor&) {
     }
 }
 
-// Resource edits and :move share path bookkeeping. A document can have
-// unsaved edits or have been opened before its file existed on disk.
-fn rename_path(e: Editor&, source: const u8[:], target: const u8[:], overwrite: bool,
-               directory: bool = false, prefix: const u8[:] = "") -> bool {
-    if source == target { return true; }
-    let id = document_id(e,source);
-    if target.len >= 4096 || document_id(e,target) >= 0 {
-        fail(e,"Destination invalid or already open");
-        return false;
-    }
-    let on_disk = path::metadata(source,false).exists;
-    if on_disk {
-        let rc = if overwrite { unix::hx_replace(source,target) } else { unix::hx_rename_new(source,target) };
-        if rc < 0 {
-            var msg: u8[>..] = [];
-            format(msg,prefix,"Could not move file: ");
-            path::os_error(msg,rc);
-            fail(e,msg);
-            return false;
-        }
-    } else if id < 0 || path::metadata(target,false).exists {
-        fail(e,"Cannot move a missing file onto another file");
-        return false;
-    }
-    queue_file_event(e,source,target,false,false,directory);
-    hxlog::record(hxlog::INFO,"helix_view::editor","Moved file to ",target);
-    if directory {
-        // Preserve the document IDs, text, history and selections. Servers
-        // receive one directory operation, then close and reopen each URI.
-        for i in e.docs.len {
-            if !e.docs[i].active || !path::in_tree(e.docs[i].path,source) { continue; }
-            var name: u8[>..] = [];
-            name.append(target);
-            name.append(e.docs[i].path[source.len..]);
-            unregister_file(e,i);
-            assign_path(e,i,name);
-        }
-    } else if id >= 0 { assign_path(e,id,target); }
-    return true;
-}
-
-// Resource operations must run in documentChanges order. Verify each
-// entry immediately before mutation, including inodes created in this
-// same request. Buffers for newly created files follow subsequent moves.
-fn apply_resources(e: Editor&, ids: i64[>..]&) -> bool {
-    for step in svc::result.operations {
-        if step.kind == svc::Operation.Rename {
-            let r = svc::result.renames[step.index];
-            let from = svc::result.paths[r.old_a..r.old_b];
-            let to = svc::result.paths[r.new_a..r.new_b];
-            let source = svc::expected_resource(r.source);
-            let target = svc::expected_resource(r.target);
-            if !svc::same_resource(path::metadata(from,false),source) ||
-               !svc::same_resource(path::metadata(to,false),target) {
-                fail(e,"Workspace edit cancelled: a rename path changed");
-                return false;
-            }
-            if !rename_path(e,from,to,r.overwrite && target.exists,r.directory) { return false; }
-        } else if step.kind == svc::Operation.Create {
-            let r = svc::result.creates[step.index];
-            let target = svc::result.paths[r.path_a..r.path_b];
-            let prior = svc::expected_resource(r.source);
-            if document_id(e,target) >= 0 || !svc::same_resource(path::metadata(target,false),prior) {
-                fail(e,"Workspace edit cancelled: destination changed");
-                return false;
-            }
-            if r.directory {
-                if unix::hx_mkdir(target) != 0 { fail(e,"Could not create parent directory"); return false; }
-            } else {
-                let ok,overwritten = disk::create_empty(target,r.overwrite && prior.exists);
-                if !ok { fail(e,"Could not create file for workspace edit"); return false; }
-                queue_file_event(e,"",target,false,overwritten);
-            }
-            let created = path::metadata(target,false);
-            if (created.mode & 0xf000) != (if r.directory { 0x4000 } else { 0x8000 }) {
-                fail(e,"Workspace edit cancelled: created entry changed");
-                return false;
-            }
-            svc::result.creates[step.index].created = created;
-            for file,i in svc::result.files {
-                if file.creation != step.index { continue; }
-                let id = load_document(e,target);
-                if id < 0 { return false; }
-                if stored_text(e.docs[id]).len > 0 { fail(e,"Workspace edit cancelled: a file changed"); return false; }
-                ids[i] = id;
-            }
-        } else {
-            let r = svc::result.deletes[step.index];
-            let target = svc::result.paths[r.path_a..r.path_b];
-            if !disk::remove_path(target,svc::expected_resource(r.source),r.recurse) {
-                fail(e,"Could not delete file for workspace edit");
-                return false;
-            }
-            for &doc in e.docs {
-                if doc.active && path::in_tree(doc.path,target,r.directory) { doc.last_disk = path::Metadata {}; }
-            }
-            queue_file_event(e,target,"",true,false,r.directory);
-        }
-    }
-    true
-}
-
-// Validate the server's base text before changing any buffer. Keep all
-// edits undoable and unsaved just as if the user had typed them.
+// Apply completions and formatting. Validate a hidden document's base
+// text before changing it. Its edits stay undoable and unsaved, just as
+// if the user had typed them.
 fn service_edits(e: Editor&) -> bool {
+    if svc::result.workspace.len > 0 { return service_workspace_edit(e); }
     if !collect_writes(e,true) { return false; }
-    svc::will_resources();
-    var ids: i64[>..] = [];
-    let original = e.doc;
-    let mode = e.mode;
-    if !svc::valid_resources() {
-        fail(e,"Workspace edit cancelled: a file changed");
-        return false;
-    }
-    for &doc in e.docs {
-        if doc.active && !svc::unshadowed(doc.path) {
-            fail(e,"Workspace edit cancelled: destination invalid or already open");
-            return false;
-        }
-    }
-    for file in svc::result.files {
-        let path = svc::result.paths[file.path_a..file.path_b];
-        if file.creation >= 0 { ids.push(-1); continue; }
-        let id = load_document(e,path);
-        if id < 0 { return false; }
-        let old = svc::result.original[file.old_a..file.old_b];
-        let valid = if id == original { active_text(e) == old } else { stored_text(e.docs[id]) == old };
-        if !valid { fail(e,"Workspace edit cancelled: a file changed"); return false; }
-        ids.push(id);
-    }
+    if svc::result.file.len > 0 { return hidden_edits(e); }
     var t = hx::Transaction {};
     for edit in svc::result.edits {
         hx::change(t,edit.start,edit.end,svc::result.data[edit.a..edit.b]);
     }
     if !hx::prepare(t,active_text(e).len) { fail(e,"Workspace edit cancelled: invalid changes"); return false; }
-    // Reserve room for the entire edit before creating a file or changing
-    // any text. History stores both sides of each replacement. Keep the
-    // computed diffs for applying hidden documents after this check.
-    var changes: diff::Change[>..] = [];
-    var boundaries: i64[>..] = [];
-    var growth = max(0,active_text(e).len+t.offset-e.docs[original].reserved_bytes);
-    var undo = 2*t.data.len-t.offset;
-    let limit = unix::document_limit();
-    for file,i in svc::result.files {
-        let old = svc::result.original[file.old_a..file.old_b];
-        let new = svc::result.updated[file.new_a..file.new_b];
-        let reserved = if ids[i] < 0 { 0 } else { e.docs[ids[i]].reserved_bytes };
-        growth += max(0,new.len-reserved);
-        var delta: diff::Change[>..] = [];
-        diff::compare_ropes(old,new,delta);
-        if delta.len > limit/32-changes.len {
-            fail(e,"Workspace edit cancelled: too many changes");
-            return false;
-        }
-        for c in delta { undo += c.end-c.start+c.b-c.a; }
-        boundaries.push(changes.len);
-        changes.append(delta);
-    }
-    boundaries.push(changes.len);
-    if growth > limit-e.reserved_bytes {
-        fail(e,"Edit exceeds the document size limit for this build");
-        return false;
-    }
-    if undo > limit-e.history.data.len {
-        fail(e,"Edit exceeds the undo history size limit for this build");
-        return false;
-    }
-    if !apply_resources(e,ids) { return false; }
     if t.edits.len > 0 && !apply(e,t) { return false; }
     if svc::result.selections.len > 0 {
         e.ranges.clear();
@@ -438,21 +281,22 @@ fn service_edits(e: Editor&) -> bool {
         e.follow = true;
     }
     if e.mode != Mode.Insert { checkpoint(e); }
-    for file,i in svc::result.files {
-        switch(e,ids[i],0,false);
-        let text = svc::result.updated[file.new_a..file.new_b];
-        var hidden = hx::Transaction {};
-        for c in changes[boundaries[i]..boundaries[i+1]] { hx::change(hidden,c.start,c.end,text[c.a..c.b]); }
-        if !apply(e,hidden) {
-            switch(e,original,0,false);
-            e.mode = mode;
-            e.hidden_changed = true;
-            return false;
-        }
-        checkpoint(e);
-    }
-    if e.doc != original { switch(e,original,0,false); e.mode = mode; e.hidden_changed = true; }
     return true;
+}
+
+fn hidden_edits(e: Editor&) -> bool {
+    let id = document_id(e,svc::result.file);
+    if id < 0 || id == e.doc || stored_text(e.docs[id]) != svc::result.original {
+        fail(e,"Workspace edit cancelled: a file changed");
+        return false;
+    }
+    var visit = begin_visit(e);
+    visit_document(e,visit,id);
+    let ok = replace_document(e,svc::result.updated);
+    checkpoint(e);
+    finish_visit(e,visit);
+    e.hidden_changed = true;
+    return ok;
 }
 
 // helix-term/src/commands/typed.rs::write_impl and write_all_impl.
@@ -535,7 +379,9 @@ fn advance_saves(e: Editor&, wait: bool, changed: bool&, limit: i64 = -1) -> boo
                     }
                     continue;
                 }
-                ok = service_edits(e);
+                // A failed code action does not stop the remaining steps.
+                let action = svc::result.workspace.len > 0;
+                ok = service_edits(e) || action;
                 svc::edits_applied(ok);
                 svc::clear_result();
                 changed = true;
@@ -783,16 +629,9 @@ fn move_file(e: Editor&, dest: const u8[:], force: bool) -> bool {
     if target == doc.path { return true; }
     var old: u8[>..] = [];
     old.append(doc.path);
-    if e.service_active {
-        sync_services(e);
-        svc::will_move(old,target);
-        if svc::has_workspace_edits() {
-            let ok = service_edits(e);
-            svc::edits_applied(ok);
-            svc::clear_result();
-            if !ok { return false; }
-            sync_services(e);
-        }
-    }
-    return rename_path(e,old,target,true,false,move_prefix(force));
+    var error: u8[>..] = [];
+    if move_document(e,old,target,error) { return true; }
+    var message: u8[>..] = [];
+    format(message,"Could not move file: ",error);
+    return move_error(e,force,message);
 }
