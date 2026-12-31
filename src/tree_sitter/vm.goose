@@ -60,7 +60,6 @@ var kept = MEMORY;
 // Where stores put a value first, to copy all its bytes at once.
 var word_64: i64[1] = [0];
 var word_32: u32[1] = [0];
-var word_16: u16[1] = [0];
 
 // The data and the heap after a long state was deserialized, to be found by
 // the hash of the state. Scanners rebuild a list of all open elements from it,
@@ -105,10 +104,11 @@ inline fn get_64(at: i64) -> i64 {
         ((memory[p+4] as u64) << 32) | ((memory[p+5] as u64) << 40) | ((memory[p+6] as u64) << 48) | ((memory[p+7] as u64) << 56)) as! i64
 }
 
+// Writes the two bytes behind once more: a copy of two bytes is a call.
 inline fn set_16(at: i64, value: i64) {
     let p = at & (MEMORY-1);
-    word_16[0] = value as! u16;
-    memory[p..p+2].move_from(bytes_of(word_16));
+    word_32[0] = (get_32(at) & 0xffff0000) | ((value & 0xffff) as! u32);
+    memory[p..p+4].move_from(bytes_of(word_32));
 }
 
 inline fn set_32(at: i64, value: i64) {
@@ -618,6 +618,11 @@ fn simple_code(first: i64) -> i64 {
             code::STEP_64_I => { let next = registers[window+i.b]+i.size; registers[window+i.a] = next; if (next as! u64) < ((i.imm as i64) as! u64) { pc = i.target; steps -= 1; if steps < 0 { break; } } },
             code::STEP_U32_GE_I => { let next = (registers[window+i.b]+i.size) & 0xffffffff; registers[window+i.a] = next; if (next as! u64) >= ((i.imm as i64) as! u64) { pc = i.target; steps -= 1; if steps < 0 { break; } } },
             code::STEP_U32_LE => { let next = (registers[window+i.b]+i.size) & 0xffffffff; registers[window+i.a] = next; if (next as! u64) <= (registers[window+i.c] as! u64) { pc = i.target; steps -= 1; if steps < 0 { break; } } },
+            code::TEST_64_EQ => { let at = registers[window+i.b]+i.imm; if outside(at,room) { break; } let value: i64 = get_64(at); registers[window+i.c] = value; if registers[window+i.a] == value { pc = i.target; steps -= 1; if steps < 0 { break; } } },
+            code::TEST_64_NE => { let at = registers[window+i.b]+i.imm; if outside(at,room) { break; } let value: i64 = get_64(at); registers[window+i.c] = value; if registers[window+i.a] != value { pc = i.target; steps -= 1; if steps < 0 { break; } } },
+            code::TEST_U32_LT => { let at = registers[window+i.b]+i.imm; if outside(at,room) { break; } let value: i64 = get_32(at); registers[window+i.c] = value; if (registers[window+i.a] as! u64) < (value as! u64) { pc = i.target; steps -= 1; if steps < 0 { break; } } },
+            code::TEST_U32_LE => { let at = registers[window+i.b]+i.imm; if outside(at,room) { break; } let value: i64 = get_32(at); registers[window+i.c] = value; if (registers[window+i.a] as! u64) <= (value as! u64) { pc = i.target; steps -= 1; if steps < 0 { break; } } },
+            code::RAISE_64_NE => { let at = registers[window+i.b]+i.imm; if outside(at,room) { break; } note_write(at); let value: i64 = get_64(at)+(i.size as! i8); set_64(at,value); registers[window+i.a] = value; if value != registers[window+i.c] { pc = i.target; steps -= 1; if steps < 0 { break; } } },
 
             code::ENTER => {
                 registers[window+i.a] = stack;
@@ -692,7 +697,8 @@ fn run(s: Scanner&, l: sitter::Lexer&, entry: i64) -> i64 {
         pc += 1;
         match i.op {
             code::ADVANCE => {
-                advance(l,i.imm != 0);
+                advance(l,i.imm & 1 != 0);
+                is_marked = i.imm & code::MARKS_END != 0;
                 pc = look(l.lookahead,pc);
             },
             code::ADVANCE_IF => { advance(l,registers[window+i.a] != 0); },

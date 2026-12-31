@@ -81,11 +81,26 @@ fn fuse_store(f: Flow&, i: const code::Instruction&) -> bool {
     true
 }
 
+// An advance can mark the end of the token right behind it. The end is the
+// same after anything else in the block that leaves the lexer alone.
+fn fuse_mark(f: Flow&) -> bool {
+    let first = f.next_blocks[f.next_blocks.len-1].first as i64;
+    var at = f.next_code.len-1;
+    while at >= first {
+        let i .= f.next_code[at];
+        if i.op == code::ADVANCE { i.imm |= code::MARKS_END; return true; }
+        if i.op >= code::ENTER && i.op < code::CARRY { return false; }
+        at -= 1;
+    }
+    false
+}
+
 fn is_plain_load(i: const code::Instruction&) -> bool { i.op >= code::LOAD && i.op < code::LOAD_AT }
 
 // Whether the instruction became a part of the last one of its block.
 fn fuse_with_last(f: Flow&, i: const code::Instruction&) -> bool {
     if f.next_code.len <= f.next_blocks[f.next_blocks.len-1].first { return false; }
+    if i.op == code::MARK_END { return fuse_mark(f); }
     if i.op >= code::STORE && i.op < code::STORE_AT { return fuse_store(f,i); }
     let last .= f.next_code[f.next_code.len-1];
     if i.op == code::RETURN && last.op == code::SET && last.a == i.a {
@@ -93,6 +108,7 @@ fn fuse_with_last(f: Flow&, i: const code::Instruction&) -> bool {
         return true;
     }
     if i.op == code::ZERO_16 && last.op == code::ADD_S32_I && last.a == i.a && i.b == i.a { last.op = code::ADD_U16_I; return true; }
+    if i.op >= code::JUMP_EQ && i.op < code::JUMP_EQ_I && fuse_test(last,i) { return true; }
     if !has_shape(i,code::JUMPS) || i.op < code::JUMP_EQ || !has_shape(last,code::DEFINES) || last.a != i.a { return false; }
     let operation = fused_test(last,i);
     if operation < 0 { return false; }
@@ -102,6 +118,25 @@ fn fuse_with_last(f: Flow&, i: const code::Instruction&) -> bool {
     last.op = operation as! u8;
     last.imm = i.imm;
     last.target = i.target;
+    true
+}
+
+// A jump that compares a register with what was just loaded or raised.
+fn fuse_test(last: code::Instruction&, i: const code::Instruction&) -> bool {
+    let is_equality = i.op == code::JUMP_EQ || i.op == code::JUMP_NE;
+    if i.a == i.b || last.a != i.b && !(is_equality && last.a == i.a) { return false; }
+    let other = if last.a == i.b { i.a } else { i.b };
+    if last.op == code::RAISE_64 && i.op == code::JUMP_NE && last.target >= -128 && last.target < 128 {
+        last.op = code::RAISE_64_NE;
+        last.size = last.target as! u8;
+        last.c = other;
+        last.target = i.target;
+        return true;
+    }
+    let operation = if last.op == code::LOAD_64 && is_equality { if i.op == code::JUMP_EQ { code::TEST_64_EQ } else { code::TEST_64_NE } }
+        else if last.op == code::LOAD_U32 && i.op == code::JUMP_LT_U { code::TEST_U32_LT }
+        else if last.op == code::LOAD_U32 && i.op == code::JUMP_LE_U { code::TEST_U32_LE } else { return false; };
+    last = code::Instruction { op: operation as! u8, a: other, b: last.b, c: last.a, imm: last.imm, target: i.target, .. };
     true
 }
 

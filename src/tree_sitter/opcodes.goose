@@ -252,6 +252,15 @@ const IS_LESS_U = 6;
 const IS_LEAST_U = 7;
 const IS_MOST_U = 8;
 const IS_GREATER_U = 9;
+// c = memory at b+imm, and a jump that compares a with it.
+const TEST_64_EQ = 193;
+const TEST_64_NE = 194;
+const TEST_U32_LT = 195;
+const TEST_U32_LE = 196;
+const PAST_TEST = 197;
+// a = memory at b+imm, which has `size` with its sign added first, and a jump
+// if it is not c then.
+const RAISE_64_NE = 197;
 
 const ENTER = 200;          // a = imm bytes of stack memory
 // a = result of the function at target, or at address c. The registers from
@@ -268,13 +277,14 @@ const UPPER = 208;
 const PAST_UPPER = 209;
 
 // The TSLexer of the scan.
-const ADVANCE = 210;        // imm: whether to skip
+const ADVANCE = 210;        // imm: 1 to skip, plus MARKS_END
 const ADVANCE_IF = 211;     // a: whether to skip
 const MARK_END = 212;
 const COLUMN = 213;
 const RANGE_START = 214;
 const AT_EOF = 215;
 const RETURN_CONSTANT = 216;    // imm
+const MARKS_END = 2;        // the token ends behind the character
 
 const FLOAT_ADD = 220;
 const FLOAT_SUB = 221;
@@ -450,6 +460,8 @@ fn shape_of(op: i64) -> i64 {
         STEP_S32..STEP_S32_I, STEP_U32_LE => DEFINES|USES_B|USES_C|JUMPS,
         STEP_S32_I..STEP_U32_LE => DEFINES|USES_B|JUMPS,
         SEEK..PAST_SEEK => DEFINES|USES_A|USES_B|USES_C|READS,
+        TEST_64_EQ..PAST_TEST => USES_A|USES_B|USES_C|READS|JUMPS,
+        RAISE_64_NE => DEFINES|USES_B|USES_C|READS|WRITES|JUMPS,
         RETURN_CONSTANT => ENDS,
         ENTER, RANGE_START, AT_EOF => DEFINES,
         COLUMN => DEFINES|WRITES,

@@ -159,6 +159,21 @@ fn pack_entry(count: i64, is_reusable: bool) -> u64 { (count as u64) | (if is_re
 // symbols that share a value.
 fn lookup(lang: const Language&, state: i64, symbol: i64) -> i64 {
     if state < lang.large_state_count { return lang.parse_table[state*lang.symbol_count+symbol]; }
+    let key = (lang.serial << 32 | state << 16 | symbol) as! u64;
+    let slot = (state*37+symbol) & (RECENT-1);
+    let known = recent[slot];
+    if known >> 16 == key { return (known & 0xffff) as i64; }
+    let value = search(lang,state,symbol);
+    if lang.serial > 0 && lang.serial < 1 << 16 { recent[slot] = key << 16 | (value as! u64); }
+    value
+}
+
+// Values that were found in the small states, with the language, the state
+// and the symbol, 16 bits each. A parse asks for the same few all the time.
+const RECENT = 1 << 12;
+var recent: u64[RECENT] = [0; RECENT];
+
+fn search(lang: const Language&, state: i64, symbol: i64) -> i64 {
     let data = lang.small_parse_table[lang.small_parse_table_map[state-lang.large_state_count]..];
     let wanted = symbol as u16;
     var at = 1;

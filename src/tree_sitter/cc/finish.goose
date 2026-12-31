@@ -37,6 +37,13 @@ fn finish_function(u: Unit&, parameters: i64, has_payload: bool) -> i64 {
     join_tests(u,f);
     remove_dead(f);
     tidy(f);
+    copy_short_blocks(f);
+    tidy(f);
+    split_registers(u,f);
+    number_values(u,f,n);
+    remove_dead(f);
+    tidy(f);
+    split_registers(u,f);
     sink_into_branches(f);
     join_zeros(f);
     simplify_stores(f);

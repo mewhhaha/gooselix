@@ -62,6 +62,7 @@ root struct Flow {
     next_code: code::Instruction[>..<] = [],
     next_blocks: Block[>..<] = [],
     next_tables: i32[>..<] = [],
+    in_chain: bool[>..<] = [],
     renumbered: i32[>..<] = [],
 }
 
@@ -298,7 +299,7 @@ fn follows(f: const Flow&, here: i64, target: i64) -> bool {
 // Puts a copy of a short block that ends with a jump in place of a jump to
 // it. A loop then needs one jump for each time around, and the copy may
 // know the outcome of its test.
-const SHORT = 4;
+const SHORT = 6;
 
 fn is_short(f: const Flow&, here: i64) -> bool {
     let b .= f.blocks[here];
