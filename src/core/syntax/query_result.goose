@@ -70,7 +70,7 @@ fn query_ranges(language: i64, text: const u8[:], kind: const u8[:], first: i64,
     var groups: Group[>..] = [];
     var order: i64[>..] = [];
     if !matches(text,names,patterns,raw,groups,order,kind == "injections",base,newline-base,
-                kind == "highlights",kind == "rainbows") { return false; }
+                kind == "highlights" || kind == "rainbows",kind == "rainbows") { return false; }
     // A caller can accumulate several layers in one array. Keep all
     // earlier layers intact when a new one exceeds the reserve.
     let saved = out.len;

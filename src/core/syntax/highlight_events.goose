@@ -55,6 +55,29 @@ fn event_before(a: const Mark&, b: const Mark&) -> bool {
     a.index < b.index
 }
 
+// Append the ranges of all injections directly inside layer i. Child layers
+// are grouped by parent. A combined layer may appear several times among the
+// ranges of other children.
+fn injection_parts(q: HighlightQuery&, stack: const Layer[:], spans: const Span[:],
+                   i: i64, first: i64, next: i64&) -> bool {
+    let item = [InjectionPart { .. }];
+    let capacity = unix::document_limit()/bytes_of(item).len;
+    let start = q.parts.len;
+    while next < stack.len && stack[next].parent == i {
+        let child = stack[next];
+        for s in spans[child.first..child.past] {
+            if s.end < first { continue; }
+            if q.parts.len >= capacity { return false; }
+            q.parts.push(InjectionPart { start: s.start, end: s.end, layer: next, sequence: s.sequence });
+        }
+        next += 1;
+    }
+    sort(q.parts[start..]) { a,b =>
+        a.sequence < b.sequence || (a.sequence == b.sequence && a.start < b.start)
+    };
+    true
+}
+
 fn highlight_query(q: HighlightQuery&, language: const u8[:], text: const u8[:],
                    first: i64, past: i64, revision: i64, dump: bool = false) -> bool {
     var stack: Layer[>..] = [];
@@ -63,24 +86,9 @@ fn highlight_query(q: HighlightQuery&, language: const u8[:], text: const u8[:],
     var next = 1;
     var parsed = false;
     var marks: Mark[>..] = [];
-    let item = [InjectionPart { .. }];
-    let capacity = unix::document_limit()/bytes_of(item).len;
-    // Child layers are grouped by parent. A combined layer may appear
-    // several times among the ranges of other children.
     for layer,i in stack {
         let start = q.parts.len;
-        while next < stack.len && stack[next].parent == i {
-            let child = stack[next];
-            for s in spans[child.first..child.past] {
-                if s.end < first { continue; }
-                if q.parts.len >= capacity { return false; }
-                q.parts.push(InjectionPart { start: s.start, end: s.end, layer: next, sequence: s.sequence });
-            }
-            next += 1;
-        }
-        sort(q.parts[start..]) { a,b =>
-            a.sequence < b.sequence || (a.sequence == b.sequence && a.start < b.start)
-        };
+        if !injection_parts(q,stack,spans,i,first,next) { return false; }
         let begin = q.marks.len;
         marks.clear();
         if raw_marks(layer,spans,text,first,past,revision,marks,dump) {

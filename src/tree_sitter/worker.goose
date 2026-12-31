@@ -483,8 +483,11 @@ fn literal_rejected(q: const query::Query&, match_: const query::Match&, capture
 struct Group { id: i64 = 0, count: i64 = 0 }
 var groups: Group[>..] = [];
 
-// Write each match, or each capture of the highlights in the order of the
-// text. A match with predicates needs its operands every time. Refer back
+// Whether a query is read capture by capture, in the order of the text.
+fn by_capture(slot: i64) -> bool { slot == HIGHLIGHTS || slot == RAINBOWS }
+
+// Write each match, or each capture of the highlights and rainbows in the
+// order of the text. A match with predicates needs its operands every time. Refer back
 // to them unless the match has grown.
 fn put_captures(slot: i64, first: i64, past: i64) {
     let q = query::stored(queries, slot);
@@ -496,10 +499,10 @@ fn put_captures(slot: i64, first: i64, past: i64) {
     groups.clear();
     var match_ = query::Match {};
     var group = 0;
-    while !full && (if slot == HIGHLIGHTS { query::next_capture(cursor, q, forest, lang, match_) }
+    while !full && (if by_capture(slot) { query::next_capture(cursor, q, forest, lang, match_) }
                     else { query::next_match(cursor, q, forest, lang, match_) }) {
         let captures = query::captured(cursor, match_.list);
-        if slot != HIGHLIGHTS {
+        if !by_capture(slot) {
             put_group(match_.pattern, captures, 0, slot);
             group += 1;
             continue;
@@ -538,7 +541,7 @@ fn put_capture(capture: const query::Capture&, slot: i64) {
     number(node.position.bytes - origin);
     number(sitter::node_end(forest, node) - origin);
     string(sitter::node_type(forest, lang, node));
-    if slot == HIGHLIGHTS || slot == RAINBOWS { number(sitter::node_descendant_count(forest, node)); }
+    if by_capture(slot) { number(sitter::node_descendant_count(forest, node)); }
     if slot == RAINBOWS {
         let parent = sitter::node_parent(forest, lang, node);
         let missing = sitter::is_null(parent);

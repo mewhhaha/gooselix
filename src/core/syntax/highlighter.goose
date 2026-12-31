@@ -7,6 +7,7 @@ import core.syntax;
 import platform.linux;
 import core.syntax.layers;
 import core.syntax.query_result;
+import core.syntax.rainbow;
 
 const LOCAL_REFERENCE = 1000000;
 const LOCAL_BOUNDARY = 1000001;
@@ -134,46 +135,6 @@ fn references(text: const u8[:], captures: const Capture[:], first: i64, past: i
         if reference && start >= c.end { mark(out,start,end,c.name[17..],LOCAL_REFERENCE); }
     }
     complete
-}
-
-// helix-core/src/syntax.rs::rainbow_highlights_uncached runs a single
-// query iterator across all injections. A script inside an HTML element,
-// for example, starts with both enclosing scopes already on the stack.
-struct RainbowCapture {
-    start: i64, end: i64, layer: i64, pattern: i64,
-    scope: bool, include_children: bool, subtree: i64,
-    parent_start: i64, parent_subtree: i64,
-}
-
-fn rainbow_before(a: const RainbowCapture&, b: const RainbowCapture&) -> bool {
-    if a.start != b.start { return a.start < b.start; }
-    if a.end != b.end { return a.end > b.end; }
-    if a.layer != b.layer { return a.layer < b.layer; }
-    if a.subtree != b.subtree { return a.subtree > b.subtree; }
-    a.pattern < b.pattern
-}
-
-fn rainbows(captures: RainbowCapture[>..]&, colors: i64, out: Mark[>..]&) {
-    sort(captures) { a,b => rainbow_before(a,b) };
-    let limit = mark_limit();
-    var stack: i64[>..] = [];
-    var name: u8[>..] = [];
-    for &cap,i in captures {
-        while stack.len > 0 && captures[stack[stack.len-1]].end <= cap.start { stack.pop_n(1); }
-        if cap.scope { stack.push(i); continue; }
-        if stack.len == 0 { continue; }
-        let scope .= captures[stack[stack.len-1]];
-        // An ancestor with the same start cannot also have the same
-        // subtree size. This identifies a parent without exposing native
-        // pointers. Older adapters omit the parent metadata.
-        if !scope.include_children && cap.parent_subtree >= 0 &&
-           (cap.layer != scope.layer || cap.parent_start != scope.start ||
-            cap.parent_subtree != scope.subtree) { continue; }
-        name.clear();
-        format(name,"rainbow.",(stack.len-1) % colors);
-        if out.len >= limit { return; }
-        mark(out,cap.start,cap.end,name,2000000);
-    }
 }
 
 // A viewport only needs declarations that can still be visible at its
@@ -587,11 +548,6 @@ fn highlight_stack(stack: const Layer[:], spans: const Span[:], text: const u8[:
                    past: i64, revision: i64, colors: i64, out: Mark[>..]&) -> bool {
     var parsed = false;
     let begin = out.len;
-    let budget = unix::document_limit();
-    let event = [RainbowCapture { .. }];
-    let event_limit = budget/bytes_of(event).len;
-    var events: RainbowCapture[>..] = [];
-    var captures: Capture[>..] = [];
     var children: Span[>..] = [];
     var next = 1;
     for layer,i in stack {
@@ -605,25 +561,10 @@ fn highlight_stack(stack: const Layer[:], spans: const Span[:], text: const u8[:
         }
         sort(children) { a,b => a.start < b.start };
         if layer_marks(layer,spans,text,first,past,revision,out,children) { parsed = true; }
-        if colors <= 0 { continue; }
-        captures.clear();
-        if layer_query(layer,spans,text,"rainbows",first,past,revision,captures) {
-            for &c in captures {
-                if c.start >= c.end || c.start >= past || c.end <= first { continue; }
-                let scope = c.name == "rainbow.scope";
-                if !scope && c.name != "rainbow.bracket" { continue; }
-                if events.len >= event_limit { break; }
-                events.push(RainbowCapture {
-                    start: c.start, end: c.end, layer: i, pattern: c.pattern,
-                    scope: scope, include_children: c.include_children, subtree: c.subtree,
-                    parent_start: c.parent_start, parent_subtree: c.parent_subtree
-                });
-            }
-        }
     }
     if stack.len > 1 { merge_marks(out,begin); }
     // A rainbow style patches the existing syntax style. Never discard an
     // exact-span punctuation capture just because its color is overlaid.
-    if events.len > 0 { rainbows(events,colors,out); }
+    if colors > 0 { rainbows(stack,spans,text,first,past,revision,colors,out); }
     parsed
 }
