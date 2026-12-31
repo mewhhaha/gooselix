@@ -63,6 +63,22 @@ GOOSELIX_RUNTIME="$PWD/build/ts_check/runtime" make xtask ARGS="indent-check rus
 
 `indent-check` runs the fork's 76 fixtures from [tests/indent](../tests/indent). It compares exact leading whitespace and simulates Enter before each line ending. Typing too little indentation fails the check. Extra indentation without a leading outdent is reported for review. Each selected file needs its grammar and any embedded grammars used by that fixture. The grammar test targets select the corresponding subset.
 
+`python3 -B tests/tree_sitter_core.py` runs edit scripts through the
+[Tree-sitter port](../src/tree_sitter/parser.goose) and compares the stored
+subtrees, cursor walks, node functions and changed ranges with recorded output
+of the C library for four small grammars. With grammar sources it builds the
+C library and compares both directly, for all grammars or those in
+`--languages`:
+
+```sh
+python3 -B tests/tree_sitter_core.py --sources build/ts_all/runtime/grammars/sources
+```
+
+Four scanners differ on purpose or by accident of memory: `djot` reads
+uninitialized variables, `rst` overwrites the state that it restores, `jsonnet`
+keeps its state in globals across documents, and `earthfile` can loop forever
+in C, where the port gives up.
+
 `python3 -B tests/query_inheritance.py` compares all 1,190 bundled query
 files with the embedded copies and checks 911 custom queries. It preserves
 line endings, inherited file order, repeated parents and whitespace at

@@ -36,6 +36,10 @@ root struct Scanner {
     heap: i64 = 0,
     top: i64 = 0,                   // end of the last block
     free: i64[64] = [0; 64],        // lists of free blocks by size class
+    // What was deserialized last, and whether the scanner has written to
+    // its data or its heap since then.
+    restored: u8[..BUFFER_SIZE] = [],
+    is_changed: bool = true,
 }
 
 // One scanner exists at a time, so they share these. A scanner can use the
@@ -120,6 +124,11 @@ fn mapped(at: i64, size: i64) -> bool {
     size == 0 || (at >= code::DATA_BASE && size > 0 && size <= room && at-code::DATA_BASE <= room-size)
 }
 
+// Remember a write that lasts longer than the current call.
+inline fn note_write(s: Scanner&, at: i64) {
+    if at < s.lexer || at >= s.heap { s.is_changed = true; }
+}
+
 // ---- heap ----------------------------------------------------------------
 
 // Blocks have a header of two words, the capacity and a mark. Capacities
@@ -156,6 +165,7 @@ fn is_block(s: const Scanner&, at: i64, mark: i64) -> bool {
 // Zero if the heap is full, as malloc has it.
 fn allocate(s: Scanner&, size: i64) -> i64 {
     if size < 0 || size > MEMORY { return 0; }
+    s.is_changed = true;
     let class, capacity = size_class(size);
     let known = s.free[class];
     if known != 0 && is_block(s,known,FREED) && get_64(known-HEADER) >= capacity {
@@ -172,6 +182,7 @@ fn allocate(s: Scanner&, size: i64) -> i64 {
 }
 
 fn release(s: Scanner&, at: i64) {
+    s.is_changed = true;
     let class, _ = size_class(get_64(at-HEADER));
     set_64(at-8,FREED);
     set_64(at,s.free[class]);
@@ -241,12 +252,12 @@ fn native(s: Scanner&, l: sitter::Lexer&, index: i64, a: i64, b: i64, c: i64) ->
         },
         code::MEMCPY, code::MEMMOVE => {
             if !mapped(a,c) || !mapped(b,c) { return 0, false; }
-            if c > 0 { memory[a..a+c].move_from(memory[b..b+c]); }
+            if c > 0 { note_write(s,a); memory[a..a+c].move_from(memory[b..b+c]); }
             return a, true;
         },
         code::MEMSET => {
             if !mapped(a,c) { return 0, false; }
-            if c > 0 { fill(memory[a..a+c],b as! u8); }
+            if c > 0 { note_write(s,a); fill(memory[a..a+c],b as! u8); }
             return a, true;
         },
         code::MEMCMP => {
@@ -411,10 +422,10 @@ fn run(lang: const language::Language&, s: Scanner&, l: sitter::Lexer&, entry: i
             code::LOAD_S32 => { let at = r[reg_b(i,window)]+imm; if outside(at) { break; } r[reg_a(i,window)] = get_32(at) as! i32; },
             code::LOAD_U32 => { let at = r[reg_b(i,window)]+imm; if outside(at) { break; } r[reg_a(i,window)] = get_32(at); },
             code::LOAD_64 => { let at = r[reg_b(i,window)]+imm; if outside(at) { break; } r[reg_a(i,window)] = get_64(at); },
-            code::STORE_8 => { let at = r[reg_b(i,window)]+imm; if outside(at) { break; } memory[at & (MEMORY-1)] = r[reg_a(i,window)] as! u8; },
-            code::STORE_16 => { let at = r[reg_b(i,window)]+imm; if outside(at) { break; } set_16(at,r[reg_a(i,window)]); },
-            code::STORE_32 => { let at = r[reg_b(i,window)]+imm; if outside(at) { break; } set_32(at,r[reg_a(i,window)]); },
-            code::STORE_64 => { let at = r[reg_b(i,window)]+imm; if outside(at) { break; } set_64(at,r[reg_a(i,window)]); },
+            code::STORE_8 => { let at = r[reg_b(i,window)]+imm; if outside(at) { break; } note_write(s,at); memory[at & (MEMORY-1)] = r[reg_a(i,window)] as! u8; },
+            code::STORE_16 => { let at = r[reg_b(i,window)]+imm; if outside(at) { break; } note_write(s,at); set_16(at,r[reg_a(i,window)]); },
+            code::STORE_32 => { let at = r[reg_b(i,window)]+imm; if outside(at) { break; } note_write(s,at); set_32(at,r[reg_a(i,window)]); },
+            code::STORE_64 => { let at = r[reg_b(i,window)]+imm; if outside(at) { break; } note_write(s,at); set_64(at,r[reg_a(i,window)]); },
             code::LOAD_S8_AT => { if outside(imm) { break; } r[reg_a(i,window)] = memory[imm & (MEMORY-1)] as! i8; },
             code::LOAD_U8_AT => { if outside(imm) { break; } r[reg_a(i,window)] = memory[imm & (MEMORY-1)]; },
             code::LOAD_S16_AT => { if outside(imm) { break; } r[reg_a(i,window)] = get_16(imm) as! i16; },
@@ -422,10 +433,10 @@ fn run(lang: const language::Language&, s: Scanner&, l: sitter::Lexer&, entry: i
             code::LOAD_S32_AT => { if outside(imm) { break; } r[reg_a(i,window)] = get_32(imm) as! i32; },
             code::LOAD_U32_AT => { if outside(imm) { break; } r[reg_a(i,window)] = get_32(imm); },
             code::LOAD_64_AT => { if outside(imm) { break; } r[reg_a(i,window)] = get_64(imm); },
-            code::STORE_8_AT => { if outside(imm) { break; } memory[imm & (MEMORY-1)] = r[reg_a(i,window)] as! u8; },
-            code::STORE_16_AT => { if outside(imm) { break; } set_16(imm,r[reg_a(i,window)]); },
-            code::STORE_32_AT => { if outside(imm) { break; } set_32(imm,r[reg_a(i,window)]); },
-            code::STORE_64_AT => { if outside(imm) { break; } set_64(imm,r[reg_a(i,window)]); },
+            code::STORE_8_AT => { if outside(imm) { break; } note_write(s,imm); memory[imm & (MEMORY-1)] = r[reg_a(i,window)] as! u8; },
+            code::STORE_16_AT => { if outside(imm) { break; } note_write(s,imm); set_16(imm,r[reg_a(i,window)]); },
+            code::STORE_32_AT => { if outside(imm) { break; } note_write(s,imm); set_32(imm,r[reg_a(i,window)]); },
+            code::STORE_64_AT => { if outside(imm) { break; } note_write(s,imm); set_64(imm,r[reg_a(i,window)]); },
             code::TABLE_S8 => { let at = code::table_address(i,r[reg_b(i,window)]); if outside(at) { break; } r[reg_a(i,window)] = memory[at & (MEMORY-1)] as! i8; },
             code::TABLE_U8 => { let at = code::table_address(i,r[reg_b(i,window)]); if outside(at) { break; } r[reg_a(i,window)] = memory[at & (MEMORY-1)]; },
             code::TABLE_S16 => { let at = code::table_address(i,r[reg_b(i,window)]); if outside(at) { break; } r[reg_a(i,window)] = get_16(at) as! i16; },
@@ -444,11 +455,13 @@ fn run(lang: const language::Language&, s: Scanner&, l: sitter::Lexer&, entry: i
                 let to = r[reg_a(i,window)];
                 let from = r[reg_b(i,window)];
                 if !mapped(to,imm) || !mapped(from,imm) { break; }
+                note_write(s,to);
                 memory[to..to+imm].move_from(memory[from..from+imm]);
             },
             code::CLEAR => {
                 let at = r[reg_a(i,window)];
                 if !mapped(at,imm) { break; }
+                note_write(s,at);
                 fill(memory[at..at+imm],0);
             },
 
@@ -555,6 +568,7 @@ fn run(lang: const language::Language&, s: Scanner&, l: sitter::Lexer&, entry: i
             },
             code::STORE_F32 => {
                 if outside(r[reg_b(i,window)]) { break; }
+                note_write(s,r[reg_b(i,window)]);
                 set_32(r[reg_b(i,window)],bits_of_f32(real(r[reg_a(i,window)]) as f32));
             },
             _ => { break; },
@@ -619,6 +633,7 @@ fn create(lang: const language::Language&, s: Scanner&) {
     grow(s,s.heap);
     memory[s.states..s.states+lang.external_states.len].move_from(lang.external_states);
     for i in 6 { set_64(s.lexer+code::LEXER_METHODS+i*8,code::NATIVE_BASE+code::LEXER_ADVANCE+i); }
+    s.is_changed = true;
     s.payload = call(lang,s,language::SCAN_CREATE);
 }
 
@@ -655,12 +670,17 @@ fn serialize(lang: const language::Language&, s: Scanner&, out: u8[:]) -> i64 {
     length
 }
 
+// Most scans find nothing and leave the scanner as it was. The next one then
+// starts from the same state, and there is nothing to do.
 fn deserialize(lang: const language::Language&, s: Scanner&, bytes: const u8[:]) {
-    if lang.scan_entries.len == 0 || s.failed { return; }
+    if lang.scan_entries.len == 0 || s.failed || (!s.is_changed && s.restored == bytes) { return; }
     let length = min(bytes.len,BUFFER_SIZE);
+    s.restored.clear();
+    s.restored.append(bytes[..length]);
     memory[s.buffer..s.buffer+length].move_from(bytes[..length]);
     registers[0] = s.payload;
     registers[1] = if length > 0 { s.buffer } else { 0 };
     registers[2] = length;
     let _ = call(lang,s,language::SCAN_DESERIALIZE);
+    s.is_changed = false;
 }

@@ -21,32 +21,32 @@ struct InputEdit {
 
 const MAX_BYTE: u32 = 0xffffffff;
 
-fn point_add(a: Point, b: Point) -> Point {
+inline fn point_add(a: Point, b: Point) -> Point {
     if b.row > 0 { return Point { row: a.row+b.row, column: b.column }; }
     Point { row: a.row, column: a.column+b.column }
 }
 
-fn point_sub(a: Point, b: Point) -> Point {
+inline fn point_sub(a: Point, b: Point) -> Point {
     if a.row > b.row { return Point { row: a.row-b.row, column: a.column }; }
     Point { row: 0, column: if a.column >= b.column { a.column-b.column } else { 0 } }
 }
 
-fn point_lt(a: Point, b: Point) -> bool { a.row < b.row || (a.row == b.row && a.column < b.column) }
-fn point_lte(a: Point, b: Point) -> bool { !point_lt(b,a) }
+inline fn point_lt(a: Point, b: Point) -> bool { a.row < b.row || (a.row == b.row && a.column < b.column) }
+inline fn point_lte(a: Point, b: Point) -> bool { !point_lt(b,a) }
 
 fn undefined_length() -> Length { Length { column: 1, .. } }
 fn max_length() -> Length { Length { bytes: MAX_BYTE, row: MAX_BYTE, column: MAX_BYTE } }
-fn is_undefined(a: Length) -> bool { a.bytes == 0 && a.column != 0 }
+inline fn is_undefined(a: Length) -> bool { a.bytes == 0 && a.column != 0 }
 
-fn length_at(bytes: u32, at: Point) -> Length { Length { bytes: bytes, row: at.row, column: at.column } }
-fn extent(a: Length) -> Point { Point { row: a.row, column: a.column } }
+inline fn length_at(bytes: u32, at: Point) -> Length { Length { bytes: bytes, row: at.row, column: at.column } }
+inline fn extent(a: Length) -> Point { Point { row: a.row, column: a.column } }
 
 inline fn length_add(a: Length, b: Length) -> Length {
     if b.row > 0 { return Length { bytes: a.bytes+b.bytes, row: a.row+b.row, column: b.column }; }
     Length { bytes: a.bytes+b.bytes, row: a.row, column: a.column+b.column }
 }
 
-fn length_sub(a: Length, b: Length) -> Length {
+inline fn length_sub(a: Length, b: Length) -> Length {
     length_at(if a.bytes >= b.bytes { a.bytes-b.bytes } else { 0 },point_sub(extent(a),extent(b)))
 }
 

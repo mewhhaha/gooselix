@@ -141,8 +141,8 @@ fn reduce_child_count(a: u64) -> i64 { ((a >> 8) & 0xff) as i64 }
 fn reduce_symbol(a: u64) -> i64 { ((a >> 16) & 0xffff) as i64 }
 fn reduce_dynamic_precedence(a: u64) -> i64 { (a >> 32) as! i16 }
 fn reduce_production_id(a: u64) -> i64 { (a >> 48) as i64 }
-fn entry_count(a: u64) -> i64 { (a & 0xff) as i64 }
-fn entry_reusable(a: u64) -> bool { (a >> 8) & 0xff != 0 }
+inline fn entry_count(a: u64) -> i64 { (a & 0xff) as i64 }
+inline fn entry_reusable(a: u64) -> bool { (a >> 8) & 0xff != 0 }
 
 fn pack_shift(state: i64, extra: bool, repetition: bool) -> u64 {
     let flags: u64 = (if extra { 1 } else { 0 }) | (if repetition { 256 } else { 0 });
@@ -173,7 +173,7 @@ fn lookup(lang: const Language&, state: i64, symbol: i64) -> i64 {
     0
 }
 
-fn table_entry(lang: const Language&, state: i64, symbol: i64) -> TableEntry {
+inline fn table_entry(lang: const Language&, state: i64, symbol: i64) -> TableEntry {
     if symbol >= ERROR_REPEAT { return TableEntry {}; }
     let at = lookup(lang,state,symbol);
     let entry = lang.parse_actions[at];
@@ -201,7 +201,7 @@ fn next_state(lang: const Language&, state: i64, symbol: i64) -> i64 {
 
 struct LexMode { lex_state: i64, external_lex_state: i64, reserved_word_set_id: i64 }
 
-fn lex_mode_for_state(lang: const Language&, state: i64) -> LexMode {
+inline fn lex_mode_for_state(lang: const Language&, state: i64) -> LexMode {
     let mode = lang.lex_modes[state*3..state*3+3];
     LexMode { lex_state: mode[0], external_lex_state: mode[1], reserved_word_set_id: mode[2] }
 }
