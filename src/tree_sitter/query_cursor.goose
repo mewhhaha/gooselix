@@ -220,7 +220,7 @@ fn add_state(c: QueryCursor&, q: const Query&, entry: PatternEntry) {
         }
         at -= 1;
     }
-    insert_state(c, at, QueryState { start_depth: (start & 0xffff) as u16, step: entry.step as! u16, pattern: entry.pattern as! u16, needs_parent: depth == 1, .. });
+    insert_state(c, at, QueryState { start_depth: (start & 0xffff) as u16, step: entry.step, pattern: entry.pattern, needs_parent: depth == 1, .. });
 }
 
 fn insert_state(c: QueryCursor&, at: i64, state: QueryState) {
