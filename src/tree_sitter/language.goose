@@ -304,9 +304,12 @@ fn alias_sequence(lang: const Language&, production: i64) -> const u16[:] {
     lang.alias_sequences[production*size..(production+1)*size]
 }
 
+// Error recovery can leave a node with more children than any production.
+// C reads on into the next row, and past the last one there is no alias.
 fn alias_at(lang: const Language&, production: i64, child: i64) -> i64 {
-    if production == 0 { return 0; }
-    lang.alias_sequences[production*lang.max_alias_sequence_length+child]
+    let at = production*lang.max_alias_sequence_length+child;
+    if production == 0 || at >= lang.alias_sequences.len { return 0; }
+    lang.alias_sequences[at]
 }
 
 // Every public symbol under which a symbol can appear.
