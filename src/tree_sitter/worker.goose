@@ -636,14 +636,14 @@ fn serve(fd: i64) {
 // nothing else with it. Diagnostics of a runtime error must not reach the
 // terminal, and a signal can stop it although the editor blocks them.
 fn run(fd: i64, grammar: const u8[:]) {
+    for i in 3 {
+        if i == fd { continue; }
+        let _ = unix::hx_close(i);
+        let _ = unix::hx_open("/dev/null", 2, 0);
+    }
+    let _ = unix::hx_signals(0);
     if language::load(lang, grammar) {
         let _ = unix::hx_worker_isolate(fd);
-        for i in 3 {
-            if i == fd { continue; }
-            let _ = unix::hx_close(i);
-            let _ = unix::hx_open("/dev/null", 2, 0);
-        }
-        let _ = unix::hx_signals(0);
         serve(fd);
     }
     unix::hx_writer_exit(0);
