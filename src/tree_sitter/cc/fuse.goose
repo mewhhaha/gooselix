@@ -14,6 +14,7 @@ fn fuse(f: Flow&) {
         for at in f.blocks[here].first as i64..f.blocks[here].past {
             var i = f.code[at];
             clean_access(i);
+            if i.op == code::CALL || i.op == code::CALL_POINTER { take_arguments(f,i); }
             if !fuse_with_last(f,i) { emit_copy(f,i); }
         }
         end_block(f);
@@ -29,9 +30,63 @@ fn clean_access(i: code::Instruction&) {
     if is_plain { i.c = 0; }
 }
 
+// Lets a call copy the first two arguments itself. What is in front of it and
+// writes to the callee's window does nothing but prepare the call.
+fn take_arguments(f: Flow&, call: code::Instruction&) {
+    let first = f.next_blocks[f.next_blocks.len-1].first as i64;
+    var from: i64[2] = [call.b,call.b+1];
+    var at = f.next_code.len-1;
+    while at >= first {
+        let i .= f.next_code[at];
+        if !has_shape(i,code::DEFINES) || has_shape(i,code::JUMPS|code::WRITES) || i.a < call.b { break; }
+        let place = i.a-call.b;
+        if i.op == code::MOVE && place < 2 {
+            from[place] = i.b;
+            for k in at..f.next_code.len-1 { f.next_code[k] = f.next_code[k+1]; }
+            f.next_code.pop();
+        }
+        at -= 1;
+    }
+    if call.op == code::CALL {
+        call.c = from[0] as! u16;
+        call.imm = from[1] as! i32;
+    } else {
+        call.imm = from[0] as! i32;
+        call.target = from[1] as! i32;
+    }
+}
+
+// A load, or a load and an addition, whose result is stored right away.
+fn fuse_store(f: Flow&, i: const code::Instruction&) -> bool {
+    let last = f.next_code[f.next_code.len-1];
+    if last.a != i.a || i.b == i.a { return false; }
+    if is_plain_load(last) && width_of(last.op) == width_of(i.op) {
+        f.next_code[f.next_code.len-1] = code::Instruction {
+            op: (last.op as i64-code::LOAD+code::CARRY) as! u8,
+            a: i.b, target: i.imm, b: last.b, imm: last.imm, c: last.a, ..
+        };
+        return true;
+    }
+    if f.next_code.len < f.next_blocks[f.next_blocks.len-1].first+2 { return false; }
+    let load = f.next_code[f.next_code.len-2];
+    if !is_plain_load(load) || load.a != i.a || last.b != i.a || load.b != i.b || load.imm != i.imm || width_of(load.op) != width_of(i.op) { return false; }
+    // Sums of two short numbers need no more than 32 bits.
+    let is_exact = last.op == code::ADD_I || (last.op == code::ADD_S32_I && load.op < code::LOAD_S32 && abs(last.imm) < 1 << 30);
+    if !(is_exact && load.op != code::LOAD_S32 && load.op != code::LOAD_U32) &&
+       !(last.op == code::ADD_S32_I && load.op == code::LOAD_S32) && !(last.op == code::ADD_U32_I && load.op == code::LOAD_U32) { return false; }
+    f.next_code[f.next_code.len-2] = code::Instruction {
+        op: (load.op as i64-code::LOAD+code::RAISE) as! u8, a: load.a, b: load.b, imm: load.imm, target: last.imm, ..
+    };
+    f.next_code.pop();
+    true
+}
+
+fn is_plain_load(i: const code::Instruction&) -> bool { i.op >= code::LOAD && i.op < code::LOAD_AT }
+
 // Whether the instruction became a part of the last one of its block.
 fn fuse_with_last(f: Flow&, i: const code::Instruction&) -> bool {
     if f.next_code.len <= f.next_blocks[f.next_blocks.len-1].first { return false; }
+    if i.op >= code::STORE && i.op < code::STORE_AT { return fuse_store(f,i); }
     let last .= f.next_code[f.next_code.len-1];
     if i.op == code::RETURN && last.op == code::SET && last.a == i.a {
         last = code::Instruction { op: code::RETURN_CONSTANT, imm: last.imm, .. };

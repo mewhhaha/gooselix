@@ -27,7 +27,7 @@ fn advance_version(p: Parser&, version: i64, allow_reuse: bool) -> bool {
     var state = stack_state(p.s,version);
     let position = stack_position(p.s,version).bytes;
     let last_token = p.s.heads[version].last_external_token;
-    var entry = language::TableEntry {};
+    var entry = 0;
     var lookahead: u64 = 0;
     if allow_reuse { lookahead = reuse_node(p,version,state,position,last_token,entry); }
     let reused = lookahead != 0;
@@ -49,8 +49,9 @@ fn advance_version(p: Parser&, version: i64, allow_reuse: bool) -> bool {
             return false;
         }
 
-        if entry.count == 1 && version_count(p.s) == 1 {
-            let action = p.lang.parse_actions[entry.first];
+        let count = language::action_count(p.lang,entry);
+        if count == 1 && version_count(p.s) == 1 {
+            let action = p.lang.parse_actions[entry+1];
             if language::action_type(action) == language::REDUCE &&
                reduce_in_place(p,reduction(action),lookahead == 0) {
                 state = stack_state(p.s,0);
@@ -64,11 +65,11 @@ fn advance_version(p: Parser&, version: i64, allow_reuse: bool) -> bool {
         // ends the turn.
         var reduced = false;
         var last_reduction = NO_VERSION;
-        for i in entry.first..entry.first+entry.count {
+        for i in entry+1..entry+1+count {
             let action = p.lang.parse_actions[i];
             let kind = language::action_type(action);
             if kind == language::REDUCE {
-                let created = reduce(p,version,reduction(action),entry.count > 1,lookahead == 0);
+                let created = reduce(p,version,reduction(action),count > 1,lookahead == 0);
                 reduced = true;
                 if created != NO_VERSION { last_reduction = created; }
                 continue;
@@ -136,14 +137,14 @@ fn shift_action(p: Parser&, version: i64, state: i64, given: u64, action: u64) {
 }
 
 // A keyword that is not valid here can still be an ordinary word.
-fn becomes_word(p: Parser&, state: i64, lookahead: u64, entry: language::TableEntry&) -> bool {
+fn becomes_word(p: Parser&, state: i64, lookahead: u64, entry: i64&) -> bool {
     let word = p.lang.keyword_capture_token;
     let symbol = subtree_symbol(p.f,lookahead);
     if !has(p.f,lookahead,KEYWORD) || symbol == word || language::is_reserved_word(p.lang,state,symbol) {
         return false;
     }
     entry = language::table_entry(p.lang,state,word);
-    entry.count > 0
+    language::action_count(p.lang,entry) > 0
 }
 
 // Order the versions from the most to the least promising, merge equal ones
@@ -295,7 +296,8 @@ fn parse(f: Forest&, lang: const language::Language&, source: Source&, ranges: c
         lang: lang, f: f, s: stack, w: scratch, reuse: old_nodes, scanner: scanner,
         lexer: Lexer { source: source, ranges: out.ranges, chunk: source.head[..0], .. }, ..
     };
-    lexer_goto(p.lexer,Length {});
+    let start = Length {};
+    lexer_goto(p.lexer,start);
     if old {
         range_differences(old.ranges,out.ranges,scratch.differences);
         reset_reusable(old_nodes,f,tree_root(f,old));

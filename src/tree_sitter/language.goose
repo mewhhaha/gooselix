@@ -131,12 +131,6 @@ root struct Language {
 
 // ---- parse actions -------------------------------------------------------
 
-struct TableEntry {
-    first: i64 = 0,     // index of the first action in parse_actions
-    count: i64 = 0,
-    is_reusable: bool = false,
-}
-
 fn action_type(a: u64) -> i64 { (a & 0xff) as i64 }
 fn shift_state(a: u64) -> i64 { ((a >> 16) & 0xffff) as i64 }
 fn shift_extra(a: u64) -> bool { (a >> 32) & 0xff != 0 }
@@ -177,26 +171,27 @@ fn lookup(lang: const Language&, state: i64, symbol: i64) -> i64 {
     0
 }
 
-inline fn table_entry(lang: const Language&, state: i64, symbol: i64) -> TableEntry {
-    if symbol >= ERROR_REPEAT { return TableEntry {}; }
-    let at = lookup(lang,state,symbol);
-    let entry = lang.parse_actions[at];
-    TableEntry { first: at+1, count: entry_count(entry), is_reusable: entry_reusable(entry) }
+// The place of an entry in parse_actions. Its actions follow it. The first
+// entry has none.
+inline fn table_entry(lang: const Language&, state: i64, symbol: i64) -> i64 {
+    if symbol >= ERROR_REPEAT { 0 } else { lookup(lang,state,symbol) }
 }
+inline fn action_count(lang: const Language&, entry: i64) -> i64 { entry_count(lang.parse_actions[entry]) }
 
 fn has_actions(lang: const Language&, state: i64, symbol: i64) -> bool { lookup(lang,state,symbol) != 0 }
 
 fn has_reduce_action(lang: const Language&, state: i64, symbol: i64) -> bool {
     let entry = table_entry(lang,state,symbol);
-    entry.count > 0 && action_type(lang.parse_actions[entry.first]) == REDUCE
+    action_count(lang,entry) > 0 && action_type(lang.parse_actions[entry+1]) == REDUCE
 }
 
 fn next_state(lang: const Language&, state: i64, symbol: i64) -> i64 {
     if symbol >= ERROR_REPEAT { return 0; }
     if symbol >= lang.token_count { return lookup(lang,state,symbol); }
     let entry = table_entry(lang,state,symbol);
-    if entry.count == 0 { return 0; }
-    let action = lang.parse_actions[entry.first+entry.count-1];
+    let count = action_count(lang,entry);
+    if count == 0 { return 0; }
+    let action = lang.parse_actions[entry+count];
     if action_type(action) != SHIFT { return 0; }
     if shift_extra(action) { state } else { shift_state(action) }
 }
@@ -608,7 +603,7 @@ fn valid_actions(lang: const Language&) -> bool {
         for action in lang.parse_actions[at+1..past] { if !valid_action(lang,action) { return false; } }
         at = past;
     }
-    at > 0
+    at > 0 && entry_count(lang.parse_actions[0]) == 0 && !entry_reusable(lang.parse_actions[0])
 }
 
 fn valid_action(lang: const Language&, action: u64) -> bool {
@@ -752,13 +747,15 @@ fn valid_lexer(lang: const Language&) -> bool {
 fn valid_scanner(lang: const Language&) -> bool {
     let code = lang.scan_code[..];
     if lang.scan_entries.len == 0 { return code.len == 0 && lang.scan_functions.len == 0; }
-    if lang.scan_entries.len != 5 || code.len == 0 || code.len > code::MAX_CODE || lang.scan_tables.len > code::MAX_TABLES ||
+    if lang.scan_entries.len != 5 || code.len == 0 || code.len > code::MAX_CODE || lang.scan_tables.len > code::MAX_TABLES || lang.scan_functions.len > code::MAX_FUNCTIONS ||
        lang.scan_constants.len > code::MAX_CONSTANTS || lang.scan_data.len+lang.external_states.len > code::MAX_DATA { return false; }
     if code::shape(code[code.len-1].op) & code::ENDS == 0 { return false; }
     for &i in code { if !valid_instruction(lang,i) { return false; } }
     for entry in lang.scan_functions { if entry < NATIVE_ENTRY && entry >= code.len { return false; } }
     below(lang.scan_tables[..],code.len) && below(lang.scan_entries[..],code.len)
 }
+
+fn is_register(number: i32) -> bool { number >= 0 && number < code::WINDOW }
 
 fn valid_instruction(lang: const Language&, i: const code::Instruction&) -> bool {
     let shape = code::shape(i.op);
@@ -769,8 +766,8 @@ fn valid_instruction(lang: const Language&, i: const code::Instruction&) -> bool
     if shape & code::HAS_SET != 0 && (i.imm < 0 || i.imm >= lang.scan_constants.len-1) { return false; }
     if shape & code::JUMPS != 0 && (i.target < 0 || i.target >= code_len) { return false; }
     match i.op {
-        code::CALL => i.b < code::WINDOW && i.target >= 0 && i.target < code_len,
-        code::CALL_POINTER => i.b < code::WINDOW,
+        code::CALL => i.b < code::WINDOW && i.c < code::WINDOW && is_register(i.imm) && i.target >= 0 && i.target < code_len,
+        code::CALL_POINTER => i.b < code::WINDOW && is_register(i.imm) && is_register(i.target),
         code::SWITCH => i.target >= 0 && i.target < lang.scan_tables.len-i.b,
         code::ENTER => i.imm >= 0,
         _ => true,

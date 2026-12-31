@@ -214,7 +214,7 @@ fn collect_reductions(p: Parser&, state: i64, symbol: i64) -> bool {
     let past = if symbol != 0 { symbol+1 } else { p.lang.token_count };
     for candidate in first..past {
         let entry = language::table_entry(p.lang,state,candidate);
-        for action in p.lang.parse_actions[entry.first..entry.first+entry.count] {
+        for action in p.lang.parse_actions[entry+1..entry+1+language::action_count(p.lang,entry)] {
             let kind = language::action_type(action);
             if kind == language::SHIFT || kind == language::RECOVER {
                 if !language::shift_extra(action) && !language::shift_repetition(action) { shifts = true; }

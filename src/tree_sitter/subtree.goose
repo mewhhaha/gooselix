@@ -66,6 +66,7 @@ struct HeapSubtree {
 struct ScannerState { refs: u32 = 1, start: u32 = 0, len: u32 = 0 }
 
 const RUN_CLASSES = 60;
+const NODES_AT_ONCE = 64;
 
 struct EditEntry { slot: i64, start: Length, old_end: Length, new_end: Length }
 
@@ -122,13 +123,19 @@ fn free_slots(f: Forest&, at: i64, n: i64) {
 
 fn take_node(f: Forest&) -> i64 {
     f.live += 1;
+    if f.free_node == 0 { add_nodes(f); }
     let at: i64 = f.free_node;
-    if at == 0 {
-        f.nodes.push(HeapSubtree {});
-        return f.nodes.len-1;
-    }
     f.free_node = f.nodes[at].refs;
     at
+}
+
+// The array must not grow right before it is used: the processor then waits
+// for its new length.
+fn add_nodes(f: Forest&) {
+    let first = f.nodes.len;
+    for i in NODES_AT_ONCE { f.nodes.push(HeapSubtree { refs: (first+i+1) as! u32, .. }); }
+    f.nodes[f.nodes.len-1].refs = 0;
+    f.free_node = first as! u32;
 }
 
 fn free_node(f: Forest&, at: i64) {
@@ -254,13 +261,14 @@ inline fn subtree_parse_state(f: const Forest&, t: u64) -> i64 {
 inline fn subtree_lookahead_bytes(f: const Forest&, t: u64) -> u32 {
     if is_inline(t) { ((t >> 44) & 15) as u32 } else { f.nodes[t >> 1].lookahead_bytes }
 }
+inline fn inline_padding_bytes(t: u64) -> u32 { ((t >> 48) & 255) as u32 }
+inline fn inline_padding_row(t: u64) -> u32 { ((t >> 40) & 15) as u32 }
+inline fn inline_padding_column(t: u64) -> u32 { ((t >> 32) & 255) as u32 }
+inline fn inline_size_bytes(t: u64) -> u32 { (t >> 56) as u32 }
 inline fn inline_padding(t: u64) -> Length {
-    Length { bytes: ((t >> 48) & 255) as u32, row: ((t >> 40) & 15) as u32, column: ((t >> 32) & 255) as u32 }
+    Length { bytes: inline_padding_bytes(t), row: inline_padding_row(t), column: inline_padding_column(t) }
 }
-inline fn inline_size(t: u64) -> Length {
-    let bytes = (t >> 56) as u32;
-    Length { bytes: bytes, row: 0, column: bytes }
-}
+inline fn inline_size(t: u64) -> Length { Length { bytes: inline_size_bytes(t), row: 0, column: inline_size_bytes(t) } }
 inline fn subtree_padding(f: const Forest&, t: u64) -> Length {
     if is_inline(t) { inline_padding(t) } else { f.nodes[t >> 1].padding }
 }
@@ -337,19 +345,19 @@ fn metadata_flags(lang: const language::Language&, symbol: i64) -> i64 {
     (language::symbol_metadata(lang,symbol) & (language::VISIBLE|language::NAMED)) << 1
 }
 
-fn can_inline(padding: Length, size: Length, lookahead_bytes: u32) -> bool {
+fn can_inline(padding: const Length&, size: const Length&, lookahead_bytes: u32) -> bool {
     padding.bytes < 255 && padding.row < 16 && padding.column < 255 &&
         size.bytes < 255 && size.row == 0 && size.column < 255 && lookahead_bytes < 16
 }
 
-fn inline_measures(padding: Length, size: Length) -> u64 {
+fn inline_measures(padding: const Length&, size: const Length&) -> u64 {
     (padding.column as u64) << 32 | (padding.row as u64) << 40 |
         (padding.bytes as u64) << 48 | (size.bytes as u64) << 56
 }
 
 // The caller may pass KEYWORD, MISSING, EXTERNAL_TOKENS and
 // DEPENDS_ON_COLUMN as flags.
-fn new_leaf(f: Forest&, lang: const language::Language&, symbol: i64, padding: Length, size: Length,
+fn new_leaf(f: Forest&, lang: const language::Language&, symbol: i64, padding: const Length&, size: const Length&,
             lookahead_bytes: u32, parse_state: i64, given: i64) -> u64 {
     var flags = given | metadata_flags(lang,symbol);
     if symbol == language::END { flags |= EXTRA; }
@@ -358,14 +366,17 @@ fn new_leaf(f: Forest&, lang: const language::Language&, symbol: i64, padding: L
             (lookahead_bytes as u64) << 44 | inline_measures(padding,size);
     }
     let at = take_node(f);
-    f.nodes[at] = HeapSubtree {
-        padding: padding, size: size, lookahead_bytes: lookahead_bytes,
+    let n .= f.nodes[at];
+    n = HeapSubtree {
+        lookahead_bytes: lookahead_bytes,
         symbol: symbol as! u16, parse_state: parse_state as! u16, flags: flags as! u16, ..
     };
+    copy_length(n.padding,padding);
+    copy_length(n.size,size);
     heap(at)
 }
 
-fn new_error(f: Forest&, lang: const language::Language&, padding: Length, size: Length,
+fn new_error(f: Forest&, lang: const language::Language&, padding: const Length&, size: const Length&,
              lookahead_bytes: u32, parse_state: i64) -> u64 {
     new_leaf(f,lang,language::ERROR,padding,size,lookahead_bytes,parse_state,FRAGILE_LEFT|FRAGILE_RIGHT)
 }
@@ -465,15 +476,18 @@ fn make_mut(f: Forest&, t: u64) -> u64 {
 
 // ---- summaries -----------------------------------------------------------
 
-// Derive all that a parent knows about its children.
+// Derive all that a parent knows about its children. It runs for every
+// parent, so it copies no structures.
 fn summarize_children(f: Forest&, lang: const language::Language&, at: i64) {
     let n .= f.nodes[at];
     let children = f.slots[n.children..n.children as i64+n.child_count];
     let aliases = language::alias_sequence(lang,n.production_id);
     let in_error = n.symbol >= language::ERROR_REPEAT;
+    var padding_bytes: u32 = 0;
+    var bytes: u32 = 0;
     // C reads the size of the previous summary for the first child.
-    var size = n.size;
-    var padding = Length {};
+    var row = n.size.row;
+    var column: u32 = 0;
     var flags: i64 = n.flags & ~(EXTERNAL_TOKENS|EXTERNAL_STATE_CHANGE|DEPENDS_ON_COLUMN);
     var visible: u32 = 0;
     var named: u32 = 0;
@@ -485,8 +499,12 @@ fn summarize_children(f: Forest&, lang: const language::Language&, at: i64) {
     for child, i in children {
         var child_flags = 0;
         var child_symbol = 0;
-        var child_padding = Length {};
-        var child_size = Length {};
+        var before_bytes: u32 = 0;
+        var before_row: u32 = 0;
+        var before_column: u32 = 0;
+        var child_bytes: u32 = 0;
+        var child_row: u32 = 0;
+        var child_column: u32 = 0;
         var child_lookahead: u32 = 0;
         var child_cost: u32 = 0;
         var grandchildren: u32 = 0;
@@ -495,15 +513,22 @@ fn summarize_children(f: Forest&, lang: const language::Language&, at: i64) {
         if is_inline(child) {
             child_flags = (child & 127) as i64;
             child_symbol = ((child >> 8) & 255) as i64;
-            child_padding = inline_padding(child);
-            child_size = inline_size(child);
+            before_bytes = inline_padding_bytes(child);
+            before_row = inline_padding_row(child);
+            before_column = inline_padding_column(child);
+            child_bytes = inline_size_bytes(child);
+            child_column = child_bytes;
             child_lookahead = ((child >> 44) & 15) as u32;
         } else {
             let c .= f.nodes[child >> 1];
             child_flags = c.flags;
             child_symbol = c.symbol;
-            child_padding = c.padding;
-            child_size = c.size;
+            before_bytes = c.padding.bytes;
+            before_row = c.padding.row;
+            before_column = c.padding.column;
+            child_bytes = c.size.bytes;
+            child_row = c.size.row;
+            child_column = c.size.column;
             child_lookahead = c.lookahead_bytes;
             child_cost = c.error_cost;
             grandchildren = c.child_count;
@@ -514,13 +539,21 @@ fn summarize_children(f: Forest&, lang: const language::Language&, at: i64) {
         }
         if child_flags & MISSING != 0 { child_cost = COST_PER_MISSING_TREE+COST_PER_RECOVERY; }
         flags |= child_flags & (EXTERNAL_TOKENS|EXTERNAL_STATE_CHANGE);
-        if size.row == 0 { flags |= child_flags & DEPENDS_ON_COLUMN; }
+        if row == 0 { flags |= child_flags & DEPENDS_ON_COLUMN; }
 
         if i == 0 {
-            padding = child_padding;
-            size = child_size;
-        } else { size = length_add(size,length_add(child_padding,child_size)); }
-        let child_end = padding.bytes+size.bytes+child_lookahead;
+            padding_bytes = before_bytes;
+            set_length(n.padding,before_bytes,before_row,before_column);
+            bytes = child_bytes;
+            row = child_row;
+            column = child_column;
+        } else {
+            bytes += before_bytes+child_bytes;
+            row += before_row+child_row;
+            if before_row > 0 { column = 0; }
+            column = if child_row > 0 { child_column } else { column+before_column+child_column };
+        }
+        let child_end = padding_bytes+bytes+child_lookahead;
         if child_end > lookahead_end { lookahead_end = child_end; }
 
         if child_symbol != language::ERROR_REPEAT { cost += child_cost; }
@@ -547,7 +580,7 @@ fn summarize_children(f: Forest&, lang: const language::Language&, at: i64) {
         }
         if child_flags & EXTRA == 0 { structural += 1; }
     }
-    if in_error { cost += COST_PER_RECOVERY+COST_PER_SKIPPED_CHAR*size.bytes+COST_PER_SKIPPED_LINE*size.row; }
+    if in_error { cost += COST_PER_RECOVERY+COST_PER_SKIPPED_CHAR*bytes+COST_PER_SKIPPED_LINE*row; }
     n.repeat_depth = 0;
     if children.len > 0 {
         let first = children[0];
@@ -558,10 +591,9 @@ fn summarize_children(f: Forest&, lang: const language::Language&, at: i64) {
         if children.len >= 2 && flags & (VISIBLE|NAMED) == 0 && subtree_symbol(f,first) == n.symbol {
             n.repeat_depth = (max(subtree_repeat_depth(f,first),subtree_repeat_depth(f,last))+1) as! u16;
         }
-    }
-    n.padding = padding;
-    n.size = size;
-    n.lookahead_bytes = lookahead_end-size.bytes-padding.bytes;
+        set_length(n.size,bytes,row,column);
+    } else { set_length(n.padding,0,0,0); }
+    n.lookahead_bytes = lookahead_end-bytes-padding_bytes;
     n.flags = flags as! u16;
     n.visible_child_count = visible;
     n.named_child_count = named;

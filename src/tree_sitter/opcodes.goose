@@ -254,8 +254,11 @@ const IS_MOST_U = 8;
 const IS_GREATER_U = 9;
 
 const ENTER = 200;          // a = imm bytes of stack memory
-const CALL = 201;           // a = result of the function at target, window at b
-const CALL_POINTER = 202;   // a = result of the function at address c, window at b
+// a = result of the function at target, or at address c. The registers from
+// b on are its window. Its first two are copied from registers c and imm, or
+// from imm and target.
+const CALL = 201;
+const CALL_POINTER = 202;
 const ARGUMENT = 203;       // register c of the next call's window = b
 const NATIVE = 204;         // a = native function imm of b, c and register target
 const RETURN = 205;         // a
@@ -288,7 +291,28 @@ const FLOAT_TO_U = 231;
 const LOAD_F32 = 232;       // a = memory at b
 const STORE_F32 = 233;      // memory at b = a
 
+// c = memory at b+imm, and memory at a+target = c.
+const CARRY = 236;
+const CARRY_S8 = 236;
+const CARRY_U8 = 237;
+const CARRY_S16 = 238;
+const CARRY_U16 = 239;
+const CARRY_S32 = 240;
+const CARRY_U32 = 241;
+const CARRY_64 = 242;
+// a = memory at b+imm, which has `target` added first.
+const RAISE = 243;
+const RAISE_S8 = 243;
+const RAISE_U8 = 244;
+const RAISE_S16 = 245;
+const RAISE_U16 = 246;
+const RAISE_S32 = 247;
+const RAISE_U32 = 248;
+const RAISE_64 = 249;
+const PAST_RAISE = 250;
+
 const MAX_CODE = 1 << 18;   // instructions
+const MAX_FUNCTIONS = 1 << 14;
 const MAX_TABLES = 1 << 18;
 const MAX_CONSTANTS = 1 << 16;
 const WINDOW = 1 << 12;     // registers of a function
@@ -435,6 +459,8 @@ fn shape_of(op: i64) -> i64 {
         CALL_POINTER => DEFINES|USES_C|READS|WRITES,
         ARGUMENT => USES_B,
         NATIVE => DEFINES|USES_B|USES_C|USES_TARGET|READS|WRITES,
+        CARRY..RAISE => USES_A|USES_B|USES_C|READS|WRITES,
+        RAISE..PAST_RAISE => DEFINES|USES_B|READS|WRITES,
         _ => 0,
     }
 }

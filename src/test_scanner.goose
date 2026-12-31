@@ -170,7 +170,8 @@ fn scan_from_quietly(lang: const language::Language&, s: scanner::Scanner&) {
     var l = sitter::Lexer { source: source, ranges: ranges[..], chunk: none, .. };
     var out: u8[code::BUFFER_SIZE] = [0; code::BUFFER_SIZE];
     for state in lang.external_states.len/lang.external_token_count {
-        sitter::lexer_reset(l,sitter::Length { bytes: 5, .. });
+        let goal = sitter::Length { bytes: 5, .. };
+        sitter::lexer_reset(l,goal);
         sitter::lexer_start(l);
         let _ = scanner::scan(lang,s,l,state);
         let _ = scanner::serialize(lang,s,out[..]);

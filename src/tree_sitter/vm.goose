@@ -45,6 +45,8 @@ var loaded = 0;
 var program: code::Instruction[code::MAX_CODE] = [code::Instruction {}; code::MAX_CODE];
 var constants: i64[code::MAX_CONSTANTS] = [0; code::MAX_CONSTANTS];
 var jump_tables: u32[code::MAX_TABLES] = [0; code::MAX_TABLES];
+var functions: u32[code::MAX_FUNCTIONS] = [0; code::MAX_FUNCTIONS];
+var function_count = 0;
 var registers: i64[REGISTERS] = [0; REGISTERS];
 var return_code: i64[CALL_DEPTH] = [0; CALL_DEPTH];
 var return_window: i64[CALL_DEPTH] = [0; CALL_DEPTH];
@@ -388,6 +390,10 @@ var window = 0;                     // register 0 of the current function
 var steps = 0;                      // left for this scan
 var stack = 0;                      // first free address of the stack
 var depth = 0;                      // calls that have not returned
+// Whether the token ends at the lexer's position. It is told so when it is
+// about to leave it.
+var is_marked = false;
+var at_end = 0;                     // whether the lexer is at the end
 
 // Runs instructions from `first` on and returns the place of the first one
 // that needs more than the registers and the memory. Without calls and other
@@ -519,6 +525,20 @@ fn simple_code(first: i64) -> i64 {
             code::BUMP_16 => { let at = registers[window+i.b]+i.imm; if outside(at,room) { break; } note_write(at); let old: i64 = get_16(at); set_16(at,old+i.target); },
             code::BUMP_32 => { let at = registers[window+i.b]+i.imm; if outside(at,room) { break; } note_write(at); let old: i64 = (get_32(at) as! i32); set_32(at,old+i.target); },
             code::BUMP_64 => { let at = registers[window+i.b]+i.imm; if outside(at,room) { break; } note_write(at); let old: i64 = get_64(at); set_64(at,old+i.target); },
+            code::CARRY_S8 => { let from = registers[window+i.b]+i.imm; if outside(from,room) { break; } let value: i64 = memory[from & (MEMORY-1)] as! i8; let at = registers[window+i.a]+i.target; if outside(at,room) { break; } registers[window+i.c] = value; note_write(at); memory[at & (MEMORY-1)] = value as! u8; },
+            code::CARRY_U8 => { let from = registers[window+i.b]+i.imm; if outside(from,room) { break; } let value: i64 = memory[from & (MEMORY-1)]; let at = registers[window+i.a]+i.target; if outside(at,room) { break; } registers[window+i.c] = value; note_write(at); memory[at & (MEMORY-1)] = value as! u8; },
+            code::CARRY_S16 => { let from = registers[window+i.b]+i.imm; if outside(from,room) { break; } let value: i64 = get_16(from) as! i16; let at = registers[window+i.a]+i.target; if outside(at,room) { break; } registers[window+i.c] = value; note_write(at); set_16(at,value); },
+            code::CARRY_U16 => { let from = registers[window+i.b]+i.imm; if outside(from,room) { break; } let value: i64 = get_16(from); let at = registers[window+i.a]+i.target; if outside(at,room) { break; } registers[window+i.c] = value; note_write(at); set_16(at,value); },
+            code::CARRY_S32 => { let from = registers[window+i.b]+i.imm; if outside(from,room) { break; } let value: i64 = get_32(from) as! i32; let at = registers[window+i.a]+i.target; if outside(at,room) { break; } registers[window+i.c] = value; note_write(at); set_32(at,value); },
+            code::CARRY_U32 => { let from = registers[window+i.b]+i.imm; if outside(from,room) { break; } let value: i64 = get_32(from); let at = registers[window+i.a]+i.target; if outside(at,room) { break; } registers[window+i.c] = value; note_write(at); set_32(at,value); },
+            code::CARRY_64 => { let from = registers[window+i.b]+i.imm; if outside(from,room) { break; } let value: i64 = get_64(from); let at = registers[window+i.a]+i.target; if outside(at,room) { break; } registers[window+i.c] = value; note_write(at); set_64(at,value); },
+            code::RAISE_S8 => { let at = registers[window+i.b]+i.imm; if outside(at,room) { break; } note_write(at); let value: i64 = (memory[at & (MEMORY-1)] as! i8) as i64+i.target; registers[window+i.a] = value; memory[at & (MEMORY-1)] = value as! u8; },
+            code::RAISE_U8 => { let at = registers[window+i.b]+i.imm; if outside(at,room) { break; } note_write(at); let value: i64 = memory[at & (MEMORY-1)] as i64+i.target; registers[window+i.a] = value; memory[at & (MEMORY-1)] = value as! u8; },
+            code::RAISE_S16 => { let at = registers[window+i.b]+i.imm; if outside(at,room) { break; } note_write(at); let value: i64 = (get_16(at) as! i16) as i64+i.target; registers[window+i.a] = value; set_16(at,value); },
+            code::RAISE_U16 => { let at = registers[window+i.b]+i.imm; if outside(at,room) { break; } note_write(at); let value: i64 = get_16(at)+i.target; registers[window+i.a] = value; set_16(at,value); },
+            code::RAISE_S32 => { let at = registers[window+i.b]+i.imm; if outside(at,room) { break; } note_write(at); let value: i64 = ((get_32(at) as! i32) as i64+i.target) as! i32; registers[window+i.a] = value; set_32(at,value); },
+            code::RAISE_U32 => { let at = registers[window+i.b]+i.imm; if outside(at,room) { break; } note_write(at); let value: i64 = ((get_32(at) as i64)+i.target) & 0xffffffff; registers[window+i.a] = value; set_32(at,value); },
+            code::RAISE_64 => { let at = registers[window+i.b]+i.imm; if outside(at,room) { break; } note_write(at); let value: i64 = get_64(at)+i.target; registers[window+i.a] = value; set_64(at,value); },
             code::COPY => {
                 let to = registers[window+i.a]+i.imm;
                 let from = registers[window+i.b]+i.target;
@@ -605,7 +625,24 @@ fn simple_code(first: i64) -> i64 {
                 if stack > code::DATA_BASE { break; }
                 deepest = max(deepest,stack);
             },
+            // The callee's window starts at b, so its limit bounds this one's.
             code::CALL => {
+                steps -= 1;
+                if steps < 0 || depth == CALL_DEPTH || window+i.b > REGISTERS-2*code::WINDOW { break; }
+                registers[window+i.b] = registers[window+i.c];
+                registers[window+i.b+1] = registers[window+i.imm];
+                return_code[depth] = pc;
+                return_window[depth] = window;
+                return_stack[depth] = stack;
+                depth += 1;
+                window += i.b;
+                pc = i.target;
+            },
+            code::CALL_POINTER => {
+                let entry = function_entry(registers[window+i.c]);
+                registers[window+i.b] = registers[window+i.imm];
+                registers[window+i.b+1] = registers[window+i.target];
+                if entry < 0 { break; }
                 steps -= 1;
                 if steps < 0 || depth == CALL_DEPTH || window+i.b > REGISTERS-2*code::WINDOW { break; }
                 return_code[depth] = pc;
@@ -613,7 +650,7 @@ fn simple_code(first: i64) -> i64 {
                 return_stack[depth] = stack;
                 depth += 1;
                 window += i.b;
-                pc = i.target;
+                pc = entry;
             },
             code::RETURN, code::RETURN_CONSTANT => {
                 // The last one leaves the result where `run` finds it.
@@ -627,6 +664,8 @@ fn simple_code(first: i64) -> i64 {
             },
             // A range of names would make the compiler test one after the other.
             code::SEEK_S8, code::SEEK_U8, code::SEEK_S16, code::SEEK_U16, code::SEEK_S32, code::SEEK_U32, code::SEEK_64, code::SEEK_STRLEN => { seek(i,program[pc & (code::MAX_CODE-1)],window); },
+            code::MARK_END => { is_marked = true; },
+            code::AT_EOF => { registers[window+i.a] = at_end; },
             code::CLASSIFY => { registers[window+i.a] = classify(registers[window+i.b],i.imm); },
             code::LOWER => { registers[window+i.a] = lower(registers[window+i.b]); },
             code::UPPER => { registers[window+i.a] = upper(registers[window+i.b]); },
@@ -639,36 +678,47 @@ fn simple_code(first: i64) -> i64 {
 
 // Runs one function whose arguments are in the first registers and
 // returns its result. Zero after a fault, with `failed` set.
-fn run(lang: const language::Language&, s: Scanner&, l: sitter::Lexer&, entry: i64) -> i64 {
+fn run(s: Scanner&, l: sitter::Lexer&, entry: i64) -> i64 {
     window = 0;
     stack = code::STACK_BASE;
     depth = 0;
     steps = STEPS;
+    note_position(l);
     var pc = entry;
     loop {
-        pc = simple_code(pc);
+        // Tests of the next character mostly follow an advance.
+        if program[pc & (code::MAX_CODE-1)].op != code::ADVANCE { pc = simple_code(pc); }
         let i .= program[pc & (code::MAX_CODE-1)];
         pc += 1;
         match i.op {
-            code::ADVANCE => { advance(l,i.imm != 0); },
+            code::ADVANCE => {
+                advance(l,i.imm != 0);
+                pc = look(l.lookahead,pc);
+            },
             code::ADVANCE_IF => { advance(l,registers[window+i.a] != 0); },
-            code::MARK_END => { sitter::mark_end(l); },
             code::COLUMN => {
+                mark_end(l);
                 registers[window+i.a] = sitter::get_column(l);
-                set_32(code::LEXER_BASE+code::LOOKAHEAD,l.lookahead);
+                note_position(l);
             },
             code::RANGE_START => { registers[window+i.a] = flag(sitter::is_at_included_range_start(l)); },
-            code::AT_EOF => { registers[window+i.a] = flag(sitter::eof(l)); },
             code::NATIVE => {
                 let result, ok = native(s,l,i.imm,registers[window+i.b],registers[window+i.c],registers[window+(i.target & (code::WINDOW-1))]);
                 if !ok { break; }
                 registers[window+i.a] = result;
             },
             code::CALL_POINTER => {
-                pc = call_pointer(lang,s,l,i,pc);
-                if pc < 0 { break; }
+                let entry = function_entry(registers[window+i.c]);
+                if entry >= 0 { break; }
+                let next = window+i.b;
+                let result, ok = native(s,l,-entry-1,registers[next],registers[next+1],registers[next+2]);
+                if !ok { break; }
+                registers[window+i.a] = result;
             },
-            code::RETURN, code::RETURN_CONSTANT => { return registers[0]; },
+            code::RETURN, code::RETURN_CONSTANT => {
+                mark_end(l);
+                return registers[0];
+            },
             _ => {
                 if i.op < code::FLOAT_ADD || i.op > code::STORE_F32 || !float_operation(i,window) { break; }
             },
@@ -676,6 +726,16 @@ fn run(lang: const language::Language&, s: Scanner&, l: sitter::Lexer&, entry: i
     }
     s.failed = true;
     0
+}
+
+// Runs the instruction at `pc` if it is one of the LOOK group.
+fn look(ch: i64, pc: i64) -> i64 {
+    let i .= program[pc & (code::MAX_CODE-1)];
+    if i.op < code::LOOK_EQ || i.op > code::LOOK_OUT { return pc; }
+    registers[window+i.a] = ch;
+    let is_met = if i.op < code::LOOK_IN { ch == i.imm } else { in_set(ch,i) };
+    // The second and the fourth jump if it is not so.
+    if is_met == (i.op & 1 == code::LOOK_EQ & 1) { i.target } else { pc+1 }
 }
 
 // See SEEK. `jump` is the instruction after it, with the limit.
@@ -749,29 +809,21 @@ fn pass_strings(start: i64, step: i64, count: i64, least: i64, span: u64, sense:
     count
 }
 
-// The next instruction, or a negative number after a fault.
-fn call_pointer(lang: const language::Language&, s: Scanner&, l: sitter::Lexer&, i: const code::Instruction&, pc: i64) -> i64 {
-    let next = window+i.b;
-    let target = function_entry(lang,registers[window+i.c]);
-    if target < 0 {
-        let result, ok = native(s,l,-target-1,registers[next],registers[next+1],registers[next+2]);
-        if !ok { return -1; }
-        registers[window+i.a] = result;
-        return pc;
-    }
-    steps -= 1;
-    if steps < 0 || depth == CALL_DEPTH || next > REGISTERS-2*code::WINDOW { return -1; }
-    return_code[depth] = pc;
-    return_window[depth] = window;
-    return_stack[depth] = stack;
-    depth += 1;
-    window = next;
-    target
+fn advance(l: sitter::Lexer&, skip: bool) {
+    mark_end(l);
+    sitter::advance(l,skip);
+    note_position(l);
 }
 
-fn advance(l: sitter::Lexer&, skip: bool) {
-    sitter::advance(l,skip);
+fn mark_end(l: sitter::Lexer&) {
+    if is_marked { sitter::mark_end(l); }
+    is_marked = false;
+}
+
+// Keeps what scanners ask about the lexer most often at hand.
+fn note_position(l: const sitter::Lexer&) {
     set_32(code::LEXER_BASE+code::LOOKAHEAD,l.lookahead);
+    at_end = flag(sitter::eof(l));
 }
 
 // Scanners hardly ever need these. False on a fault.
@@ -818,13 +870,15 @@ fn divide(operation: i64, a: i64, b: i64) -> i64, bool {
 }
 
 // Where the function behind a pointer starts. Native ones are -1-index.
-fn function_entry(lang: const language::Language&, pointer: i64) -> i64 {
-    if pointer >= code::NATIVE_BASE && pointer < code::NATIVE_BASE+code::NATIVE_COUNT { return code::NATIVE_BASE-pointer-1; }
+fn function_entry(pointer: i64) -> i64 {
     let index = pointer-code::FUNCTION_BASE;
+    if (index as! u64) < (function_count as! u64) {
+        let entry: i64 = functions[index & (code::MAX_FUNCTIONS-1)];
+        return if entry >= language::NATIVE_ENTRY { language::NATIVE_ENTRY-entry-1 } else { entry };
+    }
+    if pointer >= code::NATIVE_BASE && pointer < code::NATIVE_BASE+code::NATIVE_COUNT { return code::NATIVE_BASE-pointer-1; }
     // Instruction 0 is a trap.
-    if index < 0 || index >= lang.scan_functions.len { return 0; }
-    let entry: i64 = lang.scan_functions[index];
-    if entry >= language::NATIVE_ENTRY { language::NATIVE_ENTRY-entry-1 } else { entry }
+    0
 }
 
 // ---- entry points --------------------------------------------------------
@@ -835,7 +889,7 @@ fn call(lang: const language::Language&, s: Scanner&, which: i64) -> i64 {
     var source = sitter::Source { head: none, tail: none, .. };
     let ranges = [sitter::Range { start_byte: 0, end_byte: 0xffffffff, .. }];
     var l = sitter::Lexer { source: source, ranges: ranges[..], chunk: none, .. };
-    run(lang,s,l,lang.scan_entries[which])
+    run(s,l,lang.scan_entries[which])
 }
 
 // Copies the code of a language, unless it is there already.
@@ -845,6 +899,8 @@ fn load_program(lang: const language::Language&) {
     program[..lang.scan_code.len].move_from(lang.scan_code);
     constants[..lang.scan_constants.len].move_from(lang.scan_constants);
     jump_tables[..lang.scan_tables.len].move_from(lang.scan_tables);
+    functions[..lang.scan_functions.len].move_from(lang.scan_functions);
+    function_count = lang.scan_functions.len;
 }
 
 fn create(lang: const language::Language&, s: Scanner&) {
@@ -885,13 +941,12 @@ fn destroy(lang: const language::Language&, s: Scanner&) {
 fn scan(lang: const language::Language&, s: Scanner&, l: sitter::Lexer&, state: i64) -> bool {
     if lang.scan_entries.len == 0 || s.failed { return false; }
     s.current = -1;
-    set_32(code::LEXER_BASE+code::LOOKAHEAD,l.lookahead);
     set_16(code::LEXER_BASE+code::RESULT_SYMBOL,l.result_symbol);
     registers[0] = s.payload;
     registers[1] = code::LEXER_BASE;
     registers[2] = s.states+state*lang.external_token_count;
     kept = s.top-code::DATA_BASE;
-    let found = run(lang,s,l,lang.scan_entries[language::SCAN_SCAN]);
+    let found = run(s,l,lang.scan_entries[language::SCAN_SCAN]);
     if is_changed { settle(s); } else { s.top = fresh(); }
     kept = MEMORY;
     if s.failed { return false; }

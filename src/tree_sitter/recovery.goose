@@ -122,8 +122,9 @@ fn recover(p: Parser&, version: i64, given: u64) {
 // Extra tokens do not count in the cost of an error.
 fn is_extra_token(lang: const language::Language&, symbol: i64) -> bool {
     let entry = language::table_entry(lang,1,symbol);
-    if entry.count == 0 { return false; }
-    let action = lang.parse_actions[entry.first+entry.count-1];
+    let count = language::action_count(lang,entry);
+    if count == 0 { return false; }
+    let action = lang.parse_actions[entry+count];
     language::action_type(action) == language::SHIFT && language::shift_extra(action)
 }
 
@@ -186,7 +187,8 @@ fn insert_missing_token(p: Parser&, version: i64, position: Length, lookahead: u
         let padding = length_sub(p.lexer.token_end,position);
         let lookahead_bytes = subtree_total_bytes(p.f,lookahead)+subtree_lookahead_bytes(p.f,lookahead);
         let copy = copy_version(p.s,p.f,version);
-        let missing = new_leaf(p.f,p.lang,symbol,padding,Length {},lookahead_bytes,0,MISSING);
+        let size = Length {};
+        let missing = new_leaf(p.f,p.lang,symbol,padding,size,lookahead_bytes,0,MISSING);
         stack_push(p.s,p.f,copy,missing,false,next);
         if all_potential_reductions(p,copy,leaf_symbol) { return true; }
     }

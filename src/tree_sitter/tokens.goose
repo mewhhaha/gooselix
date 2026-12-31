@@ -15,7 +15,7 @@ import tree_sitter.reuse;
 import tree_sitter.changed_ranges;
 import tree_sitter.parse_state;
 
-fn can_reuse_first_leaf(p: Parser&, state: i64, t: u64, entry: language::TableEntry) -> bool {
+fn can_reuse_first_leaf(p: Parser&, state: i64, t: u64, entry: i64) -> bool {
     let symbol = subtree_leaf_symbol(p.f,t);
     let mode = language::lex_mode_for_state(p.lang,state);
     // At the end of a nonterminal extra the parser reduces without a
@@ -24,16 +24,16 @@ fn can_reuse_first_leaf(p: Parser&, state: i64, t: u64, entry: language::TableEn
 
     let leaf_mode = language::lex_mode_for_state(p.lang,subtree_leaf_parse_state(p.f,t));
     // The token was read in a state that accepts the same tokens.
-    if entry.count > 0 && mode == leaf_mode &&
+    if language::action_count(p.lang,entry) > 0 && mode == leaf_mode &&
        (symbol != p.lang.keyword_capture_token ||
         (!has(p.f,t,KEYWORD) && subtree_parse_state(p.f,t) == state)) { return true; }
 
     if subtree_size(p.f,t).bytes == 0 && symbol != language::END { return false; }
     // Nothing else that is valid here may conflict with it.
-    mode.external_lex_state == 0 && entry.is_reusable
+    mode.external_lex_state == 0 && language::entry_reusable(p.lang.parse_actions[entry])
 }
 
-fn cached_token(p: Parser&, state: i64, position: u32, last_token: u64, entry: language::TableEntry&) -> u64 {
+fn cached_token(p: Parser&, state: i64, position: u32, last_token: u64, entry: i64&) -> u64 {
     let cache .= p.cache;
     if cache.token == 0 || cache.byte != position ||
        !scanner_state_eq(p.f,cache.last_external_token,last_token) { return 0; }
@@ -54,7 +54,7 @@ fn set_cached_token(p: Parser&, position: u32, last_token: u64, token: u64) {
 // Find a subtree of the old tree at this position that the parser can take
 // over, or return zero.
 fn reuse_node(p: Parser&, version: i64, state: i64&, position: u32, last_token: u64,
-              entry: language::TableEntry&) -> u64 {
+              entry: i64&) -> u64 {
     loop {
         let t = reusable_tree(p.reuse);
         if t == 0 { return 0; }
@@ -95,7 +95,7 @@ fn reuse_node(p: Parser&, version: i64, state: i64&, position: u32, last_token: 
 fn lex_token(p: Parser&, version: i64, state: i64) -> u64 {
     var mode = language::lex_mode_for_state(p.lang,state);
     if mode.lex_state == language::NO_LEX_STATE { return 0; }
-    let start = stack_position(p.s,version);
+    let start .= p.s.nodes[p.s.heads[version].node].position;
     let last_token = p.s.heads[version].last_external_token;
     let l .= p.lexer;
     var error_mode = state == ERROR_STATE;
@@ -104,9 +104,10 @@ fn lex_token(p: Parser&, version: i64, state: i64) -> u64 {
     var error_end = Length {};
     var lookahead_end: u32 = 0;
     var external = ExternalToken {};
+    var at = Length {};
     lexer_reset(l,start);
     loop {
-        let at = l.position;
+        copy_length(at,l.position);
         let column = l.column;
         if mode.external_lex_state != 0 {
             lexer_start(l);
@@ -130,18 +131,19 @@ fn lex_token(p: Parser&, version: i64, state: i64) -> u64 {
         }
         if !skipped {
             skipped = true;
-            error_start = l.token_start;
-            error_end = l.token_start;
+            copy_length(error_start,l.token_start);
+            copy_length(error_end,l.token_start);
         }
         if l.position.bytes == error_end.bytes {
             if eof(l) { break; }
             advance(l,false);
         }
-        error_end = l.position;
+        copy_length(error_end,l.position);
     }
     if skipped {
-        return new_error(p.f,p.lang,length_sub(error_start,start),length_sub(error_end,error_start),
-                         lookahead_end-error_end.bytes,state);
+        let padding = length_sub(error_start,start);
+        let size = length_sub(error_end,error_start);
+        return new_error(p.f,p.lang,padding,size,lookahead_end-error_end.bytes,state);
     }
     if external.found { return external_token(p,start,lookahead_end,state,last_token,external); }
     internal_token(p,start,lookahead_end,state)
@@ -169,23 +171,29 @@ fn may_loop(p: Parser&, version: i64, state: i64, error_mode: bool) -> bool {
     error_mode || !has_advanced_since_error(p.s,p.f,version) || language::next_state(p.lang,state,symbol) == state
 }
 
-fn external_token(p: Parser&, start: Length, lookahead_end: u32, state: i64, last_token: u64,
+fn external_token(p: Parser&, start: const Length&, lookahead_end: u32, state: i64, last_token: u64,
                   external: ExternalToken) -> u64 {
     let l .= p.lexer;
     var flags = EXTERNAL_TOKENS;
     if external.changed { flags |= EXTERNAL_STATE_CHANGE; }
     if l.did_get_column { flags |= DEPENDS_ON_COLUMN; }
-    let t = new_leaf(p.f,p.lang,p.lang.external_symbol_map[l.result_symbol],length_sub(l.token_start,start),
-                     length_sub(l.token_end,l.token_start),lookahead_end-l.token_end.bytes,state,flags);
+    var padding = Length {};
+    var size = Length {};
+    set_difference(padding,l.token_start,start);
+    set_difference(size,l.token_end,l.token_start);
+    let symbol: i64 = p.lang.external_symbol_map[l.result_symbol];
+    let t = new_leaf(p.f,p.lang,symbol,padding,size,lookahead_end-l.token_end.bytes,state,flags);
     if external.changed { set_scanner_state(p.f,t,p.w.scanner_state[..external.state_len]); }
     else { share_scanner_state(p.f,t,last_token); }
     t
 }
 
-fn internal_token(p: Parser&, start: Length, lookahead_end: u32, state: i64) -> u64 {
+fn internal_token(p: Parser&, start: const Length&, lookahead_end: u32, state: i64) -> u64 {
     let l .= p.lexer;
-    let padding = length_sub(l.token_start,start);
-    let size = length_sub(l.token_end,l.token_start);
+    var padding = Length {};
+    var size = Length {};
+    set_difference(padding,l.token_start,start);
+    set_difference(size,l.token_end,l.token_start);
     let end = l.token_end.bytes;
     var symbol = l.result_symbol;
     var flags = 0;

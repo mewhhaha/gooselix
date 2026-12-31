@@ -38,6 +38,15 @@ fn undefined_length() -> Length { Length { column: 1, .. } }
 fn max_length() -> Length { Length { bytes: MAX_BYTE, row: MAX_BYTE, column: MAX_BYTE } }
 inline fn is_undefined(a: Length) -> bool { a.bytes == 0 && a.column != 0 }
 
+// Copies the numbers one by one. The usual copy of a structure reads two of
+// them at once, for which the processor has to wait if they were just written.
+inline fn set_length(to: Length&, bytes: u32, row: u32, column: u32) {
+    to.bytes = bytes;
+    to.row = row;
+    to.column = column;
+}
+inline fn copy_length(to: Length&, from: const Length&) { set_length(to,from.bytes,from.row,from.column); }
+
 inline fn length_at(bytes: u32, at: Point) -> Length { Length { bytes: bytes, row: at.row, column: at.column } }
 inline fn extent(a: Length) -> Point { Point { row: a.row, column: a.column } }
 
@@ -48,6 +57,13 @@ inline fn length_add(a: Length, b: Length) -> Length {
 
 inline fn length_sub(a: Length, b: Length) -> Length {
     length_at(if a.bytes >= b.bytes { a.bytes-b.bytes } else { 0 },point_sub(extent(a),extent(b)))
+}
+
+// The same as length_sub without copies.
+inline fn set_difference(to: Length&, a: const Length&, b: const Length&) {
+    let bytes = if a.bytes >= b.bytes { a.bytes-b.bytes } else { 0 };
+    if a.row > b.row { set_length(to,bytes,a.row-b.row,a.column); }
+    else { set_length(to,bytes,0,if a.column >= b.column { a.column-b.column } else { 0 }); }
 }
 
 fn length_saturating_sub(a: Length, b: Length) -> Length {

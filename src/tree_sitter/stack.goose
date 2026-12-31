@@ -128,20 +128,47 @@ fn new_stack_node(s: Stack&, f: const Forest&, below: i64, t: u64, pending: bool
         n.dynamic_precedence = 0;
         return at;
     }
-    let b .= s.nodes[below];
     n.link_count = 1;
-    n.links[0] = StackLink { node: below as! u32, pending: pending, subtree: t };
-    n.position = b.position;
-    n.error_cost = b.error_cost;
-    n.node_count = b.node_count;
-    n.dynamic_precedence = b.dynamic_precedence;
-    if t != 0 {
-        n.position = length_add(n.position,subtree_total_size(f,t));
-        n.error_cost += subtree_error_cost(f,t);
-        n.node_count += progress_count(f,t);
-        n.dynamic_precedence += subtree_dynamic_precedence(f,t);
-    }
+    let link .= n.links[0];
+    link.node = below as! u32;
+    link.pending = pending;
+    link.subtree = t;
+    sum_up(f,n,s.nodes[below],t);
     at
+}
+
+// What a node knows about all that is below it, from the next one and the
+// subtree in between. It runs for every node, so it copies no structures.
+fn sum_up(f: const Forest&, n: StackNode&, below: const StackNode&, t: u64) {
+    var bytes = below.position.bytes;
+    var row = below.position.row;
+    var column = below.position.column;
+    var cost = below.error_cost;
+    var count = below.node_count;
+    var precedence = below.dynamic_precedence;
+    if is_inline(t) {
+        let rows = inline_padding_row(t);
+        let size = inline_size_bytes(t);
+        bytes += inline_padding_bytes(t)+size;
+        row += rows;
+        column = (if rows > 0 { 0 } else { column })+inline_padding_column(t)+size;
+        if t & MISSING != 0 { cost += COST_PER_MISSING_TREE+COST_PER_RECOVERY; }
+        if t & VISIBLE != 0 { count += 1; }
+    } else if t != 0 {
+        let c .= f.nodes[t >> 1];
+        let rows = c.padding.row+c.size.row;
+        bytes += c.padding.bytes+c.size.bytes;
+        row += rows;
+        let start = if c.padding.row > 0 { 0 } else { column };
+        column = if c.size.row > 0 { c.size.column } else { start+c.padding.column+c.size.column };
+        cost += if c.flags & MISSING != 0 { COST_PER_MISSING_TREE+COST_PER_RECOVERY } else { c.error_cost };
+        count += progress_count(f,t);
+        precedence += c.dynamic_precedence;
+    }
+    set_length(n.position,bytes,row,column);
+    n.error_cost = cost;
+    n.node_count = count;
+    n.dynamic_precedence = precedence;
 }
 
 fn is_equivalent(f: const Forest&, a: u64, b: u64) -> bool {
