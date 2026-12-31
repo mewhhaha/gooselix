@@ -139,6 +139,13 @@ fn ensure_cursor(e: Editor&) {
     }
 }
 
+// helix_view::align_view after opening a location. The column of a long
+// line stays out of view until the next command.
+fn center_jump(e: Editor&) {
+    let _ = scroll(e,"align_view_center");
+    e.follow = false;
+}
+
 fn scroll(e: Editor&, cmd: const u8[:]) -> bool {
     let align = starts_with(cmd,"align_view_");
     let single = starts_with(cmd,"scroll_");

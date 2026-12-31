@@ -92,7 +92,7 @@ fn startup(e: Editor&, opts: const cli::Args&) -> bool {
         e.docs[id].encoding.append(name);
     }
     if n > 0 && cursor(e) > 0 {
-        if e.headless { let _ = scroll(e,"align_view_center"); }
+        if e.headless { center_jump(e); }
         else { e.center_startup = true; }
     }
     if n > 0 && !e.error && !e.headless && e.status.len == 0 {

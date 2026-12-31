@@ -40,6 +40,9 @@ UP, DOWN, LEFT, RIGHT = (b"\x1b[" + key for key in (b"A", b"B", b"D", b"C"))
 ESC, TAB, BACKTAB = b"\x1b", b"\t", b"\x1b[Z"
 
 
+LONG = {"long.txt": b"short\n" * 30 + b"abc " * 60 + b"end\n" + b"x\n" * 30}
+
+
 def case(*steps, config="", files=FILES, **options):
     return {"files": files, "config": BASE + config, "steps": list(steps), **options}
 
@@ -124,6 +127,9 @@ CASES = {
         b" s", b"\x1bo", b"\x1bi", b"\x1bn", b"\x1ba", b"]f", b"mam", b"mif",
         b":tree-sitter-highlight-name\r", ESC, b":tree-sitter-layers\r", ESC, b":tree-sitter-subtree\r",
         ESC, b" S", b"alpha", b"\x1b[B", ESC),
+    "locations on long lines": case(
+        b"l", b":goto 1", ESC, b":goto 1\r", b" j", b"\x1b[B\r", b"h", b" /end", b"\r", b"h", b":goto 2\r",
+        b"/end", ESC, b"/end\r", files=LONG, args=("long.txt:31:200",), size=(12, 40)),
     "statusline": case(
         *OPTION_TOUR, config='color-modes = true\npopup-border = "all"\n'
         'cursor-shape = { insert = "bar", normal = "block", select = "underline" }\n'

@@ -722,6 +722,7 @@ fn accept_choice(e: Editor&, split: i64, action: u8[>..]&) {
                 let opts = display_options(e.config,e.docs[e.doc]);
                 var line = SearchLine {};
                 center_search_hit(e,opts,line);
+                e.follow = false;
             }
         } else if open_path(e,file,hx::Position {},layout) {
             let rev = e.docs[e.doc].revision;
@@ -731,7 +732,7 @@ fn accept_choice(e: Editor&, split: i64, action: u8[>..]&) {
                 let start = hx::line_pos(active_text(e),row.row,rev);
                 let end = hx::line_pos(active_text(e),row.last_row+1,rev);
                 select(e,hx::range(start,end));
-                let _ = scroll(e,"align_view_center");
+                center_jump(e);
             }
         }
     } else if file.len > 0 { let _ = open_path(e,file,hx::Position {},layout); }

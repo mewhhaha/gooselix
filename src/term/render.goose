@@ -153,7 +153,8 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
     if e.center_startup {
         e.center_startup = false;
         tui::resize(e.tree,tui::screen(cols,rows));
-        let _ = scroll(e,"align_view_center");
+        center_jump(e);
+        e.tree.nodes[e.tree.focus].vp.refresh = tui::ViewRefresh.Preserve;
     }
     let viewport = tui::bufferline(f,e.docs,e.doc,e.config.view.bufferline);
     tui::resize(e.tree,viewport);

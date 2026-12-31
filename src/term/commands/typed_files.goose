@@ -258,7 +258,7 @@ fn typed_files(e: Editor&, name: const u8[:], args: const reg::Values&, format_o
             if id < 0 { break; }
             switch(e,id,split);
             select(e,hx::point(hx::pos_at_coords(active_text(e),pos,true,e.docs[id].revision)));
-            let _ = scroll(e,"align_view_center");
+            center_jump(e);
         }
     } else if cmd == "buffer-next" || cmd == "buffer-previous" {
         cycle_buffer(e,if cmd == "buffer-next" { 1 } else { -1 });

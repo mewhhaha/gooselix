@@ -66,7 +66,7 @@ fn show_document(e: Editor&) -> bool {
     let r = svc::result.selections[0];
     if id == e.doc {
         select(e,r);
-        if replace { let _ = scroll(e,"align_view_center"); }
+        if replace { center_jump(e); }
     } else {
         let view = e.tree.focus;
         var index = state_index(e,view,id);
@@ -114,7 +114,7 @@ fn service_result(e: Editor&) {
         if !ok { return; }
     }
     // Every goto, picker and stack frame lands in the middle of the view.
-    if svc::result.center { let _ = scroll(e,"align_view_center"); }
+    if svc::result.center { center_jump(e); }
     if svc::result.show_diagnostic && (svc::result.path.len > 0 || svc::result.selections.len > 0) {
         let view = e.tree.focus;
         let at = cursor(e);
