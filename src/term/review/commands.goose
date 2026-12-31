@@ -4,7 +4,7 @@ namespace review;
 
 import term.review.store;
 import term.review.anchor;
-import vcs.git;
+import term.review.git;
 
 import term.review.revision;
 
@@ -12,7 +12,7 @@ fn base_text(args: const Arguments&, s: const Store&, entry: Session, encoding_n
              out: u8[>..]&, err: u8[>..]&) -> bool {
     let commit = if entry.snapshot.base_commit.a < 0 { entry.target } else { entry.snapshot.base_commit };
     var bytes: u8[>..] = [];
-    if !vcs::get_revision_file(args.source, text(s, commit), bytes, err) {
+    if !get_revision_file(args.source, text(s, commit), bytes, err) {
         if err.len > 0 { return false; }
         return revision_error(args.source, text(s, commit), err);
     }
@@ -20,7 +20,7 @@ fn base_text(args: const Arguments&, s: const Store&, entry: Session, encoding_n
     true
 }
 
-fn select_session(args: const Arguments&, s: Store&, revision: const vcs::ReviewRevision&,
+fn select_session(args: const Arguments&, s: Store&, revision: const ReviewRevision&,
                   hash: const u8[:], base_hash: const u8[:], out: u8[>..]&) -> bool {
     let snapshot = Snapshot {
         target_commit: put(s, revision.target_commit),
@@ -47,9 +47,9 @@ fn start(args: const Arguments&, path: const u8[:], out: u8[>..]&, err: u8[>..]&
     if !source_text(args.source, input, name, err) { return false; }
     var base: u8[>..] = [];
     var raw: u8[>..] = [];
-    var revision = vcs::ReviewRevision {};
+    var revision = ReviewRevision {};
     let target = option(args, "target", "HEAD");
-    if !vcs::get_review_base(args.source, target, revision, raw, err) {
+    if !get_review_base(args.source, target, revision, raw, err) {
         if err.len > 0 { return false; }
         return revision_error(args.source, target, err);
     }
@@ -76,7 +76,7 @@ fn add_finding(args: const Arguments&, s: Store&, input: const u8[:], encoding_n
         return fail(err, "Reviewed file hash does not match --expected-hash");
     }
     var current: u8[>..] = [];
-    if !vcs::get_head_commit(args.source, current) { return revision_error(args.source, "HEAD", err); }
+    if !get_head_commit(args.source, current) { return revision_error(args.source, "HEAD", err); }
     if current != text(s, snapshot.head_commit) {
         return fail(err, "HEAD changed since review start; start the review again before adding findings");
     }

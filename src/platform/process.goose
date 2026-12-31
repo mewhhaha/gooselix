@@ -68,18 +68,20 @@ fn which(program: const u8[:], out: u8[>..]&) -> bool {
 }
 
 fn spawn(program: const u8[:], arguments: const u8[:], cwd: const u8[:],
-         group: bool = false, mode: Mode = Mode.Program) -> i64 {
+         group: bool = false, mode: Mode = Mode.Program, variables: const u8[:] = "") -> i64 {
     let streams = if mode == Mode.Program { 0 } else if mode == Mode.Filter { 6 } else { 2 };
-    let flags = streams | (if group { 1 } else { 0 });
+    let flags = streams | (if group { 1 } else { 0 }) | (if variables.len > 0 { 8 } else { 0 });
     let launched = search(program,mode != Mode.Program) { path =>
-        spawn_at(path,program,arguments,cwd,flags)
+        spawn_at(path,program,arguments,cwd,flags,variables)
     };
     return launched;
 }
 
 fn spawn_at(path: const u8[:], program: const u8[:], arguments: const u8[:],
-            cwd: const u8[:], flags: i64) -> i64 {
+            cwd: const u8[:], flags: i64, variables: const u8[:] = "") -> i64 {
     var cmd: u8[>..] = [];
+    // Each assignment ends in NUL, the list in another one.
+    if variables.len > 0 { cmd.append(variables); cmd.push(0); }
     cmd.append(path);
     // execve receives the resolved filename separately from argv[0].
     // Scripts, shell diagnostics and programs with multiple names use

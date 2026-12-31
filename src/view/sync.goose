@@ -32,6 +32,7 @@ fn document_trust(e: Editor&, id: i64) -> bool, bool, bool {
 
 fn sync_services(e: Editor&) {
     if e.doc < 0 { return; }
+    svc::trust_workspace(e.local_trust);
     for event in e.file_events {
         let old = e.event_paths[event.first..event.middle];
         let new = e.event_paths[event.middle..event.end];
