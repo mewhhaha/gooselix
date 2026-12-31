@@ -127,16 +127,27 @@ fn compare_folded(a: const u8[:], b: const u8[:]) -> i64 {
     a.len-b.len
 }
 
+fn compare_entries(index: const Index&, a: i64, b: i64) -> i64 {
+    let order = compare_folded(entry_path(index,index.entries[a]),entry_path(index,index.entries[b]));
+    if order != 0 { order } else { a-b }
+}
+
+// Paths without capitals are in this order already.
 fn fold_index(index: const Index&, out: FoldedIndex&) {
-    for i in index.entries.len { out.order.push(i); }
-    let paths = index.paths[..];
-    let entries = index.entries[..];
-    sort(out.order) { a,b =>
-        let p = entries[a].path;
-        let q = entries[b].path;
-        let order = compare_folded(paths[p.start..p.end],paths[q.start..q.end]);
-        order < 0 || (order == 0 && a < b)
-    };
+    var capitals: i64[>..] = [];
+    var small: i64[>..] = [];
+    for e,i in index.entries {
+        var plain = true;
+        for c in entry_path(index,e) { if c >= 'A' && c <= 'Z' { plain = false; break; } }
+        if plain { small.push(i); } else { capitals.push(i); }
+    }
+    sort(capitals) { a,b => compare_entries(index,a,b) < 0 };
+    var at = 0;
+    for i in capitals {
+        while at < small.len && compare_entries(index,small[at],i) < 0 { out.order.push(small[at]); at++; }
+        out.order.push(i);
+    }
+    out.order.append(small[at..]);
 }
 
 // The first position whose path does not sort before file and tail.
