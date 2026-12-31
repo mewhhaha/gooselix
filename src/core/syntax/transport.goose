@@ -199,6 +199,9 @@ fn shutdown() {
     invalidate();
     for p in parsers { if p.handle > 0 { retire(p.handle); } }
     parsers.clear();
+    // A caller that exits next would leave them to init. A killed worker
+    // is gone within milliseconds.
+    unix::reap_children(retired,true);
 }
 
 fn source_limit() -> i64 { min(unix::document_limit(),MAX_SOURCE) }

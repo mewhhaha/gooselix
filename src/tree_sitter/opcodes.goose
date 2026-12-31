@@ -357,7 +357,9 @@ const RESIZE_S8_32 = 254;
 const RESIZE_U8_32 = 255;
 const PAST_RESIZE = 256;
 
-const MAX_CODE = 1 << 18;   // instructions
+// The program clears an array of this many instructions in a stack frame when
+// it starts. A stack reserve of 16 MiB leaves 4 MiB for frames.
+const MAX_CODE = 1 << 17;
 const MAX_FUNCTIONS = 1 << 14;
 const MAX_TABLES = 1 << 18;
 const MAX_CONSTANTS = 1 << 16;

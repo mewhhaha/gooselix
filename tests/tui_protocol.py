@@ -287,6 +287,10 @@ C-A = ":echo alternate"
         self.send(b"\x7f" * len("obsolete") + b"current")
         # A stale parser should not consume its two-second query timeout.
         terminal.Terminal.expect(self, b"latest selection", timeout=1.5)
+        # The preview that owned it is told to stop and ends on its own.
+        deadline = time.monotonic()+0.5
+        while parser.exists() and time.monotonic() < deadline:
+            time.sleep(0.005)
         self.assertFalse(parser.exists(), "stale parser was not reaped")
         self.send(b"\x1b[27u:q!\r")
         self.finish()

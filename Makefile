@@ -156,7 +156,13 @@ test-registry: $(BUILD)/xtask
 	$< $(RUN_FLAGS) docgen --check
 	$< $(RUN_FLAGS) theme-check
 
-test: check test-registry $(UNIT_RUNS) $(SUITES)
+# A build with small stacks must at least start. test-limits covers the rest.
+.PHONY: test-small
+test-small:
+	+$(MAKE) BUILD="$(BUILD)/small" STACK_RESERVE=16M all
+	$(BUILD)/small/hx --version
+
+test: check test-registry test-small $(UNIT_RUNS) $(SUITES)
 
 LARGE_MIB ?= $(if $(filter aarch64,$(ARCH)),32,96)
 test-limits:
