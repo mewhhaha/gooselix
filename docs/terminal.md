@@ -470,9 +470,8 @@ Helix's `CommandProvider` reads `yank-primary` and `paste-primary` from
 book reverses these names. Its deserializer ignores `primary-yank` and
 `primary-paste`, as does Gooselix.
 
-The fork reads the primary selection with `yank` even if `yank-primary`
-is set, so pasting from `*` returns the wrong text. Gooselix runs
-`yank-primary` and only uses `yank` for `*` if there is no such command.
+As in the fork, pasting from `*` runs `yank` even if `yank-primary` is set.
+Yanking to `*` does run `paste-primary`.
 
 The yank command reads the clipboard and writes to stdout. The paste
 command receives the selected text on stdin. With Wayland's `wl-clipboard`
@@ -717,7 +716,8 @@ whichever is smaller. The editor tracks the unchanged prefix and suffix of a
 document through transactions, undo and redo. It sends the intervening bytes
 and the starting row and byte column on the next syntax request. The worker
 edits its previous tree and reads the new source through a gap buffer. A new
-worker, an untracked change or an injection receives the full source.
+worker, another document or an injection receives the full source and parses
+it from scratch.
 
 A pool retains up to six active parser processes. Injected code
 and transient previews use different trees from edited documents. For
@@ -734,8 +734,8 @@ prefix and verifies the enclosing scopes against the updated tree. This
 works even beyond 16 MiB. For an untracked change it compares source bytes
 if a copy of the prefix fits in the cache.
 Each parse uses Helix’s 500 ms deadline. The worker discards incomplete
-trees. A timeout temporarily switches the
-affected document to lexical highlighting. A separate two-second guard
+trees. After a timeout the document has lexical colors for a while and no
+syntax nodes. A separate two-second guard
 covers unresponsive workers while the editor waits for a response.
 If a worker times out while displaying a suggestion, subsequent
 suggestions on the same document revision use the lexical fallback for
@@ -776,14 +776,15 @@ their predicates.
 
 ## Verification and limits
 
-- `python3 -B tests/frames.py` replays 50 sessions in a pseudo-terminal and
+- `python3 -B tests/frames.py` replays 65 sessions in a pseudo-terminal and
   compares every cell, color, cursor shape and Kitty image on the screen
-  with 911 frames recorded from Helix. The sessions in
+  with 1,238 frames recorded from Helix. The sessions in
   `tests/frame_cases.py` cover splits, scrolling, resizing, soft wrap,
   gutters, the status line, pickers, prompts, completion and Markdown
   popups, inline diagnostics, the file explorer, mouse input, themes,
   color previews, cursor smear and shell output. `tests/frame_server.py`
-  is the language server they use. Neither editor loads grammars. After
+  is the language server they use. A few sessions compile the small grammars
+  of `tests/small_grammars.py` for syntax colors, injections and movements. After
   adding a session, record it from a debug build of the fork with
   `--record ../helix/target/debug/hx NAME`. `tests/frames.json` never holds
   Gooselix output.
@@ -951,9 +952,9 @@ syntax records must also fit in the build’s stack reserve. The injection
 walker visits children iteratively and stops cycles that would parse the
 same language at the same offsets. Its layer and range tables each use up
 to 32 MiB or the build's document limit, whichever is smaller. On exhaustion
-it keeps complete layers already collected. Very large responses, incompatible grammars, and unsupported queries can fall back to
-lexical or structural behavior. A language defined in the user's
-configuration without a grammar stays plain, as in Helix.
+it keeps complete layers already collected. Very large responses, incompatible
+grammars and unsupported queries leave the lexical colors. A language defined
+in the user's configuration without a grammar stays plain, as in Helix.
 The integration suite covers a subset of the grammar catalog. Initial
 parsing of an opened document runs synchronously. The first jump deep into a
 long wrapped line must establish line breaks up to the target. Popup Markdown
@@ -964,17 +965,17 @@ Tables, footnotes and task lists appear as ordinary text.
 
 These displays differ for the same input every time:
 
-- A two-cell character cut by the edge of a pane or popup is blank in
-  Gooselix. Helix can draw it across the edge.
+- When a popup or the right part of the status line covers half of a two-cell
+  character, Gooselix leaves a blank cell. Helix draws the character across
+  the edge, or leaves what was there before.
 - A built-in language without an installed grammar gets the lexical colors
-  described above. Helix shows plain text.
-- With `max-wrap` set to 0 or 1, text continues after a wide word grapheme
-  where Helix stops drawing the line.
+  described above. Helix shows plain text. Everything else that needs a
+  grammar behaves as in Helix without one.
+- With `max-wrap` set to 0 or 1, Helix stops at a wide word character in the
+  last column of a row and leaves the rest of the pane or message blank.
+  Gooselix shows the text.
 - Path completion keeps the typed directory after quotes and backslashes,
   as described under [Prompts and popups](#prompts-and-popups).
-- When `:goto` rejects its argument, Helix keeps the selection it saved for
-  the preview. Canceling a later `:goto` returns to that old selection.
-  Gooselix returns to the selection from before the canceled prompt.
 - Helix panics in windows of about three by five cells. Gooselix draws
   what fits.
 
@@ -990,7 +991,5 @@ These depend on timing or on the terminal, and are not gaps in the port:
 - Both editors use the keyboard protocol, colors, styled underlines and
   Kitty images only after the terminal announces them. With `COLORTERM`
   set but empty Helix also resets the background color on exit.
-  Gooselix disables automatic wrapping while it runs, which has no effect
-  on a frame.
 - Malformed UTF-8 from the terminal is dropped and the next key is kept.
   An Escape directly before an arrow key's sequence counts as Alt.
