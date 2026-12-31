@@ -808,13 +808,15 @@ to use the latest helper.
   and continues rendering the remaining text on the next row.
 - `python3 -B tests/tui_markdown.py` compares displayed text and emphasis
   for 3,251 nested list, quote and code block examples, 1,168 cases
-  covering block-level `<code>` tags and indentation in lists, and
-  7,260 heading and whitespace cases. These run offline using
-  reference digests. Add `--reference-dir /path/to/target/debug/deps` to run a
-  direct comparison with Helix and check 652 CommonMark examples and seven
-  additional cases. The live comparison uses the pulldown-cmark 0.13.4
-  test corpus from the Cargo cache. Pass `--spec` to select its
-  `tests/suite/spec.rs` file explicitly. Adding `--helix ../helix` also
+  covering block-level `<code>` tags and indentation in lists, 7,260
+  heading and whitespace cases, and 3,790 link definition and nested
+  inline cases. These run offline using reference digests.
+  Add `--reference-dir /path/to/target/debug/deps` to compare directly
+  with Helix. This also checks 1,135 distinct pulldown-cmark 0.13.4
+  inputs from the Cargo cache and seven additional examples. Pass
+  `--spec` to select the parser's `tests/suite/spec.rs` file explicitly.
+  If only that file is available, the parser corpus consists of its
+  652 CommonMark examples. Adding `--helix ../helix` also
   checks 3,703 Markdown documents, paragraphs and Rust doc comments
   from the pinned checkout.
 - `python3 -B tests/tui_themes.py` compares the Goose loader with Python's

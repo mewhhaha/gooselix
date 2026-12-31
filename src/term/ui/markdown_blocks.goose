@@ -327,6 +327,118 @@ fn md_begin_item(plan: MarkdownBlocks&, body: const u8[:], row: MdLine&, width: 
     need
 }
 
+// A paragraph can continue lazily without repeating all list and quote
+// markers. The same interruption rules apply while reading definitions.
+fn md_interrupt(s: const u8[:], current: bool, marker: bool, width: i64, number: i64) -> bool {
+    if starts_with(s,">") || md_heading(s) > 0 || md_fence_width(s) > 0 || md_rule(s) { return true; }
+    if marker && (!current || (trim_start(s[width..]).len > 0 && (number < 0 || number == 1))) { return true; }
+    let html = md_html_start(s);
+    html > 0 && html != 7
+}
+
+enum DefinitionPart { Label, Destination, Title, Continuation }
+
+fn md_next_definition_line(plan: const MarkdownBlocks&, body: const u8[:], at: i64, quote: i64,
+                           part: DefinitionPart) -> MdLine,bool {
+    let row = md_line(plan,body,at,quote);
+    if row.content == row.end { return row,false; }
+    let need = if row.depth > 0 { plan.lists[plan.stack[row.depth-1]].indent } else { 0 };
+    if row.indent >= need+4 { return row,true; }
+    let current = row.depth == plan.stack.len && row.quote == quote;
+    let s = body[row.content..row.end];
+    let width,number = md_item(s);
+    if md_interrupt(s,current,width > 0,width,number) { return row,false; }
+    // A setext underline interrupts a link destination or title, and
+    // interrupts a label only while still inside the original container.
+    if part != DefinitionPart.Continuation && (part != DefinitionPart.Label || current) &&
+       md_setext(trim_end(s)) != 0 { return row,false; }
+    return row,true;
+}
+
+// A malformed title on a *separate* line leaves a valid destination.
+// Scan each candidate line once without copying the URL or title text.
+fn md_definition_target(plan: const MarkdownBlocks&, body: const u8[:], first: MdLine, at: i64,
+                        quote: i64) -> i64 {
+    var row = first;
+    var p = md_skip_space(body[..row.end],at);
+    if p == row.end {
+        let next,ok = md_next_definition_line(plan,body,row.next,quote,DefinitionPart.Destination);
+        if !ok { return -1; }
+        row = next;
+        p = md_skip_space(body[..row.end],row.content);
+    }
+    let dest = md_destination(body[..row.end],p);
+    if dest <= p { return -1; }
+    p = md_skip_space(body[..row.end],dest);
+    var fallback = -1;
+    if p == row.end {
+        fallback = row.next;
+        let next,ok = md_next_definition_line(plan,body,row.next,quote,DefinitionPart.Title);
+        if !ok { return fallback; }
+        row = next;
+        p = md_skip_space(body[..row.end],row.content);
+        if p == row.end { return fallback; }
+    } else if p == dest { return -1; }
+    let closing = md_title_delimiter(body[p]);
+    if closing == 0 { return fallback; }
+    p++;
+    while true {
+        let close = md_title_line(body[..row.end],p,closing);
+        if close < 0 { return fallback; }
+        if close < row.end {
+            if md_skip_space(body[..row.end],close+1) == row.end { return row.next; }
+            return fallback;
+        }
+        let next,ok = md_next_definition_line(plan,body,row.next,quote,DefinitionPart.Title);
+        if !ok { return fallback; }
+        row = next;
+        p = row.content;
+    }
+    fallback
+}
+
+fn md_definition(plan: MarkdownBlocks&, body: const u8[:], first: MdLine, quote: i64) -> i64 {
+    var row = first;
+    var at = row.content+1;
+    var label: u8[>..] = [];
+    while true {
+        let end = min(row.end,at+3997-label.len);
+        let close = md_label_line(body[..end],at);
+        if close < 0 || close-at+label.len > 3996 { return -1; }
+        label.append(body[at..close]);
+        if close < row.end {
+            if close+1 == row.end || body[close+1] != ':' || trim_start(label).len == 0 { return -1; }
+            let past = md_definition_target(plan,body,row,close+2,quote);
+            if past < 0 { return -1; }
+            let start = plan.source.len;
+            plan.source.append(label);
+            plan.events.push(BlockEvent { kind: BlockKind.Definition, first: start, past: plan.source.len, .. });
+            return past;
+        }
+        let next,ok = md_next_definition_line(plan,body,row.next,quote,DefinitionPart.Label);
+        if !ok { return -1; }
+        row = next;
+        at = row.content;
+        label.push('\n');
+    }
+    -1
+}
+
+fn md_start_paragraph(plan: MarkdownBlocks&, body: const u8[:], first: MdLine) -> i64 {
+    var row = first;
+    while row.content < row.end && body[row.content] == '[' {
+        let past = md_definition(plan,body,row,first.quote);
+        if past < 0 { break; }
+        let next,ok = md_next_definition_line(plan,body,past,first.quote,DefinitionPart.Continuation);
+        if !ok { return past; }
+        row = next;
+    }
+    plan.paragraph = plan.source.len;
+    plan.quote = first.quote;
+    plan.source.append(body[row.content..row.end]);
+    row.next
+}
+
 // Preserve paragraphs across soft breaks. Inline parsing will strip
 // surrounding whitespace from ordinary breaks and keep it in code spans.
 fn md_blocks(plan: MarkdownBlocks&, body: const u8[:]) {
@@ -356,11 +468,8 @@ fn md_blocks(plan: MarkdownBlocks&, body: const u8[:]) {
                 md_finish_paragraph(plan,setext);
                 continue;
             }
-            let html = if valid { md_html_start(s) } else { 0 };
-            let new_item = marker && (depth < plan.stack.len || row.quote < plan.quote ||
-                                      (trim_start(s[width..]).len > 0 && (number < 0 || number == 1)));
-            if row.quote <= plan.quote && (!valid || (!new_item && !starts_with(s,">") && md_heading(s) == 0 &&
-               md_fence_width(s) == 0 && !md_rule(s) && (html == 0 || html == 7))) {
+            let current = depth == plan.stack.len && row.quote == plan.quote;
+            if row.quote <= plan.quote && (!valid || !md_interrupt(s,current,marker,width,number)) {
                 plan.source.push('\n');
                 md_strip(plan.source,body,row,need);
                 continue;
@@ -415,17 +524,7 @@ fn md_blocks(plan: MarkdownBlocks&, body: const u8[:]) {
                                           value: level, depth: plan.stack.len, open_heading: tail == end, .. });
             continue;
         }
-        let stop,past = reference_definition(body,row.content);
-        if stop > 0 {
-            let first = plan.source.len;
-            plan.source.append(body[row.content+1..stop]);
-            p = past;
-            plan.events.push(BlockEvent { kind: BlockKind.Definition, first: first, past: plan.source.len, .. });
-            continue;
-        }
-        plan.paragraph = plan.source.len;
-        plan.quote = row.quote;
-        plan.source.append(body[row.content..row.end]);
+        p = md_start_paragraph(plan,body,row);
     }
     md_finish_paragraph(plan);
     md_end_lists(plan,0);

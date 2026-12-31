@@ -148,19 +148,27 @@ fn md_angle(s: const u8[:], missing: i64 = 0) -> i64,bool {
     return md_tag(s),false;
 }
 
-fn md_label_close(text: const u8[:], at: i64) -> i64 {
-    var p = at+1;
-    var newline = false;
-    while p < min(text.len,at+3998) {
-        let c = text[p];
-        if c == '\\' && p+1 < text.len { p += 2; newline = false; continue; }
-        if c == '[' || (newline && c == '\n') { return -1; }
-        if c == ']' { return p; }
-        if c == '\n' { newline = true; }
-        else if !is_space(c) { newline = false; }
-        p += 1;
+// A label can span multiple container lines. A bracket ends the
+// current scan and the input length means another line may follow.
+fn md_label_line(s: const u8[:], at: i64) -> i64 {
+    var p = at;
+    while p < s.len {
+        let c = s[p];
+        if c == '\\' && p+1 < s.len && s[p+1] < 128 && hx::char_is_punctuation(s[p+1]) {
+            p += 2;
+            continue;
+        }
+        if c == '[' { return -1; }
+        if c == ']' { break; }
+        p++;
     }
-    -1
+    p
+}
+
+fn md_label_close(text: const u8[:], at: i64) -> i64 {
+    let end = min(text.len,at+3998);
+    let p = md_label_line(text[..end],at+1);
+    if p == end { -1 } else { p }
 }
 
 fn md_destination(s: const u8[:], at: i64) -> i64 {
@@ -191,65 +199,28 @@ fn md_destination(s: const u8[:], at: i64) -> i64 {
     if angled || nesting > 0 { -1 } else { p }
 }
 
-fn md_title(s: const u8[:], at: i64) -> i64 {
-    if at >= s.len || (s[at] != '"' && s[at] != '\'' && s[at] != '(') { return -1; }
-    let closing = if s[at] == '(' { ')' } else { s[at] };
-    var p = at+1;
-    var newline = false;
-    while p < s.len {
-        let c = s[p];
-        if c == '\\' && p+1 < s.len { p += 2; newline = false; continue; }
-        if c == closing { return p+1; }
-        if (closing == ')' && c == '(') || (newline && c == '\n') { return -1; }
-        if c == '\n' { newline = true; }
-        else if !is_space(c) { newline = false; }
-        p += 1;
-    }
-    -1
+fn md_title_delimiter(c: u8) -> u8 {
+    if c == '(' { ')' } else if c == '"' || c == '\'' { c } else { 0 }
 }
 
-fn md_next_token(s: const u8[:], at: i64) -> i64 {
+fn md_title_line(s: const u8[:], at: i64, closing: u8) -> i64 {
     var p = at;
-    var nl = false;
-    while p < s.len && is_space(s[p]) {
-        if s[p] == '\n' {
-            if nl { break; }
-            nl = true;
-        }
-        p += 1;
+    while p < s.len {
+        let c = s[p];
+        if c == '\\' && p+1 < s.len { p += 2; continue; }
+        if c == closing { break; }
+        if closing == ')' && c == '(' { return -1; }
+        p++;
     }
     p
 }
 
-fn md_definition_end(s: const u8[:], at: i64) -> i64 {
-    var p = at;
-    while p < s.len && (s[p] == ' ' || s[p] == '\t' || s[p] == '\r') { p += 1; }
-    if p == s.len { return p; }
-    if s[p] == '\n' { return p+1; }
-    -1
-}
-
-// A title may continue on a following nonblank line. A malformed title
-// on a separate line leaves the preceding destination valid.
-fn reference_definition(s: const u8[:], at: i64) -> i64,i64 {
-    if at >= s.len || s[at] != '[' { return -1,-1; }
-    let close = md_label_close(s,at);
-    if close <= at+1 || close+1 >= s.len || s[close+1] != ':' ||
-       trim(s[at+1..close]).len == 0 { return -1,-1; }
-    let start = md_next_token(s,close+2);
-    let dest = md_destination(s,start);
-    if dest <= start { return -1,-1; }
-    var end = md_definition_end(s,dest);
-    let title = md_next_token(s,dest);
-    if title > dest {
-        let finish = md_title(s,title);
-        if finish > 0 {
-            let stop = md_definition_end(s,finish);
-            if stop >= 0 { end = stop; }
-        }
-    }
-    if end < 0 { return -1,-1; }
-    return close,end;
+fn md_title(s: const u8[:], at: i64) -> i64 {
+    if at >= s.len { return -1; }
+    let closing = md_title_delimiter(s[at]);
+    if closing == 0 { return -1; }
+    let end = md_title_line(s,at+1,closing);
+    if end < 0 || end == s.len { -1 } else { end+1 }
 }
 
 fn md_inline_link(s: const u8[:], at: i64) -> i64 {

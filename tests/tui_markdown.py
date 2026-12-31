@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 NESTED = "b6d7bef7a046cf49b90bc3c1cbd60785358aed478da6821f7e867344e55815aa"
 CODE_BLOCKS = "9e1be9cb48a810742e05c44fce81c6d2ac9e8b931ec064575da4e566e6944f70"
 BLOCK_SPACES = "39aa733e6b43778be00efe2dac051a901867ef98b18096d8f486eed5d3886fe9"
+REFERENCE_BLOCKS = "ae2b7a55ce2759e0c1dd9ffddb709f6d789f069b0d4f0112d3eb2236b5f04e6e"
 REFERENCE = r"""
 use arc_swap::ArcSwap;
 use helix_core::syntax;
@@ -74,6 +75,18 @@ def examples(spec):
     )
     if [int(n) for n, _ in corpus] != list(range(1, 653)):
         raise ValueError(f"{spec} must contain the 652 CommonMark examples")
+    # Feed the other parser fixtures through Helix's own options too.
+    # A standalone --spec file still suffices for the numbered examples.
+    if (spec.parent / "regression.rs").is_file():
+        seen = {source for _, source in corpus}
+        for path in sorted(spec.parent.glob("*.rs")):
+            if path == spec:
+                continue
+            sources = re.findall(r'let original = r##"(.*?)"##;', path.read_text(), re.S)
+            for i, source in enumerate(sources, 1):
+                if source and source not in seen:
+                    corpus.append((f"{path.stem} {i}", source))
+                    seen.add(source)
     corpus.extend([
         ("nested", "***bold*** ~once~ ~~twice~~ ~~and *both*~~"),
         ("multiline", "A *soft\nbreak* and `a\n   b`.\n\n[split\nlabel](source)"),
@@ -179,6 +192,39 @@ def heading_tails():
                 yield "# " + text + gap + tail
 
 
+def reference_blocks():
+    """Interruptions of definitions and plain continuations with fewer container markers."""
+    for marker, indent, lazy in (
+        ("", "", ""), ("> ", "> ", ""), ("> > ", "> > ", "> "),
+        ("- ", "  ", ""), ("1. ", "   ", ""), ("> - ", ">   ", "> "),
+        ("- > ", "  > ", "  "), ("- - ", "    ", "  "),
+    ):
+        for prefix in dict.fromkeys((indent, lazy)):
+            for split in ("", "b", "b *c*", "a\\", "   text", "    body", "-", "   ---", "    -",
+                          "===", "   =", "    =", "* * *", "- new", "0. start", "2. start",
+                          "1. start", "+", "# head", "> quote", "~~~", "<p>", "<b>", "\\"):
+                for start, tail in (
+                    ("[a", "z]: /u"), ("[a\\", "z]: /u"), ("[a]:", ""),
+                    ("[a]: /u", "[a]"), ("[a]: /u", "[z]: /v"), ('[a]: /u "', '"'),
+                    ('[a]: /u\n"', '"'), ("[a]: /u", "'title'"), ("[a]: /u (", ")"),
+                ):
+                    head = marker + start.replace("\n", "\n" + indent)
+                    rest = "\n" + prefix + tail if tail else ""
+                    yield head + "\n" + prefix + split + rest + "\n\n[a] [z] [a b z]\n"
+
+
+def nested_inline():
+    for marker in ("- - ", "- - - ", "1. 2. ", "> - - ", "- > - "):
+        indent = marker.replace("- ", "  ").replace("1. ", "   ").replace("2. ", "   ")
+        for head in ("# heading", "~~~\nexample\n~~~", "# a\n# b", "## *heading*", "> # heading"):
+            for start in ("word", "[here](url)", "*here*", "`code`", "**strong**", "~strike~",
+                          "<https://ex.net>", "<b>hi</b>", "![x](url)", "[here][]", "*unpaired",
+                          "## here", "a *word*", "<b>*here*</b>", "[*hi*](x)", "*x*\n*y*",
+                          "&amp;", "\\*a\\*", "   `Hi`", "- nested", "***a*", "***hi***"):
+                content = head + "\n" + start
+                yield marker + content.replace("\n", "\n" + indent) + "\n\n[here]: /u\n"
+
+
 def documents(helix):
     paths = subprocess.check_output(["git", "-C", helix, "ls-files", "-z", "*.rs", "*.md"])
     seen = set()
@@ -240,6 +286,7 @@ def main():
             ("nested Markdown", nested(), NESTED),
             ("HTML and indented code", itertools.chain(html_code(), indented_lists()), CODE_BLOCKS),
             ("heading and block whitespace", itertools.chain(block_spaces(), heading_tails()), BLOCK_SPACES),
+            ("reference and nested inline", itertools.chain(reference_blocks(), nested_inline()), REFERENCE_BLOCKS),
         )
         for name, sources, expected in groups:
             corpus = list(enumerate(dict.fromkeys(sources)))

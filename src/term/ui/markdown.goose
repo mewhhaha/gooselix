@@ -210,6 +210,13 @@ recursive fn markdown_spans(doc: Markdown&, theme: const Theme&, text: const u8[
         if token.first > p { md_text(doc,theme,text[p..token.first],style); }
         let start = token.first;
         let end = token.past;
+        // Tight items omit paragraph tags. If an inline tag starts the
+        // next row after a heading or code block, it supplies the indent.
+        if indent > 1 && doc.text.len == 0 &&
+           (token.event == InlineEvent.Link || token.event == InlineEvent.Image ||
+            token.event == InlineEvent.Auto || (token.starts >= 0 && token.right == end-start)) {
+            md_prefix(doc,indent);
+        }
         if token.event == InlineEvent.Delimiter {
             if token.ends > 0 {
                 styles.pop_n(token.ends);
