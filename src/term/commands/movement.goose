@@ -454,19 +454,31 @@ fn select_lines(text: const u8[:], ranges: hx::Range[:], cmd: const u8[:], n: i6
     }
 }
 
-fn selection_command(e: Editor&, cmd: const u8[:]) -> bool {
-    let n = count(e);
+// Ranges are already sorted, nonoverlapping and grapheme aligned.
+// Only a final EOF point can grow on entry to Select mode, and only
+// the range immediately before it can then overlap it.
+fn enter_select_mode(e: Editor&) {
+    e.mode = Mode.Select;
+    let last = e.ranges.len-1;
+    let r = e.ranges[last];
+    if r.anchor != r.head || r.head != active_text(e).len { return; }
+    let grown = hx::range(hx::prev_grapheme(active_text(e),r.head),r.head);
+    if last > 0 && hx::overlaps(e.ranges[last-1],grown) {
+        e.ranges[last-1] = hx::merge(e.ranges[last-1],grown);
+        e.ranges.pop_n(1);
+        e.primary = min(e.primary,last-1);
+    } else { e.ranges[last] = grown; }
+}
+
+// These commands keep the existing selection boundaries, remove ranges
+// or install an already normalized selection. Avoid realigning every
+// endpoint when only the mode or primary index changed.
+fn selection_state(e: Editor&, cmd: const u8[:], n: i64) -> bool {
     let len = e.ranges.len;
-    if cmd == "select_mode" {
-        for &r in e.ranges {
-            if r.head == r.anchor && r.head == active_text(e).len {
-                // Starting a selection at EOF creates a new one-grapheme
-                // range. Its old vertical column belonged to the EOF gap.
-                r = hx::range(hx::prev_grapheme(active_text(e),r.head),r.head);
-            }
-        }
-        e.mode = Mode.Select;
-    } else if cmd == "exit_select_mode" { e.mode = Mode.Normal; }
+    if cmd == "select_mode" { enter_select_mode(e); }
+    else if cmd == "exit_select_mode" {
+        if e.mode == Mode.Select { e.mode = Mode.Normal; }
+    }
     else if cmd == "select_all" { select(e,hx::range(0,active_text(e).len)); }
     else if cmd == "keep_primary_selection" {
         let r = e.ranges[e.primary];
@@ -486,7 +498,18 @@ fn selection_command(e: Editor&, cmd: const u8[:]) -> bool {
     }
     else if cmd == "rotate_selections_first" { e.primary = 0; }
     else if cmd == "rotate_selections_last" { e.primary = len-1; }
-    else if cmd == "split_selection_on_newline" {
+    else if cmd == "flip_selections" {
+        for &r in e.ranges { r = hx::flip(r); }
+    } else if cmd == "ensure_selections_forward" {
+        for &r in e.ranges { r = hx::with_direction(r,true); }
+    } else { return false; }
+    return true;
+}
+
+fn selection_command(e: Editor&, cmd: const u8[:]) -> bool {
+    let n = count(e);
+    if selection_state(e,cmd,n) { return true; }
+    if cmd == "split_selection_on_newline" {
         if !hx::split_lines_bounded(active_text(e),e.ranges,e.primary,selection_limit()) {
             let _ = edit_failure(e,hx::EditFailure.Selection);
         }
@@ -495,10 +518,6 @@ fn selection_command(e: Editor&, cmd: const u8[:]) -> bool {
     else if cmd == "merge_consecutive_selections" { hx::merge_consecutive_ranges(e.ranges,e.primary); }
     else if cmd == "collapse_selection" {
         for &r in e.ranges { r = hx::point(hx::cursor(active_text(e),r,true)); }
-    } else if cmd == "flip_selections" {
-        for &r in e.ranges { r = hx::flip(r); }
-    } else if cmd == "ensure_selections_forward" {
-        for &r in e.ranges { r = hx::with_direction(r,true); }
     } else if cmd == "copy_selection_on_next_line" || cmd == "copy_selection_on_prev_line" {
         copy_selection(e,cmd == "copy_selection_on_next_line");
     } else if cmd == "trim_selections" {

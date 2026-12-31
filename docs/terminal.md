@@ -827,6 +827,10 @@ to use the latest helper.
   almost every character before the final anchor limits it to two ranges.
   The benchmark also exercises forward and reverse searches for a match
   at the end of the document and verifies the edited bytes.
+- Run `python3 -B tests/latency.py --dense --size-mib 1 4` to measure a
+  selection for every letter. The test waits for the full selection count,
+  confirms the preview, rotates the primary selection and enters and exits
+  Select mode. It checks each result on the status line before the next key.
 - Run `python3 -B tests/latency.py --selection --size-mib 8 64` to
   time selecting a whole file and moving the head of the selection.
   The benchmark checks the scalar count on every status line for both

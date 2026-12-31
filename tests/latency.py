@@ -94,6 +94,31 @@ def measure_regex(master, screen, count, place):
     return samples
 
 
+def measure_dense(master, screen, size, count):
+    """Wait for each visible state so Enter never races an unfinished preview."""
+    def sample(keys, mode, primary, prompt=False):
+        start = time.monotonic()
+        frame(master, keys, screen)
+        for _ in range(32):
+            status = "".join(screen.rows[26])
+            command = "".join(screen.rows[27])
+            if (mode in status and f"{primary}/{total} sels" in status
+                    and ("select:" in command) == prompt):
+                return 1000 * (time.monotonic() - start)
+            frame(master, screen=screen)
+        raise RuntimeError(f"Missing dense selection after {keys!r}: {status!r} {command!r}")
+
+    total = size * MIB.count(b"x")
+    times = {key: [] for key in ("preview", "enter", "rotate", "select", "escape")}
+    for _ in range(count):
+        times["preview"].append(sample(b"%sx", "NOR", 1, prompt=True))
+        times["enter"].append(sample(b"\r", "NOR", 1))
+        times["rotate"].append(sample(b")", "NOR", 2))
+        times["select"].append(sample(b"v", "SEL", 2))
+        times["escape"].append(sample(b"\x1b[27u", "NOR", 2))
+    return times
+
+
 def bench(editor, root, size, place, count, runtime=None, lexical=False, length=None, history=False):
     python = runtime is not None or lexical
     filename = "large.py" if python else "large.txt"
@@ -109,9 +134,17 @@ def bench(editor, root, size, place, count, runtime=None, lexical=False, length=
                                    stdin=slave, stdout=slave, stderr=slave, cwd=root, env=env)
         multi = place == "edges" or place.startswith("top-")
         search = place in {"regex", "forward", "reverse"}
-        screen = Frames() if length is not None or multi or search else None
+        screen = Frames() if length is not None or multi or search or place == "dense" else None
         frame(master, screen=screen)
         startup = 1000 * (time.monotonic() - start)
+        if place == "dense":
+            rates = measure_dense(master, screen, size, count)
+            os.write(master, b":q!\r")
+            if process.wait(timeout=30):
+                raise RuntimeError(f"Editor failed with exit status {process.returncode}")
+            summary = "  ".join(f"{key} {statistics.median(samples):.2f}" for key, samples in rates.items())
+            print(f"{editor}  {size:3d} MiB dense  medians in ms  {summary}", flush=True)
+            return True
         if search:
             samples = measure_regex(master, screen, count, place)
             os.write(master, b"Q\x1b[27u:wq!\r")
@@ -221,6 +254,8 @@ def main():
                         help="Measure alternating two-step undo and redo at the multi-cursor sites")
     syntax.add_argument("--regex", action="store_true",
                         help="Measure select, search and reverse search prompt latency")
+    syntax.add_argument("--dense", action="store_true",
+                        help="Measure preview, Enter, rotation and mode changes at one cursor per letter")
     syntax.add_argument("--selection", action="store_true",
                         help="Measure the primary selection length on ASCII and mixed UTF-8 files")
     args = parser.parse_args()
@@ -231,17 +266,23 @@ def main():
     filename = "large.py" if python else "large.txt"
     if args.size_mib is None:
         args.size_mib = [1, 8, 24] if runtime else [1, 8, 32, 64]
+        if args.dense:
+            args.size_mib = [1, 4, 8]
     if args.samples < 1 or min(args.size_mib) < 1:
         parser.error("sample count and file sizes must be positive")
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
         config = "[editor]\nauto-completion=false\n[editor.lsp]\nenable=false\n"
+        if args.dense:
+            config += '[editor.statusline]\nleft=["mode","selections"]\nright=[]\n'
         if args.selection:
             config += '[editor.statusline]\nleft=["primary-selection-length","mode","position"]\nright=[]\n'
         (root / "config.toml").write_text(config)
         ok = True
         block = PYTHON_MIB if python else MIB
         scenarios = [("end", block), ("start", block)]
+        if args.dense:
+            scenarios = [("dense", MIB)]
         if args.regex:
             scenarios = [(p, MIB) for p in ("regex", "forward", "reverse")]
         if args.multi or args.history:

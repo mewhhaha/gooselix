@@ -64,3 +64,41 @@ def keymaps():
         for keys in ["ij", "ijx", "ij<esc>.", "ijk<esc>.", "iXjY<esc>", "iXjY<esc>j.",
                      "iXjY<esc>j2.", "iXjkY<esc>.", "iXjkY<esc>j.u"]:
             yield case(f"[keys.insert]\n{mapping}\n", keys)
+
+
+def selection_modes(seed=258087, count=12000):
+    """Exercise directed selections, including a point directly after the last grapheme."""
+    from random import Random
+    from unicode_editing import state
+
+    rng = Random(seed)
+    mappings = """[keys.normal]
+Q = "rotate_selections_first"
+Z = "rotate_selections_last"
+[keys.insert]
+Q = "exit_select_mode"
+Z = "select_mode"
+[keys.select]
+Q = "exit_select_mode"
+Z = "select_mode"
+"""
+    commands = ["v", "v<esc>", "vQ", "vZZQ)", "vZ<esc>", "v<esc>v<esc>", "<A-;>v",
+                "<A-:>v<esc>", "(", ")", "9999(", "9999)", "Q", "Z", "Q)", "Z(",
+                "<A-,>", "<A-,>v", "<A-;><A-;>", "<A-;><A-:>", ")v<esc>(", "v)<esc>"]
+    for i in range(count):
+        spec = state(rng)
+        end = len(spec["input"].encode())
+        if i % 2:
+            spec["ranges"].append([end, end])
+            if i % 4 == 1:
+                spec["primary"] = len(spec["ranges"]) - 1
+        keys = rng.choice(commands) + rng.choice(["", "", "h", "l", "j", "k", ";", ",", "v<esc>"])
+        yield dict(spec, keymap=mappings, keys=keys)
+
+    for text in ["", "a", "ab\n", "a\r\n", "ä", "🏳️‍🌈\n", "a👩🏿‍💻"]:
+        end = len(text.encode())
+        for ranges in ([[0, 0]], [[end, end]], [[end, 0], [end, end]]):
+            for primary in range(len(ranges)):
+                for keys in ["v", "v<esc>", "vQ", "vZ<esc>", "iQ", "aQ", "iZ", "aZ",
+                             "iQx<esc>", "iZ<esc>", "aQx<esc>", "aZ<esc>"]:
+                    yield dict(input=text, ranges=ranges, primary=primary, keys=keys, keymap=mappings)
