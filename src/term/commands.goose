@@ -235,7 +235,8 @@ fn execute(e: Editor&, cmd: const u8[:]) {
         return;
     }
     if syntax_command(e,cmd) {
-        if cmd != "match_brackets" && cmd != "smart_tab" { remember(e,cmd,-1); }
+        if cmd == "smart_tab" { remember(e,"move_parent_node_end",-1); }
+        else if cmd != "match_brackets" { remember(e,cmd,-1); }
         return;
     }
     if insert_command(e,cmd) || motion(e,cmd) || scroll(e,cmd) || selection_command(e,cmd) ||

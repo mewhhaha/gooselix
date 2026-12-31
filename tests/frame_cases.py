@@ -353,7 +353,7 @@ CASES = {
     "syntax editing": parsed(
         b"3ggo", b'"x": {', b"\r", b'"y": [', b"\r", b"1", ESC, b"u", b"U", b"5gg", b"O", b"a", ESC, b"%=", b"\x03",
         b"\x03", b"ggd", b"u", b"f{r[", b"mm", b"u", b"3ggA\r\r", ESC, b"4ggms(", b"md(", b"mr[{", b"7ggxd", b"p", b".",
-        b"ge", b"o", ESC),
+        b"ge", b"o", ESC, b"4gg13li\t", ESC, b"\x1b.", b"2\x1b."),
     "syntax pickers": parsed(
         b" s", b"a", b"%kind struct", ESC, b" S", b"alpha", DOWN, b"\r", b" '", ESC, b" s", DOWN, b"\r",
         files={**DATA, ".git/HEAD": b"ref: refs/heads/main\n"}),
