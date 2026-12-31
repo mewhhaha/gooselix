@@ -67,13 +67,13 @@ See [the terminal guide](terminal.md) for grammar setup and [the services guide]
 
 ## Compatibility boundaries
 
-The query engine uses installed Tree-sitter grammars through `syntax/bridge.c`. It selects a language layer for each position, including injected regions. Structural selection and bracket matching keep separate trees for host and embedded languages. The cursor caches complete trees for layers up to 64 KiB. For larger layers it requests ancestors and up to 64 siblings on each side, plus the first and last siblings. Selecting all siblings requests the complete list. The native bridge still limits the number of nodes it can return.
+The query engine uses installed grammars through the Tree-sitter port in [src/tree_sitter](../src/tree_sitter). It selects a language layer for each position, including injected regions. Structural selection and bracket matching keep separate trees for host and embedded languages. The cursor caches complete trees for layers up to 64 KiB. For larger layers it requests ancestors and up to 64 siblings on each side, plus the first and last siblings. Selecting all siblings requests the complete list. The parser process still limits the number of nodes it can return.
 
 Cursors on one line share its boundaries, leading whitespace and comment leader. Line joins visit each line boundary once even if thousands of cursors request the same join. Consecutive blank rows form one deletion. The line and block comment commands make a decision over the full selection, then revisit the selected ranges to emit edits without retaining a table of lines. The command resolves the comment leader at the start of each selection’s first line, including injected languages. Tab insertion counts Unicode scalars between consecutive cursors. When one newline edit changes the bytes under another selection, Goose resolves their character offsets against the sequence of original and inserted spans. It clips positions past EOF to a valid gap. Some of these cases cause out-of-bounds assertions in a Rust debug build.
 
 The `simple`, `tree-sitter` and `hybrid` indentation heuristics share the command code. Splits strictly inside the same syntax leaf and line can reuse the indentation result. The command keeps separate results for up to four hybrid baseline lines, keyed by byte position, syntax layer, tab width and indent width. When a built-in profile uses its default grammar and the parser is missing, structural commands can use lexical grouping and indentation can use nearby lines. Lexical matching has less context for macros, strings and embedded languages. With no parser for a custom profile, commands use plain text and simple indentation.
 
-Native parser slots, injection layers, text objects, and highlight caches use the language profile’s numeric ID. Configuration reloads clear them before reusing IDs. The profile name selects query files and can include spaces or Unicode. Only the resolved grammar name is used to construct the shared library path and exported parser symbol.
+Parser slots, injection layers, text objects, and highlight caches use the language profile’s numeric ID. Configuration reloads clear them before reusing IDs. The profile name selects query files and can include spaces or Unicode. Only the resolved grammar name is used to construct the path of the grammar file.
 
 Counted character, word and paragraph motions scan in cursor order. Overlapping word and paragraph motions share the first and last boundary of the counted span. Each cursor retains its own anchor when it starts within a word. Overlapping searches share the previous result, replacing only the hits skipped by the next cursor. Searches for line endings use the active line index.
 
@@ -153,7 +153,7 @@ Run `python3 -B tests/editorconfig.py` after `make build/test_core_walk` to comp
 
 Run `python3 -B tests/core_workspace.py` for 95,436 additional comparisons. They cover 17,000 multiline capture results, 15,311 workspace expressions and inputs, 13,525 encoded or malformed files, and 49,600 path decisions for ignore files, EditorConfig and language globs. Use `--reference-dir ../helix/target/debug/deps` to compare each response with the fork's pinned `helix_core`, `grep_regex`, `grep_searcher`, `ignore` and `serde_json` libraries.
 
-Run `make test-grammars` to install the test grammars and run the native parser checks. To compare indentation on Helix's larger Rust corpus, supply a Helix checkout containing commit `af382768cdaf89ff547dbd8f644a1bddd90e7c8f` or an unpacked archive of that commit.
+Run `make test-grammars` to install the test grammars and run the parser checks. To compare indentation on Helix's larger Rust corpus, supply a Helix checkout containing commit `af382768cdaf89ff547dbd8f644a1bddd90e7c8f` or an unpacked archive of that commit.
 
 ```sh
 GOOSELIX_RUNTIME="$PWD/build/ts_check/runtime" python3 -B tests/core_indent.py ../helix

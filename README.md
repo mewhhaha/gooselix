@@ -55,7 +55,7 @@ To override the built-in languages, add a `languages.toml` file under `$XDG_CONF
 
 The distribution includes the fork’s language definitions, themes, Tree-sitter queries and tutor. Both `hx --tutor` and `:tutor` look for a file named `tutor` in the runtime directories before using the bundled copy. The lesson opens in a scratch buffer. Use `:write my-lesson.txt` to keep your edits.
 
-For structural syntax features, fetch and compile the grammars you use. This requires Git, curl, tar and a C/C++ toolchain.
+For structural syntax features, fetch and compile the grammars you use. Fetching requires Git. The editor compiles grammars itself, without a C toolchain.
 
 ```sh
 export GOOSELIX_GRAMMARS=rust,python,html,javascript
@@ -63,9 +63,9 @@ build/hx -g fetch
 build/hx -g build
 ```
 
-Use `--strict` with either grammar command to fail the command if any grammar fails. Grammar sources can run native code. These commands skip a project's `.helix/languages.toml` unless its current contents have been approved with `:workspace-trust`.
+Use `--strict` with either grammar command to fail the command if any grammar fails. These commands skip a project's `.helix/languages.toml` unless its current contents have been approved with `:workspace-trust`.
 
-The default native grammar directory is under `$XDG_CONFIG_HOME/gooselix/runtime` (normally `~/.config/gooselix/runtime`). Set `GOOSELIX_RUNTIME` to choose another location. `HELIX_RUNTIME` is the secondary installation override. The editor can [combine runtime files](docs/terminal.md#optional-native-grammars) from multiple locations, including your Helix configuration directory. Omitting the filter selects the grammar set in `languages.toml`. The grammar build compiles a small C bridge for the native Tree-sitter ABI. It runs in a separate process. Without installed grammars the editor uses fallback highlighting and text-based editing.
+The default grammar directory is under `$XDG_CONFIG_HOME/gooselix/runtime` (normally `~/.config/gooselix/runtime`). Set `GOOSELIX_RUNTIME` to choose another location. `HELIX_RUNTIME` is the secondary installation override. The editor can [combine runtime files](docs/terminal.md#optional-grammars) from multiple locations, including your Helix configuration directory. Omitting the filter selects the grammar set in `languages.toml`. The Tree-sitter parser and query engine are ported to Goose and run in separate worker processes. Without installed grammars the editor uses fallback highlighting and text-based editing.
 
 ## Noninteractive editing
 
@@ -109,7 +109,7 @@ The offline suite uses Git, a shell, a pseudo-terminal, and local loopback socke
 ### Implementation guides
 
 - [Editing core and differential testing](docs/core.md)
-- [Terminal, themes, and native syntax support](docs/terminal.md)
+- [Terminal, themes, and syntax support](docs/terminal.md)
 - [Language servers, debugging, Git and local review](docs/services.md)
 
 ## Compatibility
