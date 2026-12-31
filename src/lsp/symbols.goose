@@ -5,6 +5,7 @@ import lsp.position_cache;
 import lsp.diagnostics;
 import lsp_types.document_symbols;
 import lsp.tags;
+import core.syntax.recognized;
 
 fn encoding_id(enc: lsp::OffsetEncoding) -> i64 {
     match enc { Utf8 => 8, Utf16 => 16, Utf32 => 32, }
@@ -189,8 +190,12 @@ fn append_symbols(c: Connection, items: json::WireNode?, workspace: bool) {
     };
 }
 
-fn syntax_picker(workspace: bool) {
+fn syntax_picker(workspace: bool, missing: const u8[:] = "Syntax tree is not available on this buffer") {
     stop_tags();
+    if !workspace && !syntax::recognized(syntax::language_id(buffer.language)) {
+        status(missing, event::Severity.Error);
+        return;
+    }
     if workspace {
         symbol_generation++;
         symbol_pending = false;

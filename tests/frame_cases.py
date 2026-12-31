@@ -120,6 +120,10 @@ CASES = {
     "invalid languages": case(
         b"\r", b"x", b":conf\t", config="cursorline = true\n",
         languages='[[language]]\nname = "rust"\nindent = { tab-width = 30, unit = "x" }\n'),
+    "no syntax tree": case(
+        b" s", b"\x1bo", b"\x1bi", b"\x1bn", b"\x1ba", b"]f", b"mam", b"mif",
+        b":tree-sitter-highlight-name\r", ESC, b":tree-sitter-layers\r", ESC, b":tree-sitter-subtree\r",
+        ESC, b" S", b"alpha", b"\x1b[B", ESC),
     "statusline": case(
         *OPTION_TOUR, config='color-modes = true\npopup-border = "all"\n'
         'cursor-shape = { insert = "bar", normal = "block", select = "underline" }\n'

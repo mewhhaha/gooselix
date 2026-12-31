@@ -750,7 +750,8 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
     else if location_error(method) { return true; }
     else if name == "lsp_or_syntax_symbol_picker" || name == "lsp_or_syntax_workspace_symbol_picker" {
         cancel_symbol_query();
-        syntax_picker(name == "lsp_or_syntax_workspace_symbol_picker");
+        syntax_picker(name == "lsp_or_syntax_workspace_symbol_picker",
+                      "No language server supporting document symbols or syntax info available");
     } else if method == req::DocumentSymbolRequest {
         status("No configured language server supports document symbols", event::Severity.Error);
     } else if method == req::WorkspaceSymbolRequest {
