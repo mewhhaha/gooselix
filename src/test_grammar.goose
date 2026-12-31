@@ -1,7 +1,7 @@
 import os;
 import json;
 import lsp.jsonrpc;
-import loader.grammar;
+import loader.grammar_build;
 import loader.language_config;
 import loader.toml_tree;
 

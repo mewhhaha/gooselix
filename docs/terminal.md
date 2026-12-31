@@ -611,14 +611,15 @@ if that list is valid. Run `python3 -B tests/grammar_config.py
 to compare 2,686 layered configurations with the Rust loader.
 
 Grammar names allow ASCII letters, digits, `_`, `+`, `-` and
-`.`. They must not start with a dot or a hyphen. They can use up to 252
+`.`. They must not start with a dot or a hyphen. They can use up to 251
 bytes. A language name can contain Unicode and select another grammar by
 setting `grammar`.
 
 The builder checks the parser, selected scanner, headers under `src` and
 ancestor `common` directories, including shared headers beside a local
-dialect. A build stamp records content digests. If a build fails, the
-previous grammar stays in place. Concurrent builds use a separate lock for
+dialect. A build stamp records content digests and the size and time of the
+Gooselix executable, so another version builds the grammars anew. If a build
+fails, the previous grammar stays in place. Concurrent builds use a separate lock for
 each grammar. A waiting builder checks the stamp again before starting.
 
 Building and using a grammar never runs native code. Parse tables are data,

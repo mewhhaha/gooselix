@@ -18,9 +18,7 @@
 import std;
 import os;
 import tree_sitter.language;
-import tree_sitter.cc.tables;
-import tree_sitter.cc.unit;
-import tree_sitter.cc.compile;
+import tree_sitter.cc.grammar;
 import tree_sitter.parser;
 import tree_sitter.tree;
 import tree_sitter.node;
@@ -391,35 +389,15 @@ fn reparse(s: Session&, tree: sitter::Tree&) {
     report(ok,tree);
 }
 
-// Compile the generated parser and the external scanner in a directory.
-fn compile_grammar(dir: const u8[:]) -> bool {
-    var file: u8[>..] = [];
-    var names: u8[>..] = [];
-    var source = generated::Source {};
-    var automata = generated::Automata {};
-    format(file,dir,"/parser.c");
-    if !generated::open(source,file) || !generated::read_parser(source,automata,lang,names) {
-        print(source.error);
-        return false;
-    }
-    if lang.external_token_count == 0 { return true; }
-    for name in ["/scanner.c","/scanner.cc"] {
-        file.clear();
-        format(file,dir,name);
-        if !file_exists(file) { continue; }
-        var unit = cc::Unit {};
-        if cc::compile(unit,file,dir,names,lang) { return true; }
-        print(unit.error);
-        return false;
-    }
-    true
-}
-
 fn main() {
     var file: u8[>..] = [];
     var script: u8[>..] = [];
     arg(1,file);
-    if !(if ends_with(file,".tsg") { language::load(lang,file) } else { compile_grammar(file) }) { exit(1); }
+    var error: u8[>..] = [];
+    if !(if ends_with(file,".tsg") { language::load(lang,file) } else { cc::read_grammar(file,lang,error) }) {
+        print("bad grammar ",error);
+        exit(1);
+    }
     file.clear();
     arg(2,file);
     read_file(file,script);
