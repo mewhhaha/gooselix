@@ -50,13 +50,24 @@ fn compile(u: Unit&, file: const u8[:], include_dir: const u8[:], entries: const
         if u.label_at[jump.target] < 0 { fail(u,"jump into code that is not there"); }
         u.code[jump.at] = code::link(u.code[jump.at],u.label_at[jump.target]);
     }
+    for jump in u.jumps { u.code[jump.at] = code::link(u.code[jump.at] & 0xffffffffff,final_target(u,jump.at)); }
     for call in u.calls { u.code[call.at] |= (u.functions[call.target].entry as! u64) << 32; }
-    if u.code.len >= language::NATIVE_ENTRY { fail(u,"scanner is too large"); }
+    if u.code.len > code::MAX_CODE { fail(u,"scanner is too large"); }
     lang.scan_code.append(u.code);
     lang.scan_data.append(u.data);
     for &entry in lang.scan_entries { entry = u.functions[entry].entry as! u32; }
     for function in u.functions { lang.scan_functions.push(max(function.entry,0) as! u32); }
     true
+}
+
+// Follows jumps to jumps, but not around a circle of them.
+fn final_target(u: const Unit&, at: i64) -> i64 {
+    var target = (u.code[at] >> 40) as i64;
+    for _ in 8 {
+        if (u.code[target] & 255) as i64 != code::JUMP { break; }
+        target = (u.code[target] >> 40) as i64;
+    }
+    target
 }
 
 fn fail_missing(u: Unit&, name: const u8[:]) {

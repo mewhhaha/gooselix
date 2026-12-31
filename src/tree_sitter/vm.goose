@@ -12,7 +12,7 @@ import tree_sitter.opcodes;
 
 const BUFFER_SIZE = 1024;           // TREE_SITTER_SERIALIZATION_BUFFER_SIZE
 const STACK_SIZE = 1 << 18;
-const HEAP_LIMIT = 1 << 27;
+const MEMORY = 1 << 26;             // a power of two, for cheap checks
 const REGISTERS = 1 << 16;
 const WINDOW = 1 << 12;             // the most a function can address
 const CALL_DEPTH = 1 << 12;
@@ -28,7 +28,6 @@ const SLACK = 8;
 
 root struct Scanner {
     failed: bool = false,
-    memory: u8[>..] = [],
     payload: i64 = 0,
     lexer: i64 = 0,                 // addresses of the parts above the image
     states: i64 = 0,
@@ -39,11 +38,20 @@ root struct Scanner {
     free: i64[64] = [0; 64],        // lists of free blocks by size class
 }
 
-// One scanner runs at a time, so they share these.
+// One scanner exists at a time, so they share these. A scanner can use the
+// first `room` bytes after DATA_BASE.
+var memory: u8[MEMORY+SLACK] = [0; MEMORY+SLACK];
+var room = 0;
+var program: u64[code::MAX_CODE] = [0; code::MAX_CODE];
 var registers: i64[REGISTERS] = [0; REGISTERS];
 var return_code: i64[CALL_DEPTH] = [0; CALL_DEPTH];
 var return_window: i64[CALL_DEPTH] = [0; CALL_DEPTH];
 var return_stack: i64[CALL_DEPTH] = [0; CALL_DEPTH];
+// Few instructions change these. Outside of registers they do not slow
+// down the others.
+var stack = 0;                      // first free address of the stack
+var depth = 0;
+var steps = 0;
 
 let CLASSES: u16[128] = character_classes();
 
@@ -65,57 +73,51 @@ fn character_classes() -> u16[128] {
 
 // ---- memory --------------------------------------------------------------
 
-inline fn get_16(memory: const u8[:], at: i64) -> i64 {
-    let b = memory[at..];
-    assert(b.len >= 2);
-    b[0] | ((b[1] as u32) << 8)
+inline fn get_16(at: i64) -> i64 {
+    let p = at & (MEMORY-1);
+    memory[p] | ((memory[p+1] as u32) << 8)
 }
 
-inline fn get_32(memory: const u8[:], at: i64) -> u32 {
-    let b = memory[at..];
-    assert(b.len >= 4);
-    b[0] | ((b[1] as u32) << 8) | ((b[2] as u32) << 16) | ((b[3] as u32) << 24)
+inline fn get_32(at: i64) -> u32 {
+    let p = at & (MEMORY-1);
+    memory[p] | ((memory[p+1] as u32) << 8) | ((memory[p+2] as u32) << 16) | ((memory[p+3] as u32) << 24)
 }
 
-inline fn get_64(memory: const u8[:], at: i64) -> i64 {
-    let b = memory[at..];
-    assert(b.len >= 8);
-    (b[0] | ((b[1] as u64) << 8) | ((b[2] as u64) << 16) | ((b[3] as u64) << 24) |
-        ((b[4] as u64) << 32) | ((b[5] as u64) << 40) | ((b[6] as u64) << 48) | ((b[7] as u64) << 56)) as! i64
+inline fn get_64(at: i64) -> i64 {
+    let p = at & (MEMORY-1);
+    (memory[p] | ((memory[p+1] as u64) << 8) | ((memory[p+2] as u64) << 16) | ((memory[p+3] as u64) << 24) |
+        ((memory[p+4] as u64) << 32) | ((memory[p+5] as u64) << 40) | ((memory[p+6] as u64) << 48) | ((memory[p+7] as u64) << 56)) as! i64
 }
 
-inline fn set_16(memory: u8[:], at: i64, value: i64) {
-    let b = memory[at..];
-    assert(b.len >= 2);
-    b[0] = value as! u8;
-    b[1] = (value >> 8) as! u8;
+inline fn set_16(at: i64, value: i64) {
+    let p = at & (MEMORY-1);
+    memory[p] = value as! u8;
+    memory[p+1] = (value >> 8) as! u8;
 }
 
-inline fn set_32(memory: u8[:], at: i64, value: i64) {
-    let b = memory[at..];
-    assert(b.len >= 4);
-    b[0] = value as! u8;
-    b[1] = (value >> 8) as! u8;
-    b[2] = (value >> 16) as! u8;
-    b[3] = (value >> 24) as! u8;
+inline fn set_32(at: i64, value: i64) {
+    let p = at & (MEMORY-1);
+    memory[p] = value as! u8;
+    memory[p+1] = (value >> 8) as! u8;
+    memory[p+2] = (value >> 16) as! u8;
+    memory[p+3] = (value >> 24) as! u8;
 }
 
-inline fn set_64(memory: u8[:], at: i64, value: i64) {
-    let b = memory[at..];
-    assert(b.len >= 8);
-    b[0] = value as! u8;
-    b[1] = (value >> 8) as! u8;
-    b[2] = (value >> 16) as! u8;
-    b[3] = (value >> 24) as! u8;
-    b[4] = (value >> 32) as! u8;
-    b[5] = (value >> 40) as! u8;
-    b[6] = (value >> 48) as! u8;
-    b[7] = (value >> 56) as! u8;
+inline fn set_64(at: i64, value: i64) {
+    let p = at & (MEMORY-1);
+    memory[p] = value as! u8;
+    memory[p+1] = (value >> 8) as! u8;
+    memory[p+2] = (value >> 16) as! u8;
+    memory[p+3] = (value >> 24) as! u8;
+    memory[p+4] = (value >> 32) as! u8;
+    memory[p+5] = (value >> 40) as! u8;
+    memory[p+6] = (value >> 48) as! u8;
+    memory[p+7] = (value >> 56) as! u8;
 }
 
 // Whether `size` bytes at an address belong to the scanner.
-fn mapped(memory: const u8[:], at: i64, size: i64) -> bool {
-    size == 0 || (at >= code::DATA_BASE && size > 0 && size <= memory.len-SLACK && at <= memory.len-SLACK-size)
+fn mapped(at: i64, size: i64) -> bool {
+    size == 0 || (at >= code::DATA_BASE && size > 0 && size <= room && at-code::DATA_BASE <= room-size)
 }
 
 // ---- heap ----------------------------------------------------------------
@@ -139,76 +141,73 @@ fn size_class(size: i64) -> i64, i64 {
     return class, capacity;
 }
 
-let ZEROS: u8[4096] = [0; 4096];
-
 fn grow(s: Scanner&, size: i64) {
     s.top = size;
-    if size+HEAP_MARGIN <= s.memory.len { return; }
-    let least = s.memory.len+max(HEAP_STEP,size+HEAP_MARGIN-s.memory.len);
-    while s.memory.len < least { s.memory.append(ZEROS); }
+    let least = size+HEAP_MARGIN-code::DATA_BASE;
+    if least > room { room = min(least+HEAP_STEP,MEMORY-SLACK-code::DATA_BASE); }
 }
 
 fn is_block(s: const Scanner&, at: i64, mark: i64) -> bool {
     if at < s.heap+HEADER || at & 15 != 0 || at > s.top-LEAST_BLOCK { return false; }
-    let capacity = get_64(s.memory,at-HEADER);
-    get_64(s.memory,at-8) == mark && capacity >= LEAST_BLOCK && capacity <= s.top-at
+    let capacity = get_64(at-HEADER);
+    get_64(at-8) == mark && capacity >= LEAST_BLOCK && capacity <= s.top-at
 }
 
 // Zero if the heap is full, as malloc has it.
 fn allocate(s: Scanner&, size: i64) -> i64 {
-    if size < 0 || size > HEAP_LIMIT { return 0; }
+    if size < 0 || size > MEMORY { return 0; }
     let class, capacity = size_class(size);
     let known = s.free[class];
-    if known != 0 && is_block(s,known,FREED) && get_64(s.memory,known-HEADER) >= capacity {
-        s.free[class] = get_64(s.memory,known);
-        set_64(s.memory,known-8,LIVE);
+    if known != 0 && is_block(s,known,FREED) && get_64(known-HEADER) >= capacity {
+        s.free[class] = get_64(known);
+        set_64(known-8,LIVE);
         return known;
     }
     let at = s.top+HEADER;
-    if at+capacity > HEAP_LIMIT { return 0; }
+    if at+capacity > MEMORY-SLACK-HEAP_MARGIN { return 0; }
     grow(s,at+capacity);
-    set_64(s.memory,at-HEADER,capacity);
-    set_64(s.memory,at-8,LIVE);
+    set_64(at-HEADER,capacity);
+    set_64(at-8,LIVE);
     at
 }
 
 fn release(s: Scanner&, at: i64) {
-    let class, _ = size_class(get_64(s.memory,at-HEADER));
-    set_64(s.memory,at-8,FREED);
-    set_64(s.memory,at,s.free[class]);
+    let class, _ = size_class(get_64(at-HEADER));
+    set_64(at-8,FREED);
+    set_64(at,s.free[class]);
     s.free[class] = at;
 }
 
 fn reallocate(s: Scanner&, at: i64, size: i64) -> i64 {
     if at == 0 { return allocate(s,size); }
-    let capacity = get_64(s.memory,at-HEADER);
+    let capacity = get_64(at-HEADER);
     if size >= 0 && size <= capacity { return at; }
     let larger = allocate(s,size);
     if larger == 0 { return 0; }
-    s.memory[larger..larger+capacity].move_from(s.memory[at..at+capacity]);
+    memory[larger..larger+capacity].move_from(memory[at..at+capacity]);
     release(s,at);
     larger
 }
 
 // ---- library -------------------------------------------------------------
 
-fn text_length(memory: const u8[:], at: i64) -> i64, bool {
-    if !mapped(memory,at,1) { return 0, false; }
-    let end = position(memory[at..memory.len-SLACK],0);
+fn text_length(at: i64) -> i64, bool {
+    if !mapped(at,1) { return 0, false; }
+    let end = position(memory[at..code::DATA_BASE+room],0);
     return end, end >= 0;
 }
 
 fn order(a: u8, b: u8) -> i64 { (a as i64)-b }
 
-fn compare_memory(memory: const u8[:], a: i64, b: i64, size: i64) -> i64 {
+fn compare_memory(a: i64, b: i64, size: i64) -> i64 {
     for i in size { if memory[a+i] != memory[b+i] { return order(memory[a+i],memory[b+i]); } }
     0
 }
 
 // strncmp, which strcmp calls with the greatest size.
-fn compare_text(memory: const u8[:], a: i64, b: i64, size: i64) -> i64, bool {
+fn compare_text(a: i64, b: i64, size: i64) -> i64, bool {
     for i in size {
-        if !mapped(memory,a+i,1) || !mapped(memory,b+i,1) { return 0, false; }
+        if !mapped(a+i,1) || !mapped(b+i,1) { return 0, false; }
         let x = memory[a+i];
         let y = memory[b+i];
         if x != y || x == 0 { return order(x,y), true; }
@@ -225,9 +224,9 @@ fn native(s: Scanner&, l: sitter::Lexer&, index: i64, a: i64, b: i64, c: i64) ->
     match index {
         code::MALLOC => { return allocate(s,a), true; },
         code::CALLOC => {
-            if a < 0 || b < 0 || (b > 0 && a > HEAP_LIMIT/b) { return 0, true; }
+            if a < 0 || b < 0 || (b > 0 && a > MEMORY/b) { return 0, true; }
             let at = allocate(s,a*b);
-            if at != 0 { fill(s.memory[at..at+a*b],0); }
+            if at != 0 { fill(memory[at..at+a*b],0); }
             return at, true;
         },
         code::REALLOC => {
@@ -241,37 +240,37 @@ fn native(s: Scanner&, l: sitter::Lexer&, index: i64, a: i64, b: i64, c: i64) ->
             return 0, true;
         },
         code::MEMCPY, code::MEMMOVE => {
-            if !mapped(s.memory,a,c) || !mapped(s.memory,b,c) { return 0, false; }
-            if c > 0 { s.memory[a..a+c].move_from(s.memory[b..b+c]); }
+            if !mapped(a,c) || !mapped(b,c) { return 0, false; }
+            if c > 0 { memory[a..a+c].move_from(memory[b..b+c]); }
             return a, true;
         },
         code::MEMSET => {
-            if !mapped(s.memory,a,c) { return 0, false; }
-            if c > 0 { fill(s.memory[a..a+c],b as! u8); }
+            if !mapped(a,c) { return 0, false; }
+            if c > 0 { fill(memory[a..a+c],b as! u8); }
             return a, true;
         },
         code::MEMCMP => {
-            if !mapped(s.memory,a,c) || !mapped(s.memory,b,c) { return 0, false; }
-            return compare_memory(s.memory,a,b,c), true;
+            if !mapped(a,c) || !mapped(b,c) { return 0, false; }
+            return compare_memory(a,b,c), true;
         },
         code::MEMCHR => {
-            if !mapped(s.memory,a,c) { return 0, false; }
-            let at = if c > 0 { position(s.memory[a..a+c],b as! u8) } else { -1 };
+            if !mapped(a,c) { return 0, false; }
+            let at = if c > 0 { position(memory[a..a+c],b as! u8) } else { -1 };
             return if at < 0 { 0 } else { a+at }, true;
         },
         code::STRLEN => {
-            let length, ok = text_length(s.memory,a);
+            let length, ok = text_length(a);
             return length, ok;
         },
         code::STRCHR => {
-            let length, ok = text_length(s.memory,a);
+            let length, ok = text_length(a);
             if !ok { return 0, false; }
-            let at = position(s.memory[a..a+length+1],b as! u8);
+            let at = position(memory[a..a+length+1],b as! u8);
             return if at < 0 { 0 } else { a+at }, true;
         },
         code::STRCMP, code::STRNCMP => {
-            let limit = if index == code::STRCMP { HEAP_LIMIT } else { min(c as! u64,HEAP_LIMIT) as i64 };
-            let result, ok = compare_text(s.memory,a,b,limit);
+            let limit = if index == code::STRCMP { MEMORY } else { min(c as! u64,MEMORY) as i64 };
+            let result, ok = compare_text(a,b,limit);
             return result, ok;
         },
         code::TOLOWER, code::TOWLOWER => { return lower(a), true; },
@@ -307,197 +306,210 @@ fn truncated(value: f64, unsigned: bool) -> i64 {
 
 fn flag(value: bool) -> i64 { if value { 1 } else { 0 } }
 
+// The registers that an instruction names, for a window of the machine.
+inline fn reg_a(i: u64, window: i64) -> i64 { (window+((i >> 8) & 0xfff) as i64) & (REGISTERS-1) }
+inline fn reg_b(i: u64, window: i64) -> i64 { (window+((i >> 20) & 0xfff) as i64) & (REGISTERS-1) }
+inline fn reg_c(i: u64, window: i64) -> i64 { (window+((i >> 32) & 0xfff) as i64) & (REGISTERS-1) }
+
+// Where a jump goes. One that goes back counts, and ends in the trap if
+// there were too many.
+inline fn jumped(i: u64, pc: i64) -> i64 {
+    let to = (i >> 40) as i64;
+    if to >= pc { return to; }
+    steps -= 1;
+    if steps < 0 { 0 } else { to }
+}
+
 // Runs one function whose arguments are in the first registers and
 // returns its result. Zero after a fault, with `failed` set.
 fn run(lang: const language::Language&, s: Scanner&, l: sitter::Lexer&, entry: i64) -> i64 {
-    let code = lang.scan_code[..];
     let word = s.lexer;
-    var memory = s.memory[..];
-    var room = (memory.len-code::DATA_BASE-SLACK) as! u64;
     var window = 0;
-    var stack = s.stack;
-    var depth = 0;
-    var steps = STEPS;
+    stack = s.stack;
+    depth = 0;
+    steps = STEPS;
     var pc = entry;
     loop {
-        let i = code[pc];
+        let i = program[pc & (code::MAX_CODE-1)];
         pc += 1;
-        let a = (window+((i >> 8) & 0xfff) as i64) & (REGISTERS-1);
-        let b = (window+((i >> 20) & 0xfff) as i64) & (REGISTERS-1);
         let imm = (i as! i64) >> 32;
         let r .= registers;
-        let c = (window+(imm & 0xfff)) & (REGISTERS-1);
         match (i & 0xff) as i64 {
-            code::MOVE => { r[a] = r[b]; },
-            code::SET => { r[a] = imm; },
-            code::SET_WIDE => { r[a] = code[pc] as! i64; pc += 1; },
+            code::MOVE => { r[reg_a(i,window)] = r[reg_b(i,window)]; },
+            code::SET => { r[reg_a(i,window)] = imm; },
+            code::SET_WIDE => { r[reg_a(i,window)] = program[pc & (code::MAX_CODE-1)] as! i64; pc += 1; },
 
-            code::ADD => { r[a] = r[b]+r[c]; },
-            code::ADD_S32 => { r[a] = (r[b]+r[c]) as! i32; },
-            code::ADD_U32 => { r[a] = (r[b]+r[c]) & 0xffffffff; },
-            code::SUB => { r[a] = r[b]-r[c]; },
-            code::SUB_S32 => { r[a] = (r[b]-r[c]) as! i32; },
-            code::SUB_U32 => { r[a] = (r[b]-r[c]) & 0xffffffff; },
-            code::MUL => { r[a] = r[b]*r[c]; },
-            code::MUL_S32 => { r[a] = (r[b]*r[c]) as! i32; },
-            code::MUL_U32 => { r[a] = (r[b]*r[c]) & 0xffffffff; },
-            code::SHL => { r[a] = r[b] << (r[c] & 63); },
-            code::SHL_S32 => { r[a] = (r[b] << (r[c] & 31)) as! i32; },
-            code::SHL_U32 => { r[a] = (r[b] << (r[c] & 31)) & 0xffffffff; },
-            code::SHR_S => { r[a] = r[b] >> (r[c] & 63); },
-            code::SHR_U => { r[a] = ((r[b] as! u64) >> (r[c] & 63)) as! i64; },
-            code::AND => { r[a] = r[b] & r[c]; },
-            code::OR => { r[a] = r[b] | r[c]; },
-            code::XOR => { r[a] = r[b] ^ r[c]; },
-            code::EQ => { r[a] = flag(r[b] == r[c]); },
-            code::NE => { r[a] = flag(r[b] != r[c]); },
-            code::LT_S => { r[a] = flag(r[b] < r[c]); },
-            code::LT_U => { r[a] = flag((r[b] as! u64) < (r[c] as! u64)); },
-            code::LE_S => { r[a] = flag(r[b] <= r[c]); },
-            code::LE_U => { r[a] = flag((r[b] as! u64) <= (r[c] as! u64)); },
+            code::ADD => { r[reg_a(i,window)] = r[reg_b(i,window)]+r[reg_c(i,window)]; },
+            code::ADD_S32 => { r[reg_a(i,window)] = (r[reg_b(i,window)]+r[reg_c(i,window)]) as! i32; },
+            code::ADD_U32 => { r[reg_a(i,window)] = (r[reg_b(i,window)]+r[reg_c(i,window)]) & 0xffffffff; },
+            code::SUB => { r[reg_a(i,window)] = r[reg_b(i,window)]-r[reg_c(i,window)]; },
+            code::SUB_S32 => { r[reg_a(i,window)] = (r[reg_b(i,window)]-r[reg_c(i,window)]) as! i32; },
+            code::SUB_U32 => { r[reg_a(i,window)] = (r[reg_b(i,window)]-r[reg_c(i,window)]) & 0xffffffff; },
+            code::MUL => { r[reg_a(i,window)] = r[reg_b(i,window)]*r[reg_c(i,window)]; },
+            code::MUL_S32 => { r[reg_a(i,window)] = (r[reg_b(i,window)]*r[reg_c(i,window)]) as! i32; },
+            code::MUL_U32 => { r[reg_a(i,window)] = (r[reg_b(i,window)]*r[reg_c(i,window)]) & 0xffffffff; },
+            code::SHL => { r[reg_a(i,window)] = r[reg_b(i,window)] << (r[reg_c(i,window)] & 63); },
+            code::SHL_S32 => { r[reg_a(i,window)] = (r[reg_b(i,window)] << (r[reg_c(i,window)] & 31)) as! i32; },
+            code::SHL_U32 => { r[reg_a(i,window)] = (r[reg_b(i,window)] << (r[reg_c(i,window)] & 31)) & 0xffffffff; },
+            code::SHR_S => { r[reg_a(i,window)] = r[reg_b(i,window)] >> (r[reg_c(i,window)] & 63); },
+            code::SHR_U => { r[reg_a(i,window)] = ((r[reg_b(i,window)] as! u64) >> (r[reg_c(i,window)] & 63)) as! i64; },
+            code::AND => { r[reg_a(i,window)] = r[reg_b(i,window)] & r[reg_c(i,window)]; },
+            code::OR => { r[reg_a(i,window)] = r[reg_b(i,window)] | r[reg_c(i,window)]; },
+            code::XOR => { r[reg_a(i,window)] = r[reg_b(i,window)] ^ r[reg_c(i,window)]; },
+            code::EQ => { r[reg_a(i,window)] = flag(r[reg_b(i,window)] == r[reg_c(i,window)]); },
+            code::NE => { r[reg_a(i,window)] = flag(r[reg_b(i,window)] != r[reg_c(i,window)]); },
+            code::LT_S => { r[reg_a(i,window)] = flag(r[reg_b(i,window)] < r[reg_c(i,window)]); },
+            code::LT_U => { r[reg_a(i,window)] = flag((r[reg_b(i,window)] as! u64) < (r[reg_c(i,window)] as! u64)); },
+            code::LE_S => { r[reg_a(i,window)] = flag(r[reg_b(i,window)] <= r[reg_c(i,window)]); },
+            code::LE_U => { r[reg_a(i,window)] = flag((r[reg_b(i,window)] as! u64) <= (r[reg_c(i,window)] as! u64)); },
             code::DIV_S, code::MOD_S, code::DIV_U, code::MOD_U => {
-                let result, ok = divide((i & 0xff) as i64,r[b],r[c]);
+                let result, ok = divide((i & 0xff) as i64,r[reg_b(i,window)],r[reg_c(i,window)]);
                 if !ok { break; }
-                r[a] = result;
+                r[reg_a(i,window)] = result;
             },
 
-            code::ADD_I => { r[a] = r[b]+imm; },
-            code::ADD_S32_I => { r[a] = (r[b]+imm) as! i32; },
-            code::ADD_U32_I => { r[a] = (r[b]+imm) & 0xffffffff; },
-            code::SUB_I => { r[a] = imm-r[b]; },
-            code::SUB_S32_I => { r[a] = (imm-r[b]) as! i32; },
-            code::SUB_U32_I => { r[a] = (imm-r[b]) & 0xffffffff; },
-            code::MUL_I => { r[a] = r[b]*imm; },
-            code::MUL_S32_I => { r[a] = (r[b]*imm) as! i32; },
-            code::MUL_U32_I => { r[a] = (r[b]*imm) & 0xffffffff; },
-            code::SHL_I => { r[a] = r[b] << (imm & 63); },
-            code::SHL_S32_I => { r[a] = (r[b] << (imm & 31)) as! i32; },
-            code::SHL_U32_I => { r[a] = (r[b] << (imm & 31)) & 0xffffffff; },
-            code::SHR_S_I => { r[a] = r[b] >> (imm & 63); },
-            code::SHR_U_I => { r[a] = ((r[b] as! u64) >> (imm & 63)) as! i64; },
-            code::AND_I => { r[a] = r[b] & imm; },
-            code::OR_I => { r[a] = r[b] | imm; },
-            code::XOR_I => { r[a] = r[b] ^ imm; },
-            code::EQ_I => { r[a] = flag(r[b] == imm); },
-            code::NE_I => { r[a] = flag(r[b] != imm); },
-            code::LT_S_I => { r[a] = flag(r[b] < imm); },
-            code::LT_U_I => { r[a] = flag((r[b] as! u64) < (imm as! u64)); },
-            code::LE_S_I => { r[a] = flag(r[b] <= imm); },
-            code::LE_U_I => { r[a] = flag((r[b] as! u64) <= (imm as! u64)); },
+            code::ADD_I => { r[reg_a(i,window)] = r[reg_b(i,window)]+imm; },
+            code::ADD_S32_I => { r[reg_a(i,window)] = (r[reg_b(i,window)]+imm) as! i32; },
+            code::ADD_U32_I => { r[reg_a(i,window)] = (r[reg_b(i,window)]+imm) & 0xffffffff; },
+            code::SUB_I => { r[reg_a(i,window)] = imm-r[reg_b(i,window)]; },
+            code::SUB_S32_I => { r[reg_a(i,window)] = (imm-r[reg_b(i,window)]) as! i32; },
+            code::SUB_U32_I => { r[reg_a(i,window)] = (imm-r[reg_b(i,window)]) & 0xffffffff; },
+            code::MUL_I => { r[reg_a(i,window)] = r[reg_b(i,window)]*imm; },
+            code::MUL_S32_I => { r[reg_a(i,window)] = (r[reg_b(i,window)]*imm) as! i32; },
+            code::MUL_U32_I => { r[reg_a(i,window)] = (r[reg_b(i,window)]*imm) & 0xffffffff; },
+            code::SHL_I => { r[reg_a(i,window)] = r[reg_b(i,window)] << (imm & 63); },
+            code::SHL_S32_I => { r[reg_a(i,window)] = (r[reg_b(i,window)] << (imm & 31)) as! i32; },
+            code::SHL_U32_I => { r[reg_a(i,window)] = (r[reg_b(i,window)] << (imm & 31)) & 0xffffffff; },
+            code::SHR_S_I => { r[reg_a(i,window)] = r[reg_b(i,window)] >> (imm & 63); },
+            code::SHR_U_I => { r[reg_a(i,window)] = ((r[reg_b(i,window)] as! u64) >> (imm & 63)) as! i64; },
+            code::AND_I => { r[reg_a(i,window)] = r[reg_b(i,window)] & imm; },
+            code::OR_I => { r[reg_a(i,window)] = r[reg_b(i,window)] | imm; },
+            code::XOR_I => { r[reg_a(i,window)] = r[reg_b(i,window)] ^ imm; },
+            code::EQ_I => { r[reg_a(i,window)] = flag(r[reg_b(i,window)] == imm); },
+            code::NE_I => { r[reg_a(i,window)] = flag(r[reg_b(i,window)] != imm); },
+            code::LT_S_I => { r[reg_a(i,window)] = flag(r[reg_b(i,window)] < imm); },
+            code::LT_U_I => { r[reg_a(i,window)] = flag((r[reg_b(i,window)] as! u64) < (imm as! u64)); },
+            code::LE_S_I => { r[reg_a(i,window)] = flag(r[reg_b(i,window)] <= imm); },
+            code::LE_U_I => { r[reg_a(i,window)] = flag((r[reg_b(i,window)] as! u64) <= (imm as! u64)); },
             code::DIV_S_I, code::MOD_S_I, code::DIV_U_I, code::MOD_U_I => {
-                let result, ok = divide((i & 0xff) as i64-code::IMMEDIATE,r[b],imm);
+                let result, ok = divide((i & 0xff) as i64-code::IMMEDIATE,r[reg_b(i,window)],imm);
                 if !ok { break; }
-                r[a] = result;
+                r[reg_a(i,window)] = result;
             },
 
-            code::SIGN_8 => { r[a] = r[b] as! i8; },
-            code::SIGN_16 => { r[a] = r[b] as! i16; },
-            code::SIGN_32 => { r[a] = r[b] as! i32; },
-            code::ZERO_8 => { r[a] = r[b] & 0xff; },
-            code::ZERO_16 => { r[a] = r[b] & 0xffff; },
-            code::ZERO_32 => { r[a] = r[b] & 0xffffffff; },
+            code::SIGN_8 => { r[reg_a(i,window)] = r[reg_b(i,window)] as! i8; },
+            code::SIGN_16 => { r[reg_a(i,window)] = r[reg_b(i,window)] as! i16; },
+            code::SIGN_32 => { r[reg_a(i,window)] = r[reg_b(i,window)] as! i32; },
+            code::ZERO_8 => { r[reg_a(i,window)] = r[reg_b(i,window)] & 0xff; },
+            code::ZERO_16 => { r[reg_a(i,window)] = r[reg_b(i,window)] & 0xffff; },
+            code::ZERO_32 => { r[reg_a(i,window)] = r[reg_b(i,window)] & 0xffffffff; },
 
-            code::LOAD_S8 => { let at = r[b]+imm; if outside(at,room) { break; } r[a] = memory[at] as! i8; },
-            code::LOAD_U8 => { let at = r[b]+imm; if outside(at,room) { break; } r[a] = memory[at]; },
-            code::LOAD_S16 => { let at = r[b]+imm; if outside(at,room) { break; } r[a] = get_16(memory,at) as! i16; },
-            code::LOAD_U16 => { let at = r[b]+imm; if outside(at,room) { break; } r[a] = get_16(memory,at); },
-            code::LOAD_S32 => { let at = r[b]+imm; if outside(at,room) { break; } r[a] = get_32(memory,at) as! i32; },
-            code::LOAD_U32 => { let at = r[b]+imm; if outside(at,room) { break; } r[a] = get_32(memory,at); },
-            code::LOAD_64 => { let at = r[b]+imm; if outside(at,room) { break; } r[a] = get_64(memory,at); },
-            code::STORE_8 => { let at = r[b]+imm; if outside(at,room) { break; } memory[at] = r[a] as! u8; },
-            code::STORE_16 => { let at = r[b]+imm; if outside(at,room) { break; } set_16(memory,at,r[a]); },
-            code::STORE_32 => { let at = r[b]+imm; if outside(at,room) { break; } set_32(memory,at,r[a]); },
-            code::STORE_64 => { let at = r[b]+imm; if outside(at,room) { break; } set_64(memory,at,r[a]); },
-            code::LOAD_S8_AT => { if outside(imm,room) { break; } r[a] = memory[imm] as! i8; },
-            code::LOAD_U8_AT => { if outside(imm,room) { break; } r[a] = memory[imm]; },
-            code::LOAD_S16_AT => { if outside(imm,room) { break; } r[a] = get_16(memory,imm) as! i16; },
-            code::LOAD_U16_AT => { if outside(imm,room) { break; } r[a] = get_16(memory,imm); },
-            code::LOAD_S32_AT => { if outside(imm,room) { break; } r[a] = get_32(memory,imm) as! i32; },
-            code::LOAD_U32_AT => { if outside(imm,room) { break; } r[a] = get_32(memory,imm); },
-            code::LOAD_64_AT => { if outside(imm,room) { break; } r[a] = get_64(memory,imm); },
-            code::STORE_8_AT => { if outside(imm,room) { break; } memory[imm] = r[a] as! u8; },
-            code::STORE_16_AT => { if outside(imm,room) { break; } set_16(memory,imm,r[a]); },
-            code::STORE_32_AT => { if outside(imm,room) { break; } set_32(memory,imm,r[a]); },
-            code::STORE_64_AT => { if outside(imm,room) { break; } set_64(memory,imm,r[a]); },
+            code::LOAD_S8 => { let at = r[reg_b(i,window)]+imm; if outside(at) { break; } r[reg_a(i,window)] = memory[at & (MEMORY-1)] as! i8; },
+            code::LOAD_U8 => { let at = r[reg_b(i,window)]+imm; if outside(at) { break; } r[reg_a(i,window)] = memory[at & (MEMORY-1)]; },
+            code::LOAD_S16 => { let at = r[reg_b(i,window)]+imm; if outside(at) { break; } r[reg_a(i,window)] = get_16(at) as! i16; },
+            code::LOAD_U16 => { let at = r[reg_b(i,window)]+imm; if outside(at) { break; } r[reg_a(i,window)] = get_16(at); },
+            code::LOAD_S32 => { let at = r[reg_b(i,window)]+imm; if outside(at) { break; } r[reg_a(i,window)] = get_32(at) as! i32; },
+            code::LOAD_U32 => { let at = r[reg_b(i,window)]+imm; if outside(at) { break; } r[reg_a(i,window)] = get_32(at); },
+            code::LOAD_64 => { let at = r[reg_b(i,window)]+imm; if outside(at) { break; } r[reg_a(i,window)] = get_64(at); },
+            code::STORE_8 => { let at = r[reg_b(i,window)]+imm; if outside(at) { break; } memory[at & (MEMORY-1)] = r[reg_a(i,window)] as! u8; },
+            code::STORE_16 => { let at = r[reg_b(i,window)]+imm; if outside(at) { break; } set_16(at,r[reg_a(i,window)]); },
+            code::STORE_32 => { let at = r[reg_b(i,window)]+imm; if outside(at) { break; } set_32(at,r[reg_a(i,window)]); },
+            code::STORE_64 => { let at = r[reg_b(i,window)]+imm; if outside(at) { break; } set_64(at,r[reg_a(i,window)]); },
+            code::LOAD_S8_AT => { if outside(imm) { break; } r[reg_a(i,window)] = memory[imm & (MEMORY-1)] as! i8; },
+            code::LOAD_U8_AT => { if outside(imm) { break; } r[reg_a(i,window)] = memory[imm & (MEMORY-1)]; },
+            code::LOAD_S16_AT => { if outside(imm) { break; } r[reg_a(i,window)] = get_16(imm) as! i16; },
+            code::LOAD_U16_AT => { if outside(imm) { break; } r[reg_a(i,window)] = get_16(imm); },
+            code::LOAD_S32_AT => { if outside(imm) { break; } r[reg_a(i,window)] = get_32(imm) as! i32; },
+            code::LOAD_U32_AT => { if outside(imm) { break; } r[reg_a(i,window)] = get_32(imm); },
+            code::LOAD_64_AT => { if outside(imm) { break; } r[reg_a(i,window)] = get_64(imm); },
+            code::STORE_8_AT => { if outside(imm) { break; } memory[imm & (MEMORY-1)] = r[reg_a(i,window)] as! u8; },
+            code::STORE_16_AT => { if outside(imm) { break; } set_16(imm,r[reg_a(i,window)]); },
+            code::STORE_32_AT => { if outside(imm) { break; } set_32(imm,r[reg_a(i,window)]); },
+            code::STORE_64_AT => { if outside(imm) { break; } set_64(imm,r[reg_a(i,window)]); },
+            code::TABLE_S8 => { let at = code::table_address(i,r[reg_b(i,window)]); if outside(at) { break; } r[reg_a(i,window)] = memory[at & (MEMORY-1)] as! i8; },
+            code::TABLE_U8 => { let at = code::table_address(i,r[reg_b(i,window)]); if outside(at) { break; } r[reg_a(i,window)] = memory[at & (MEMORY-1)]; },
+            code::TABLE_S16 => { let at = code::table_address(i,r[reg_b(i,window)]); if outside(at) { break; } r[reg_a(i,window)] = get_16(at) as! i16; },
+            code::TABLE_U16 => { let at = code::table_address(i,r[reg_b(i,window)]); if outside(at) { break; } r[reg_a(i,window)] = get_16(at); },
+            code::TABLE_S32 => { let at = code::table_address(i,r[reg_b(i,window)]); if outside(at) { break; } r[reg_a(i,window)] = get_32(at) as! i32; },
+            code::TABLE_U32 => { let at = code::table_address(i,r[reg_b(i,window)]); if outside(at) { break; } r[reg_a(i,window)] = get_32(at); },
+            code::TABLE_64 => { let at = code::table_address(i,r[reg_b(i,window)]); if outside(at) { break; } r[reg_a(i,window)] = get_64(at); },
+            code::INDEX_S8 => { let at = code::index_address(i,r[reg_b(i,window)],r[reg_c(i,window)]); if outside(at) { break; } r[reg_a(i,window)] = memory[at & (MEMORY-1)] as! i8; },
+            code::INDEX_U8 => { let at = code::index_address(i,r[reg_b(i,window)],r[reg_c(i,window)]); if outside(at) { break; } r[reg_a(i,window)] = memory[at & (MEMORY-1)]; },
+            code::INDEX_S16 => { let at = code::index_address(i,r[reg_b(i,window)],r[reg_c(i,window)]); if outside(at) { break; } r[reg_a(i,window)] = get_16(at) as! i16; },
+            code::INDEX_U16 => { let at = code::index_address(i,r[reg_b(i,window)],r[reg_c(i,window)]); if outside(at) { break; } r[reg_a(i,window)] = get_16(at); },
+            code::INDEX_S32 => { let at = code::index_address(i,r[reg_b(i,window)],r[reg_c(i,window)]); if outside(at) { break; } r[reg_a(i,window)] = get_32(at) as! i32; },
+            code::INDEX_U32 => { let at = code::index_address(i,r[reg_b(i,window)],r[reg_c(i,window)]); if outside(at) { break; } r[reg_a(i,window)] = get_32(at); },
+            code::INDEX_64 => { let at = code::index_address(i,r[reg_b(i,window)],r[reg_c(i,window)]); if outside(at) { break; } r[reg_a(i,window)] = get_64(at); },
             code::COPY => {
-                let to = r[a];
-                let from = r[b];
-                if !mapped(memory,to,imm) || !mapped(memory,from,imm) { break; }
+                let to = r[reg_a(i,window)];
+                let from = r[reg_b(i,window)];
+                if !mapped(to,imm) || !mapped(from,imm) { break; }
                 memory[to..to+imm].move_from(memory[from..from+imm]);
             },
             code::CLEAR => {
-                let at = r[a];
-                if !mapped(memory,at,imm) { break; }
+                let at = r[reg_a(i,window)];
+                if !mapped(at,imm) { break; }
                 fill(memory[at..at+imm],0);
             },
 
-            code::JUMP => { pc = (i >> 40) as i64; },
-            code::LOOP => {
-                pc = (i >> 40) as i64;
-                steps -= 1;
-                if steps < 0 { break; }
-            },
-            code::JUMP_ZERO => { if r[a] == 0 { pc = (i >> 40) as i64; } },
-            code::JUMP_NONZERO => { if r[a] != 0 { pc = (i >> 40) as i64; } },
-            code::JUMP_EQ => { if r[a] == r[b] { pc = (i >> 40) as i64; } },
-            code::JUMP_NE => { if r[a] != r[b] { pc = (i >> 40) as i64; } },
-            code::JUMP_LT_S => { if r[a] < r[b] { pc = (i >> 40) as i64; } },
-            code::JUMP_LT_U => { if (r[a] as! u64) < (r[b] as! u64) { pc = (i >> 40) as i64; } },
-            code::JUMP_LE_S => { if r[a] <= r[b] { pc = (i >> 40) as i64; } },
-            code::JUMP_LE_U => { if (r[a] as! u64) <= (r[b] as! u64) { pc = (i >> 40) as i64; } },
-            code::JUMP_EQ_I => { if r[a] == short(i) { pc = (i >> 40) as i64; } },
-            code::JUMP_NE_I => { if r[a] != short(i) { pc = (i >> 40) as i64; } },
-            code::JUMP_LT_S_I => { if r[a] < short(i) { pc = (i >> 40) as i64; } },
-            code::JUMP_LT_U_I => { if (r[a] as! u64) < (short(i) as! u64) { pc = (i >> 40) as i64; } },
-            code::JUMP_LE_S_I => { if r[a] <= short(i) { pc = (i >> 40) as i64; } },
-            code::JUMP_LE_U_I => { if (r[a] as! u64) <= (short(i) as! u64) { pc = (i >> 40) as i64; } },
-            code::JUMP_GT_S_I => { if r[a] > short(i) { pc = (i >> 40) as i64; } },
-            code::JUMP_GT_U_I => { if (r[a] as! u64) > (short(i) as! u64) { pc = (i >> 40) as i64; } },
-            code::JUMP_GE_S_I => { if r[a] >= short(i) { pc = (i >> 40) as i64; } },
-            code::JUMP_GE_U_I => { if (r[a] as! u64) >= (short(i) as! u64) { pc = (i >> 40) as i64; } },
+            code::JUMP => { pc = jumped(i,pc); },
+            code::JUMP_ZERO => { if r[reg_a(i,window)] == 0 { pc = jumped(i,pc); } },
+            code::JUMP_NONZERO => { if r[reg_a(i,window)] != 0 { pc = jumped(i,pc); } },
+            code::JUMP_EQ => { if r[reg_a(i,window)] == r[reg_b(i,window)] { pc = jumped(i,pc); } },
+            code::JUMP_NE => { if r[reg_a(i,window)] != r[reg_b(i,window)] { pc = jumped(i,pc); } },
+            code::JUMP_LT_S => { if r[reg_a(i,window)] < r[reg_b(i,window)] { pc = jumped(i,pc); } },
+            code::JUMP_LT_U => { if (r[reg_a(i,window)] as! u64) < (r[reg_b(i,window)] as! u64) { pc = jumped(i,pc); } },
+            code::JUMP_LE_S => { if r[reg_a(i,window)] <= r[reg_b(i,window)] { pc = jumped(i,pc); } },
+            code::JUMP_LE_U => { if (r[reg_a(i,window)] as! u64) <= (r[reg_b(i,window)] as! u64) { pc = jumped(i,pc); } },
+            code::JUMP_EQ_I => { if r[reg_a(i,window)] == short(i) { pc = jumped(i,pc); } },
+            code::JUMP_NE_I => { if r[reg_a(i,window)] != short(i) { pc = jumped(i,pc); } },
+            code::JUMP_LT_S_I => { if r[reg_a(i,window)] < short(i) { pc = jumped(i,pc); } },
+            code::JUMP_LT_U_I => { if (r[reg_a(i,window)] as! u64) < (short(i) as! u64) { pc = jumped(i,pc); } },
+            code::JUMP_LE_S_I => { if r[reg_a(i,window)] <= short(i) { pc = jumped(i,pc); } },
+            code::JUMP_LE_U_I => { if (r[reg_a(i,window)] as! u64) <= (short(i) as! u64) { pc = jumped(i,pc); } },
+            code::JUMP_GT_S_I => { if r[reg_a(i,window)] > short(i) { pc = jumped(i,pc); } },
+            code::JUMP_GT_U_I => { if (r[reg_a(i,window)] as! u64) > (short(i) as! u64) { pc = jumped(i,pc); } },
+            code::JUMP_GE_S_I => { if r[reg_a(i,window)] >= short(i) { pc = jumped(i,pc); } },
+            code::JUMP_GE_U_I => { if (r[reg_a(i,window)] as! u64) >= (short(i) as! u64) { pc = jumped(i,pc); } },
             code::SWITCH => {
-                let index = (r[a]-(code[pc] as! i64)) as! u64;
+                let index = (r[reg_a(i,window)]-(program[pc & (code::MAX_CODE-1)] as! i64)) as! u64;
                 let slot = min(index,imm as! u64) as i64;
-                pc = (code[pc+1+slot] >> 40) as i64;
+                pc = jumped(program[(pc+1+slot) & (code::MAX_CODE-1)],pc);
             },
 
             code::ENTER => {
-                r[a] = stack;
+                r[reg_a(i,window)] = stack;
                 stack += imm;
                 if stack > s.stack+STACK_SIZE { break; }
             },
             code::CALL, code::CALL_POINTER => {
                 var target = imm;
                 if i & 0xff == code::CALL_POINTER {
-                    target = function_entry(lang,r[b]);
+                    target = function_entry(lang,r[reg_b(i,window)]);
                     if target < 0 {
-                        let result, ok = native(s,l,-target-1,r[a],r[(a+1) & (REGISTERS-1)],r[(a+2) & (REGISTERS-1)]);
+                        let result, ok = native(s,l,-target-1,r[reg_a(i,window)],r[(reg_a(i,window)+1) & (REGISTERS-1)],r[(reg_a(i,window)+2) & (REGISTERS-1)]);
                         if !ok { break; }
-                        memory = s.memory[..];
-                        room = (memory.len-code::DATA_BASE-SLACK) as! u64;
-                        set_32(memory,word+code::LOOKAHEAD,l.lookahead);
-                        r[a] = result;
+                        set_32(word+code::LOOKAHEAD,l.lookahead);
+                        r[reg_a(i,window)] = result;
                         continue;
                     }
                 }
                 steps -= 1;
-                if steps < 0 || depth == CALL_DEPTH || a > REGISTERS-2*WINDOW { break; }
+                if steps < 0 || depth == CALL_DEPTH || reg_a(i,window) > REGISTERS-2*WINDOW { break; }
                 return_code[depth] = pc;
                 return_window[depth] = window;
                 return_stack[depth] = stack;
                 depth += 1;
-                window = a;
+                window = reg_a(i,window);
                 pc = target;
             },
             code::NATIVE => {
-                let result, ok = native(s,l,imm,r[a],r[(a+1) & (REGISTERS-1)],r[(a+2) & (REGISTERS-1)]);
+                let result, ok = native(s,l,imm,r[reg_a(i,window)],r[(reg_a(i,window)+1) & (REGISTERS-1)],r[(reg_a(i,window)+2) & (REGISTERS-1)]);
                 if !ok { break; }
-                memory = s.memory[..];
-                room = (memory.len-code::DATA_BASE-SLACK) as! u64;
-                r[a] = result;
+                r[reg_a(i,window)] = result;
             },
             code::RETURN => {
-                let result = r[a];
+                let result = r[reg_a(i,window)];
                 r[window] = result;
                 if depth == 0 { return result; }
                 depth -= 1;
@@ -505,45 +517,45 @@ fn run(lang: const language::Language&, s: Scanner&, l: sitter::Lexer&, entry: i
                 window = return_window[depth];
                 stack = return_stack[depth];
             },
-            code::CLASSIFY => { r[a] = classify(r[b],imm); },
-            code::LOWER => { r[a] = lower(r[b]); },
-            code::UPPER => { r[a] = upper(r[b]); },
+            code::CLASSIFY => { r[reg_a(i,window)] = classify(r[reg_b(i,window)],imm); },
+            code::LOWER => { r[reg_a(i,window)] = lower(r[reg_b(i,window)]); },
+            code::UPPER => { r[reg_a(i,window)] = upper(r[reg_b(i,window)]); },
 
             code::ADVANCE => {
                 sitter::advance(l,imm != 0);
-                set_32(memory,word+code::LOOKAHEAD,l.lookahead);
+                set_32(word+code::LOOKAHEAD,l.lookahead);
             },
             code::ADVANCE_IF => {
-                sitter::advance(l,r[a] != 0);
-                set_32(memory,word+code::LOOKAHEAD,l.lookahead);
+                sitter::advance(l,r[reg_a(i,window)] != 0);
+                set_32(word+code::LOOKAHEAD,l.lookahead);
             },
             code::MARK_END => { sitter::mark_end(l); },
             code::COLUMN => {
-                r[a] = sitter::get_column(l);
-                set_32(memory,word+code::LOOKAHEAD,l.lookahead);
+                r[reg_a(i,window)] = sitter::get_column(l);
+                set_32(word+code::LOOKAHEAD,l.lookahead);
             },
-            code::RANGE_START => { r[a] = flag(sitter::is_at_included_range_start(l)); },
-            code::AT_EOF => { r[a] = flag(sitter::eof(l)); },
+            code::RANGE_START => { r[reg_a(i,window)] = flag(sitter::is_at_included_range_start(l)); },
+            code::AT_EOF => { r[reg_a(i,window)] = flag(sitter::eof(l)); },
 
-            code::FLOAT_ADD => { r[a] = bits(real(r[b])+real(r[c])); },
-            code::FLOAT_SUB => { r[a] = bits(real(r[b])-real(r[c])); },
-            code::FLOAT_MUL => { r[a] = bits(real(r[b])*real(r[c])); },
-            code::FLOAT_DIV => { r[a] = bits(real(r[b])/real(r[c])); },
-            code::FLOAT_EQ => { r[a] = flag(real(r[b]) == real(r[c])); },
-            code::FLOAT_LT => { r[a] = flag(real(r[b]) < real(r[c])); },
-            code::FLOAT_LE => { r[a] = flag(real(r[b]) <= real(r[c])); },
-            code::FLOAT_ROUND => { let single: f32 = real(r[b]) as f32; r[a] = bits(single); },
-            code::FLOAT_OF_S => { r[a] = bits(r[b]); },
-            code::FLOAT_OF_U => { r[a] = bits(r[b] as! u64); },
-            code::FLOAT_TO_S => { r[a] = truncated(real(r[b]),false); },
-            code::FLOAT_TO_U => { r[a] = truncated(real(r[b]),true); },
+            code::FLOAT_ADD => { r[reg_a(i,window)] = bits(real(r[reg_b(i,window)])+real(r[reg_c(i,window)])); },
+            code::FLOAT_SUB => { r[reg_a(i,window)] = bits(real(r[reg_b(i,window)])-real(r[reg_c(i,window)])); },
+            code::FLOAT_MUL => { r[reg_a(i,window)] = bits(real(r[reg_b(i,window)])*real(r[reg_c(i,window)])); },
+            code::FLOAT_DIV => { r[reg_a(i,window)] = bits(real(r[reg_b(i,window)])/real(r[reg_c(i,window)])); },
+            code::FLOAT_EQ => { r[reg_a(i,window)] = flag(real(r[reg_b(i,window)]) == real(r[reg_c(i,window)])); },
+            code::FLOAT_LT => { r[reg_a(i,window)] = flag(real(r[reg_b(i,window)]) < real(r[reg_c(i,window)])); },
+            code::FLOAT_LE => { r[reg_a(i,window)] = flag(real(r[reg_b(i,window)]) <= real(r[reg_c(i,window)])); },
+            code::FLOAT_ROUND => { let single: f32 = real(r[reg_b(i,window)]) as f32; r[reg_a(i,window)] = bits(single); },
+            code::FLOAT_OF_S => { r[reg_a(i,window)] = bits(r[reg_b(i,window)]); },
+            code::FLOAT_OF_U => { r[reg_a(i,window)] = bits(r[reg_b(i,window)] as! u64); },
+            code::FLOAT_TO_S => { r[reg_a(i,window)] = truncated(real(r[reg_b(i,window)]),false); },
+            code::FLOAT_TO_U => { r[reg_a(i,window)] = truncated(real(r[reg_b(i,window)]),true); },
             code::LOAD_F32 => {
-                if outside(r[b],room) { break; }
-                r[a] = bits(f32_of_bits(get_32(memory,r[b])));
+                if outside(r[reg_b(i,window)]) { break; }
+                r[reg_a(i,window)] = bits(f32_of_bits(get_32(r[reg_b(i,window)])));
             },
             code::STORE_F32 => {
-                if outside(r[b],room) { break; }
-                set_32(memory,r[b],bits_of_f32(real(r[a]) as f32));
+                if outside(r[reg_b(i,window)]) { break; }
+                set_32(r[reg_b(i,window)],bits_of_f32(real(r[reg_a(i,window)]) as f32));
             },
             _ => { break; },
         }
@@ -552,7 +564,7 @@ fn run(lang: const language::Language&, s: Scanner&, l: sitter::Lexer&, entry: i
     0
 }
 
-inline fn outside(at: i64, room: u64) -> bool { ((at-code::DATA_BASE) as! u64) >= room }
+inline fn outside(at: i64) -> bool { ((at-code::DATA_BASE) as! u64) >= (room as! u64) }
 
 // The immediate of a jump.
 inline fn short(i: u64) -> i64 { ((i << 24) as! i64) >> 44 }
@@ -595,18 +607,18 @@ fn create(lang: const language::Language&, s: Scanner&) {
     s.payload = 0;
     if lang.scan_entries.len == 0 { return; }
     s.free = [0; 64];
-    s.memory.clear();
-    s.memory.resize(code::DATA_BASE,0);
-    s.memory.append(lang.scan_data);
-    s.lexer = (s.memory.len+15) & ~15;
+    fill(memory[code::DATA_BASE..code::DATA_BASE+room+SLACK],0);
+    room = 0;
+    program[..lang.scan_code.len].move_from(lang.scan_code);
+    memory[code::DATA_BASE..code::DATA_BASE+lang.scan_data.len].move_from(lang.scan_data);
+    s.lexer = (code::DATA_BASE+lang.scan_data.len+15) & ~15;
     s.states = s.lexer+code::LEXER_SIZE;
     s.buffer = (s.states+lang.external_states.len+15) & ~15;
     s.stack = s.buffer+BUFFER_SIZE;
     s.heap = s.stack+STACK_SIZE;
-    s.memory.resize(s.heap,0);
     grow(s,s.heap);
-    s.memory[s.states..s.states+lang.external_states.len].move_from(lang.external_states);
-    for i in 6 { set_64(s.memory,s.lexer+code::LEXER_METHODS+i*8,code::NATIVE_BASE+code::LEXER_ADVANCE+i); }
+    memory[s.states..s.states+lang.external_states.len].move_from(lang.external_states);
+    for i in 6 { set_64(s.lexer+code::LEXER_METHODS+i*8,code::NATIVE_BASE+code::LEXER_ADVANCE+i); }
     s.payload = call(lang,s,language::SCAN_CREATE);
 }
 
@@ -614,21 +626,20 @@ fn destroy(lang: const language::Language&, s: Scanner&) {
     if lang.scan_entries.len == 0 || s.failed { return; }
     registers[0] = s.payload;
     let _ = call(lang,s,language::SCAN_DESTROY);
-    s.memory.clear();
 }
 
 // `state` is an external lex state, a row of flags in external_states. A
 // scanner sees the whole table, since some read past the end of a row.
 fn scan(lang: const language::Language&, s: Scanner&, l: sitter::Lexer&, state: i64) -> bool {
     if lang.scan_entries.len == 0 || s.failed { return false; }
-    set_32(s.memory,s.lexer+code::LOOKAHEAD,l.lookahead);
-    set_16(s.memory,s.lexer+code::RESULT_SYMBOL,l.result_symbol);
+    set_32(s.lexer+code::LOOKAHEAD,l.lookahead);
+    set_16(s.lexer+code::RESULT_SYMBOL,l.result_symbol);
     registers[0] = s.payload;
     registers[1] = s.lexer;
     registers[2] = s.states+state*lang.external_token_count;
     let found = run(lang,s,l,lang.scan_entries[language::SCAN_SCAN]);
     if s.failed { return false; }
-    l.result_symbol = get_16(s.memory,s.lexer+code::RESULT_SYMBOL);
+    l.result_symbol = get_16(s.lexer+code::RESULT_SYMBOL);
     found & 255 != 0
 }
 
@@ -640,14 +651,14 @@ fn serialize(lang: const language::Language&, s: Scanner&, out: u8[:]) -> i64 {
     registers[1] = s.buffer;
     let length = call(lang,s,language::SCAN_SERIALIZE) & 0xffffffff;
     if s.failed || length > BUFFER_SIZE { s.failed = true; return 0; }
-    out[..length].move_from(s.memory[s.buffer..s.buffer+length]);
+    out[..length].move_from(memory[s.buffer..s.buffer+length]);
     length
 }
 
 fn deserialize(lang: const language::Language&, s: Scanner&, bytes: const u8[:]) {
     if lang.scan_entries.len == 0 || s.failed { return; }
     let length = min(bytes.len,BUFFER_SIZE);
-    s.memory[s.buffer..s.buffer+length].move_from(bytes[..length]);
+    memory[s.buffer..s.buffer+length].move_from(bytes[..length]);
     registers[0] = s.payload;
     registers[1] = if length > 0 { s.buffer } else { 0 };
     registers[2] = length;
