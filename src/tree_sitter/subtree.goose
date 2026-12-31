@@ -519,7 +519,7 @@ fn summarize_children(f: Forest&, lang: const language::Language&, at: i64) {
             else { cost += COST_PER_SKIPPED_TREE*visible_grandchildren; }
         }
 
-        let has_alias = child_flags & EXTRA == 0 && child_symbol != 0 && aliases.len > 0;
+        let has_alias = child_flags & EXTRA == 0 && child_symbol != 0 && structural < aliases.len;
         let alias = if has_alias { aliases[structural] } else { 0 };
         let shown = if alias != 0 { metadata_flags(lang,alias) | VISIBLE } else { child_flags };
         if shown & VISIBLE != 0 {

@@ -556,7 +556,7 @@ fn valid_counts(lang: const Language&) -> bool {
 
 fn valid_name_table(at: const u32[:], names: const u8[:], count: i64) -> bool {
     if at.len != count+1 || at[0] != 0 || at[count] != names.len { return false; }
-    for i in count { if at[i+1] <= at[i] || names[at[i+1]-1] != 0 { return false; } }
+    for i in count { if at[i+1] <= at[i] || at[i+1] > names.len || names[at[i+1]-1] != 0 { return false; } }
     true
 }
 
@@ -666,7 +666,8 @@ fn valid_lex_modes(lang: const Language&) -> bool {
        (tokens > 0 && lang.external_states.len % tokens != 0) { return false; }
     for state in lang.state_count {
         let mode = lex_mode_for_state(lang,state);
-        if (mode.lex_state >= lang.lex_states && mode.lex_state != NO_LEX_STATE) ||
+        // Error recovery reads tokens in state zero, so it needs a lexer.
+        if (mode.lex_state >= lang.lex_states && (mode.lex_state != NO_LEX_STATE || state == 0)) ||
            (mode.external_lex_state > 0 && (mode.external_lex_state+1)*tokens > lang.external_states.len) ||
            (mode.external_lex_state > 0 && tokens == 0) ||
            (mode.reserved_word_set_id > 0 &&

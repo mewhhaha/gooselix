@@ -13,6 +13,8 @@
 //   cancel                 parse with a deadline that has passed
 //   bench COUNT            time parses from scratch
 //   ebench COUNT           time parses after typing a character
+//   damage FIRST LAST      change tables of the grammar and parse with those
+//                          that are still valid; each number is one change
 //   arenas                 print the size of the storage for trees
 //   verbose                print what is hashed
 import std;
@@ -316,6 +318,67 @@ fn bench(text: const u8[:], count: i64) {
     print("bench ",best/1000," us ",text.len);
 }
 
+// A value near a limit, or any other.
+fn odd_value(old: u64, limit: i64) -> u64 {
+    match random(6) {
+        0 => 0, 1 => 0xffffffffffffffff, 2 => (old as! i64+1) as! u64, 3 => (old as! i64-1) as! u64,
+        4 => random(limit) as u64, _ => old ^ (1 as u64) << random(64),
+    }
+}
+
+fn change_cell<T>(table: T[>..]&) {
+    if table.len == 0 { return; }
+    let at = random(table.len);
+    table[at] = odd_value(table[at] as! u64,lang.state_count) as! T;
+}
+
+fn change_count(value: i64&) { value = odd_value(value as! u64,lang.symbol_count) as! i64; }
+
+// Two of three changes are to the content of a table.
+fn change_language() {
+    let kind = random(6);
+    let wanted = random(if kind == 0 { 18 } else { 33 });
+    var i = 0;
+    if kind == 0 { language::scalars(lang) { value => { if i == wanted { change_count(value); } i += 1; } }; return; }
+    language::sections(lang) { table =>
+        if i == wanted {
+            if kind == 1 && table.len > 0 { let _ = table.pop(); }
+            else if kind == 2 && table.len > 0 { let last = table[table.len-1]; table.push(last); }
+            else { change_cell(table); }
+        }
+        i += 1;
+    };
+}
+
+fn use_language(s: Session&) {
+    let limit = 50*1000000;
+    var first = sitter::Tree {};
+    let parsed = parse(s.text,[],null,first,clock_ns()+limit);
+    if parsed {
+        var text: u8[>..] = [];
+        text.append(s.text);
+        sitter::edit_tree(forest,first,make_edit(text,text.len/3,2,"<("));
+        var second = sitter::Tree {};
+        if parse(text,[],first,second,clock_ns()+limit) { probe(sitter::root_node(forest,second),20,text.len); }
+        sitter::delete_tree(forest,second);
+    }
+    sitter::delete_tree(forest,first);
+}
+
+fn damage(s: Session&, first: i64, last: i64) {
+    var data: u8[>..] = [];
+    language::encode(lang,data);
+    var valid = 0;
+    for change in first..last {
+        seed = (change*2654435761) as! u32;
+        if verbose { print("change ",change); }
+        for _ in 1+random(3) { change_language(); }
+        if language::valid(lang) { valid += 1; use_language(s); }
+        assert(language::decode(lang,data));
+    }
+    print("valid ",valid);
+}
+
 root struct Session {
     text: u8[>..] = [],
     ranges: sitter::Range[>..] = [],
@@ -362,6 +425,9 @@ fn run(s: Session&, tree: sitter::Tree&, name: const u8[:], rest: const u8[:]) {
         digest = BASIS;
         probe(sitter::root_node(forest,tree),number(rest,at),s.text.len);
         say("probe"); hex(digest); print("");
+    } else if name == "damage" {
+        let first = number(rest,at);
+        damage(s,first,number(rest,at));
     } else if name == "arenas" {
         let states = forest.scanner_states.len;
         print("arenas ",forest.nodes.len," ",forest.slots.len," ",states," ",forest.scanner_bytes.len);

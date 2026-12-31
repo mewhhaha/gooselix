@@ -25,6 +25,7 @@ fn run(lang: const language::Language&, l: sitter::Lexer&, first: i64) -> bool {
     let columns = lang.lex_columns[..];
     var state = first;
     var result = false;
+    var left = lang.lex_state_at.len;
     loop {
         let at: i64 = lang.lex_state_at[state];
         let head = code[at];
@@ -38,7 +39,14 @@ fn run(lang: const language::Language&, l: sitter::Lexer&, first: i64) -> bool {
         var class = 0;
         if ch >= 128 { class = wide_class(lang,set,ch); }
         else {
-            let column = if ch > 0 { ch } else if ch < 0 { BAD_COLUMN } else if sitter::eof(l) { EOF_COLUMN } else { 0 };
+            var column = if ch > 0 { ch } else if ch < 0 { BAD_COLUMN } else { 0 };
+            if ch == 0 && sitter::eof(l) {
+                column = EOF_COLUMN;
+                // The input does not go on there. A damaged grammar can
+                // move in a circle.
+                left -= 1;
+                if left < 0 { return result; }
+            }
             class = columns[set*language::LEX_COLUMNS+column];
         }
         let move = code[at+1+class];

@@ -130,8 +130,9 @@ fn is_extra_token(lang: const language::Language&, symbol: i64) -> bool {
 // Wrap the token in an ERROR, together with those skipped before it.
 fn skip_token(p: Parser&, version: i64, lookahead: u64, extend: bool) {
     var error = new_node(p.f,p.lang,language::ERROR_REPEAT,[lookahead],0);
-    if extend {
-        pop_count(p.s,p.f,version,1);
+    if extend { pop_count(p.s,p.f,version,1); }
+    // A damaged grammar can recover without an error to extend.
+    if extend && p.s.slices.len > 0 {
         // If versions with different errors were merged, any one will do.
         let slice = p.s.slices[0];
         for other in p.s.slices[1..] { release_popped(p,other.first,other.past); }
