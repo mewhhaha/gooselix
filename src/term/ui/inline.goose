@@ -128,12 +128,20 @@ fn wrap_gap(text: const u8[:], first: i64, end: i64, prefix: i64, available: i64
         while hint < hints.len && hints[hint].pos < p { hint += 1; }
         let virtual = hint < hints.len && hints[hint].pos == p;
         let ending = if virtual { hints[hint].newline } else { p == end };
-        let after = if virtual && hints[hint].kind != JUMP_LABEL { p }
-                    else if ending { end+1 } else { hx::next_grapheme(text,p,true) };
-        let width_here = if virtual { hint_width(hints[hint],col,tab_width) }
-                         else if ending { 1 } else { hx::grapheme_width(text,p,col,tab_width,after) };
-        let boundary = if virtual { !hints[hint].word }
-                       else { ending || !hx::char_is_word(hx::char_at(text,p)) };
+        var after = end+1;
+        var width_here = 1;
+        var boundary = true;
+        if virtual {
+            if hints[hint].kind != JUMP_LABEL { after = p; }
+            else if !ending { after = hx::next_grapheme(text,p,true); }
+            width_here = hint_width(hints[hint],col,tab_width);
+            boundary = !hints[hint].word;
+        } else if !ending {
+            let cell = hx::display_cell(text,p,col,tab_width);
+            after = cell.after;
+            width_here = cell.width;
+            boundary = !cell.word;
+        }
         // At a user-specified wrap column, the selectable line ending
         // can occupy the spare cell beyond that column.
         if !(ending && at_text_width && col == available) && col+width_here > available &&

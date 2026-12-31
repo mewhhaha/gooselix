@@ -216,6 +216,38 @@ fn boundary_next(text: const u8[:], state: GraphemeBoundaryCursor&, pos: i64) ->
 // Helix pins unicode-width 0.1.12. This version sums scalar widths and
 // honours emoji presentation sequences. A cluster with zero width still
 // occupies an editable cell. ASCII and line endings always occupy one.
+// The formatter needs three facts about each source grapheme. Share
+// decoding and property lookups for the common single-scalar case.
+// Two GCB=Other scalars break unless GB9c requires more context.
+struct DisplayCell {
+    after: i64, width: i64, word: bool,
+}
+
+inline fn display_cell(text: const u8[:], pos: i64, column: i64, tab_width: i64,
+                       aligned: bool = true) -> DisplayCell {
+    let first = text[pos];
+    if first < 128 && (pos+1 == text.len || text[pos+1] < 128) {
+        let after = if first == '\r' && pos+1 < text.len && text[pos+1] == '\n' { pos+2 } else { pos+1 };
+        return DisplayCell { after, if first == '\t' { tab_width_at(column,tab_width) } else { 1 }, char_is_word(first) };
+    }
+    let ch,next = decode_char(text,pos);
+    let attr = unicode_attrs(ch);
+    if (attr&15) == ucd::GCB_OTHER && (first&192) != 128 {
+        var single = next == text.len || text[next] < 128;
+        if !single {
+            let right = unicode_attrs(char_at(text,next));
+            single = (right&15) == ucd::GCB_OTHER && ((right>>4)&3) != ucd::INCB_CONSONANT;
+        }
+        if single {
+            let category = (attr>>16)&31;
+            let word = ch == '_' || (attr&128) != 0 || (category >= 9 && category <= 11);
+            return DisplayCell { next, max(1,(attr>>13)&3), word };
+        }
+    }
+    let after = next_grapheme(text,pos,aligned);
+    DisplayCell { after, grapheme_width(text,pos,column,tab_width,after), char_is_word(ch) }
+}
+
 fn grapheme_width(text: const u8[:], pos: i64, col: i64, tab_width: i64, after: i64 = -1) -> i64 {
     if pos < 0 || pos >= text.len { return 1; }
     if text[pos] == '\t' { return tab_width_at(col, tab_width); }

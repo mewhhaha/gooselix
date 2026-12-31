@@ -55,6 +55,7 @@ fn utf8_offset_tests() {
 
 fn main() {
     utf8_offset_tests();
+    display_cells();
     upstream_vectors();
     wrap_tests();
     date_tests();
@@ -109,11 +110,38 @@ fn main() {
     print("ok");
 }
 
+fn check_cell(text: const u8[:], start: i64, col: i64) {
+    let cell = hx::display_cell(text,start,col,4);
+    let after = hx::next_grapheme(text,start,true);
+    assert(cell.after == after);
+    assert(cell.width == hx::grapheme_width(text,start,col,4,after));
+    assert(cell.word == hx::char_is_word(hx::char_at(text,start)));
+}
+
+// Compare the combined display path with the three individual operations
+// across every scalar, both with a simple neighbor and in a varied context.
+fn display_cells() {
+    var text: u8[>..] = [];
+    let suffixes = ["a","́","️","‍💻","🇦","क्ष","漢","ᅡ","\n","؀","১","","🙂","한","α","्ष"];
+    for ch in 0x110000 {
+        if ch >= 0xd800 && ch < 0xe000 { continue; }
+        text.clear();
+        push_utf8(text,ch);
+        text.push('_');
+        check_cell(text,0,ch&7);
+        text.pop_n(1);
+        text.append(suffixes[ch%16]);
+        check_cell(text,0,ch&7);
+    }
+    print("2224128 grapheme widths, boundaries and word classifications passed");
+}
+
 fn check_breaks(text: const u8[:], expected: const i64[:]) {
     var p = 0;
     var state = hx::GraphemeBoundaryCursor {};
     for start in expected {
         assert(start == p);
+        check_cell(text,start,p);
         p = hx::next_grapheme(text, p);
         assert(hx::next_grapheme(text,start,true) == p);
         assert(hx::prev_grapheme(text,p,true) == start);
