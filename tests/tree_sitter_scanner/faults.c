@@ -30,6 +30,7 @@ static void run_test(int test) {
     case 16: memset(text, 0, 1 << 30); break;
     case 17: { Link *loop = malloc(sizeof(Link)); loop->next = loop; while (loop) loop = loop->next; break; }
     case 18: say("%d", (int)strlen((const char *)8)); break;
+    case 19: for (int i = 0; i < 1 << 28; i++) text[i] = 1; break;
   }
 }
 static bool run_scan(int test, TSLexer *lexer, const bool *valid_symbols) { return false; }

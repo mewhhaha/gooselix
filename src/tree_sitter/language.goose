@@ -786,7 +786,7 @@ fn valid_instruction(lang: const Language&, i: const code::Instruction&) -> bool
         code::SWITCH => i.target >= 0 && i.target < lang.scan_tables.len-i.b,
         code::ADVANCE => i.a < code::WINDOW && i.b < code::WINDOW,
         code::ENTER => i.imm >= 0,
-        code::BATCH => i.target >= 0 && i.target < code_len,
+        code::BATCH => i.target >= 0 && i.target < code_len && lang.scan_code[i.target].op >= code::STEP_S32 && lang.scan_code[i.target].op < code::PAST_STEP,
         _ => true,
     }
 }

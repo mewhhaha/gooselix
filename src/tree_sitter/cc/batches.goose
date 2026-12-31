@@ -1,31 +1,33 @@
 // Finds the loops of which the machine may run many iterations at once, see
-// ../batch.goose. It is told which path through the loop to expect.
+// ../batch.goose.
 namespace cc;
 import std;
 import tree_sitter.opcodes;
 import tree_sitter.cc.unit;
 import tree_sitter.cc.flow;
 
-// `header` is the first block of the loop, `last` the instruction that jumps
-// back, and `path` has a bit for each jump on the way.
-struct Loop { header: i32, last: i32, path: i32 }
+const NO_WAY = -2;
+
+// The first block of a loop, an instruction that jumps back to it, and the way
+// through it, see code::BATCH.
+struct Loop { header: i32, last: i32, way: i32 }
 
 // Puts a BATCH in front of the first block of such loops. It belongs to that
 // block, so whatever enters the loop comes across it.
 fn mark_batches(f: Flow&) {
     var loops: Loop[>..<] = [];
     for i, at in f.code {
-        if i.op < code::STEP_S32 || i.op >= code::PAST_STEP || i.a != i.b { continue; }
+        if i.op < code::STEP_S32 || i.op >= code::PAST_STEP || i.op == code::STEP_U32_GE_I || i.a != i.b { continue; }
         if is_marked(loops,i.target) { continue; }
-        let path = path_to(f,f.blocks[i.target].first,at,i.target,0,code::MAX_BATCH);
-        if path >= 0 { loops.push(Loop { header: i.target, last: at as i32, path: path as i32 }); }
+        let way = way_back(f,f.blocks[i.target].first,i.target,0,code::MAX_BATCH);
+        if way != NO_WAY { loops.push(Loop { header: i.target, last: at as i32, way: way as i32 }); }
     }
     if loops.len == 0 { return; }
     begin_move(f);
     for b, here in f.blocks {
         begin_block(f);
         for l in loops {
-            if l.header == here { f.next_code.push(code::Instruction { op: code::BATCH, imm: l.path, target: l.last, .. }); }
+            if l.header == here { f.next_code.push(code::Instruction { op: code::BATCH, imm: l.way, target: l.last, .. }); }
         }
         for at in b.first..b.past { emit_copy(f,f.code[at]); }
         end_block(f);
@@ -56,28 +58,27 @@ fn first_after_batch(f: const Flow&, block_number: i64, from: i64) -> i64 {
     if first < f.code.len && f.code[first].op == code::BATCH && f.code[first].target == from { first+1 } else { first }
 }
 
-// The jumps to take from one instruction to another, or -1 if the machine
-// would have to do anything else on the way.
-recursive fn path_to(f: const Flow&, from: i64, last: i64, header: i64, jumps: i64, most: i64) -> i64 {
+// The jumps to take from an instruction on to come back to the header with
+// nothing on the way but what the machine can do for many iterations. SEVERAL if
+// there is more than one way, or NO_WAY.
+recursive fn way_back(f: const Flow&, from: i64, header: i64, jumps: i64, most: i64) -> i64 {
     var at = from;
     for k in most {
-        if at == last { return 0; }
         let i .= f.code[at];
-        if !code::is_regular(i.op) { return -1; }
+        if !code::is_regular(i.op) { return NO_WAY; }
         at += 1;
         if !has_shape(i,code::JUMPS) { continue; }
         let target: i64 = f.blocks[i.target].first;
-        if i.op != code::JUMP {
-            if jumps == code::MAX_BATCH_JUMPS { return -1; }
-            let rest = path_to(f,at,last,header,jumps+1,most-k-1);
-            if rest >= 0 { return rest; }
+        if i.op == code::JUMP {
+            if i.target == header { return 0; }
+            at = target;
+            continue;
         }
-        if i.target == header { return -1; }
-        if i.op != code::JUMP {
-            let rest = path_to(f,target,last,header,jumps+1,most-k-1);
-            return if rest >= 0 { rest | (1 << jumps) } else { -1 };
-        }
-        at = target;
+        if jumps == code::MAX_BATCH_JUMPS { return NO_WAY; }
+        let ahead = way_back(f,at,header,jumps+1,most-k-1);
+        let aside = if ahead == code::SEVERAL { NO_WAY } else if i.target == header { 0 } else { way_back(f,target,header,jumps+1,most-k-1) };
+        if aside == NO_WAY { return ahead; }
+        return if ahead == NO_WAY && aside != code::SEVERAL { aside | (1 << jumps) } else { code::SEVERAL };
     }
-    -1
+    NO_WAY
 }

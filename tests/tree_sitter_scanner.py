@@ -18,8 +18,8 @@ FIXTURES = ROOT / "tests/tree_sitter_scanner"
 # Has the headers of Tree-sitter for scanners.
 HTML = ROOT / "tests/tree_sitter_core/html/src"
 # File, number of tests, number of scanners.
-FEATURES = [("features.c", 12, 4), ("features.cc", 7, 1)]
-FAULTS = 19
+FEATURES = [("features.c", 15, 5), ("features.cc", 7, 1)]
+FAULTS = 20
 
 PRELUDE = '#include "transcript.h"\n'
 UNUSED = "static bool run_scan(int test, TSLexer *lexer, const bool *valid_symbols) { return false; }\n"

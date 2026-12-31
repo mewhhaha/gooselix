@@ -6,8 +6,9 @@
 // and memory accesses, see cc/batches.goose. Whether iterations can be
 // combined is found out here, with the values that the loop starts with.
 //
-// The body is followed twice without any effect. The first time tells what
-// one iteration adds to each register and each fixed place in memory. The
+// The body is followed twice without any effect. The first time tells which way
+// an iteration takes, and what it adds to each register and each fixed place
+// in memory. The
 // second time treats all of these as linear in the number of the iteration.
 // If the body then ends with exactly what the next iteration must start with,
 // that holds for all iterations by induction, as long as none of them takes
@@ -46,6 +47,8 @@ root struct Batch {
     window: i64 = 0,
     count: i64 = 0,             // iterations that are known to go on
     is_regular: bool = true,
+    is_first: bool = true,      // round of the two
+    path: i64 = 0,              // bit k says whether jump number k is taken
     round: i64 = 0,
     rounds: i64[code::WINDOW] = [0; code::WINDOW],  // in which a value was set
     values: Value[code::WINDOW] = [Value { .. }; code::WINDOW],
@@ -64,7 +67,7 @@ var batch: Batch = Batch { .. };
 // iterations.
 fn run_batch(marker: code::Instruction&, first: i64) -> i64 {
     let last .= program[marker.target & (code::MAX_CODE-1)];
-    let limit = if last.op < code::STEP_S32_I { registers[window+last.c] } else { last.imm };
+    let limit = batch_limit(last,window);
     let count = (limit-registers[window+last.b])/max(last.size,1);
     if count < LEAST_COUNT || count > MEMORY { return 0; }
     batch.window = window;
@@ -78,8 +81,15 @@ fn run_batch(marker: code::Instruction&, first: i64) -> i64 {
     if is_found { batch.count-1 } else { 0 }
 }
 
+// Where the index of a loop stops, by the instruction at its end.
+inline fn batch_limit(last: const code::Instruction&, window: i64) -> i64 {
+    if last.op < code::STEP_S32_I || last.op == code::STEP_U32_LE { registers[window+last.c] } else { last.imm }
+}
+
 fn is_linear(m: Batch&, marker: const code::Instruction&, first: i64) -> bool {
     m.old_cells.clear();
+    m.is_first = true;
+    m.path = 0;
     if !follow(m,marker,first) { return false; }
     for register in m.read {
         let end = m.values[register];
@@ -92,6 +102,7 @@ fn is_linear(m: Batch&, marker: const code::Instruction&, first: i64) -> bool {
         c.step = if c.was_read { c.value.first-c.before } else { 0 };
         m.old_cells.push(c);
     }
+    m.is_first = false;
     if !follow(m,marker,first) { return false; }
     for register in m.read {
         let end .= m.values[register];
@@ -103,8 +114,7 @@ fn is_linear(m: Batch&, marker: const code::Instruction&, first: i64) -> bool {
     true
 }
 
-// Follows the path that the marker describes, once. Bit k of its constant
-// says whether jump number k is taken.
+// Follows one iteration until it goes back to the start of the loop.
 fn follow(m: Batch&, marker: const code::Instruction&, first: i64) -> bool {
     m.round += 1;
     m.is_regular = true;
@@ -116,20 +126,20 @@ fn follow(m: Batch&, marker: const code::Instruction&, first: i64) -> bool {
     var jumps = 0;
     for _ in code::MAX_BATCH {
         let i .= program[pc & (code::MAX_CODE-1)];
-        let is_last = pc == marker.target;
         pc += 1;
-        if i.op == code::JUMP { pc = i.target; continue; }
         // Only saves time.
         if i.op >= code::SEEK && i.op < code::PAST_SEEK { continue; }
-        perform(m,i);
-        if m.is_regular && code::shape(i.op) & code::JUMPS != 0 {
-            let is_taken = is_last || (marker.imm >> jumps) & 1 != 0;
+        var is_taken = i.op == code::JUMP;
+        if !is_taken { perform(m,i); }
+        if !is_taken && m.is_regular && code::shape(i.op) & code::JUMPS != 0 {
+            is_taken = decide(m,i,jumps);
+            if marker.imm != code::SEVERAL && is_taken != ((marker.imm >> jumps) & 1 != 0) { return false; }
             jumps += 1;
-            decide(m,i,is_taken);
-            if is_last { return m.is_regular && m.count >= LEAST_COUNT && i.target == first; }
-            if is_taken { pc = i.target; }
         }
         if !m.is_regular || m.count < LEAST_COUNT { return false; }
+        // Some ends go back to the marker.
+        if is_taken && (i.target == first || i.target == first-1) { return true; }
+        if is_taken { pc = i.target; }
     }
     false
 }
@@ -363,8 +373,9 @@ fn raise(m: Batch&, i: const code::Instruction&) {
 
 // ---- tests ---------------------------------------------------------------
 
-// Limits the count to the iterations in which a jump goes the same way.
-fn decide(m: Batch&, i: const code::Instruction&, is_taken: bool) {
+// Whether jump number k is taken. Limits the count to the iterations in which
+// it goes the same way.
+fn decide(m: Batch&, i: const code::Instruction&, k: i64) -> bool {
     let op: i64 = i.op;
     var relation = -1;
     var other = Value { .. };
@@ -388,10 +399,17 @@ fn decide(m: Batch&, i: const code::Instruction&, is_taken: bool) {
     } else if op == code::PAIR_EQ || op == code::PAIR_NE {
         relation = op-code::PAIR_EQ;
         other = value_of(m,i.c);
-    } else { let _ = give_up(m); return; }
+    } else { let _ = give_up(m); return false; }
     let value = value_of(m,i.a);
+    if m.is_first {
+        let is_taken = compares(relation,value.first,other.first);
+        if is_taken { m.path |= 1 << k; }
+        return is_taken;
+    }
+    let is_taken = (m.path >> k) & 1 != 0;
     // The opposite of a relation is next to it.
     m.count = min(m.count,holds(m,value,if is_taken { relation } else { relation ^ 1 },other));
+    is_taken
 }
 
 // In how many iterations a relation holds before it does not.
@@ -408,7 +426,7 @@ fn holds(m: Batch&, value: Value, relation: i64, other: Value) -> i64 {
     let is_unsigned = relation >= code::IS_LESS_U;
     if value.step == 0 && other.step == 0 { return if compares(relation,a,b) { m.count } else { 0 }; }
     // Large constants are left to the machine.
-    if max(abs(a),abs(b)) > LARGEST || (is_unsigned && min(a,b) < 0) { return 0; }
+    if min(a,b) < -LARGEST || max(a,b) > LARGEST || (is_unsigned && min(a,b) < 0) { return 0; }
     if is_unsigned { m.count = min(while_natural(m,a,value.step),while_natural(m,b,other.step)); }
     let step = value.step-other.step;
     match relation {

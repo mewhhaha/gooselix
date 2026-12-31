@@ -227,12 +227,14 @@ const STEP_64_I = 179;
 const STEP_U32_GE_I = 180;  // the same, with a jump if a >= imm
 const STEP_U32_LE = 181;    // or if a <= c
 const PAST_STEP = 182;
-// Before a loop that ends with one of these: runs iterations at once if that is
-// possible, see batch.goose. `target` is its last instruction. Bit k of imm says
-// whether jump number k is taken. The machine counts in b and c.
+// Before a loop: runs iterations at once if that is possible, see batch.goose.
+// `target` is one of these at an end of the loop, which has the limit. Bit k of
+// imm says whether jump number k is taken, if there is only one way that can be
+// combined. The machine counts in b and c.
 const BATCH = 183;
 const MAX_BATCH = 48;           // instructions of a loop
 const MAX_BATCH_JUMPS = 16;
+const SEVERAL = -1;
 // Moves the index a of a loop over elements ahead to the first one that the
 // loop does something with, but not past the last. The jump back must come
 // next and has the limit. An element is a value of one of the kinds of LOAD, or

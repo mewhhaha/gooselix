@@ -571,8 +571,8 @@ fn simple_code(s: Scanner&, l: sitter::Lexer&, first: i64) -> i64 {
                 let added = i.size as! i8;
                 if outside(at,room) || added == 0 { break; }
                 let missing = registers[window+i.c]-get_64(at);
-                // Otherwise it would go on without end.
-                if missing%added != 0 || missing/added <= 0 { break; }
+                // Otherwise it would go on without end, or for too long.
+                if abs(missing >> 1) > STEPS*64 || missing%added != 0 || missing/added <= 0 { break; }
                 note_write(at);
                 set_64(at,registers[window+i.c]);
                 registers[window+i.a] = registers[window+i.c];
@@ -774,8 +774,7 @@ fn simple_code(s: Scanner&, l: sitter::Lexer&, first: i64) -> i64 {
             // Loops that mostly take other paths are not tried every time.
             code::BATCH => {
                 let last .= program[i.target & (code::MAX_CODE-1)];
-                let limit = if last.op < code::STEP_S32_I { registers[window+last.c] } else { last.imm };
-                if limit-registers[window+last.b] < LEAST_COUNT*last.size { continue; }
+                if batch_limit(last,window)-registers[window+last.b] < LEAST_COUNT*last.size { continue; }
                 if i.c == 0 { break; }
                 program[(pc-1) & (code::MAX_CODE-1)].c -= 1;
             },

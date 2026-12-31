@@ -300,16 +300,122 @@ static void results(void) {
   say("%d:%u\n", counted.kind, counted.name.size);
 }
 
+// Loops of which many iterations can be run at once, and some that only look
+// like it.
+static uint32_t checksum(const void *memory, size_t size) {
+  uint32_t sum = 17;
+  for (size_t i = 0; i < size; i++) sum = (sum ^ ((const uint8_t *)memory)[i]) * 16777619;
+  return sum;
+}
+
+#define CONVERT(from, to, count)                                             \
+  do {                                                                       \
+    from source[300]; to target[300] = {0};                                  \
+    for (int i = 0; i < count; i++) source[i] = (from)(i * 7 - 100);         \
+    for (int i = 0; i < count; i++) target[i] = (to)source[i];               \
+    say("%x ", checksum(target, sizeof(target)));                            \
+  } while (0)
+#define CONVERT_ALL(from, count)                                             \
+  CONVERT(from, uint8_t, count); CONVERT(from, int16_t, count); CONVERT(from, uint32_t, count); CONVERT(from, int64_t, count)
+
+typedef struct { Array(Item) items; uint32_t limit; } Holder;
+
+// The lists that scanners write to their state and read back, with an item of
+// another kind now and then.
+static void keep_items(int count, int other) {
+  Holder h = {array_new(), 0};
+  char buffer[1024];
+  for (int i = 0; i < count; i++) array_push(&h.items, (i % other == other - 1 ? item_of(9) : item_of(i % 5 + 20)));
+  unsigned size = 4;
+  uint16_t written = 0, total = (uint16_t)h.items.size;
+  for (; written < total; written++) {
+    Item item = h.items.contents[written];
+    if (item.kind == 9) {
+      if (size + 2 >= 200) break;
+      buffer[size++] = (char)item.kind;
+      buffer[size++] = (char)item.name.size;
+    } else {
+      if (size + 1 >= 200) break;
+      buffer[size++] = (char)item.kind;
+    }
+  }
+  say("%u %u %x;", written, size, checksum(buffer + 4, size - 4));
+  array_clear(&h.items);
+  unsigned at = 4, i = 0;
+  for (; i < written; i++) {
+    Item item = item_new();
+    item.kind = buffer[at++];
+    if (item.kind == 9) item.name.size = (uint8_t)buffer[at++];
+    array_push(&h.items, item);
+  }
+  for (; i < total; i++) array_push(&h.items, item_new());
+  uint32_t sum = h.items.size;
+  for (i = 0; i < h.items.size; i++) sum = sum * 31 + h.items.contents[i].kind * 7 + h.items.contents[i].name.size;
+  say("%u ", sum);
+  array_delete(&h.items);
+}
+
+// What is written here is read by later iterations.
+static void follow(int count) {
+  uint8_t bytes[320];
+  uint32_t words[320];
+  for (int i = 0; i < 320; i++) { bytes[i] = (uint8_t)(i * 3); words[i] = i; }
+  for (int i = 0; i < count; i++) bytes[i + 1] = bytes[i];
+  say("%x ", checksum(bytes, 320));
+  for (int i = 0; i < count; i++) words[i] = words[i + 1];
+  for (int i = 0; i < count; i++) { words[i + 2] = i; words[i] = 5; }
+  say("%x ", checksum(words, sizeof(words)));
+  Holder h = {array_new(), (uint32_t)count};
+  uint32_t *limit = &h.limit;
+  for (uint32_t i = 0; i < *limit; i++) { h.limit--; words[i] = *limit; }
+  uint32_t total[2] = {0, 1};
+  for (int i = 0; i < count; i++) { total[0] += 3; total[1] += total[0]; }
+  say("%x %u %u %u;", checksum(words, sizeof(words)), h.limit, total[0], total[1]);
+}
+
+// Numbers that wrap around, or never reach the limit.
+static void wrap(int count) {
+  uint8_t bytes[600] = {0};
+  uint8_t low = 200;
+  uint16_t index = 65500;
+  int32_t down = count;
+  int64_t wide = -40;
+  for (int i = 0; i < count; i++) { bytes[i] = low++; }
+  for (int i = 0; i < count; i++) { bytes[300 + (uint16_t)(index - 65500)] = (uint8_t)(index >> 8); index++; }
+  for (int i = 0; i < count; i++) { bytes[down] = (uint8_t)i; down--; }
+  int signs = 0, equal = 0;
+  for (int i = 0; i < count; i++) { if (wide < 0) signs++; if ((uint64_t)wide < 10) equal++; wide++; }
+  say("%x %u %d %d %d;", checksum(bytes, sizeof(bytes)), index, down, signs, equal);
+}
+
+static const int COUNTS[] = {0, 1, 15, 16, 17, 40, 299};
+
+static void conversions(void) {
+  CONVERT_ALL(int8_t, 300); CONVERT_ALL(uint8_t, 90); CONVERT_ALL(int16_t, 300); CONVERT_ALL(uint16_t, 33);
+  CONVERT_ALL(int32_t, 300); CONVERT_ALL(uint32_t, 300); CONVERT_ALL(int64_t, 16);
+  say("\n");
+}
+static void lists(void) {
+  for (int i = 0; i < 7; i++) keep_items(COUNTS[i], 1000);
+  for (int i = 0; i < 7; i++) keep_items(COUNTS[i], 37);
+  for (int i = 0; i < 7; i++) keep_items(COUNTS[i], 3);
+  say("\n");
+}
+static void loops(void) {
+  for (int i = 0; i < 7; i++) { follow(COUNTS[i]); wrap(COUNTS[i]); }
+  say("\n");
+}
+
 static void run_test(int test) {
   void (*const TESTS[])(void) = {integers, reals, records, statics, flow, functions, macros, library, arrays, searches, low_searches,
-                                 results};
+                                 results, conversions, lists, loops};
   TESTS[test]();
 }
 
 // ---- the lexer ---
 
 // 0: a word with mark_end after it, 1: columns, 2: the end of the text,
-// 3: characters above ASCII
+// 3: the methods through pointers, 4: characters above ASCII
 static bool run_scan(int test, TSLexer *lexer, const bool *valid_symbols) {
   if (!valid_symbols[1]) return false;
   lexer->result_symbol = 1;
@@ -328,6 +434,13 @@ static bool run_scan(int test, TSLexer *lexer, const bool *valid_symbols) {
     case 2:
       while (!lexer->eof(lexer)) lexer->advance(lexer, false);
       return lexer->lookahead == 0;
+    case 3: {
+      static void (*step)(TSLexer *, bool), (*mark)(TSLexer *);
+      static uint32_t (*column)(TSLexer *);
+      step = lexer->advance, mark = lexer->mark_end, column = lexer->get_column;
+      for (int i = 0; lexer->lookahead != '\n' && !lexer->eof(lexer); i++) { step(lexer, false); if (i == 2) mark(lexer); }
+      return column(lexer) > 3;
+    }
     default: {
       int wide = 0;
       for (; !lexer->eof(lexer); lexer->advance(lexer, false)) wide += lexer->lookahead > 127;
