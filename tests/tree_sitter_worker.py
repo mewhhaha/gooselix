@@ -27,7 +27,7 @@ SLOTS = {"highlights": 1, "textobjects": 2, "indents": 3, "injections": 4, "rain
 
 
 # The helper gave the positions of ranges in the document, where Helix gives
-# zeros, and sent the rows of captures.
+# zeros, and sent the rows of captures. It read rainbows match by match.
 HELPER_CHANGES = [
     ("uint32_t start[3];", "uint32_t start[1];"),
     (" ||\n            start[1] > start[0] || start[2] > start[0]) exit(4);", ") exit(4);"),
@@ -36,6 +36,9 @@ HELPER_CHANGES = [
     ("        ranges[i].end_point = p;\n", ""),
     ("            number(ts_node_start_point(node).row);\n", ""),
     ("            number(ts_node_end_point(node).row);\n", ""),
+    ("(slot == 1 ? ts_query", "(slot == 1 || slot == 7 ? ts_query"),
+    ("if (slot == 1 && literal", "if ((slot == 1 || slot == 7) && literal"),
+    ("if (slot == 1 && count", "if ((slot == 1 || slot == 7) && count"),
 ]
 
 

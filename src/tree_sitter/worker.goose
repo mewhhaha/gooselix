@@ -486,9 +486,9 @@ var groups: Group[>..] = [];
 // Whether a query is read capture by capture, in the order of the text.
 fn by_capture(slot: i64) -> bool { slot == HIGHLIGHTS || slot == RAINBOWS }
 
-// Write each match, or each capture of the highlights and rainbows in the
-// order of the text. A match with predicates needs its operands every time. Refer back
-// to them unless the match has grown.
+// Write each match, or each capture in the order of the text. A match with
+// predicates needs its operands every time. Refer back to them unless the
+// match has grown.
 fn put_captures(slot: i64, first: i64, past: i64) {
     let q = query::stored(queries, slot);
     put_metadata(q);
