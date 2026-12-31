@@ -50,7 +50,7 @@ fn prepare_filter(m: fuzzy::Matcher&, query: const u8[:]) {
         // smart normalization is appropriate for the entire query.
         m.atoms[0].normalize = true;
         for &c in m.needle {
-            c = hx::simple_case_fold(c);
+            c = fuzzy::case_fold(c);
             if fuzzy::normalize(c) != c { m.atoms[0].normalize = false; }
         }
     }

@@ -18,6 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 # Hash NUL-delimited UTF-8 output (newline-delimited for Nucleo).
 # These are results of the optional reference adapters in core_reference.py.
+MATCHER_MAPPINGS = "4d0590cfb484e67f26bf7088a3b566b856abf71ad5fa95435cf31cc587597bc2"
 COMPLETION_DEBUG = "810ad9fab952c2f96421aa08d7d7accbb25a3ec66b544a4bdc2952aa089120d3"
 EXPECTED = {
     "completion": "722651e90f03905413523f70c28ab58866cc145031598ad396dab4747e6cbe17",
@@ -1053,6 +1054,17 @@ def grammar():
 
 
 # fmt: on
+def matcher_mappings(reference):
+    # Both programs emit only nonidentity pairs, in code point order.
+    command = [ROOT / "build/test_core_fuzzy", "--allow-files", "/", "--allow-env", "*", "--"]
+    actual = subprocess.check_output([*command, "--mappings"])
+    if reference:
+        output = subprocess.check_output([reference[True], "--mappings"])
+        assert output == actual, "Nucleo case folding or normalization differs"
+    assert hashlib.sha256(actual).hexdigest() == MATCHER_MAPPINGS
+    print("1112064 Nucleo folding and normalization pairs passed", flush=True)
+
+
 def batch(name, cases, reference):
     picker = name in ("fuzzy", "paths", "prefix", "ranking", "completion")
     separator = b"\n" if picker else b"\0"
@@ -1123,6 +1135,7 @@ def main():
             from core_reference import compile_adapters
 
             reference = compile_adapters(args.reference_dir.resolve(), Path(tmp))
+        matcher_mappings(reference)
         for name, build in [
             ("wrap", wrap),
             ("wrap_unicode", wrap_unicode),

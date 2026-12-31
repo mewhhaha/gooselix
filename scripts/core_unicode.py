@@ -14,6 +14,7 @@ CACHE = ROOT / "build" / "ucd"
 VERSION = "17.0.0"
 WIDTH_VERSION = "15.1.0"
 LINK_VERSION = "15.1.0"
+NUCLEO_VERSION = "15.0.0"
 COUNT = 0x110000
 GCB = "Other CR LF Control Extend ZWJ Regional_Indicator Prepend SpacingMark L V T LV LVT".split()
 INCB = "None Linker Consonant Extend".split()
@@ -62,6 +63,16 @@ def width_data():
         if vs == "FE0F":
             widths[int(base, 16)] |= 4
     return widths
+
+
+def matcher_identity(simple):
+    """The pinned Nucleo table predates some editor case mappings."""
+    old = {int(cp, 16): [int(target, 16)]
+           for cp, status, target, *_ in read("CaseFolding.txt", NUCLEO_VERSION)
+           if status in {"C", "S"}}
+    if any(simple.get(cp) != target for cp, target in old.items()):
+        raise ValueError("Nucleo requires an explicit folding override")
+    return sorted(simple.keys() - old.keys())
 
 
 def link_folds(simple):
@@ -183,6 +194,8 @@ def write_tables():
                             ("SCRIPT_CODES", [aliases[s] for s in scripts])]:
             array(f, name, [f'"{s}"' for s in names], "const u8[:]", 8)
         write_properties(f, attrs)
+        f.write("// Code points with a simple fold introduced after Unicode 15.0.\n")
+        array(f, "NUCLEO_IDENTITY", matcher_identity(mappings["FOLD"]))
         for name, mapping in mappings.items():
             # Store a negative offset into EXPANSIONS for one-to-many mappings.
             if name == "LINK_FOLD":

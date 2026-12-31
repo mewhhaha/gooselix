@@ -228,7 +228,18 @@ fn ranking() {
     }
 }
 
+fn mappings() {
+    for ch in (0..=0x10ffff).filter_map(char::from_u32) {
+        let folded = nucleo_matcher::chars::to_lower_case(ch);
+        let normalized = nucleo_matcher::chars::normalize(ch);
+        if folded != ch || normalized != ch {
+            println!("{}\t{}\t{}",ch as u32,folded as u32,normalized as u32);
+        }
+    }
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--mappings") { return mappings(); }
     if std::env::args().nth(1).as_deref() == Some("--ranking") { return ranking(); }
     let mut matcher = Matcher::default();
     let paths = std::env::args().nth(1).as_deref() == Some("--path-indices");

@@ -6,6 +6,7 @@ import std;
 import binary;
 import stdx.byte_lanes;
 import core.chars;
+import core.unicode_tables;
 import core.graphemes;
 import core.fuzzy_normalize;
 
@@ -44,6 +45,15 @@ root struct Matcher {
     length: i64 = 0,
 }
 
+// Nucleo 0.3.1 uses Unicode 15.0 simple folding. Keep this local to
+// fuzzy comparisons so regex and editor case conversions stay current.
+fn case_fold(ch: i64) -> i64 {
+    let mapped = hx::simple_case_fold(ch);
+    if mapped == ch || ch < ucd::NUCLEO_IDENTITY[0] { return mapped; }
+    let i = hx::table_index(ucd::NUCLEO_IDENTITY,ch);
+    if i >= 0 && ucd::NUCLEO_IDENTITY[i] == ch { ch } else { mapped }
+}
+
 fn normalize(ch: i64) -> i64 {
     if ch < 192 || ch > 8580 { return ch; }
     return hx::case_mapping(ch,ASCII_SOURCE,ASCII_TARGET);
@@ -51,7 +61,7 @@ fn normalize(ch: i64) -> i64 {
 
 fn classify(ch: i64, paths: bool, display: bool) -> Class {
     if hx::char_is_lowercase(ch) { return Class.Lower; }
-    if hx::simple_case_fold(ch) != ch { return Class.Upper; }
+    if case_fold(ch) != ch { return Class.Upper; }
     if hx::char_is_numeric(ch) { return Class.Number; }
     if ch >= 128 && hx::char_is_alphabetic(ch) { return Class.Letter; }
     if hx::char_is_space(ch) { return Class.Space; }
@@ -112,7 +122,7 @@ fn add_atom(m: Matcher&, raw: const u8[:], syntax: bool) {
             if escaped && ch != ' ' { m.needle.push('\\'); }
             escaped = ch == '\\';
         }
-        if hx::simple_case_fold(ch) != ch { fold = false; }
+        if case_fold(ch) != ch { fold = false; }
         if normalize(ch) != ch { plain = false; }
         m.needle.push(ch);
         p = hx::next_grapheme(raw,p,true);
@@ -505,7 +515,7 @@ fn prepare_one(m: Matcher&, label: const u8[:], atom: Atom) -> bool {
                 slot.attrs = hx::unicode_attrs(ch) as i32;
                 slot.category = class_index(ch,m.paths);
                 let c = if atom.normalize { normalize(ch) } else { ch };
-                slot.folded = (if atom.fold { hx::simple_case_fold(c) } else { c }) as i32;
+                slot.folded = (if atom.fold { case_fold(c) } else { c }) as i32;
             }
             category = slot.category;
             m.chars.push(ch);
@@ -714,7 +724,7 @@ fn score(m: Matcher&, label: const u8[:], trace: bool = false, single_line: bool
             m.normalized.clear();
             for ch in m.chars {
                 let c = if atom.normalize { normalize(ch) } else { ch };
-                m.normalized.push(if atom.fold { hx::simple_case_fold(c) } else { c });
+                m.normalized.push(if atom.fold { case_fold(c) } else { c });
             }
         }
         let needle = m.needle[atom.start..atom.end];

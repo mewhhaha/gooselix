@@ -29,10 +29,24 @@ fn rank_inputs() {
     }
 }
 
+fn mappings() {
+    var output: u8[>..] = [];
+    for ch in 0..0x110000 {
+        if ch >= 0xd800 && ch <= 0xdfff { continue; }
+        let folded = fuzzy::case_fold(ch);
+        let normalized = fuzzy::normalize(ch);
+        if folded != ch || normalized != ch {
+            format(output,ch,"\t",folded,"\t",normalized,"\n");
+        }
+    }
+    write_stdout(output);
+}
+
 fn score_inputs() {
     var lines: u8[>..] = [];
     var matcher = fuzzy::Matcher {};
     let av = args();
+    if av[1] == "--mappings" { mappings(); return; }
     if av[1] == "--ranking" { rank_inputs(); return; }
     matcher.prefer_prefix = av[1] == "--prefix" || av[1] == "--prefix-indices";
     var positions: i64[>..] = [];
@@ -76,7 +90,7 @@ fn unicode_tests() {
         for c,i in reference.chars {
             if c >= 128 { ascii = false; }
             let ch = if atom.normalize { fuzzy::normalize(c) } else { c };
-            assert(m.normalized[i] == (if atom.fold { hx::simple_case_fold(ch) } else { ch }));
+            assert(m.normalized[i] == (if atom.fold { fuzzy::case_fold(ch) } else { ch }));
         }
         assert(bases == ascii && reference.chars.len == m.normalized.len);
     }
