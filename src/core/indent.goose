@@ -123,21 +123,6 @@ fn add_indent_level(base: const u8[:], levels: i64, style: i64, tab_width: i64, 
     }
 }
 
-// Lightweight structural hint for languages without an active indent
-// query. Keep existing indentation as the baseline, compensating for
-// unmatched block delimiters and colon-terminated suites.
-fn indent_delta(text: const u8[:], start: i64, pos: i64, end: i64) -> i64 {
-    let p = trim_space_end(text, start, pos);
-    let q = skip_space(text, pos, end);
-    let before = if p > start { char_before(text, p) } else { -1 };
-    let after = if q < end { char_at(text, q) } else { -1 };
-    let opens = before == '(' || before == '{' || before == '[' || before == ':';
-    let closes = after == ')' || after == '}' || after == ']';
-    if opens && !closes { return 1; }
-    if !opens && closes { return -1; }
-    return 0;
-}
-
 fn render_indentation(text: const u8[:], value: Indentation, style: i64,
                       tab_width: i64, out: u8[>..]&) {
     var base: u8[>..] = [];
@@ -211,12 +196,6 @@ fn indent_newline_in(tree: IndentTree&, text: const u8[:], pos: i64, style: i64,
     if query && query_newline_in(tree,text,pos,style,tab_width,heuristic,out) { return; }
     let start = if line_start_pos >= 0 { line_start_pos } else { line_start(text,pos) };
     let end = if line_end_pos >= 0 { line_end_pos } else { line_end(text,pos) };
-    if query && !tree.ready {
-        let first = skip_space(text,start,end);
-        let delta = indent_delta(text,start,clamp(pos,start,end),end);
-        add_indent_level(text[start..first],delta,style,tab_width,out);
-        return;
-    }
     let levels = indent_level_for_line(text[start..end],tab_width,indent_width(style,tab_width));
     add_indent_level("",levels,style,tab_width,out);
 }
@@ -229,17 +208,13 @@ fn indent_for_newline(text: const u8[:], pos: i64, style: i64, tab_width: i64,
 }
 
 // I and A pass the empty line itself to indent_for_newline. A simple
-// indent uses the current line's existing width, which is zero. Keep the
-// previous-line lexical heuristic only for a missing parser.
+// indent uses the current line's existing width, which is zero.
 fn indent_for_empty_line(text: const u8[:], start: i64, style: i64, tab_width: i64,
                          syntax: bool, out: u8[>..]&, heuristic: const u8[:] = "hybrid",
                          revision: i64 = -1) {
     if !syntax || heuristic == "simple" { return; }
     var tree = IndentTree { revision: revision, .. };
-    if query_newline_in(tree,text,start,style,tab_width,heuristic,out) { return; }
-    if !tree.ready && start > 0 {
-        indent_newline_in(tree,text,prev_grapheme(text,start),style,tab_width,true,out,heuristic);
-    }
+    let _ = query_newline_in(tree,text,start,style,tab_width,heuristic,out);
 }
 
 struct DedentCursor { line: LineCursor = LineCursor {}, pos: i64 = 0, width: i64 = 0 }

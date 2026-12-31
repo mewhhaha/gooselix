@@ -116,19 +116,3 @@ fn captures(text: const u8[:], kind: const u8[:]) -> const Capture[:] {
     let _ = query_ranges(active,text,kind,0,text.len,query_captures,-1,no_ranges,0);
     query_captures[..]
 }
-
-fn objects(text: const u8[:]) -> const Capture[:] {
-    query_captures.clear();
-    var stack: Layer[>..] = [];
-    var spans: Span[>..] = [];
-    if layers(active,text,0,text.len,-1,stack,spans) {
-        for layer in stack {
-            let at = query_captures.len;
-            let base = if at > 0 { query_captures[at-1].group + 1 } else { 0 };
-            if layer_query(layer,spans,text,"textobjects",0,text.len,-1,query_captures) {
-                for j in at..query_captures.len { query_captures[j].group += base; }
-            }
-        }
-    }
-    query_captures[..]
-}

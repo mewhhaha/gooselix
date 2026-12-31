@@ -47,9 +47,11 @@ fn fixture(language: const u8[:], text: const u8[:], root: const u8[:],
     assert(scope_count(text,marks,"variable.parameter",param) >= 2);
     let enclosing = if language == "html" { "rainbow.1" } else { "rainbow.0" };
     assert(scope_count(text,marks,enclosing,"(") >= 1);
-    var hits: hx::Range[>..] = [];
-    hx::object_captures(text,'f',1,hits);
-    assert(hits.len == 1 && text[hx::lo(hits[0])..hx::hi(hits[0])] == function);
+    var seen = false;
+    for c in ts::captures(text,"textobjects") {
+        if c.name == "function.around" { assert(text[c.start..c.end] == function); seen = true; }
+    }
+    assert(seen);
     for kind in ["highlights","textobjects","locals","injections","indents","rainbows","tags"] {
         let cs = ts::captures(text,kind);
         if ts::last_error.len > 0 { print(language,"/",kind," ",ts::last_error); }
@@ -100,7 +102,7 @@ fn incremental() {
     ];
     for text,i in samples {
         var seen = false;
-        for c in ts::objects(text) { if c.name == "test.around" { seen = true; } }
+        for c in ts::captures(text,"textobjects") { if c.name == "test.around" { seen = true; } }
         assert(seen == (i < 3));
         var marks: ts::Mark[>..] = [];
         assert(ts::highlights("python",text,0,text.len,i,0,marks));

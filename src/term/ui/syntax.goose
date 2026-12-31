@@ -35,37 +35,34 @@ struct Lexer {
 }
 
 // A user-defined language without a parser is shown like plain text.
-fn has_syntax(id: i64) -> bool { id == GOOSE_LANGUAGE || syntax::recognized(id) }
+fn has_colors(id: i64) -> bool { id == GOOSE_LANGUAGE || syntax::recognized(id) }
 
-// EditorView::highlight_focused_view_elements. A brace in a string or
-// comment must not close a block in its parent. Ask the same syntax
-// matcher used by motions, but fetch only a branch at the cursor so a
-// redraw never needs the text-object index for the entire document.
+// EditorView::highlight_focused_view_elements. Only a syntax tree can tell
+// that a brace in a string or comment does not close a block in its parent.
+// Fetch a branch at the cursor so a redraw never needs the whole tree.
 fn document_match(f: const Frame&, path: const u8[:], text: const u8[:],
                   at: i64, opts: const Options&) -> i64 {
     if !opts.syntax || at < 0 || at >= text.len || !hx::is_valid_pair(hx::char_at(text,at)) ||
        scope_exact(f.theme,"ui.cursor.match") < 0 { return -1; }
     let id = if opts.language == AUTO_LANGUAGE { syntax::detect(path,text) } else { opts.language };
-    if !has_syntax(id) && !ends_with(path,".goose") { return -1; }
     let language = if id == GOOSE_LANGUAGE { "goose" } else { syntax::language_name(id) };
     var layers: ts::Layer[>..] = [];
     var spans: ts::Span[>..] = [];
-    if ts::available(language) &&
-       ts::layers(language,text,at,hx::next_char(text,at),opts.revision,layers,spans) {
-        var index = hx::layer_for_range(layers,spans,at,at);
-        var raw: ts::Node[>..] = [];
-        var nodes: hx::SyntaxNode[>..] = [];
-        while index >= 0 {
-            raw.clear();
-            nodes.clear();
-            if ts::layer_branch(layers[index],spans,text,raw,at,opts.revision) &&
-               hx::native_tree(text,raw,nodes,true) {
-                return hx::matching_in_tree(text,nodes,at,false);
-            }
-            index = layers[index].parent;
+    if !ts::available(language) ||
+       !ts::layers(language,text,at,hx::next_char(text,at),opts.revision,layers,spans) { return -1; }
+    var index = hx::layer_for_range(layers,spans,at,at);
+    var raw: ts::Node[>..] = [];
+    var nodes: hx::SyntaxNode[>..] = [];
+    while index >= 0 {
+        raw.clear();
+        nodes.clear();
+        if ts::layer_branch(layers[index],spans,text,raw,at,opts.revision) &&
+           hx::native_tree(text,raw,nodes) {
+            return hx::matching_in_tree(text,nodes,at,false);
         }
+        index = layers[index].parent;
     }
-    hx::find_matching_bracket_plaintext(text,at)
+    -1
 }
 
 fn lexer(queries: captures::Index&, path: const u8[:], text: const u8[:],
@@ -480,7 +477,7 @@ fn highlight_document(f: Frame&, path: const u8[:], text: const u8[:], first: i6
     if remember && cached_highlights(f.native_cache,opts.revision,lex.id,show_from,past,
                          opts.rainbow_brackets,f.syntax_spans) { return; }
     if native && native_highlights(f,lex.id,text,show_from,past,opts,remember) { return; }
-    if !has_syntax(lex.id) { return; }
+    if !has_colors(lex.id) { return; }
     if cache.syntax_start > first || cache.syntax_language != lex.id || cache.syntax_generation != ts::generation {
         cache.syntax_generation = ts::generation;
         cache.syntax_start = 0;
@@ -568,7 +565,7 @@ fn highlight_preview(f: Frame&, path: const u8[:], text: const u8[:],
                      rows: const VisualLine[:], opts: const Options&) {
     if !opts.syntax || rows.len == 0 { return; }
     let lex = lexer(f.queries,path,text,opts.language,opts.rainbow_brackets);
-    if !has_syntax(lex.id) { return; }
+    if !has_colors(lex.id) { return; }
     var state = LexicalState {};
     let start = rows[0].line_start;
     var p = max(0,start-4096);

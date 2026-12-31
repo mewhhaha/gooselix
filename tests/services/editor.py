@@ -10,9 +10,10 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import small_grammars
 import terminal
 from save import LANGUAGES
-from cli import Sandbox
+from cli import EXE, Sandbox
 
 
 class Motions(Sandbox):
@@ -993,29 +994,34 @@ templates = [{{ name = "variables", request = "launch", args = {{}} }}]
         self.finish()
         self.transcript("query=ta\n", "query=\n")
 
+    def syntax_symbols(self, text="{}\n", workspace=True):
+        """A JSON document with a grammar that has symbols, in a project of its own."""
+        small_grammars.build(EXE, self.root / "runtime")
+        self.env.update(GOOSELIX_LSP="", GOOSELIX_RUNTIME=str(self.root / "runtime"))
+        if workspace:
+            (self.root / ".git").mkdir()
+            self.file(".ignore", b"runtime/\nignored.json\n")
+        self.source = self.file("main.json", text.encode())
+
     def test_syntax_workspace_symbols(self):
-        self.env["GOOSELIX_LSP"] = ""
-        self.source.write_text("fn alpha() {}\n")
-        (self.root / ".git").mkdir()
-        target = self.file("src/selected.rs", b"fn workspace_hit() {}\n")
-        self.file(".ignore", b"ignored.rs\n")
-        self.file("ignored.rs", b"fn workspace_hidden() {}\n")
+        self.syntax_symbols('{"alpha": 1}\n')
+        target = self.file("src/selected.json", b'{"workspace_hit": 1}\n')
+        self.file("ignored.json", b'{"workspace_hidden": 1}\n')
         self.start(self.source.name)
         self.send(b" S")
         self.expect(b"0/0")
         self.send(b"workspace_(hit|hidden)")
         self.expect(b"workspace_hit")
-        self.send(b"\rcfn selected() {}\x1b[27u:wqa\r")
+        self.send(b"\rcselected\x1b[27u:wqa\r")
         self.finish()
-        self.assertEqual(self.source.read_text(), "fn alpha() {}\n")
-        self.assertEqual(target.read_text(), "fn selected() {}\n")
-        self.assertEqual((self.root / "ignored.rs").read_text(), "fn workspace_hidden() {}\n")
+        self.assertEqual(self.source.read_text(), '{"alpha": 1}\n')
+        self.assertEqual(target.read_text(), "{selected}\n")
+        self.assertEqual((self.root / "ignored.json").read_text(), '{"workspace_hidden": 1}\n')
 
     def test_syntax_workspace_active_file(self):
         # Without a project marker Helix searches open documents only.
-        self.env["GOOSELIX_LSP"] = ""
-        self.source.write_text("fn alpha() {}\n")
-        self.other.write_text("fn alphabet() {}\n")
+        self.syntax_symbols('{"alpha": 1}\n', workspace=False)
+        other = self.file("other.json", b'{"alphabet": 1}\n')
         self.start(self.source.name)
         self.send(b" S")
         self.expect(b"0/0")
@@ -1025,31 +1031,29 @@ templates = [{{ name = "variables", request = "launch", args = {{}} }}]
         self.expect(b"0/0")
         self.send(b"\r")
         self.expect(b"1/1")
-        self.send(b"\rcfn selected() {}\x1b[27u:wq\r")
+        self.send(b"\rcselected\x1b[27u:wq\r")
         self.finish()
-        self.assertEqual(self.source.read_text(), "fn selected() {}\n")
-        self.assertEqual(self.other.read_text(), "fn alphabet() {}\n")
+        self.assertEqual(self.source.read_text(), "{selected}\n")
+        self.assertEqual(other.read_text(), '{"alphabet": 1}\n')
 
     def test_syntax_workspace_register(self):
-        self.env["GOOSELIX_LSP"] = ""
-        self.source.write_text("fn alpha() {}\nfn beta() {}\n")
+        self.syntax_symbols('{"alpha": 1, "beta": 2}\n', workspace=False)
         self.start(self.source.name)
         self.send(b'"z S')
         self.expect(b"0/0")
-        self.send(b"beta %kind function")
+        self.send(b"beta %kind field")
         self.expect(b"1/1")
         self.send(b'\r"z S')
         self.expect(b"0/0")
         self.send(b"\r")
         self.expect(b"1/1")
-        self.send(b"\rcfn selected() {}\x1b[27u:wq\r")
+        self.send(b"\rcselected\x1b[27u:wq\r")
         self.finish()
-        self.assertEqual(self.source.read_text(), "fn alpha() {}\nfn selected() {}\n")
+        self.assertEqual(self.source.read_text(), '{"alpha": 1, selected}\n')
 
     def test_stale_syntax_workspace_location(self):
-        self.env["GOOSELIX_LSP"] = ""
-        (self.root / ".git").mkdir()
-        target = self.file("src/stale.rs", b"fn to_remove() {}\n")
+        self.syntax_symbols()
+        target = self.file("src/stale.json", b'{"to_remove": 1}\n')
         self.start(self.source.name)
         self.send(b" S")
         self.expect(b"0/0")
@@ -1072,41 +1076,24 @@ templates = [{{ name = "variables", request = "launch", args = {{}} }}]
                 return
             self.read(deadline - time.monotonic())
 
-    def large_workspace(self, native):
-        self.env["GOOSELIX_LSP"] = ""
-        if native:
-            runtime = Path(__file__).resolve().parents[2] / "build/ts_check/runtime"
-            if not (runtime / "grammars/rust.tsg").exists():
-                self.skipTest("make test-grammars installs the Rust grammar")
-            self.env["GOOSELIX_RUNTIME"] = str(runtime)
-        else:
-            self.env["GOOSELIX_RUNTIME"] = str(self.root / "no-grammar")
-        (self.root / ".git").mkdir()
-        # A match past 1 MiB must navigate to its definition, even when
-        # there is no installed grammar for the file.
+    def test_large_workspace(self):
+        self.syntax_symbols()
+        # A match past 1 MiB must navigate to its definition.
         padding = b"// " + b"..." * 390000 + b"\n"
-        target = self.file("src/big.rs", padding + b"pub fn BigWorkspaceHit() {}\n")
+        target = self.file("src/big.json", padding + b'{"BigWorkspaceHit": 1}\n')
         self.start(self.source.name)
         self.send(b" S")
         self.expect(b"0/0")
         self.send(b"\x1b[200~bigworkspace\x1b[201~")
         self.wait_tag_rows("1/1", "BigWorkspaceHit")
-        self.send(b"\rcfn selected() {}\x1b[27u:wqa\r")
+        self.send(b"\rcselected\x1b[27u:wqa\r")
         self.finish()
-        self.assertEqual(target.read_bytes(), padding + b"fn selected() {}\n")
-
-    def test_large_workspace_fallback(self):
-        self.large_workspace(False)
-
-    def test_large_workspace_native(self):
-        self.large_workspace(True)
+        self.assertEqual(target.read_bytes(), padding + b"{selected}\n")
 
     def test_workspace_tag_smart_case(self):
-        self.env["GOOSELIX_LSP"] = ""
-        (self.root / ".git").mkdir()
-        self.source.write_text("fn alphaOpen() {}\n")
-        self.file("src/lower.rs", b"fn alphaLower() {}\n")
-        changed = self.file("src/upper.rs", b"// ALPHA\nfn alphaUpper() {}\n")
+        self.syntax_symbols('{"alphaOpen": 1}\n')
+        self.file("src/lower.json", b'{"alphaLower": 1}\n')
+        changed = self.file("src/upper.json", b'// ALPHA\n{"alphaUpper": 1}\n')
         self.start(self.source.name)
         self.send(b" S")
         self.expect(b"0/0")
@@ -1116,43 +1103,39 @@ templates = [{{ name = "variables", request = "launch", args = {{}} }}]
         self.send(b"\x7f" * 5 + b"\x1b[200~alpha\x1b[201~")
         self.wait_tag_rows("3/3", "alphaLower")
         # A cached parse must not survive a change on disk.
-        changed.write_text("fn changedAfterScan() {}\n")
+        changed.write_text('{"changedAfterScan": 1}\n')
         self.send(b"\x7f" * 5 + b"\x1b[200~AfterScan\x1b[201~")
         self.wait_tag_rows("1/1", "changedAfterScan")
         self.send(b"\rccached\x1b[27u:wqa\r")
         self.finish()
-        self.assertEqual(changed.read_text(), "cached\n")
+        self.assertEqual(changed.read_text(), "{cached}\n")
 
     def test_workspace_tag_file_picker_settings(self):
-        self.env["GOOSELIX_LSP"] = ""
+        self.syntax_symbols()
         self.file("config/helix/config.toml", b"[editor.file-picker]\nhidden=false\n"
                   b"deduplicate-links=true\nfollow-symlinks=true\nmax-depth=1\n")
-        (self.root / ".git").mkdir()
-        target = self.file(".hidden.rs", b"fn configuredResult() {}\n")
-        (self.root / "linked.rs").symlink_to(target)
-        self.file("deeper/nested.rs", b"fn configuredNested() {}\n")
-        self.file("ignored.rs", b"fn configuredIgnored() {}\n")
-        self.file(".helix/ignore", b"ignored.rs\n")
+        target = self.file(".hidden.json", b'{"configuredResult": 1}\n')
+        (self.root / "linked.json").symlink_to(target)
+        self.file("deeper/nested.json", b'{"configuredNested": 1}\n')
+        self.file("skipped.json", b'{"configuredIgnored": 1}\n')
+        self.file(".helix/ignore", b"skipped.json\n")
         self.start(self.source.name)
         self.send(b" S")
         self.expect(b"0/0")
         self.send(b"\x1b[200~configured\x1b[201~")
-        self.wait_tag_rows("1/1", "configuredResult", ".hidden.rs")
+        self.wait_tag_rows("1/1", "configuredResult", ".hidden.json")
         self.send(b"\rccorrect\x1b[27u:wqa\r")
         self.finish()
-        self.assertEqual(target.read_text(), "correct\n")
+        self.assertEqual(target.read_text(), "{correct}\n")
 
     def test_workspace_tag_cancellation(self):
         # A parser which stops reading must not stall later queries, even
         # when the source has filled its pipe before parsing could start.
         # The parser waits forever for someone to write its grammar.
-        self.env.update(GOOSELIX_LSP="", GOOSELIX_RUNTIME=str(self.root / "runtime"))
-        (self.root / ".git").mkdir()
-        self.file(".ignore", b"runtime/\n")
+        self.syntax_symbols()
         active = self.file("active.txt", b"open\n")
         self.file("blocked.rs", b"fn delayedTag() {}\n// " + b"x" * (2 * 1024 * 1024))
-        self.file("replacement.py", b"def readyReplacement():\n    pass\n")
-        (self.root / "runtime/grammars").mkdir(parents=True)
+        self.file("replacement.json", b'{"readyReplacement": 1}\n')
         os.mkfifo(self.root / "runtime/grammars/rust.tsg")
         self.start(active.name)
         self.send(b" S")
@@ -1170,9 +1153,8 @@ templates = [{{ name = "variables", request = "launch", args = {{}} }}]
         self.assertEqual(active.read_text(), "openediting\n")
 
     def test_workspace_tag_case_sensitive(self):
-        self.env["GOOSELIX_LSP"] = ""
+        self.syntax_symbols('{"caseHit": 1, "CaseHit": 2}\n')
         self.file("config/helix/config.toml", b"[editor.search]\nsmart-case=false\n")
-        self.source.write_text("fn caseHit() {}\nfn CaseHit() {}\n")
         self.start(self.source.name)
         self.send(b" S")
         self.expect(b"0/0")
@@ -1180,33 +1162,36 @@ templates = [{{ name = "variables", request = "launch", args = {{}} }}]
         self.expect(b"1/1")
         self.send(b"\rcexact\x1b[27u:wq\r")
         self.finish()
-        self.assertEqual(self.source.read_text(), "exact\nfn CaseHit() {}\n")
+        self.assertEqual(self.source.read_text(), '{exact, "CaseHit": 2}\n')
 
-    def test_native_syntax_workspace(self):
-        runtime = Path(__file__).resolve().parents[2] / "build/ts_check/runtime"
-        if not (runtime / "grammars/rust.tsg").exists():
-            self.skipTest("make test-grammars installs the Rust grammar")
-        self.env.update(GOOSELIX_LSP="", GOOSELIX_RUNTIME=str(runtime))
-        (self.root / ".git").mkdir()
-        target = self.file("src/native.rs", b"enum NativeChoice { A, B }\nfn NativeOther() {}\n")
+    def test_syntax_workspace_columns(self):
+        self.syntax_symbols()
+        target = self.file("src/native.json", b'{"NativeChoice": {"A": null}, "NativeOther": 1}\n')
         self.start(self.source.name)
         self.send(b" S")
         self.expect(b"0/0")
-        self.send(b"Native %kind enum %path native")
+        self.send(b"Native %kind struct %path native")
         self.expect(b"1/2")
         self.send(b"\rcchosen\x1b[27u:wqa\r")
         self.finish()
-        self.assertEqual(target.read_text(), "chosen\nfn NativeOther() {}\n")
+        self.assertEqual(target.read_text(), '{chosen, "NativeOther": 1}\n')
 
     def test_local_syntax_symbols(self):
-        self.env["GOOSELIX_LSP"] = ""
-        self.source.write_text("fn alpha() {}\nfn beta() {}\n")
+        self.syntax_symbols('{"alpha": 1, "beta": 2}\n')
         self.start(self.source.name)
         self.send(b" s")
         self.expect(b"beta")
-        self.send(b"beta %kind function\rcfn selected() {}\x1b[27u:wq\r")
+        self.send(b"beta %kind field\rcselected\x1b[27u:wq\r")
         self.finish()
-        self.assertEqual(self.source.read_text(), "fn alpha() {}\nfn selected() {}\n")
+        self.assertEqual(self.source.read_text(), '{"alpha": 1, selected}\n')
+
+    def test_symbols_without_grammar(self):
+        self.env["GOOSELIX_LSP"] = ""
+        self.start(self.source.name)
+        self.send(b" s")
+        self.expect(b"No language server supporting document symbols or syntax info available")
+        self.send(b":q\r")
+        self.finish()
 
     def test_workspace_symbol_columns(self):
         self.begin()

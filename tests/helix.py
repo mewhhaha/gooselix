@@ -13,7 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 CASES = ROOT / "tests" / "helix"
 
 
-def inputs(selector):
+def inputs(selector, runtime=None):
+    """Cases with a "grammar" also record in "plain" what Helix does without it."""
     for fixture in sorted(CASES.rglob("*.jsonl")):
         path = str(fixture.relative_to(CASES).with_suffix(""))
         for number, line in enumerate(fixture.read_text().splitlines(), 1):
@@ -26,6 +27,8 @@ def inputs(selector):
             keys = ("text", "selections", "index", "status", "error")
             expected = {k: case[k] for k in keys if k in case}
             assert expected
+            if "grammar" in case and not (runtime and (runtime / "grammars" / f"{case['grammar']}.tsg").exists()):
+                expected |= case["plain"]
             yield label, before, expected
 
 
@@ -36,13 +39,15 @@ def main():
     parser.add_argument("--binary", type=Path, default=ROOT / "build" / "test_cases")
     parser.add_argument("--timeout", type=int, default=120)
     args = parser.parse_args()
-    cases = list(inputs(args.select))
+    env = os.environ.copy()
+    runtime = None
+    if "GOOSELIX_RUNTIME" in env:
+        runtime = Path(env["GOOSELIX_RUNTIME"]).resolve()
+        env["GOOSELIX_RUNTIME"] = str(runtime)
+    cases = list(inputs(args.select, runtime))
     if not cases:
         parser.error("no matching tests")
     data = b"".join((json.dumps(item, ensure_ascii=False) + "\n").encode() for _, item, _ in cases)
-    env = os.environ.copy()
-    if "GOOSELIX_RUNTIME" in env:
-        env["GOOSELIX_RUNTIME"] = os.path.abspath(env["GOOSELIX_RUNTIME"])
     with tempfile.TemporaryDirectory() as work:
         result = subprocess.run([args.binary.resolve(), "--allow-files", "/", "--allow-env", "*", "--"],
                                 input=data, capture_output=True, timeout=args.timeout, env=env, cwd=work)

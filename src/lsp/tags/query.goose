@@ -4,13 +4,11 @@ namespace svc;
 
 import lsp.diagnostics;
 import loader.walk;
-import core.structure;
 import core.syntax;
 import core.syntax.tree_sitter;
 import core.search.compiler;
 import core.search.matcher;
 import core.search.workspace;
-import lsp.tags.fallback;
 
 var syntax_options = walk::Options { ignore: true, git_ignore: true, .. };
 var syntax_smart_case = true;
@@ -57,7 +55,7 @@ fn tag_match(text: const u8[:], first: i64, past: i64) -> bool {
     hit.start >= 0
 }
 
-fn native_tag_range(matches: const ts::Capture[:], first: i64, past: i64, out: Tag[>..]&) {
+fn tag_range(matches: const ts::Capture[:], first: i64, past: i64, out: Tag[>..]&) {
     var i = 0;
     while i < matches.len {
         let group = matches[i].group;
@@ -85,11 +83,10 @@ fn native_tag_range(matches: const ts::Capture[:], first: i64, past: i64, out: T
     }
 }
 
-fn native_tags(language: const u8[:], text: const u8[:], out: Tag[>..]&) -> bool {
+fn collect_tags(language: const u8[:], text: const u8[:], out: Tag[>..]&) {
     var layers: ts::Layer[>..] = [];
     var spans: ts::Span[>..] = [];
-    if !ts::layers(language, text, 0, text.len, -1, layers, spans) { return false; }
-    var available = false;
+    if !ts::layers(language, text, 0, text.len, -1, layers, spans) { return; }
     var matches: ts::Capture[>..] = [];
     let window = max(4096, min(2 * 1024 * 1024, unix::document_limit() / 256));
     for layer in layers {
@@ -98,28 +95,9 @@ fn native_tags(language: const u8[:], text: const u8[:], out: Tag[>..]&) -> bool
             let past = min(first + window, layer.end);
             matches.clear();
             if !ts::layer_query(layer, spans, text, "tags", first, past, -1, matches) { break; }
-            available = true;
-            native_tag_range(matches, first, past, out);
+            tag_range(matches, first, past, out);
             first = past;
         }
-    }
-    available
-}
-
-fn collect_tags(language: const u8[:], text: const u8[:], out: Tag[>..]&) {
-    if native_tags(language, text, out) || ts::cancelled() { return; }
-    // A build without an installed grammar can still use the structural
-    // scanner. Never parse an inactive file with the focused file's grammar.
-    let previous = ts::active;
-    ts::activate(language);
-    defer { ts::active = previous; }
-    var symbols: hx::Symbol[>..] = [];
-    if text.len > min(1024 * 1024, unix::document_limit() / 512) {
-        tag_fallback::symbols(text, symbols);
-    } else { hx::syntax_symbols(text, symbols); }
-    for s in symbols {
-        let kind = if s.kind == 'f' { 4 } else if s.kind == 't' { 10 } else { 1 };
-        out.push(Tag { kind, s.start, s.end, s.name_start, s.name_end });
     }
 }
 
