@@ -365,7 +365,8 @@ fn run(s: Session&, tree: sitter::Tree&, name: const u8[:], rest: const u8[:]) {
         probe(sitter::root_node(forest,tree),number(rest,at),s.text.len);
         say("probe"); hex(digest); print("");
     } else if name == "arenas" {
-        print("arenas ",forest.nodes.len," ",forest.slots.len," ",forest.scanner_states.len," ",forest.scanner_bytes.len);
+        let states = forest.scanner_states.len;
+        print("arenas ",forest.nodes.len," ",forest.slots.len," ",states," ",forest.scanner_bytes.len);
     } else if name == "bench" { bench(s.text,number(rest,at)); }
     else if name == "ebench" { typing(s.text,number(rest,at)); }
     else { print("unknown ",name); }

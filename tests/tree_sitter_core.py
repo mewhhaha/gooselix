@@ -216,7 +216,8 @@ def compare_sources(args, scratch):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=ROOT / "build/test_parser_core")
-    parser.add_argument("--sources", type=lambda path: Path(path).resolve(), help="directory with grammar sources and tree-house-bindings")
+    parser.add_argument("--sources", type=lambda path: Path(path).resolve(),
+                        help="directory with grammar sources and tree-house-bindings")
     parser.add_argument("--languages", help="names in --sources, separated by commas")
     parser.add_argument("--record", action="store_true")
     parser.add_argument("--scripts", type=int, default=6)

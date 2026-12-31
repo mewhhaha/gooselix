@@ -135,10 +135,6 @@ fn node_child(f: const Forest&, lang: const language::Language&, n: Node, index:
     }
 }
 
-fn node_named_child(f: const Forest&, lang: const language::Language&, n: Node, index: i64) -> Node {
-    node_child(f,lang,n,index,false)
-}
-
 // The visible child that contains a descendant, or null for the descendant
 // of another node.
 recursive fn child_with_descendant(f: const Forest&, lang: const language::Language&, n: Node,

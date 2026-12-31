@@ -74,10 +74,10 @@ C library and compares both directly, for all grammars or those in
 python3 -B tests/tree_sitter_core.py --sources build/ts_all/runtime/grammars/sources
 ```
 
-Four scanners differ on purpose or by accident of memory: `djot` reads
-uninitialized variables, `rst` overwrites the state that it restores, `jsonnet`
-keeps its state in globals across documents, and `earthfile` can loop forever
-in C, where the port gives up.
+A few scanners have undefined results in C. `djot` reads uninitialized
+variables. `jsonnet` keeps its state in globals across documents. On some
+broken input `earthfile` loops forever and `markdown` crashes, where the port
+gives up on the parse.
 
 `python3 -B tests/query_inheritance.py` compares all 1,190 bundled query
 files with the embedded copies and checks 911 custom queries. It preserves
