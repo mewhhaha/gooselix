@@ -10,7 +10,7 @@ import time
 import unittest
 
 from cli import EXE, Sandbox
-from screen import Session
+from screen import Session, children, memory
 
 FIXTURES = Path(__file__).resolve().parent / "tree_sitter_core"
 ROWS, COLUMNS = 24, 80
@@ -98,8 +98,7 @@ class PendingColors(Sandbox):
                 os.kill(worker, number)
 
     def stop(self, session):
-        pid = session.process.pid
-        workers = list(map(int, Path(f"/proc/{pid}/task/{pid}/children").read_text().split()))
+        workers = children(session.process.pid)
         # A stopped child would outlive the editor of a failed test.
         self.addCleanup(self.signal, workers, signal.SIGCONT)
         self.signal(workers, signal.SIGSTOP)
@@ -197,6 +196,118 @@ class PendingColors(Sandbox):
         self.assertTrue(session.wait(lambda: self.color(session, "4],") not in (None, TEXT)))
         session.send(b":q!\r")
         self.assertEqual(session.process.wait(5), 0)
+
+    def colored(self, session, text):
+        self.assertTrue(session.wait(lambda: self.color(session, text) not in (None, TEXT)), text)
+        session.idle()
+
+    def answers(self, session, key, text, limit=1):
+        """Send a key and expect to see TEXT soon, whatever the parsers do."""
+        session.send(key)
+        self.shown(session, text, limit)
+
+    def command(self, pid):
+        with contextlib.suppress(FileNotFoundError, ProcessLookupError):
+            return Path(f"/proc/{pid}/cmdline").read_bytes()
+
+    def asleep(self, pid):
+        """Wait until a process has nothing left to do, or cannot go on."""
+        def used():
+            fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+            return fields[0], fields[11], fields[12]
+
+        last, since = None, time.monotonic()
+        while time.monotonic() - since < 0.1:
+            now = used()
+            if now[0] != "S" or now != last:
+                last, since = now, time.monotonic()
+            time.sleep(0.005)
+
+    def test_worker_stops_within_a_reply(self):
+        # The colors of a screen of long lines do not fit into a socket. A
+        # query covers up to 2 KiB between two visible parts.
+        items = '"a",' * 500
+        long = "".join(f'{{"line_{i}": [{items}2]}}\n' for i in range(200))
+        session = self.open("long.json", long)
+        self.colored(session, "line_1")
+        editor = session.process.pid
+        workers = self.stop(session)
+        self.answers(session, b"100gg", '"line_100"')
+        # The first reply lists the injections. The second has the colors, and
+        # only its first part finds room while the editor does not read.
+        for _ in range(2):
+            session.idle(0.1)
+            os.kill(editor, signal.SIGSTOP)
+            self.signal(workers, signal.SIGCONT)
+            for worker in workers:
+                self.asleep(worker)
+            self.signal(workers, signal.SIGSTOP)
+            os.kill(editor, signal.SIGCONT)
+        # Moving, editing, and commands that need the tree.
+        self.answers(session, b"5j", " 105:1")
+        self.answers(session, b"o", "INS")
+        self.answers(session, b"typed", "typed")
+        session.send(ESCAPE)
+        self.shown(session, "NOR", 1)
+        self.answers(session, b"200gg", '"line_199"')
+        self.answers(session, b"100gg", '"line_99"')
+        self.signal(workers, signal.SIGCONT)
+        self.settles(session, self.undisturbed(long, [b"105gg", b"o", b"typed", ESCAPE, b"200gg", b"100gg"]), "line_99")
+
+    def test_worker_stops_before_a_large_edit(self):
+        # Neither a new source nor a large change fits into the socket.
+        text = document(20000)
+        session = self.open("large.json", text)
+        self.colored(session, "key_3")
+        # No other request may be waiting when the change is sent.
+        session.send(b"%y")
+        self.colored(session, "key_19999")
+        workers = self.stop(session)
+        self.answers(session, b"p", " 40006:2")
+        self.answers(session, b"i", "INS")
+        self.answers(session, b"typed", "typed")
+        session.send(ESCAPE)
+        self.shown(session, "NOR", 1)
+        self.answers(session, b"gg", '"key_3"')
+        # A change of this size starts over with another worker.
+        self.colored(session, "key_3")
+        start = time.monotonic()
+        session.send(b":q!\r")
+        self.assertEqual(session.process.wait(5), 0)
+        self.assertLess(time.monotonic() - start, 1)
+        # Not even a stopped worker outlives the editor. A zombie has no command.
+        self.assertTrue(session.wait(lambda: not any(map(self.command, workers))))
+
+    def test_commands_share_the_wait_for_a_worker(self):
+        session = self.open("stopped.json", document(400))
+        session.idle()
+        self.stop(session)
+        # Each opens a line, which asks the tree for its indentation.
+        start = time.monotonic()
+        for i in range(10):
+            self.type(session, [b"o", b"new_%d" % i, ESCAPE])
+        self.shown(session, "new_9", 1)
+        self.assertLess(time.monotonic() - start, 2.5)
+
+    def test_memory_of_the_editor_and_its_workers(self):
+        # About 63 MiB on x86-64. Tables that each process filled for itself
+        # once took it to 137 MiB.
+        session = self.open("large.json", document(24000))
+        used = []
+
+        def shown(word):
+            used.append(memory(session.process.pid))
+            return self.color(session, word) not in (None, TEXT)
+
+        self.assertTrue(session.wait(lambda: shown("key_3")))
+        session.send(b"12000ggO")
+        for i in range(200):
+            session.send(b"x" if i % 20 else b"\r")
+            session.poll()
+        self.assertTrue(session.wait(lambda: shown("key_12000")))
+        session.idle()
+        self.assertTrue(shown("key_12000"))
+        self.assertLess(max(used), 95)
 
 
 if __name__ == "__main__":

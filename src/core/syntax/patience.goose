@@ -24,7 +24,15 @@ const KEPT_BYTES = 67108864;
 const KEPT_IDLE = 4194304;
 const KEPT_COUNT = 256;
 
-struct Question { key: i64 = 0, slot: i64 = 0, source: i64 = -1, since: i64 = 0 }
+// The rest of a reply follows its first part at once, unless the worker is
+// held up.
+const FLOW_NS = 5000000;
+const SEND_NS = 50000000;
+
+struct Question {
+    key: i64 = 0, slot: i64 = 0, source: i64 = -1, since: i64 = 0,
+    size: i64 = 0, got: i64 = 0,    // bytes of the reply
+}
 
 // Set in the process that draws on a terminal.
 var interactive: bool = false;
@@ -38,6 +46,8 @@ var postponed: bool = false;
 var frame_serial: i64 = 0;
 var waiting_since: i64 = 0;
 var limit_ns: i64 = 0;
+// The time that commands have waited in vain since the last frame or reply.
+var wasted_ns: i64 = 0;
 
 // A frame can need many replies in turn. The next frame starts over, so
 // keep what has arrived until one frame gets through all of them.
@@ -52,6 +62,7 @@ fn begin_frame() {
     pending = false;
     postponed = false;
     waiting_since = 0;
+    wasted_ns = 0;
 }
 
 fn end_frame() {
@@ -145,56 +156,69 @@ fn keep_reply(key: i64) {
     kept.push(Kept { key: key, start: start, end: kept_bytes.len, frame: frame_serial });
 }
 
-fn reply_ready(p: const Parser&, other: i64, timeout: i64) -> i64 {
-    unix::hx_poll(proc::children[p.handle-1].io,other,1,timeout)
-}
-
-// Wait for a reply as long as this frame may.
-fn answered(p: Parser&) -> bool {
-    while true {
+// Wait for the whole reply until the deadline, or as long as its parts keep
+// arriving.
+fn await_until(p: Parser&, deadline: i64) -> Arrival {
+    var until = deadline;
+    loop {
+        let before = p.asked.got;
+        let arrival = collect(p);
+        if arrival != Arrival.Waiting { return arrival; }
         let now = clock_ns();
-        let slow = now > p.asked.since+SLOW_NS;
-        let left = if slow { 0 } else { waiting_since+limit_ns-now };
-        let ready = reply_ready(p,-1,max(0,(left+999999)/1000000));
-        if ready > 0 { return true; }
-        if now > p.asked.since+LOST_NS { discard(p,p.asked.source); return false; }
-        if left <= 0 {
-            stopped = true;
-            pending = true;
-            return false;
-        }
+        if p.asked.got > before { until = max(until,now+FLOW_NS); }
+        if now >= until { return Arrival.Waiting; }
+        let ready = unix::hx_poll(proc::children[p.handle-1].io,cancel_fd,1,(until-now+999999)/1000000);
+        if ready > 0 && (ready & 2) != 0 { return Arrival.Broken; }
     }
-    false
 }
 
-// A command of the terminal gives up on a slow parse without losing it.
-fn answered_until(p: Parser&, deadline: i64) -> bool {
-    while true {
-        let left = deadline-clock_ns();
-        if reply_ready(p,cancel_fd,max(0,(left+999999)/1000000)) > 0 { return true; }
-        if left <= 0 { return false; }
-    }
-    false
+fn await_reply(p: Parser&) -> Arrival {
+    if patient { await_in_frame(p) } else if interactive { await_in_command(p) }
+    else if await_until(p,p.asked.since+REPLY_NS) == Arrival.Complete { Arrival.Complete }
+    else { Arrival.Broken }
+}
+
+fn await_in_frame(p: Parser&) -> Arrival {
+    let arrival = await_until(p,min(p.asked.since+SLOW_NS,waiting_since+limit_ns));
+    if arrival != Arrival.Waiting { return arrival; }
+    if clock_ns() > p.asked.since+LOST_NS { return Arrival.Broken; }
+    stopped = true;
+    pending = true;
+    Arrival.Waiting
+}
+
+// A command of the terminal gives up on a slow parse without losing it. All
+// commands before the next frame share this time, however many parsers they
+// ask, so that a worker that does not answer cannot hold up the keys.
+fn await_in_command(p: Parser&) -> Arrival {
+    let start = clock_ns();
+    let arrival = await_until(p,min(p.asked.since,start-wasted_ns)+PARSE_NS);
+    if arrival == Arrival.Waiting { wasted_ns += clock_ns()-start; }
+    arrival
 }
 
 // Take the reply to an earlier request, so that the parser is free.
 fn settle(p: Parser&) -> bool {
-    if !(if patient { answered(p) } else { answered_until(p,p.asked.since+PARSE_NS) }) { return false; }
+    let arrival = await_reply(p);
+    if arrival == Arrival.Waiting { return false; }
     let key = p.asked.key;
-    if finish(p) && key != 0 { keep_reply(key); }
+    if finish(p,arrival) && key != 0 { keep_reply(key); }
     p.handle > 0
 }
 
 // Whether it is worth drawing a frame again that lacked a reply.
 fn replies_arrived() -> bool {
+    if retired.len > 0 { unix::reap_children(retired); }
     if !pending { return false; }
-    var arrived = postponed;
+    var changed = postponed;
     var busy = false;
     for &p in parsers {
         if p.handle <= 0 || p.asked.since == 0 { continue; }
-        if reply_ready(p,-1,0) > 0 { let _ = settle(p); arrived = true; }
-        else if clock_ns() > p.asked.since+LOST_NS { discard(p,p.asked.source); arrived = true; }
-        else { busy = true; }
+        let key = p.asked.key;
+        let arrival = await_until(p,0);
+        if arrival == Arrival.Waiting && clock_ns() <= p.asked.since+LOST_NS { busy = true; continue; }
+        if finish(p,arrival) && key != 0 { keep_reply(key); }
+        changed = true;
     }
-    arrived || !busy
+    changed || !busy
 }

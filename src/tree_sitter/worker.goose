@@ -189,12 +189,12 @@ fn parse_text(ranges: const sitter::Range[:]) {
 
 // Take a complete source. It can be another document, so nothing of the
 // tree is reused, unless the same text was already parsed from scratch.
-fn replace_text(count: i64, unchanged: bool&) -> bool {
+fn replace_text(count: i64, given: const u8[:], unchanged: bool&) -> bool {
     move_gap(head + tail);
     var old: u8[>..] = [];
     if tree.root != 0 && !patched { old.append(text[..head]); }
     text.clear();
-    if !receive_bytes(text, count) { return false; }
+    if given.len > 0 { text.append(given); } else if !receive_bytes(text, count) { return false; }
     head = count;
     tail = 0;
     unchanged = tree.root != 0 && !patched && old[..] == text[..];
@@ -584,8 +584,8 @@ fn receive_query(slot: i64, size: i64) -> i64, bool {
 }
 
 // Answer one request. False ends the worker, after a malformed request or
-// once the editor has gone.
-fn answer(layered: bool&) -> bool {
+// once the editor has gone. A source that is given does not arrive.
+fn answer(layered: bool&, given: const u8[:] = "") -> bool {
     var request: i64[6] = [0; 6];
     if !receive_numbers(request[..]) { return false; }
     let slot = request[0];
@@ -603,7 +603,7 @@ fn answer(layered: bool&) -> bool {
         let layers = request[5] != 0;
         if layered || layers { sitter::delete_tree(forest, tree); }
         var unchanged = false;
-        if size > MAX_SOURCE || !replace_text(size, unchanged) { return false; }
+        if size > MAX_SOURCE || !replace_text(size, given, unchanged) { return false; }
         if (layered || layers) && !receive_ranges(request[5], ranges) { return false; }
         layered = layers;
         if !unchanged { parse_text(ranges); }
@@ -630,16 +630,19 @@ fn answer(layered: bool&) -> bool {
     send_reply(status)
 }
 
-fn serve(fd: i64) {
+fn serve(fd: i64, source: const u8[:] = "") {
     channel = fd;
     var layered = false;
+    if !answer(layered, source) { return; }
     while answer(layered) {}
 }
 
 // The body of a forked child. It gets the socket to the editor and shares
-// nothing else with it. Diagnostics of a runtime error must not reach the
-// terminal, and a signal can stop it although the editor blocks them.
-fn run(fd: i64, grammar: const u8[:]) {
+// nothing else with it. The first request is in its memory already, as the
+// numbers, the complete source, and the ranges and query in the usual form.
+// Diagnostics of a runtime error must not reach the terminal, and a signal
+// can stop it although the editor blocks them.
+fn run(fd: i64, grammar: const u8[:], numbers: const u8[:], source: const u8[:], rest: const u8[:]) {
     for i in 3 {
         if i == fd { continue; }
         let _ = unix::hx_close(i);
@@ -648,7 +651,9 @@ fn run(fd: i64, grammar: const u8[:]) {
     let _ = unix::hx_signals(0);
     if language::load(lang, grammar) {
         let _ = unix::hx_worker_isolate(fd);
-        serve(fd);
+        inbox.append(numbers);
+        inbox.append(rest);
+        serve(fd, source);
     }
     unix::hx_writer_exit(0);
     abort("parser did not exit");

@@ -135,12 +135,12 @@ fn receive(handle: i64, out: u8[>..]&, limit: i64 = 268435456) -> i64 {
 }
 
 // A worker can watch its requester while a child stalls on a full pipe.
-fn send(handle: i64, data: const u8[:], cancel_fd: i64 = -1) -> bool {
+fn send(handle: i64, data: const u8[:], cancel_fd: i64 = -1, limit_ns: i64 = 5000000000) -> bool {
     if !alive(handle) { return false; }
     let c = children[handle-1];
     var pos = 0;
     var errors: u8[>..] = [];
-    let until = clock_ns()+5000000000;
+    let until = clock_ns()+limit_ns;
     while pos < data.len {
         // A forked child has a packet socket, and reads no more than this.
         let n = unix::hx_send(data[pos..min(pos+32768,data.len)],c.io);
@@ -148,7 +148,7 @@ fn send(handle: i64, data: const u8[:], cancel_fd: i64 = -1) -> bool {
         if n != -11 || clock_ns() >= until { return false; }
         errors.clear();
         if c.err >= 0 { let _ = drain(c.err,errors); }
-        let ready = unix::hx_poll(c.io,cancel_fd,4,50);
+        let ready = unix::hx_poll(c.io,cancel_fd,4,min(50,limit_ns/1000000));
         if cancel_fd >= 0 && ready > 0 && (ready & 2) != 0 { return false; }
     }
     return true;

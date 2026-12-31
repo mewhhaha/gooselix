@@ -7,6 +7,7 @@ import core.syntax;
 import core.line_ending;
 import core.syntax.query;
 import platform.process;
+import platform.worker;
 import platform.linux;
 import stdx.path;
 import loader.grammar;
@@ -17,6 +18,9 @@ import core.syntax.patience;
 const MAX_PAYLOAD = 33554432;
 const MAX_SOURCE = 1073741824;
 const MAX_PARSERS = 6;
+// The socket to a worker has room for this much and a query, so that a send
+// need not wait until the worker reads.
+const MAX_SENT = 131072;
 const PREVIEW_REVISION_BASE = 4611686018427387904;
 const DOCUMENT = 0;
 const INJECTION = 1;
@@ -156,6 +160,11 @@ struct Parser {
 
 var parsers: Parser[>..] = [];
 var reply: u8[>..] = [];
+// Parts of replies that are still incomplete.
+struct Piece { handle: i64, start: i64, end: i64 }
+enum Arrival { Waiting, Complete, Broken }
+var pieces: Piece[>..] = [];
+var arrived: u8[>..] = [];
 var last_error: u8[>..] = [];
 var generation: i64 = 0;
 // In a preview or tag worker, EOF or a replacement cancels a stale query.
@@ -188,7 +197,7 @@ fn invalidate() {
 
 fn shutdown() {
     invalidate();
-    for p in parsers { if p.handle > 0 { proc::close(p.handle); } }
+    for p in parsers { if p.handle > 0 { retire(p.handle); } }
     parsers.clear();
 }
 
@@ -227,17 +236,34 @@ fn available(language: i64) -> bool {
     false
 }
 
-fn start(language: i64) -> i64 {
+// Start a worker on its first request. The child gets the source with the
+// memory of the editor, which would have to wait while it sends a large one.
+fn start_worker(language: i64, header: const u8[:], source: const u8[:], rest: const u8[:]) -> i64 {
     var file: u8[>..] = [];
     if !grammar_path(resolve_grammar(language),file) { return -1; }
+    unix::reap_children(retired);
     var fd: i32[1] = [-1];
     let pid = unix::hx_writer_start(fd[..]);
     if pid < 0 { return pid; }
     if pid == 0 {
         if interactive { tsworker::parse_ns = BACKGROUND_PARSE_NS; }
-        tsworker::run(fd[0],file);
+        tsworker::run(fd[0],file,header,source,rest);
     }
-    return proc::track(proc::Child { pid: pid, io: fd[0], err: -1, .. });
+    let handle = proc::track(proc::Child { pid: pid, io: fd[0], err: -1, .. });
+    // Another process can have left a part of a reply under this number.
+    forget_pieces(handle);
+    handle
+}
+
+// A worker has nothing to save, and one that hangs would not end by itself.
+var retired: i64[>..] = [];
+
+fn retire(handle: i64) {
+    forget_pieces(handle);
+    if !proc::alive(handle) { return; }
+    let pid = proc::children[handle-1].pid;
+    proc::release(handle);
+    unix::retire_child(retired,pid);
 }
 
 fn parser_for(language: const u8[:], role: i64 = DOCUMENT, revision: i64 = -1) -> i64 {
@@ -293,9 +319,10 @@ fn parser_for(language: i64, role: i64 = DOCUMENT, revision: i64 = -1) -> i64 {
         return idle;
     }
     if failed { return -1; }
-    let h = start(language);
+    var file: u8[>..] = [];
+    let installed = grammar_path(resolve_grammar(language),file);
     if id < 0 { id = parsers.len; parsers.push(Parser {}); }
-    if h > 0 && live >= MAX_PARSERS && oldest >= 0 {
+    if installed && live >= MAX_PARSERS && oldest >= 0 {
         // A hover or picker can cycle through many unrelated languages.
         // Recycle a preview before dropping another buffer's syntax tree.
         if role >= TRANSIENT && oldest_preview >= 0 { oldest = oldest_preview; }
@@ -308,12 +335,14 @@ fn parser_for(language: i64, role: i64 = DOCUMENT, revision: i64 = -1) -> i64 {
                 if oldest < 0 || p.used < parsers[oldest].used { oldest = i; }
             }
         }
-        proc::close(parsers[oldest].handle);
+        retire(parsers[oldest].handle);
         parsers[oldest].handle = 0;
         parsers[oldest].asked = Question { .. };
     }
-    parsers[id] = Parser { language: language, role: role, document: document, handle: h, used: clock_ns(), .. };
-    return if h > 0 { id } else { -1 };
+    // The request that needs this parser starts its worker.
+    let handle = if installed { 0 } else { -1 };
+    parsers[id] = Parser { language: language, role: role, document: document, handle: handle, used: clock_ns(), .. };
+    return if installed { id } else { -1 };
 }
 
 fn put_u32(data: u8[>..]&, value: i64) {
@@ -339,38 +368,57 @@ fn bytes(r: Read&) -> const u8[:] {
     reply[r.at-n..r.at]
 }
 
-fn receive(handle: i64) -> bool {
-    reply.clear();
-    let deadline = clock_ns() + REPLY_NS;
+// Take what has arrived for the outstanding request of a parser. A reply can
+// be larger than the socket's buffer, and its worker can stop at any point.
+fn collect(p: Parser&) -> Arrival {
     let limit = min(MAX_PAYLOAD+8,unix::document_limit());
-    var size = -1;
-    while clock_ns() < deadline {
-        let n = proc::receive(handle,reply,limit);
-        if n < 0 { return false; }
-        if size < 0 && reply.len >= 8 {
-            size = 8 + path::number(reply,4,4);
-            if size > limit { return false; }
+    loop {
+        let start = arrived.len;
+        let n = proc::receive(p.handle,arrived);
+        if n < 0 { return Arrival.Broken; }
+        if n == 0 { return Arrival.Waiting; }
+        pieces.push(Piece { handle: p.handle, start: start, end: start+n });
+        if p.asked.size == 0 {
+            if n < 8 { return Arrival.Broken; }
+            p.asked.size = 8+path::number(arrived,start+4,4);
         }
-        if size >= 0 && reply.len >= size { return size == reply.len; }
-        if n == 0 {
-            let ready = unix::hx_poll(proc::children[handle-1].io,cancel_fd,1,25);
-            if ready > 0 && (ready & 2) != 0 { return false; }
-        }
+        p.asked.got += n;
+        if p.asked.size > limit || p.asked.got > p.asked.size { return Arrival.Broken; }
+        if p.asked.got == p.asked.size { return Arrival.Complete; }
     }
-    false
 }
 
-// Read the reply to the outstanding request of a parser. A failure to
+// Move the parts of a reply into REPLY.
+fn assemble(handle: i64) {
+    reply.clear();
+    for piece in pieces { if piece.handle == handle { reply.append(arrived[piece.start..piece.end]); } }
+    forget_pieces(handle);
+}
+
+fn forget_pieces(handle: i64) {
+    var count = 0;
+    for piece in pieces {
+        if piece.handle == handle { continue; }
+        pieces[count] = piece;
+        count += 1;
+    }
+    pieces.pop_n(pieces.len-count);
+    if count == 0 { arrived.clear(); }
+}
+
+// End the outstanding request of a parser with its reply. A failure to
 // parse closes the worker, and anything else only fails this request.
-fn finish(p: Parser&) -> bool {
+fn finish(p: Parser&, arrival: Arrival) -> bool {
     let asked = p.asked;
     let flag = 1 << asked.slot;
     p.asked = Question { .. };
-    if !receive(p.handle) {
+    if arrival != Arrival.Complete {
         discard(p,asked.source);
         format(last_error,"Unable to parse ",syntax::language_name(p.language)," with Tree-sitter");
         return false;
     }
+    wasted_ns = 0;
+    assemble(p.handle);
     let status = path::number(reply,0,4);
     if status == 0 {
         p.loaded |= flag;
@@ -395,7 +443,7 @@ fn finish(p: Parser&) -> bool {
 }
 
 fn discard(p: Parser&, revision: i64, delay_ns: i64 = RETRY_NS) {
-    proc::close(p.handle);
+    retire(p.handle);
     // The document can have a newer revision by now.
     if p.document >= 0 {
         delay_parser(p.language,p.role,p.document,revision,delay_ns);
@@ -472,6 +520,11 @@ fn advance_document(before: i64, revision: i64, old_size: i64, size: i64, first:
     }
 }
 
+// An idle worker reads at once, and only a broken one lets its socket fill up.
+fn post(handle: i64, bytes: const u8[:]) -> bool {
+    proc::send(handle,bytes,cancel_fd,if interactive { SEND_NS } else { REPLY_NS })
+}
+
 fn request_ranges(language: i64, text: const u8[:], kind: const u8[:],
            first: i64, past: i64, revision: i64, ranges: const Span[:], base: i64, layer_id: i64 = -1,
            branch_limit: i64 = -1, injected: bool = false) -> bool {
@@ -494,6 +547,23 @@ fn request_ranges(language: i64, text: const u8[:], kind: const u8[:],
     }
     let flag = 1 << id;
     if (p.unavailable & flag) != 0 { return false; }
+    // A single immutable injection layer can need highlights, locals,
+    // rainbows, and indentation. The included ranges belong to the same
+    // parsed tree throughout, even if the outer buffer has no revision.
+    let reuse = p.handle > 0 && ((revision >= 0 && p.revision == revision && ranges.len == 0) ||
+                                 (layer_id >= 0 && p.layer_id == layer_id));
+    let change = p.change;
+    var patch = p.handle > 0 && !reuse && p.role == DOCUMENT && p.revision >= 0 &&
+                revision >= 0 && change.revision == revision && change.size == text.len &&
+                ranges.len == 0 && base == 0;
+    let sent = if reuse { 0 } else if patch { text.len-change.tail-change.first } else { text.len+ranges.len*8 };
+    // A new worker does not know the old text and has no queries yet.
+    if p.handle > 0 && sent > MAX_SENT {
+        retire(p.handle);
+        p.handle = 0;
+        p.loaded = 0;
+        patch = false;
+    }
     var query: u8[>..] = [];
     if id != 0 && (p.loaded & flag) == 0 {
         if !read_query(syntax::language_name(language),kind,query) {
@@ -501,15 +571,6 @@ fn request_ranges(language: i64, text: const u8[:], kind: const u8[:],
             return false;
         }
     }
-    // A single immutable injection layer can need highlights, locals,
-    // rainbows, and indentation. The included ranges belong to the same
-    // parsed tree throughout, even if the outer buffer has no revision.
-    let reuse = (revision >= 0 && p.revision == revision && ranges.len == 0) ||
-                (layer_id >= 0 && p.layer_id == layer_id);
-    let change = p.change;
-    let patch = !reuse && p.role == DOCUMENT && p.revision >= 0 &&
-                revision >= 0 && change.revision == revision && change.size == text.len &&
-                ranges.len == 0 && base == 0;
     let start = if patch { change.first } else { 0 };
     let end = if patch { text.len-change.tail } else { text.len };
     var header: u8[>..] = [];
@@ -552,9 +613,13 @@ fn request_ranges(language: i64, text: const u8[:], kind: const u8[:],
         put_u32(encoded,span.end - base);
         last = span.end;
     }
-    let handle = p.handle;
-    if !proc::send(handle,header,cancel_fd) || (!reuse && !proc::send(handle,text[start..end],cancel_fd)) ||
-       !proc::send(handle,encoded,cancel_fd) || !proc::send(handle,query,cancel_fd) {
+    encoded.append(query);
+    var ok = false;
+    if p.handle == 0 {
+        p.handle = start_worker(language,header,text,encoded);
+        ok = p.handle > 0;
+    } else { ok = post(p.handle,header) && (reuse || post(p.handle,text[start..end])) && post(p.handle,encoded); }
+    if !ok {
         discard(p,revision);
         format(last_error,"Unable to parse ",syntax::language_name(language)," with Tree-sitter");
         return false;
@@ -568,9 +633,9 @@ fn request_ranges(language: i64, text: const u8[:], kind: const u8[:],
     p.layer_id = layer_id;
     p.revision = if ranges.len == 0 { revision } else { -1 };
     p.asked = Question { key: key, slot: id, source: revision, since: clock_ns() };
-    if patient && !answered(p) { return false; }
-    if !patient && interactive && !reuse && !answered_until(p,p.asked.since+PARSE_NS) { return false; }
-    let ok = finish(p);
+    let arrival = await_reply(p);
+    if arrival == Arrival.Waiting { return false; }
+    ok = finish(p,arrival);
     if ok && key != 0 { keep_reply(key); }
     ok
 }

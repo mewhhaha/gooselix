@@ -191,7 +191,10 @@ fn large_open_preview(f: Frame&, path: const u8[:], text: const u8[:],
         for &parser in ts::parsers {
             if parser.handle > 0 && parser.role == ts::DOCUMENT && parser.language == opts.language &&
                parser.revision == opts.revision && parser.asked.since == 0 {
-                if native_highlights(f,opts.language,text,first,past,opts,true) { return; }
+                ts::be_patient(opts.revision,POPUP_NS);
+                let ok = native_highlights(f,opts.language,text,first,past,opts,true);
+                ts::impatient();
+                if ok { return; }
                 break;
             }
         }
@@ -275,7 +278,9 @@ fn render_preview(f: Frame&, a: Rect, path: const u8[:], text: const u8[:],
     } else if opts.revision < 0 && (prepared < 0 || !preview_styles(f,prepared,rows[first].start,past,opts)) {
         highlight_preview(f,path,text,rows[first..last],opts);
     } else if opts.revision >= 0 {
+        ts::be_patient(opts.revision,POPUP_NS);
         highlight_document(f,path,text,rows[first].line_start,past,cache,opts);
+        ts::impatient();
     }
     if open && f.diagnostics.len > 0 {
         if f.diagnostics.len > 1 { sort(f.diagnostics) { a,b => a.start < b.start }; }

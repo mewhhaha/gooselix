@@ -2,8 +2,10 @@
 
 import base64
 import codecs
+import contextlib
 import fcntl
 import os
+from pathlib import Path
 import pty
 import re
 import select
@@ -203,6 +205,23 @@ class Screen:
             text = "".join(ch for ch, _ in row).rstrip()
             out.append([text, " ".join(r.replace(",-,0,", "") for r in runs)])
         return out
+
+
+def children(pid):
+    with contextlib.suppress(FileNotFoundError, ProcessLookupError):
+        return list(map(int, Path(f"/proc/{pid}/task/{pid}/children").read_text().split()))
+    return []
+
+
+def memory(pid):
+    """Memory of a process and its descendants in MiB. Each page that several
+    of them share counts once."""
+    total = 0
+    with contextlib.suppress(FileNotFoundError, ProcessLookupError):
+        for line in Path(f"/proc/{pid}/smaps_rollup").read_text().splitlines():
+            if line.startswith("Pss:"):
+                total = int(line.split()[1]) / 1024
+    return total + sum(map(memory, children(pid)))
 
 
 def primary_attributes(query):
