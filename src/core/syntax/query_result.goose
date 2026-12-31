@@ -62,8 +62,8 @@ fn append_capture(out: Capture[>..]&, name: const u8[:], start: i64, end: i64,
 
 fn query_ranges(language: i64, text: const u8[:], kind: const u8[:], first: i64, past: i64,
          out: Capture[>..]&, revision: i64, ranges: const Span[:], base: i64, newline: i64 = -1,
-         layer_id: i64 = -1, injected: bool = false, origin: Origin = Origin {}) -> bool {
-    if !request_ranges(language,text,kind,first,past,revision,ranges,base,layer_id,-1,injected,origin) { return false; }
+         layer_id: i64 = -1, injected: bool = false) -> bool {
+    if !request_ranges(language,text,kind,first,past,revision,ranges,base,layer_id,-1,injected) { return false; }
     var names: const u8[:][>..] = [];
     var patterns: Pattern[>..] = [];
     var raw: RawCapture[>..] = [];

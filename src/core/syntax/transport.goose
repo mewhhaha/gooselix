@@ -135,7 +135,6 @@ struct Parser {
 }
 
 var parsers: Parser[>..] = [];
-struct Origin { row: i64 = 0, column: i64 = 0 }
 var reply: u8[>..] = [];
 var last_error: u8[>..] = [];
 var generation: i64 = 0;
@@ -389,7 +388,7 @@ fn advance_document(before: i64, revision: i64, old_size: i64, size: i64, first:
 
 fn request_ranges(language: i64, text: const u8[:], kind: const u8[:],
            first: i64, past: i64, revision: i64, ranges: const Span[:], base: i64, layer_id: i64 = -1,
-           branch_limit: i64 = -1, injected: bool = false, origin: Origin = Origin {}) -> bool {
+           branch_limit: i64 = -1, injected: bool = false) -> bool {
     last_error.clear();
     if cancelled() { return false; }
     let id = slot(kind);
@@ -426,19 +425,12 @@ fn request_ranges(language: i64, text: const u8[:], kind: const u8[:],
     put_u32(header,if id == 0 && branch_limit >= 0 { 2147483648 + min(300000,branch_limit) } else { past });
     put_u32(header,if reuse { 4294967295 } else if patch { 2147483648 + end-start } else { text.len });
     put_u32(header,query.len);
-    // Give embedded parsers absolute document coordinates without
-    // transmitting any source outside this layer. Even a single included
-    // range needs an explicit start when the first token is not byte zero.
-    let shifted = injected && !reuse && base > 0;
+    // tree-house gives each injection explicit ranges, even a single one.
+    // The parser treats their ends differently from the end of a document.
+    let whole = injected && ranges.len == 0;
     var encoded: u8[>..] = [];
-    if shifted {
-        if base > source_limit()-text.len { return false; }
-        put_u32(header,2147483648+max(1,ranges.len));
-        put_u32(encoded,base);
-        put_u32(encoded,origin.row);
-        put_u32(encoded,origin.column);
-        if ranges.len == 0 { put_u32(encoded,0); put_u32(encoded,text.len); }
-    } else { put_u32(header,if reuse { 0 } else { ranges.len }); }
+    if whole && !reuse { put_u32(encoded,0); put_u32(encoded,text.len); }
+    put_u32(header,if reuse { 0 } else if whole { 1 } else { ranges.len });
     if patch {
         // Tree-sitter counts LF rows and byte columns. Both points before
         // the replacement are identical in the old and new snapshots.

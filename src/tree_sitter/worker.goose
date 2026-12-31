@@ -14,9 +14,6 @@
 //   the size of the new text, preceded by five numbers: previous length,
 //   lengths of the unchanged prefix and suffix, and row and byte column of
 //   the start. Only a whole document accepts replacements.
-// - Bit 31 of the range count marks an extract from a larger document. The
-//   byte, row and column where it starts follow the source. All other
-//   offsets, in both directions, count from the start of the extract.
 // - Slot zero asks for nodes. Bit 31 of its last byte asks for the branch
 //   at the first byte instead. The other bits then limit the siblings on
 //   each side, with zero for all.
@@ -65,9 +62,6 @@ var probe = sitter::TreeCursor {};
 var text: u8[>..] = [];
 var head: i64 = 0;
 var tail: i64 = 0;
-// Where the text starts in the whole document. Positions in the tree count
-// from there, so that columns are right.
-var origin: i64 = 0;
 
 // ---- requests ------------------------------------------------------------
 
@@ -166,7 +160,7 @@ fn measure(start: sitter::Point, bytes: const u8[:]) -> sitter::Point {
 // with it. A parse that takes too long leaves no tree.
 fn parse_text(ranges: const sitter::Range[:]) {
     var source = sitter::Source {
-        head: text[..head], tail: text[text.len - tail..], origin: origin,
+        head: text[..head], tail: text[text.len - tail..],
         deadline_ns: clock_ns() + PARSE_NS, ..
     };
     var result = sitter::Tree {};
@@ -244,30 +238,16 @@ fn replace_part(count: i64) -> bool {
     true
 }
 
-// Read the ranges that belong to an embedded language, and where its text
-// starts.
-fn receive_ranges(given: i64, out: sitter::Range[>..]&) -> bool {
-    var at = sitter::Point {};
-    origin = 0;
-    var count = given;
-    if count >= HIGH {
-        var start: i64[3] = [0; 3];
-        if !receive_numbers(start[..]) || start[0] > MAX_SOURCE - head ||
-           start[1] > start[0] || start[2] > start[0] { return false; }
-        origin = start[0];
-        at = sitter::Point { row: start[1] as u32, column: start[2] as u32 };
-        count -= HIGH;
-    }
+// Read the ranges that belong to an embedded language. As in tree-house,
+// each one starts at row and column zero. Scanners see these columns, and
+// the rows count when error recovery compares alternatives.
+fn receive_ranges(count: i64, out: sitter::Range[>..]&) -> bool {
     if count > MAX_REPLY / 24 { return false; }
     var last = 0;
     for _ in count {
         var pair: i64[2] = [0; 2];
         if !receive_numbers(pair[..]) || pair[0] < last || pair[1] < pair[0] || pair[1] > head { return false; }
-        let start = measure(at, text[last..pair[0]]);
-        at = measure(start, text[pair[0]..pair[1]]);
-        out.push(sitter::Range {
-            start_byte: (origin + pair[0]) as u32, end_byte: (origin + pair[1]) as u32, start: start, end: at,
-        });
+        out.push(sitter::Range { start_byte: pair[0] as u32, end_byte: pair[1] as u32 });
         last = pair[1];
     }
     true
@@ -306,8 +286,8 @@ fn put_node(root: sitter::Node, node: sitter::Node, parent: i64, field: i64, chi
         let point = sitter::node_descendant_for_byte_range(forest, lang, root, start, start);
         if !sitter::is_null(point) && sitter::node_start(point) == start && sitter::node_end(forest, point) == end { flags |= 4; }
     } else if follows { flags |= 8; }
-    number(start - origin);
-    number(end - origin);
+    number(start);
+    number(end);
     number(parent);
     number(flags);
     string(sitter::node_type(forest, lang, node));
@@ -476,8 +456,8 @@ fn literal_rejected(q: const query::Query&, match_: const query::Match&, capture
        steps[1].kind != query::PREDICATE_CAPTURE || steps[1].value != capture.index { return false; }
     let name = query::string_value(q, steps[0].value);
     if name != "eq?" && name != "any-of?" { return false; }
-    let start = sitter::node_start(capture.node) - origin;
-    let end = sitter::node_end(forest, capture.node) - origin;
+    let start = sitter::node_start(capture.node);
+    let end = sitter::node_end(forest, capture.node);
     for step, i in steps[2..] {
         if step.kind == query::PREDICATE_DONE { return i > 0; }
         if step.kind != query::PREDICATE_STRING { return false; }
@@ -540,18 +520,15 @@ fn put_group(pattern: i64, given: const query::Capture[:], selected: i64, slot: 
 
 fn put_capture(capture: const query::Capture&, slot: i64) {
     let node = capture.node;
-    let end = sitter::node_end_position(forest, node);
     number(capture.index);
-    number(node.position.bytes - origin);
-    number(end.bytes - origin);
-    number(node.position.row);
-    number(end.row);
+    number(node.position.bytes);
+    number(sitter::node_end(forest, node));
     string(sitter::node_type(forest, lang, node));
     if slot == HIGHLIGHTS || slot == RAINBOWS { number(sitter::node_descendant_count(forest, node)); }
     if slot == RAINBOWS {
         let parent = sitter::node_parent(forest, lang, node);
         let missing = sitter::is_null(parent);
-        number(if missing { 0 } else { sitter::node_start(parent) - origin });
+        number(if missing { 0 } else { sitter::node_start(parent) });
         number(if missing { 0 } else { sitter::node_descendant_count(forest, parent) });
     }
     if slot == INDENT_CHILDREN { put_children(node); }
@@ -563,8 +540,8 @@ fn put_children(node: sitter::Node) {
     var more = sitter::cursor_first_child(forest, lang, walker);
     while more && !full {
         let child = sitter::cursor_node(forest, lang, walker);
-        number(sitter::node_start(child) - origin);
-        number(sitter::node_end(forest, child) - origin);
+        number(sitter::node_start(child));
+        number(sitter::node_end(forest, child));
         number(if sitter::node_is_named(forest, lang, child) { 1 } else { 0 });
         more = sitter::cursor_next_sibling(forest, lang, walker);
     }
@@ -621,11 +598,11 @@ fn answer(layered: bool&) -> bool {
     }
     if tree.root == 0 { status = NO_TREE; }
     if status == OK {
-        if slot == 0 && past >= HIGH { put_branch(first + origin, past - HIGH); }
-        else if slot == 0 { put_nodes(first + origin, past + origin); }
+        if slot == 0 && past >= HIGH { put_branch(first, past - HIGH); }
+        else if slot == 0 { put_nodes(first, past); }
         else if !queries.present[slot] { status = BAD_QUERY; }
         else {
-            put_captures(slot, first + origin, past + origin);
+            put_captures(slot, first, past);
             if cursor.timed_out { status = NO_TREE; }
         }
     }

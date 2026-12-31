@@ -268,8 +268,6 @@ fn injection_coordinates() {
     assert(layers.len == 3);
     let layer = layers[2];
     assert(layer.language == syntax::language_id("javascript") && layer.start == at-9);
-    assert(layers[1].origin.row == 420 && layers[1].origin.column == 9);
-    assert(layer.origin.row == 420 && layer.origin.column == 31);
     var branch: ts::Node[>..] = [];
     assert(ts::layer_branch(layer,spans,text,branch,at,53010));
     var name = false;
@@ -304,9 +302,8 @@ fn large_source() {
     }
     assert(found == 1);
     var injected: ts::Capture[>..] = [];
-    let origin = ts::Origin { row: 0, column: offset };
     assert(ts::query_ranges(syntax::language_id("javascript"),code,"highlights",0,code.len,injected,-1,spans,
-                            offset,-1,-1,true,origin));
+                            offset,-1,-1,true));
     assert(captures == injected);
     ts::shutdown();
 }
