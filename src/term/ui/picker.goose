@@ -282,8 +282,7 @@ fn render_preview(f: Frame&, a: Rect, path: const u8[:], text: const u8[:],
         diagnostic_overlays(f.theme,f.diagnostics,f.syntax_spans,rows[first].start,past);
         sort(f.syntax_spans) { a,b => a.start < b.start };
     }
-    var highlight = get_style(f.theme,"ui.highlight");
-    if highlight == (Style {}) { highlight = get_style(f.theme,"ui.selection"); }
+    let highlight = get_style(f.theme,if scope_index(f.theme,"ui.highlight") >= 0 { "ui.highlight" } else { "ui.selection" });
     for visual,i in rows[first..last] {
         if line >= 0 && visual.line >= line && visual.line <= stop {
             set_style(f,rect(content.x,content.y+i,content.width,1),highlight);

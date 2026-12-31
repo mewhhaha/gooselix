@@ -2693,8 +2693,11 @@ fn test_disjoint_views() {
 fn dump_themes() {
     var theme = tui::Theme {};
     let none: tui::ThemeDirectory[0] = [];
+    var warnings: u8[>..] = [];
+    var err: u8[>..] = [];
     for source in tui::THEME_SOURCES {
-        assert(tui::resolve_theme(theme,source.name,"",false,none));
+        assert(tui::resolve_theme(theme,source.name,"",false,none,warnings,err));
+        assert(warnings.len == 0);
         for &entry in theme.entries {
             let style = entry.style;
             print(source.name,"|",entry.name,"|",style.fg,"|",style.bg,"|",

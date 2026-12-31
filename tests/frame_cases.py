@@ -57,6 +57,23 @@ ESC, TAB, BACKTAB = b"\x1b", b"\t", b"\x1b[Z"
 LONG = {"long.txt": b"short\n" * 30 + b"abc " * 60 + b"end\n" + b"x\n" * 30}
 
 
+SELECTION = '"ui.selection" = { bg = "blue" }\n"ui.text" = "white"\n'
+THEMES = {
+    "incomplete": '"ui.text" = "white"\n',
+    "syntax": '"ui.text" =\n',
+    "orphan": 'inherits = "nothere"\n',
+    "numeric": "inherits = 3\n",
+    "circle": 'inherits = "circle"\n',
+    "colors": SELECTION + '"ui.cursor" = { bg = "#12", modifiers = ["bold", "zip"] }\n"ui.linenr" = 3\n'
+              '"ui.background" = { bg = "black", other = 1 }\n',
+    "palette": SELECTION + '"ui.cursor" = { bg = "mine" }\n"ui.linenr" = "good"\n'
+               '[palette]\nmine = "red"\ngood = "#112233"\n',
+    "nested": SELECTION + '[ui.cursor]\nbg = "red"\n',
+    "child": 'inherits = "dracula"\n"ui.cursor" = { bg = "pink" }\n[palette]\npink = "#00ff00"\n',
+    "sub/theme": SELECTION + '"ui.cursor" = "+7"\n"ui" = { fg = "cyan" }\nrainbow = 1\n',
+}
+
+
 def case(*steps, config="", files=FILES, **options):
     return {"files": files, "config": BASE + config, "steps": list(steps), **options}
 
@@ -140,6 +157,11 @@ CASES = {
     "selected whitespace": case(
         *OPTION_TOUR, config='whitespace.render = { default = "all", tab = "none" }\n'
         'indent-guides = { render = true, rainbow-option = "dim" }\n'),
+    "themes": case(
+        *(step for name in THEMES for step in (f":theme {name}\r".encode(), b"vj", ESC)),
+        b":theme adwaita-dark\r", b"vj", ESC, b":theme catppuccin_latte", ESC, b":theme no\r",
+        themes=THEMES, config='whitespace.render = "all"\nindent-guides.render = true\nbufferline = "always"\n'
+        "cursorline = true\ncursorcolumn = true\nrulers = [30]\ncolor-modes = true\n", size=(18, 70)),
     "invalid settings": case(b"\r", b"x", b":conf\t", config='cursorline = true\nscrolloff = "x"\n'),
     "invalid languages": case(
         b"\r", b"x", b":conf\t", config="cursorline = true\n",

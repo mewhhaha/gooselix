@@ -260,15 +260,17 @@ fn disk_themes() {
     assert(write_file_atomic("build/tui_theme/override/another.toml",
         "inherits = 'custom'\n'ui.menu'.fg = 'accent'\n'ui.menu'.bg = '#112233'"));
     var theme = tui::Theme {};
-    assert(tui::resolve_theme(theme,"another","",false,dirs));
+    var warnings: u8[>..] = [];
+    var err: u8[>..] = [];
+    assert(tui::resolve_theme(theme,"another","",false,dirs,warnings,err));
     assert(tui::get_style(theme,"ui.text").fg == 0xa4a0e8);
     assert(tui::get_style(theme,"keyword").fg == 0xff00ff);
     assert(tui::get_style(theme,"ui.menu").fg == 0xff00ff);
     assert(tui::get_style(theme,"ui.menu").bg == 0x112233);
     assert(write_file_atomic("build/tui_theme/override/bad.toml","inherits='cycle'"));
     assert(write_file_atomic("build/tui_theme/override/cycle.toml","inherits='bad'"));
-    assert(!tui::resolve_theme(theme,"bad","",false,dirs));
-    assert(!tui::resolve_theme(theme,"inline","inherits='../file'",true,dirs));
+    assert(!tui::resolve_theme(theme,"bad","",false,dirs,warnings,err));
+    assert(!tui::resolve_theme(theme,"inline","inherits='../file'",true,dirs,warnings,err));
     assert(theme.name == "another");
 }
 

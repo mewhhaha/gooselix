@@ -490,8 +490,13 @@ missing, empty or symlinked directory.
 
 `XDG_CONFIG_HOME` defaults to `$HOME/.config`. The two default themes are
 built in. A theme can inherit from a same-named file in a lower-priority
-directory. Cycles with no remaining candidate fail before changing the
-active theme. The loader merges palettes before resolving style scopes.
+directory. A missing parent, an inheritance cycle or a syntax error keeps
+the active theme, and `:theme` shows the reason. The loader merges palettes
+before resolving style scopes. Mistakes inside a theme match Helix. One
+invalid palette entry disables the whole palette, an invalid style keeps the
+attributes that precede the mistake in sorted order, and the log names each
+of them. Every top-level key is one scope, so quote dotted names as in
+`"ui.cursor"`. A theme needs `ui.selection`.
 
 Blank cells use `ui.background`. Text adds `ui.text` where characters are
 drawn, so its colors and modifiers leave blank space and status lines

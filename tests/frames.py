@@ -30,6 +30,10 @@ def start(command, case, root):
     config = root / "home/.config/helix"
     config.mkdir(parents=True)
     (config / "config.toml").write_text(case.get("config", ""))
+    for name, text in case.get("themes", {}).items():
+        file = config / "themes" / f"{name}.toml"
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text)
     if "languages" in case:
         (config / "languages.toml").write_text(case["languages"])
     env = {"PATH": os.environ["PATH"], "HOME": str(root / "home"), "LANG": "C.UTF-8",
