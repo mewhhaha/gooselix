@@ -112,3 +112,13 @@ fn real_path(name: const u8[:], out: u8[>..]&) -> bool {
     if out.len == start { out.push('/'); }
     true
 }
+
+// bstr::lines: a newline ends a line, a CR before it belongs to the end.
+fn next_line(text: const u8[:], at: i64&) -> const u8[:] {
+    let start = at;
+    while at < text.len && text[at] != '\n' { at++; }
+    let ended = at < text.len;
+    let end = if ended && at > start && text[at-1] == '\r' { at-1 } else { at };
+    if ended { at++; }
+    text[start..end]
+}

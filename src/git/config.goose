@@ -412,12 +412,14 @@ fn interpolate_path(value: const u8[:], out: u8[>..]&) -> bool {
 }
 
 // A file outside the repository, such as core.excludesFile. Only trusted
-// sections can choose one. An empty value disables the setting.
+// sections can choose one. The second result reports a path that cannot
+// be interpolated. Empty values and missing optional files are not set.
 fn config_path(c: const Config&, key: const u8[:], out: u8[>..]&) -> bool, bool {
     let value,ok = config_string(c,key,true);
-    if !ok { return false,true; }
-    if value.len == 0 { return true,true; }
-    return true,interpolate_path(value,out);
+    if !ok || value.len == 0 || value == ":(optional)" { return false,true; }
+    if !interpolate_path(value,out) { return false,false; }
+    if starts_with(value,":(optional)") && !path::metadata(out).exists { out.clear(); return false,true; }
+    return true,true;
 }
 
 // The user's configuration directory for one of the files Git reads there.
@@ -430,10 +432,14 @@ fn xdg_file(name: const u8[:], out: u8[>..]&) -> bool {
     true
 }
 
-struct IncludeContext { git_dir: const u8[:], branch: const u8[:] }
-root struct IncludeScratch { file: u8[>..] = [], text: u8[>..] = [] }
+root struct IncludeContext {
+    git_dir: u8[>..] = [],
+    branch: u8[>..] = [],
+    file: u8[>..] = [],
+    text: u8[>..] = [],
+}
 
-fn match_git_dir(c: Config&, s: ConfigSection, condition: const u8[:], x: IncludeContext, fold: bool) -> bool, bool {
+fn match_git_dir(c: Config&, s: ConfigSection, condition: const u8[:], x: IncludeContext&, fold: bool) -> bool, bool {
     var name: u8[>..] = [];
     if !interpolate_path(condition,name) { return false,true; }
     var pattern: u8[>..] = [];
@@ -478,7 +484,7 @@ fn match_remote(c: const Config&, condition: const u8[:], from: i64, to: i64) ->
 }
 
 // Return whether the section applies and whether its condition is usable.
-fn include_applies(c: Config&, s: ConfigSection, x: IncludeContext, from: i64, to: i64) -> bool, bool {
+fn include_applies(c: Config&, s: ConfigSection, x: IncludeContext&, from: i64, to: i64) -> bool, bool {
     let name = section_name(c,s);
     if same_name(name,"include") { return !has_subsection(s),true; }
     if !same_name(name,"includeIf") || !has_subsection(s) { return false,true; }
@@ -515,16 +521,15 @@ fn move_sections(c: Config&, at: i64, start: i64) {
 // Follow the directives of the sections from..end. Included sections
 // come right after the one that names them. gix searches remote URLs in
 // the including file, or in the whole configuration at the first level.
-recursive fn resolve_includes(c: Config&, from: i64, search: i64, depth: i64, x: IncludeContext,
-                              scratch: IncludeScratch&) -> bool {
+recursive fn resolve_includes(c: Config&, from: i64, search: i64, depth: i64, x: IncludeContext&) -> bool {
     if depth == INCLUDE_DEPTH {
         c.failure.clear();
         c.failure.append("Too many nested includes in Git configuration");
         return false;
     }
     var i = from;
-    let file .= scratch.file;
-    let text .= scratch.text;
+    let file .= x.file;
+    let text .= x.text;
     while i < c.sections.len {
         let s = c.sections[i];
         let to = if depth == 0 { c.sections.len } else { from };
@@ -552,7 +557,7 @@ recursive fn resolve_includes(c: Config&, from: i64, search: i64, depth: i64, x:
             if read_all(file,text) < 0 { return include_failure(c,s,"Could not read included configuration"); }
             let start = c.sections.len;
             if !parse_config(c,text,file,s.source,s.trusted) { return false; }
-            if !resolve_includes(c,start,from,depth+1,x,scratch) { return false; }
+            if !resolve_includes(c,start,from,depth+1,x) { return false; }
             // A later include of the same section precedes the earlier ones.
             let count = c.sections.len-start;
             move_sections(c,next,start);
@@ -563,7 +568,7 @@ recursive fn resolve_includes(c: Config&, from: i64, search: i64, depth: i64, x:
 }
 
 // GIT_CONFIG_COUNT with its numbered keys and values.
-fn read_environment(c: Config&, x: IncludeContext) -> bool {
+fn read_environment(c: Config&, x: IncludeContext&) -> bool {
     var text: u8[>..] = [];
     if !env("GIT_CONFIG_COUNT",text) { return true; }
     let count,ok = parse_i64(text);
@@ -602,8 +607,7 @@ fn read_environment(c: Config&, x: IncludeContext) -> bool {
         push_entry(c,section,text[k.last+1..],value,false,false);
     }
     c.failure.clear();
-    var scratch = IncludeScratch {};
-    return resolve_includes(c,start,start,0,x,scratch);
+    return resolve_includes(c,start,start,0,x);
 }
 
 // Dedicated variables that gix translates to settings.
@@ -716,9 +720,10 @@ fn load_config(c: Config&, common_dir: const u8[:], git_dir: const u8[:], branch
         path::join(git_dir,"config.worktree",file);
         if !read_config(c,file,ConfigSource.Worktree,trusted) { return false; }
     }
-    let x = IncludeContext { git_dir:git_dir,branch:branch };
-    var scratch = IncludeScratch {};
-    if !resolve_includes(c,0,0,0,x,scratch) || !read_environment(c,x) { return false; }
+    var x = IncludeContext {};
+    x.git_dir.append(git_dir);
+    x.branch.append(branch);
+    if !resolve_includes(c,0,0,0,x) || !read_environment(c,x) { return false; }
     read_overrides(c);
     true
 }
