@@ -116,6 +116,10 @@ CASES = {
     "selected whitespace": case(
         *OPTION_TOUR, config='whitespace.render = { default = "all", tab = "none" }\n'
         'indent-guides = { render = true, rainbow-option = "dim" }\n'),
+    "invalid settings": case(b"\r", b"x", b":conf\t", config='cursorline = true\nscrolloff = "x"\n'),
+    "invalid languages": case(
+        b"\r", b"x", b":conf\t", config="cursorline = true\n",
+        languages='[[language]]\nname = "rust"\nindent = { tab-width = 30, unit = "x" }\n'),
     "statusline": case(
         *OPTION_TOUR, config='color-modes = true\npopup-border = "all"\n'
         'cursor-shape = { insert = "bar", normal = "block", select = "underline" }\n'

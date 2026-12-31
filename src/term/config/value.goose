@@ -14,20 +14,8 @@ import view.clipboard;
 import view.graphics;
 
 fn begin_group(c: Config&, name: const u8[:], value: json::WireNode?, group: i64,
-               sequence: bool, err: u8[>..]&) -> bool {
+               sequence: bool) -> bool {
     if name == "clipboard-provider.custom" {
-        // Option fields can be omitted from a map. In a positional
-        // CommandProvider all four fields have to be present.
-        if sequence {
-            if !rpc::nth(value,3) { return false; }
-        } else {
-            for field in ["yank","paste"] {
-                if !json::member(value,field) {
-                    format(err,"missing field \x60",field,"\x60");
-                    return false;
-                }
-            }
-        }
         c.clipboard = clipboard::Options {};
         c.clipboard.name.append("custom");
         c.clipboard_data.clear();
@@ -36,20 +24,54 @@ fn begin_group(c: Config&, name: const u8[:], value: json::WireNode?, group: i64
     if starts_with(name,"clipboard-provider.custom.") {
         let index = clipboard::action_index(name[26..]);
         if group < 0 || index < 0 { return false; }
-        let command .= if sequence { rpc::first(value) } else { json::member(value,"command") };
-        if !command { err.append("missing field \x60command\x60"); return false; }
         c.clipboard.args[index] = clipboard::Span {};
         return true;
     }
-    if name == "buffer-picker" {
-        if sequence && !rpc::first(value) { return false; }
-        if !sequence && !json::member(value,"start-position") { return false; }
-    }
+    if name == "buffer-picker" && !sequence && !json::member(value,"start-position") { return false; }
     config::reset_group(c,name)
+}
+
+fn elements(value: json::WireNode?) -> i64 {
+    var count = 0;
+    var item .= rpc::first(value);
+    while item { count += 1; item .= item.next; }
+    count
+}
+
+// Option fields can be omitted from a map. A positional sequence has to
+// reach the last field without a default.
+fn complete_sequence(name: const u8[:], value: json::WireNode?, err: u8[>..]&) -> bool {
+    let provider = "clipboard-provider.custom";
+    let required = if name == provider { "CommandProvider with 4 elements" }
+                   else if starts_with(name,provider) { "Command with 2 elements" }
+                   else if name == "buffer-picker" { "BufferPickerConfig with 1 element" } else { "" };
+    let count = elements(value);
+    if required.len == 0 || count >= (if name == provider { 4 } else { 1 }) { return true; }
+    format(err,"invalid length ",count,", expected struct ",required);
+    false
+}
+
+// serde reports an absent field after it has decoded the present ones.
+fn complete_group(name: const u8[:], value: json::WireNode?, sequence: bool, err: u8[>..]&) -> bool {
+    if sequence { return complete_sequence(name,value,err); }
+    let fields = if name == "clipboard-provider.custom" { "yank paste" }
+                 else if starts_with(name,"clipboard-provider.custom.") { "command" } else { "" };
+    if fields.len == 0 { return true; }
+    for field in split(fields,' ') {
+        if !json::member(value,field) { format(err,"missing field \x60",field,"\x60"); return false; }
+    }
+    true
 }
 
 recursive fn write_setting(c: Config&, name: const u8[:], value: json::WireNode?,
                            err: u8[>..]&, depth: i64 = 0, from_toml: bool = false) -> bool {
+    if decode_setting(c,name,value,err,depth,from_toml) { return true; }
+    config::locate_error(name);
+    false
+}
+
+recursive fn decode_setting(c: Config&, name: const u8[:], value: json::WireNode?,
+                            err: u8[>..]&, depth: i64, from_toml: bool) -> bool {
     guard value else { return false; }
     if depth > 4 || name.len >= 512 { return false; }
     if value.val == json::WireValue.Null {
@@ -92,7 +114,7 @@ recursive fn write_setting(c: Config&, name: const u8[:], value: json::WireNode?
             if name == "clipboard-provider" && item && item.key == "custom" && !item.next {
                 return write_setting(c,"clipboard-provider.custom",item,err,depth+1,from_toml);
             }
-            let text,ok = config::unit_variant(value,list,err,from_toml);
+            let text,ok = serde::unit_variant(value,list,err,from_toml);
             if !ok { return false; }
             var ignored: u8[>..] = [];
             return config::option(c,name,"set",text,ignored);
@@ -118,25 +140,31 @@ recursive fn write_setting(c: Config&, name: const u8[:], value: json::WireNode?
     let sequence = rpc::array(value) && name != "gutters";
     let group = if object || sequence { config::group_index(name) } else { -1 };
     if object || (sequence && group >= 0) {
-        if !begin_group(c,name,value,group,sequence,err) { return false; }
+        if !begin_group(c,name,value,group,sequence) { return false; }
         var item .= value.first;
         var child: u8[..512] = "";
         var i = 0;
         while item {
             let key = if sequence { config::member_at(config::GROUPS[group].fields,i) } else { item.key };
+            if sequence && key.len == 0 {
+                format(err,"invalid length ",elements(value),", expected fewer elements in array");
+                return false;
+            }
             if !sequence && config::ignored_member(group,name,key) { item .= item.next; continue; }
             if !config::check_member(group,name,key,err) { return false; }
             if key.len == 0 || name.len+key.len+1 >= child.cap || contains(key,'.') { return false; }
             child.clear();
             format(child,name,".",key);
             if !write_setting(c,child,item,err,depth+1,from_toml) {
-                config::setting_error(child,item,err);
+                config::setting_error(child,item,err,from_toml);
+                // A positional field has no key to name.
+                if sequence { config::invalid_setting.clear(); }
                 return false;
             }
             i += 1;
             item .= item.next;
         }
-        return true;
+        return complete_group(name,value,sequence,err);
     }
     let s,is_text = json::as_string(value);
     if starts_with(name,"auto-pairs.") {

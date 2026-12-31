@@ -790,7 +790,7 @@ fn theme_config_tests() {
     assert(config::load(c,"[theme]\nlight='base16_default'\ndark='default'",err) && c.theme == "default");
     assert(config::load(c,"theme={dark='default',light='base16_default',fallback='ayu_dark'}",err));
     assert(c.theme == "ayu_dark" && c.view.adaptive.light == "base16_default");
-    for invalid in ["theme={dark='default'}","[theme]\nlight='../unsafe'\ndark='default'",
+    for invalid in ["theme={dark='default'}","[theme]\nlight=3\ndark='default'",
                     "theme={dark='a',light='b',extra='c'}","[theme]\nlight='b'"] {
         err.clear();
         assert(!config::load(c,invalid,err) && err.len > 0);

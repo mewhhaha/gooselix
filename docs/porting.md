@@ -270,6 +270,16 @@ tables merge up to depth three. Arrays concatenate within that depth, and
 a matching named table moves to the end of its array after merging.
 A local theme replaces the global one. Both keymaps extend the defaults.
 
+A rejected file is explained in the words of Helix's TOML and Serde
+libraries, including the line, the marked columns and the path of the
+setting. An interactive start prints the explanation, waits for Enter and
+continues with the default configuration or the compiled languages. With
+`--strict` or `--headless` it exits instead. `tests/config_errors.py`
+compares 399 malformed or mistyped files with the text recorded from
+Helix. Two orderings differ. An integer that does not fit in 64 bits is
+reported even if an unknown field precedes it, and a malformed date is
+called an invalid datetime without naming the wrong part.
+
 The workspace trust suite compares 41,818 decisions from 406 lists of
 patterns with `helix_loader::workspace_trust::build_trusted_globs`. It
 also checks 994 decisions and the corresponding on-disk

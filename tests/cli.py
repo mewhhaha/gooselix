@@ -1107,7 +1107,7 @@ file-types = []
             with self.subTest(body=body):
                 self.file("example.toml", body.encode())
                 message = self.invoke("--strict", "--headless", "-c", "example.toml", rc=1)
-                self.assertIn(b"Error loading", message)
+                self.assertIn(b"Bad config: ", message)
         self.file("example.toml", b'[editor]\njump-label-alphabet = "abc"\n[editor.cursor-smear]\nframe-rate = 0')
         self.assertEqual(self.snapshot(":get cursor-smear.frame-rate<ret>", "-c", "example.toml")["status"], "0")
 
@@ -1135,7 +1135,7 @@ scroll-lines = -9_223_372_036_854_775_808
         for value in ["00", "0_0", "0o9", "2__3", "0x-1", "9223372036854775808"]:
             with self.subTest(value=value):
                 file.write_text("editor.scrolloff=" + value)
-                self.assertIn(b"Error loading", self.invoke("--strict", "--headless", rc=1))
+                self.assertIn(b"Bad config: ", self.invoke("--strict", "--headless", rc=1))
 
     def test_integer_settings(self):
         largest = 2**64 - 1
@@ -1495,8 +1495,8 @@ comment-tokens = ["##"]
 
     def test_language_config_errors(self):
         self.file("config/helix/languages.toml", b'[[language]]\nname="rust"\nindent.tab-width=0\n')
-        self.assertIn(b"indent.tab-width", self.invoke("--strict", "--headless", "empty.rs", rc=1))
-        self.assertIn(b"indent.tab-width", self.invoke("--strict", "--health", "rust", rc=1))
+        self.assertIn(b"tab width must be a value from 1 to 16 inclusive\nin `indent.tab-width`", self.invoke("--strict", "--headless", "empty.rs", rc=1))
+        self.assertIn(b"tab width must be a value from 1 to 16 inclusive\nin `indent.tab-width`", self.invoke("--strict", "--health", "rust", rc=1))
 
         for override in (
             b'name="rust"\ncomment-token="!"',
@@ -1548,7 +1548,7 @@ language = [{name='custom', formatter=['cat'], block-comment-tokens=[['(*','*)']
         self.assertEqual(self.snapshot("%<space>C", "x.gx")["text"], "(* text *)\n")
         # A partial later indent replaces the entire previous group.
         self.file("config/gooselix/languages.toml", b"[[language]]\nname='custom'\nindent.unit=' '\n")
-        self.assertIn(b"indent.tab-width", self.invoke("--strict", "--headless", "x.gx", rc=1))
+        self.assertIn(b"missing field `tab-width`\nin `indent`", self.invoke("--strict", "--headless", "x.gx", rc=1))
 
     def test_search_messages(self):
         self.assertEqual(self.snapshot("/a<ret>n", data=b"a b a\n")["status"], "Wrapped around document")

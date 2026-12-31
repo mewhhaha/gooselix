@@ -8,6 +8,21 @@ import core.case_conversion;
 import lsp.jsonrpc;
 import term.config.validation;
 
+// The innermost setting that failed to decode. An untagged enum tries its
+// variants on a copy of the value and reports only the enum itself.
+var invalid_setting: u8[>..] = [];
+
+fn locate_error(name: const u8[:]) {
+    if invalid_setting.len > 0 { return; }
+    for group in ["auto-save","auto-pairs","whitespace.render"] {
+        if starts_with(name,group) { invalid_setting.append(group); return; }
+    }
+    // The variant of an enum is not a field.
+    let custom = "clipboard-provider.custom";
+    if starts_with(name,custom) { format(invalid_setting,"clipboard-provider",name[custom.len..]); }
+    else { invalid_setting.append(name); }
+}
+
 fn field_type(name: const u8[:]) -> const u8[:] {
     var p = name.len;
     while p > 0 && name[p-1] != '.' { p -= 1; }
@@ -19,19 +34,6 @@ fn field_type(name: const u8[:]) -> const u8[:] {
     return ty;
 }
 
-fn unknown(kind: const u8[:], key: const u8[:], list: const u8[:], err: u8[>..]&) {
-    var count = 0;
-    for _ in split(list,' ') { count += 1; }
-    format(err,"unknown ",kind," \x60",key,"\x60, expected ");
-    if count > 2 { err.append("one of "); }
-    var first = true;
-    for variant in split(list,' ') {
-        if !first { err.append(if count == 2 { " or " } else { ", " }); }
-        format(err,"\x60",variant,"\x60");
-        first = false;
-    }
-}
-
 fn untagged(name: const u8[:], err: u8[>..]&) -> bool {
     if name == "auto-save" || starts_with(name,"auto-save.") {
         err.append("data did not match any variant of untagged enum AutoSaveToml");
@@ -41,12 +43,16 @@ fn untagged(name: const u8[:], err: u8[>..]&) -> bool {
         err.append("data did not match any variant of untagged enum WhitespaceRender");
         return true;
     }
+    if name == "auto-pairs" || starts_with(name,"auto-pairs.") {
+        err.append("data did not match any variant of untagged enum AutoPairConfig");
+        return true;
+    }
     return false;
 }
 
 fn check_member(group: i64, name: const u8[:], key: const u8[:], err: u8[>..]&) -> bool {
     if group >= 0 && GROUPS[group].strict && member_index(GROUPS[group].fields,key) < 0 {
-        if !untagged(name,err) { unknown("field",key,GROUPS[group].fields,err); }
+        if !untagged(name,err) { serde::unknown("field",key,GROUPS[group].fields,err); }
         return false;
     }
     if name == "cursor-shape" && key != "normal" && key != "insert" && key != "select" {
@@ -56,26 +62,7 @@ fn check_member(group: i64, name: const u8[:], key: const u8[:], err: u8[>..]&) 
     return true;
 }
 
-// serde also accepts an externally tagged unit variant, e.g. {"bar":null}.
-// TOML encodes a unit as an empty table or array in the tagged form.
-fn unit_variant(node: json::WireNode?, list: const u8[:], err: u8[>..]&, from_toml: bool) -> const u8[:], bool {
-    let text,is_text = json::as_string(node);
-    if is_text {
-        if member_index(list,text) >= 0 { return text,true; }
-        unknown("variant",text,list,err);
-    } else if rpc::object(node) {
-        let field .= rpc::first(node);
-        if field && !field.next {
-            if member_index(list,field.key) < 0 { unknown("variant",field.key,list,err); }
-            else if from_toml && (rpc::array(field) || rpc::object(field)) && !field.first { return field.key,true; }
-            else if rpc::nonnull(field) { serde::unexpected(field,"unit",err); }
-            else { return field.key,true; }
-        } else { serde::unexpected(node,"map with a single key",err,true); }
-    } else { serde::unexpected(node,"string or map",err); }
-    return "",false;
-}
-
-fn setting_error(name: const u8[:], node: json::WireNode?, err: u8[>..]&) {
+fn setting_error(name: const u8[:], node: json::WireNode?, err: u8[>..]&, from_toml: bool) {
     guard node else { return; }
     if err.len > 0 || untagged(name,err) { return; }
     if name == "buffer-picker" && (rpc::object(node) || rpc::array(node)) {
@@ -83,14 +70,21 @@ fn setting_error(name: const u8[:], node: json::WireNode?, err: u8[>..]&) {
         return;
     }
     if name == "jump-label-alphabet" {
-        err.append("jump-label-alphabet must contain unique characters");
+        let _,is_text = json::as_string(node);
+        if is_text { err.append("jump-label-alphabet must contain unique characters"); }
+        else { serde::unexpected(node,"a string",err); }
+        return;
+    }
+    if name == "gutters" && rpc::array(node) {
+        err.append("Gutter type can only be \x60diagnostics\x60, \x60spacer\x60, \x60line-numbers\x60 or \x60diff\x60.");
         return;
     }
     let ty = field_type(name);
     let list = variants(name);
     if list.len > 0 {
         let text,is_text = json::as_string(node);
-        if is_text { unknown("variant",text,list,err); }
+        if is_text { serde::unknown("variant",text,list,err); }
+        else if from_toml && ty != "DiagnosticFilter" { err.append(serde::NOT_A_VARIANT); }
         else { serde::unexpected(node,if ty == "DiagnosticFilter" { "a string" } else { "string or map" },err); }
         return;
     }
@@ -106,19 +100,25 @@ fn setting_error(name: const u8[:], node: json::WireNode?, err: u8[>..]&) {
         serde::unexpected(node,"a character",err,is_text);
     } else if starts_with(ty,"Vec<") && !rpc::array(node) {
         serde::unexpected(node,"a sequence",err);
-    } else if group_index(name) >= 0 {
+    } else if ty == "CursorShapeConfig" { serde::unexpected(node,"a map",err); }
+    else if group_index(name) >= 0 {
         var label: u8[>..] = [];
         format(label,"struct ",ty);
         serde::unexpected(node,label,err);
     }
 }
 
+const GUTTER_CONFIG = "an array of gutter names or a detailed gutter configuration";
+
 // Decode JSON list elements before converting to the config reader's
 // array form. The detailed gutters.layout field is Vec<GutterType>,
 // whereas the short gutters syntax passes strings through FromStr.
 fn setting_array(name: const u8[:], node: json::WireNode?, raw: u8[>..]&, err: u8[>..]&,
                  from_toml: bool) -> bool {
-    if !rpc::array(node) { serde::unexpected(node,"a sequence",err); return false; }
+    if !rpc::array(node) {
+        serde::unexpected(node,if name == "gutters" { GUTTER_CONFIG } else { "a sequence" },err);
+        return false;
+    }
     let ty = field_type(name);
     var list: u8[>..] = [];
     if ty == "Vec<StatusLineElement>" {
@@ -133,7 +133,7 @@ fn setting_array(name: const u8[:], node: json::WireNode?, raw: u8[>..]&, err: u
     while item {
         if raw.len > 1 { raw.push(','); }
         if list.len > 0 {
-            let text,ok = unit_variant(item,list,err,from_toml);
+            let text,ok = serde::unit_variant(item,list,err,from_toml);
             if !ok { return false; }
             json::format_string(raw,text);
         } else if ty == "Vec<u16>" {

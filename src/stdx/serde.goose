@@ -1,8 +1,10 @@
 // Messages for rejected values in Helix's serde data types. The caller
 // supplies the expected type as it appears in the source deserializer.
 namespace serde;
+import math;
 import stdx.json_tree;
 import stdx.debug;
+import lsp.jsonrpc;
 
 fn float_value(err: u8[>..]&, value: f64) {
     let start = err.len;
@@ -16,6 +18,11 @@ fn float_value(err: u8[>..]&, value: f64) {
     }
 }
 
+fn rust_float(err: u8[>..]&, value: f64) {
+    if is_finite(value) { float_value(err,value); }
+    else { err.append(if value != value { "NaN" } else if value < 0.0 { "-inf" } else { "inf" }); }
+}
+
 fn unexpected(node: json::WireNode?, expected: const u8[:], err: u8[>..]&, value: bool = false) {
     guard node else { return; }
     err.append(if value { "invalid value: " } else { "invalid type: " });
@@ -24,7 +31,7 @@ fn unexpected(node: json::WireNode?, expected: const u8[:], err: u8[>..]&, value
         Bool b => { format(err, "boolean \x60", if b.v { "true" } else { "false" }, "\x60"); },
         Int value => { format(err, "integer \x60", value.v, "\x60"); },
         UInt value => { err.append("integer \x60"); format_uint(err, value.v); err.push(96); },
-        Num n => { err.append("floating point \x60"); float_value(err, n.v); err.push(96); },
+        Num n => { err.append("floating point \x60"); rust_float(err, n.v); err.push(96); },
         Str s => { err.append("string "); debug::quoted(err,s.s); },
         Arr => { err.append("sequence"); },
         Obj => { err.append("map"); },
@@ -153,4 +160,54 @@ fn syntax_error(input: const u8[:], error: const u8[:], err: u8[>..]&, stream: b
         else { err.append("expected ident"); end++; }
     } else { err.append("expected value"); }
     location(input, end, err);
+}
+
+fn listed(list: const u8[:], name: const u8[:]) -> bool {
+    for item in split(list,' ') { if item == name { return true; } }
+    false
+}
+
+fn unknown(kind: const u8[:], key: const u8[:], list: const u8[:], err: u8[>..]&) {
+    var count = 0;
+    for _ in split(list,' ') { count += 1; }
+    format(err,"unknown ",kind," \x60",key,"\x60, expected ");
+    if count > 2 { err.append("one of "); }
+    var first = true;
+    for variant in split(list,' ') {
+        if !first { err.append(if count == 2 { " or " } else { ", " }); }
+        format(err,"\x60",variant,"\x60");
+        first = false;
+    }
+}
+
+fn toml_type(node: json::WireNode&) -> const u8[:] {
+    match node.val { Bool => "boolean", Num => "float", Str => "string", _ => "integer", }
+}
+
+const NOT_A_VARIANT = "invalid type: unit variant, expected string only";
+
+// serde also accepts an externally tagged unit variant, e.g. {"bar":null}.
+// TOML encodes a unit as an empty table or array in the tagged form.
+fn unit_variant(node: json::WireNode?, list: const u8[:], err: u8[>..]&, from_toml: bool) -> const u8[:], bool {
+    let text,is_text = json::as_string(node);
+    if is_text {
+        if listed(list,text) { return text,true; }
+        unknown("variant",text,list,err);
+    } else if rpc::object(node) {
+        let field .= rpc::first(node);
+        if field && !field.next {
+            if !listed(list,field.key) { unknown("variant",field.key,list,err); }
+            else if from_toml && !rpc::array(field) && !rpc::object(field) {
+                format(err,"expected table, found ",toml_type(field));
+            }
+            else if from_toml && (rpc::array(field) || rpc::object(field)) && !field.first { return field.key,true; }
+            else if field.val != json::WireValue.Null { unexpected(field,"unit",err); }
+            else { return field.key,true; }
+        } else if from_toml {
+            err.append(if field { "wanted exactly 1 element, more than 1 element" }
+                       else { "wanted exactly 1 element, found 0 elements" });
+        } else { unexpected(node,"map with a single key",err,true); }
+    } else if from_toml { err.append(NOT_A_VARIANT); }
+    else { unexpected(node,"string or map",err); }
+    return "",false;
 }

@@ -106,6 +106,7 @@ test: check all $(TESTS) $(BUILD)/xtask
 	$(PYTHON) -B tests/windows.py
 	$(PYTHON) -B tests/unicode_editing.py
 	$(PYTHON) -B tests/configuration.py --binary $(BUILD)/test_config
+	$(PYTHON) -B tests/config_errors.py
 	$(PYTHON) -B tests/language_config.py --binary $(BUILD)/test_language_config
 	$(PYTHON) -B tests/grammar_config.py --binary $(BUILD)/test_grammar
 	$(PYTHON) -B tests/lsp_roots.py --binary $(BUILD)/test_language_config

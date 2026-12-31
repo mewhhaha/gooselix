@@ -2735,7 +2735,7 @@ fn test_server_config() {
     var dotted = lsp::ServerConfig {};
     lsp::configure(layers,"tool.v1",dotted);
     assert(dotted.program == "run" && dotted.arguments == "\0");
-    assert(dotted.settings == "{\"a.b\":10,\"a\":{\"b\":1.5}}");
+    assert(dotted.settings == "{\"a\":{\"b\":1.5},\"a.b\":10}");
     assert(dotted.timeout == 9223372036854775807 && lsp::timeout_ms(dotted.timeout) > 0);
     assert(lsp::timeout_ms(0) == 0 && lsp::timeout_ms(7200) == 7200000);
     service_source(layers,"[[language]]\nname='markdown'\nword-completion=[true]\npath-completion=true\n");
@@ -3269,7 +3269,7 @@ fn test_adapter_config() {
     dap::tcp_args(go, 8080, args);
     assert(args == "dap\x00\x00\x00{8080:{8080}-8080\t8080\x00\x00\x00\x00");
     var user = dap::Config {};
-    configure_adapter(user, "custom", "[[language]]\nname='custom'\n[language.debugger]\nname='custom'\ncommand='fixture'\ntransport='stdio'\nargs=['debug']\n[[language.debugger.templates]]\nname='run'\nrequest='launch'\ncompletion=['binary']\n[language.debugger.templates.args]\ncommands=['load {0}', 'run']\n");
+    configure_adapter(user, "custom", "[[language]]\nname='custom'\nscope='source.custom'\nfile-types=[]\n[language.debugger]\nname='custom'\ncommand='fixture'\ntransport='stdio'\nargs=['debug']\n[[language.debugger.templates]]\nname='run'\nrequest='launch'\ncompletion=['binary']\n[language.debugger.templates.args]\ncommands=['load {0}', 'run']\n");
     assert(user.program == "fixture" && user.arguments == "debug\0");
     assert(dap::start_params(user, "run main", false, "/test.rs", "/project"));
     assert(user.params == "{\"cwd\":\"/project\",\"commands\":[\"load main\",\"run\"]}");
@@ -3287,11 +3287,11 @@ fn test_adapter_config() {
     assert(merged.name == "fixture" && merged.program == "run" && !merged.tcp && !merged.has_port_arg);
     assert(merged.arguments.len == 0 && merged.port_arg.len == 0);
     assert(dap::start_params(merged,"local 17",false,"/test.go","/project"));
-    assert(merged.params == "{\"cwd\":\"/project\",\"a.b\":17,\"a\":{\"b\":64},\"flags\":[true,null,\"1979-05-27\"]}");
+    assert(merged.params == "{\"cwd\":\"/project\",\"a\":{\"b\":64},\"a.b\":17,\"flags\":[true,null,\"1979-05-27\"]}");
     var invalid = dap::Config {};
     configure_adapter(invalid,"go","[[language]]\nname='go'\ndebugger={name='incomplete',transport='stdio'}");
     assert(!dap::start_params(invalid,"",false,"/test.go","/project"));
-    assert(invalid.error == "Invalid debug adapter configuration");
+    assert(ends_with(invalid.error,"missing field \x60templates\x60\nin \x60debugger\x60\n"));
 }
 
 fn check_evaluation(expression: const u8[:], expected: const u8[:]) {

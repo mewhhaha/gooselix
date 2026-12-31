@@ -112,7 +112,7 @@ fn apply_setting(c: Config&, name: const u8[:], value: const u8[:], message: u8[
     var next = Config {};
     config::copy_settings(next,c);
     if !write_setting(next,name,root,message) || !clipboard::valid(next.clipboard) {
-        config::setting_error(name,root,message);
+        config::setting_error(name,root,message,false);
         return false;
     }
     config::install(c,next);
