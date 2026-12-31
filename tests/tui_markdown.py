@@ -17,6 +17,8 @@ NESTED = "b6d7bef7a046cf49b90bc3c1cbd60785358aed478da6821f7e867344e55815aa"
 CODE_BLOCKS = "9e1be9cb48a810742e05c44fce81c6d2ac9e8b931ec064575da4e566e6944f70"
 BLOCK_SPACES = "39aa733e6b43778be00efe2dac051a901867ef98b18096d8f486eed5d3886fe9"
 REFERENCE_BLOCKS = "ae2b7a55ce2759e0c1dd9ffddb709f6d789f069b0d4f0112d3eb2236b5f04e6e"
+LABELS = "516f6a32e8d422ba31ee1210af156335888425954749653540a34601a53d0200"
+FOLDS = "3419fd220bb21a0b1099a43d2a914e230a2dba1cf61186e0a8039ea9af718985"
 REFERENCE = r"""
 use arc_swap::ArcSwap;
 use helix_core::syntax;
@@ -24,7 +26,35 @@ use helix_term::ui::Markdown;
 use std::io::{BufRead, Write};
 use std::sync::Arc;
 
+// unicase 2.7.0 writes the UTF-8 bytes it compares into the caller's
+// Hasher. Collect these to check every scalar, including expansions.
+use std::hash::{Hash, Hasher};
+struct Fold(Vec<u8>);
+impl Hasher for Fold {
+    fn finish(&self) -> u64 { 0 }
+    fn write(&mut self, data: &[u8]) { self.0.extend_from_slice(data); }
+}
+
+fn folds() {
+    let mut output = Vec::new();
+    let mut fold = Fold(Vec::new());
+    for c in (0..=0x10ffff).filter_map(char::from_u32) {
+        let mut buf = [0; 4];
+        let s: &str = c.encode_utf8(&mut buf);
+        fold.0.clear();
+        unicase::UniCase::unicode(s).hash(&mut fold);
+        assert!(unicase::eq(s, std::str::from_utf8(&fold.0).unwrap()));
+        output.push(fold.0.len() as u8);
+        output.extend_from_slice(&fold.0);
+    }
+    std::io::stdout().write_all(&output).unwrap();
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--fold") {
+        folds();
+        return;
+    }
     let loader = Arc::new(ArcSwap::from_pointee(syntax::Loader::new(
         syntax::config::Configuration {
             language: Vec::new(), language_server: Default::default(),
@@ -225,6 +255,30 @@ def nested_inline():
                 yield marker + content.replace("\n", "\n" + indent) + "\n\n[here]: /u\n"
 
 
+def reference_labels():
+    groups = (
+        ("a b", "a\tb", "a \t b", "a\fb", "a\vb", "a\nb", "a\n  B", "a\u00a0b", "a\u2002b",
+         "a\u2003b", "a\u2028b", "ab", "a  b"),
+        (" "," \t", " ", "\v", "\u00a0", "\u2007", "\u2028", "\ufeff", "x", " x ", "\tx\t",
+         "x\u00a0", "\u2007x", "\u2028x", "\ufeffx", "\fX", "x\v"),
+        ("i", "I", "ı", "İ", "i\u0307", "I\u0307", "j", "J", "IJ", "Ĳ"),
+        ("ß", "ẞ", "ss", "sS", "ſs", "sſ", "SS", "ſſ", "ꞅꞅ", "ffi", "ﬃ"),
+        ("Σ", "σ", "ς", "µ", "μ", "Μ", "ǅ", "ǆ", "Ǆ", "ŉ", "ʼN", "ʼn"),
+        ("K", "k", "K", "ǰ", "ǰ", "J̌", "ω", "Ω", "Ω", "Ά", "ά", "Ά", "ά"),
+        ("a\\*", "a*", "A*", "a\\\\*", "a\\!", "a!", "a&amp;", "a&", "a\\&",
+         "x\\[y", "x[y", "x\\]y", "x]y", "x\\\ny", "x\\ y", "x\ny"),
+    )
+    for group in groups:
+        for label, alias in itertools.product(group, repeat=2):
+            for reference in ("[visible][" + alias + "]", "[" + alias + "]", "[" + alias + "][]"):
+                yield reference + "\n\n[" + label + "]: /uri\n"
+    for char in ("z", "\u00e9", "é ", "é\u0301", "字", "😐", "\\*", "a ", "`", " \t"):
+        for n in (249, 250, 333, 334, 499, 500, 999, 1000, 1001, 1500, 2048, 3996, 3997, 4128):
+            label = char * n
+            yield "[show][" + label + "]\n\n[" + label + "]: /target"
+            yield "[" + label + "]\n\n[" + label + "]: /target"
+
+
 def documents(helix):
     paths = subprocess.check_output(["git", "-C", helix, "ls-files", "-z", "*.rs", "*.md"])
     seen = set()
@@ -243,6 +297,21 @@ def documents(helix):
             if chunk and "\0" not in chunk and chunk not in seen:
                 yield f"{name} part {index}", chunk
                 seen.add(chunk)
+
+
+def check_folds(ref):
+    actual = subprocess.check_output(
+        [ROOT / "build/test_tui_markdown", "--allow-files", "/", "--allow-env", "*", "--", "--fold"],
+        timeout=30,
+    )
+    if ref:
+        expected = subprocess.check_output([ref, "--fold"], timeout=30)
+        if expected != actual:
+            raise AssertionError("Markdown label case folding differs from unicase")
+    digest = hashlib.sha256(actual).hexdigest()
+    if digest != FOLDS:
+        raise AssertionError(f"Unexpected Markdown label folds {digest}. Compare with --reference-dir.")
+    print("1112064 Markdown label character mappings passed")
 
 
 def compare(corpus, ref=None):
@@ -281,12 +350,14 @@ def main():
         ref = None
         if args.reference_dir:
             ref = compile_adapter(args.reference_dir.resolve(), Path(work), "reference",
-                                  REFERENCE, ["helix_term", "helix_core", "arc_swap"])
+                                  REFERENCE, ["helix_term", "helix_core", "arc_swap", "unicase"])
+        check_folds(ref)
         groups = (
             ("nested Markdown", nested(), NESTED),
             ("HTML and indented code", itertools.chain(html_code(), indented_lists()), CODE_BLOCKS),
             ("heading and block whitespace", itertools.chain(block_spaces(), heading_tails()), BLOCK_SPACES),
             ("reference and nested inline", itertools.chain(reference_blocks(), nested_inline()), REFERENCE_BLOCKS),
+            ("reference label", reference_labels(), LABELS),
         )
         for name, sources, expected in groups:
             corpus = list(enumerate(dict.fromkeys(sources)))

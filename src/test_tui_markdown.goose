@@ -5,7 +5,20 @@ import os;
 import view.theme;
 import term.ui.markdown;
 
+fn link_folds() {
+    var out: u8[>..] = [];
+    for ch in 0..0x110000 {
+        if ch >= 0xd800 && ch <= 0xdfff { continue; }
+        let start = out.len;
+        out.push(0);
+        tui::md_fold(out,ch);
+        out[start] = (out.len-start-1) as u8;
+    }
+    write_stdout(out);
+}
+
 fn main() {
+    if arg_count() > 1 && args()[1] == "--fold" { link_folds(); return; }
     var input: u8[>..] = [];
     var out: u8[>..] = [];
     var doc = tui::Markdown {};

@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / "build" / "ucd"
 VERSION = "17.0.0"
 WIDTH_VERSION = "15.1.0"
+LINK_VERSION = "15.1.0"
 COUNT = 0x110000
 GCB = "Other CR LF Control Extend ZWJ Regional_Indicator Prepend SpacingMark L V T LV LVT".split()
 INCB = "None Linker Consonant Extend".split()
@@ -63,6 +64,20 @@ def width_data():
     return widths
 
 
+def link_folds(simple):
+    """Overrides to reproduce unicase 2.7.0 in Markdown link labels."""
+    full = {}
+    for cp, status, target, *_ in read("CaseFolding.txt", LINK_VERSION):
+        if status in {"C", "F"}:
+            values = [int(ch, 16) for ch in target.split()]
+            # Fold::Three yields the final scalar first, then Fold::Two.
+            if len(values) == 3:
+                values = values[-1:] + values[:2]
+            full[int(cp, 16)] = values
+    return {cp: full.get(cp, [cp]) for cp in simple.keys() | full.keys()
+            if full.get(cp, [cp]) != simple.get(cp, [cp])}
+
+
 def properties():
     attrs = [w << 13 for w in width_data()]
     mappings = {"UPPER": {}, "LOWER": {}, "FOLD": {}}
@@ -86,6 +101,7 @@ def properties():
     for cp, status, target, *_ in read("CaseFolding.txt"):
         if status in {"C", "S"}:  # simple case folding used by Rust regex
             mappings["FOLD"][int(cp, 16)] = [int(target, 16)]
+    mappings["LINK_FOLD"] = link_folds(mappings["FOLD"])
     for span, (value,) in spans("auxiliary/GraphemeBreakProperty.txt"):
         for cp in span:
             attrs[cp] |= GCB.index(value)
@@ -169,9 +185,11 @@ def write_tables():
         write_properties(f, attrs)
         for name, mapping in mappings.items():
             # Store a negative offset into EXPANSIONS for one-to-many mappings.
+            if name == "LINK_FOLD":
+                f.write("// unicase 2.7.0 overrides for Markdown labels, including identity mappings.\n")
             src, dst, expansions = [], [], []
             for cp, converted in sorted(mapping.items()):
-                if converted == [cp]:
+                if converted == [cp] and name != "LINK_FOLD":
                     continue
                 src.append(cp)
                 if len(converted) > 1:

@@ -809,8 +809,12 @@ to use the latest helper.
 - `python3 -B tests/tui_markdown.py` compares displayed text and emphasis
   for 3,251 nested list, quote and code block examples, 1,168 cases
   covering block-level `<code>` tags and indentation in lists, 7,260
-  heading and whitespace cases, and 3,790 link definition and nested
-  inline cases. These run offline using reference digests.
+  heading and whitespace cases, 3,790 link definition and nested
+  inline cases, and 3,925 reference labels. The label tests also check
+  all 1,112,064 Unicode scalar values against the case folding used by
+  `unicase` 2.7.0. The fork uses this library for reference links only.
+  Its three-character mappings emit the third character first.
+  These tests run offline using reference digests.
   Add `--reference-dir /path/to/target/debug/deps` to compare directly
   with Helix. This also checks 1,135 distinct pulldown-cmark 0.13.4
   inputs from the Cargo cache and seven additional examples. Pass

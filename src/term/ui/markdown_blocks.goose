@@ -401,10 +401,10 @@ fn md_definition(plan: MarkdownBlocks&, body: const u8[:], first: MdLine, quote:
     var row = first;
     var at = row.content+1;
     var label: u8[>..] = [];
+    var size = 0;
     while true {
-        let end = min(row.end,at+3997-label.len);
-        let close = md_label_line(body[..end],at);
-        if close < 0 || close-at+label.len > 3996 { return -1; }
+        let close = md_label_line(body[..row.end],at,size);
+        if close < 0 { return -1; }
         label.append(body[at..close]);
         if close < row.end {
             if close+1 == row.end || body[close+1] != ':' || trim_start(label).len == 0 { return -1; }
@@ -417,6 +417,8 @@ fn md_definition(plan: MarkdownBlocks&, body: const u8[:], first: MdLine, quote:
         }
         let next,ok = md_next_definition_line(plan,body,row.next,quote,DefinitionPart.Label);
         if !ok { return -1; }
+        size += next.content-row.end;
+        if size >= 1000 { return -1; }
         row = next;
         at = row.content;
         label.push('\n');

@@ -3,10 +3,24 @@
 namespace tui;
 import std;
 import core.chars;
+import core.unicode_tables;
 import core.line_ending;
 import core.graphemes;
 
 struct MarkdownReference { hash: i64, first: i64, past: i64 }
+
+// Pulldown uses unicase 2.7.0 for labels. Reuse the editor's simple
+// fold where it agrees and apply the generated overrides elsewhere.
+fn md_fold(out: u8[>..]&, c: i64) {
+    if c >= 128 {
+        let i = hx::table_index(ucd::LINK_FOLD_SRC,c);
+        if i >= 0 && ucd::LINK_FOLD_SRC[i] == c {
+            hx::append_mapping(out,ucd::LINK_FOLD_DST[i],ucd::LINK_FOLD_EXPANSIONS);
+            return;
+        }
+    }
+    push_utf8(out,hx::simple_case_fold(c));
+}
 
 fn reference_key(label: const u8[:], out: u8[>..]&) -> i64 {
     let first = out.len;
@@ -14,11 +28,11 @@ fn reference_key(label: const u8[:], out: u8[>..]&) -> i64 {
     var space = false;
     while at < label.len {
         let c = hx::char_at(label,at);
-        if hx::char_is_space(c) { space = true; }
+        if c < 128 && is_space(c as u8) { space = true; }
         else {
             if space && out.len > first { out.push(' '); }
             space = false;
-            hx::append_uppercase(out,hx::simple_case_fold(c));
+            md_fold(out,c);
         }
         at = hx::next_char(label,at);
     }
@@ -28,7 +42,7 @@ fn reference_key(label: const u8[:], out: u8[>..]&) -> i64 {
 }
 
 fn has_reference(label: const u8[:], refs: const MarkdownReference[:], labels: const u8[:]) -> bool {
-    if refs.len == 0 || label.len > 3996 { return false; }
+    if refs.len == 0 { return false; }
     var key: u8[>..] = [];
     let hash = reference_key(label,key);
     var first = 0;
@@ -148,27 +162,32 @@ fn md_angle(s: const u8[:], missing: i64 = 0) -> i64,bool {
     return md_tag(s),false;
 }
 
-// A label can span multiple container lines. A bracket ends the
-// current scan and the input length means another line may follow.
-fn md_label_line(s: const u8[:], at: i64) -> i64 {
+// A label can span multiple container lines.
+// Pulldown 0.13.4 counts bytes in non-ASCII text, whitespace and
+// escaped punctuation toward its 1000-unit limit. Plain ASCII letters
+// leave the count unchanged. A missing bracket ends the scan at EOL.
+fn md_label_line(s: const u8[:], at: i64, size: i64&) -> i64 {
     var p = at;
     while p < s.len {
         let c = s[p];
         if c == '\\' && p+1 < s.len && s[p+1] < 128 && hx::char_is_punctuation(s[p+1]) {
+            size += 2;
             p += 2;
-            continue;
+        } else {
+            if c == '[' { return -1; }
+            if c == ']' { break; }
+            if c >= 128 || is_space(c) { size++; }
+            p++;
         }
-        if c == '[' { return -1; }
-        if c == ']' { break; }
-        p++;
+        if size >= 1000 { return -1; }
     }
     p
 }
 
 fn md_label_close(text: const u8[:], at: i64) -> i64 {
-    let end = min(text.len,at+3998);
-    let p = md_label_line(text[..end],at+1);
-    if p == end { -1 } else { p }
+    var size = 0;
+    let p = md_label_line(text,at+1,size);
+    if p == text.len { -1 } else { p }
 }
 
 fn md_destination(s: const u8[:], at: i64) -> i64 {
@@ -262,18 +281,19 @@ fn markdown_link(text: const u8[:], at: i64, refs: const MarkdownReference[:],
     var p = at+1;
     var stack: i64[..64] = [];
     var images = 0;
-    let limit = min(text.len,at+4000);
-    while p < limit {
+    var missing_tags = 0;
+    while p < text.len {
         if text[p] == '\\' && p+1 < text.len { p += 2; continue; }
         if text[p] == 96 {
             let start = p;
-            while p < limit && text[p] == 96 { p += 1; }
-            let end = md_code_end(text[..limit],p,p-start);
+            while p < text.len && text[p] == 96 { p += 1; }
+            let end = md_code_end(text,p,p-start);
             if end > 0 { p = end; }
             continue;
         }
-        if text[p] == '<' {
-            let n,_ = md_angle(text[p..limit]);
+        if text[p] == '<' && (missing_tags & 1) == 0 {
+            let n,_ = md_angle(text[p..],missing_tags);
+            if n < 0 { missing_tags |= -n; }
             if n > 0 { p += n; continue; }
         }
         if text[p] == '[' {
