@@ -100,6 +100,8 @@ class PendingColors(Sandbox):
     def stop(self, session):
         pid = session.process.pid
         workers = list(map(int, Path(f"/proc/{pid}/task/{pid}/children").read_text().split()))
+        # A stopped child would outlive the editor of a failed test.
+        self.addCleanup(self.signal, workers, signal.SIGCONT)
         self.signal(workers, signal.SIGSTOP)
         return workers
 
