@@ -24,9 +24,9 @@ FRAGMENTS = [
     b"#", b"`", b"\\", b";", b":", b"-", b"0", b"a", b"\x00", "€".encode(), "😀".encode(), b"\xc3", b"\xff",
 ]
 SECONDS = 60
-# Some scanners read memory before they write to it. Make that zero, as it is
-# in the port, instead of what a previous parse has left there.
-CLEAR_MEMORY = {"GLIBC_TUNABLES": "glibc.malloc.tcache_count=0:glibc.malloc.perturb=255"}
+# Some scanners read memory before they write to it. Fill it with 0xfe, as the
+# port does, instead of what a previous parse has left there.
+FILL_MEMORY = {"GLIBC_TUNABLES": "glibc.malloc.tcache_count=0:glibc.malloc.perturb=1"}
 
 
 class Random:
@@ -82,7 +82,7 @@ def make_script(path, seed, rounds):
 
 def run(command, script):
     result = subprocess.run([*command, script], stdin=subprocess.DEVNULL, capture_output=True, timeout=SECONDS,
-                            env=os.environ | CLEAR_MEMORY)
+                            env=os.environ | FILL_MEMORY)
     if result.returncode:
         raise RuntimeError(f"{command[0]} {script}: exit {result.returncode}\n{result.stderr.decode()[-500:]}")
     return result.stdout.decode().splitlines()
