@@ -4713,7 +4713,7 @@ fn test_language_previews() {
     var out: u8[>..] = [];
     assert(!svc::completion_documentation(-1, out));
     assert(svc::completion_documentation(0, out));
-    assert(out == "\x60\x60\x60rust\nfn print()\n\x60\x60\x60\n\nA **line**");
+    assert(out == "\x60\x60\x60rust\nfn print()\n\x60\x60\x60\nA **line**");
     svc::dismiss();
     svc::clear_result();
     out.clear();
@@ -5043,7 +5043,7 @@ fn test_completion_widths() {
     var decoded: u8[>..] = [];
     let root, err = json::parse("[{\"label\":\"pr1\",\"kind\":16,\"documentation\":\"#112233\"}]", nodes, decoded);
     assert(err.len == 0);
-    svc::cache_completions([svc::Response { 1,root }], 2, false);
+    svc::cache_completions([svc::Response { 1,root }], 2);
     svc::have_word_options = true;
     svc::partial_words = false;
     svc::word_options.clear();

@@ -6,7 +6,7 @@ import term.ui.menu;
 
 fn completion(f: Frame&, items: const u8[:], selected: i64, documentation: const u8[:] = "",
               styles: const i64[:] = [], columns: i64[2] = [0;2], revision: i64 = -1,
-              first: i64 = 0, total: i64 = -1) {
+              first: i64 = 0, total: i64 = -1, documented: bool = false) {
     if items.len == 0 { return; }
     // The trigger column survives provisional insertion on this row.
     // Moving to a different visual line reanchors the popup.
@@ -22,7 +22,7 @@ fn completion(f: Frame&, items: const u8[:], selected: i64, documentation: const
     f.cursor = actual;
     // On a very short terminal the menu can have zero rows while
     // documentation still fits below the cursor.
-    if documentation.len == 0 || f.bounds.width <= 2 { return; }
+    if (documentation.len == 0 && !documented) || f.bounds.width <= 2 { return; }
     // Documentation may cover the command line, as in Helix.
     let available = f.bounds;
     let right_space = right(available) - right(a);

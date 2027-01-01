@@ -74,13 +74,14 @@ fn menu(f: Frame&, items: const u8[:], selected: i64, completion_items: bool = f
     erase_edges(f,a);
     let contents = if draw { bordered(f,a,"",base,base) } else { a };
     if area(contents) == 0 { return a; }
-    menu_rows(f,contents,items,widths,selected,draw,completion_items,styles);
+    menu_rows(f,contents,items,widths,selected,completion_items,styles);
     a
 }
 
 fn menu_rows(f: Frame&, contents: Rect, items: const u8[:], widths: const i64[:],
-             selected: i64, draw: bool, completion_items: bool = false,
-             styles: const i64[:] = []) {
+             selected: i64, completion_items: bool = false, styles: const i64[:] = []) {
+    // The rows follow the setting, even in a popup too low for its border.
+    let draw = menu_border();
     let base = menu_style(f);
     fill(f,contents,base);
     let focus = patch(base,get_style(f.theme,"ui.menu.selected"));

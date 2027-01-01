@@ -94,7 +94,7 @@ fn status_parts(f: const Frame&, ctx: const StatusContext&, length: SelectionLen
             if ctx.focused {
                 format(parts.text," ",mode," ");
                 if opts.color_modes { style = mode_style(f,ctx.base,ctx.mode); }
-            } else { parts.text.resize(start+text_width(mode)+2,' '); }
+            } else { parts.text.resize(start+span_width(mode)+2,' '); }
         } else if name == "spinner" { parts.text.append(spinner(opts.spinner_ms)); }
         else if name == "file-name" || name == "file-base-name" || name == "file-absolute-path" {
             parts.text.push(' ');

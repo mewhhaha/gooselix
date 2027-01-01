@@ -132,13 +132,16 @@ fn write_only() -> bool {
     return kind == "none" || kind == "termcode";
 }
 
-fn execute(program: const u8[:], args: const u8[:], src: const u8[:], out: u8[>..]&, err: u8[>..]&) -> bool {
-    if program.len == 0 || !string_list::usable(args) {
+fn execute(program: const u8[:], args: const u8[:], src: const u8[:], out: u8[>..]&, err: u8[>..]&,
+           mode: proc::Mode) -> bool {
+    if contains(program,0) || !string_list::usable(args) {
         err.append("nul byte found in provided data");
         return false;
     }
-    let status = proc::run(program,args,"",src,out);
-    if status < 0 { path::os_error(err,status); }
+    var messages: u8[>..] = [];
+    let status = proc::run(program,args,"",src,out,messages,mode);
+    if status == -32 { err.append("failed to write to clipboard provider's stdin"); }
+    else if status < 0 { path::os_error(err,status); }
     if status > 0 {
         var message: u8[>..] = [];
         format(message,"clipboard provider ",program," failed with stderr: \"\"");
@@ -146,6 +149,15 @@ fn execute(program: const u8[:], args: const u8[:], src: const u8[:], out: u8[>.
         err.append("clipboard provider command failed");
     }
     return status == 0;
+}
+
+fn store(program: const u8[:], args: const u8[:], src: const u8[:], err: u8[>..]&) -> bool {
+    var out: u8[>..] = [];
+    return execute(program,args,src,out,err,proc::Mode.Sink);
+}
+
+fn fetch(program: const u8[:], args: const u8[:], out: u8[>..]&, err: u8[>..]&) -> bool {
+    return execute(program,args,"",out,err,proc::Mode.Source);
 }
 
 fn write(primary: bool, src: const u8[:], err: u8[>..]&) -> bool {
@@ -160,22 +172,21 @@ fn write(primary: bool, src: const u8[:], err: u8[>..]&) -> bool {
         packet.append("\x1b\\");
         return unix::write_all(tty,packet);
     }
-    var out: u8[>..] = [];
     if kind == "custom" {
         let i = if primary { 3 } else { 1 };
         if primary && selected.commands[i].end < 0 { return true; }
-        return execute(bytes(storage,selected.commands[i]),bytes(storage,selected.args[i]),src,out,err);
+        return store(bytes(storage,selected.commands[i]),bytes(storage,selected.args[i]),src,err);
     }
     if kind == "wayland" {
-        return execute("wl-copy",if primary { "-p\0--type\0text/plain" } else { "--type\0text/plain" },src,out,err);
+        return store("wl-copy",if primary { "-p\0--type\0text/plain" } else { "--type\0text/plain" },src,err);
     }
-    if kind == "x-clip" { return execute("xclip",if primary { "-i" } else { "-i\0-selection\0clipboard" },src,out,err); }
-    if kind == "x-sel" { return execute("xsel",if primary { "-i" } else { "-i\0-b" },src,out,err); }
+    if kind == "x-clip" { return store("xclip",if primary { "-i" } else { "-i\0-selection\0clipboard" },src,err); }
+    if kind == "x-sel" { return store("xsel",if primary { "-i" } else { "-i\0-b" },src,err); }
     // The remaining providers have no primary selection.
     if primary { return true; }
-    if kind == "tmux" { return execute("tmux","load-buffer\0-w\0-",src,out,err); }
-    if kind == "win32-yank" { return execute("win32yank.exe","-i\0--crlf",src,out,err); }
-    return execute(if kind == "pasteboard" { "pbcopy" } else { "termux-clipboard-set" },"",src,out,err);
+    if kind == "tmux" { return store("tmux","load-buffer\0-w\0-",src,err); }
+    if kind == "win32-yank" { return store("win32yank.exe","-i\0--crlf",src,err); }
+    return store(if kind == "pasteboard" { "pbcopy" } else { "termux-clipboard-set" },"",src,err);
 }
 
 fn read(primary: bool, out: u8[>..]&, err: u8[>..]&) -> bool {
@@ -197,18 +208,18 @@ fn read_command(primary: bool, out: u8[>..]&, err: u8[>..]&) -> bool {
     }
     if kind == "custom" {
         // As in Helix, reading the primary selection ignores yank-primary.
-        return execute(bytes(storage,selected.commands[0]),bytes(storage,selected.args[0]),"",out,err);
+        return fetch(bytes(storage,selected.commands[0]),bytes(storage,selected.args[0]),out,err);
     }
     if kind == "wayland" {
-        return execute("wl-paste",if primary { "-p\0--no-newline" } else { "--no-newline" },"",out,err);
+        return fetch("wl-paste",if primary { "-p\0--no-newline" } else { "--no-newline" },out,err);
     }
-    if kind == "x-clip" { return execute("xclip",if primary { "-o" } else { "-o\0-selection\0clipboard" },"",out,err); }
-    if kind == "x-sel" { return execute("xsel",if primary { "-o" } else { "-o\0-b" },"",out,err); }
+    if kind == "x-clip" { return fetch("xclip",if primary { "-o" } else { "-o\0-selection\0clipboard" },out,err); }
+    if kind == "x-sel" { return fetch("xsel",if primary { "-o" } else { "-o\0-b" },out,err); }
     // Without a primary selection, reading it yields an empty string.
     if primary { return true; }
-    if kind == "tmux" { return execute("tmux","save-buffer\0-","",out,err); }
-    if kind == "win32-yank" { return execute("win32yank.exe","-o\0--lf","",out,err); }
-    return execute(if kind == "pasteboard" { "pbpaste" } else { "termux-clipboard-get" },"","",out,err);
+    if kind == "tmux" { return fetch("tmux","save-buffer\0-",out,err); }
+    if kind == "win32-yank" { return fetch("win32yank.exe","-o\0--lf",out,err); }
+    return fetch(if kind == "pasteboard" { "pbpaste" } else { "termux-clipboard-get" },"",out,err);
 }
 
 fn clear(primary: bool) {

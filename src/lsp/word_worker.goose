@@ -30,6 +30,8 @@ var invalid = false;
 var sequence: i64 = 0;
 var pending: i64 = 0;
 var answer: u8[>..] = [];
+struct Found { raw: i64, a: i64, b: i64 }
+var found: Found[>..] = [];
 var exited: i64[>..] = [];
 
 fn active() -> bool { workers.len > 0 }
@@ -109,6 +111,7 @@ fn stop(wait: bool = false) {
     invalid = false;
     pending = 0;
     answer.clear();
+    found.clear();
 }
 
 // Dropping a change would leave a stale dictionary. Restart from the
@@ -149,6 +152,7 @@ fn start<F>(count: i64 = 1) -> bool {
 fn submit(packet: const u8[:]) -> bool {
     pending = 0;
     answer.clear();
+    found.clear();
     if !active() { return false; }
     for &worker in workers {
         if packet.len > MAX_PACKET || unix::hx_send(packet,worker.fd) != packet.len {
@@ -244,12 +248,20 @@ fn merge() -> bool {
         if next < 0 { break; }
         let worker .= workers[next];
         let item = heads[next];
+        found.push(Found { item.raw, answer.len, answer.len+item.b-item.a });
         answer.append(svc_pool::view(responses,worker.data)[item.a..item.b]);
         answer.push(0);
         worker.offset = item.b;
         worker.count++;
     }
     true
+}
+
+// The menu ranks each filter again and breaks ties by the order of the
+// provider, which sorts by its own score.
+fn provider_order(out: u8[>..]&) {
+    sort(found) { x, y => if x.raw != y.raw { x.raw < y.raw } else { x.a < y.a } };
+    for item in found { out.append(answer[item.a..item.b]); out.push(0); }
 }
 
 // Bound every polling turn, including responses superseded by later requests.

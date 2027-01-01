@@ -17,6 +17,7 @@ from terminal import Frames
 
 ROOT = Path(__file__).resolve().parents[1]
 FRAME_END = b"\x1b[?2026l"
+SYNC_QUERY = b"\x1b[?2026$p"
 MIB = (b"x" * 63 + b"\n") * 16384
 MIXED_MIB = ("红色α🙂a" * 4 + "abcdefghijk\n").encode() * 16384
 assert len(MIXED_MIB) == len(MIB) == 1 << 20
@@ -34,6 +35,9 @@ def frame(master, keys=b"", screen=None):
         if not select.select([master], [], [], remaining)[0]:
             raise TimeoutError(f"Missing frame after {keys!r}, last output {data[-160:]!r}")
         data.extend(os.read(master, 65536))
+        # Only terminals that announce synchronized output get the marker.
+        if SYNC_QUERY in data:
+            os.write(master, b"\x1b[?2026;2$y")
     elapsed = 1000 * (time.monotonic() - start)
     if screen is not None:
         screen.feed(data)

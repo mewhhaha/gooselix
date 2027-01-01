@@ -3,6 +3,7 @@
 // input to each pane's formatter alive between terminal frames.
 namespace tui;
 import std;
+import core.transaction;
 import tui.buffer;
 
 struct AnnotationEntry {
@@ -86,6 +87,41 @@ fn touch_annotations(vp: const Viewport&, cursor: i64, expanded: bool) {
     entry.used = pane_notes.clock;
     entry.cursor = cursor;
     entry.expanded = expanded;
+}
+
+// Past every filter, so a diagnostic with this severity shows no message.
+const REMOVED = 5;
+
+// Document::apply moves diagnostics and hints with the text, and the view
+// follows the cursor before the services send them for the next frame.
+fn map_annotations(doc: i64, revision: i64, text: const u8[:], t: const hx::Transaction&) {
+    for &entry in pane_notes.entries {
+        if (entry.view & 0xffffffff) != doc || entry.revision != revision { continue; }
+        var mapping = hx::Mapping {};
+        entry.cursor = hx::map_endpoint(text,t,mapping,entry.cursor,hx::Assoc.After);
+        for &hint in pane_notes.hints[entry.hint..entry.hint+entry.hints] {
+            hint.pos = hx::map_endpoint(text,t,mapping,hint.pos,hx::Assoc.After);
+        }
+        for &note in pane_notes.notes[entry.note..entry.note+entry.notes] {
+            let empty = note.start == note.end;
+            var right = mapping;
+            note.start = hx::map_endpoint(text,t,mapping,note.start,hx::Assoc.After);
+            note.end = hx::map_endpoint(text,t,right,note.end,hx::Assoc.Before);
+            // Deleting the whole range also removes its message.
+            if empty { note.end = note.start; }
+            else if note.start >= note.end { note.severity = REMOVED; }
+        }
+        if entry.hints > 0 {
+            pane_notes.clock += 1;
+            entry.hint_layout = pane_notes.clock;
+        }
+    }
+}
+
+fn advance_annotations(doc: i64, before: i64, after: i64) {
+    for &entry in pane_notes.entries {
+        if (entry.view & 0xffffffff) == doc && entry.revision == before { entry.revision = after; }
+    }
 }
 
 // On a completed or cancelled jump, ensure_cursor runs before the next

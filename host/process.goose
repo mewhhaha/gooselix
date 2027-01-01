@@ -105,6 +105,14 @@ fn assigned(variable: const u8[:], changes: const u8[:]) -> bool {
     return false;
 }
 
+// Open /dev/null in a child, which stops if it can't.
+fn null_device(access: i64, report: i64) -> i64 {
+    let path: u8[10] = "/dev/null\0";
+    let fd = call(sys::OPENAT,-100,host_address(path[..]),0x80000 | access);
+    require_launch(fd,report);
+    return fd;
+}
+
 fn child_exit(code: i64) { let _ = call(sys::EXIT,code); }
 
 // Report a setup or execve error separately from the command's output.
@@ -161,6 +169,7 @@ export fn hx_spawn(ptr: i64, len: i64, dir: i64, size: i64, fds: i64, count: i64
     let group = (flags & 1) != 0;
     let shell = (flags & 2) != 0;
     let filter = shell && (flags & 4) != 0;
+    let detached = shell && (flags & 16) != 0;
     var io: u8[8] = [0;8];
     var err: u8[8] = [0;8];
     var input: u8[8] = [0;8];
@@ -195,18 +204,21 @@ export fn hx_spawn(ptr: i64, len: i64, dir: i64, size: i64, fds: i64, count: i64
         // A background shell has its own process group. Its descendants
         // can be cancelled together without signalling the terminal.
         if group { require_launch(call(sys::SETPGID,0,0),report); }
+        // A clipboard program can stay behind to serve the selection. It must
+        // outlive the terminal, and not hold the editor's pipes open.
+        if detached { require_launch(call(sys::SETSID),report); }
         let _ = signal_mask(false);
         if size != 0 { require_launch(call(sys::CHDIR,host_address(cwd[..])),report); }
         var source = child;
         if filter { source = host_load32(host_address(input[..])); }
-        else if shell {
-            let path: u8[10] = "/dev/null\0";
-            source = call(sys::OPENAT,-100,host_address(path[..]),0x80000);
-            require_launch(source,report);
-        }
+        else if shell { source = null_device(0,report); }
+        var target = child;
+        if detached && filter { target = null_device(1,report); }
+        var messages = errors;
+        if detached { messages = null_device(1,report); }
         require_launch(call(sys::DUP3,source,0),report);
-        require_launch(call(sys::DUP3,child,1),report);
-        require_launch(call(sys::DUP3,errors,2),report);
+        require_launch(call(sys::DUP3,target,1),report);
+        require_launch(call(sys::DUP3,messages,2),report);
         require_launch(call(sys::EXECVE,host_address(command[..])+first,host_address(argv[..])+8,
                             host_address(envp[..])),report);
         return -1;

@@ -51,6 +51,7 @@ fn restore_prompt_view(e: Editor&) {
     vp.top = e.prompt_top;
     vp.left = e.prompt_left;
     vp.wrap_offset = e.prompt_wrap;
+    vp.virtual_offset = e.prompt_virtual;
     e.follow = false;
 }
 

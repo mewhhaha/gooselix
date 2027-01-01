@@ -57,7 +57,7 @@ fn diagnostic_text(f: const Frame&, d: Diagnostic) -> const u8[:] {
 fn diagnostic_paragraph(f: Frame&, body: Rect, y: i64, limit: i64, text: const u8[:],
                         style: Style, lines: TextLine[>..]&) -> i64 {
     let width = min(body.width,100);
-    let _ = wrap_text(text,width,true,lines,-1,limit-y);
+    let _ = wrap_text(text,width,true,lines,limit-y);
     for row,i in lines {
         var x = right(body)-row.width;
         var p = row.start;
@@ -121,7 +121,15 @@ fn cursor_diagnostics(f: Frame&, vp: Viewport&, view: i64, line: i64, now: i64,
     }
     if now >= timer.due { return true; }
     f.diagnostic_due = timer.due;
+    if f.diagnostic_settle < 0 || timer.due < f.diagnostic_settle { f.diagnostic_settle = timer.due; }
     false
+}
+
+// Helix draws a frame after each delay, with or without diagnostics. Only
+// an event that changed something without a frame makes that visible.
+fn show_when_settled(f: Frame&) {
+    if f.diagnostic_settle <= clock_ns() { return; }
+    f.diagnostic_tick = if f.diagnostic_tick < 0 { f.diagnostic_settle } else { min(f.diagnostic_tick,f.diagnostic_settle) };
 }
 
 fn show_diagnostic_now(vp: Viewport&, view: i64, line: i64, cursor: i64) {
@@ -147,7 +155,9 @@ fn diagnostic_width(anchor: i64, width: i64, max_start: i64, c: InlineDiagnostic
 fn diagnostic_lines(parts: TextLine[>..]&, message: const u8[:], room: i64,
                     max_wrap: i64, measure: bool = false) -> i64 {
     let maximum = min(max_wrap,room/4);
-    var lines = 0;
+    // An empty message still takes a row.
+    if message.len == 0 && !measure { parts.push(TextLine { .. }); }
+    var lines = if message.len == 0 { 1 } else { 0 };
     var first = 0;
     while first < message.len {
         let end = hx::line_end(message,first);
@@ -192,7 +202,7 @@ fn measure_diagnostic_row(layout: DiagnosticLayout&, entries: const Diagnostic[:
         let id = index;
         index += 1;
         let d = entries[id];
-        if d.start < row.start || d.message_start == d.message_end { continue; }
+        if d.start < row.start { continue; }
         // Count real and virtual columns separately. An inlay (including
         // a color swatch) at the same byte precedes the source anchor.
         while p < d.start && p < row.line_end && col < left+width {
@@ -204,20 +214,19 @@ fn measure_diagnostic_row(layout: DiagnosticLayout&, entries: const Diagnostic[:
         col += inlay_width(hints,hint,p,col,opts.tab_width);
         let anchor = col-left;
         if p != d.start || anchor < 0 || anchor >= width { continue; }
-        if current && enabled && !expanded && d.severity > filter && d.severity <= c.cursor_line {
+        if current && enabled && !expanded && (d.severity > filter) != (d.severity > c.cursor_line) {
             // A frame only needs waking if the active line has a
             // message that changes its placement after the delay.
             wake = true;
         }
         if d.severity > filter {
-            if d.severity <= c.end_of_line && (line.eol < 0 || d.severity <= entries[line.eol].severity) {
+            if d.severity <= c.end_of_line && (line.eol < 0 || severity_rank(d) <= severity_rank(entries[line.eol])) {
                 line.eol = id;
             }
             continue;
         }
         if count >= c.max_diagnostics { continue; }
         let message = trim(labels[d.message_start..d.message_end]);
-        if message.len == 0 { continue; }
         let at = min(anchor,layout.max_start)+c.prefix_len+1;
         let first = layout.parts.len;
         let room = diagnostic_width(at,width,layout.max_start,c);
@@ -291,7 +300,7 @@ fn draw_eol_message(f: Frame&, body: Rect, d: Diagnostic, y: i64, col: i64) {
         // the style that is already there, even if the text would just fit.
         if span_width(line) >= room {
             let n = set_string(f,x,y,line,room-1,style,true,true);
-            put(f,x+n,y,"…",1,f.cells[y*f.bounds.width+x+n].style,d.start);
+            put(f,x+n,y,"…",1,f.cells[y*f.bounds.width+x+n].style);
             break;
         }
         x += set_string(f,x,y,line,room,style,true,true)+2;
@@ -382,8 +391,13 @@ fn draw_diagnostics(f: Frame&, layout: const DiagnosticLayout&, line: Diagnostic
         row = end;
         previous = anchor;
     }
-    // Include blank cells, branches and gutters. The last painted message
-    // may run into a subsequent source row beyond the reserved height.
+    // The last painted message may run into a subsequent source row beyond
+    // the reserved height. That row's own text decides where a click lands.
+    for at in max(first+line.height,body.y)..min(row,bottom(body)) {
+        let origin = at*f.bounds.width;
+        for &cell in f.cells[origin+body.x-gutter..origin+right(body)] { cell.source = -1; }
+    }
+    // Include blank cells, branches and gutters.
     if notes.len > 0 {
         let anchor = f.diagnostics[notes[0].index].start;
         for at in max(first,body.y)..min(first+line.height,bottom(body)) {

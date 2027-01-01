@@ -75,6 +75,13 @@ CONTROL = {
         symbol("al\tpha\nx", 12, 0, 0, 2, 0, children=[symbol("be\x01ta", 13, 1, 0, 1, 3)]), symbol("", 13, 3, 0, 3, 3)],
 }
 
+# Fields that are empty or left out, which is not the same.
+BARE = {
+    "textDocument/completion": [
+        {"label": "alone", "kind": 3, "documentation": ""}, {"label": "also", "kind": 6, "detail": ""},
+        {"label": "alas", "kind": 5}],
+}
+
 
 def send(message):
     body = json.dumps({"jsonrpc": "2.0", **message}).encode()
@@ -82,8 +89,13 @@ def send(message):
     sys.stdout.buffer.flush()
 
 
-def diagnostics(control):
-    if control:
+def diagnostics(mode):
+    if mode == "bare":
+        yield {"range": span(0, 0, 0, 5), "message": "no severity"}
+        yield {"range": span(0, 6, 0, 10), "severity": 4, "message": "a hint"}
+        yield {"range": span(2, 2, 2, 8), "message": "alone"}
+        return
+    if mode == "control":
         yield {"range": span(0, 0, 0, 5), "severity": 1, "message": "an\terror x\r\nsecond\tline\n\nthird",
                "source": "fra\tmes\nx", "code": "a\x01b\nc"}
         return
@@ -94,8 +106,10 @@ def diagnostics(control):
 
 def main():
     source = sys.stdin.buffer
-    control = "control" in sys.argv
-    answers = CONTROL if control else WIDE if "wide" in sys.argv else {}
+    # A scenario can also bring its answers in a file of its workspace.
+    mode = sys.argv[1] if len(sys.argv) > 1 else ""
+    answers = json.load(open(mode)) if mode.endswith(".json") else \
+        {"control": CONTROL, "wide": WIDE, "bare": BARE}.get(mode, {})
     while header := source.readline():
         while (line := source.readline()) != b"\r\n":
             header = line if line.lower().startswith(b"content-length") else header
@@ -103,7 +117,8 @@ def main():
         method = message.get("method")
         if method == "textDocument/didOpen":
             send({"method": "textDocument/publishDiagnostics", "params": {
-                "uri": message["params"]["textDocument"]["uri"], "diagnostics": list(diagnostics(control))}})
+                "uri": message["params"]["textDocument"]["uri"],
+                "diagnostics": answers.get("diagnostics", list(diagnostics(mode)))}})
         elif method in ANSWERS:
             send({"id": message["id"], "result": answers.get(method, ANSWERS[method])})
         elif method == "exit":

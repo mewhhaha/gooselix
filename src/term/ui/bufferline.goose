@@ -13,7 +13,7 @@ fn bufferline_style(f: const Frame&, scope: const u8[:], fallback: const u8[:]) 
 
 // Return the area left for the view tree. Filter closed document slots
 // before deciding whether the "multiple" mode should reserve a row.
-fn bufferline(f: Frame&, docs: const editor::Document[:], current: i64, mode: i64) -> Rect {
+fn bufferline(f: Frame&, docs: const editor::Document[:], current: i64, mode: i64, previewing: bool = false) -> Rect {
     let a = screen(f.bounds.width,f.bounds.height);
     if mode == 0 || area(a) == 0 { return a; }
     if mode == 1 {
@@ -40,7 +40,8 @@ fn bufferline(f: Frame&, docs: const editor::Document[:], current: i64, mode: i6
             let base = path::basename(doc.path);
             if hx::valid_utf8(base) { name.append(base); }
         }
-        if hx::modified(doc.branch) { name.append("[+]"); }
+        // Helix previews a completion in the document itself.
+        if hx::modified(doc.branch) || (previewing && current == i) { name.append("[+]"); }
         name.push(' ');
         let style = if current == i { active } else { inactive };
         x += set_string(f,x,a.y,name,right(a)-x,style,false,true);

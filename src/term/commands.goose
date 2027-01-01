@@ -223,7 +223,11 @@ fn execute(e: Editor&, cmd: const u8[:]) {
     if cmd == "replay_macro" { replay_macro(e); return; }
     if cmd == "repeat_last_motion" { repeat_motion(e); return; }
     if cmd == "increment" || cmd == "decrement" { increment(e,if cmd == "increment" { 1 } else { -1 }); return; }
-    if cmd == "suspend" { e.suspended = true; return; }
+    if cmd == "suspend" {
+        // No shell is left to resume the leader of a session.
+        if unix::hx_session_leader() == 0 { let _ = collect_writes(e,true); e.suspended = true; }
+        return;
+    }
     if cmd == "rename_symbol" { e.rename_register = e.register; request(e,"prepare_rename",""); return; }
     if cmd == "dap_edit_condition" { request(e,"prepare_condition",""); return; }
     if cmd == "dap_edit_log" { request(e,"prepare_log",""); return; }
@@ -244,6 +248,9 @@ fn execute(e: Editor&, cmd: const u8[:]) {
         if cmd == "goto_next_paragraph" || cmd == "goto_prev_paragraph" { remember(e,cmd,-1); }
         return;
     }
+    // These set the selection even when they delete nothing.
+    if e.mode == Mode.Insert && (cmd == "delete_char_backward" || cmd == "delete_char_forward" ||
+                                 cmd == "delete_word_forward" || cmd == "kill_to_line_end") { svc::refresh_signature(); }
     if insert_command(e,cmd) || scroll(e,cmd) || selection_command(e,cmd) ||
        edit_command(e,cmd) || search_command(e,cmd) || windows(e,cmd) { return; }
     if is_service_motion(cmd) {

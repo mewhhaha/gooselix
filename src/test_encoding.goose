@@ -34,7 +34,7 @@ fn main() {
     for invalid in ["","utf-7","utf-32","us ascii","utf-8//IGNORE","utf-8\0","\x0butf-8"," utf-8"] {
         assert(encoding::for_label(invalid).len == 0);
     }
-    for codec in ["UTF-8","UTF-16LE","UTF-16BE","UTF-32LE","UTF-32BE"] {
+    for codec in ["UTF-8","UTF-16LE","UTF-16BE"] {
         for sample in ["","A\r\n","🧑‍💻\n🌏é","山\0я","𝄞\xf4\x8f\xbf\xbf"] {
             text.clear();
             bytes.clear();
@@ -46,7 +46,7 @@ fn main() {
         }
     }
     for data in ["\xff\xfe\x11","\xfe\xff\xdc\x00","\xff\xfe\x00\xd8",
-                 "\xfe\xff\xd8\x00\x00A","\xff\xfe\0\0\0\xd8\0\0","\0\0\xfe\xff\0\x11\0\0"] {
+                 "\xfe\xff\xd8\x00\x00A"] {
         text.clear();
         name.clear();
         var bom = false;

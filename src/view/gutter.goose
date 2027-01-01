@@ -23,6 +23,10 @@ fn gutter_width(lines: i64, last_empty: bool, width: i64, opts: const Options&) 
     if total < width { total } else { 0 }
 }
 
+// A diagnostic without a severity counts as a warning, but only leads the
+// line when no other diagnostic names one.
+fn severity_rank(d: const Diagnostic&) -> i64 { if d.level_present { d.severity } else { 5 } }
+
 fn severity_scope(severity: i64) -> const u8[:] {
     match severity { 1 => "error", 2 => "warning", 3 => "info", _ => "hint", }
 }
@@ -60,7 +64,7 @@ fn gutter_mark(f: Frame&, x: i64, y: i64, line: i64, base: Style, focused: bool 
     while low < f.diagnostics.len && f.diagnostics[low].line == line {
         let d = f.diagnostics[low];
         if !d.in_gutter { break; }
-        severity = min(severity,if d.level_present { d.severity } else { 5 });
+        severity = min(severity,severity_rank(d));
         low += 1;
     }
     if severity == 5 { severity = 2; }

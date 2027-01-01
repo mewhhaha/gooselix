@@ -33,7 +33,6 @@ fn reset_tag_scan() {
     tag_walk.logical.clear();
     tag_walk.files_only.clear();
     tag_walk.listing.clear();
-    tag_walk.seen.clear();
     tag_walk.flattening = false;
     tag_walk.parent_pending = false;
     tag_rules.clear();
@@ -81,8 +80,7 @@ fn worker_query(pattern: const u8[:]) {
     // Retry that parser immediately for the next immutable snapshot.
     ts::parser_failures.clear();
     if !compile_tags(pattern) {
-        start_tag_packet('E');
-        tag_channel.packet.append("Failed to compile regex");
+        start_tag_packet('D');
         let _ = flush_tag_packet();
         return;
     }

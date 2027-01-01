@@ -183,9 +183,12 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
         begin_transaction(text, false);
         if tracks_words(word_document()) { track_edit(word_document(),text); }
         if annotated(buffer.path) {
-            // Only comparing the texts needs the old one.
-            let old = if current_changes.len > 0 { "" } else { snapshot_text() };
-            mapped = map_diagnostic_bytes(buffer.path,old,text,current_changes);
+            if edit_steps.len > 0 { mapped = map_steps(buffer.path); }
+            else {
+                // Only comparing the texts needs the old one.
+                let old = if current_changes.len > 0 { "" } else { snapshot_text() };
+                mapped = map_diagnostic_bytes(buffer.path,old,text,current_changes);
+            }
         }
     }
     let keep = !switched && completion_edit.ranges.len > 0 && completion_request.version == buffer.version;

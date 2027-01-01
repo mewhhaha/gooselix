@@ -47,6 +47,7 @@ var signature_source: u8[>..] = [];
 var signature_version: i64 = -1;
 var signature_start: i64 = -1;
 var signature_end: i64 = -1;
+var signature_label: i64 = 0;
 var signature_selected: i64 = -1;
 var signature_suggested: i64 = -1;
 var signature_count: i64 = 0;
@@ -56,11 +57,17 @@ fn signature_index() -> i64, i64 { return signature_selected, signature_count; }
 
 fn render_signature(value: json::WireNode?, out: u8[>..]&) {
     let signatures .= json::member(value, "signatures");
-    let sig .= rpc::nth(signatures, signature_selected);
+    // A suggested index past the end shows the first signature, although
+    // the popup still names and steps from the suggestion.
+    let index = if signature_selected < signature_count { signature_selected } else { 0 };
+    let sig .= rpc::nth(signatures, index);
     let a, b = lsp::parameter_span(value, sig);
     signature_start = a;
     signature_end = b;
-    lsp::signature_help(value, out, signature_docs, signature_selected);
+    signature_label = rpc::string(sig, "label").len;
+    lsp::signature_help(value, out, signature_docs, index);
+    // A signature without any text still opens the popup.
+    if out.len == 0 && signature_count > 0 { out.append("\n\n"); }
 }
 
 fn receive_signature(value: json::WireNode?, out: u8[>..]&, preserve: bool = false) {
@@ -75,8 +82,7 @@ fn receive_signature(value: json::WireNode?, out: u8[>..]&, preserve: bool = fal
     if preserve && signature_selected >= 0 && (suggested < 0 || suggested == signature_suggested) {
         signature_selected = min(signature_selected, signature_count - 1);
     } else {
-        signature_selected = if suggested >= 0 && suggested < signature_count { suggested }
-                             else if signature_count > 0 { 0 } else { -1 };
+        signature_selected = if signature_count == 0 { -1 } else { max(0, suggested) };
     }
     signature_suggested = suggested;
     if signature_count > 1 { rpc::value(signature_source, value); }
@@ -89,7 +95,8 @@ fn move_signature(delta: i64) -> bool {
     var decoded: u8[>..] = [];
     let value, err = json::parse(signature_source, parsed, decoded);
     if err.len > 0 { return false; }
-    signature_selected = (signature_selected + delta % signature_count + signature_count) % signature_count;
+    signature_selected = if delta > 0 { (signature_selected + 1) % signature_count }
+                         else if signature_selected > 0 { signature_selected - 1 } else { signature_count - 1 };
     var content: u8[>..] = [];
     render_signature(value, content);
     if content.len == 0 { return false; }

@@ -597,7 +597,10 @@ inherits = "default"
         self.expect(b"light")
         self.send(b"\x1b[?997;1n")
         self.expect(b"\x1b]11;#123456\x1b\\")
+        # Like Helix, the command trusts only the environment and the settings.
         self.send(b":theme light\r")
+        self.expect(b"theme requires true color support")
+        self.send(b":set true-color true\r:theme light\r")
         self.expect(b"\x1b]11;#fedcba\x1b\\")
         self.send(b"\x1b[?997;1niX\x1b[27u:wq\r")
         self.finish()
@@ -669,6 +672,18 @@ kitty-keyboard-protocol = "enabled"
         self.assertEqual(path.read_bytes(), b"Xext\n")
         self.assertIn(b"\x1b]111\x1b\\", self.packet)
         self.assertIn(b"\x1b[?1003l\x1b[?1015l", self.packet)
+
+    def test_silent_terminal(self):
+        self.env["COLORTERM"] = "truecolor"
+        self.file("config/helix/config.toml", b'theme = "dark"\n')
+        self.start()
+        self.expect(b"\x1b]11;#123456\x1b\\")
+        self.send(b"i")
+        self.expect(b"INS")
+        self.assertNotIn(b"\x1b[?2026h", self.packet)
+        self.send(b"\x1b[27u:q!\r")
+        self.finish()
+        self.assertIn(b"\x1b]111\x1b\\", self.packet)
 
     def test_environment_and_partial_kitty_support(self):
         self.env["COLORTERM"] = "truecolor"

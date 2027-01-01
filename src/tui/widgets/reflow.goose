@@ -18,65 +18,77 @@ fn item_lines(text: const u8[:], rows: TextLine[>..]&) {
     }
 }
 
-fn breakable(text: const u8[:], p: i64) -> bool {
-    let ch = hx::char_at(text, p);
-    ch != 0xa0 && ch != 0x202f && hx::char_is_space(ch)
+fn blank_symbol(text: const u8[:], p: i64, next: i64) -> bool {
+    var at = p;
+    while at < next {
+        if !hx::char_is_space(hx::char_at(text, at)) { return false; }
+        at = hx::next_char(text, at);
+    }
+    true
 }
 
+fn breakable(text: const u8[:], p: i64, next: i64) -> bool {
+    let ch = hx::char_at(text, p);
+    ch != 0xa0 && ch != 0x202f && blank_symbol(text, p, next)
+}
+
+// WordWrapper. Only the blanks of the symbols that did not fit are dropped
+// at a wrap. Those after them start the next row, which stays empty if the
+// line ends there. Text has no row after its last line break.
 // Widgets measure with UnicodeWidthStr. Tabs that were not expanded before
 // and other control characters take no cell and are not drawn.
 fn wrap_text(text: const u8[:], width: i64, trim_leading: bool, rows: TextLine[>..]&,
-             max_wrap: i64 = -1, max_rows: i64 = 0x7fffffffffffffff) -> i64 {
+             max_rows: i64 = 0x7fffffffffffffff) -> i64 {
     rows.clear();
     if width <= 0 || max_rows <= 0 { return 0; }
     var widest = 0;
+    var start = 0;
     var p = 0;
-    var trim_next = trim_leading;
-    while p < text.len {
-        let end = hx::line_end(text, p);
-        loop {
-            if trim_next {
-                while p < end && breakable(text, p) { p = hx::next_grapheme(text,p,true); }
-            }
-            let start = p;
-            var col = 0;
-            var break_at = start;
-            var break_width = 0;
-            var space = false;
-            while p < end {
-                let next = hx::next_grapheme(text,p,true);
-                let w = hx::unicode_span_width(text,p,next);
-                let is_space = breakable(text, p);
-                if is_space && !space { break_at = p; break_width = col; }
-                if col + w > width {
-                    if break_at > start && (max_wrap < 0 || col-break_width <= max_wrap) {
-                        p = break_at; col = break_width;
-                    }
-                    else if p == start { p = next; }
-                    break;
-                }
-                col += w;
+    var line_end = hx::line_end(text, 0);
+    var wrapped = false;
+    while wrapped || p < text.len {
+        wrapped = false;
+        var col = if start < p { hx::unicode_span_width(text, start, p) } else { 0 };
+        var word_end = start;
+        var word_width = 0;
+        var blank = false;
+        var next = p;
+        while p < line_end {
+            next = hx::next_grapheme(text, p, true);
+            let w = hx::unicode_span_width(text, p, next);
+            let space = breakable(text, p, next);
+            if w > width || (trim_leading && space && col == 0) {
+                if start == p { start = next; word_end = next; }
                 p = next;
-                space = is_space;
+                continue;
             }
-            var stop = p;
-            if p == end && space {
-                stop = break_at;
-                col = break_width;
-            }
-            if stop > start || start == end {
-                rows.push(TextLine { start: start, end: stop, width: col });
-                widest = max(widest, col);
-                if rows.len == max_rows { return widest; }
-            }
-            if p == end { break; }
-            trim_next = true;
-            while p < end && breakable(text, p) { p = hx::next_grapheme(text,p,true); }
-            if p == end { break; }
+            if space && !blank { word_end = p; word_width = col; }
+            col += w;
+            if col > width { wrapped = true; break; }
+            blank = space;
+            p = next;
         }
-        if p == text.len { break; }
-        p = hx::next_grapheme(text,p,true);
-        trim_next = trim_leading;
+        var stop = p;
+        if wrapped {
+            // A row without a word break ends at the edge.
+            if word_end > start { stop = word_end; col = word_width; } else { col = width; }
+        } else if blank { stop = word_end; col = word_width; }
+        rows.push(TextLine { start: start, end: stop, width: col });
+        widest = max(widest, col);
+        if rows.len == max_rows { return widest; }
+        if wrapped {
+            start = stop;
+            while start < next {
+                let past = hx::next_grapheme(text, start, true);
+                if !blank_symbol(text, start, past) { break; }
+                start = past;
+            }
+            p = next;
+        } else if p < text.len {
+            p = hx::next_grapheme(text, p, true);
+            start = p;
+            line_end = hx::line_end(text, p);
+        }
     }
     widest
 }

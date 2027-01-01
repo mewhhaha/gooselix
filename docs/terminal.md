@@ -619,7 +619,7 @@ Yanking to `*` does run `paste-primary`.
 
 The yank command reads the clipboard and writes to stdout. The paste
 command receives the selected text on stdin. With Wayland's `wl-clipboard`
-installed, the following configuration also enables the primary selection.
+installed, the following configuration also writes the primary selection.
 
 ```toml
 [editor.clipboard-provider.custom]
@@ -629,10 +629,10 @@ yank-primary = { command = "wl-paste", args = ["--primary", "--no-newline"] }
 paste-primary = { command = "wl-copy", args = ["--primary"] }
 ```
 
-Without `yank-primary` the primary register reads the output of `yank`, as
-in Helix. Helix also does so when `yank-primary` is set and never runs that
-command. Gooselix runs it. A program that is missing, fails or prints
-invalid UTF-8 is reported with the message of Helix and logged.
+A program that is missing, fails, stops reading or prints invalid UTF-8 is
+reported with the message of Helix and logged. Programs run in a session of
+their own without a terminal, so that one like `xclip` can stay behind and
+serve the selection after the editor has exited.
 
 Use `:get clipboard-provider` to check the resolved settings. Each argument
 is passed literally, including empty strings. A NUL inside an argument
@@ -689,7 +689,9 @@ when a theme requires RGB foreground or background colors. Standalone RGB
 swatches are approximated with the xterm indexed palette. A terminal
 that answers the OSC 11 query gets its original background restored on
 exit. If discovery completes without a color reply, OSC 111 restores
-the terminal default. The editor skips background changes under tmux.
+the terminal default. A terminal that answers nothing for 100 ms has no
+extensions. As in Helix, `:theme` accepts an RGB theme only if the
+environment, terminfo or `editor.true-color` announce RGB colors. The editor skips background changes under tmux.
 
 A short `config.toml` example enables wrapping, rainbow brackets, and the
 fork's optional graphical cursor.
@@ -1159,6 +1161,16 @@ These displays differ for the same input every time:
   the next edit. Gooselix removes them at once.
 - A click in the text below a previewed suggestion can open signature help in
   Helix. Gooselix asks for it once the suggestion is accepted.
+- A click in another pane leaves the completion menu of the old one open in
+  Helix, which then panics on the next inserted character if an item was
+  selected. Gooselix keeps the text of that item and closes the menu.
+- After a click elsewhere in the same pane, Helix keeps filtering that menu
+  with what is typed there, and accepting an item drops the typed text.
+  Gooselix closes the menu with the first character.
+- While a suggestion is previewed, Helix draws the inlay hints that follow it
+  inside the inserted text. Gooselix moves them along.
+- Helix writes the control characters U+0080 to U+009F of a file to the
+  terminal. Gooselix shows each as U+FFFD.
 
 These depend on timing or on the terminal, and are not gaps in the port:
 

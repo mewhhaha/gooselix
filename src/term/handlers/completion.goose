@@ -12,7 +12,8 @@ import view.editor;
 
 // Entering Insert mode counts as typing. A word waits for completion-timeout
 // after its last letter, a trigger character hardly at all.
-fn trigger_completion(e: Editor&) {
+// An accepted item may itself end in a trigger character.
+fn trigger_completion(e: Editor&, only_character: bool = false) {
     if e.headless || !e.config.auto_completion || e.completion { return; }
     let at = cursor(e);
     if svc::completion_character(at) {
@@ -23,7 +24,7 @@ fn trigger_completion(e: Editor&) {
         e.completion_fast = true;
         return;
     }
-    if !svc::typed_letters(active_text(e),at,e.config.trigger_len) { return; }
+    if only_character || !svc::typed_letters(active_text(e),at,e.config.trigger_len) { return; }
     if e.completion_due < 0 {
         if svc::awaiting_completion() || svc::awaiting_local_completion() { return; }
         e.completion_pos = at;

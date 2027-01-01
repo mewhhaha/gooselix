@@ -198,7 +198,7 @@ enum PopupKind { Hover, Signature, Shell, Variables, InvalidRegex }
 struct SignatureKey {
     maximum: i64 = 0, index_width: i64 = 0,
     active_start: i64 = -1, active_end: i64 = -1,
-    language_len: i64 = 0,
+    language_len: i64 = 0, label_len: i64 = -1,
 }
 struct PreparedSignature {
     key: SignatureKey = SignatureKey {},
@@ -230,6 +230,8 @@ root struct Frame {
     presented: Cursor = Cursor {},
     completion_anchor: Cursor = Cursor {},
     completion_visible: bool = false,
+    // The last frame had both a popup and a completion menu.
+    popup_beside_menu: bool = false,
     completion_area: Rect = Rect {},
     completion_index: i64 = -1,
     provisional: bool = false,
@@ -322,6 +324,8 @@ root struct Frame {
     diagnostic_due: i64 = -1,
     diagnostic_wake: bool = false,
     diagnostic_tick: i64 = -1,
+    // When the first of the lines that the cursors moved to settles.
+    diagnostic_settle: i64 = -1,
     hunks: Hunk[>..] = [],
     breakpoints: Breakpoint[>..] = [],
     highlights: Highlight[>..] = [],
@@ -469,9 +473,11 @@ fn configure_theme(f: Frame&, name: const u8[:], preview: bool) {
 
 fn begin_frame(f: Frame&, cols: i64, rows: i64, theme_name: const u8[:], preview: bool = false) {
     f.diagnostic_tick = -1;
+    f.diagnostic_settle = -1;
     f.popup_pages = -1;
     f.popup_scrollable = false;
     f.popup_area = Rect {};
+    f.popup_beside_menu = f.popup_attached && f.completion_visible;
     if !f.popup_attached { f.popup_anchor = Cursor {}; }
     f.popup_attached = false;
     // Limit memory even if a terminal reports a bogus 65535x65535 geometry.

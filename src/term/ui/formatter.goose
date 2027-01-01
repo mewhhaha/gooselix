@@ -777,6 +777,14 @@ fn adjacent_row(rows: VisualLine[>..]&, text: const u8[:], row: VisualLine,
     nearby_row(rows,text,vp,opts,row.line-1,start,end,-1,end)
 }
 
+// The byte of an earlier scroll does not belong to another row.
+fn place_view(vp: Viewport&, line: i64, part: i64, virtual_offset: i64) {
+    if vp.top != line || vp.wrap_offset != part || vp.virtual_offset != virtual_offset { vp.anchor = WrapAnchor {}; }
+    vp.top = line;
+    vp.wrap_offset = part;
+    vp.virtual_offset = virtual_offset;
+}
+
 // Keep the anchor as a real source row plus an offset into its following
 // virtual lines. This represents scrolling partway through a diagnostic,
 // which cannot be expressed as a line number or wrap offset alone.
@@ -814,14 +822,10 @@ fn follow_annotations(text: const u8[:], vp: Viewport&, opts: const Options&,
                 anchor.wrap_offset = cursor_part;
                 anchor.virtual_offset = 0;
                 let result = visual_offset(text,anchor,opts,-target);
-                vp.top = result.line;
-                vp.wrap_offset = result.part;
-                vp.virtual_offset = result.virtual_offset;
+                place_view(vp,result.line,result.part,result.virtual_offset);
                 return true;
             }
-            vp.top = row.line;
-            vp.wrap_offset = row.part;
-            vp.virtual_offset = max(0,distance-target);
+            place_view(vp,row.line,row.part,max(0,distance-target));
             return true;
         }
         if row.part == 0 && row.start == row.end { leading_hints = true; }

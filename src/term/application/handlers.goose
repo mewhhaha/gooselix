@@ -330,18 +330,18 @@ fn completion_move(e: Editor&, key: const u8[:]) -> bool {
     let n = svc::menu_count();
     if n < 1 { dismiss_completion(e); return false; }
     if key == "C-n" || key == "down" || (key == "tab" && !(e.config.tab_smart && e.config.tab_supersede)) {
-        select_item(e,(e.completion_selected+1)%n);
+        select_preview(e,(e.completion_selected+1)%n);
         return true;
     }
     if key == "C-p" || key == "up" || key == "S-tab" {
-        select_item(e,if e.completion_selected <= 0 { n-1 } else { e.completion_selected-1 });
+        select_preview(e,if e.completion_selected <= 0 { n-1 } else { e.completion_selected-1 });
         return true;
     }
     if key == "pageup" || key == "C-u" || key == "pagedown" || key == "C-d" {
         let half = max(1,min(n,e.completion_height)/2);
         let prev = key == "pageup" || key == "C-u";
         let base = max(0,e.completion_selected);
-        select_item(e,if prev { (base+n-half)%n } else if e.completion_selected < 0 { 0 } else { (base+half)%n });
+        select_preview(e,if prev { (base+n-half)%n } else if e.completion_selected < 0 { 0 } else { (base+half)%n });
         return true;
     }
     if key == "C-c" {
@@ -355,7 +355,23 @@ fn completion_move(e: Editor&, key: const u8[:]) -> bool {
     false
 }
 
+// Helix previews an item in the document, which sets the selection.
+fn select_preview(e: Editor&, index: i64) {
+    select_item(e,index);
+    if e.config.preview_completion { svc::refresh_signature(); }
+}
+
 // Any other key accepts the selected item or closes the menu.
+fn commit_completion(e: Editor&) {
+    svc::accept(e.completion_selected,completion_budget(e));
+    svc::cancel_completion();
+    remember_completion(e);
+    e.completion = false;
+    e.completion_items.clear();
+    service_result(e);
+    sync_services(e);
+}
+
 fn completion_input(e: Editor&, key: const u8[:]) -> bool {
     var command: u8[>..] = [];
     let bound,_ = input_binding(e,key,command);
@@ -363,13 +379,8 @@ fn completion_input(e: Editor&, key: const u8[:]) -> bool {
     // A selected item is committed before the next key is processed. Escape
     // also leaves Insert mode. A preview never reaches the language server.
     if e.completion_selected >= 0 {
-        svc::accept(e.completion_selected,completion_budget(e));
-        svc::cancel_completion();
-        remember_completion(e);
-        e.completion = false;
-        e.completion_items.clear();
-        service_result(e);
-        sync_services(e);
+        commit_completion(e);
+        trigger_completion(e,true);
         return key == "ret" || idle;
     }
     // Only a command or a typed character closes the menu, except that

@@ -193,6 +193,9 @@ fn reload(e: Editor&) -> bool {
         fail(e,msg);
         return false;
     }
+    e.docs[e.doc].readonly = disk::readonly(doc.path);
+    // Only opening checks for a regular file, so a read reports a directory.
+    if path::directory(meta) { fail(e,"Is a directory (os error 21)"); return false; }
     var text: u8[>..] = [];
     var name: u8[>..] = [];
     var bom = false;
@@ -203,7 +206,6 @@ fn reload(e: Editor&) -> bool {
     let updated .= e.docs[e.doc];
     updated.last_disk = meta;
     updated.branch.saved = updated.branch.current;
-    updated.readonly = disk::readonly(doc.path);
     // A BOM can select the decoder for this read. As in reload_text,
     // retain the document's chosen output encoding and original BOM flag.
     detect_indent_and_line_ending(updated,active_text(e));
@@ -555,15 +557,16 @@ fn save_all(e: Editor&, force: bool, format_on_save: bool = true, scratch: bool 
     var ok = true;
     var errors: u8[>..] = [];
     var untitled = 0;
+    if scratch && !force {
+        for doc in e.docs { if doc.active && doc.path.len == 0 && hx::modified(doc.branch) { untitled++; } }
+    }
     var named = false;
+    // An unsaved scratch buffer stops :wqa before it waits for the others.
+    let queue = background || untitled > 0;
     for i in e.docs.len {
-        if !e.docs[i].active || !hx::modified(e.docs[i].branch) { continue; }
-        if e.docs[i].path.len == 0 {
-            if scratch && !force { untitled++; }
-            continue;
-        }
+        if !e.docs[i].active || !hx::modified(e.docs[i].branch) || e.docs[i].path.len == 0 { continue; }
         visit_document(e,visit,i);
-        if !save(e,"",force,format_on_save,code_actions,background) {
+        if !save(e,"",force,format_on_save,code_actions,queue) {
             if errors.len > 0 { errors.append(", "); }
             errors.append(e.status);
             ok = false;

@@ -123,7 +123,8 @@ class Terminal(Sandbox):
         self.addCleanup(os.close, self.slave)
         self.resize(24, 96)
         self.before = termios.tcgetattr(self.slave)
-        self.app = subprocess.Popen([EXE, *args], env=self.env, cwd=self.root,
+        # A suspended editor stops its process group, which must not contain the tests.
+        self.app = subprocess.Popen([EXE, *args], env=self.env, cwd=self.root, process_group=0,
                                     stdin=self.slave, stdout=self.slave, stderr=self.slave)
         self.addCleanup(self.cleanup_process)
         self.data = b""
@@ -158,6 +159,9 @@ class Terminal(Sandbox):
         if not select.select([self.master], [], [], max(timeout, 0))[0]:
             self.fail(f"timeout with rc={self.app.poll()}, last screen output {self.data[-400:]!r}")
         chunk = os.read(self.master, 65536)
+        # The markers that end each frame are only for terminals that know them.
+        if b"\x1b[?2026$p" in chunk:
+            os.write(self.master, b"\x1b[?2026;2$y")
         if not self.data:
             self.frames.rendered.clear()
         self.frames.feed(chunk)
@@ -1155,25 +1159,40 @@ language-servers = ["log"]
         self.finish()
         self.assertEqual(target.read_bytes(), b"unsaved unchanged\n")
 
-    def test_external_suspend_resume(self):
-        self.start()
-        self.app.send_signal(signal.SIGTSTP)
-        self.expect(LEAVE)
+    def stopped(self, process):
         until = time.monotonic() + 5
         while True:
-            pid, status = os.waitpid(self.app.pid, os.WUNTRACED | os.WNOHANG)
+            pid, status = os.waitpid(process.pid, os.WUNTRACED | os.WNOHANG)
             if pid:
                 self.assertTrue(os.WIFSTOPPED(status))
-                break
+                return
             self.assertLess(time.monotonic(), until)
             time.sleep(.005)
+
+    def check_suspend(self, suspend):
+        """Like git, a second program waits in the process group of the editor."""
+        self.start()
+        waiting = subprocess.Popen(["sleep", "60"], process_group=self.app.pid)
+        self.addCleanup(waiting.wait)
+        self.addCleanup(waiting.kill)
+        suspend()
+        self.expect(LEAVE)
+        self.stopped(self.app)
+        self.stopped(waiting)
         self.assertEqual(termios.tcgetattr(self.slave), self.before)
-        self.app.send_signal(signal.SIGCONT)
+        os.killpg(self.app.pid, signal.SIGCONT)
         self.expect(b"\x1b[?1049h")
+        self.expect(b"\x1b[?2026l")
         self.send(b":echo resumed\r")
         self.expect(b"resumed")
         self.send(b":q\r")
         self.finish()
+
+    def test_external_suspend_resume(self):
+        self.check_suspend(lambda: self.app.send_signal(signal.SIGTSTP))
+
+    def test_suspend_command(self):
+        self.check_suspend(lambda: self.send(b"\x1a"))
 
     def test_keyboard_escape_and_splits(self):
         path = self.file("out.txt", b"abc\n")
