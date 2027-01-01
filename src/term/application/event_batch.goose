@@ -6,8 +6,8 @@ namespace editor;
 import std;
 import view.input;
 
-const KEY_BATCH_LIMIT = 64;
-const KEY_BATCH_NS = 2000000;
+// Keys that are ready within this time share one frame.
+const KEY_BATCH_NS = 8000000;
 
 root struct TerminalEvents {
     bytes: u8[>..] = [],
@@ -26,7 +26,8 @@ fn next_ready(input: TerminalEvents&, final: bool) -> bool {
     // Only compact the byte buffer at a read boundary. In particular,
     // prompts dispatch one event per frame without shifting the rest.
     if input.offset > 0 {
-        for i in input.bytes.len-input.offset { input.bytes[i] = input.bytes[i+input.offset]; }
+        let rest = input.bytes.len-input.offset;
+        input.bytes[..rest].move_from(input.bytes[input.offset..]);
         input.bytes.pop_n(input.offset);
         input.offset = 0;
     }

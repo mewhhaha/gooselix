@@ -455,7 +455,7 @@ fn process_input(e: Editor&, frame: tui::Frame&, input: TerminalEvents&, final: 
         // Helix notifies servers of each edit. Full snapshots of a burst
         // replace each other, but incremental changes stay apart.
         if e.revision != before && svc::incremental() { sync_services(e); }
-        if !batch || !ordinary || !input.pending || events >= KEY_BATCH_LIMIT ||
+        if !batch || !ordinary || !input.pending ||
            !can_batch_terminal_keys(e) || clock_ns() >= deadline { break; }
     }
     if events == 0 { return false; }
