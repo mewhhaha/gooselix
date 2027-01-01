@@ -32,6 +32,8 @@ def start(command, case, root, grammars):
         file = work / name
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(data)
+    for name, target in case.get("links", {}).items():
+        (work / name).symlink_to(target)
     config = root / "home/.config/helix"
     config.mkdir(parents=True)
     (config / "config.toml").write_text(case.get("config", ""))

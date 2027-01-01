@@ -104,10 +104,16 @@ fn remember(file: const u8[:], meta: path::Metadata, kind: i64, data: const u8[:
 
 // ui/picker/handlers.rs::directory_preview. The explorer owns ordering,
 // ignore rules, virtual ../ and flattening single-child directories.
+// The explorer's ../ row lists the parent that the system finds, which for
+// a linked directory differs from the one written in its path.
 fn directory_preview(dir: const u8[:], out: u8[>..]&, options: walk::Options) -> bool {
     var entries: u8[>..] = [];
     var err: u8[>..] = [];
-    if !walk::enumerate(dir,options,entries,err) { return false; }
+    var root: u8[>..] = [];
+    if ends_with(dir,"/../") && !path::physical(dir,root,true) { return false; }
+    // That row remains in the listing of a parent at the top of the tree.
+    if root == "/" { entries.append("../"); }
+    if !walk::enumerate(if root.len > 0 { root[..] } else { dir },options,entries,err) { return false; }
     directory_rows(entries,out,0);
     true
 }

@@ -147,9 +147,7 @@ fn character_callback(e: Editor&, key: const u8[:]) -> bool {
         if e.pending_ch < 0 {
             if cmd == "surround_replace" && !prepare_surround(e,ch,true) { return false; }
             if cmd == "copy_between_registers" {
-                var values = reg::Values {};
-                read_register(e,ch,values);
-                if values.items.len == 0 {
+                if !reg::exists(e.registers,ch) {
                     var msg: u8[>..] = [];
                     msg.append("register ");
                     push_utf8(msg,ch);
@@ -157,6 +155,8 @@ fn character_callback(e: Editor&, key: const u8[:]) -> bool {
                     fail(e,msg);
                     return false;
                 }
+                var values = reg::Values {};
+                read_register(e,ch,values);
                 // Clipboard contents can change before the destination key.
                 e.copy_data.clear();
                 e.copy_data.append(values.data);

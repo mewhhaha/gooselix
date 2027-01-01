@@ -474,7 +474,9 @@ file-types = []
         self.assertEqual(result["file"], str(chosen))
         self.assertEqual(self.snapshot(r"<space>/hello world %p ignored<ret>")["file"], "")
         self.assertEqual(self.snapshot(r"<space>/hello world %p bad<ret>")["file"], "")
-        self.assertEqual(self.snapshot("<space>/[<ret>")["status"], "Failed to compile regex")
+        # Only the log explains a pattern that finds nothing.
+        self.assertEqual(self.snapshot("<space>/[<ret>", "-v", "--log", "hx.log")["status"], "")
+        self.assertIn("Dynamic request failed: Failed to compile regex", (self.root / "hx.log").read_text())
 
     def test_search_uses_buffers_and_cwd(self):
         self.file(".git/HEAD", b"ref: refs/heads/main\n")

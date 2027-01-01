@@ -14,6 +14,7 @@ import stdx.path;
 import view.document;
 import view.encoding;
 import view.editor;
+import term.ui.picker.handlers;
 
 root struct WorkspaceScan {
     names: u8[>..] = [],
@@ -64,18 +65,18 @@ fn cancel_scan() {
 
 fn start_scan(e: Editor&) -> bool {
     if !hgrep::compile(workspace_regex,e.picker_pattern,e.config.smart_case) {
-        fail(e,"Failed to compile regex");
-        return false;
-    }
-    if !path::directory(e.picker_root) {
-        fail(e,"Current working directory does not exist");
+        pick::query_failed("Failed to compile regex");
         return false;
     }
     clear_status(e);
+    if !path::directory(e.picker_root) {
+        pick::query_failed("Current working directory does not exist");
+        return false;
+    }
     scan.multiline = hgrep::multiline(workspace_regex);
     scan.decoder = hgrep::Decoder {};
     var err: u8[>..] = [];
-    if !walk::begin_files(e.picker_root,e.config,err,true) { fail(e,err); return false; }
+    if !walk::begin_files(e.picker_root,e.config,err,true) { pick::query_failed(err); return false; }
     scan.walking = true;
     return true;
 }

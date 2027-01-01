@@ -110,6 +110,12 @@ def release(x, y, button=0):
 
 
 DOWNWARD, UPWARD, DRAG = 65, 64, 32
+F1, F2, F3 = b"\x1bOP", b"\x1bOQ", b"\x1bOR"
+DIRECTORY_KEYS = """[keys.normal]
+F1 = "file_picker_in_current_buffer_directory"
+F2 = "file_explorer_in_current_buffer_directory"
+F3 = "copy_between_registers"
+"""
 SMEAR = "[editor.cursor-smear]\nenabled = true\nduration = 60\n"
 TINY = [(1, 80), (3, 80), (4, 80), (6, 80), (7, 80), (3, 4), (6, 3), (12, 5), (2, 3)]
 TINY_KEYS = [b":w", ESC, b" ", ESC, b" e", ESC, b" b", ESC, b"/al", ESC, b"z", ESC, b":echo hi\r"]
@@ -501,4 +507,13 @@ clipboard-provider.custom.paste-primary = { command = "tee", args = ["prim"] }
         b":theme good\r", b"j", b":theme bad\r", b":config-reload\r",
         b":theme\r", b" f", b"a.json", ESC, themes={"bad": '"ui.text" = "white"\n', "good": GOOD_THEME},
         theme="bad"),
+    "pickers in a missing directory": case(
+        F1, b"abc", ESC, F2, ESC, F2, b"\r", b"a.t", b"\r", F2, b"\r", args=["nope/x.txt"], config=DIRECTORY_KEYS),
+    "parent of a linked directory": case(
+        F2, b"\r", b"a.t", b"\r", args=["link/f.txt"], links={"link": "x/real"}, config=DIRECTORY_KEYS,
+        files={"a.txt": b"a\n", "x/real/f.txt": b"f\n", "x/other.txt": b"o\n"}),
+    "invalid search patterns": case(b" /", b"foo(", b"bar", ESC, b" S", b"foo(", b"bar", b"\r", b" S", b"[z-", ESC),
+    "copied special registers": case(
+        b"v3l", ESC, F3 + b"_a", b":clear-register a\r", b":clear-register a\r", F3 + b"ab", F3 + b".c", b'"cp', F3 + b"c.",
+        F3 + b"#d", F3 + b"%d", F3 + b"_b", F3 + b"bd", b'"dp', config=DIRECTORY_KEYS),
 }

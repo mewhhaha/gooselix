@@ -113,8 +113,8 @@ fn flatten_step(w: Walker&) -> bool {
 }
 
 fn resolve_root(w: Walker&, root: const u8[:], err: u8[>..]&) -> bool {
-    if !path::canonicalize(root,w.original) || !path::directory(w.original) {
-        format(err,"Not a directory: ",root);
+    if !path::canonicalize(root,w.original) {
+        format(err,"Invalid directory: ",root);
         return false;
     }
     if !physical(w.original,w.base) {
@@ -132,6 +132,7 @@ fn begin(w: Walker&, rules: Rules&, root: const u8[:], err: u8[>..]&) -> bool {
     if rules.options.depth == 0 { return true; }
     let parent_git = initial_rules(rules,w.base,w.original);
     // The ignore walker skips a directory that it cannot read, even the root.
+    // A picker beside a file in a missing directory opens without any files.
     let _ = push_dir(rules,w.stack,w.names,w.base,path::metadata(w.base),parent_git);
     w.parent_pending = rules.options.explorer && w.original.len > 1;
     return true;
@@ -300,7 +301,7 @@ fn completion_names(root: const u8[:], directory: bool, out: u8[>..]&, kinds: En
     var list: Rule[>..] = [];
     var rules = Rules { patterns:patterns,list:list,options:opts };
     var err: u8[>..] = [];
-    if !resolve_root(w,root,err) { return; }
+    if !resolve_root(w,root,err) || !path::directory(w.original) { return; }
     // For a bare tilde the root itself also has a nonempty absolute
     // label. A normal relative walk filters this empty first result.
     if absolute {
