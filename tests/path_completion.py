@@ -65,6 +65,8 @@ def cases():
     yield [b"abc-zzz", b"zzzl", b"abczzz"], b"abc-", b"zzzl", {"extra": b"z"}
     yield [b"blue", b"bread"], b"blu", b"bread", {"extra": b"\x7f\x7fr"}
     yield [b"blue", b"bread"], b"b", b"blue", {"extra": b"l", "change": True}
+    # After a lone dot, the fork lists the directory above.
+    yield [b"startle"], b".", b"start.txt", {"extra": b"tart"}
     # The best match sorts after thousands of weaker alternatives. Exercise
     # paged selection and the transition to a compact menu on refilter.
     names = [f"a-b-x-l-x-u-{i:04d}".encode() for i in range(4200)] + [b"blue"]

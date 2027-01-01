@@ -5268,7 +5268,7 @@ fn test_path_scores() {
     svc::update_buffer("", "./", "text", "/tmp", true);
     svc::cache_paths(0, false, false);
     var file: u8[>..] = [];
-    assert(svc::path_at_cursor(2, svc::path_directory, file) == 2);
+    assert(svc::path_at_cursor(2, svc::path_source, file) == 2);
     for i in 4321 {
         file.clear();
         let stem = if i % 53 == 0 { "Blueberry" }
@@ -5340,6 +5340,8 @@ fn test_path_edits() {
     let item = svc::Item { kind: svc::ItemKind.Completion, start: 6, end: 8, row: 2, col: 0x81a0, index: 8, .. };
     svc::begin_menu("Completions", svc::buffer.version, true);
     svc::add_item("foo", item, "foo");
+    svc::path_directory.clear();
+    svc::path_directory.append("/work");
     var info: u8[>..] = [];
     assert(svc::completion_documentation(0, info));
     assert(info == "type: \x60file\x60\npermissions: \x60[rw-r-----]\x60\nfull path: \x60/work/foo\x60");

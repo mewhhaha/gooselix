@@ -215,7 +215,7 @@ fn score_paths(cursor: i64, matcher: fuzzy::Matcher&, divisor: i64, cutoff: i64,
     var dir: u8[>..] = [];
     var file: u8[>..] = [];
     let start = path_at_cursor(cursor, dir, file);
-    if start < 0 || dir != path_directory { return; }
+    if start < 0 || dir != path_source { return; }
     path_start = start;
     local_columns = path_columns;
     inline fn include(index: i64, raw: i64) {

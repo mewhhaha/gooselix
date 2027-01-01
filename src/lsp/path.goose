@@ -33,6 +33,8 @@ const PATH_QUEUE: i64 = -2;
 var path_options: PathOption[>..] = [];
 var path_names: u8[>..] = [];
 var path_directory: u8[>..] = [];
+// The directory of the text before the cursor, which later keys keep.
+var path_source: u8[>..] = [];
 // Column widths cover the whole directory, including filtered names.
 var path_columns: i64[2] = [0;2];
 var path_start: i64 = -1;
@@ -65,6 +67,15 @@ fn receive_paths() -> bool {
     path_work::receive() { entry, mode => add_path(entry, mode) }
 }
 
+// Path::parent in Rust skips a final dot. Helix therefore lists the
+// directory above for it. The root has none.
+fn above_dot(directory: u8[>..]&) -> bool {
+    if directory == "/" { return false; }
+    let above = path::parent(directory).len;
+    directory.pop_n(directory.len - above);
+    true
+}
+
 fn cache_paths(cursor: i64, enabled: bool, asynchronous: bool) {
     path_work::cancel();
     path_filters.clear();
@@ -72,13 +83,17 @@ fn cache_paths(cursor: i64, enabled: bool, asynchronous: bool) {
     path_options.clear();
     path_names.clear();
     path_directory.clear();
+    path_source.clear();
     path_columns = [0;2];
     path_count = 0;
     path_start = -1;
     if !enabled { return; }
     var file: u8[>..] = [];
-    path_start = path_at_cursor(cursor, path_directory, file);
+    path_start = path_at_cursor(cursor, path_source, file);
     if path_start < 0 { return; }
+    path_directory.append(path_source);
+    let dot = path_start < cursor && (file.len == 0 || file == ".");
+    if dot && !above_dot(path_directory) { return; }
     let capacity = unix::document_limit() / bytes_of([Ranked { 0, false, false, 1, 0, .. }]).len;
     if asynchronous && path_work::start(path_directory, capacity) { return; }
     // Scripted input needs the entire result before the next key.
@@ -155,12 +170,9 @@ fn path_kind(mode: i64) -> const u8[:] {
 }
 
 fn path_documentation(item: Item, label: const u8[:], out: u8[>..]&) -> bool {
-    var dir: u8[>..] = [];
-    var file: u8[>..] = [];
-    if path_at_cursor(item.index, dir, file) < 0 { return false; }
     var full: u8[>..] = [];
     var home: u8[>..] = [];
-    path::join(dir, label, full);
+    path::join(path_directory, label, full);
     format(out, "type: \x60", path_kind(item.col), "\x60\npermissions: \x60[");
     let masks = "rwxrwxrwx";
     for ch, i in masks {
