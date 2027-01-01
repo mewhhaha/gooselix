@@ -16,6 +16,7 @@ extern fn hx_poll(fd: i64, other: i64, events: i64, timeout: i64) -> i64;
 extern fn hx_tty(data: u8[:], fd: i64, request: i64) -> i64;
 extern fn hx_tty_open() -> i64;
 extern fn hx_signals(on: i64) -> i64;
+extern fn hx_skip_core_dump() -> i64;
 extern fn hx_suspend() -> i64;
 extern fn hx_session_leader() -> i64;
 extern fn hx_affinity() -> i64;

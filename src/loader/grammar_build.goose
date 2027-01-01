@@ -236,6 +236,7 @@ fn settle(results: Outcomes&, grammar: i64, kind: u8, text: const u8[:]) {
 fn work(fd: i64, action: const u8[:], source: const Source&, sources: const u8[:], dest: const u8[:]) {
     // Grammar commands run before editor services start. Keep wtime's
     // preopened directories for read_file and stat.
+    let _ = unix::hx_skip_core_dump();
     var problem: u8[>..] = [];
     var report: u8[>..] = [];
     report.push(run_one(action,source,sources,dest,problem));
