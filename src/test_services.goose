@@ -4688,6 +4688,7 @@ fn test_apply_results() {
     assert(c.wire.handle == 0);
     c.wire.handle = 100;
     c.client.id = 101;
+    c.client.initialized = true;
     svc_pool::set(c.client.capabilities, "{\"executeCommandProvider\":{\"commands\":[]}}");
     for ok in [false, true] {
         let start = c.wire.packets.len;
