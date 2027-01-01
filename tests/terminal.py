@@ -1263,9 +1263,7 @@ language-servers = ["log"]
         # An earlier change is still saved after the option has been turned off.
         self.send(b":set auto-save.after-delay.timeout 400\rggd:set auto-save.after-delay.enable false\r")
         self.assertEqual(path.read_bytes(), b"DELAYEDline\n")
-        until = time.monotonic() + 5
-        while path.read_bytes() != b"ELAYEDline\n" and time.monotonic() < until:
-            time.sleep(.05)
+        self.expect(b"written")
         self.assertEqual(path.read_bytes(), b"ELAYEDline\n")
         self.send(b":qa!\r")
         self.finish()
