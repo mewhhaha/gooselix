@@ -70,7 +70,7 @@ fn load_document(e: Editor&, file: const u8[:]) -> i64 {
     if !path::canonicalize(file,name) { fail(e,"Invalid path"); return -1; }
     if !collect_writes(e,true,-1,name) { return -1; }
     let existing = document_id(e,name);
-    if existing >= 0 { return existing; }
+    if existing >= 0 { mark_focused(e,existing); return existing; }
     let meta = path::metadata(name);
     var text: u8[>..] = [];
     var label: u8[>..] = [];
@@ -170,10 +170,8 @@ fn visit_document(e: Editor&, visit: BufferVisit&, id: i64) {
     let previous = e.tree.nodes[view].doc;
     visit.displaced = if previous != id { previous } else { -1 };
     visit.vp = e.tree.nodes[view].vp;
-    let access = e.docs[id].last_access;
     activate(e,view,id);
     e.mode = Mode.Normal;
-    e.docs[id].last_access = access;
 }
 
 fn finish_visit(e: Editor&, visit: BufferVisit&) {
@@ -327,8 +325,6 @@ fn apply_format(e: Editor&, id: i64, manual: bool) -> bool {
     let mode = e.mode;
     let restore = e.restore_cursor;
     let follow = e.follow;
-    let access = e.docs[original].last_access;
-    let saved_access = e.docs[id].last_access;
     if original != id { switch(e,id,0,false); }
     let ok = replace_document(e,formatter::current.output);
     if ok {
@@ -337,8 +333,6 @@ fn apply_format(e: Editor&, id: i64, manual: bool) -> bool {
     }
     if original != id {
         switch(e,original,0,false);
-        e.docs[original].last_access = access;
-        e.docs[id].last_access = saved_access;
         e.mode = mode;
         e.restore_cursor = restore;
         e.follow = follow;

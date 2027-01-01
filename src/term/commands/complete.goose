@@ -238,7 +238,7 @@ fn suggest_argument(e: Editor&, name: const u8[:], kind: cmdline::TokenKind, con
     if name == "theme" { tui::theme_names(names); }
     else if name == "language" {
         separator = token_list::END;
-        for i in syntax::language_count() { token_list::add(names,syntax::language_name(i)); }
+        for i in syntax::language_count() { token_list::add(names,syntax::language_name(syntax::configured_id(i))); }
         token_list::add(names,"text");
     } else if name == "setting" {
         for key in keys::SETTINGS { line::add(names,key); }
