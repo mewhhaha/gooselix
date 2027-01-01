@@ -417,8 +417,9 @@ fn poll_connection(c: Connection) {
     if c.wire.failed || (c.wire.eof && c.wire.consumed == c.wire.input.len) {
         var message: u8[>..] = [];
         format(message, "Language server exited: ", svc_pool::bytes(c.client.name));
-        status(message);
+        // What the lost requests have to say comes first.
         abandon_replies(c);
+        status(message);
         clear_action_hints(c.client.id);
         remove_reports(c.client.id);
         lose_connection(c);
