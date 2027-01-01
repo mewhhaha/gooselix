@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MATCHER_MAPPINGS = "4d0590cfb484e67f26bf7088a3b566b856abf71ad5fa95435cf31cc587597bc2"
 COMPLETION_DEBUG = "7d789bddcba8733ad471d9f50abbf8b9c7d4fa9aa50eeb1cd0bfd46388816697"
 EXPECTED = {
+    "batches": "6fa8aef95956eaccb062d9330fe5067d459adba9b84fd27126b03d646532a6e4",
     "completion": "5bc13a885120556c665fe09587b52d912aeee638088546ff5ab39785c33f547e",
     "wrap_trace": "2e344ca39a45c71d05e469c00c803566141b34f6f18da12f054615d5990cb724",
     "class_boundaries": "7c99d8688b73c2ad7c44a4e8186f96515ada2bfddaf95408a0b26e772abdf379",
@@ -538,6 +539,38 @@ def selections():
         params = str(rng.randrange(len(fields))) + "," + ";".join(fields)
         for op in range(5):
             cases.append(f"S\t{op}\t{params}\t{text}")
+    return cases
+
+
+def batches():
+    # Many cursors share one scan. Each must end up where it would alone.
+    # Lone regional indicators, prepended marks, joiners and control characters
+    # make graphemes of uneven size, and CR, NEL and U+2028 end no line here.
+    rng = random.Random(5107)
+    atoms = [
+        "a", "b", "Z", "1", "_", "α", "Σ", "ǅ", "好", "ｱ", "e\u0301", "\u0301", "\u200b", "\u200d",
+        "\ufe0f", "♥️", "👨🏽‍🚒", "🇫🇷", "🇫", "\u1100", "\u1161", "각", "\u0600", "क्षि", "\u00ad",
+        "\ufeff", " ", "  ", "\t", "\u00a0", "\u3000", "\u2028", "\v", "\f", "\x85", "\r", "\n",
+        "\n", "\r\n", "!", "-", "(", ")", "\x01", "\U000e0001", "ำ",
+    ]
+    brackets = ["(", ")", "[", "]", "{", "}", "<", ">", "«", "»", '"', "'", "|", "a", "好", " ", "\n"]
+    alphabets = [atoms, atoms, brackets, ["(", ")", "a"], ["a", " ", "\n"], ["\n", "\r\n", "a"]]
+    cases = []
+    for _ in range(20000):
+        text = "".join(rng.choices(rng.choice(alphabets), k=rng.randint(0, 40)))
+        positions = [0]
+        for c in text:
+            positions.append(positions[-1] + len(c.encode()))
+        fields = []
+        for _ in range(rng.randint(1, 10)):
+            lo = rng.randrange(len(positions))
+            hi = min(lo + rng.choice([0, 0, 1, 1, 1, 2, 5]), len(positions) - 1)
+            if rng.randrange(2):
+                lo, hi = hi, lo
+            fields.append(f"{positions[lo]},{positions[hi]}")
+        # A closer at the start can pair with itself, which docs/core.md covers.
+        op = rng.randrange(66 if text[:1] in (")", "]", "}", ">", "»") else 67)
+        cases.append(f"B\t{op}\t{rng.choice([1, 1, 1, 2, 3, 7])},0,{';'.join(fields)}\t{text}")
     return cases
 
 
@@ -1205,6 +1238,7 @@ def main():
             ("movement", movement),
             ("selections", selections),
             ("objects", objects),
+            ("batches", batches),
             ("closest", closest_pairs),
             ("comments", comments),
             ("pairs", pairs),

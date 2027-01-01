@@ -16,6 +16,8 @@ import core.auto_pairs;
 import core.comment;
 import core.transaction;
 import core.textobject;
+import core.match_brackets;
+import core.object;
 
 fn number(raw: const u8[:]) -> i64 {
     let n,ok = parse_int(raw);
@@ -84,6 +86,36 @@ fn object(op: i64, data: const u8[:], text: const u8[:], out: u8[>..]&) {
                  else if op < 6 { hx::textobject_paragraph(text,r,around,n) }
                  else { hx::textobject_pair(text,r,pairs[op/2-3],around,n) };
     format(out,result.anchor,",",result.head);
+}
+
+// The same operations on many cursors take shared scans. Each range must
+// end up where it would on its own, before overlapping ranges merge.
+fn batches(op: i64, data: const u8[:], text: const u8[:], out: u8[>..]&) {
+    let first,tail,_ = split_once(data,',');
+    let n = number(first);
+    var ranges: hx::Range[>..] = [];
+    var primary = ranges_from(tail,ranges);
+    hx::ensure_invariants(text,ranges,primary);
+    let extend = op%2 == 1;
+    if op < 12 { hx::move_words(text,ranges,n,op%4 < 2,extend,op/4,false); }
+    else if op < 24 { hx::move_words(text,ranges,n,op%4 < 2,extend,op/4-3,true); }
+    else if op < 28 { hx::move_ranges_horizontally(text,ranges,if op%4 < 2 { n } else { -n },extend); }
+    else if op < 32 { hx::move_paragraphs(text,ranges,if op%4 < 2 { n } else { -n },extend); }
+    else if op < 36 { hx::textobject_words(text,ranges,extend,op >= 34); }
+    else if op < 38 { hx::textobject_paragraphs(text,ranges,extend,n); }
+    else if op < 40 { hx::match_brackets_plaintext(text,ranges,extend); }
+    else {
+        let ch = ['(','[','{','<',0x00ab,'"','\'','|',-1][(op-40)/3];
+        let mode = (op-40)%3;
+        if mode < 2 { hx::textobject_pairs(text,ranges,ch,mode == 1,n); }
+        else {
+            var positions: i64[>..] = [];
+            out.append(hx::surround_positions(text,ranges,ch,n,positions,false));
+            for pos in positions { format(out,";",pos); }
+            return;
+        }
+    }
+    for r in ranges { format(out,";",r.anchor,",",r.head); }
 }
 
 fn ranges_from(data: const u8[:], ranges: hx::Range[>..]&) -> i64 {
@@ -191,6 +223,7 @@ fn main() {
             let code,text,_ = split_once(rest,'\t');
             if kind == "M" { movement(n,code,text,out); }
             else if kind == "O" { object(n,code,text,out); }
+            else if kind == "B" { batches(n,code,text,out); }
             else if kind == "S" { selection(n,code,text,out); }
             else if kind == "C" { comments(n,code,text,out); }
             else if kind == "P" { pairs(n,code,text,out); }

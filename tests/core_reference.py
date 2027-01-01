@@ -76,6 +76,45 @@ fn selection(op: usize, code: &str, text: &str) -> Selection {
     }
 }
 
+fn batches(op: usize, code: &str, text: &str, out: &mut impl Write) -> io::Result<()> {
+    let input = RopeSlice::from(text);
+    let (count,rest) = code.split_once(',').unwrap();
+    let n: usize = count.parse().unwrap();
+    let sel = selection(3,rest,text);
+    let chars = ['(','[','{','<','«','"','\'','|'];
+    let params = |r: &Range| format!("{},{},{n}",input.char_to_byte(r.anchor),input.char_to_byte(r.head));
+    let show = |r: Range| (input.char_to_byte(r.anchor),input.char_to_byte(r.head));
+    if op >= 40 && (op-40) % 3 == 2 {
+        let ch = chars.get((op-40)/3).copied();
+        match helix_core::surround::get_surround_pos(None,input,&sel,ch,n) {
+            Ok(list) => for pos in list { write!(out,";{}",input.char_to_byte(pos))?; },
+            Err(e) => write!(out,"{e}")?,
+        }
+        return Ok(());
+    }
+    for r in &sel {
+        let (anchor,head) = match op {
+            0..=11 => movement(op,&params(r),text),
+            12..=23 => {
+                let word = movement(op-12,&params(r),text);
+                let word = Range::new(input.byte_to_char(word.0),input.byte_to_char(word.1));
+                show(r.put_cursor(input,word.cursor(input),true))
+            }
+            24..=27 => movement(op-12,&params(r),text),
+            28..=31 => movement(op-8,&params(r),text),
+            32..=35 => object(op-32,&params(r),text),
+            36..=37 => object(op-32,&params(r),text),
+            38..=39 => {
+                let pos = helix_core::match_brackets::find_matching_bracket_plaintext(input,r.cursor(input));
+                show(pos.map_or(*r,|at| r.put_cursor(input,at,op == 39)))
+            }
+            _ => object(6+(op-40)/3*2+(op-40)%3,&params(r),text),
+        };
+        write!(out,";{anchor},{head}")?;
+    }
+    Ok(())
+}
+
 fn comments(op: usize, code: &str, text: &str, out: &mut impl Write) -> io::Result<()> {
     let mut doc = Rope::from_str(text);
     let sel = selection(3,code,text);
@@ -143,6 +182,9 @@ fn main() -> io::Result<()> {
         } else if kind == "C" {
             let (params,text) = rest.split_once('\t').unwrap();
             comments(n,params,text,&mut out)?;
+        } else if kind == "B" {
+            let (params,text) = rest.split_once('\t').unwrap();
+            batches(n,params,text,&mut out)?;
         } else if kind == "P" {
             let (params,text) = rest.split_once('\t').unwrap();
             pairs(n,params,text,&mut out)?;
