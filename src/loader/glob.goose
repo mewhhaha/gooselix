@@ -43,12 +43,16 @@ fn restore(g: Set&, m: Mark) {
     g.bytes.pop_n(g.bytes.len - m.bytes);
 }
 
+// A separator inside a class does not count, but like is_glob_relative in
+// the fork it does once another class opens.
 fn relative(pattern: const u8[:]) -> bool {
     var in_class = false;
+    var separator = false;
     for c in pattern {
+        if c == '/' { separator = true; }
+        if !in_class && separator && (c == '/' || c == '[') { return true; }
         if c == '[' { in_class = true; }
         else if c == ']' { in_class = false; }
-        else if c == '/' && !in_class { return true; }
     }
     return false;
 }
