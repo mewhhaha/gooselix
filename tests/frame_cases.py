@@ -628,4 +628,7 @@ clipboard-provider.custom.paste-primary = { command = "tee", args = ["prim"] }
     "write-quit-all with a scratch buffer": case(
         b"ix\x1b", b":hnew\r", b":wqa\r", b"iy\x1b", b":wqa\r", b"\x17k", b"x", b":wqa --no-format\r",
         files={"a.txt": b"x\n"}, size=(14, 90)),
+    "save that adds a line without scrolling to it": case(
+        b"\x17s", b"o\x1b", b"onew\r\x1b", b"5j", b"c", b"zz", ESC, b":w\r", b":echo a\r", b"h",
+        files={"a.txt": b"x\n"}, config='bufferline = "always"\n', size=(24, 80)),
 }
