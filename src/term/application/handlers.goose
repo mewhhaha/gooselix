@@ -265,6 +265,7 @@ fn service_tick(e: Editor&) -> bool {
         e.completion_due = -1;
         if trigger_ready(e) {
             let _ = invoke_service(e,"auto_completion","");
+            svc::completion_origin(e.completion_pos);
             return true;
         }
     }

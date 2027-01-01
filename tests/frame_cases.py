@@ -554,7 +554,8 @@ clipboard-provider.custom.paste-primary = { command = "tee", args = ["prim"] }
     "deletion under a menu": served(
         b"oal beta gamma", b"\x1b[D" * 11, b"\x18", b"\x1bd", b"\x1b[3~", b"\x0e", b"\x0e", b" ", ESC,
         config="[editor.lsp]\ndisplay-color-swatches = false\n"),
-    "documentation with a color": served(b"ofoo(", b"\x10", b"\x10", ESC),
+    "documentation with a color": served(
+        b"ofoo(", b"\x10", b"\x10", ESC, config="[editor.lsp]\ndisplay-color-swatches = false\n"),
     "signature after a movement": served(b"ofoo(x", b"\x03", b"\x1b[F", b"\x1b[H", ESC),
     "theme without a selection": parsed(
         b"vj", ESC, b":theme\r", b"/a(b|c)", ESC, b":theme good", ESC, b":theme bad", ESC, b":config-reload\r",
@@ -562,7 +563,7 @@ clipboard-provider.custom.paste-primary = { command = "tee", args = ["prim"] }
         b":theme\r", b" f", b"a.json", ESC, themes={"bad": '"ui.text" = "white"\n', "good": GOOD_THEME},
         theme="bad"),
     "pickers in a missing directory": case(
-        F1, b"abc", ESC, F2, ESC, F2, b"\r", b"a.t", b"\r", F2, b"\r", args=["nope/x.txt"], config=DIRECTORY_KEYS),
+        F1, b"abc", ESC, F2, ESC, F2, b"\r", b"a.t", b"\r", F2, args=["nope/x.txt"], config=DIRECTORY_KEYS),
     "parent of a linked directory": case(
         F2, b"\r", b"a.t", b"\r", args=["link/f.txt"], links={"link": "x/real"}, config=DIRECTORY_KEYS,
         files={"a.txt": b"a\n", "x/real/f.txt": b"f\n", "x/other.txt": b"o\n"}),
@@ -608,4 +609,13 @@ z = "no_op"
                  link(0, 9, 0, 3, target="file:///dev"), link(0, 5, 0, 8, target="file://$ROOT/work/b.fk?1#2"),
                  link(0, 11, 0, 16, data=1), link(2, 2, 2, 10, data=2)],
              "documentLink/resolve": {"$turns": [link(0, 0, 0, 1), link(0, 0, 0, 1, target="nothing")]}}]),
+    "deletions before the completions arrive": scripted(
+        b"oalph", *[b""] * 4, b"\x7f\x7f", b"", b"", b"\x0e", b"\r", ESC, servers=[
+            {"capabilities": {"completionProvider": {}}, "textDocument/completion": {
+                "$after": 2500, "$value": [{"label": "alpha"}, {"label": "alto"}]}}]),
+    "filters of a completion menu": scripted(
+        b"oal.", b"\x7f", b"t", b"\x7f", b"\x7f", b"\x7f", b" \x18", b"g", b"\x7f", b"ga", b"\x0e", ESC,
+        b"oal", b"\x1b[200~ph\x1b[201~", b"a", b"\x7f", b"\x7f", b"\x7f", ESC, servers=[
+            {"capabilities": {"completionProvider": {"triggerCharacters": ["."]}},
+             "textDocument/completion": [{"label": "alpha"}, {"label": "alto"}, {"label": "gala"}]}]),
 }

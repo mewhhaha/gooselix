@@ -150,11 +150,23 @@ fn prepare_word_index() -> bool {
     false
 }
 
+// A list keeps the words that it opened with. The letters typed since only
+// filter them, and a list without words does not gain any.
+fn settle_words() {
+    have_word_options = true;
+    partial_words = false;
+    word_options.clear();
+    word_pattern.clear();
+}
+
 fn word_items(items: LocalItems&, cursor: i64, auto: bool, divisor: i64) {
     let source = word_document();
     if !words_enabled() { return; }
     let edit = completion::word_edit(snapshot_text(), cursor);
-    if edit.anchor >= cursor { return; }
+    if edit.anchor >= cursor || (auto && !have_word_options && !long_word(snapshot_text(), cursor, word_threshold())) {
+        settle_words();
+        return;
+    }
     // Complete word responses are filtered locally as additional characters
     // are typed, just like complete lists returned by a language server.
     let query = snapshot_text()[edit.anchor..cursor];
@@ -172,16 +184,20 @@ fn word_items(items: LocalItems&, cursor: i64, auto: bool, divisor: i64) {
         items.items.clear();
         items.labels.clear();
     }
-    if auto && !long_word(snapshot_text(), cursor, word_threshold()) { return; }
     if prepare_word_index() {
         if word_work::request(query,divisor) || !word_work::invalid { return; }
         stop_word_index();
         for doc, i in documents { index_document_words(i, index_enabled(doc)); }
     }
     if source < 0 { word_index::adjust(snapshot_text(),1); word_delay::rewind(-1); }
+    settle_words();
     word_index::suggestions(query,divisor) { word =>
         local_item(items, word, edit.anchor, cursor);
+        word_options.append(word);
+        word_options.push(0);
     };
+    word_pattern.append(query);
+    partial_words = items.items.len == word_index::PAGE;
     if source < 0 { word_delay::replay(-1); word_index::adjust(snapshot_text(),-1); }
 }
 
@@ -338,6 +354,7 @@ fn show_completions(cursor: i64, auto: bool, prepared: bool = false) {
     have_word_options = false;
     word_options.clear();
     if !prepared { cache_paths(cursor, paths_enabled(), background_completion); }
+    filter_word(cursor);
     render_completions(cursor, false);
     if !background_completion && menu_count() == 0 && !auto { status("No completions available"); }
 }
@@ -423,15 +440,12 @@ fn completion_page(first: i64, end: i64, rows: u8[>..]&, styles: i64[>..]&) {
 fn render_completions(cursor: i64, incremental: bool) {
     begin_menu("Completions", buffer.version, true);
     local_columns = [0;2];
-    let prefix = hx::fragment(snapshot_text(), completion::word_edit(snapshot_text(), cursor));
-    filter_text.clear();
-    filter_text.append(prefix);
     filter_version = buffer.version;
     filter_cursor = cursor;
     filter_incremental = incremental;
     let divisor = if incremental { 2 } else { 3 };
     var matcher = fuzzy::Matcher {};
-    completion::prepare_filter(matcher, prefix);
+    completion::prepare_filter(matcher, filter_text);
     let cutoff = (7 + matcher.needle.len * 14) / 3;
     let candidates .= menu.ranked;
     // Start in provider priority order. A common prefix produces

@@ -2043,10 +2043,12 @@ fn test_large_provider_lists() {
     }
     svc::clear_result();
     svc::update_buffer("/work/item.rs", "abé7\n", "rust", "/work", false);
+    svc::filter_word(5);
     svc::render_completions(5,true);
     assert(svc::menu.items.len > 0 && svc::menu.items.len < count * 2);
     svc::clear_result();
     svc::update_buffer("/work/item.rs", "ab\n", "rust", "/work", false);
+    svc::filter_word(2);
     svc::render_completions(2,false);
     assert(svc::menu.items.len == count * 2);
     svc::dismiss();
@@ -4959,6 +4961,7 @@ fn test_resolved_completion() {
     let _ = svc::completion_preview(0,preview);
     assert(preview == "pr1");
     svc::clear_result();
+    svc::filter_word(2);
     svc::render_completions(2,true);
     // The resolved response removed preselect. Tied scores now follow
     // the initial sort keys ("pr2", "pr_longest"), even after renaming.
@@ -5048,9 +5051,11 @@ fn test_completion_widths() {
     svc::partial_words = false;
     svc::word_options.clear();
     svc::word_options.append("pr候選列表\x00");
+    svc::filter_word(2);
     svc::render_completions(2, false);
     assert(svc::menu.items.len == 2 && tui::completion_columns() == [10,7]);
     svc::word_options.clear();
+    svc::filter_word(2);
     svc::render_completions(2, false);
     assert(svc::menu.items.len == 1 && tui::completion_columns() == [3,7]);
     svc::have_word_options = false;
@@ -5098,6 +5103,7 @@ fn test_completion_pages() {
     assert(svc::completion_documentation(2048, docs) && docs == "help 12048");
     // Filtering below the threshold publishes the whole list again.
     svc::update_buffer("", "pr14095", "text", "/", false);
+    svc::filter_word(7);
     svc::render_completions(7, true);
     assert(!svc::menu.paged && svc::menu_count() == 1 && svc::result.menu == "pr14095\tmethod");
     svc::update_buffer("", "pr", "text", "/", false);
@@ -5106,6 +5112,7 @@ fn test_completion_pages() {
     svc::have_word_options = true;
     svc::partial_words = false;
     svc::word_options.append("prlocal\x00");
+    svc::filter_word(2);
     svc::render_completions(2, false);
     assert(svc::menu.paged && svc::menu_count() == 4097 && svc::menu.items.len == 1);
     page.clear();
@@ -5171,6 +5178,7 @@ fn test_large_completion_menu() {
     let first,last = svc::completion_preview(2499,preview);
     assert(first == 0 && last == 2 && preview == "pr12499");
     let old = svc::menu.revision;
+    svc::filter_word(2);
     svc::render_completions(2,true);
     assert(svc::menu.revision > old && tui::completion_columns() == [13,10]);
     assert(svc::menu.items.len == 2500 && svc::menu.data.len == 0);
@@ -5178,6 +5186,7 @@ fn test_large_completion_menu() {
     // retained indices with a fresh scan using the same incremental divisor.
     for prefix in ["pr119", "pr1194", "pr11941"] {
         svc::update_buffer("", prefix, "text", "/", false);
+        svc::filter_word(prefix.len);
         svc::render_completions(prefix.len, true);
         let queue .= svc::completion_queues[0];
         assert(queue.sparse && queue.matched.len == svc::menu.items.len && queue.matched.len > 0);
@@ -5187,11 +5196,13 @@ fn test_large_completion_menu() {
         previous.append(svc::result.menu);
         queue.sparse = false;
         for &option in svc_pool::view(svc::completion_items, queue.items) { option.score = -2; }
+        svc::filter_word(prefix.len);
         svc::render_completions(prefix.len, true);
         assert(previous == svc::result.menu && queue.sparse);
     }
     assert(svc::menu.items.len == 1 && starts_with(svc::result.menu, "pr11941"));
     svc::update_buffer("", "pr", "text", "/", false);
+    svc::filter_word(2);
     svc::render_completions(2, false);
     assert(svc::menu.items.len == 2500 && !svc::completion_queues[0].sparse);
     svc::clear_completion_cache();
@@ -5227,6 +5238,7 @@ fn test_path_worker(directory: const u8[:]) {
     svc::have_word_options = true;
     svc::partial_words = false;
     for i in 4096 { format(svc::word_options, "bluWord", 10000+i, "\x00"); }
+    svc::filter_word(at);
     svc::render_completions(at, false);
     assert(svc::menu.paged && svc::menu_count() == 4096);
     svc::clear_result();
@@ -5345,6 +5357,7 @@ fn test_path_scores() {
         text.clear();
         format(text, "./", query);
         svc::update_buffer("", text, "text", "/tmp", false);
+        svc::filter_word(text.len);
         svc::render_completions(text.len, incremental);
         completion::prepare_filter(matcher, query);
         let divisor = if incremental { 2 } else { 3 };

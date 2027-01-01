@@ -91,6 +91,12 @@ fn stage_completion(cursor: i64, ranges: const hx::Range[:], primary: i64, view:
     completion_edit.cursor = cursor;
 }
 
+// An automatic request starts some time after its trigger. Deleting a part
+// of the word keeps it running until the text before the trigger changes.
+fn completion_origin(cursor: i64) {
+    completion_request.trigger = min(completion_request.trigger, cursor);
+}
+
 // Run after the service snapshot changes, before stale requests are
 // discarded. Recheck every cursor line. A query already answered by one
 // provider still has to wait for the other providers in the same group.
@@ -320,10 +326,9 @@ fn refilter_completion(cursor: i64, waiting: bool = false) -> bool {
     before.append(filter_text);
     if !change_filter(cursor,waiting) { return false; }
     if !awaiting_completion() { completion_request = CompletionTrigger { buffer.version, focus_view, cursor, cursor }; }
-    let fresh = hx::fragment(snapshot_text(), completion::word_edit(snapshot_text(), cursor));
-    render_completions(cursor, fresh.len > filter_text.len);
+    render_completions(cursor, filter_text.len > before.len);
     if menu_count() == 0 && !awaiting_local_completion() { return false; }
-    if fresh == before { return true; }
+    if filter_text == before { return true; }
     for queue in completion_queues {
         if !queue.incomplete { continue; }
         let provider = queue.provider;
@@ -341,8 +346,6 @@ fn refilter_completion(cursor: i64, waiting: bool = false) -> bool {
 // the response.
 fn hold_completion(cursor: i64) -> bool {
     if !filter_active() || cursor <= 0 || cursor > buffer.length || !advance_shifts(cursor) { return false; }
-    filter_text.clear();
-    filter_text.append(hx::fragment(snapshot_text(), completion::word_edit(snapshot_text(), cursor)));
     for &item in menu.items {
         if item.end == filter_cursor { item.end = cursor; }
         item.index = cursor;
