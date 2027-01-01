@@ -934,8 +934,7 @@ file-types = []
 
     def test_encoding(self):
         for codec, bom in [("utf-8", codecs.BOM_UTF8), ("utf-16-le", codecs.BOM_UTF16_LE),
-                           ("utf-16-be", codecs.BOM_UTF16_BE), ("utf-32-le", codecs.BOM_UTF32_LE),
-                           ("utf-32-be", codecs.BOM_UTF32_BE), ("cp1252", b"")]:
+                           ("utf-16-be", codecs.BOM_UTF16_BE), ("cp1252", b"")]:
             with self.subTest(codec=codec):
                 path = self.file("sample", bom + "café\r\n".encode(codec))
                 result = self.snapshot("i1<ret>2<esc>:w<ret>", path.name)

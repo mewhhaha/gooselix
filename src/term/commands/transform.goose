@@ -139,7 +139,7 @@ fn character_info(e: Editor&) {
     // encoding_rs uses UTF-8 for UTF-16 and replacement in the generic
     // character inspector. The document writer has its own UTF-16 path.
     let utf8 = encoding::utf8(enc);
-    let fallback_utf8 = abs(encoding::unicode_units(enc)) == 2 || enc == "replacement";
+    let fallback_utf8 = encoding::utf16_order(enc) != 0 || enc == "replacement";
     let ascii_compatible = !fallback_utf8 && enc != "ISO-2022-JP";
     let limit = unix::document_limit();
     // One grapheme can contain millions of combining marks. For UTF-8

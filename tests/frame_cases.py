@@ -604,4 +604,8 @@ clipboard-provider.custom.paste-primary = { command = "tee", args = ["prim"] }
         b":toggle file-explorer.follow-symlinks\r", b" e", b"\x0e", ESC,
         files={"a.txt": b"x\n", "d/e/f/x": b"1", "s/q": b"", "s/r/t/y": b""},
         links={"here": ".", "up": "..", "d2": "d", "only/me": ".", "s/back": "../s"}, size=(20, 200)),
+    "files with a UTF-32 mark": case(
+        b"x", b":w\r", b":o b.txt\r", b"gex",
+        files={"a.txt": b"\xff\xfe\0\0h\0\0\0\xe9\0\0\0\n\0\0\0", "b.txt": b"\0\0\xfe\xff\0\0\0h\0\0\0\xe9\0\0\0\n"},
+        size=(10, 70), config='statusline.left = ["file-encoding", "position"]\n'),
 }
