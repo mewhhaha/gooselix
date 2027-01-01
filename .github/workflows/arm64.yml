@@ -1,0 +1,35 @@
+name: arm64
+on:
+  push:
+    branches: [claude/project-thread-kkopo9]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: make bootstrap
+      - name: Cross-compile the editor and its test programs
+        run: |
+          make -j4 ARCH=aarch64 BUILD=build all build/xtask \
+            $(make -s ARCH=aarch64 BUILD=build --eval='print-tests: ; @echo $(TESTS)' print-tests)
+          make ARCH=aarch64 BUILD=build/small STACK_RESERVE=16M all
+          tar czf ../tree.tgz .
+          mv ../tree.tgz .
+      - uses: actions/upload-artifact@v4
+        with: { name: tree, path: tree.tgz, retention-days: 1, compression-level: 0 }
+  test:
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: tree }
+      - run: mkdir work && tar xzf tree.tgz -C work
+      - run: uname -a; nproc; python3 --version; id
+      - name: Test
+        working-directory: work
+        # Everything is built. A rebuild would be a mistake and fails to link.
+        run: make -k -j4 GOOSEW=true WTIME_AOT=false test 2>&1 | tee ../test.log; exit ${PIPESTATUS[0]}
+        shell: bash
