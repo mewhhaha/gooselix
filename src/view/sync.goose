@@ -30,6 +30,29 @@ fn document_trust(e: Editor&, id: i64) -> bool, bool, bool {
     return local,servers,servers && (local || e.config.trust_level != 0);
 }
 
+fn moved(e: const Editor&, view: i64, doc: i64) -> bool {
+    for m in e.moved { if m.view == view && m.doc == doc { return true; } }
+    false
+}
+
+// Tell the services where each split's primary selection is.
+fn place_cursors(e: Editor&) {
+    svc::begin_cursors();
+    for node,view in e.tree.nodes {
+        if view == e.tree.focus || !tui::is_view(e.tree,view) { continue; }
+        let state = state_index(e,view,node.doc);
+        if state < 0 { continue; }
+        let text = if node.doc == e.doc { active_text(e)[..] } else { stored_text(e.docs[node.doc]) };
+        let r = stored_ranges(e.views[state])[e.views[state].primary];
+        let doc = svc::document_index(e.docs[node.doc].path);
+        svc::place_cursor(doc,view,hx::cursor(text,r),hx::lo(r),hx::hi(r),false,moved(e,view,node.doc));
+    }
+    let r = e.ranges[e.primary];
+    svc::focus(cursor(e),hx::lo(r),hx::hi(r),e.tree.focus,moved(e,e.tree.focus,e.doc));
+    svc::end_cursors();
+    e.moved.clear();
+}
+
 fn sync_services(e: Editor&) {
     if e.doc < 0 { return; }
     svc::trust_workspace(e.local_trust);
@@ -55,6 +78,8 @@ fn sync_services(e: Editor&) {
             if e.config_changed { dap::terminal(e.config.terminal_command,e.config.terminal_args); }
             e.config_changed = false;
         }
+        svc::reconfiguring = e.languages_changed;
+        e.languages_changed = false;
         var language: u8[>..] = [];
         language.append(syntax::language_name(doc.language));
         if hidden {
@@ -76,6 +101,7 @@ fn sync_services(e: Editor&) {
             }
             e.hidden_changed = false;
         }
+        svc::reconfiguring = false;
         // didSave is issued at completion against the original URI and
         // text. Notify filesystem watchers after processing any rename.
         for save in e.saved_docs {

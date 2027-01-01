@@ -43,10 +43,8 @@ fn allocate_connection() -> i64 {
 var root_directories: u8[>..] = [];
 
 fn workspace_roots(paths: const u8[:]) {
-    if paths == root_directories { return; }
     root_directories.clear();
     root_directories.append(paths);
-    server_config_changed = true;
 }
 
 var next_server = 1;
@@ -127,7 +125,7 @@ fn select_servers(arg: const u8[:], restart: bool, out: u8[>..]&) -> bool {
         }
     } else {
         for c in connections {
-            if !c.client.focused || c.wire.handle <= 0 { continue; }
+            if !c.client.focused || !rpc::attached(c.wire) { continue; }
             token_list::add(names,svc_pool::bytes(c.client.name));
         }
     }
@@ -157,9 +155,8 @@ fn select_servers(arg: const u8[:], restart: bool, out: u8[>..]&) -> bool {
     false
 }
 
-fn clear_server_state(provider: i64) {
+fn clear_marks(provider: i64) {
     let diagnostics .= edit_diagnostics();
-    remove_reports(provider);
     var count = 0;
     for entry in diagnostics.entries {
         if entry.server == provider { continue; }
@@ -168,18 +165,58 @@ fn clear_server_state(provider: i64) {
     }
     diagnostics.entries.pop_n(diagnostics.entries.len - count);
     if count == 0 { diagnostics.data.clear(); }
+}
+
+// Editor.diagnostics keeps the reports of a server that the user stops or
+// restarts. The pickers skip them, but they stay in the totals.
+fn forget_reports(provider: i64) {
+    let totals = report_totals;
+    remove_reports(provider);
+    report_totals = totals;
     clear_progress(provider);
     event::request_redraw(redraw);
 }
 
-fn begin_close(c: Connection) {
+fn clear_decorations(provider: i64) {
+    lsp::remove_hints(hints, provider);
+    clear_links(provider);
+    lsp::clear_colors(colors, provider);
+}
+
+// Editor::language_servers forgets a server that exits, but its documents
+// do not. They find another one when they are opened again, get another
+// language or after :lsp-restart.
+fn lose_connection(c: Connection) {
+    clear_decorations(c.client.id);
+    remove_highlights(-1, c.client.id);
+    clear_marks(c.client.id);
+    remove_reports(c.client.id);
+    clear_progress(c.client.id);
+    event::request_redraw(redraw);
+    rpc::abandon(c.wire);
+    lsp::reset(c.files);
+}
+
+fn vacant(c: Connection) -> bool {
+    if c.wire.handle > 0 { return false; }
+    if !c.wire.gone { return true; }
+    for doc in documents { if associated(doc, c.client.id) { return false; } }
+    true
+}
+
+// What remains in the open documents of a server that the editor closes. A
+// restart leaves the old marks beside those of the new server, and without
+// lsp.enable also the old server.
+enum Leftover { Nothing, Marks, Server }
+
+fn begin_close(c: Connection, leftover: Leftover = Leftover.Nothing) {
     send_changes(c);
     if c.client.id > 0 {
-        lsp::remove_hints(hints, c.client.id);
-        clear_links(c.client.id);
-        lsp::clear_colors(colors, c.client.id);
+        clear_decorations(c.client.id);
+        forget_reports(c.client.id);
+        if leftover == Leftover.Nothing { clear_marks(c.client.id); }
+        if leftover == Leftover.Server { lsp::force_shutdown(c.client, c.wire); return; }
         forget_provider(c.client.id);
-        clear_server_state(c.client.id);
     }
     lsp::force_shutdown(c.client, c.wire);
     lsp::reset(c.client);
@@ -187,18 +224,21 @@ fn begin_close(c: Connection) {
     lsp::reset(c.files);
 }
 
-fn queue_close(clients: Connection[:], only: const u8[:], batch: rpc::Closing[>..]&) {
+fn queue_close(clients: Connection[:], only: const u8[:], batch: rpc::Closing[>..]&,
+               leftover: Leftover = Leftover.Nothing) {
     for c in clients {
         if !matches_server(only, svc_pool::bytes(c.client.name)) { continue; }
-        begin_close(c);
+        begin_close(c, leftover);
         batch.push(rpc::Closing { wire: c.wire, .. });
     }
 }
 
-fn close_connections(clients: Connection[:], only: const u8[:] = "") {
+fn close_connections(clients: Connection[:], only: const u8[:] = "", leftover: Leftover = Leftover.Nothing) {
     var batch: rpc::Closing[>..] = [];
-    queue_close(clients,only,batch);
+    queue_close(clients,only,batch,leftover);
     rpc::close_many(batch);
+    if leftover != Leftover.Server { return; }
+    for entry in batch { entry.wire.gone = true; }
 }
 
 fn close_connection(c: Connection) { close_connections([c]); }
@@ -210,9 +250,9 @@ fn stop_servers() {
 
 fn reset_servers() {
     let diagnostics .= edit_diagnostics();
-    for &doc in documents { doc.bound = false; }
     diagnostic::clear(diagnostics);
     remove_reports(-1);
+    report_totals = [0; 4];
     clear_progress();
     event::request_redraw(redraw);
 }
@@ -247,10 +287,8 @@ fn open_associated(c: Connection) {
             providers(documents[i])[slot] = Association {};
             if i == foreground { c.client.focused = false; }
             separate.push(i);
-        } else if i != foreground { open_hidden(c, i); }
-    }
-    if c.client.focused {
-        open_document(c);
+        } else if i == foreground { open_document(c); }
+        else { open_hidden(c, i); }
     }
     if separate.len == 0 { return; }
     var name: u8[>..] = [];
@@ -259,7 +297,7 @@ fn open_associated(c: Connection) {
     for i in separate {
         let doc = documents[i];
         lsp::language_config(stored(doc.cwd), stored(doc.file), doc.local, user);
-        bind_document(i, user, name, true);
+        bind_document(i, user, name);
     }
 }
 
@@ -269,8 +307,10 @@ fn document_provider(index: i64, method: const u8[:]) -> i64 {
     var priority = 0;
     for c, i in connections {
         let slot = pull_slot(index, c.client.id);
-        if slot < 0 || !lsp::supports_document(c.client, method) { continue; }
-        let rank = providers(documents[index])[slot].priority;
+        if slot < 0 { continue; }
+        let link = providers(documents[index])[slot];
+        if !lsp::supports_document(c.client, method, link.features) { continue; }
+        let rank = link.priority;
         if chosen < 0 || rank < priority {
             chosen = i;
             priority = rank;
@@ -301,7 +341,7 @@ fn suspend_current() -> bool {
         documents[index].version = buffer.version;
     }
     for c in connections {
-        if c.wire.handle <= 0 || !c.client.focused { continue; }
+        if !rpc::attached(c.wire) || !c.client.focused { continue; }
         send_changes(c);
         lsp::detach(c.client);
         c.client.focused = false;
@@ -311,21 +351,24 @@ fn suspend_current() -> bool {
     true
 }
 
+fn leave_server(c: Connection, index: i64, revoke: bool = false) {
+    var pending = 0;
+    while pending < c.wire.pending.len {
+        let item = rpc::pending(c.wire)[pending];
+        if item.target == index { let _ = rpc::cancel(c.wire, item.id); }
+        else { pending++; }
+    }
+    cancel_pull(c.client, c.wire, index);
+    cancel_details(c.client, c.wire, index);
+    if index == foreground && !revoke { send_changes(c); }
+    if c.client.initialized { lsp::notify_close(c.wire, stored(documents[index].uri)); }
+    if index == foreground { lsp::detach(c.client); c.client.focused = false; }
+}
+
 fn detach_document(index: i64, revoke: bool) {
     let doc = documents[index];
     for c in connections {
-        if !associated(doc, c.client.id) { continue; }
-        var pending = 0;
-        while pending < c.wire.pending.len {
-            let item = rpc::pending(c.wire)[pending];
-            if item.target == index { let _ = rpc::cancel(c.wire, item.id); }
-            else { pending++; }
-        }
-        cancel_pull(c.client, c.wire, index);
-        cancel_details(c.client, c.wire, index);
-        if index == foreground && !revoke { send_changes(c); }
-        if c.client.initialized { lsp::notify_close(c.wire, stored(doc.uri)); }
-        if index == foreground { lsp::detach(c.client); c.client.focused = false; }
+        if associated(doc, c.client.id) { leave_server(c, index, revoke); }
     }
     clear_links(-1, index);
     lsp::clear_colors(colors, -1, index);
@@ -359,11 +402,10 @@ fn detach_document(index: i64, revoke: bool) {
     }
 }
 
+// Registry::get finds a running server by its name alone. A changed command
+// or setting takes effect with :lsp-restart.
 fn matches_plan(c: Connection, plan: const lsp::ServerConfig&) -> bool {
-    c.wire.handle > 0 && svc_pool::bytes(c.client.name) == plan.name &&
-    svc_pool::bytes(c.client.program) == plan.program && svc_pool::bytes(c.client.arguments) == plan.arguments &&
-    svc_pool::bytes(c.client.environment) == plan.environment && svc_pool::bytes(c.client.settings) == plan.settings &&
-    svc_pool::bytes(c.client.only) == plan.only && svc_pool::bytes(c.client.excluded) == plan.excluded && c.wire.timeout_ms == lsp::timeout_ms(plan.timeout)
+    c.wire.handle > 0 && svc_pool::bytes(c.client.name) == plan.name
 }
 
 // :lsp-restart reports every startup failure together. Ignore absent
@@ -387,8 +429,8 @@ fn startup_failure(report: RestartReport&, plan: const lsp::ServerConfig&) {
     else { format(report.errors, "Failed to start '", plan.program, "'"); }
 }
 
-fn bind_provider(index: i64, plan: const lsp::ServerConfig&, dir: const u8[:], spawn: bool,
-                 report: RestartReport&, rank: i64 = 0) {
+fn bind_provider(index: i64, plan: const lsp::ServerConfig&, dir: const u8[:], report: RestartReport&,
+                 rank: i64 = 0) {
     if blocked(plan.name) { return; }
     if plan.program.len == 0 { startup_failure(report, plan); return; }
     if plan.require_root && !lsp::matches_roots(dir, plan.required_roots) { return; }
@@ -407,7 +449,7 @@ fn bind_provider(index: i64, plan: const lsp::ServerConfig&, dir: const u8[:], s
             if (!c.client.initialized || c.client.multiple_folders) &&
                (shared < 0 || c.client.id < connections[shared].client.id) { shared = i; }
         }
-        if c.wire.handle <= 0 && free < 0 { free = i; }
+        if free < 0 && vacant(c) { free = i; }
     }
     if slot < 0 && shared >= 0 {
         let c = connections[shared];
@@ -418,39 +460,37 @@ fn bind_provider(index: i64, plan: const lsp::ServerConfig&, dir: const u8[:], s
         }
     }
     if slot < 0 {
-        if !spawn { return; }
         slot = if free >= 0 { free } else { allocate_connection() };
         if !start_connection(connections[slot], plan, dir, documents[index].named_root) {
             startup_failure(report, plan);
             return;
         }
         svc_pool::add(connections[slot].client.project, stored(documents[index].project));
-        connections[slot].client.focused = index == foreground;
+        connections[slot].client.focused = lsp_enabled && index == foreground;
     }
+    // :lsp-restart starts a server even if lsp.enable keeps documents from
+    // using it for now.
+    if !lsp_enabled { return; }
     let c = connections[slot];
     let doc = documents[index];
     let linked = associated(doc, c.client.id);
-    associate(index, c.client.id, rank);
+    let features = lsp::plan_features(plan);
+    associate(index, c.client.id, rank, features);
     if index == foreground {
+        c.client.features = features;
         c.client.priority = rank;
         c.client.focused = true;
-        if c.client.initialized && c.client.uri.len == 0 {
-            if linked {
-                lsp::attach(c.client, stored(doc.uri), stored(doc.text), doc.version);
-                send_changes(c);
-            } else { open_document(c); }
-        }
+        if c.client.initialized && !linked { open_document(c); }
     } else if c.client.initialized && !linked { open_hidden(c, index); }
 }
 
-fn bind_document(index: i64, user: const toml::Tree&, only: const u8[:], spawn: bool) {
+fn bind_document(index: i64, user: const toml::Tree&, only: const u8[:] = "") {
     var report = RestartReport {};
-    bind_document(index, user, only, spawn, report);
+    bind_document(index, user, only, report);
 }
 
-fn bind_document(index: i64, user: const toml::Tree&, only: const u8[:], spawn: bool, report: RestartReport&) {
-    if !lsp_enabled || index < 0 || !documents[index].servers { return; }
-    if spawn { documents[index].bound = true; }
+fn bind_document(index: i64, user: const toml::Tree&, only: const u8[:], report: RestartReport&) {
+    if !(lsp_enabled || report.enabled) || !documents[index].servers { return; }
     let doc = documents[index];
     var lang: u8[>..] = [];
     lang.append(stored(doc.language));
@@ -474,7 +514,7 @@ fn bind_document(index: i64, user: const toml::Tree&, only: const u8[:], spawn: 
         plan.name.append(lang);
         plan.program.append(override_bytes[o.program..o.args]);
         plan.arguments.append(override_bytes[o.args..o.b]);
-        bind_provider(index, plan, dir, spawn, report);
+        bind_provider(index, plan, dir, report);
         return;
     }
     var override: u8[>..] = [];
@@ -483,7 +523,7 @@ fn bind_document(index: i64, user: const toml::Tree&, only: const u8[:], spawn: 
             var plan = lsp::ServerConfig {};
             plan.name.append(lang);
             plan.program.append(override);
-            bind_provider(index, plan, dir, spawn, report);
+            bind_provider(index, plan, dir, report);
         }
         return;
     }
@@ -498,7 +538,7 @@ fn bind_document(index: i64, user: const toml::Tree&, only: const u8[:], spawn: 
         var plan = lsp::ServerConfig {};
         lsp::configure(user, name, plan);
         lsp::language_features(user, lang, plan);
-        bind_provider(index, plan, dir, spawn, report, rank);
+        bind_provider(index, plan, dir, report, rank);
     }
     // A provider reused from another language can occupy an earlier slot.
     // Always dispatch according to the active language's configured order.
@@ -507,41 +547,134 @@ fn bind_document(index: i64, user: const toml::Tree&, only: const u8[:], spawn: 
 
 fn prioritize_providers() {
     fn weight(c: Connection) -> i64 {
-        if c.wire.handle <= 0 { return 1000001; }
+        if !rpc::attached(c.wire) { return 1000001; }
         if !c.client.focused { return 1000000; }
         c.client.priority
     }
     sort(connections[..]) { a, b => weight(a) < weight(b) };
 }
 
-fn start_servers(only: const u8[:] = "", restart: bool = false, explicit: bool = false) {
-    if foreground < 0 || !lsp_enabled || !documents[foreground].servers { return; }
-    var user = toml::Tree {};
-    lsp::language_config(buffer.cwd, buffer.path, trusted, user);
-    if restart && only.len > 0 {
-        var report = RestartReport { enabled: true, explicit: explicit, .. };
-        var at = 0;
-        while at < only.len {
-            let start = at;
-            let _ = token_list::next(only,at);
-            bind_document(foreground,user,only[start..at],true,report);
-        }
-        if report.errors.len > 0 { status(report.errors, event::Severity.Error); }
-    } else {
-        bind_document(foreground, user, only, true);
+// Editor::launch_language_servers for a document that is already open. A
+// server selected before and after keeps it open and hears nothing.
+fn launch_document(index: i64, user: const toml::Tree&) {
+    if !lsp_enabled || !documents[index].servers { return; }
+    let retired = -1;
+    for &link in providers(documents[index]) { link.priority = retired; }
+    bind_document(index, user);
+    for c in connections {
+        let slot = pull_slot(index, c.client.id);
+        if slot < 0 { continue; }
+        let link .= providers(documents[index])[slot];
+        if link.priority != retired { continue; }
+        leave_server(c, index);
+        clear_links(c.client.id, index);
+        release_bytes(link.pull.previous);
+        link = Association {};
     }
-    bind_hidden(only, restart);
+    lsp::clear_colors(colors, -1, index);
+    for c in connections { refresh_colors(c.client, c.wire, index); }
+    if index == foreground { prioritize_providers(); }
 }
 
-fn bind_hidden(only: const u8[:], restart: bool = false) {
-    var user = toml::Tree {};
-    // A restart refreshes open documents in all workspaces. During normal
-    // focus changes reuse existing connections without extra launches.
-    for doc, i in documents {
-        if i == foreground || doc.version < 0 || !doc.servers { continue; }
-        lsp::language_config(stored(doc.cwd), stored(doc.file), doc.local, user);
-        bind_document(i, user, only, restart);
+// Make the running servers of a document that gains the focus serve it.
+fn focus_providers(index: i64) {
+    let doc = documents[index];
+    for c in connections {
+        let slot = pull_slot(index, c.client.id);
+        if slot < 0 { continue; }
+        let link = providers(doc)[slot];
+        c.client.features = link.features;
+        c.client.priority = link.priority;
+        c.client.focused = true;
+        if !c.client.initialized { continue; }
+        lsp::attach(c.client, stored(doc.uri), stored(doc.text), doc.version);
+        send_changes(c);
     }
+    prioritize_providers();
+}
+
+// The configuration orders and filters the servers by name. One that it no
+// longer lists still receives the changes of the document.
+fn refresh_features(index: i64, user: const toml::Tree&) {
+    for &link in providers(documents[index]) { if link.id > 0 { link.features = 0; } }
+    var names: u8[>..] = [];
+    lsp::server_names(user, stored(documents[index].language), names);
+    var rank = 0;
+    var at = 0;
+    while at < names.len {
+        let name = token_list::next(names,at);
+        rank++;
+        for c in connections {
+            let slot = pull_slot(index, c.client.id);
+            if slot < 0 || svc_pool::bytes(c.client.name) != name { continue; }
+            var plan = lsp::ServerConfig {};
+            plan.name.append(name);
+            lsp::language_features(user, stored(documents[index].language), plan);
+            let link .= providers(documents[index])[slot];
+            link.features = lsp::plan_features(plan);
+            link.priority = rank;
+        }
+    }
+}
+
+// :set-language starts and leaves servers. A language that changes with the
+// configuration does neither.
+fn change_language(index: i64, language: const u8[:], text: const u8[:]) {
+    let doc = documents[index];
+    var user = toml::Tree {};
+    lsp::language_config(stored(doc.cwd), stored(doc.file), doc.local, user);
+    configure_document(index, language, user);
+    index_document_words(index, documents[index].indexed && index_enabled(documents[index]));
+    if reconfiguring { refresh_features(index, user); } else { launch_document(index, user); }
+    if index == foreground {
+        for c in connections {
+            let slot = pull_slot(index, c.client.id);
+            if slot < 0 { continue; }
+            c.client.features = providers(documents[index])[slot].features;
+            c.client.priority = providers(documents[index])[slot].priority;
+        }
+        prioritize_providers();
+    }
+    remove_document_diagnostics(stored(documents[index].file));
+    restore_diagnostics(index, text);
+}
+
+// A document that is open without a server, or whose server was replaced,
+// still shows the marks of the old one. The gutter does not.
+fn serves_diagnostics(index: i64, provider: i64) -> bool {
+    let slot = pull_slot(index, provider);
+    slot >= 0 && lsp::has_feature(providers(documents[index])[slot].features, "diagnostics")
+}
+
+// helix-term/src/commands/typed.rs::lsp_restart. Every document that lists a
+// restarted server looks for all of its servers again.
+fn restart_servers(names: const u8[:], explicit: bool) {
+    if foreground < 0 || !documents[foreground].servers { return; }
+    var user = toml::Tree {};
+    lsp::language_config(buffer.cwd, buffer.path, trusted, user);
+    var report = RestartReport { enabled: true, explicit: explicit, .. };
+    var at = 0;
+    while at < names.len {
+        let start = at;
+        let _ = token_list::next(names,at);
+        bind_document(foreground,user,names[start..at],report);
+    }
+    if report.errors.len > 0 { status(report.errors, event::Severity.Error); }
+    for doc, i in documents {
+        if doc.version < 0 || !doc.servers || doc.scratch >= 0 { continue; }
+        lsp::language_config(stored(doc.cwd), stored(doc.file), doc.local, user);
+        if i == foreground || lists_server(doc, user, names) { launch_document(i, user); }
+    }
+}
+
+fn lists_server(doc: OpenDocument, user: const toml::Tree&, names: const u8[:]) -> bool {
+    var listed: u8[>..] = [];
+    lsp::server_names(user, stored(doc.language), listed);
+    var at = 0;
+    while at < listed.len {
+        if token_list::includes(names, token_list::next(listed,at)) { return true; }
+    }
+    false
 }
 
 // The Rust commands that show a list, a popup or a location use whichever
@@ -570,6 +703,7 @@ fn cancel_stale(c: Connection) {
            pending.method != lsp_request::DocumentLinkRequest &&
            pending.method != lsp_request::DocumentColor &&
            pending.method != lsp_request::InlayHintRequest &&
+           !(pending.method == lsp_request::CodeActionRequest && pending.context > 2) &&
            stale_request(pending) {
             let _ = rpc::cancel(c.wire, pending.id);
         } else { i++; }

@@ -27,7 +27,7 @@ fn interested(c: Connection, op: FileOperation, target: const u8[:], origin: con
 // Nested edits can open documents and reorder the connections. Visit the
 // servers that were running when the operation began, oldest first.
 fn interested_servers(op: FileOperation, target: const u8[:], origin: const u8[:], directory: bool, out: i64[>..]&) {
-    if !lsp_enabled || !file_permitted(target) || (origin.len > 0 && !file_permitted(origin)) { return; }
+    if !file_permitted(target) || (origin.len > 0 && !file_permitted(origin)) { return; }
     let first = out.len;
     var params: u8[>..] = [];
     for c in connections {

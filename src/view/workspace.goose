@@ -85,6 +85,7 @@ fn refresh_workspace_policy(e: Editor&) {
     e.server_trust = servers;
     configure_workspaces(e,state,project.languages);
     e.config_changed = true;
+    e.languages_changed = true;
 }
 
 fn document_workspace(e: Editor&, doc: i64) -> Workspace {

@@ -223,7 +223,7 @@ fn invoke_service(e: Editor&, cmd: const u8[:], arg: const u8[:]) -> bool {
     sync_services(e);
     svc::selections(e.ranges,e.primary,e.mode == Mode.Select,e.request_count);
     let primary = e.ranges[e.primary];
-    svc::focus(cursor(e),hx::lo(primary),hx::hi(primary),e.tree.focus);
+    place_cursors(e);
     svc::completion_context(e.mode == Mode.Insert && e.picker.len == 0 && e.prompt_kind.len == 0);
     hxlog::record(hxlog::DEBUG,"helix_term::application","Service request ",cmd);
     // A provider can reply after more typing. Keep the undo checkpoint
@@ -246,8 +246,7 @@ fn completion_wait(e: const Editor&, timeout: i64) -> i64 {
 
 fn service_tick(e: Editor&) -> bool {
     if e.doc >= 0 && e.ranges.len > 0 {
-        let r = e.ranges[e.primary];
-        svc::focus(cursor(e),hx::lo(r),hx::hi(r),e.tree.focus);
+        place_cursors(e);
         svc::completion_context(e.mode == Mode.Insert && e.picker.len == 0 && e.prompt_kind.len == 0);
         let enabled = e.mode == Mode.Insert && e.config.auto_signature_help && e.prompt_kind.len == 0 &&
                        e.picker.len == 0 && (e.popup.len == 0 || e.popup_title == "Signature help");

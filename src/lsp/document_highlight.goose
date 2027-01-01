@@ -10,7 +10,7 @@ import platform.linux;
 
 struct HighlightWindow {
     document: i64, view: i64, provider: i64,
-    version: i64 = -1, cursor: i64 = -1, pending: i64 = 0,
+    version: i64 = -1, pending: i64 = 0,
     ranges: svc_pool::Span = svc_pool::Span {}, visible: bool = true,
 }
 

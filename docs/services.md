@@ -89,7 +89,7 @@ A session can override a server executable with `GOOSELIX_LSP` or `GOOSELIX_DAP`
 | DAP | [dap](../src/dap), [dap_types](../src/dap_types) | Stdio and TCP startup, launch and attach templates, child sessions, breakpoints, conditions, logpoints, stack and thread pickers, scoped variable display, evaluation, stepping, pause, restart and termination |
 | Git | [vcs](../src/vcs), [git](../src/git), [diff](../src/core/diff.goose) | Branch and changed-file status, committed-file comparisons, gutter hunks, change motions and text objects, undoable hunk reset |
 
-Each open buffer keeps its server association and revision across focus changes. Switching files flushes pending changes and keeps unsaved text available for workspace edits, diagnostics and navigation. Closing a buffer sends `didClose`. The client reuses a server when its configuration and workspace root match. Servers that support multiple workspace folders share a process across roots and receive folder change notifications when requested. A file without a project root uses the working directory for startup and an empty initial folder list.
+Each open buffer keeps its server association and revision across focus changes. Switching files flushes pending changes and keeps unsaved text available for workspace edits, diagnostics and navigation. Closing a buffer sends `didClose`. The client reuses a running server with the same name and workspace root. Servers that support multiple workspace folders share a process across roots and receive folder change notifications when requested. A file without a project root uses the working directory for startup and an empty initial folder list.
 
 The [language server registry](../src/lsp/connections.goose) and [debugger registry](../src/dap/client.goose) grow on demand and reuse disconnected slots. Opening another language leaves existing sessions running. Each transport has separate queues. [Storage pools](../src/lsp/storage.goose) keep protocol buffers, client settings and debugger data in sparse Wasm stacks shared across sessions.
 
@@ -132,6 +132,15 @@ explicit trust record needs a new grant before it can supply project
 commands. The [workspace tests](../tests/workspace_sessions.py) compare
 server selection and debugger templates with Helix on both sides of
 a refresh.
+
+As in Helix, a refresh applies the order, names and feature lists of the
+servers to the open documents, but it never starts, stops or initializes a
+server. That also holds for `lsp.enable`, `lsp.snippets` and
+`workspace-lsp-roots`: they apply to documents that are opened later, after
+`:set-language` and after `:lsp-restart`. `:cd` leaves open documents with
+their servers. `:set-language` opens or closes the document only on the
+servers that join or leave it. A document whose server exits keeps it, and
+every request fails until the document gets another server by the same means.
 
 Use `:lsp-stop name` to stop all instances of that provider, including those for other roots. This also suppresses automatic startup for newly opened files. `:lsp-restart name` allows startup again and reopens associated files with their current contents. The command checks all names before it stops a running server. Restarting a named provider reports a missing executable. Restarting the full configured list skips unavailable programs.
 
@@ -181,7 +190,7 @@ The worker [caches parsed definitions](../src/lsp/tags/cache.goose) across queri
 
 To show workspace-wide counts, put `"workspace-diagnostics"` in the statusline layout. Counts include closed files and all reported severities. The `workspace-diagnostics` array under `[editor.statusline]` controls which severities are shown.
 
-Use `Space a` for code actions. The [action menu](../src/lsp/action.goose) combines responses from all supporting servers, omits disabled actions and ranks quick fixes ahead of refactorings. Within a category it prioritizes actions associated with diagnostics, then preferred actions. If the server cannot resolve an incomplete action, Gooselix tries the original edit or command. Put `"code-action-hint"` in a gutter or statusline layout to show an indicator for available actions. The [hint handler](../src/lsp/action_hint.goose) waits 200 milliseconds after changes to the focused view or to the diagnostics of its document and ignores canceled requests.
+Use `Space a` for code actions. The [action menu](../src/lsp/action.goose) combines responses from all supporting servers, omits disabled actions and ranks quick fixes ahead of refactorings. Within a category it prioritizes actions associated with diagnostics, then preferred actions. If the server cannot resolve an incomplete action, Gooselix tries the original edit or command. Put `"code-action-hint"` in a gutter or statusline layout to show an indicator for available actions. The [hint handler](../src/lsp/action_hint.goose) waits 200 milliseconds after the cursor of a split moves or the diagnostics of its document change, and ignores canceled requests.
 
 Word completion builds a shared [word index](../src/lsp/word_index.goose) on first use and updates regions around each edit as buffers change. Each region includes up to 50 extra Unicode scalars on either side, rounded out to grapheme boundaries. A long cluster that spans this padding triggers a full scan. A word stays available until its final occurrence disappears from an enabled buffer. This includes unnamed scratch buffers, even when they are hidden. The first save gives that buffer a file URI and preserves its dictionary entries and pending edits. The index searches with smart case before the menu applies its case-insensitive prefix preference. It reuses candidate lists of up to 32,768 entries and 2 MiB for repeated queries and ASCII refinements. Adding or removing a word invalidates the list. Equal scores use occurrence count and then spelling to keep the menu stable across launches. The index stores label offsets, occurrence counts and collision links in compact arrays. It reuses equal-length slots directly and packs the live labels together when space runs low. The menu keeps a 512-entry heap while scoring. In the terminal, [dictionary workers](../src/lsp/word_worker.goose) build and search the index outside the input loop when enabled buffers total at least 256 KiB. At 1 MiB, the editor can use up to four workers. It estimates the available CPUs from Linux scheduler affinity and the cgroup-v2 root quota and uses half of the count left after reserving one CPU for the editor. Each worker reads the snapshots and owns the words assigned to it by hash. All occurrences of a word go to the same worker. The editor merges their sorted pages. A word ranked below 512 in one partition already has 512 words ahead of it globally.
 
@@ -392,7 +401,7 @@ The ordered workspace tests compare the filesystem immediately after the request
 
 ## Current limits
 
-- The number of simultaneous sessions depends on available processes, file descriptors and memory. Each sparse stack has a finite reserve, shared by its pool's active allocations. Automatic reference highlights and code action hints refresh for the focused split. Other splits keep the ranges they have.
+- The number of simultaneous sessions depends on available processes, file descriptors and memory. Each sparse stack has a finite reserve, shared by its pool's active allocations.
 - As in Helix, an LSP `create` operation always makes a regular file, creating missing parent directories. Two differences from the fork remain, both covered by [workspace edit sessions](../tests/services/workspace_edits.py). A rename onto the path of another open buffer fails. The fork ends up with two buffers for one path. A server that answers every pre-operation request with another operation stops at 32 nested edits. The fork recurses without a limit.
 - The editor sends matching post-operation notifications and watched-file events for its own writes, moves, reloads and resource edits. As in Helix, there is no system-wide file watcher, so changes made by other programs produce no event.
 - External URLs require a desktop opener in interactive use. Workspace symbols are limited by the build’s document and result storage. Files exceeding the parser’s [source limit](terminal.md#optional-grammars) have no syntax symbols. The per-picker cache retains up to 64 MiB of decoded text, 250,000 definitions and 8,192 files, with smaller limits on builds with small stacks.
@@ -406,7 +415,7 @@ These differences are intentional. Everything else observed by the scripted sess
 
 - A language server that sends a JSON-RPC envelope of the wrong shape gets an error with code −32600 and stays connected. The fork ends the session. A capability of the wrong type disables only that feature. Errors about malformed answers omit the position that the Rust deserializer adds.
 - Answers from several servers appear in configured order. The fork uses the order of arrival, which can change between runs.
-- Repeated requests for unchanged ranges are left out. Highlights and hints are requested as soon as a server is ready and when a split gains focus.
+- A request that equals one still in flight is left out. A server that the configuration no longer lists for an open document still receives its changes, so its copy stays correct.
 - `relatedDocuments` in a pull diagnostic report are applied. The fork drops them.
 - Document versions don't count the previews of completion items, which servers never see. Pasting closes the completion menu. In the fork the menu stays, and choosing an item then removes the pasted text.
 - Accepting a previewed item reuses the details that the preview fetched. Selecting an item does not hold up input while its details are pending.

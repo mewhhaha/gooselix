@@ -16,6 +16,9 @@ fn decorate_diagnostics(frame: tui::Frame&, file: const u8[:], top: i64 = 0, hei
     let diagnostics .= diagnostic_records();
     var counts: i64[4] = [0; 4];
     let clipped = cursor_line >= 0;
+    let index = document_index(file);
+    var provider: i64 = -1;
+    var served = true;
     for entry in diagnostics.entries {
         if diagnostic::field(diagnostics, entry.path) != file { continue; }
         if clipped {
@@ -24,9 +27,13 @@ fn decorate_diagnostics(frame: tui::Frame&, file: const u8[:], top: i64 = 0, hei
             if (last < top - height || entry.line > top + 2 * height) &&
                (last < cursor_line - height || entry.line > cursor_line + height) { continue; }
         }
+        if entry.server != provider {
+            provider = entry.server;
+            served = index < 0 || serves_diagnostics(index, provider);
+        }
         tui::diagnostic(frame, entry.line, entry.start, entry.end, entry.level,
                         diagnostic::field(diagnostics, entry.message), entry.unnecessary,
-                        entry.deprecated, entry.level_present, diagnostic::field(diagnostics, entry.code));
+                        entry.deprecated, entry.level_present, diagnostic::field(diagnostics, entry.code), served);
     }
     if clipped { tui::diagnostic_counts(frame, counts); }
 }

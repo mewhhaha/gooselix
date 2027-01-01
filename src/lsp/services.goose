@@ -12,15 +12,15 @@ import dap.lib;
 
 fn lsp_options(snippets: bool = true, include_declaration: bool = true, highlight: bool = false,
                display_messages: bool = true, display_progress: bool = false, hint_limit: i64 = 0) {
-    // Snippet capability is negotiated at initialization, unlike live UI
-    // options. Reconnect on the next sync if that capability changed.
-    if snippets != lsp::snippets_enabled {
-        lsp::snippets_enabled = snippets;
-        server_config_changed = true;
-    }
+    // A running server keeps what it was told when it was initialized.
+    lsp::snippets_enabled = snippets;
     include_declarations = include_declaration;
-    auto_highlight = highlight;
-    if !highlight { clear_highlights(); }
+    if highlight != auto_highlight {
+        auto_highlight = highlight;
+        let at = view_cursor(foreground, focus_view);
+        if highlight && at >= 0 { view_cursors[at].highlight = true; }
+        if !highlight { clear_highlights(); }
+    }
     show_messages = display_messages;
     show_progress = display_progress;
     if inlay_limit != hint_limit {
@@ -37,18 +37,13 @@ fn color_options(enabled: bool) {
     event::request_redraw(redraw);
 }
 
+// lsp.enable decides if servers start. Those that run keep running.
 fn set_enabled(enable: bool, display_hints: bool = false) {
-    let changed = enable != lsp_enabled;
     lsp_enabled = enable;
-    if changed {
-        if enable { server_config_changed = true; }
-        else { stop_servers(); colors.clear(); clear_links(); }
-    }
-    if inlay_hints != display_hints || changed {
-        inlay_hints = display_hints;
-        reset_inlays();
-        if !inlay_hints || !enable { inlay_windows.clear(); }
-    }
+    if inlay_hints == display_hints { return; }
+    inlay_hints = display_hints;
+    reset_inlays();
+    if !inlay_hints { inlay_windows.clear(); }
 }
 
 fn closed(file: const u8[:], revoke: bool = false) {
@@ -71,6 +66,11 @@ fn policy_changed(index: i64, local: bool, servers: bool) -> bool {
     index >= 0 && (documents[index].local != local || documents[index].servers != servers)
 }
 
+// The servers of an open document stay when the working directory changes.
+fn change_directory(index: i64, cwd: const u8[:]) {
+    if index >= 0 { replace_bytes(documents[index].cwd, cwd); }
+}
+
 // Called when an editor buffer is opened or edited without changing focus,
 // including unsaved edits returned by workspace/applyEdit.
 fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const u8[:],
@@ -88,11 +88,11 @@ fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd:
     }
     var index = document_index(file);
     if index >= 0 && index == foreground { return; }
-    let policy = policy_changed(index, local, servers);
-    if policy || (index >= 0 && (stored(documents[index].language) != language || stored(documents[index].cwd) != cwd)) {
-        closed(file, policy);
+    if policy_changed(index, local, servers) {
+        closed(file, true);
         index = -1;
     }
+    change_directory(index, cwd);
     if index < 0 {
         var user = toml::Tree {};
         lsp::language_config(cwd, file, local, user);
@@ -101,8 +101,8 @@ fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd:
         documents[index].number = if number < 0 { documents[index].version } else { number };
         if !store_snapshot(index,text,unix::document_limit(),scratch >= 0) { closed(file); return; }
         ensure_git(index, encoding_name, local);
+        bind_document(index, user);
         restore_diagnostics(index, text);
-        bind_document(index, user, "", true);
         return;
     }
     ensure_git(index, encoding_name, local);
@@ -122,25 +122,25 @@ fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd:
         if !store_snapshot(index,text,unix::document_limit(),true) { closed(file); return; }
         documents[index].version = version;
     }
-    // A global capability change can stop every session. Rebind this
-    // hidden document only after its current policy and text are known.
-    if lsp_enabled && servers && !doc.bound {
-        var user = toml::Tree {};
-        lsp::language_config(cwd, file, local, user);
-        bind_document(index, user, "", true);
-    }
+    if reconfiguring || stored(documents[index].language) != language { change_language(index, language, text); }
 }
 
 fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const u8[:],
         encoding_name: const u8[:] = "", editor_revision: i64 = -1, owner: i64 = -1, number: i64 = -1) {
-    let changed = server_config_changed;
-    server_config_changed = false;
+    if cwd != buffer.cwd {
+        buffer.cwd.clear();
+        buffer.cwd.append(cwd);
+        change_directory(foreground, cwd);
+    }
     let revoked = file == buffer.path && policy_changed(foreground, trusted, servers_allowed);
-    let switched = changed || revoked || buffer.version == 0 || file != buffer.path || language != buffer.language ||
-                     cwd != buffer.cwd || (foreground < 0 && file.len > 0) ||
+    let switched = revoked || buffer.version == 0 || file != buffer.path || language != buffer.language ||
+                     (foreground < 0 && file.len > 0) ||
                      (file.len == 0 && owner != scratch_owner());
     if switched && (word_document() < 0 || (file.len == 0 && owner < 0)) { stop_word_index(); publish_words(-1); }
-    if !switched { ensure_git(foreground, encoding_name, trusted); }
+    if !switched {
+        ensure_git(foreground, encoding_name, trusted);
+        if reconfiguring && foreground >= 0 { change_language(foreground, language, snapshot_text()); }
+    }
     // An edit that leaves the text alone still counts for the servers.
     let counted = !switched && foreground >= 0 && number >= 0 && number != documents[foreground].number;
     if !switched && !counted && unchanged(text,editor_revision) {
@@ -158,12 +158,9 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
             else { closed(buffer.path); }
         }
         begin_transaction(text, true);
-        if changed { stop_servers(); }
         let index = document_index(file);
         let policy = policy_changed(index, trusted, servers_allowed);
-        if policy || (index >= 0 && (stored(documents[index].language) != language || stored(documents[index].cwd) != cwd)) {
-            closed(file, policy);
-        }
+        if policy { closed(file, true); } else { change_directory(index, cwd); }
     } else {
         // Preserve the previous incremental transaction before advancing
         // its snapshot. Full synchronization still coalesces rapid edits.
@@ -190,15 +187,15 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
     if switched {
         if file.len > 0 {
             var user = toml::Tree {};
-            lsp::language_config(cwd, file, trusted, user);
             foreground = document_index(file);
-            if foreground < 0 {
+            let fresh = foreground < 0;
+            if fresh {
+                lsp::language_config(cwd, file, trusted, user);
                 let scratch = scratch_index(owner);
                 foreground = new_document(file, cwd, language, user, buffer.version, trusted, servers_allowed, scratch);
                 if scratch >= 0 && stored(documents[scratch].text) != text {
                     track_words(scratch,stored(documents[scratch].text),text);
                 }
-                restore_diagnostics(foreground, text);
             } else {
                 let doc = documents[foreground];
                 if stored(doc.text) == text && (number < 0 || number == doc.number) { buffer.version = doc.version; }
@@ -209,7 +206,13 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
             }
             documents[foreground].number = if number < 0 { buffer.version } else { number };
             ensure_git(foreground, encoding_name, trusted);
-            bind_document(foreground, user, "", true);
+            if fresh { bind_document(foreground, user); restore_diagnostics(foreground, text); }
+            else {
+                focus_providers(foreground);
+                if reconfiguring || stored(documents[foreground].language) != language {
+                    change_language(foreground, language, text);
+                }
+            }
             release_bytes(documents[foreground].text);
             documents[foreground].text = TextSpan {};
         } else if owner >= 0 {
@@ -255,7 +258,8 @@ fn stop() {
     cancel_save();
     discard_notices();
     stop_git();
-    let _ = action_hint(false);
+    view_cursors.clear();
+    hints_enabled = false;
     cancel_symbol_query();
     stop_tags();
     reap_tags(true);

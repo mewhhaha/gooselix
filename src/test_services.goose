@@ -1071,6 +1071,15 @@ fn test_incoming() {
 
 // Feed complete frames without touching an OS descriptor. An expired
 // deadline makes one decode slice per call, even on very fast machines.
+// Marks appear only for the servers of an open document.
+fn serving_connection(id: i64) -> svc::Connection {
+    let _ = svc::allocate_connection();
+    let c = svc::connections[svc::connections.len - 1];
+    c.client.id = id;
+    svc::associate(svc::foreground, id);
+    c
+}
+
 fn finish_large(c: svc::Connection) {
     var count = 0;
     loop {
@@ -1098,11 +1107,9 @@ fn test_incoming_transport() {
     }
     items.push(']');
     svc::sync("/large.rs", text, "rust", "/");
-    var one = svc::Process {};
     var two = svc::Process {};
-    let c = svc::Connection { one.client, one.wire, one.files };
+    let c = serving_connection(601);
     let other = svc::Connection { two.client, two.wire, two.files };
-    c.client.id = 601;
     c.client.encoding = lsp::OffsetEncoding.Utf16;
     c.wire.handle = 1;
     other.wire.handle = 2;
@@ -1219,9 +1226,7 @@ fn test_ready_reports() {
     svc::clear_result();
     svc::set_enabled(false);
     svc::sync("/open", "abc", "rust", "/");
-    var one = svc::Process {};
-    let c = svc::Connection { one.client, one.wire, one.files };
-    c.client.id = 603;
+    let c = serving_connection(603);
     c.wire.handle = 1;
     var packet: u8[>..] = [];
     let request = "{\"jsonrpc\":\"2.0\",\"method\":\"fixture/check\",\"id\":77}";
@@ -1434,9 +1439,7 @@ fn test_large_diagnostic_label() {
     svc::clear_result();
     svc::set_enabled(false);
     svc::sync("/label.txt", "a\n", "text", "/");
-    var one = svc::Process {};
-    let c = svc::Connection { one.client, one.wire, one.files };
-    c.client.id = 782;
+    let c = serving_connection(782);
     c.client.encoding = lsp::OffsetEncoding.Utf16;
     c.wire.handle = 1;
 
@@ -1539,9 +1542,7 @@ fn test_large_diagnostic_metadata() {
     svc::clear_result();
     svc::set_enabled(false);
     svc::sync("/notes.txt", "abc xyz\n", "text", "/");
-    var one = svc::Process {};
-    let c = svc::Connection { one.client, one.wire, one.files };
-    c.client.id = 690;
+    let c = serving_connection(690);
     c.client.encoding = lsp::OffsetEncoding.Utf16;
     c.wire.handle = 1;
     fn queue(text: const u8[:], count: i64, bad_tag: bool, bad_note: bool) {
@@ -1612,9 +1613,7 @@ fn test_persistent_metadata_replay() {
     svc::set_enabled(false);
     let file = "/complex.rs";
     svc::sync(file, "abc xyz\n", "rust", "/");
-    var one = svc::Process {};
-    let c = svc::Connection { one.client, one.wire, one.files };
-    c.client.id = 695;
+    let c = serving_connection(695);
     c.client.encoding = lsp::OffsetEncoding.Utf16;
     c.wire.handle = 1;
     fn queue(reversed: bool, changed: bool) {
@@ -1682,9 +1681,7 @@ fn test_large_persistent_value() {
     svc::set_enabled(false);
     let file = "/long.rs";
     svc::sync(file, "abc xyz\n", "rust", "/");
-    var one = svc::Process {};
-    let c = svc::Connection { one.client, one.wire, one.files };
-    c.client.id = 683;
+    let c = serving_connection(683);
     c.client.encoding = lsp::OffsetEncoding.Utf16;
     c.wire.handle = 1;
     var message: u8[>..] = [];
@@ -1814,9 +1811,7 @@ fn test_persistent_batches() {
     let count = 1025;
     for _ in count { text.append("abc xyz\n"); }
     svc::sync(file, text, "rust", "/");
-    var one = svc::Process {};
-    let c = svc::Connection { one.client, one.wire, one.files };
-    c.client.id = 601;
+    let c = serving_connection(601);
     c.client.encoding = lsp::OffsetEncoding.Utf16;
     c.wire.handle = 1;
 
@@ -2358,6 +2353,10 @@ fn test_highlight_views() {
     reply(manual, 1, [word, end]);
     assert(svc::result.primary == 1 && svc::result.selections == [hx::range(0, 4), hx::range(16, 19)]);
     svc::clear_result();
+    // The cursor that moved in the other split gets an answer as well.
+    svc::poll_highlights();
+    assert(c.wire.pending.len == 1);
+    reply(rpc::pending(c.wire)[0].id, 1, [end]);
     let obsolete = request(11, 5);
     let active = request(11, 10);
     assert(active != obsolete && c.wire.pending.len == 1);
@@ -2973,7 +2972,6 @@ fn test_work_done() {
 fn test_connections() {
     svc::update_buffer("", "demo", "text", "/", true);
     svc::set_enabled(false);
-    svc::start_servers();
     svc::stop_servers();
     assert(svc::diagnostic_at(0) == "");
     // Unit tests can address disconnected transports without launching a peer.
@@ -3777,8 +3775,7 @@ fn test_language_filters() {
     assert(paired.only == "hover\x00completion" && paired.excluded == "hover");
     assert(paired.environment == "EXAMPLE=two words\x00N=9\x00");
     var client = lsp::Client {};
-    svc_pool::add(client.only, paired.only);
-    svc_pool::add(client.excluded, paired.excluded);
+    client.features = lsp::plan_features(paired);
     var required = lsp::ServerConfig {};
     var root_patterns = toml::Tree {};
     service_source(root_patterns,"[language-server.gopls]\nrequired-root-patterns=['go.mod','go.*']");
@@ -5702,7 +5699,13 @@ fn publish_fixture(file: const u8[:], json_text: const u8[:], id: const u8[:] = 
     var decoded: u8[>..] = [];
     let items, err = json::parse(json_text, nodes, decoded);
     assert(err.len == 0);
-    svc::receive_diagnostics(svc::connections[0], file, version, id, items);
+    let c = svc::connections[0];
+    if c.client.id == 0 { c.client.id = 9000; }
+    var path: u8[>..] = [];
+    assert(lsp::decode_uri(file, path));
+    let index = svc::document_index(path);
+    if index >= 0 { svc::associate(index, c.client.id); }
+    svc::receive_diagnostics(c, file, version, id, items);
 }
 
 fn test_diagnostic_picker_merge() {
@@ -5844,6 +5847,9 @@ fn test_persistent_diagnostics() {
     assert(svc::result.show_diagnostic);
     svc::clear_result();
     svc::sync_hidden("/src/βeta/missing.rs", "one two\n", "rust", "/");
+    let missing = svc::document_index("/src/βeta/missing.rs");
+    svc::associate(missing, svc::connections[0].client.id);
+    svc::restore_diagnostics(missing, "one two\n");
     assert(svc::diagnostic_records().entries.len == 3);
     svc::closed("/src/βeta/missing.rs");
     assert(svc::diagnostic_records().entries.len == 1 && svc::reports.len == 2);

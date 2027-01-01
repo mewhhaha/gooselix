@@ -58,6 +58,7 @@ fn apply_profiles(e: Editor&, profiles: const syntax::Profiles&, editor_config: 
         refresh_pairs(e);
     }
     e.config_changed = true;
+    e.languages_changed = true;
     tui::refresh_views(e.tree);
     e.redraw = true;
 }

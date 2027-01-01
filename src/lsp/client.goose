@@ -16,13 +16,35 @@ namespace notify = lsp_notification;
 var snippets_enabled = true;
 var snapshot_pool = slice_pool<u8> {};
 
+// LanguageServerFeature in helix-core/src/syntax/config.rs. Each language
+// filters the features of a server by itself, and they all share the process.
+let FEATURES: const u8[:][21] = [
+    "format", "goto-declaration", "goto-definition", "goto-type-definition", "goto-reference",
+    "goto-implementation", "signature-help", "hover", "document-highlight", "completion", "code-action",
+    "document-links", "workspace-command", "document-symbols", "workspace-symbols", "diagnostics",
+    "pull-diagnostics", "rename-symbol", "inlay-hints", "document-colors", "call-hierarchy",
+];
+const ALL_FEATURES: i64 = -1;
+
+// Names are separated by NUL, without one at the end.
+fn feature_bits(names: const u8[:]) -> i64 {
+    var bits = 0;
+    for name in split(names, '\0') {
+        for feature, i in FEATURES { if name == feature { bits |= 1 << i; } }
+    }
+    bits
+}
+
+fn plan_features(plan: const ServerConfig&) -> i64 {
+    (if plan.only.len == 0 { ALL_FEATURES } else { feature_bits(plan.only) }) & ~feature_bits(plan.excluded)
+}
+
 struct Client {
     id: i64 = 0, focused: bool = true, priority: i64 = 0,
-    program: svc_pool::Span = svc_pool::Span {}, arguments: svc_pool::Span = svc_pool::Span {}, environment: svc_pool::Span = svc_pool::Span {},
     name: svc_pool::Span = svc_pool::Span {}, cwd: svc_pool::Span = svc_pool::Span {}, folder: svc_pool::Span = svc_pool::Span {},
     additional_folders: svc_pool::Span = svc_pool::Span {}, multiple_folders: bool = false, notify_folders: bool = false,
     settings: svc_pool::Span = svc_pool::Span {}, project: svc_pool::Span = svc_pool::Span {},
-    only: svc_pool::Span = svc_pool::Span {}, excluded: svc_pool::Span = svc_pool::Span {},
+    features: i64 = ALL_FEATURES, // as the language of the focused document filters them
     capabilities: svc_pool::Span = svc_pool::Span {},
     initialized: bool = false,
     // As in Helix, a server whose initialization failed stays connected
@@ -48,9 +70,6 @@ struct Client {
 fn reset(client: Client&) {
     client.focused = true;
     svc_pool::clear(client.project);
-    svc_pool::clear(client.program);
-    svc_pool::clear(client.arguments);
-    svc_pool::clear(client.environment);
     svc_pool::clear(client.name);
     svc_pool::clear(client.cwd);
     svc_pool::clear(client.folder);
@@ -58,8 +77,7 @@ fn reset(client: Client&) {
     client.multiple_folders = false;
     client.notify_folders = false;
     svc_pool::clear(client.settings);
-    svc_pool::clear(client.only);
-    svc_pool::clear(client.excluded);
+    client.features = ALL_FEATURES;
     svc_pool::clear(client.capabilities);
     client.initialized = false;
     svc_pool::clear(client.uri);
@@ -206,9 +224,6 @@ fn start(client: Client&, wire: rpc::Transport&, plan: const ServerConfig&, cwd:
     }
     reset(client);
     client.id++;
-    svc_pool::add(client.program, plan.program);
-    svc_pool::add(client.arguments, plan.arguments);
-    svc_pool::add(client.environment, plan.environment);
     svc_pool::add(client.name, plan.name);
     svc_pool::add(client.cwd, cwd);
     if named_root {
@@ -217,8 +232,7 @@ fn start(client: Client&, wire: rpc::Transport&, plan: const ServerConfig&, cwd:
         svc_pool::set(client.folder, folder);
     }
     svc_pool::add(client.settings, plan.settings);
-    svc_pool::add(client.only, plan.only);
-    svc_pool::add(client.excluded, plan.excluded);
+    client.features = plan_features(plan);
     wire.timeout_ms = timeout_ms(plan.timeout);
     return initialize(client, wire) && rpc::flush(wire);
 }
@@ -259,12 +273,12 @@ fn initialized(client: Client&, wire: rpc::Transport&, result: json::WireNode?) 
         svc_pool::byte(client.signature_triggers, 0);
         trigger .= trigger.next;
     }
-    client.links = has_feature(client, "document-links") && rpc::enabled(caps, "documentLinkProvider");
+    client.links = rpc::enabled(caps, "documentLinkProvider");
     client.resolve_link = rpc::boolean(json::member(caps, "documentLinkProvider"), "resolveProvider");
-    client.hints = has_feature(client, "inlay-hints") && rpc::enabled(caps, "inlayHintProvider");
-    client.colors = has_feature(client, "document-colors") && rpc::enabled(caps, "colorProvider");
-    client.highlights = has_feature(client, "document-highlight") && rpc::enabled(caps, "documentHighlightProvider");
-    client.diagnostic = has_feature(client, "pull-diagnostics") && rpc::enabled(caps, "diagnosticProvider");
+    client.hints = rpc::enabled(caps, "inlayHintProvider");
+    client.colors = rpc::enabled(caps, "colorProvider");
+    client.highlights = rpc::enabled(caps, "documentHighlightProvider");
+    client.diagnostic = rpc::enabled(caps, "diagnosticProvider");
     let provider .= json::member(caps, "diagnosticProvider");
     svc_pool::add(client.identifier, rpc::string(provider, "identifier"));
     client.inter_file = rpc::boolean(provider, "interFileDependencies");
@@ -303,20 +317,19 @@ fn feature(method: const u8[:]) -> const u8[:] {
     ""
 }
 
-fn has_feature(client: const Client&, feature: const u8[:]) -> bool {
-    if feature.len == 0 { return true; }
-    for name in split(svc_pool::bytes(client.excluded), '\x00') { if name == feature { return false; } }
-    if client.only.len == 0 { return true; }
-    for name in split(svc_pool::bytes(client.only), '\x00') { if name == feature { return true; } }
-    false
+fn has_feature(features: i64, feature: const u8[:]) -> bool {
+    feature.len == 0 || (features & feature_bits(feature)) != 0
 }
 
+fn has_feature(client: const Client&, feature: const u8[:]) -> bool { has_feature(client.features, feature) }
+
+// What a server offers the focused document, and another one.
 fn supports(client: const Client&, method: const u8[:]) -> bool {
-    client.focused && supports_document(client, method)
+    client.focused && supports_document(client, method, client.features)
 }
 
-fn supports_document(client: const Client&, method: const u8[:]) -> bool {
-    if !client.initialized || !has_feature(client, feature(method)) { return false; }
+fn supports_document(client: const Client&, method: const u8[:], features: i64) -> bool {
+    if !client.initialized || !has_feature(features, feature(method)) { return false; }
     var key: const u8[:] = "";
     if method == req::Formatting { key = "documentFormattingProvider"; }
     else if method == req::RangeFormatting { key = "documentRangeFormattingProvider"; }

@@ -525,7 +525,7 @@ fn prompt_names(kind: const u8[:], out: u8[>..]&) {
         return;
     }
     for c in connections {
-        if !c.client.focused || c.wire.handle <= 0 { continue; }
+        if !c.client.focused || !rpc::attached(c.wire) { continue; }
         if kind == "active_language_servers" { prompt_name(svc_pool::bytes(c.client.name), out); }
         else if kind == "lsp_workspace_command" && c.client.initialized &&
                 lsp::has_feature(c.client, "workspace-command") {
@@ -610,47 +610,48 @@ fn clear_highlights() {
     event::request_redraw(redraw);
 }
 
-fn poll_highlights() {
-    if !auto_highlight || !lsp_enabled || foreground < 0 { return; }
-    let at = clamp(focus_cursor, 0, snapshot_text().len);
-    var index = highlight_window(foreground, focus_view);
-    let chosen = document_provider(foreground, req::DocumentHighlightRequest);
-    if chosen >= 0 {
-        let c = connections[chosen];
-        if index < 0 {
-            index = highlight_windows.len;
-            highlight_windows.push(HighlightWindow { document: foreground, view: focus_view, provider: c.client.id, .. });
-        }
-        let win .= highlight_windows[index];
-        if win.cursor == at && win.version == buffer.version && win.provider == c.client.id { return; }
-        cancel_highlight(win);
-        if win.provider != c.client.id {
-            svc_pool::release(highlight_ranges, win.ranges);
-            event::request_redraw(redraw);
-        }
-        var params: u8[>..] = [];
-        request_params(c, req::DocumentHighlightRequest, "", at, at, at, params, true);
-        send_changes(c);
-        // Zero is reserved for explicit reference selections. The default
-        // headless view has ID -1 and therefore uses context 1.
-        let meta = rpc::Request { version: buffer.version, cursor: at, context: focus_view + 2, target: foreground, .. };
-        win.pending = rpc::request(c.wire, req::DocumentHighlightRequest, params, meta);
-        win.provider = c.client.id;
-        win.version = buffer.version;
-        win.cursor = at;
-        if win.pending <= 0 {
-            svc_pool::release(highlight_ranges, win.ranges);
-            event::request_redraw(redraw);
-        }
-        return;
-    }
-    if index >= 0 {
+fn request_highlights(v: ViewCursor&) {
+    let doc = documents[v.document];
+    var index = highlight_window(v.document, v.view);
+    let chosen = document_provider(v.document, req::DocumentHighlightRequest);
+    if chosen < 0 {
+        if index < 0 { return; }
         let win .= highlight_windows[index];
         cancel_highlight(win);
         win.pending = 0;
-        win.version = -1;
         if win.ranges.len > 0 { event::request_redraw(redraw); }
         svc_pool::release(highlight_ranges, win.ranges);
+        return;
+    }
+    let c = connections[chosen];
+    if index < 0 {
+        index = highlight_windows.len;
+        highlight_windows.push(HighlightWindow { document: v.document, view: v.view, provider: c.client.id, .. });
+    }
+    let win .= highlight_windows[index];
+    cancel_highlight(win);
+    var starts: i64[>..] = [];
+    let snapshot = document_snapshot(v.document, c.client.encoding, starts);
+    var params: u8[>..] = [];
+    lsp::text_document(params, stored(doc.uri));
+    params.append("},\"position\":");
+    lsp::write_position(params, lsp::pos_to_lsp_pos(snapshot, min(v.cursor, snapshot.text.len)));
+    params.push('}');
+    if v.document == foreground { send_changes(c); }
+    // Zero is reserved for explicit reference selections. The default
+    // headless view has ID -1 and therefore uses context 1.
+    let meta = rpc::Request { version: doc.version, cursor: v.cursor, context: v.view + 2, target: v.document, .. };
+    win.pending = rpc::request(c.wire, req::DocumentHighlightRequest, params, meta);
+    win.provider = c.client.id;
+    win.version = doc.version;
+}
+
+fn poll_highlights() {
+    greet_servers();
+    for &v in view_cursors {
+        if !v.highlight { continue; }
+        v.highlight = false;
+        if auto_highlight { request_highlights(v); }
     }
 }
 
@@ -672,8 +673,9 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
         for c in connections {
             if matches_server(selected, svc_pool::bytes(c.client.name)) { abandon_replies(c); }
         }
-        close_connections(connections, selected);
-        if restart { start_servers(selected, true, arg.len > 0); }
+        close_connections(connections, selected, if !restart { Leftover.Nothing }
+                          else if lsp_enabled { Leftover.Marks } else { Leftover.Server });
+        if restart { restart_servers(selected, arg.len > 0); }
         return true;
     }
     if name == "syntax_symbol_picker" || name == "syntax_workspace_symbol_picker" {

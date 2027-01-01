@@ -65,6 +65,9 @@ struct Transport {
     eof: bool = false,
     // Nothing more is written. The peer sees the end of its input.
     sealed: bool = false,
+    // The peer exited. Helix's documents keep such a server, which accepts
+    // every message and fails every request.
+    gone: bool = false,
     input: svc_pool::Span = svc_pool::Span {},
     consumed: i64 = 0,
     decode_ticket: i64 = 0,
@@ -177,7 +180,15 @@ fn disconnect(t: Transport&) {
     t.failed = false;
     t.eof = false;
     t.sealed = false;
+    t.gone = false;
 }
+
+fn abandon(t: Transport&) {
+    disconnect(t);
+    t.gone = true;
+}
+
+fn attached(t: const Transport&) -> bool { t.handle > 0 || t.gone }
 
 // Flush every selected endpoint concurrently, ignoring late replies. The
 // write timeout and process grace period are shared across this batch.
@@ -256,6 +267,7 @@ fn seal(t: Transport&) {
 fn queued(t: const Transport&) -> bool { t.next < t.packets.len }
 
 fn enqueue(t: Transport&, body: const u8[:], request: i64 = 0) -> bool {
+    if t.gone { return true; }
     if t.sealed || t.handle <= 0 || t.failed || t.eof || body.len > MAX_MESSAGE_BYTES { return false; }
     if t.output_size > 2 * MAX_MESSAGE_BYTES { t.failed = true; return false; }
     var header: u8[>..] = [];
@@ -279,6 +291,7 @@ fn enqueue(t: Transport&, body: const u8[:], request: i64 = 0) -> bool {
 fn queue_text(t: Transport&, uri: const u8[:], version: i64, text: const u8[:],
               kind: Snapshot, prefix: const u8[:], stamp: i64 = 0,
               retained: svc_pool::Span = svc_pool::Span {}) -> bool {
+    if t.gone { return true; }
     if t.sealed || t.handle <= 0 || t.failed || t.eof { return false; }
     if text.len > MAX_MESSAGE_BYTES { t.failed = true; return false; }
     var target = -1;

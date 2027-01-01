@@ -34,7 +34,7 @@ struct DocumentRequests {
 }
 
 struct Association {
-    id: i64 = 0, priority: i64 = 0,
+    id: i64 = 0, priority: i64 = 0, features: i64 = lsp::ALL_FEATURES,
     pull: PullState = PullState {},
     details: DocumentRequests = DocumentRequests {},
 }
@@ -48,7 +48,7 @@ struct OpenDocument {
     cwd: SavedSpan = SavedSpan {}, file: SavedSpan = SavedSpan {}, uri: SavedSpan = SavedSpan {},
     language: SavedSpan = SavedSpan {}, language_id: SavedSpan = SavedSpan {},
     root: SavedSpan = SavedSpan {}, named_root: bool = false,
-    project: SavedSpan = SavedSpan {}, local: bool = false, servers: bool = true, bound: bool = false,
+    project: SavedSpan = SavedSpan {}, local: bool = false, servers: bool = true,
     // The version is unique among all documents and never leaves the editor.
     // Servers see the number of edits, like Helix's Document::version.
     text: TextSpan = TextSpan {}, version: i64 = -1, number: i64 = 0,
@@ -231,6 +231,24 @@ fn register_document(doc: OpenDocument, scratch: i64) -> i64 {
     documents.len - 1
 }
 
+fn replace_bytes(span: SavedSpan&, text: const u8[:]) {
+    if stored(span) == text { return; }
+    let old = span;
+    span = retain_bytes(text);
+    release_bytes(old);
+}
+
+// Document::set_language, for a document that stays open.
+fn configure_document(index: i64, language: const u8[:], user: const toml::Tree&) {
+    let doc .= documents[index];
+    replace_bytes(doc.language, language);
+    replace_bytes(doc.language_id, lsp::language_id(user, language));
+    doc.words, doc.paths, doc.trigger = completion_options(user, language);
+    var persistent: u8[>..] = [];
+    doc.severity = diagnostic_options(user, language, persistent);
+    replace_bytes(doc.persistent, persistent);
+}
+
 fn open_scratch(owner: i64, language: const u8[:], cwd: const u8[:], local: bool, version: i64) -> i64 {
     let index = scratch_index(owner);
     if index >= 0 {
@@ -260,6 +278,7 @@ fn index_document_words(index: i64, enable: bool) {
 
 fn release_document(index: i64) {
     remove_highlights(index);
+    forget_cursors(index);
     index_document_words(index, false);
     let doc = documents[index];
     release_bytes(doc.cwd);
@@ -299,20 +318,21 @@ fn associated(doc: OpenDocument, provider: i64) -> bool {
     false
 }
 
-fn associate(index: i64, provider: i64, priority: i64 = 0) {
+fn associate(index: i64, provider: i64, priority: i64 = 0, features: i64 = lsp::ALL_FEATURES) {
     var slot = -1;
     for link, i in providers(documents[index]) {
         if slot < 0 && link.id == 0 { slot = i; }
         if link.id == provider { slot = i; break; }
     }
     if slot < 0 {
-        let link = Association { id: provider, priority: priority, .. };
+        let link = Association { id: provider, priority: priority, features: features, .. };
         svc_pool::push(association_pool, documents[index].providers, link);
         return;
     }
     let link .= providers(documents[index])[slot];
     link.id = provider;
     link.priority = priority;
+    link.features = features;
 }
 
 fn forget_provider(provider: i64, replacement: i64 = 0) {
@@ -322,7 +342,7 @@ fn forget_provider(provider: i64, replacement: i64 = 0) {
         for &link in providers(doc) {
             if link.id != provider { continue; }
             release_bytes(link.pull.previous);
-            link = Association { id: replacement, priority: link.priority, .. };
+            link = Association { id: replacement, priority: link.priority, features: link.features, .. };
         }
     }
 }

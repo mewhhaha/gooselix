@@ -187,7 +187,7 @@ fn language_request(c: Connection, id: json::WireNode?, method: const u8[:], par
 }
 
 fn language_notification(c: Connection, method: const u8[:], params: json::WireNode?) {
-    if method == notify::PublishDiagnostics && lsp::has_feature(c.client, "diagnostics") {
+    if method == notify::PublishDiagnostics {
         let version, valid = diagnostic_batch::version(params);
         if !valid { return; }
         let items .= json::member(params, "diagnostics");

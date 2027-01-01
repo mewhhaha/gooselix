@@ -390,6 +390,96 @@ def action_hints(s):
     assert not marked(), s.text()
 
 
+def asked(d, name):
+    """The requests of one kind since the last look. Each one cancels an equal one before it."""
+    d.s.settle()
+    spans = [m["params"].get("range") or m["params"]["position"]
+             for _, m in d.s.drain() if m.get("method") == "textDocument/" + name]
+    return [item for i, item in enumerate(spans) if spans[i + 1:i + 2] != [item]]
+
+
+def highlight_events(s):
+    """Setting a selection asks for highlights, even where it already was. Focusing a split does not."""
+    d = Session(s, "[editor.lsp]\nauto-document-highlight = true\n", documentHighlightProvider=True)
+    at = lambda column, row=0: dict(line=row, character=column)
+    for keys, expected in (("l", [at(1)]), ("h", [at(0)]), ("h", [at(0)]), (";", [at(0)]), ("v", [at(0)]), (ESC, []),
+                           ("zz", []), (":vs\r", [at(0)]), ("\x17w", []), ("j", [at(0, 1)]), ("\x17w", []),
+                           ("i", [at(0)]), ("x", [at(1)]), (ESC, []), ("\x17w", []), (":o w/b.probe\r", [at(0)]), ("ga", []),
+                           ("u", [at(0)])):
+        s.keys(keys)
+        asks = asked(d, "documentHighlight")
+        assert asks == expected, (keys, asks, expected)
+
+
+def hint_events(s):
+    """New reports concern every split with the document. The marker needs no answer for the same place again."""
+    d = Session(s, '[editor]\ngutters = ["code-action-hint", "line-numbers"]\n')
+    d.on("codeAction", [dict(title="fix")])
+    place = lambda row, a, b: dict(start=dict(line=row, character=a), end=dict(line=row, character=b))
+    top, second, lower = place(0, 0, 1), place(0, 1, 2), place(1, 0, 1)
+
+    def report(name):
+        d.peer.notify("textDocument/publishDiagnostics", dict(
+            uri=(d.root / name).as_uri(), diagnostics=[dict(range=span(0, 0, 3), message="m")]))
+
+    steps = (("l", [second]), ("h", [top]), ("h", [top]), (ESC, []), (":vs\r", [top]), ("\x17w", []), ("j", [lower]),
+             ("\x17w", []), (None, [top, lower]), (":o w/b.probe\r", [top]), (None, [lower]), ("ga", []))
+    for keys, expected in steps:
+        s.keys(keys) if keys else report("main.probe")
+        time.sleep(0.4)
+        asks = asked(d, "codeAction")
+        assert sorted(asks, key=str) == sorted(expected, key=str), (keys, asks, expected)
+        d.shows("\u22ee")
+
+
+def unmarked(s):
+    """A document hides the diagnostics that its language turns off. The pickers and totals keep them."""
+    bar = '[editor.statusline]\nright = ["diagnostics", "workspace-diagnostics", "position"]\n'
+    hidden = '{name = "one", except-features = ["diagnostics"]}'
+    d = Session(s, bar, languages=LANGUAGES.replace('language-servers = ["one"]', f"language-servers = [{hidden}]"))
+
+    def report(name, *items):
+        d.peer.notify("textDocument/publishDiagnostics", dict(uri=(d.root / name).as_uri(), diagnostics=list(items)))
+        s.settle()
+
+    report("main.probe", dict(range=span(0, 0, 3), message="first", severity=1))
+    report("b.probe", dict(range=span(0, 0, 3), message="second", severity=2))
+    assert s.screen.row(22).split()[-6:] == ["W", "\u25cf", "1", "\u25cf", "1", "1:1"], s.text()
+    d.press("]d")
+    d.at("main.probe", "1:1")
+    d.press(" d")
+    d.shows("ERROR", "first")
+    d.press(ESC + " D")
+    d.shows("first", "second")
+    d.press(ESC + ":o w/b.probe\r")
+    assert "second" not in s.text(), s.text()
+    # Stopping the server empties the pickers, but the totals stay.
+    d.press(":lsp-stop\r")
+    assert s.screen.row(22).split()[-6:] == ["W", "\u25cf", "1", "\u25cf", "1", "1:1"], s.text()
+    d.press(" D")
+    assert "first" not in s.text(), s.text()
+
+
+def shared_server(s):
+    """Two languages share a server. Each of them filters its features."""
+    other = """
+[[language]]
+name = "other"
+scope = "source.other"
+file-types = ["other"]
+language-servers = [{name = "one", except-features = ["hover"]}]
+"""
+    d = Session(s, languages=LANGUAGES + other, colorProvider=True)
+    (d.root / "c.other").write_text("one\n")
+    d.on("hover", dict(contents="explained"))
+    d.press(":o w/c.other\r")
+    d.press(" k", "No configured language server supports hover")
+    d.press(":vs w/main.probe\r")
+    d.press(" k")
+    d.shows("explained")
+    assert len(s.peers) == 1, s.peers
+
+
 def stopped(s):
     """Stopping a server ends the requests that it has yet to answer."""
     d = Session(s, hoverProvider=True)
@@ -489,9 +579,152 @@ def slow_format(s):
     s.wait(lambda: (d.root / "main.probe").read_text().startswith("formatted one"), "save")
 
 
+def methods(s):
+    return [m["method"] for _, m in s.drain() if "method" in m]
+
+
+def rewrite(s, name, old, new):
+    path = s.base / "config/helix" / name
+    text = path.read_text()
+    assert old in text, text
+    path.write_text(text.replace(old, new))
+
+
+def reload(s):
+    s.keys(":config-reload\r")
+    s.wait(lambda: s.status == "Config refreshed", "reload")
+    s.settle()
+
+
+def reconfigured(s):
+    """New settings neither stop nor start servers for the documents that are open."""
+    d = Session(s, editor="[editor.lsp]\nenable = true\n")
+    d.on("hover", dict(contents="explained"))
+    rewrite(s, "config.toml", "enable = true", "enable = false")
+    reload(s)
+    d.press("iq" + ESC)
+    assert methods(s) == ["textDocument/didChange"]
+    d.press(" k")
+    d.shows("explained")
+    d.press(ESC + ":o w/b.probe\r")
+    d.press(" k", "No configured language server supports hover")
+    # Enabling servers again reaches the documents that open from now on.
+    d.press(":set lsp.enable true\r")
+    d.press(" k", "No configured language server supports hover")
+    s.drain()
+    (d.root / "c.probe").write_text("new\n")
+    d.press(":o w/c.probe\r")
+    assert methods(s) == ["textDocument/didOpen"] and len(s.peers) == 1
+    # The list of servers and features in languages.toml applies at once.
+    old = 'language-servers = ["one"]'
+    rewrite(s, "languages.toml", old, 'language-servers = [{name = "one", except-features = ["hover"]}]')
+    reload(s)
+    d.press(" k", "No configured language server supports hover")
+    rewrite(s, "languages.toml", '[{name = "one", except-features = ["hover"]}]', '["one"]')
+    reload(s)
+    d.press(" k")
+    d.shows("explained")
+    assert len(s.peers) == 1
+
+
+def directories(s):
+    """A new working directory leaves the open documents with their servers."""
+    d = Session(s)
+    d.press(":cd w\r")
+    assert methods(s) == []
+    d.press("iq" + ESC)
+    assert methods(s) == ["textDocument/didChange"]
+    d.press(":o b.probe\r")
+    assert methods(s)[-1:] == ["textDocument/didOpen"]
+    d.press(":cd ..\r")
+    assert not methods(s)
+
+
+def relabeled(s):
+    """Only a server that leaves or joins a document hears about its new language."""
+    other = """
+[[language]]
+name = "other"
+scope = "source.other"
+file-types = ["other"]
+language-servers = [{name = "one", except-features = ["hover"]}]
+
+[[language]]
+name = "third"
+scope = "source.third"
+file-types = ["third"]
+language-servers = ["two", "one"]
+
+[language-server.two]
+@relay@
+"""
+    d = Session(s, languages=LANGUAGES + other)
+    d.press(":set-language other\r")
+    assert methods(s) == []
+    d.press(" k", "No configured language server supports hover")
+    d.press(":set-language third\r")
+    assert [(i, m["method"]) for i, m in s.drain()] == [
+        (1, "initialize"), (1, "initialized"), (1, "textDocument/didOpen")]
+    d.press(":set-language text\r")
+    assert sorted((i, m["method"]) for i, m in s.drain()) == [
+        (0, "textDocument/didClose"), (1, "textDocument/didClose")]
+    d.press(":set-language probe\r")
+    assert [(i, m["method"]) for i, m in s.drain()] == [(0, "textDocument/didOpen")]
+
+
+def crashed(s):
+    """Documents keep a server that exits. It fails every request until they get another one."""
+    d = Session(s)
+    d.press(":o w/b.probe\r")
+    d.peer.close()
+    s.settle()
+    assert s.status == "Language server exited: one", s.text()
+    d.press("ga k", "No hover results available.")
+    d.press("gd", "No definition found.")
+    d.press(" a", "No code actions available")
+    d.press(" rx\r", "server closed the stream")
+    d.press(":w\r")
+    assert "written" in s.status and len(s.peers) == 1, s.text()
+    (d.root / "c.probe").write_text("new\n")
+    d.press(":o w/c.probe\r")
+    assert len(s.peers) == 2
+    d.on("hover", dict(contents="explained"))
+    d.press(" k")
+    d.shows("explained")
+    d.press(ESC + "ga k", "No hover results available.")
+    d.press(":lsp-restart\r")
+    d.press(" k")
+    d.shows("explained")
+
+
+def leftover_marks(s):
+    """Marks of a restarted server stay beside the new ones, without the gutter's dot."""
+    d = Session(s)
+
+    def publish(peer, start, message):
+        peer.notify("textDocument/publishDiagnostics", dict(
+            uri=(d.root / "main.probe").as_uri(), diagnostics=[dict(range=span(0, start, start + 2), message=message)]))
+        s.settle()
+
+    publish(d.peer, 0, "before")
+    assert s.screen.row(0).startswith("\u25cf"), s.text()
+    d.press(":lsp-restart\r")
+    d.shows("before")
+    assert not s.screen.row(0).startswith("\u25cf"), s.text()
+    publish(s.peers[1], 4, "after")
+    d.press("gl")
+    d.shows("after")
+    reload(s)
+    assert s.screen.row(0).startswith("\u25cf"), s.text()
+    d.press("gh")
+    assert "before" not in s.text(), s.text()
+
+
 CASES = [locations, late, renames, prepares, commands, exits, questions, covering_questions, starting,
          empty_hover, versions, leaving, documents, annotations,
-         action_hints, stopped, rejected, covering_popups, diagnostic_lines, failed_save, slow_format]
+         action_hints, highlight_events, hint_events, unmarked, shared_server,
+         reconfigured, directories, relabeled, crashed, leftover_marks,
+         stopped, rejected, covering_popups, diagnostic_lines, failed_save, slow_format]
 
 
 def main():

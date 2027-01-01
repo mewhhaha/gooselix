@@ -169,11 +169,13 @@ root struct Editor {
     service_preview: bool = false,
     dynamic_symbols: bool = false,
     config_changed: bool = false,
+    languages_changed: bool = false,
     root_changed: bool = false,
     project_settings: bool = false,
     project_profiles: bool = false,
     user_settings: u8[>..] = [],
     synced_doc: i64 = -1,
+    moved: MovedCursor[>..] = [],
     synced_revision: i64 = -1,
     request_count: i64 = 0,
     request_reg: i64 = -1,
@@ -360,7 +362,20 @@ inline fn active_text(e: const Editor&) -> const u8[:] {
     return e.text_bytes[e.window.start..];
 }
 
-fn normalize(e: Editor&) { hx::ensure_invariants(active_text(e),e.ranges,e.primary); }
+// A document whose selection was set in a split, even to what it was. The
+// services hear about it with the next poll, as of SelectionDidChange.
+struct MovedCursor { view: i64, doc: i64 }
+
+fn selection_moved(e: Editor&) {
+    let view = e.tree.focus;
+    for m in e.moved { if m.view == view && m.doc == e.doc { return; } }
+    e.moved.push(MovedCursor { view:view, doc:e.doc });
+}
+
+fn normalize(e: Editor&) {
+    hx::ensure_invariants(active_text(e),e.ranges,e.primary);
+    selection_moved(e);
+}
 
 fn select(e: Editor&, r: hx::Range) {
     e.ranges.clear();
@@ -540,7 +555,7 @@ fn restore_view(e: Editor&, source: i64) {
         e.ranges.clear();
         e.ranges.append(stored_ranges(s));
         e.primary = s.primary;
-        normalize(e);
+        hx::ensure_invariants(active_text(e),e.ranges,e.primary);
     } else {
         e.tree.nodes[e.tree.focus].vp = tui::Viewport {};
         select(e,hx::point(0));

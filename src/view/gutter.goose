@@ -59,6 +59,7 @@ fn gutter_mark(f: Frame&, x: i64, y: i64, line: i64, base: Style, focused: bool 
     }
     while low < f.diagnostics.len && f.diagnostics[low].line == line {
         let d = f.diagnostics[low];
+        if !d.in_gutter { break; }
         severity = min(severity,if d.level_present { d.severity } else { 5 });
         low += 1;
     }

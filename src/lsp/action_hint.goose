@@ -1,33 +1,26 @@
-// helix-term/src/handlers/code_action_hint.rs. The focused view schedules
-// an AUTOMATIC query after 200 ms without a selection or revision change.
-// Replies share the interactive action filters, but never open the menu.
+// helix-term/src/handlers/code_action_hint.rs. A change queues an AUTOMATIC
+// query for its split and restarts the shared delay of 200 ms. Replies share
+// the interactive action filters, but never open the menu.
 namespace svc;
 
 import lsp.commands;
 import lsp.reports;
+import lsp.view_events;
 import lsp_types.responses;
 
-struct ActionHint {
-    enabled: bool = false, visible: bool = false, found: bool = false,
-    version: i64 = -1, start: i64 = -1, end: i64 = -1,
-    revision: i64 = -1, reports: i64 = 0, context: i64 = 2,
-    timer: event::Debounce = event::Debounce {},
-    waiting: bool = false,
-}
-
-var automatic_action = ActionHint {};
-var hint_providers: i64[>..] = [];
+// Interactive requests use contexts up to 2.
+var hint_request_id = 2;
 
 fn hint_request(r: rpc::Request) -> bool {
     r.method == lsp_request::CodeActionRequest && r.context > 2
 }
 
-fn wait_action_hints(cancel: bool) -> bool {
+fn hint_pending(request: i64, cancel: bool) -> bool {
     for c in connections {
         var i = 0;
         while i < c.wire.pending.len {
             let r = rpc::pending(c.wire)[i];
-            if !hint_request(r) { i++; continue; }
+            if !hint_request(r) || r.context != request { i++; continue; }
             if !cancel { return true; }
             let _ = rpc::cancel(c.wire, r.id);
         }
@@ -36,18 +29,22 @@ fn wait_action_hints(cancel: bool) -> bool {
 }
 
 fn action_hint(enabled: bool) -> bool {
-    if !enabled && automatic_action.enabled {
-        let _ = wait_action_hints(true);
-        automatic_action = ActionHint {};
-        hint_providers.clear();
+    let at = view_cursor(foreground, focus_view);
+    if enabled != hints_enabled {
+        hints_enabled = enabled;
+        if enabled && at >= 0 { queue_hint(view_cursors[at]); }
+        if !enabled { for &v in view_cursors { v.hint = false; v.actions = false; } }
     }
-    automatic_action.enabled = enabled;
-    return enabled && automatic_action.visible && automatic_action.start == focus_start &&
-           automatic_action.end == focus_end && automatic_action.version == buffer.version;
+    enabled && at >= 0 && view_cursors[at].actions
+}
+
+fn clear_action_hints(server: i64) {
+    for &v in view_cursors {
+        if pull_slot(v.document, server) >= 0 { show_actions(v, false); }
+    }
 }
 
 fn receive_action_hint(r: rpc::Request, items: json::WireNode?) {
-    if !automatic_action.waiting || r.context != automatic_action.context { return; }
     var item .= rpc::first(items);
     var found = false;
     while item {
@@ -56,81 +53,54 @@ fn receive_action_hint(r: rpc::Request, items: json::WireNode?) {
         found = found || !rpc::nonnull(json::member(item, "disabled"));
         item .= item.next;
     }
-    if found { automatic_action.found = true; }
+    if !found { return; }
+    for &v in view_cursors { if v.request == r.context { v.found = true; } }
 }
 
-// Changes with any report about the document. Reports about other files
-// leave its actions alone.
-fn reports_changed() -> bool {
-    if automatic_action.revision == report_revision { return false; }
-    automatic_action.revision = report_revision;
-    var sum = 0;
-    for d in reports {
-        if report_file(d) == buffer.path { sum += d.generation; }
+fn request_action_hint(v: ViewCursor&) {
+    let index = v.document;
+    let doc = documents[index];
+    let previous = v.request;
+    v.request = 0;
+    for c in connections {
+        let slot = pull_slot(index, c.client.id);
+        if slot < 0 || !lsp::supports_document(c.client, lsp_request::CodeActionRequest,
+                                               providers(doc)[slot].features) { continue; }
+        var starts: i64[>..] = [];
+        let snapshot = document_snapshot(index, c.client.encoding, starts);
+        let end = min(v.end, snapshot.text.len);
+        let start = min(v.start, end);
+        var params: u8[>..] = [];
+        lsp::text_document(params, stored(doc.uri));
+        params.append("},\"range\":");
+        lsp::write_range(params, lsp::range_to_lsp_range(snapshot, hx::range(start, end)));
+        params.append(",\"context\":{\"triggerKind\":2,\"diagnostics\":[");
+        diagnostic_context(stored(doc.file), snapshot, start, end, params);
+        params.append("]}}");
+        if index == foreground { send_changes(c); }
+        if v.request == 0 {
+            let _ = hint_pending(previous, true);
+            hint_request_id++;
+            v.request = hint_request_id;
+            v.found = false;
+        }
+        let meta = rpc::Request { version: doc.version, context: v.request, target: index, .. };
+        let _ = rpc::request(c.wire, lsp_request::CodeActionRequest, params, meta);
     }
-    let changed = sum != automatic_action.reports;
-    automatic_action.reports = sum;
-    changed
-}
-
-fn show_action_hint(visible: bool) {
-    if automatic_action.visible == visible { return; }
-    automatic_action.visible = visible;
-    event::request_redraw(redraw);
-}
-
-// True when a value of the first list is absent from the second.
-fn missing_provider(ids: const i64[:], from: const i64[:]) -> bool {
-    for id in ids {
-        if !contains(from, id) { return true; }
-    }
-    false
+    if v.request == 0 { v.request = previous; show_actions(v, false); }
 }
 
 fn poll_action_hints() {
-    if !automatic_action.enabled { return; }
-    let now = rpc::now();
-    var servers: i64[>..] = [];
-    if lsp_enabled && foreground >= 0 {
-        for c in connections {
-            if c.client.focused && c.client.initialized { servers.push(c.client.id); }
-        }
+    if !hints_enabled { return; }
+    for &v in view_cursors {
+        if v.request == 0 || hint_pending(v.request, false) { continue; }
+        v.request = 0;
+        show_actions(v, v.found);
     }
-    let moved = automatic_action.version != buffer.version || automatic_action.start != focus_start ||
-                automatic_action.end != focus_end;
-    let stopped = missing_provider(hint_providers, servers);
-    let started = missing_provider(servers, hint_providers);
-    hint_providers.clear();
-    hint_providers.append(servers);
-    // Stopping a server takes its reports along, but asks nobody again.
-    // The marker then stays until the selection or the text changes.
-    let reported = reports_changed() && !stopped;
-    if moved || started || reported {
-        if automatic_action.waiting { let _ = wait_action_hints(true); }
-        automatic_action.waiting = false;
-        automatic_action.context++;
-        automatic_action.found = false;
-        automatic_action.start = focus_start;
-        automatic_action.end = focus_end;
-        automatic_action.version = buffer.version;
-        if moved { show_action_hint(false); }
-        event::schedule(automatic_action.timer, now, 200);
-        return;
+    if !event::due(hint_timer, rpc::now()) { return; }
+    for &v in view_cursors {
+        if !v.hint { continue; }
+        v.hint = false;
+        request_action_hint(v);
     }
-    if automatic_action.waiting {
-        if wait_action_hints(false) { return; }
-        automatic_action.waiting = false;
-        show_action_hint(automatic_action.found);
-    }
-    if !event::due(automatic_action.timer, now) || focus_start < 0 || focus_end > snapshot_text().len { return; }
-    let method = lsp_request::CodeActionRequest;
-    for c in connections {
-        if !lsp::supports(c.client, method) { continue; }
-        var params: u8[>..] = [];
-        request_params(c, method, "", focus_cursor, focus_start, focus_end, params, true);
-        send_changes(c);
-        let meta = rpc::Request { version: buffer.version, cursor: focus_cursor, context: automatic_action.context, .. };
-        if rpc::request(c.wire, method, params, meta) > 0 { automatic_action.waiting = true; }
-    }
-    if !automatic_action.waiting { show_action_hint(false); }
 }

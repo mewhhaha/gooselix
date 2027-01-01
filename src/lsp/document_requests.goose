@@ -20,22 +20,26 @@ fn wake_details(client: lsp::Client&, at: i64) {
 }
 
 fn schedule_details(client: lsp::Client&, wire: rpc::Transport&, index: i64, delay: i64 = 0) {
-    if !client.initialized || (!client.links && !(client.colors && show_colors)) { return; }
     let slot = pull_slot(index, client.id);
     if slot < 0 { return; }
+    let features = providers(documents[index])[slot].features;
+    let links = lsp::supports_document(client, lsp_request::DocumentLinkRequest, features);
+    let colored = show_colors && lsp::supports_document(client, lsp_request::DocumentColor, features);
+    if !links && !colored { return; }
     cancel_details(client, wire, index);
     let at = rpc::now() + delay;
-    providers(documents[index])[slot].details = DocumentRequests { deadline: at, need_links: client.links,
-                                                       need_colors: client.colors && show_colors, .. };
+    providers(documents[index])[slot].details = DocumentRequests { deadline: at, need_links: links,
+                                                       need_colors: colored, .. };
     wake_details(client, at);
 }
 
-fn refresh_colors(client: lsp::Client&, wire: rpc::Transport&) {
+fn refresh_colors(client: lsp::Client&, wire: rpc::Transport&, only: i64 = -1) {
     if !client.initialized || !client.colors { return; }
     let now = rpc::now();
     for i in documents.len {
+        if only >= 0 && i != only { continue; }
         let slot = pull_slot(i, client.id);
-        if slot < 0 { continue; }
+        if slot < 0 || !lsp::has_feature(providers(documents[i])[slot].features, "document-colors") { continue; }
         let query .= providers(documents[i])[slot].details;
         if query.colors > 0 { let _ = rpc::cancel(wire, query.colors); }
         query.colors = 0;
