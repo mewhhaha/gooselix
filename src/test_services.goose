@@ -2584,7 +2584,7 @@ fn test_snippet_parser() {
     var nodes: snippet::Element[>..] = [];
     let src = "$1 ${1:foo ${2:bar}}$0";
     assert(snippet::parse(src, nodes));
-    snippet::elaborate(nodes);
+    snippet::elaborate(src, nodes);
     assert(nodes[0].definition == 0 && nodes[2].definition == 0);
     assert(nodes[2].past == nodes.len - 1);
     nodes.clear();

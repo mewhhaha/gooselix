@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MATCHER_MAPPINGS = "4d0590cfb484e67f26bf7088a3b566b856abf71ad5fa95435cf31cc587597bc2"
 COMPLETION_DEBUG = "7d789bddcba8733ad471d9f50abbf8b9c7d4fa9aa50eeb1cd0bfd46388816697"
 EXPECTED = {
+    "sessions": "2f39e9185d23e383347922938821aa2992a68fc09cd91d2dacc9dbd4e3f46269",
     "edits": "af63638307dbefe4405a4609dd7e663e62a631f4264691f86bef3a6ffe83f58b",
     "positions": "9779db59a1e1686af8e1954d35333a79597c9310c429ea54cf0d8f758ce4a14c",
     "batches": "6fa8aef95956eaccb062d9330fe5067d459adba9b84fd27126b03d646532a6e4",
@@ -605,6 +606,31 @@ def edits():
             ranges.append(f"{places[a]},{places[b]}")
         code = ";".join(place for place, _ in batch) + f"|{points}|0,{';'.join(ranges)}"
         cases.append(f"T\t0\t{code}\t" + "\x01".join([text, *(insert for _, insert in batch)]))
+    return cases
+
+
+def sessions():
+    # Type into, delete and leave the placeholders of a snippet, also while
+    # unrelated edits move it and another snippet expands inside. Only the
+    # first tabstop of each list contains others. The fork can lose track of
+    # parents otherwise, and a definition it discards has no selection.
+    rng = random.Random(5110)
+    nested = ["", "", "${1:f ${4:ch}}", "${2:${5:x} y}", "${3:$1}", "${2:a${1:b}}"]
+    flat = ["a", "foo", " ", "\n", "\n  ", "$0", "$1", "$2", "$3", "${1:foo}", "${2:b}", "${3:}", "${1|x,y|}", "(", ")"]
+    cases = []
+    for i in range(20000):
+        text = "".join(rng.choices(["a", "b", " ", "\n", "  ", "(", ")"], k=rng.randint(0, 10)))
+        starts = sorted({rng.randint(0, len(text)) for _ in range(rng.choice([1, 1, 2, 3]))})
+        inner = i % 3 == 0
+        first = "" if inner else rng.choice(nested)
+        ops = ["I" + first + "".join(rng.choices(flat, k=rng.randint(1, 6)))]
+        for _ in range(rng.randint(1, 7)):
+            edit = f"R{rng.randrange(200)}," + rng.choice(["0,q", "0,zz", "1,", "2,", "4,"])
+            ops.append(rng.choice(["N", "N", "N", "P", "D", "Tx", "Tyz", "T(", edit]))
+            if inner and rng.randrange(4) == 0:
+                ops.append("I" + "".join(rng.choices(flat, k=rng.randint(1, 5))))
+                inner = False
+        cases.append(f"N\t0\t{','.join(map(str, starts))}\t" + "\x01".join([text, *ops]))
     return cases
 
 
@@ -1299,6 +1325,7 @@ def main():
             ("batches", batches),
             ("positions", positions),
             ("edits", edits),
+            ("sessions", sessions),
             ("closest", closest_pairs),
             ("comments", comments),
             ("pairs", pairs),

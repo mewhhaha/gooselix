@@ -20,6 +20,7 @@ import core.transaction;
 import core.textobject;
 import core.match_brackets;
 import core.object;
+import core.snippets.active;
 
 fn number(raw: const u8[:]) -> i64 {
     let n,ok = parse_int(raw);
@@ -265,6 +266,91 @@ fn edits(data: const u8[:], text: const u8[:], out: u8[>..]&) {
     edit_list(inverse,out);
 }
 
+// Insert, edit and step through one snippet. An operation applies to the
+// document and the selections left by the previous one.
+struct Session { primary: i64 = 0 }
+
+fn show_ranges(ranges: const hx::Range[:], primary: i64, out: u8[>..]&) {
+    format(out,primary);
+    for r in ranges { format(out,";",hx::lo(r),",",hx::hi(r)); }
+    out.push('/');
+}
+
+fn session_edit(s: Session&, doc: u8[>..]&, ranges: hx::Range[>..]&, active: snippet::Active&, t: hx::Transaction&) {
+    assert(hx::prepare(t,doc.len));
+    if t.edits.len > 0 && snippet::running(active) {
+        var changes: diff::Change[>..] = [];
+        for e in t.edits { changes.push(diff::Change { e.start,e.end,e.a,e.b }); }
+        snippet::map_changes(active,doc.len,changes,t.data);
+    }
+    hx::map_ranges(doc,t,ranges[..]);
+    hx::normalize(ranges,s.primary);
+    hx::apply_text(doc,t);
+}
+
+fn insert_snippet(s: Session&, source: const u8[:], doc: u8[>..]&, ranges: hx::Range[>..]&, active: snippet::Active&) {
+    var inserted = snippet::Active {};
+    var t = hx::Transaction {};
+    for r in ranges {
+        let at = hx::lo(r);
+        let start = hx::line_start(doc,at);
+        var content = start;
+        while content < at && doc[content] == ' ' { content++; }
+        var rendered = snippet::Rendered {};
+        assert(snippet::render(source,snippet::Context { indent:doc[start..content],at_newline:content == at, .. },rendered));
+        snippet::insert(inserted,rendered,at+t.offset);
+        hx::change(t,at,hx::hi(r),rendered.text);
+    }
+    snippet::activate(inserted);
+    session_edit(s,doc,ranges,active,t);
+    snippet::insert_subsnippet(active,inserted);
+    s.primary = snippet::initial_primary(inserted,s.primary);
+    ranges.clear();
+    snippet::selections(active,ranges);
+    hx::normalize(ranges,s.primary);
+}
+
+fn step_snippet(s: Session&, forward: bool, ranges: hx::Range[>..]&, active: snippet::Active&) {
+    if !snippet::advance(active,forward) { snippet::clear(active); return; }
+    s.primary = snippet::primary(active,ranges[s.primary].head);
+    ranges.clear();
+    snippet::selections(active,ranges);
+    hx::normalize(ranges,s.primary);
+}
+
+fn sessions(starts: const u8[:], text: const u8[:], out: u8[>..]&) {
+    let original,operations,_ = split_once(text,1);
+    var doc: u8[>..] = [];
+    doc.append(original);
+    var ranges: hx::Range[>..] = [];
+    for start in split(starts,',') { ranges.push(hx::point(number(start))); }
+    var s = Session {};
+    var active = snippet::Active {};
+    for op in split(operations,1) {
+        let arg = op[1..];
+        var t = hx::Transaction {};
+        if op[0] == 'I' { insert_snippet(s,arg,doc,ranges,active); }
+        else if !snippet::running(active) { break; }
+        else if op[0] == 'N' || op[0] == 'P' { step_snippet(s,op[0] == 'N',ranges,active); }
+        else if op[0] == 'T' { for r in ranges { hx::change(t,r.head,r.head,arg); } }
+        else if op[0] == 'D' {
+            var stops: hx::Range[>..] = [];
+            snippet::selections(active,stops);
+            for stop in stops { hx::delete(t,stop.anchor,stop.head); }
+        } else {
+            let first,rest,_ = split_once(arg,',');
+            let size,insert,_ = split_once(rest,',');
+            let at = number(first)%(doc.len+1);
+            hx::change(t,at,min(doc.len,at+number(size)),insert);
+        }
+        if t.edits.len > 0 { session_edit(s,doc,ranges,active,t); }
+        show_ranges(ranges,s.primary,out);
+        if snippet::running(active) && !snippet::valid_selection(active,ranges) { snippet::clear(active); }
+        if !snippet::running(active) { out.push('!'); }
+    }
+    out.append(doc);
+}
+
 fn main() {
     var input: u8[>..] = [];
     var out: u8[>..] = [];
@@ -302,6 +388,7 @@ fn main() {
             else if kind == "Q" { positions(n,code,text,out); }
             else if kind == "B" { batches(n,code,text,out); }
             else if kind == "T" { edits(code,text,out); }
+            else if kind == "N" { sessions(code,text,out); }
             else if kind == "S" { selection(n,code,text,out); }
             else if kind == "C" { comments(n,code,text,out); }
             else if kind == "P" { pairs(n,code,text,out); }

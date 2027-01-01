@@ -497,8 +497,8 @@ fn render_at(source: const u8[:], at: i64, pos: SnippetPosition&, dst: snippet::
         pos.start = hx::line_start(snapshot_text(), at);
         pos.end = hx::line_end(snapshot_text(), at);
         pos.content = pos.start;
-        while pos.content < pos.end && (snapshot_text()[pos.content] == ' ' || snapshot_text()[pos.content] == '\t') {
-            pos.content++;
+        while pos.content < pos.end && hx::char_is_space(hx::char_at(snapshot_text(), pos.content)) {
+            pos.content = hx::next_char(snapshot_text(), pos.content);
         }
     }
     let indent = snapshot_text()[pos.start..min(at, pos.content)];

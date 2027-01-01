@@ -116,6 +116,72 @@ fn edits(code: &str, text: &str, out: &mut impl Write) -> io::Result<()> {
     edit_list(&buffer,tx.invert(&doc).changes(),out)
 }
 
+// An operation applies to the document and the selections left by the
+// previous one, as SelectionDidChange and DocumentDidChange see them.
+fn sessions(starts: &str, text: &str, out: &mut impl Write) -> io::Result<()> {
+    use helix_core::{movement::Direction, snippets::*, Transaction};
+    let mut ops = text.split('\x01');
+    let mut doc = Rope::from_str(ops.next().unwrap());
+    let starts = starts.split(',').map(|start| Range::point(start.parse().unwrap()));
+    let mut sel = Selection::new(starts.collect(),0);
+    let mut active: Option<ActiveSnippet> = None;
+    for op in ops {
+        let (kind,arg) = op.split_at(1);
+        let mut inserted = None;
+        let mut tx = Transaction::new(&doc);
+        match kind {
+            "I" => {
+                let mut ctx = SnippetRenderCtx {
+                    resolve_var: Box::new(|_| None), tab_width: 4,
+                    indent_style: IndentStyle::Spaces(4), line_ending: "\n",
+                };
+                let parsed = Snippet::parse(arg).unwrap();
+                let result = parsed.render(&doc,&sel,|r| (r.from(),r.to()),&mut ctx);
+                tx = result.0;
+                inserted = Some((result.2.first_selection(Direction::Forward,sel.primary_index()),result.2));
+            }
+            _ if active.is_none() => break,
+            "N" => {
+                let (ranges,last) = active.as_mut().unwrap().next_tabstop(&sel);
+                sel = ranges;
+                if last { active = None; }
+            }
+            "P" => match active.as_mut().unwrap().prev_tabstop(&sel) {
+                Some(ranges) => sel = ranges,
+                None => active = None,
+            },
+            "T" => tx = Transaction::insert(&doc,&sel,arg.into()),
+            "D" => tx = active.as_ref().unwrap().delete_placeholder(&doc),
+            _ => {
+                let mut fields = arg.splitn(3,',');
+                let start = fields.next().unwrap().parse::<usize>().unwrap() % (doc.len_chars()+1);
+                let size: usize = fields.next().unwrap().parse().unwrap();
+                let insert = fields.next().unwrap();
+                let insert = (!insert.is_empty()).then(|| insert.into());
+                tx = Transaction::change(&doc,std::iter::once((start,doc.len_chars().min(start+size),insert)));
+            }
+        }
+        if !tx.changes().is_empty() {
+            if active.as_mut().is_some_and(|snippet| snippet.map(tx.changes())) { active = None; }
+            sel = sel.map(tx.changes());
+            assert!(tx.apply(&mut doc));
+        }
+        if let Some((ranges,snippet)) = inserted {
+            sel = ranges;
+            active = match active.take() {
+                Some(outer) => outer.insert_subsnippet(snippet),
+                None => ActiveSnippet::new(snippet),
+            };
+        }
+        write!(out,"{}",sel.primary_index())?;
+        for r in &sel { write!(out,";{},{}",r.from(),r.to())?; }
+        write!(out,"/")?;
+        if active.as_ref().is_some_and(|snippet| !snippet.is_valid(&sel)) { active = None; }
+        if active.is_none() { write!(out,"!")?; }
+    }
+    write!(out,"{doc}")
+}
+
 #[allow(deprecated)]
 fn positions(op: usize, code: &str, text: &str, out: &mut impl Write) -> io::Result<()> {
     use helix_core::{coords_at_pos, graphemes::*, line_ending::*, pos_at_coords, pos_at_visual_coords};
@@ -268,6 +334,9 @@ fn main() -> io::Result<()> {
         } else if kind == "T" {
             let (params,text) = rest.split_once('\t').unwrap();
             edits(params,text,&mut out)?;
+        } else if kind == "N" {
+            let (params,text) = rest.split_once('\t').unwrap();
+            sessions(params,text,&mut out)?;
         } else if kind == "B" {
             let (params,text) = rest.split_once('\t').unwrap();
             batches(n,params,text,&mut out)?;

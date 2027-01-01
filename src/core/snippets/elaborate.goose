@@ -7,7 +7,32 @@ import core.search.matcher;
 import core.case_conversion;
 import core.snippets.parser;
 
-fn elaborate(elements: Element[>..]&) {
+// The editor pattern compiler enables multiline mode by default.
+fn compile_pattern(source: const u8[:], elem: Element, re: hxre::Program&) -> bool {
+    let pattern = source[elem.first..elem.second];
+    let opts = source[elem.third + 1..elem.last];
+    var expr: u8[>..] = [];
+    if find(opts, "m") < 0 { expr.append("(?-m)"); }
+    if find(opts, "i") >= 0 { expr.append("(?i)"); }
+    for i in pattern.len {
+        if pattern[i] == '\\' && i + 1 < pattern.len && pattern[i + 1] == '/' { continue; }
+        expr.push(pattern[i]);
+    }
+    var error: u8[>..] = [];
+    hxre::compile(re, expr, false, false, error)
+}
+
+// A transform with an invalid pattern defines nothing, so that the next
+// occurrence of the same tabstop takes its place.
+fn define(source: const u8[:], elements: const Element[:], defs: dictionary<i64,i64>&, at: i64) {
+    let id = elements[at].id;
+    let first .= defs.get_or_insert(id, at);
+    if first == at || elements[first].kind != Kind.Transform { return; }
+    var re = hxre::Program {};
+    if !compile_pattern(source, elements[first], re) { first = at; }
+}
+
+fn elaborate(source: const u8[:], elements: Element[>..]&) {
     var defs = dictionary<i64,i64> {};
     var final = false;
     // Helix elaborates the children of a placeholder before registering
@@ -18,14 +43,14 @@ fn elaborate(elements: Element[>..]&) {
         if open.len > 0 && elements[open[open.len - 1]].past <= i {
             let at = open[open.len - 1];
             open.pop_n(1);
-            let _ = defs.get_or_insert(elements[at].id, at);
+            define(source, elements, defs, at);
             continue;
         }
         let e = elements[i];
         if e.id == 0 { final = true; i = e.past; continue; }
         if e.id > 0 {
             if e.past > i + 1 { open.push(i); }
-            else { let _ = defs.get_or_insert(e.id, i); }
+            else { define(source, elements, defs, i); }
         }
         i++;
     }
@@ -90,21 +115,10 @@ fn replacement(out: u8[>..]&, fmt: const u8[:], text: const u8[:], slots: const 
 }
 
 fn transform(out: u8[>..]&, source: const u8[:], elem: Element, input: const u8[:]) {
-    let pattern = source[elem.first..elem.second];
     let fmt = source[elem.second + 1..elem.third];
-    let opts = source[elem.third + 1..elem.last];
-    let global = find(opts, "g") >= 0;
-    // The editor pattern compiler enables multiline mode by default.
-    var expr: u8[>..] = [];
-    if find(opts, "m") < 0 { expr.append("(?-m)"); }
-    if find(opts, "i") >= 0 { expr.append("(?i)"); }
-    for i in pattern.len {
-        if pattern[i] == '\\' && i + 1 < pattern.len && pattern[i + 1] == '/' { continue; }
-        expr.push(pattern[i]);
-    }
-    var error: u8[>..] = [];
+    let global = find(source[elem.third + 1..elem.last], "g") >= 0;
     var re = hxre::Program {};
-    if !hxre::compile(re, expr, false, false, error) { out.append(input); return; }
+    if !compile_pattern(source, elem, re) { out.append(input); return; }
     var last = 0;
     var state = hxre::Machine {};
     var it = hxre::Iter {};

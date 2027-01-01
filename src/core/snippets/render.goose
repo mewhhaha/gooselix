@@ -2,6 +2,7 @@
 namespace snippet;
 
 import std;
+import core.position;
 import core.selection;
 import core.snippets.elaborate;
 
@@ -72,10 +73,7 @@ let MAX_STEPS = 100000;
 
 fn multiline(dst: Rendered&, ctx: Context, text: const u8[:]) {
     let width = clamp(ctx.tab_width, 1, 256);
-    var off = 0;
-    if contains(text, '\t') {
-        for c in ctx.indent { off += if c == '\t' { width - off % width } else { 1 }; }
-    }
+    let off = if contains(text, '\t') { hx::visual_col(ctx.indent, ctx.indent.len, width) } else { 0 };
     var p = 0;
     loop {
         var i = p;
@@ -184,7 +182,7 @@ fn render(source: const u8[:], ctx: Context, dst: Rendered&) -> bool {
         dst.overflow = nodes.len >= MAX_STEPS;
         return false;
     }
-    elaborate(nodes);
+    elaborate(source, nodes);
     dst.at_newline = ctx.at_newline;
     if !render_elements(dst, ctx, source, nodes, 0, nodes.len, -1, 0) { return false; }
     sort(dst.stops) { a, b => earlier(a, b) };
