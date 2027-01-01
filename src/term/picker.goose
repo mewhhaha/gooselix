@@ -476,7 +476,9 @@ fn picker_path(out: u8[>..]&, e: const Editor&, name: const u8[:]) {
 // A cell shows its first line and matches against all of them. The
 // carriage return separates that line from the hidden remainder.
 fn picker_lines(out: u8[>..]&, text: const u8[:], first: bool&) {
-    for ch in text {
+    for ch,i in text {
+        // As in str::lines, a carriage return belongs to its line break.
+        if ch == '\r' && i+1 < text.len && text[i+1] == '\n' { continue; }
         if ch == '\n' { out.push(if first { '\r' } else { ' ' }); first = false; }
         else { out.push(if ch >= 32 && ch != 127 { ch } else { 1 }); }
     }
@@ -649,6 +651,8 @@ fn picker_jumps(e: Editor&) {
             if k > 0 { e.choices.push(' '); }
             picker_lines(e.choices,hx::fragment(data,saved.bytes),first);
         }
+        // The last line break does not start another line.
+        if ends_with(hx::fragment(data,e.picker_ranges[row.b-1].bytes),"\n") { e.choices.pop_n(1); }
     }
     refilter(e);
 }
