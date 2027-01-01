@@ -138,7 +138,8 @@ fn text_popup(f: Frame&, body: const u8[:], panel: PopupKind) {
     let limit,draw = popup_limits(f,false,popup_border());
     if area(limit) == 0 { return; }
     var lines: TextLine[>..] = [];
-    item_lines(body,lines);
+    // A lone space stands for variables of a frame without scopes.
+    if panel != PopupKind.Variables || body != " " { item_lines(body,lines); }
     var spans: Highlight[>..] = [];
     let heading = get_style(f.theme,"ui.linenr.selected");
     let text = get_style(f.theme,"ui.text.focus");

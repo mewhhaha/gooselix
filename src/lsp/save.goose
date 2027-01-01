@@ -16,7 +16,7 @@ namespace req = lsp_request;
 struct SaveAction { start: i64, end: i64, resolve: bool }
 enum SaveRequest { Idle, Actions, Resolve, Formatting }
 root struct SaveChain {
-    active: bool = false,
+    taken: bool = false, active: bool = false,
     path: u8[>..] = [], index: i64 = -1,
     tab_width: i64 = 4, spaces: bool = true,
     kinds: u8[>..] = [], next_kind: i64 = 0, kind: u8[>..] = [],
@@ -29,7 +29,24 @@ root struct SaveChain {
     // Why the last request for code actions failed.
     failure: u8[>..] = [],
 }
-var saving = SaveChain {};
+// Saves of several documents, or repeated ones of the same document, prepare
+// side by side. The functions below work on the selected one. A later save
+// waits while all of them are taken.
+const SAVE_CHAINS = 4;
+var first_chain = SaveChain {};
+var second_chain = SaveChain {};
+var third_chain = SaveChain {};
+var fourth_chain = SaveChain {};
+var selected_chain = 0;
+
+fn saving() -> SaveChain& {
+    if selected_chain == 0 { return first_chain; }
+    if selected_chain == 1 { return second_chain; }
+    if selected_chain == 2 { return third_chain; }
+    return fourth_chain;
+}
+
+fn select_save(index: i64) { selected_chain = index; }
 
 fn action_matches(kind: const u8[:], requested: const u8[:]) -> bool {
     starts_with(kind, requested) &&
@@ -38,12 +55,12 @@ fn action_matches(kind: const u8[:], requested: const u8[:]) -> bool {
 
 fn save_client() -> i64 {
     for c, i in connections {
-        if c.client.id == saving.provider && c.client.initialized { return i; }
+        if c.client.id == saving().provider && c.client.initialized { return i; }
     }
     -1
 }
 
-fn save_pending() -> bool { saving.active }
+fn save_pending() -> bool { saving().active }
 
 fn eligible_save(index: i64, format: bool, actions: bool, kinds: u8[>..]&) -> bool {
     if index < 0 || !documents[index].servers { return false; }
@@ -63,78 +80,102 @@ fn save_available(format: bool, actions: bool, file: const u8[:] = "") -> bool {
 }
 
 fn clear_save_actions() {
-    saving.actions.clear();
-    saving.data.clear();
-    saving.resolve = 0;
-    saving.apply = 0;
-    saving.checked = false;
+    saving().actions.clear();
+    saving().data.clear();
+    saving().resolve = 0;
+    saving().apply = 0;
+    saving().checked = false;
 }
 
 fn abandon_request() {
-    if saving.waiting > 0 {
+    if saving().waiting > 0 {
         let index = save_client();
         if index >= 0 {
             let client = connections[index];
-            let _ = rpc::cancel(client.wire, saving.waiting);
-            rpc::restore_input(client.wire, saving.deferred);
+            let _ = rpc::cancel(client.wire, saving().waiting);
+            rpc::restore_input(client.wire, saving().deferred);
         }
     }
-    saving.waiting = 0;
-    saving.request = SaveRequest.Idle;
-    saving.deferred.clear();
-    saving.reply.clear();
-    saving.replied = false;
+    saving().waiting = 0;
+    saving().request = SaveRequest.Idle;
+    saving().deferred.clear();
+    saving().reply.clear();
+    saving().replied = false;
 }
 
 // A request for code actions that fails ends the save without writing. A
 // failed resolution or formatter only skips its step.
 fn save_failed(reason: const u8[:]) {
-    let fatal = saving.request == SaveRequest.Actions;
+    let fatal = saving().request == SaveRequest.Actions;
     abandon_request();
     if !fatal { return; }
     cancel_save();
-    saving.failure.append(reason);
+    saving().failure.append(reason);
 }
 
-fn save_failure() -> const u8[:] { saving.failure }
+fn save_failure() -> const u8[:] { saving().failure }
 
 fn cancel_save() {
     abandon_request();
-    saving.active = false;
-    saving.index = -1;
-    saving.path.clear();
-    saving.kinds.clear();
-    saving.kind.clear();
-    saving.next_kind = 0;
-    saving.provider = 0;
-    saving.failure.clear();
+    saving().active = false;
+    saving().index = -1;
+    saving().path.clear();
+    saving().kinds.clear();
+    saving().kind.clear();
+    saving().next_kind = 0;
+    saving().provider = 0;
+    saving().failure.clear();
     clear_save_actions();
 }
 
-fn begin_save(use_lsp_format: bool, use_actions: bool, tab_width: i64, spaces: bool,
-              file: const u8[:] = "") {
+fn release_save() {
     cancel_save();
+    saving().taken = false;
+}
+
+fn cancel_saves(file: const u8[:] = "") {
+    for i in SAVE_CHAINS {
+        select_save(i);
+        if saving().active && (file.len == 0 || saving().path == file) { cancel_save(); }
+    }
+}
+
+// Select a chain that no save uses.
+fn take_chain() -> bool {
+    for i in SAVE_CHAINS {
+        select_save(i);
+        if !saving().taken { return true; }
+    }
+    false
+}
+
+// Return the chain to select before each step, or -1 if all are taken.
+fn begin_save(use_lsp_format: bool, use_actions: bool, tab_width: i64, spaces: bool,
+              file: const u8[:] = "") -> i64 {
+    if !take_chain() { return -1; }
+    saving().taken = true;
     let index = if file.len == 0 { foreground } else { document_index(file) };
-    saving.format = eligible_save(index, use_lsp_format, use_actions, saving.kinds);
-    if !saving.format && saving.kinds.len == 0 { return; }
-    saving.active = true;
-    saving.index = index;
-    saving.path.append(stored(documents[index].file));
-    saving.tab_width = max(1, tab_width);
-    saving.spaces = spaces;
+    saving().format = eligible_save(index, use_lsp_format, use_actions, saving().kinds);
+    if !saving().format && saving().kinds.len == 0 { return selected_chain; }
+    saving().active = true;
+    saving().index = index;
+    saving().path.append(stored(documents[index].file));
+    saving().tab_width = max(1, tab_width);
+    saving().spaces = spaces;
+    selected_chain
 }
 
 fn send_on_save(c: Connection, operation: SaveRequest, method: const u8[:], params: const u8[:]) -> bool {
     // Changes to an inactive document are sent immediately by sync_hidden.
-    if saving.index == foreground { send_changes(c); }
-    let version = documents[saving.index].version;
+    if saving().index == foreground { send_changes(c); }
+    let version = documents[saving().index].version;
     let id = rpc::request(c.wire, method, params, rpc::Request { version: version, save: true, .. });
     if id <= 0 { return false; }
-    saving.request = operation;
-    saving.waiting = id;
-    saving.provider = c.client.id;
-    saving.version = version;
-    saving.deadline = rpc::now() + c.wire.timeout_ms;
+    saving().request = operation;
+    saving().waiting = id;
+    saving().provider = c.client.id;
+    saving().version = version;
+    saving().deadline = rpc::now() + c.wire.timeout_ms;
     let _ = rpc::flush(c.wire);
     true
 }
@@ -142,14 +183,14 @@ fn send_on_save(c: Connection, operation: SaveRequest, method: const u8[:], para
 fn request_save_actions(c: Connection) -> bool {
     var p: u8[>..] = [];
     var starts: i64[>..] = [];
-    let snapshot = document_snapshot(saving.index, c.client.encoding, starts);
-    lsp::text_document(p, stored(documents[saving.index].uri));
+    let snapshot = document_snapshot(saving().index, c.client.encoding, starts);
+    lsp::text_document(p, stored(documents[saving().index].uri));
     p.append("},\"range\":");
     lsp::write_range(p, lsp::range_to_lsp_range(snapshot, hx::range(0, snapshot.text.len)));
     p.append(",\"context\":{\"triggerKind\":1,\"only\":[");
-    json::format_string(p, saving.kind);
+    json::format_string(p, saving().kind);
     p.append("],\"diagnostics\":[");
-    diagnostic_context(saving.path, snapshot, 0, snapshot.text.len, p);
+    diagnostic_context(saving().path, snapshot, 0, snapshot.text.len, p);
     p.append("]}}");
     send_on_save(c, SaveRequest.Actions, req::CodeActionRequest, p)
 }
@@ -172,13 +213,13 @@ fn prepare_save_actions(c: Connection, value: json::WireNode?) {
         // standalone Command, even when it carries action-like fields.
         let _, standalone = json::as_string(command);
         if named && !standalone && !rpc::nonnull(json::member(item, "disabled")) &&
-           action_matches(kind, saving.kind) {
+           action_matches(kind, saving().kind) {
             let resolve = c.client.resolve_action && (!rpc::nonnull(edit) || !rpc::nonnull(command));
             if resolve || rpc::object(edit) {
-                let start = saving.data.len;
-                if resolve { rpc::value(saving.data, item); }
-                else { rpc::value(saving.data, edit); }
-                saving.actions.push(SaveAction { start, saving.data.len, resolve });
+                let start = saving().data.len;
+                if resolve { rpc::value(saving().data, item); }
+                else { rpc::value(saving().data, edit); }
+                saving().actions.push(SaveAction { start, saving().data.len, resolve });
             }
         }
         item .= item.next;
@@ -195,43 +236,54 @@ fn save_actions(value: json::WireNode?) -> bool {
 }
 
 fn save_response(c: Connection, value: json::WireNode?) {
-    if saving.version != documents[saving.index].version { clear_save_actions(); return; }
-    if saving.request == SaveRequest.Actions {
+    // Input does not wait for the answer. One for an older text is checked but not applied.
+    let stale = saving().version != documents[saving().index].version;
+    if saving().request == SaveRequest.Actions {
         prepare_save_actions(c, value);
-    } else if saving.request == SaveRequest.Resolve {
+        if stale { clear_save_actions(); }
+    } else if stale { clear_save_actions(); }
+    else if saving().request == SaveRequest.Resolve {
         let edit .= json::member(value, "edit");
-        let start = saving.data.len;
-        if rpc::object(edit) { rpc::value(saving.data, edit); }
-        saving.actions[saving.resolve - 1] = SaveAction { start, saving.data.len, false };
-    } else if saving.request == SaveRequest.Formatting && rpc::array(value) {
-        let _ = document_edits(c, stored(documents[saving.index].uri), value);
+        let start = saving().data.len;
+        if rpc::object(edit) { rpc::value(saving().data, edit); }
+        saving().actions[saving().resolve - 1] = SaveAction { start, saving().data.len, false };
+    } else if saving().request == SaveRequest.Formatting && rpc::array(value) {
+        let _ = document_edits(c, stored(documents[saving().index].uri), value);
     }
 }
 
 // The normal event loop owns the wire between asynchronous save steps.
 // Hold a reply separately from interactive results until the save driver
 // can apply it. Nested applyEdit requests still go to the normal handler.
+fn select_waiting(c: Connection, id: i64) -> bool {
+    for i in SAVE_CHAINS {
+        select_save(i);
+        if saving().active && saving().waiting == id && saving().provider == c.client.id { return true; }
+    }
+    false
+}
+
 fn queue_save_reply(c: Connection, id: i64, value: json::WireNode?) {
-    if !saving.active || id != saving.waiting || c.client.id != saving.provider { return; }
-    saving.reply.clear();
-    rpc::value(saving.reply, value);
-    saving.replied = true;
+    if !select_waiting(c, id) { return; }
+    saving().reply.clear();
+    rpc::value(saving().reply, value);
+    saving().replied = true;
     event::request_redraw(redraw);
 }
 
-fn save_error(id: i64, reason: const u8[:]) {
-    if saving.active && id == saving.waiting { save_failed(reason); }
+fn save_error(c: Connection, id: i64, reason: const u8[:]) {
+    if select_waiting(c, id) { save_failed(reason); }
 }
 
 fn take_save_reply(c: Connection) {
     var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
-    let value, _ = json::parse(saving.reply, parsed, decoded);
+    let value, _ = json::parse(saving().reply, parsed, decoded);
     save_response(c, value);
-    saving.reply.clear();
-    saving.replied = false;
-    saving.waiting = 0;
-    saving.request = SaveRequest.Idle;
+    saving().reply.clear();
+    saving().replied = false;
+    saving().waiting = 0;
+    saving().request = SaveRequest.Idle;
 }
 
 fn save_frame(c: Connection, bytes: const u8[:]) -> bool {
@@ -243,7 +295,7 @@ fn save_frame(c: Connection, bytes: const u8[:]) -> bool {
     let method = rpc::string(root, "method");
     if kind == rpc::Kind.Success || kind == rpc::Kind.Failure {
         let id = rpc::integer(root, "id", -1);
-        if id == saving.waiting {
+        if id == saving().waiting {
             let _ = rpc::take_request(c.wire, id);
             if kind == rpc::Kind.Failure {
                 var reason: u8[>..] = [];
@@ -252,8 +304,8 @@ fn save_frame(c: Connection, bytes: const u8[:]) -> bool {
                 return true;
             }
             save_response(c, json::member(root, "result"));
-            saving.waiting = 0;
-            saving.request = SaveRequest.Idle;
+            saving().waiting = 0;
+            saving().request = SaveRequest.Idle;
             return true;
         }
     } else if kind == rpc::Kind.Request && method != req::ShowMessageRequest && method != req::ShowDocument {
@@ -266,7 +318,7 @@ fn save_frame(c: Connection, bytes: const u8[:]) -> bool {
         return false;
     }
     // Preserve unrelated interactive replies for the ordinary editor loop.
-    rpc::frame(saving.deferred, bytes);
+    rpc::frame(saving().deferred, bytes);
     false
 }
 
@@ -277,7 +329,7 @@ fn await_save(c: Connection) {
         if !rpc::receive(c.wire, bytes) { break; }
         if save_frame(c, bytes) { break; }
     }
-    if saving.waiting == 0 { rpc::restore_input(c.wire, saving.deferred); }
+    if saving().waiting == 0 { rpc::restore_input(c.wire, saving().deferred); }
     else if c.wire.failed || c.wire.eof { save_failed(STREAM_CLOSED); }
     else if !busy() { sleep_ms(1); }
 }
@@ -286,7 +338,7 @@ fn apply_save_edit(c: Connection, action: SaveAction) {
     if action.start == action.end || action.resolve { return; }
     var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
-    let edit, err = json::parse(saving.data[action.start..action.end], parsed, decoded);
+    let edit, err = json::parse(saving().data[action.start..action.end], parsed, decoded);
     if err.len == 0 { let _ = workspace_edit(c, edit); }
 }
 
@@ -294,76 +346,71 @@ fn apply_save_edit(c: Connection, action: SaveAction) {
 // a true result without edits yields to the editor's normal I/O loop. A
 // subsequent blocking call can finish that same chain before :quit.
 fn save_step(blocking: bool = true) -> bool {
-    if !saving.active { return false; }
-    let index = saving.index;
+    if !save_pending() { return false; }
+    let index = saving().index;
     if index < 0 || index >= documents.len ||
-       !documents[index].servers || stored(documents[index].file) != saving.path {
+       !documents[index].servers || stored(documents[index].file) != saving().path {
         cancel_save();
         return false;
     }
     if busy() { return true; }
-    if saving.waiting > 0 {
+    if saving().waiting > 0 {
         let i = save_client();
-        if i < 0 || !associated(documents[index], saving.provider) {
+        if i < 0 || !associated(documents[index], saving().provider) {
             save_failed(STREAM_CLOSED);
-            return saving.active;
+            return saving().active;
         }
         // Each request has the server's own timeout.
-        if rpc::now() >= saving.deadline {
+        if rpc::now() >= saving().deadline {
             var reason: u8[>..] = [];
-            format(reason, "request ", saving.waiting, " timed out");
+            format(reason, "request ", saving().waiting, " timed out");
             save_failed(reason);
-        } else if saving.version != documents[index].version {
-            // Code actions for the next kind still apply to the latest
-            // revision. Stale formatting is skipped but the write proceeds.
-            abandon_request();
-            clear_save_actions();
-        } else if saving.replied {
+        } else if saving().replied {
             take_save_reply(connections[i]);
             if busy() { return true; }
         } else {
             if blocking { await_save(connections[i]); }
-            return saving.active || busy();
+            return saving().active || busy();
         }
     }
-    if !saving.active { return false; }
-    if saving.actions.len > 0 {
+    if !saving().active { return false; }
+    if saving().actions.len > 0 {
         let i = save_client();
-        if i < 0 || !associated(documents[index], saving.provider) ||
-           (!saving.checked && saving.version != documents[index].version) { clear_save_actions(); }
+        if i < 0 || !associated(documents[index], saving().provider) ||
+           (!saving().checked && saving().version != documents[index].version) { clear_save_actions(); }
         else {
             let c = connections[i];
-            while saving.resolve < saving.actions.len {
-                let step = saving.actions[saving.resolve];
-                saving.resolve++;
+            while saving().resolve < saving().actions.len {
+                let step = saving().actions[saving().resolve];
+                saving().resolve++;
                 if step.resolve && send_on_save(c, SaveRequest.Resolve, req::CodeActionResolveRequest,
-                                                saving.data[step.start..step.end]) { return true; }
+                                                saving().data[step.start..step.end]) { return true; }
             }
-            saving.checked = true;
-            while saving.apply < saving.actions.len {
-                let edit = saving.actions[saving.apply];
-                saving.apply++;
+            saving().checked = true;
+            while saving().apply < saving().actions.len {
+                let edit = saving().actions[saving().apply];
+                saving().apply++;
                 apply_save_edit(c, edit);
                 if busy() { return true; }
             }
             clear_save_actions();
         }
     }
-    while saving.next_kind < saving.kinds.len {
-        saving.kind.clear();
-        saving.kind.append(token_list::next(saving.kinds,saving.next_kind));
+    while saving().next_kind < saving().kinds.len {
+        saving().kind.clear();
+        saving().kind.append(token_list::next(saving().kinds,saving().next_kind));
         let i = document_provider(index, req::CodeActionRequest);
         if i >= 0 && request_save_actions(connections[i]) { return true; }
     }
-    if saving.format {
-        saving.format = false;
+    if saving().format {
+        saving().format = false;
         let i = document_provider(index, req::Formatting);
         if i >= 0 {
             let c = connections[i];
             var params: u8[>..] = [];
             lsp::text_document(params, stored(documents[index].uri));
             params.append("},\"options\":");
-            lsp::formatting_options(c.client, saving.tab_width, saving.spaces, params);
+            lsp::formatting_options(c.client, saving().tab_width, saving().spaces, params);
             params.push('}');
             if send_on_save(c, SaveRequest.Formatting, req::Formatting, params) { return true; }
         }

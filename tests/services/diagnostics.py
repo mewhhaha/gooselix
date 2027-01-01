@@ -52,10 +52,11 @@ def server(log):
             versions[uri] = doc["version"]
         elif method == "textDocument/hover":
             send(id="refresh", method="workspace/diagnostic/refresh", params={})
+            refresh = True
             reply(dict(contents="Refreshing"))
         elif method is None:
-            assert message["id"] == "refresh" and message["result"] is None
-            refresh = True
+            # The new requests leave before the answer.
+            assert message["id"] == "refresh" and message["result"] is None and counts["first.rs"] >= 2
         elif method == "textDocument/diagnostic":
             assert uri in versions
             assert p["identifier"] == "lint" and p.get("previousResultId") == ids.get(uri), p

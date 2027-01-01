@@ -118,7 +118,7 @@ fn run_changes(e: Editor&, error: u8[>..]&) -> bool {
 }
 
 fn resource_path(target: const u8[:], out: u8[>..]&, error: u8[>..]&) -> bool {
-    if svc::file_name(target,out) { return true; }
+    if lsp::decode_uri(target,out) { return true; }
     svc::uri_error(target,error);
     return false;
 }

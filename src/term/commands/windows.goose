@@ -15,6 +15,7 @@ import view.jump;
 import view.tree;
 import stdx.path;
 import term.commands.goto_file;
+import term.commands.options;
 
 fn report_unsaved(e: Editor&, ids: const i64[:], cmd: const u8[:]) {
     if ids.len == 0 { return; }
@@ -39,6 +40,19 @@ fn unsaved(e: Editor&, cmd: const u8[:]) -> bool {
     return ids.len > 0;
 }
 
+// helix-term/src/compositor.rs::block_try_flush_writes. A failed save ends the
+// command, even a forced one. A successful save leaves no message. Closing one
+// buffer does not hold up input for the saves of others.
+fn flush_saves(e: Editor&, cmd: const u8[:], id: i64 = -1) -> bool {
+    if e.preparing.len == 0 && e.writes.len == 0 { return true; }
+    var status: u8[>..] = [];
+    status.append(e.status);
+    let error = e.error;
+    if !wait_for_saves(e,id) { explain(e,cmd); return false; }
+    if error { fail(e,status); } else { message(e,status); }
+    return true;
+}
+
 fn discard_view(e: Editor&, view: i64) {
     for &s in e.views { if s.view == view { release_state(s); } }
     clear_expansions(e,view);
@@ -46,14 +60,14 @@ fn discard_view(e: Editor&, view: i64) {
     forget_visits(e,view,-1);
 }
 
+// Closing the last view counts changes that a save has yet to write. Commands
+// for all views wait for the saves first.
 fn close(e: Editor&, all: bool, force: bool, cmd: const u8[:] = "") {
-    if all || e.tree.count <= 1 { discard_formats(e); }
-    if !wait_for_saves(e) && !force { return; }
-    if all || e.tree.count <= 1 {
-        if !force && unsaved(e,cmd) { return; }
-        e.quit = true;
-        return;
-    }
+    let last = e.tree.count <= 1;
+    if last && !all && !force && unsaved(e,cmd) { return; }
+    if cmd.len > 0 && !flush_saves(e,cmd) { return; }
+    if all && !force && unsaved(e,cmd) { return; }
+    if all || last { e.quit = true; return; }
     // Unlike a change of focus, closing a view keeps the mode. An insertion
     // into a document that is also open in the next view goes on there.
     let view = e.tree.focus;
@@ -77,7 +91,6 @@ fn activate_in_mode(e: Editor&, mode: Mode) {
 fn close_buffer(e: Editor&, id: i64, force: bool) -> bool {
     if id < 0 || id >= e.docs.len || !e.docs[id].active { return true; }
     discard_formats(e,id);
-    if !wait_for_saves(e,id) && !force { return false; }
     if !force && hx::modified(e.docs[id].branch) { return false; }
     if id == e.doc { save_view(e); }
     retire_document(e,id);

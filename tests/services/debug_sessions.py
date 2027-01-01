@@ -212,8 +212,69 @@ def child(s):
     assert answer["success"] and answer["body"] == {"success": True}
     s.peers[1].event("stopped", reason="pause", threadId=7)
     s.take("stackTrace", 1)
+    # The parent still reports breakpoints.
+    point = dict(id=1, verified=True, line=6, source=dict(path=str(d.file)))
+    s.peers[0].event("breakpoint", reason="new", breakpoint=point)
+    s.wait(lambda: s.screen.row(5).startswith("\u25cf"), "breakpoint")
     d.debug("c")
     assert s.take("continue", 1)["arguments"] == {"threadId": 7}
+
+
+def unusual_answers(s):
+    """Lists without entries, names with control characters and frames without a file."""
+    d = Session(s)
+    d.launch()
+    d.stop()
+    d.debug("v")
+    s.take("scopes")
+    s.settle()
+    assert s.status == "", s.text()
+    # The popup without rows takes the first Escape.
+    s.keys(ESC)
+    s.auto["scopes"] = reply(dict(scopes=[dict(name="lo\ncal", variablesReference=1, expensive=False)]))
+    s.auto["variables"] = reply(dict(variables=[dict(name="a\nb", value="1\n\t2", variablesReference=0)]))
+    d.debug("v")
+    s.wait(lambda: "ab = 12" in s.text() and "local" in s.text(), "variables")
+    s.auto["evaluate"] = reply(dict(result="nothing", variablesReference=0))
+    s.keys(ESC + ESC + ":debug-eval ''\r")
+    assert s.take("evaluate")["arguments"] == dict(expression="", frameId=10)
+    s.expect_status("nothing")
+    s.auto["stackTrace"] = stack(s.base)
+    s.peers[0].event("stopped", reason="pause", threadId=1)
+    message = "Unable to jump to stack frame: path must be a regular file, symlink, or directory"
+    s.expect_status(message)
+    s.auto["stackTrace"] = stack(s.base / "gone.probe")
+    s.peers[0].event("stopped", reason="pause", threadId=1)
+    s.wait(lambda: s.screen.row(22).split() == ["NOR", "gone.probe", "1", "sel", "1:1"], "missing file")
+
+
+def last_words(s):
+    """What arrives behind the terminated event is still reported, and waiting commands fail."""
+    d = Session(s)
+    d.launch()
+    d.stop()
+    s.auto["disconnect"] = None
+    s.auto["threads"] = None
+
+    def end(*events):
+        s.peers[-1].event("terminated")
+        message = s.take("disconnect")
+        for name, body in events:
+            s.peers[-1].event(name, **body)
+        s.settle()
+        assert not s.status.startswith(("Breakpoint", "Debug")), s.status
+        s.peers[-1].answer(message)
+
+    point = dict(id=9, verified=True, line=6, message="late", source=dict(path=str(d.file)))
+    end(("output", dict(output="bye")), ("breakpoint", dict(reason="new", breakpoint=point)))
+    s.expect_status("Breakpoint: late")
+    assert s.screen.row(5).startswith("\u25cf"), s.text()
+    d.launch()
+    d.stop()
+    d.debug("st")
+    s.take("threads")
+    end()
+    s.expect_status("server closed the stream")
 
 
 def fail(body=None):
@@ -383,7 +444,7 @@ def main():
     args = parser.parse_args()
     cases = [(case, adapter(**CAPABILITIES.get(case, {}))) for case in (
         selected_thread, empty_lists, terminate, breakpoints, reverse_requests, missing_terminal, child, parameters,
-        failed_replies, malformed_replies, adapter_exit, adapter_garbage, failed_disconnect, restart_event, editor_exit)]
+        unusual_answers, last_words, failed_replies, malformed_replies, adapter_exit, adapter_garbage, failed_disconnect, restart_event, editor_exit)]
     for exe in editors(args.reference):
         for case, auto in cases:
             with script(exe, dict(auto)) as s:

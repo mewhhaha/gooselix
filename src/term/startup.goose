@@ -111,8 +111,10 @@ fn startup(e: Editor&, opts: const cli::Args&) -> bool {
         if e.headless { center_jump(e); }
         else { e.center_startup = true; }
     }
-    if n > 0 && !e.error && !e.headless && e.status.len == 0 {
-        format(e.status,"Loaded ",n,if n == 1 { " file." } else { " files." });
+    if n > 0 && !e.headless {
+        var loaded: u8[>..] = [];
+        format(loaded,"Loaded ",n,if n == 1 { " file." } else { " files." });
+        message(e,loaded);
     }
     if directory { file_picker(e,opts.files[0].path,false); }
     return true;

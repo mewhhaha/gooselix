@@ -804,6 +804,8 @@ fn test_positions() {
     lsp::encode_uri("/a b/🐈#?.rs", url);
     assert(url == "file:///a%20b/%F0%9F%90%88%23%3F.rs");
     assert(lsp::decode_uri(url, file) && file == "/a b/🐈#?.rs");
+    file.clear();
+    assert(lsp::decode_uri("file:///a//b/%2E/c/../d/", file) && file == "/a/b/d");
     assert(!lsp::decode_uri("file:///bad%00name", file));
     assert(!lsp::decode_uri("https://example.com", file));
     assert(lsp::find_completion_range("hello 🐈alphabet", true, 12) == hx::range(10, 18));
@@ -3011,7 +3013,7 @@ fn test_service_responses() {
     assert(svc::document_edits(c, "file:///test", rpc::first(json::member(root, "changes"))));
     assert(svc::result.edits.len == 1 && svc::result.data == "xy");
     svc::clear_result();
-    svc::receive_diagnostics(c, "file:///test", -1, "", json::member(root, "hints"));
+    svc::receive_diagnostics(c, "file:///test", diagnostic_batch::UNVERSIONED, "", json::member(root, "hints"));
     assert(svc::diagnostic_motion("goto_next_diag", 0));
 }
 
@@ -4453,7 +4455,7 @@ fn staged_text(staged: const u8[:], file: const u8[:], out: u8[>..]&) {
     while change {
         var name: u8[>..] = [];
         let target = if ordered { rpc::string(json::member(change, "textDocument"), "uri") } else { change.key };
-        if svc::file_name(target, name) && name == file {
+        if lsp::decode_uri(target, name) && name == file {
             var edits: lsp::TextEdit[>..] = [];
             var updated: u8[>..] = [];
             assert(lsp::read_edits(if ordered { json::member(change, "edits") } else { change }, edits));
@@ -4484,7 +4486,7 @@ fn test_save_chain(root: const u8[:]) {
     issue("hover", "", 0);
     assert(svc::result.popup == "ready");
     svc::clear_result();
-    svc::begin_save(true, true, 4, true);
+    let _ = svc::begin_save(true, true, 4, true);
     var edits = 0;
     while svc::save_step() {
         if !svc::has_workspace_edits() { continue; }
@@ -4516,8 +4518,10 @@ fn test_save_chain(root: const u8[:]) {
         edits++;
     }
     assert(edits == 4 && svc::snapshot_text() == "ORDERED\n");
-    svc::begin_save(false, false, 4, true);
+    svc::release_save();
+    let _ = svc::begin_save(false, false, 4, true);
     assert(!svc::save_step());
+    svc::release_save();
     saved();
     svc::stop();
     print("Pre-save language server integration passed");
@@ -4548,7 +4552,7 @@ fn test_async_save(root: const u8[:]) {
     svc::clear_result();
     assert(svc::save_available(true, false) && svc::save_available(false, true, file));
     assert(!svc::save_available(false, false) && !svc::save_available(true, true, "/missing"));
-    svc::begin_save(true, true, 6, false);
+    let _ = svc::begin_save(true, true, 6, false);
     assert(svc::save_pending() && svc::save_step(false) && !svc::busy());
     // Switch before the first action reply. Both action resolution and
     // formatting must target the now-hidden buffer and its own indentation.
@@ -4593,12 +4597,13 @@ fn test_async_save(root: const u8[:]) {
         sleep_ms(1);
     }
     assert(accepted && applied && done && !svc::save_pending());
+    svc::release_save();
     assert(edits == 3 && svc::snapshot_text() == "updated\n");
     saved_hidden(file, "ORDERED\n", "rust", root);
     wait_save_status("SAVEDMAIN");
     // A user formatting the active document must not cancel a save's
     // request of the same method to the same process on a different file.
-    svc::begin_save(true, false, 6, false, file);
+    let _ = svc::begin_save(true, false, 6, false, file);
     assert(svc::save_step(false));
     wait_save_status("FORMATWAIT");
     issue("format", "", 0);
@@ -4609,13 +4614,20 @@ fn test_async_save(root: const u8[:]) {
     svc::sync(helper, "manual\n", "rust", root);
     assert(svc::save_step(false) && !svc::busy());
     svc::sync_hidden(file, "changed\n", "rust", root);
-    assert(!svc::save_step(false) && !svc::busy());
-    // A delayed reply that was already canceled must not surface in the
-    // editor. Drain the next save synchronously, as :write-quit does.
+    // The answer for the older text ends the wait without an edit.
+    let limit = rpc::now() + 2000;
+    while svc::save_step(false) {
+        assert(rpc::now() < limit && !svc::has_workspace_edits());
+        let _ = svc::poll();
+        sleep_ms(1);
+    }
+    assert(!svc::busy());
+    svc::release_save();
+    // No delayed reply may surface in the editor. Drain the next save synchronously, as :write-quit does.
     issue("hover", "", 0);
     assert(svc::result.popup == "editing");
     svc::clear_result();
-    svc::begin_save(true, false, 6, false, file);
+    let _ = svc::begin_save(true, false, 6, false, file);
     assert(svc::save_step(false));
     var count = 0;
     while svc::save_step() {
@@ -4626,6 +4638,7 @@ fn test_async_save(root: const u8[:]) {
         svc::sync_hidden(file, "NEW\n", "rust", root);
     }
     assert(count == 1 && !svc::save_pending());
+    svc::release_save();
     let saved = svc::writing(file, "NEW\n");
     let failed = svc::writing(helper, "manual\n");
     assert(saved > 0 && failed > 0 && saved != failed);
@@ -4660,8 +4673,9 @@ fn test_save_options() {
     assert(kinds.len == 0);
     assert(svc::action_matches("source.fixAll.test", "source.fixAll"));
     assert(!svc::action_matches("source.fixAllExtra", "source.fixAll"));
-    svc::begin_save(true, true, 4, true);
+    let _ = svc::begin_save(true, true, 4, true);
     assert(!svc::save_step());
+    svc::release_save();
 }
 
 fn test_apply_results() {
@@ -4676,6 +4690,7 @@ fn test_apply_results() {
     assert(c.wire.handle == 0);
     c.wire.handle = 100;
     c.client.id = 101;
+    c.client.initialized = true;
     svc_pool::set(c.client.capabilities, "{\"executeCommandProvider\":{\"commands\":[]}}");
     for ok in [false, true] {
         let start = c.wire.packets.len;
@@ -5762,7 +5777,7 @@ fn hunk_cases(chars: bool) {
     }
 }
 
-fn publish_fixture(file: const u8[:], json_text: const u8[:], id: const u8[:] = "", version: i64 = -1) {
+fn publish_fixture(file: const u8[:], json_text: const u8[:], id: const u8[:] = "", version: i64 = diagnostic_batch::UNVERSIONED) {
     var nodes: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let items, err = json::parse(json_text, nodes, decoded);

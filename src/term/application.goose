@@ -319,7 +319,7 @@ fn pasted(e: Editor&, data: const u8[:]) {
 }
 
 fn stop(e: Editor&) {
-    formatter::cancel();
+    formatter::stop();
     pick::cancel_preview(true);
     shell::stop();
     cancel_scan();

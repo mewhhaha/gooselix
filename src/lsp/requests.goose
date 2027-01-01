@@ -158,12 +158,15 @@ fn language_request(c: Connection, id: json::WireNode?, method: const u8[:], par
         malformed = !lsp::message_params(params,true);
         if !malformed && show_message(c,id,params) { return; }
     } else if method == req::ApplyWorkspaceEdit {
-        malformed = !workspace_edit(c, json::member(params, "edit"));
-        if !malformed {
+        let edit .= json::member(params, "edit");
+        if !c.client.initialized && lsp::workspace_edit(edit) {
+            error = rpc::INVALID_REQUEST;
+            reply.append("Server must be initialized to request workspace edits");
+        } else if workspace_edit(c, edit) {
             result.workspace_provider = c.client.id;
             rpc::value(result.workspace_id, id);
             return;
-        }
+        } else { malformed = true; }
     } else if method == req::RegisterCapability || method == req::UnregisterCapability {
         malformed = !register_capabilities(c,params,method == req::RegisterCapability);
     } else if method == req::ShowDocument {
@@ -171,7 +174,11 @@ fn language_request(c: Connection, id: json::WireNode?, method: const u8[:], par
         if !malformed && show_document(c,id,params) { return; }
         reply.append("{\"success\":false}");
     } else if method == req::WorkspaceDiagnosticRefresh {
-        if c.client.diagnostic { event::schedule(c.client.all_pulls, rpc::now(), 0); }
+        // The requests leave before the answer to this one.
+        if c.client.diagnostic {
+            event::schedule(c.client.all_pulls, rpc::now(), 0);
+            issue_pulls(c.client, c.wire, rpc::now());
+        }
     } else if method == req::InlayHintRefreshRequest {
         reset_inlays(c.client.id);
     } else {
@@ -193,8 +200,7 @@ fn language_notification(c: Connection, method: const u8[:], params: json::WireN
         let items .= json::member(params, "diagnostics");
         let prepared = work.ready && work.ticket == c.wire.decode_ticket;
         if !prepared && !diagnostic_batch::valid_items(items) { return; }
-        receive_diagnostics(c, rpc::string(params, "uri"),
-                            if version == diagnostic_batch::UNVERSIONED { -1 } else { version }, "", items);
+        receive_diagnostics(c, rpc::string(params, "uri"), version, "", items);
     } else if method == notify::ShowMessage && lsp::message_params(params,false) {
         let _ = show_message(c, null, params);
     } else if method == notify::Progress {

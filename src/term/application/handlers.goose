@@ -49,6 +49,11 @@ fn service_jump(e: Editor&, file: const u8[:], row: i64, col: i64) -> bool {
     e.picker_split = 0;
     if load_document(e,file) < 0 {
         var reason: u8[>..] = [];
+        if svc::result.stack_frame {
+            format(reason,"Unable to jump to stack frame: ",e.status);
+            fail(e,reason);
+            return false;
+        }
         let meta = path::metadata(file);
         if meta.exists && !path::regular(meta) { reason.append("IrregularFile"); }
         else { reason.append(e.status); }
@@ -73,7 +78,10 @@ fn service_jump(e: Editor&, file: const u8[:], row: i64, col: i64) -> bool {
 // the overlay, and keep the server selection for a later activation.
 fn show_document(e: Editor&) -> bool {
     if svc::result.external {
-        return !e.headless && shell::open_external(svc::result.url);
+        if e.headless { return false; }
+        // The server never learns whether a program could open the URL.
+        if !shell::open_external(svc::result.url) { fail(e,"Opening URL in external program failed"); }
+        return true;
     }
     let meta = path::metadata(svc::result.path);
     if meta.exists && !path::regular(meta) { return false; }
@@ -84,7 +92,8 @@ fn show_document(e: Editor&) -> bool {
     let replace = svc::result.take_focus || !overlay;
     if replace {
         close_prompt(e);
-        if id != e.doc { switch(e,id); }
+        // Showing the current document again still leaves a jump behind.
+        switch(e,id);
     }
     if svc::result.selections.len == 0 { return true; }
     let r = svc::result.selections[0];
@@ -109,17 +118,17 @@ fn show_document(e: Editor&) -> bool {
 
 fn service_result(e: Editor&, late: bool = false) {
     defer { svc::clear_result(); }
+    if svc::result.clear_status { clear_status(e); }
+    if svc::result.status.len > 0 {
+        if svc::result.error { fail(e,svc::result.status); }
+        else { message(e,svc::result.status); }
+    }
     if svc::result.show_document {
         let success = show_document(e);
         // The server learns about a newly opened file before the answer.
         sync_services(e);
         svc::document_shown(success);
         return;
-    }
-    if svc::result.clear_status { clear_status(e); }
-    if svc::result.status.len > 0 {
-        if svc::result.error { fail(e,svc::result.status); }
-        else { message(e,svc::result.status); }
     }
     if svc::result.url.len > 0 {
         open_url(e,svc::result.url,svc::result.split);
@@ -179,7 +188,9 @@ fn service_result(e: Editor&, late: bool = false) {
         e.prompt_pos = e.prompt.len;
     }
     if svc::result.dismiss_signature && e.popup_title == "Signature help" { e.popup.clear(); }
-    if svc::result.popup.len > 0 { show_popup(e,svc::result.popup_title,svc::result.popup); }
+    // The output of a shell command or a debugger stays until it is closed.
+    let covered = e.popup.len > 0 && persistent_popup(e) && svc::result.popup_title == "Signature help";
+    if svc::result.popup.len > 0 && !covered { show_popup(e,svc::result.popup_title,svc::result.popup); }
     if svc::menu_ready() || svc::result.empty_menu {
         if svc::result.completion {
             if svc::result.empty_menu { dismiss_completion(e); return; }
@@ -256,8 +267,7 @@ fn service_tick(e: Editor&) -> bool {
     if e.doc >= 0 && e.ranges.len > 0 {
         place_cursors(e);
         svc::completion_context(e.mode == Mode.Insert && e.picker.len == 0 && e.prompt_kind.len == 0);
-        let enabled = e.mode == Mode.Insert && e.config.auto_signature_help && e.prompt_kind.len == 0 &&
-                       e.picker.len == 0 && (e.popup.len == 0 || e.popup_title == "Signature help");
+        let enabled = e.mode == Mode.Insert && e.config.auto_signature_help && e.prompt_kind.len == 0 && e.picker.len == 0;
         let visible = e.popup.len > 0 && e.popup_title == "Signature help";
         svc::signature_context(cursor(e),enabled,e.config.display_signature_docs,visible);
     }

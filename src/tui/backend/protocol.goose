@@ -33,9 +33,12 @@ struct TerminalProtocol {
     epoch: i64 = 0,
     adaptive: AdaptiveTheme = AdaptiveTheme {},
     theme: u8[..256] = "",
-    // :theme and :config-reload read the file again under the same name.
+    // :theme, :config-reload and a new preference for light or dark read the
+    // file again, even under the same name.
     reread: bool = false,
     uncolored: bool = false,
+    // :theme replaces an adaptive theme until the terminal's preference changes.
+    chosen: bool = false,
 }
 
 // One terminal spans all panes, popups and prompt overlays.
@@ -63,7 +66,8 @@ fn active_theme(name: const u8[:]) -> const u8[:] {
     name
 }
 
-fn requested_theme(name: const u8[:]) -> const u8[:] {
+fn requested_theme(name: const u8[:], preview: bool = false) -> const u8[:] {
+    if preview || protocol.chosen { return name; }
     if protocol.adaptive.dark.len != 0 && protocol.adaptive.light.len != 0 {
         if protocol.mode == 2 { return protocol.adaptive.light[..]; }
         if protocol.mode == 1 || protocol.adaptive.fallback.len == 0 { return protocol.adaptive.dark[..]; }
@@ -191,7 +195,12 @@ fn private_report(body: const u8[:], last: u8) {
             protocol.flags_pending = false;
         }
     } else if last == 'n' && (body == "997;1" || body == "997;2") {
-        protocol.mode = if body == "997;2" { 2 } else { 1 };
+        let mode = if body == "997;2" { 2 } else { 1 };
+        if mode != protocol.mode && protocol.adaptive.dark.len != 0 {
+            protocol.chosen = false;
+            protocol.reread = true;
+        }
+        protocol.mode = mode;
     } else if last == 'y' && starts_with(body,"2026;") {
         protocol.sync_reported = true;
         protocol.synchronized_output = body == "2026;1$" || body == "2026;2$";

@@ -237,6 +237,7 @@ fn in_place(name: const u8[:], data: const u8[:], meta: path::Metadata,
 }
 
 let MISSING_PARENT = "can't save file, parent directory does not exist (use :w! to create it)";
+let DIRECTORY = "Is a directory (os error 21)";
 let EXTERNAL_CHANGE = "file modified by an external process, use :w! to overwrite";
 
 // Helix compares modification times. If the previous contents are known,
@@ -250,7 +251,7 @@ fn changed(meta: path::Metadata, expected: path::Metadata) -> bool {
 fn refusal(name: const u8[:], meta: path::Metadata, expected: path::Metadata, force: bool) -> const u8[:] {
     if !force && changed(meta,expected) { return EXTERNAL_CHANGE; }
     if readonly(name) { return "Path is read only"; }
-    return if path::directory(meta) { "Is a directory (os error 21)" } else { "" };
+    return if path::directory(meta) { DIRECTORY } else { "" };
 }
 
 // Devices and pipes are written in place. There is nothing to back up.

@@ -29,13 +29,13 @@ fn pull_diagnostics(c: Connection, r: rpc::Request, value: json::WireNode?, erro
     providers(documents[index])[slot].pull.previous = retain_bytes(id);
     providers(documents[index])[slot].pull.has_previous = exists;
     if kind == "full" {
-        receive_diagnostics(c, stored(documents[index].uri), -1, svc_pool::bytes(c.client.identifier),
+        receive_diagnostics(c, stored(documents[index].uri), diagnostic_batch::UNVERSIONED, svc_pool::bytes(c.client.identifier),
                             json::member(value, "items"));
     }
     var related .= rpc::first(json::member(value, "relatedDocuments"));
     while related {
         if rpc::string(related, "kind") == "full" {
-            receive_diagnostics(c, related.key, -1, svc_pool::bytes(c.client.identifier), json::member(related, "items"));
+            receive_diagnostics(c, related.key, diagnostic_batch::UNVERSIONED, svc_pool::bytes(c.client.identifier), json::member(related, "items"));
         }
         related .= related.next;
     }
@@ -242,7 +242,7 @@ fn dispatch_parsed(c: Connection, root: json::WireNode?) {
         else if r.save {
             var reason: u8[>..] = [];
             protocol_error(json::member(root, "error"), reason);
-            save_error(r.id, reason);
+            save_error(c, r.id, reason);
         }
         else if kind == rpc::Kind.Success { language_response(c, r, json::member(root, "result")); }
         else { language_error(c, r, json::member(root, "error")); }
@@ -382,7 +382,7 @@ fn next_frame(c: Connection, deadline_ns: i64) -> bool {
 }
 
 fn abandon_reply(c: Connection, r: rpc::Request, reason: const u8[:]) {
-    if r.save { save_error(r.id, reason); }
+    if r.save { save_error(c, r.id, reason); }
     else if r.method == req::DocumentDiagnosticRequest { pull_diagnostics(c, r, null, null); }
     else { request_failed(c, r, reason); }
 }
@@ -424,8 +424,9 @@ fn poll_connection(c: Connection) {
     if c.wire.failed || (c.wire.eof && c.wire.consumed == c.wire.input.len) {
         var message: u8[>..] = [];
         format(message, "Language server exited: ", svc_pool::bytes(c.client.name));
-        status(message);
+        // What the lost requests have to say comes first.
         abandon_replies(c);
+        status(message);
         clear_action_hints(c.client.id);
         remove_reports(c.client.id);
         lose_connection(c);

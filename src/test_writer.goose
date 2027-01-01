@@ -67,7 +67,7 @@ fn main() {
     assert(!editor::collect_writes(e,true));
     assert(editor::dirty(e) && e.error);
     content(first,"outside\n");
-    assert(editor::run_keys(e,":w!<ret>:q<ret>"));
+    assert(editor::run_keys(e,":w!<ret>:qa<ret>"));
     assert(e.quit && e.writes.len == 0 && !editor::dirty(e));
     content(first,"Xfirst later again\n");
     if e.service_active { let _ = editor::service_tick(e); }

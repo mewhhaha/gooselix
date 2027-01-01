@@ -94,7 +94,8 @@ struct SavePreparation {
     external: bool,
     manual: bool = false,
     background: bool,
-    started: bool = false,
+    chain: i64 = -1,
+    formatter: i64 = -1,
 }
 
 // The destination may be renamed again before the next service tick.
@@ -296,6 +297,7 @@ root struct Editor {
     popup: u8[>..] = [],
     popup_offset: i64 = 0,
     popup_over: bool = false,
+    popup_fresh: bool = false,
     question_page: i64 = 10,
     request: u8[>..] = [],
     request_arg: u8[>..] = [],
@@ -480,7 +482,8 @@ fn new_buffer(e: Editor&, name: const u8[:], text: const u8[:], in_editor: bool 
         assert(id == 0 && e.doc < 0);
         e.doc = id;
     } else { store_text(e.docs[..],id,text); }
-    workspace_opened(e,id);
+    // Only Editor::open tells the hooks about a document.
+    if name.len > 0 { workspace_opened(e,id); }
     return id;
 }
 

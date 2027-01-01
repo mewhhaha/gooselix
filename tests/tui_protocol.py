@@ -610,6 +610,24 @@ inherits = "default"
         self.assertIn(b"\x1b[<u", self.packet)
         self.assertEqual(p.read_bytes(), b"Xbefore\n")
 
+    def test_chosen_theme_gives_way_to_preference(self):
+        self.file("config/helix/config.toml", b'theme = {dark="dark", light="light"}\n')
+        for name, color in (("red", b"#aa0000"), ("blue", b"#0000bb")):
+            self.file(f"config/helix/themes/{name}.toml", b'inherits = "dark"\n"ui.background" = { bg = "%s" }\n' % color)
+        self.start()
+        background = lambda color: b"\x1b]11;#" + color + b"\x1b\\"
+        self.send(b"\x1bP1$r0;48:2::59:34:76;58:2::59:34:76m\x1b\\\x1b]11;rgb:0/1/aA23\x07\x1b[?997;2n\x1b[?2026;2$y")
+        self.expect(background(b"fedcba"))
+        for keys, color in (
+                (b":theme red", b"aa0000"), (b"\x1b[27u", b"fedcba"), (b":theme red\r", b"aa0000"),
+                # A preference that stays the same changes nothing.
+                (b"\x1b[?997;2n:theme blue\r", b"0000bb"), (b"\x1b[?997;1n", b"123456"),
+                (b":theme red", b"aa0000"), (b"\x1b[?997;2n", b"fedcba"), (b"\x1b[27u:theme blue\r", b"0000bb")):
+            self.send(keys)
+            self.expect(background(color))
+        self.send(b":q!\r")
+        self.finish()
+
     def test_forced_colors_and_disabled_keyboard(self):
         self.env["TMUX"] = "test"
         self.file("config/helix/config.toml", b"""

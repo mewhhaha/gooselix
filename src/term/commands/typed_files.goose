@@ -119,19 +119,19 @@ fn find_buffer(e: const Editor&, name: const u8[:]) -> i64 {
     for doc,i in e.docs {
         if !doc.active || doc.path.len == 0 { continue; }
         var short: u8[>..] = [];
-        if doc.path == name || path::display(doc.path,e.cwd,short) == name { return i; }
+        if path::same_components(doc.path,name) || path::same_components(path::display(doc.path,e.cwd,short),name) { return i; }
     }
     return -1;
 }
 
-fn close_buffers(e: Editor&, cmd: const u8[:], args: const reg::Values&, force: bool, skip_visible: bool) {
+fn close_buffers(e: Editor&, name: const u8[:], args: const reg::Values&, force: bool, skip_visible: bool) {
+    let cmd = if force { name[..name.len-1] } else { name };
     var targets: i64[>..] = [];
     if cmd == "buffer-close" {
         if args.items.len == 0 { targets.push(e.doc); }
         var missing: u8[>..] = [];
         for _,i in args.items {
             let name = reg::get(args,i);
-            if name.len > 0 && !resolve_pending_path(e,name) && !force { return; }
             let id = find_buffer(e,name);
             if id >= 0 { targets.push(id); }
             else {
@@ -152,9 +152,10 @@ fn close_buffers(e: Editor&, cmd: const u8[:], args: const reg::Values&, force: 
             targets.push(i);
         }
     }
+    for id in targets { if !flush_saves(e,name,id) { return; } }
     var modified: i64[>..] = [];
     for id in targets { if !close_buffer(e,id,force) { modified.push(id); } }
-    report_unsaved(e,modified,cmd);
+    report_unsaved(e,modified,name);
 }
 
 fn read_into_selection(e: Editor&, file: const u8[:]) {
@@ -201,7 +202,7 @@ fn typed_files(e: Editor&, name: const u8[:], args: const reg::Values&, format_o
             let n,ok = parse_int(arg);
             e.exit_code = if ok && n >= -2147483648 && n <= 2147483647 { n as i32 } else { 1 };
         }
-        close(e,cmd != "quit",force,cmd);
+        close(e,cmd != "quit",force,name);
     } else if cmd == "write" || cmd == "write-quit" || cmd == "write-buffer-close" ||
               cmd == "exit" || cmd == "update" {
         let needed = (cmd != "exit" && cmd != "update") || dirty(e);
@@ -222,13 +223,12 @@ fn typed_files(e: Editor&, name: const u8[:], args: const reg::Values&, format_o
                 e.status.clear();
                 e.status.append(msg);
             }
-            // With auto-format the save is a step after the command, whose
-            // missing path does not keep the command from closing.
-            if background || !(format_on_save && e.config.auto_format && untitled) { return true; }
+            // The job that formats and saves only shows that there is no path.
+            if background || !untitled || !format_on_save || !e.config.auto_format { return true; }
         }
         if cmd == "write-quit" || cmd == "exit" {
             if success { clear_status(e); }
-            close(e,false,force,cmd);
+            close(e,false,force && cmd == "write-quit",name);
         }
         if closing {
             if success { clear_status(e); }
@@ -239,7 +239,7 @@ fn typed_files(e: Editor&, name: const u8[:], args: const reg::Values&, format_o
             } else if !close_buffer(e,target,false) { report_unsaved(e,[target],name); }
         }
     } else if cmd == "write-all" || cmd == "write-quit-all" {
-        if save_all(e,force,format_on_save,true,code_actions,cmd == "write-all") && cmd == "write-quit-all" { close(e,true,force,cmd); }
+        if save_all(e,force,format_on_save,true,code_actions,cmd == "write-all") && cmd == "write-quit-all" { close(e,true,force,name); }
     } else if cmd == "new" || cmd == "hsplit-new" || cmd == "vsplit-new" {
         let split = if cmd == "new" { 0 } else if cmd[0] == 'h' { 2 } else { 1 };
         switch(e,new_scratch(e),split);
@@ -271,7 +271,7 @@ fn typed_files(e: Editor&, name: const u8[:], args: const reg::Values&, format_o
     } else if cmd == "buffer-next" || cmd == "buffer-previous" {
         cycle_buffer(e,if cmd == "buffer-next" { 1 } else { -1 });
     } else if cmd == "buffer-close" || cmd == "buffer-close-others" || cmd == "buffer-close-all" {
-        close_buffers(e,cmd,args,force,skip_visible);
+        close_buffers(e,name,args,force,skip_visible);
     } else if cmd == "tutor" {
         var reason: u8[>..] = [];
         if !open_tutor(e,reason) && reason.len > 0 { command_error(e,cmd,reason); }

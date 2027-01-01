@@ -86,9 +86,14 @@ fn signal_mask(on: bool) -> i64 {
 }
 
 export fn hx_signals(on: i64) -> i64 { signal_mask(on != 0) }
-// Stop the whole process group. A program such as git that waits for the editor
-// would otherwise keep the terminal. SIGTSTP is blocked for the signalfd.
-export fn hx_suspend() -> i64 { call(sys::KILL, 0, 19) }
+// SIGSTOP goes to the whole process group. A program that waits for the
+// editor, such as git commit, would otherwise keep the terminal. If only the
+// editor is continued, its stopped workers and that program follow.
+export fn hx_suspend() -> i64 {
+    let rc = call(sys::KILL, 0, 19);
+    let _ = call(sys::KILL, 0, 18);
+    return rc;
+}
 export fn hx_session_leader() -> i64 { if call(sys::GETSID, 0) == call(sys::GETPID) { 1 } else { 0 } }
 // sched_getaffinity returns the number of bytes written, rounded up
 // to whole machine words. Fall back to a serial worker on older kernels.

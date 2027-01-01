@@ -5,6 +5,7 @@ namespace svc;
 import lsp.path_worker;
 import core.chars;
 import stdx.path;
+import stdx.uri;
 import stdx.env;
 import core.completion;
 import lsp.lib;
@@ -124,7 +125,7 @@ fn path_at_cursor(cursor: i64, folder: u8[>..]&, filename: u8[>..]&) -> i64 {
     if source.len == 0 { return -1; }
     var raw: u8[>..] = [];
     if starts_with(source, "file://") {
-        if !lsp::decode_uri(source, raw) { return -1; }
+        if !uri::to_file_path(source, raw) { return -1; }
     } else { path::expand_tilde(source, raw); }
     var expanded: u8[>..] = [];
     expand_path_variables(raw, expanded);

@@ -656,7 +656,7 @@ exit 9
     def test_workspace_trust(self):
         self.file("config/helix/config.toml")
         path = self.file(".helix/config.toml", b'[editor]\nline-number = "relative"\n')
-        self.start()
+        self.start(self.file("session.txt").name)
         self.send(b"\r:get line-number\r")
         self.expect(b'"relative"')
         self.send(b":q\r")
@@ -709,7 +709,7 @@ exit 9
 
     def test_workspace_exclude(self):
         self.file(".helix/config.toml", b'[editor]\nline-number = "relative"\n')
-        self.start()
+        self.start(self.file("session.txt").name)
         self.send(b"\x0e\r:get line-number\r")
         self.expect(b'"absolute"')
         self.send(b":q\r")
@@ -1050,7 +1050,7 @@ sys.stdout.buffer.write(data.upper())
         self.expect(b"unsaved buffer")
         self.assertEqual((self.root / "changed.txt").read_bytes(), b"Abody\n")
         self.assertEqual(path.read_bytes(), b"body\n")
-        self.send(b":w\riC\x1b[27u:w\r:q\r")
+        self.send(b":w\riC\x1b[27u:w\r:qa\r")
         self.finish()
         self.assertEqual((self.root / "changed.txt").read_bytes(), b"ABCbody\n")
         self.assertEqual(path.read_bytes(), b"body\n")
