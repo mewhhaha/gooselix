@@ -159,6 +159,9 @@ class Terminal(Sandbox):
         if not select.select([self.master], [], [], max(timeout, 0))[0]:
             self.fail(f"timeout with rc={self.app.poll()}, last screen output {self.data[-400:]!r}")
         chunk = os.read(self.master, 65536)
+        # The markers that end each frame are only for terminals that know them.
+        if b"\x1b[?2026$p" in chunk:
+            os.write(self.master, b"\x1b[?2026;2$y")
         if not self.data:
             self.frames.rendered.clear()
         self.frames.feed(chunk)
