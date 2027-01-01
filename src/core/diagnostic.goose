@@ -104,9 +104,11 @@ fn order_until(d: Diagnostics&, state: ordering::Order&, deadline_ns: i64) -> bo
     };
 }
 
+// An edit can only swap the entries whose own keys changed.
 fn order(d: Diagnostics&) {
+    let labels = d.data[..];
     var state = ordering::Order {};
-    let _ = order_until(d, state, -1);
+    let _ = ordering::stable_until(d.entries, state, -1) { a, b => precedes(a, b, labels, labels) };
 }
 
 // Push and pull diagnostics must not clear one another. Keep the provider

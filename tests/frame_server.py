@@ -117,7 +117,8 @@ def main():
         method = message.get("method")
         if method == "textDocument/didOpen":
             send({"method": "textDocument/publishDiagnostics", "params": {
-                "uri": message["params"]["textDocument"]["uri"], "diagnostics": list(diagnostics(mode))}})
+                "uri": message["params"]["textDocument"]["uri"],
+                "diagnostics": answers.get("diagnostics", list(diagnostics(mode)))}})
         elif method in ANSWERS:
             send({"id": message["id"], "result": answers.get(method, ANSWERS[method])})
         elif method == "exit":

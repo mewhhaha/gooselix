@@ -617,4 +617,12 @@ clipboard-provider.custom.paste-primary = { command = "tee", args = ["prim"] }
         files={"a.fk": b"\n" + SERVED["a.fk"]}),
     "hint that leaves the line of the cursor": served(
         b"2j", b"j", b"k", config='inline-diagnostics.other-lines = "hint"\ninline-diagnostics.cursor-line = "error"\n', size=(18, 120)),
+    "closing a scratch buffer whose save fails": case(
+        b":hnew\r", b":wq\r", b":vnew\r", b"ix\x1b", b":x\r", b":wq!\r", b":hnew\r", b":wq --no-format\r",
+        files={"a.txt": b"x\n"}, size=(14, 90)),
+    "diagnostics that an edit brings to the same place": answered(
+        {"diagnostics": [
+            {"range": {"start": {"line": 0, "character": 4}, "end": {"line": 0, "character": 4}}, "message": "", "severity": 2},
+            {"range": {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 0}}, "message": "second", "severity": 2}]},
+        b"x", b"d", b"u", config='inline-diagnostics.cursor-line = "hint"\ninline-diagnostics.max-diagnostics = 0\n'),
 }

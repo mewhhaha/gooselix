@@ -212,8 +212,8 @@ fn typed_files(e: Editor&, name: const u8[:], args: const reg::Values&, format_o
         let closing = cmd == "write-buffer-close";
         let target = if closing && arg.len > 0 { find_buffer(e,arg) } else { e.doc };
         let success = !needed || save(e,arg,force,format_on_save,code_actions,background,name,supplied);
+        let untitled = !supplied && e.docs[e.doc].path.len == 0;
         if !success {
-            let untitled = !supplied && e.docs[e.doc].path.len == 0;
             // Commands that wait on the write report failures through
             // the prompt. Standalone :write errors arrive asynchronously.
             if !background && !untitled && e.error {
@@ -222,10 +222,12 @@ fn typed_files(e: Editor&, name: const u8[:], args: const reg::Values&, format_o
                 e.status.clear();
                 e.status.append(msg);
             }
-            if !(closing && format_on_save && e.config.auto_format && untitled) { return true; }
+            // With auto-format the save is a step after the command, whose
+            // missing path does not keep the command from closing.
+            if background || !(format_on_save && e.config.auto_format && untitled) { return true; }
         }
         if cmd == "write-quit" || cmd == "exit" {
-            clear_status(e);
+            if success { clear_status(e); }
             close(e,false,force,cmd);
         }
         if closing {
