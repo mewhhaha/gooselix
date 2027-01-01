@@ -114,6 +114,14 @@ struct Probe {
     head: u64 = 0, head_fold: u64 = 0, head_mask: u64 = 0,
 }
 
+// A text that every match contains, as a part of Program.literal.
+struct Needle {
+    first: i64 = 0, past: i64 = 0,
+    before: Extent = Extent {},
+    worth: i64 = 0,
+    probe: Probe = Probe {},
+}
+
 root struct Program {
     // Tells machines that the program has changed.
     id: i64 = 0,
@@ -134,12 +142,11 @@ root struct Program {
     work: i64 = 0,
     min_bytes: i64 = 0,
     end_window: i64 = -1,
-    // Text that every match contains. Bits in literal_folds make upper
-    // case letters lower.
+    // The needles, best first, and their text. Bits in literal_folds make
+    // upper case letters lower. An exact pattern is its only needle.
+    needles: Needle[>..] = [],
     literal: u8[>..] = [],
     literal_folds: u8[>..] = [],
-    probe: Probe = Probe {},
-    before: Extent = Extent {},
     exact: bool = false,
     filter_start: bool = false,
     prefix_filter: PrefixFilter = PrefixFilter {},

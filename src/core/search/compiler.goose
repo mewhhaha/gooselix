@@ -408,7 +408,7 @@ fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[
     p.size_error = false;
     p.literal.clear();
     p.literal_folds.clear();
-    p.before = Extent {};
+    p.needles.clear();
     p.exact = false;
     p.filter_start = false;
     p.prefix_filter = PrefixFilter {};

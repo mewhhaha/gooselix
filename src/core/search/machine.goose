@@ -27,8 +27,9 @@ struct Iter {
     // The state of the table, or the number of repetitions in the window.
     state: i64 = 0,
     sliding: bool = false,
-    // The literal that every match contains is not before this place. It
+    // The needle to look for. It is not before the place `sought`. It
     // may be there if `sighted`.
+    needle: i64 = 0,
     sought: i64 = -1,
     sighted: bool = false,
     // The table was tried up to here for a match that starts at a known place.

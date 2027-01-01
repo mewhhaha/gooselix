@@ -181,7 +181,7 @@ fn prepare_table(p: const Program&, m: Machine&) {
     var looks = 0;
     for op in p.ops { if op.kind == Kind.Look { looks |= sides_of(op.value,op.flags); } }
     m.looks = looks as u8;
-    m.skips = p.literal.len > 0 || p.anchored || (p.filter_start && p.prefix_filter.count <= 2) || p.end_window >= 0;
+    m.skips = p.needles.len > 0 || p.anchored || (p.filter_start && p.prefix_filter.count <= 2) || p.end_window >= 0;
     divide_scalars(p,m);
     link_sources(p,m);
     m.taken.clear();

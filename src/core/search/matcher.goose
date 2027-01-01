@@ -337,7 +337,7 @@ fn scan_nfa(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
 
 const QUANTUM = 4096;
 // Instructions to follow for new rows before a look at the clock.
-const EFFORT = 65536;
+const EFFORT = 4096;
 // Literals are found much faster than other text is matched.
 const LITERAL_QUANTUM = 16384;
 
@@ -346,20 +346,22 @@ const LITERAL_QUANTUM = 16384;
 fn next_start(p: const Program&, text: const u8[:], it: Iter&, start: i64, end: i64) -> i64, bool {
     var at = start;
     if p.anchored && !p.multiline && at > 0 { return -1,true; }
-    if p.literal.len > 0 {
+    if p.needles.len > 0 {
+        if it.sought < 0 { it.needle = choose_needle(p,text[at..end]); }
+        let needle .= p.needles[it.needle];
         if it.sought < at { it.sought = at; it.sighted = false; }
         if !it.sighted {
-            let past = end-p.literal.len+1;
+            let past = end-(needle.past-needle.first)+1;
             let stop = min(past,it.sought+LITERAL_QUANTUM);
             if it.sought < stop {
-                it.sought = find_literal(p,text,it.sought,stop);
+                it.sought = find_literal(p,needle,text,it.sought,stop);
                 it.sighted = it.sought < stop;
             }
             if it.sought >= past { return -1,true; }
-            if p.before.bytes >= 0 {
-                at = max(at,it.sought-p.before.bytes);
+            if needle.before.bytes >= 0 {
+                at = max(at,it.sought-needle.before.bytes);
                 while !p.byte_mode && at < it.sought && (text[at] & 192) == 128 { at += 1; }
-            } else if !p.before.breaks { at += hx::line_start(text[at..it.sought],it.sought-at); }
+            } else if !needle.before.breaks { at += hx::line_start(text[at..it.sought],it.sought-at); }
             if !it.sighted { return at,false; }
         }
     }
@@ -369,7 +371,7 @@ fn next_start(p: const Program&, text: const u8[:], it: Iter&, start: i64, end: 
     }
     let limit = min(end,at+QUANTUM);
     if p.anchored { if at > 0 { at = skip_to_line(text,at,limit,p.crlf); } }
-    else if p.filter_start && p.literal.len == 0 { at = skip_to_prefix(p,text,at,limit); }
+    else if p.filter_start && p.needles.len == 0 { at = skip_to_prefix(p,text,at,limit); }
     return (if at > end-p.min_bytes { -1 } else { at }),true;
 }
 
@@ -463,6 +465,7 @@ fn scan_forward(p: const Program&, m: Machine&, text: const u8[:], it: Iter&, en
                 if m.failed { return Hit {}; }
                 let s = row_state(m,next);
                 if is_idle(s) && !s.matched {
+                    if past > end { return Hit {}; }
                     at = past;
                     row = next & ROW_MASK;
                     continue;
@@ -493,7 +496,7 @@ fn scan_forward(p: const Program&, m: Machine&, text: const u8[:], it: Iter&, en
                 return Hit { start:origin,end:best, .. };
             }
             count_try(m,max(it.at,it.tried),origin,at-origin);
-            it.tried = at;
+            it.tried = at+1;
             at = origin;
             origin = -1;
             row = first_row(p,m,side_before(text,at,m.looks) as u8,Task.Search);
@@ -612,7 +615,7 @@ fn scan_literal(p: const Program&, text: const u8[:], it: Iter&, end: i64, deadl
         if at < 0 { return Hit {}; }
         if ready {
             it.sighted = false;
-            return Hit { start:it.sought, end:it.sought+p.literal.len, .. };
+            return Hit { start:it.sought, end:it.sought+p.needles[0].past-p.needles[0].first, .. };
         }
         if deadline_ns > 0 && clock_ns() >= deadline_ns { return Hit { start:-2, .. }; }
     }

@@ -53,7 +53,7 @@ fn random_text(seed: rng&, size: i64, broken: bool, out: u8[>..]&) {
 
 // The program without anything that a scan can use to skip text.
 fn make_plain(p: hxre::Program&) {
-    p.literal.clear();
+    p.needles.clear();
     p.exact = false;
     p.filter_start = false;
     p.anchored = false;
@@ -75,8 +75,11 @@ fn compare_scans(seed: rng&, pattern: const u8[:], p: const hxre::Program&, m: h
     if rand_int(seed,2) == 0 { from = 0; }
     if rand_int(seed,2) == 0 { to = text.len; }
     from = hx::floor_char(text,from);
-    to = max(from,hx::floor_char(text,to));
+    // The end can lie inside of a scalar.
+    to = max(from,if rand_int(seed,4) == 0 { to } else { hx::floor_char(text,to) });
     var it = hxre::Iter { at:from, .. };
+    // Long texts choose between the needles. Here chance does.
+    if p.needles.len > 1 { it.sought = from; it.needle = rand_int(seed,p.needles.len); }
     var reference = hxre::Iter { at:from, .. };
     let deadline = rand_int(seed,2);
     loop {

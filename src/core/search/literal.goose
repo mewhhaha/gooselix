@@ -71,14 +71,8 @@ fn rarity(byte: u8) -> i64 {
     if at < 0 { COMMON_BYTES.len } else { at }
 }
 
-// A stretch of the expression that only matches one text, and what can come
-// before it in a match.
-struct Stretch { first: i64 = 0, past: i64 = 0, before: Extent = Extent {} }
-
 root struct Stretches {
-    current: Stretch = Stretch {},
-    best: Stretch = Stretch {},
-    worth: i64 = 0,
+    current: Needle = Needle {},
     passed: Extent = Extent {},
     // The expression is a single literal.
     exact: bool = true,
@@ -101,22 +95,26 @@ fn add_literal(p: Program&, node: Node) -> bool {
     true
 }
 
+const MAX_NEEDLES = 3;
+
 // A longer text with rarer bytes stops the search less often. It is best at
 // the start, and almost useless if nothing limits the distance to the start.
-fn finish_stretch(p: const Program&, s: Stretches&) {
-    s.current.past = p.literal.len;
-    var worth = 0;
-    for byte in p.literal[s.current.first..min(s.current.past,s.current.first+8)] { worth += 16+rarity(byte); }
-    if worth > 0 {
-        let before = s.current.before;
-        if before.bytes < 0 && before.breaks { worth = 1; }
-        else if before.bytes == 0 { worth += 64; }
-    }
-    if worth > s.worth { s.best = s.current; s.worth = worth; }
-    s.current = Stretch { first:p.literal.len, past:p.literal.len, before:s.passed };
+fn finish_stretch(p: Program&, s: Stretches&) {
+    var needle = s.current;
+    needle.past = p.literal.len;
+    s.current = Needle { first:p.literal.len, past:p.literal.len, before:s.passed, .. };
+    if needle.past == needle.first { return; }
+    for byte in p.literal[needle.first..min(needle.past,needle.first+8)] { needle.worth += 16+rarity(byte); }
+    if needle.before.bytes < 0 && needle.before.breaks { needle.worth = 1; }
+    else if needle.before.bytes == 0 { needle.worth += 64; }
+    p.needles.push(needle);
+    var at = p.needles.len-1;
+    while at > 0 && p.needles[at-1].worth < needle.worth { p.needles[at] = p.needles[at-1]; at -= 1; }
+    p.needles[at] = needle;
+    if p.needles.len > MAX_NEEDLES { p.needles.pop_n(1); }
 }
 
-fn pass(p: const Program&, s: Stretches&, part: Extent) {
+fn pass(p: Program&, s: Stretches&, part: Extent) {
     s.passed = joined(s.passed,part);
     s.exact = false;
     finish_stretch(p,s);
@@ -154,23 +152,43 @@ recursive fn collect_stretches(p: Program&, s: Stretches&, sequence: i64) {
     }
 }
 
-// Keep the most useful text of the expression in p.literal.
+// Find the texts that are the most useful to look for.
 fn literal_plan(p: Program&, expression: i64) {
     var s = Stretches {};
     collect_stretches(p,s,expression);
     finish_stretch(p,s);
-    var size = s.best.past-s.best.first;
+    p.exact = s.exact && p.needles.len > 0;
     // A byte that is everywhere stops the search more often than it helps.
-    if size == 1 && !s.exact && rarity(p.literal[s.best.first]) < 10 { size = 0; }
-    if s.best.first > 0 {
-        p.literal[..size].move_from(p.literal[s.best.first..s.best.first+size]);
-        p.literal_folds[..size].move_from(p.literal_folds[s.best.first..s.best.first+size]);
+    if !p.exact { p.needles.retain() { it.past > it.first+1 || rarity(p.literal[it.first]) >= 10 }; }
+    for &needle in p.needles {
+        needle.probe = make_probe(p.literal[needle.first..needle.past],p.literal_folds[needle.first..needle.past]);
     }
-    p.literal.pop_n(p.literal.len-size);
-    p.literal_folds.pop_n(p.literal_folds.len-size);
-    p.before = s.best.before;
-    p.exact = s.exact && size > 0;
-    if size > 0 { p.probe = make_probe(p.literal,p.literal_folds); }
+}
+
+// Look at some of the text to see which needle occurs the least.
+fn choose_needle(p: const Program&, text: const u8[:]) -> i64 {
+    const SAMPLES = 4;
+    const SAMPLE = 4096;
+    if p.needles.len < 2 || text.len < 4*SAMPLES*SAMPLE { return 0; }
+    var best = 0;
+    var least = 0x7fffffff;
+    for needle,i in p.needles {
+        var count = 0;
+        for k in SAMPLES {
+            var at = k*(text.len/SAMPLES);
+            let past = min(at+SAMPLE,text.len-(needle.past-needle.first)+1);
+            loop {
+                at = find_literal(p,needle,text,at,past);
+                if at >= past { break; }
+                count += 1;
+                at += 1;
+            }
+        }
+        // From a needle that is far from the start the way back is longer.
+        if needle.before.bytes < 0 { count *= if needle.before.breaks { 64 } else { 2 }; }
+        if count < least { least = count; best = i; }
+    }
+    best
 }
 
 inline fn repeated(byte: u8) -> u64 { (byte as u64) * 0x0101010101010101 }
@@ -194,13 +212,14 @@ fn make_probe(text: const u8[:], folds: const u8[:]) -> Probe {
     probe
 }
 
-fn literal_at(p: const Program&, text: const u8[:], at: i64) -> bool {
-    let size = p.literal.len;
+fn literal_at(p: const Program&, needle: const Needle&, text: const u8[:], at: i64) -> bool {
+    let size = needle.past-needle.first;
+    let probe .= needle.probe;
     if at+max(size,8) <= text.len {
-        if ((binary::u64le(text,at) | p.probe.head_fold) ^ p.probe.head) & p.probe.head_mask != 0 { return false; }
+        if ((binary::u64le(text,at) | probe.head_fold) ^ probe.head) & probe.head_mask != 0 { return false; }
         if size <= 8 { return true; }
     }
-    for byte,i in p.literal { if (text[at+i] | p.literal_folds[i]) != byte { return false; } }
+    for i in size { if (text[at+i] | p.literal_folds[needle.first+i]) != p.literal[needle.first+i] { return false; } }
     true
 }
 
@@ -209,11 +228,11 @@ inline fn probe_word(text: const u8[:], at: i64, q: const Probe&) -> u64 {
     ((binary::u64le(text,at+q.a) | q.first_fold) ^ q.first) | ((binary::u64le(text,at+q.b) | q.second_fold) ^ q.second)
 }
 
-// The first place of the literal before PAST, or PAST. The text must
-// contain the whole literal at every place before that.
-fn find_literal(p: const Program&, text: const u8[:], start: i64, past: i64) -> i64 {
+// The first place of the needle before PAST, or PAST. The text must
+// contain the whole needle at every place before that.
+fn find_literal(p: const Program&, needle: const Needle&, text: const u8[:], start: i64, past: i64) -> i64 {
     const LOW: u64 = 0x7f7f7f7f7f7f7f7f;
-    let q = p.probe;
+    let q = needle.probe;
     let last = min(past,text.len-max(q.a,q.b))-8;
     var at = start;
     while at <= last {
@@ -229,11 +248,11 @@ fn find_literal(p: const Program&, text: const u8[:], start: i64, past: i64) -> 
         var hits = lanes::zero(x);
         while hits != 0 {
             let found = at+ctz(hits)/8;
-            if literal_at(p,text,found) { return found; }
+            if literal_at(p,needle,text,found) { return found; }
             hits &= hits-1;
         }
         at += 8;
     }
-    while at < past && !literal_at(p,text,at) { at += 1; }
+    while at < past && !literal_at(p,needle,text,at) { at += 1; }
     at
 }

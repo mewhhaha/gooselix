@@ -710,7 +710,7 @@ fn literal_capture_tests() {
     assert(hx::substitute("Ks kſ KſKſ","(?i)(k)(s)","$2/$1",true,false,out,err) == 4);
     assert(out == "s/K ſ/k ſ/Kſ/K");
     assert(hxre::compile(p,"((?:a){2})(x){0}()",false,false,err));
-    assert(p.literal == "aa");
+    assert(p.literal[p.needles[0].first..p.needles[0].past] == "aa");
     hit = hxre::find_match(p,m,"baaa",0,4,true);
     hxre::capture_slots(m,hit.trail,p.groups.len);
     assert(m.slots == [-1,-1,1,3,-1,-1,3,3]);
@@ -792,7 +792,7 @@ fn repeated_capture_tests() {
     input.resize(150000,'a');
     input.push('b');
     it = hxre::Iter {};
-    assert(hxre::resume_match(p,m,input,it,1).start == -2 && it.resume > 0);
+    assert(hxre::resume_match(p,m,input,it,1).start == -2 && max(it.resume,it.sought) > 0);
     hit = hxre::resume_match(p,m,input,it,0);
     assert(hit.start == 0 && hit.end == input.len);
 }
