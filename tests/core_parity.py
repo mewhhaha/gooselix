@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MATCHER_MAPPINGS = "4d0590cfb484e67f26bf7088a3b566b856abf71ad5fa95435cf31cc587597bc2"
 COMPLETION_DEBUG = "7d789bddcba8733ad471d9f50abbf8b9c7d4fa9aa50eeb1cd0bfd46388816697"
 EXPECTED = {
+    "positions": "9779db59a1e1686af8e1954d35333a79597c9310c429ea54cf0d8f758ce4a14c",
     "batches": "6fa8aef95956eaccb062d9330fe5067d459adba9b84fd27126b03d646532a6e4",
     "completion": "5bc13a885120556c665fe09587b52d912aeee638088546ff5ab39785c33f547e",
     "wrap_trace": "2e344ca39a45c71d05e469c00c803566141b34f6f18da12f054615d5990cb724",
@@ -542,19 +543,40 @@ def selections():
     return cases
 
 
+# Lone regional indicators, prepended marks, joiners and control characters
+# make graphemes of uneven size, and CR, NEL and U+2028 end no line here.
+UNEVEN = [
+    "a", "b", "Z", "1", "_", "α", "Σ", "ǅ", "好", "ｱ", "e\u0301", "\u0301", "\u200b", "\u200d",
+    "\ufe0f", "♥️", "👨🏽‍🚒", "🇫🇷", "🇫", "\u1100", "\u1161", "각", "\u0600", "क्षि", "\u00ad",
+    "\ufeff", " ", "  ", "\t", "\u00a0", "\u3000", "\u2028", "\v", "\f", "\x85", "\r", "\n",
+    "\n", "\r\n", "!", "-", "(", ")", "\x01", "\U000e0001", "ำ",
+]
+
+
+def positions():
+    rng = random.Random(5108)
+    planes = [(32, 0x3000), (0x300, 0x370), (0x3000, 0xD800), (0xE000, 0x10000), (0x10000, 0x20000),
+              (0x1F000, 0x1FB00), (0x1F3FB, 0x1F400), (0x200D, 0x200E), (0xFE0E, 0xFE10), (0xE0000, 0xE0200)]
+    cases = []
+    for i in range(4000):
+        text = "".join(rng.choices(UNEVEN, k=rng.randint(0, 25)))
+        if i % 2:
+            text = "".join(chr(rng.randrange(*rng.choice(planes))) for _ in range(rng.randint(1, 10)))
+        at = len(text[: rng.randint(0, len(text))].encode())
+        rows = text.count("\n") + 1
+        row = rng.randrange(rows)
+        past = rng.choice([row, row, rows, rows + 4])
+        for op, a, b in [(0, 0, 0), (1, at, 0), (2, row, rng.randrange(12)), (3, past, rng.randrange(12)),
+                         (4, past, rng.randrange(20)), (5, rng.randrange(3), rng.randrange(3))]:
+            cases.append(f"Q\t{op}\t{a},{b}\t{text}")
+    return cases
+
+
 def batches():
     # Many cursors share one scan. Each must end up where it would alone.
-    # Lone regional indicators, prepended marks, joiners and control characters
-    # make graphemes of uneven size, and CR, NEL and U+2028 end no line here.
     rng = random.Random(5107)
-    atoms = [
-        "a", "b", "Z", "1", "_", "α", "Σ", "ǅ", "好", "ｱ", "e\u0301", "\u0301", "\u200b", "\u200d",
-        "\ufe0f", "♥️", "👨🏽‍🚒", "🇫🇷", "🇫", "\u1100", "\u1161", "각", "\u0600", "क्षि", "\u00ad",
-        "\ufeff", " ", "  ", "\t", "\u00a0", "\u3000", "\u2028", "\v", "\f", "\x85", "\r", "\n",
-        "\n", "\r\n", "!", "-", "(", ")", "\x01", "\U000e0001", "ำ",
-    ]
     brackets = ["(", ")", "[", "]", "{", "}", "<", ">", "«", "»", '"', "'", "|", "a", "好", " ", "\n"]
-    alphabets = [atoms, atoms, brackets, ["(", ")", "a"], ["a", " ", "\n"], ["\n", "\r\n", "a"]]
+    alphabets = [UNEVEN, UNEVEN, brackets, ["(", ")", "a"], ["a", " ", "\n"], ["\n", "\r\n", "a"]]
     cases = []
     for _ in range(20000):
         text = "".join(rng.choices(rng.choice(alphabets), k=rng.randint(0, 40)))
@@ -1239,6 +1261,7 @@ def main():
             ("selections", selections),
             ("objects", objects),
             ("batches", batches),
+            ("positions", positions),
             ("closest", closest_pairs),
             ("comments", comments),
             ("pairs", pairs),

@@ -8,6 +8,8 @@ import core.search.matcher;
 import core.search.compiler;
 import core.selection;
 import core.movement;
+import core.position;
+import core.graphemes;
 import core.wrap;
 import core.increment;
 import core.case_conversion;
@@ -86,6 +88,36 @@ fn object(op: i64, data: const u8[:], text: const u8[:], out: u8[>..]&) {
                  else if op < 6 { hx::textobject_paragraph(text,r,around,n) }
                  else { hx::textobject_pair(text,r,pairs[op/2-3],around,n) };
     format(out,result.anchor,",",result.head);
+}
+
+// Grapheme widths, then each way to turn an offset into coordinates and back.
+fn positions(op: i64, data: const u8[:], text: const u8[:], out: u8[>..]&) {
+    let first,second,_ = split_once(data,',');
+    let a = number(first);
+    let b = number(second);
+    if op == 0 {
+        var p = 0;
+        var col = 0;
+        while p < text.len {
+            let next = hx::next_grapheme(text,p,true);
+            let width = hx::grapheme_width(text,p,col,4,next);
+            format(out,p,":",width,",");
+            col += width;
+            p = next;
+        }
+    } else if op == 1 {
+        let pos = hx::coords_at_pos(text,a);
+        let visual = hx::visual_coords_at_pos(text,a,4);
+        format(out,pos.row,",",pos.col,",",visual.row,",",visual.col);
+    } else if op < 4 {
+        format(out,hx::pos_at_coords(text,hx::Position { row: a, col: b },op == 3));
+    } else if op == 4 {
+        format(out,hx::pos_at_visual_coords(text,hx::Position { row: a, col: b },4));
+    } else {
+        let pos = hx::traverse(hx::Position { row: a, col: b },text);
+        format(out,pos.row,",",pos.col,",",hx::end_without_line_ending(text),",",
+               hx::auto_detect_line_ending(text).len);
+    }
 }
 
 // The same operations on many cursors take shared scans. Each range must
@@ -223,6 +255,7 @@ fn main() {
             let code,text,_ = split_once(rest,'\t');
             if kind == "M" { movement(n,code,text,out); }
             else if kind == "O" { object(n,code,text,out); }
+            else if kind == "Q" { positions(n,code,text,out); }
             else if kind == "B" { batches(n,code,text,out); }
             else if kind == "S" { selection(n,code,text,out); }
             else if kind == "C" { comments(n,code,text,out); }

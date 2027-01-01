@@ -76,6 +76,46 @@ fn selection(op: usize, code: &str, text: &str) -> Selection {
     }
 }
 
+#[allow(deprecated)]
+fn positions(op: usize, code: &str, text: &str, out: &mut impl Write) -> io::Result<()> {
+    use helix_core::{coords_at_pos, graphemes::*, line_ending::*, pos_at_coords, pos_at_visual_coords};
+    use helix_core::{visual_coords_at_pos, GraphemePositionCache, Position};
+    use helix_stdx::rope::RopeSliceExt;
+    let doc = Rope::from_str(text);
+    let input = doc.slice(..);
+    let (a,b) = code.split_once(',').unwrap();
+    let (a,b): (usize,usize) = (a.parse().unwrap(),b.parse().unwrap());
+    let pos = Position::new(a,b);
+    match op {
+        0 => {
+            let (mut p, mut col) = (0,0);
+            for g in input.graphemes() {
+                let g = g.to_string();
+                let width = Grapheme::new(g.as_str().into(),col,4).width();
+                write!(out,"{p}:{width},")?;
+                p += g.len();
+                col += width;
+            }
+        }
+        1 => {
+            let at = input.byte_to_char(a);
+            let pos = coords_at_pos(input,at);
+            let visual = visual_coords_at_pos(input,at,4);
+            assert_eq!(pos,GraphemePositionCache::default().coords_at_pos(input,at));
+            write!(out,"{},{},{},{}",pos.row,pos.col,visual.row,visual.col)?;
+        }
+        2 | 3 => write!(out,"{}",input.char_to_byte(pos_at_coords(input,pos,op == 3)))?,
+        4 => write!(out,"{}",input.char_to_byte(pos_at_visual_coords(input,pos,4)))?,
+        _ => {
+            let pos = pos.traverse(&text.into());
+            let end = input.char_to_byte(rope_end_without_line_ending(&input));
+            let eol = auto_detect_line_ending(&doc).unwrap_or(NATIVE_LINE_ENDING);
+            write!(out,"{},{},{end},{}",pos.row,pos.col,eol.as_str().len())?;
+        }
+    }
+    Ok(())
+}
+
 fn batches(op: usize, code: &str, text: &str, out: &mut impl Write) -> io::Result<()> {
     let input = RopeSlice::from(text);
     let (count,rest) = code.split_once(',').unwrap();
@@ -182,6 +222,9 @@ fn main() -> io::Result<()> {
         } else if kind == "C" {
             let (params,text) = rest.split_once('\t').unwrap();
             comments(n,params,text,&mut out)?;
+        } else if kind == "Q" {
+            let (params,text) = rest.split_once('\t').unwrap();
+            positions(n,params,text,&mut out)?;
         } else if kind == "B" {
             let (params,text) = rest.split_once('\t').unwrap();
             batches(n,params,text,&mut out)?;
@@ -540,7 +583,7 @@ def compile_adapter(deps, tmp, name, source, libraries):
 
 def compile_adapters(deps, tmp):
     return (
-        compile_adapter(deps, tmp, "core_cases", CORE, ["helix_core"]),
+        compile_adapter(deps, tmp, "core_cases", CORE, ["helix_core", "helix_stdx"]),
         compile_adapter(
             deps, tmp, "fuzzy_cases", FUZZY, ["nucleo", "nucleo_matcher", "unicode_segmentation"]
         ),
