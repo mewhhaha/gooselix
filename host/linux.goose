@@ -62,9 +62,9 @@ export fn hx_poll3(fd: i64, other: i64, worker: i64, events: i64, timeout: i64) 
 }
 
 export fn hx_tty(ptr: i64, len: i64, fd: i64, op: i64) -> i64 {
-    // TCGETS and TCSETS use the Linux kernel termios (36 bytes).
+    // TCGETS, TCSETS and TCSETSF use the Linux kernel termios (36 bytes).
     if op == 0x5413 { if len != 8 { return -22; } }
-    else if (op != 0x5401 && op != 0x5402) || len != 36 { return -22; }
+    else if (op != 0x5401 && op != 0x5402 && op != 0x5404) || len != 36 { return -22; }
     return call(sys::IOCTL, fd, op, span(ptr,len));
 }
 
@@ -86,7 +86,10 @@ fn signal_mask(on: bool) -> i64 {
 }
 
 export fn hx_signals(on: i64) -> i64 { signal_mask(on != 0) }
-export fn hx_suspend() -> i64 { call(sys::KILL, call(sys::GETPID), 19) }
+// Stop the whole process group. A program such as git that waits for the editor
+// would otherwise keep the terminal. SIGTSTP is blocked for the signalfd.
+export fn hx_suspend() -> i64 { call(sys::KILL, 0, 19) }
+export fn hx_session_leader() -> i64 { if call(sys::GETSID, 0) == call(sys::GETPID) { 1 } else { 0 } }
 // sched_getaffinity returns the number of bytes written, rounded up
 // to whole machine words. Fall back to a serial worker on older kernels.
 export fn hx_affinity() -> i64 {

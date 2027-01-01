@@ -101,7 +101,9 @@ fn raw(tty: Terminal&, keyboard: i64) -> bool {
     term[13] = term[13] & 0x7f;
     term[22] = 0;
     term[23] = 1;
-    if unix::hx_tty(term[..],tty.input,0x5402) < 0 { return false; }
+    // Keys typed before this point went through the cooked line discipline, which
+    // changes some of them. Drop them (TCSETSF) like termina.
+    if unix::hx_tty(term[..],tty.input,0x5404) < 0 { return false; }
     tty.active = true;
     var seq: u8[>..] = [];
     tui::enter(seq,tty.mouse,keyboard);

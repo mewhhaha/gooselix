@@ -20,6 +20,7 @@ let GETUID: i64 = 102;
 let GETEUID: i64 = 107;
 let SETPGID: i64 = 109;
 let SETSID: i64 = 112;
+let GETSID: i64 = 124;
 let KILL: i64 = 62;
 let PIPE2: i64 = 293;
 let FCNTL: i64 = 72;
