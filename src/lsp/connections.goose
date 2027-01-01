@@ -79,7 +79,7 @@ fn diagnostic_at(cursor: i64) -> const u8[:] {
 }
 
 fn current_document(c: Connection) -> lsp::Document {
-    return lsp::Document { snapshot_text(), buffer.starts, c.client.encoding };
+    return lsp::Document { snapshot_text(), snapshot_rows(), c.client.encoding };
 }
 
 fn start_connection(c: Connection, plan: const lsp::ServerConfig&, dir: const u8[:], named: bool) -> bool {
@@ -288,7 +288,7 @@ fn document_provider(index: i64, method: const u8[:]) -> i64 {
 fn send_changes(c: Connection) {
     if c.client.focused && c.client.initialized && svc_pool::bytes(c.client.uri) == buffer.uri && c.client.version != buffer.version {
         let edits = changes_since(c.client.version);
-        let _ = lsp::did_change(c.client, c.wire, snapshot_text(), buffer.version, edits, buffer.starts, true);
+        let _ = lsp::did_change(c.client, c.wire, snapshot_text(), buffer.version, edits, snapshot_rows(), true);
     }
 }
 

@@ -164,7 +164,7 @@ fn cancel_signature() {
 
 fn signature_context(cursor: i64, enabled: bool, show_docs: bool = true, visible: bool = false) {
     signature_docs = show_docs;
-    if !enabled || cursor < 0 || cursor > snapshot_text().len { cancel_signature(); return; }
+    if !enabled || cursor < 0 || cursor > buffer.length { cancel_signature(); return; }
     for c in connections {
         if !lsp::supports(c.client, req::SignatureHelpRequest) { continue; }
         let now = rpc::now();
@@ -207,7 +207,7 @@ fn trigger_character(c: Connection, cursor: i64) -> const u8[:] {
 
 // A character before the cursor that asks for completions by itself.
 fn completion_character(cursor: i64) -> bool {
-    if cursor <= 0 || cursor > snapshot_text().len { return false; }
+    if cursor <= 0 || cursor > buffer.length { return false; }
     for c in connections {
         if !c.client.focused || !c.client.initialized || !lsp::has_feature(c.client, "completion") { continue; }
         if trigger_character(c, cursor).len > 0 { return true; }
@@ -620,7 +620,7 @@ fn clear_highlights() {
 
 fn poll_highlights() {
     if !auto_highlight || !lsp_enabled || foreground < 0 { return; }
-    let at = clamp(focus_cursor, 0, snapshot_text().len);
+    let at = clamp(focus_cursor, 0, buffer.length);
     var index = highlight_window(foreground, focus_view);
     let chosen = document_provider(foreground, req::DocumentHighlightRequest);
     if chosen >= 0 {

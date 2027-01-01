@@ -10,6 +10,12 @@ root struct Buffer {
     path: u8[>..] = [], uri: u8[>..] = [], language: u8[>..] = [], cwd: u8[>..] = [],
     text_bytes: u8[>..] = [], starts: i64[>..] = [],
     window: hx::TextWindow = hx::TextWindow {},
+    // The logical sizes of both arrays. They only grow while a caller
+    // can hold a slice of them.
+    stored: i64 = 0, rows: i64 = 0,
+    // Edits that the arrays do not contain yet, with the inserted bytes.
+    behind: bool = false, late: diff::Change[>..] = [], late_data: u8[>..] = [], late_at: i64[>..] = [],
+    length: i64 = 0, compact_at: i64 = 0,
     version: i64 = 0,
     editor_revision: i64 = -1,
     encoding: lsp::OffsetEncoding = lsp::OffsetEncoding.Utf16,
@@ -18,11 +24,43 @@ root struct Buffer {
     primary: i64 = 0, selecting: bool = false, count: i64 = 1,
 }
 
+// Every key copies the bytes of late edits again.
+let LATE_BYTES = 262144;
 var buffer = Buffer {};
 var next_revision: i64 = 1;
 
+// Applying an edit moves half of a large file on average, and most keys
+// need no service to read the text. Collect edits until one does.
 inline fn snapshot_text() -> const u8[:] {
-    return buffer.text_bytes[buffer.window.start..];
+    if buffer.behind { apply_late(); }
+    return buffer.text_bytes[buffer.window.start..buffer.window.start+buffer.stored];
+}
+
+inline fn snapshot_rows() -> const i64[:] {
+    if buffer.behind { apply_late(); }
+    return buffer.starts[..buffer.rows];
+}
+
+fn snapshot_byte(at: i64) -> u8 {
+    if !buffer.behind { return buffer.text_bytes[buffer.window.start+at]; }
+    // Find the last edit that starts at or before the byte.
+    var a = 0;
+    var b = buffer.late.len;
+    while a < b {
+        let mid = a+(b-a)/2;
+        if buffer.late[mid].a <= at { a = mid+1; } else { b = mid; }
+    }
+    if a == 0 { return buffer.text_bytes[buffer.window.start+at]; }
+    let h = buffer.late[a-1];
+    if at >= h.b { return buffer.text_bytes[buffer.window.start+h.end+at-h.b]; }
+    buffer.late_data[buffer.late_at[a-1]+at-h.a]
+}
+
+// lsp::valid_boundary without applying late edits.
+fn snapshot_boundary(at: i64) -> bool {
+    if at <= 0 || at >= buffer.length { return at == 0 || at == buffer.length; }
+    let ch = snapshot_byte(at);
+    (ch & 192) != 128 && (ch != '\n' || snapshot_byte(at-1) != '\r')
 }
 
 fn revision() -> i64 {
@@ -125,66 +163,84 @@ fn valid_transaction(text: const u8[:], editor_revision: i64 = -1) -> bool {
     var previous = 0;
     var current = 0;
     for h in pending_changes {
-        if h.start < previous || h.end < h.start || h.end > snapshot_text().len ||
+        if h.start < previous || h.end < h.start || h.end > buffer.length ||
            h.a < current || h.b < h.a || h.b > text.len ||
-           !lsp::valid_boundary(snapshot_text(), h.start) || !lsp::valid_boundary(snapshot_text(), h.end) ||
+           !snapshot_boundary(h.start) || !snapshot_boundary(h.end) ||
            !lsp::valid_boundary(text, h.a) || !lsp::valid_boundary(text, h.b) ||
            h.start-previous != h.a-current ||
            (!exact && snapshot_text()[previous..h.start] != text[current..h.a]) { return false; }
         previous = h.end;
         current = h.b;
     }
-    snapshot_text().len-previous == text.len-current && (exact || snapshot_text()[previous..] == text[current..])
+    buffer.length-previous == text.len-current && (exact || snapshot_text()[previous..] == text[current..])
 }
 
 fn unchanged(text: const u8[:], editor_revision: i64) -> bool {
-    if snapshot_text().len != text.len { return false; }
-    if pending_revision == buffer.version && pending_changes.len == 1 &&
+    if buffer.length != text.len { return false; }
+    if pending_revision == buffer.version && pending_changes.len > 0 &&
        editor_revision >= 0 && editor_revision == pending_editor_revision {
-        let h = pending_changes[0];
-        if h.start == h.a && h.end == h.b && h.end <= text.len {
-            return snapshot_text()[h.start..h.end] == text[h.a..h.b];
+        var aligned = true;
+        for h in pending_changes {
+            if h.start != h.a || h.end != h.b { aligned = false; break; }
+            for at in h.a..h.b { if snapshot_byte(at) != text[at] { return false; } }
         }
+        if aligned { return true; }
     }
     snapshot_text() == text
 }
 
-fn snapshot_edit(edits: const diff::Change[:]) -> hx::Edit {
-    let first = edits[0];
-    let last = edits[edits.len-1];
-    hx::Edit { start:first.start, end:last.end, a:first.a, b:last.b }
+fn load_snapshot(text: const u8[:], compact_at: i64) {
+    hx::load_window(buffer.text_bytes,buffer.window,text,unix::document_limit());
+    lsp::index_document(text,buffer.starts,compact_at);
+    buffer.stored = text.len;
+    buffer.length = text.len;
+    buffer.rows = buffer.starts.len;
+    buffer.compact_at = compact_at;
+    buffer.behind = false;
 }
 
-fn patch_snapshot_rows(text: const u8[:], span: hx::Edit, compact_at: i64) -> bool {
-    lsp::patch_rows(snapshot_text(),text,buffer.starts,span.start,span.end,span.b,compact_at,span.a)
+fn apply_late() {
+    var edits: hx::Edit[>..] = [];
+    for h,i in buffer.late {
+        let a = buffer.late_at[i];
+        edits.push(hx::Edit { start:h.start, end:h.end, a:a, b:a+h.b-h.a });
+    }
+    let old = buffer.text_bytes[buffer.window.start..buffer.window.start+buffer.stored];
+    let indexed = lsp::patch_rows(old,buffer.starts,buffer.rows,edits,buffer.late_data,buffer.compact_at);
+    hx::move_edits(buffer.text_bytes,buffer.window,buffer.stored,edits,buffer.late_data,buffer.length-buffer.stored);
+    buffer.stored = buffer.length;
+    buffer.behind = false;
+    if indexed { return; }
+    var starts: i64[>..] = [];
+    lsp::index_document(buffer.text_bytes[buffer.window.start..buffer.window.start+buffer.stored],starts,buffer.compact_at);
+    while buffer.starts.len < starts.len { buffer.starts.push(0); }
+    buffer.starts[..starts.len].move_from(starts);
+    buffer.rows = starts.len;
 }
 
-fn refresh_snapshot(text: const u8[:], edits: const diff::Change[:], compact_at: i64 = 0) {
-    if edits.len == 0 {
-        hx::load_window(buffer.text_bytes,buffer.window,text,unix::document_limit());
-        lsp::index_document(text,buffer.starts,compact_at);
-        return;
+fn refresh_snapshot(text: const u8[:], changes: const diff::Change[:], compact_at: i64 = 0) {
+    if changes.len == 0 { load_snapshot(text,compact_at); return; }
+    buffer.compact_at = compact_at;
+    if !buffer.behind {
+        buffer.late.clear();
+        buffer.late.append(changes);
+    } else {
+        var edits: hx::Edit[>..] = [];
+        var merged: diff::Change[>..] = [];
+        for h in changes { edits.push(hx::Edit { start:h.start, end:h.end, a:h.a, b:h.b }); }
+        compose_history(buffer.late,edits,merged);
+        buffer.late.clear();
+        buffer.late.append(merged);
     }
-    let length = snapshot_text().len;
-    let span = snapshot_edit(edits);
-    if length >= hx::LARGE_DOCUMENT && edits.len > 1 && span.end-span.start > length/2 {
-        // Preserve the same long unchanged middle as the active document.
-        // Adjust the right end first, leaving the left coordinates intact.
-        for i in 1..edits.len {
-            if edits[i].start-edits[i-1].end > length/2 {
-                let left = snapshot_edit(edits[..i]);
-                let right = snapshot_edit(edits[i..]);
-                if !patch_snapshot_rows(text,right,compact_at) || !patch_snapshot_rows(text,left,compact_at) {
-                    lsp::index_document(text,buffer.starts,compact_at);
-                }
-                hx::replace_edits(buffer.text_bytes,buffer.window,[left,right],text,text.len-length);
-                return;
-            }
-            if edits[i].end >= length/2 { break; }
-        }
+    buffer.late_data.clear();
+    buffer.late_at.clear();
+    for h in buffer.late {
+        buffer.late_at.push(buffer.late_data.len);
+        buffer.late_data.append(text[h.a..h.b]);
     }
-    if !patch_snapshot_rows(text,span,compact_at) { lsp::index_document(text,buffer.starts,compact_at); }
-    hx::replace_span(buffer.text_bytes,buffer.window,span.start,span.end,text[span.a..span.b]);
+    buffer.length = text.len;
+    buffer.behind = true;
+    if buffer.late_data.len > LATE_BYTES { apply_late(); }
 }
 
 fn begin_transaction(text: const u8[:], switched: bool, editor_revision: i64 = -1) {

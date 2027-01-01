@@ -167,16 +167,16 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
             }
         }
         begin_transaction(text, false, editor_revision);
-        track_words(word_document(),snapshot_text(),text,current_changes);
-        mapped = map_diagnostic_bytes(buffer.path,snapshot_text(),text,current_changes);
+        if tracks_words(word_document()) { track_words(word_document(),snapshot_text(),text,current_changes); }
+        if annotated(buffer.path) { mapped = map_diagnostic_bytes(buffer.path,snapshot_text(),text,current_changes); }
     }
     let keep = !switched && completion_edit.ranges.len > 0 && completion_request.version == buffer.version;
     if !keep { cancel_completion(); }
     if !keep { discard_group(lsp_request::Completion); }
-    let rows = lsp::indexed_lines(buffer.starts);
+    let rows = if mapped { lsp::indexed_lines(snapshot_rows()) } else { 0 };
     update_buffer(file, text, language, cwd, switched, current_changes, editor_revision);
     if mapped {
-        let doc = lsp::Document { snapshot_text(), buffer.starts, lsp::OffsetEncoding.Utf8 };
+        let doc = lsp::Document { snapshot_text(), snapshot_rows(), lsp::OffsetEncoding.Utf8 };
         place_diagnostics(file, doc, current_changes, rows);
     }
     if keep { continue_completion(); }
@@ -294,8 +294,8 @@ fn command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64, end: i6
     method.append(name);
     var value: u8[>..] = [];
     value.append(arg);
-    language_command(method, value, clamp(cursor, 0, snapshot_text().len),
-                     clamp(start, 0, snapshot_text().len), clamp(end, 0, snapshot_text().len))
+    language_command(method, value, clamp(cursor, 0, buffer.length),
+                     clamp(start, 0, buffer.length), clamp(end, 0, buffer.length))
 }
 
 fn accept(index: i64, budget: hx::EditBudget = hx::EditBudget {}) {

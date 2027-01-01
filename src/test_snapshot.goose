@@ -10,7 +10,7 @@ import lsp.buffer;
 
 fn check_lines(text: const u8[:], sample: i64) {
     assert(svc::snapshot_text() == text);
-    let starts = svc::buffer.starts[..];
+    let starts = svc::snapshot_rows();
     var lines: i64[>..] = [0];
     for c,i in text {
         if c == '\n' || (c == '\r' && (i+1 == text.len || text[i+1] != '\n')) { lines.push(i+1); }
@@ -59,7 +59,9 @@ fn batch(seed: rng&, sample: i64) {
         svc::begin_transaction(text,false,id);
         svc::refresh_snapshot(text,svc::current_changes,sample);
         svc::buffer.version = rev;
-        check_lines(text,sample);
+        // Let some edits wait together, and compare single bytes of those.
+        if j % 4 != 1 || svc::current_changes.len == 0 { check_lines(text,sample); }
+        else { for at in text.len+1 { assert(svc::snapshot_boundary(at) == lsp::valid_boundary(text,at)); } }
         old.clear();
         old.append(text);
     }
@@ -76,7 +78,7 @@ fn large_snapshot() {
     text.append("β");
     text.append(base);
     svc::refresh_snapshot(text,[diff::Change { start:0,end:0,a:0,b:2 }]);
-    assert(svc::buffer.window.start > 0 && svc::snapshot_text() == text);
+    assert(svc::snapshot_text() == text && svc::buffer.window.start > 0);
     let bytes = svc::buffer.text_bytes.len;
     assert(bytes == loaded);
     check_lines(text,0);
@@ -84,12 +86,12 @@ fn large_snapshot() {
     text.append("β🐈\n");
     text.append(base);
     svc::refresh_snapshot(text,[diff::Change { start:2,end:2,a:2,b:7 }]);
-    assert(svc::buffer.text_bytes.len == bytes && svc::snapshot_text() == text);
-    assert(lsp::indexed_start(svc::snapshot_text(),svc::buffer.starts,1) == 7);
+    assert(svc::snapshot_text() == text && svc::buffer.text_bytes.len == bytes);
+    assert(lsp::indexed_start(svc::snapshot_text(),svc::snapshot_rows(),1) == 7);
     svc::refresh_snapshot(base,[diff::Change { start:0,end:7,a:0,b:0 }]);
     assert(svc::snapshot_text() == base);
     svc::refresh_snapshot("short",[]);
-    assert(svc::buffer.window.start == 0 && svc::snapshot_text() == "short");
+    assert(svc::snapshot_text() == "short" && svc::buffer.window.start == 0);
 }
 
 // Rebuild the reference index after editing near alternating ends.
@@ -118,7 +120,9 @@ fn shifted_rows() {
         if !lsp::valid_boundary(text,a) || !lsp::valid_boundary(text,b) { continue; }
         fresh.append(text[b..]);
         if !lsp::valid_boundary(fresh,a) || !lsp::valid_boundary(fresh,end) { continue; }
-        assert(lsp::patch_rows(text,fresh,starts,a,b,end));
+        var count = starts.len;
+        assert(lsp::patch_rows(text,starts,count,[hx::Edit { a,b,a,end }],fresh));
+        starts.pop_n(starts.len-count);
         let bias = lsp::row_shift(starts);
         if bias > 0 { right = true; }
         if bias < 0 { left = true; }
@@ -186,11 +190,18 @@ fn distant_changes() {
             }
             text.append(base[pos..]);
             svc::refresh_snapshot(text,edits,sample);
-            assert(svc::buffer.window.start == hx::FRONT_BYTES+edits[1].end-edits[1].b);
+            if turn%2 == 0 {
+                // Undo the edits before any reader applied them.
+                svc::refresh_snapshot(base,inverse,sample);
+                check_lines(base,sample);
+                assert(svc::buffer.window.start == hx::FRONT_BYTES);
+                continue;
+            }
             check_lines(text,sample);
+            assert(svc::buffer.window.start == hx::FRONT_BYTES+edits[1].end-edits[1].b);
             svc::refresh_snapshot(base,inverse,sample);
-            assert(svc::buffer.window.start == hx::FRONT_BYTES);
             check_lines(base,sample);
+            assert(svc::buffer.window.start == hx::FRONT_BYTES);
         }
     }
 }

@@ -10,6 +10,7 @@ import platform.linux;
 import lsp_types.lib;
 import core.selection;
 import core.diff;
+import core.transaction;
 
 struct Document {
     text: const u8[:],
@@ -98,54 +99,68 @@ fn first_row_after(starts: const i64[:], byte: i64) -> i64 {
     a
 }
 
-// A validated edit cannot split a CRLF on either side. Its replaced
-// starts therefore lie in (start, old_end]. All subsequent rows shift
-// by the same number of bytes, even when the replacement adds lines.
-// For a right-to-left pair of patches, the first replacement comes from
-// new_start in the final text but is still at start in the partial index.
-fn patch_rows(old: const u8[:], text: const u8[:], starts: i64[>..]&,
-              start: i64, old_end: i64, end: i64, compact_at: i64 = 0, new_start: i64 = -1) -> bool {
-    if starts.len == 0 { return false; }
-    let first = first_row_after(starts,start);
-    let past = first_row_after(starts,old_end);
-    let src = if new_start < 0 { start } else { new_start };
-    let shift = end-src-(old_end-start);
+// Changes a shared offset for all rows, where that leaves the longest
+// run of rows between two edits alone.
+fn shift_rows(starts: i64[>..]&, count: i64, edits: const hx::Edit[:], rows: const hx::Edit[:]) {
+    var bias = row_shift(starts);
+    var moved = 0;
+    if starts[0] >= 0 && count >= 4096 {
+        var shift = 0;
+        var longest = rows[0].start-1;
+        for op,i in edits {
+            shift += op.b-op.a-(op.end-op.start);
+            let run = (if i+1 < rows.len { rows[i+1].start } else { count })-rows[i].end;
+            if run > longest && abs(bias+shift) < (1<<40) { longest = run; moved = shift; }
+        }
+        bias += moved;
+        starts[0] = if bias < 0 { -2*bias-1 } else { 2*bias };
+    }
+    var i = 1;
+    var shift = -moved;
+    for row,n in rows {
+        let past = row.start+(i-(if n > 0 { rows[n-1].end } else { 1 }));
+        if shift != 0 { for j in i..past { starts[j] += shift; } }
+        for j in past..past+row.b-row.a { starts[j] -= bias; }
+        i = past+row.b-row.a;
+        shift += edits[n].b-edits[n].a-(edits[n].end-edits[n].start);
+    }
+    if shift != 0 { for j in i..count { starts[j] += shift; } }
+}
+
+// Entries are added and removed only past COUNT, so that slices of the
+// index stay valid. A validated edit cannot split a CRLF on either side.
+// Its replaced starts therefore lie in (start, end]. Insertions come from
+// DATA and OLD is the text before all edits.
+fn patch_rows(old: const u8[:], starts: i64[>..]&, count: i64&, edits: const hx::Edit[:], data: const u8[:],
+              compact_at: i64 = 0) -> bool {
+    if count == 0 || edits.len == 0 { return count > 0; }
+    var rows: hx::Edit[>..] = [];
+    var fresh: i64[>..] = [];
+    var breaks = false;
+    var shift = 0;
+    for op in edits {
+        let a = fresh.len;
+        row_breaks(data[..op.b],op.a,op.b) { at => fresh.push(at-op.a+op.start+shift) };
+        let first = first_row_after(starts[..count],op.start);
+        rows.push(hx::Edit { start:first, end:first_row_after(starts[..count],op.end), a:a, b:fresh.len });
+        if starts[0] < 0 { row_breaks(old[..op.end],op.start,op.end) { at => breaks = true; }; }
+        shift += op.b-op.a-(op.end-op.start);
+    }
+    var delta = 0;
+    for row in rows { delta += row.b-row.a-(row.end-row.start); }
     if starts[0] < 0 {
         // Keep the stride unless a newline in a sampled region changed.
-        var breaks = false;
-        row_breaks(old,start,old_end) { at => breaks = true; };
-        row_breaks(text,src,end) { at => breaks = true; };
-        if breaks { return false; }
-        if shift != 0 { for i in first..starts.len { starts[i] += shift; } }
-        return true;
+        if breaks || fresh.len > 0 { return false; }
+        for &row in rows { row.end = row.start; }
+        delta = 0;
+    } else {
+        let budget = unix::document_limit()/8;
+        if count+delta > (if compact_at > 0 { min(compact_at,budget) } else { budget }) { return false; }
     }
-    let budget = unix::document_limit()/8;
-    let limit = if compact_at > 0 { min(compact_at,budget) } else { budget };
-    let room = limit - (starts.len - (past-first));
-    var rows: i64[>..] = [];
-    var overflow = false;
-    row_breaks(text,src,end) { at =>
-        if rows.len >= room { overflow = true; }
-        else { rows.push(at-src+start); }
-    };
-    if overflow { return false; }
-    let delta = rows.len - (past-first);
-    let n = starts.len;
-    if delta > 0 { starts.resize(n+delta,0); }
-    if delta != 0 && past < n { starts[past+delta..n+delta].move_from(starts[past..n]); }
-    if delta < 0 { starts.pop_n(-delta); }
-    var bias = row_shift(starts);
-    if shift != 0 {
-        if starts.len >= 4096 && first-1 < n-past && abs(bias+shift) < (1<<40) {
-            bias += shift;
-            starts[0] = if bias < 0 { -2*bias-1 } else { 2*bias };
-            for i in 1..first { starts[i] -= shift; }
-        } else {
-            for i in past+delta..starts.len { starts[i] += shift; }
-        }
-    }
-    if bias == 0 { starts[first..first+rows.len].move_from(rows); }
-    else { for p,i in rows { starts[first+i] = p-bias; } }
+    while starts.len < count+delta { starts.push(0); }
+    hx::move_gaps(starts[..],0,0,count,rows,fresh);
+    count += delta;
+    shift_rows(starts,count,edits,rows);
     true
 }
 

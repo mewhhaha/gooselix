@@ -453,7 +453,7 @@ fn filter_active() -> bool {
 
 fn change_filter(cursor: i64, waiting: bool = false) -> bool {
     if !filter_active() && !(waiting && menu.version == filter_version) { return false; }
-    if cursor <= 0 || cursor > snapshot_text().len || filter_version == buffer.version { return false; }
+    if cursor <= 0 || cursor > buffer.length || filter_version == buffer.version { return false; }
     let prefix = hx::fragment(snapshot_text(), completion::word_edit(snapshot_text(), cursor));
     if prefix.len == 0 ||
         (!starts_with(prefix, filter_text) && !starts_with(filter_text, prefix)) { return false; }

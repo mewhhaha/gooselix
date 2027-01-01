@@ -88,7 +88,7 @@ fn before_insert(ranges: const hx::Range[:], primary: i64, printable: bool) -> b
     if stops.len != ranges.len || stops.len == 0 { return false; }
     var previous = 0;
     for stop, i in stops {
-        if stop.anchor < previous || stop.head > snapshot_text().len { return false; }
+        if stop.anchor < previous || stop.head > buffer.length { return false; }
         if hx::lo(ranges[i]) != stop.anchor { return false; }
         if stop.head > stop.anchor && hx::hi(ranges[i]) != stop.head { return false; }
         previous = stop.head;
@@ -104,7 +104,7 @@ fn before_insert(ranges: const hx::Range[:], primary: i64, printable: bool) -> b
 }
 
 fn document() -> lsp::Document {
-    lsp::Document { snapshot_text(), buffer.starts, buffer.encoding }
+    lsp::Document { snapshot_text(), snapshot_rows(), buffer.encoding }
 }
 
 fn indentation(tab_width: i64, spaces: bool) {

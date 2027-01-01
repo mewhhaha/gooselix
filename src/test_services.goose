@@ -2680,7 +2680,7 @@ fn test_git_shifted_lines() {
         next.append(text[2..]);
         let old_len = svc::snapshot_text().len - (text.len - 2);
         svc::update_buffer("/file", next, "rust", "/", false, [diff::Change { 0, old_len, 0, extra.len }]);
-        assert(lsp::row_shift(svc::buffer.starts) == extra.len - 2);
+        assert(lsp::row_shift(svc::snapshot_rows()) == extra.len - 2);
         assert(svc::git_line_starts().len == 10001);
         hx::index_lines(next,svc::buffer.version);
         assert(svc::git_line_pos(0) == 0);
@@ -2690,7 +2690,7 @@ fn test_git_shifted_lines() {
             assert(svc::git_line_pos(2*i+2) == at+7);
             assert(svc::git_line_index(at+2) == 2*i);
             assert(svc::git_line_index(at+5) == 2*i+1);
-            assert(lsp::indexed_start(next,svc::buffer.starts,3*i+1) == at+2);
+            assert(lsp::indexed_start(next,svc::snapshot_rows(),3*i+1) == at+2);
             assert(dap::frame_position(next,2*i+1,0,-1,svc::buffer.version) == at+5);
         }
     }
@@ -6627,7 +6627,7 @@ fn test_transactions() {
         let n = if mode == lsp::OffsetEncoding.Utf8 { 4 } else if mode == lsp::OffsetEncoding.Utf16 { 2 } else { 1 };
         var body: u8[>..] = [];
         body.append("[{");
-        assert(lsp::changeset_to_changes(body, old, text, mode, svc::changes_since(before), svc::buffer.starts));
+        assert(lsp::changeset_to_changes(body, old, text, mode, svc::changes_since(before), svc::snapshot_rows()));
         body.append("}]");
         var nodes: json::WireNode[>..] = [];
         var bytes: u8[>..] = [];
