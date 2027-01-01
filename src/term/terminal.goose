@@ -379,6 +379,7 @@ fn can_batch_terminal_keys(e: const Editor&) -> bool {
 }
 
 fn process_input(e: Editor&, frame: tui::Frame&, input: TerminalEvents&, final: bool) -> bool {
+    svc::before_input();
     let deadline = clock_ns()+KEY_BATCH_NS;
     let batch = can_batch_terminal_keys(e);
     var events = 0;

@@ -127,6 +127,23 @@ fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd:
     }
 }
 
+// The terminal calls this before it handles input. The same work after an
+// edit would need a copy of the old text.
+fn before_input() {
+    send_edits();
+    if awaiting_completion() { let _ = hold_positions(); }
+    if annotated(buffer.path) { let _ = snapshot_rows(); }
+}
+
+// Preserve the last incremental transaction before another one replaces
+// it. Full synchronization still coalesces rapid edits.
+fn send_edits() {
+    if current_changes.len == 0 { return; }
+    for c in connections {
+        if c.client.sync_kind == 2 { send_changes(c); }
+    }
+}
+
 fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const u8[:],
         encoding_name: const u8[:] = "", editor_revision: i64 = -1, owner: i64 = -1, live: bool = false) {
     let changed = server_config_changed;
@@ -159,6 +176,7 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
             closed(file, policy);
         }
     } else {
+        send_edits();
         begin_transaction(text, false);
         if tracks_words(word_document()) { track_edit(word_document(),text); }
         if annotated(buffer.path) {
@@ -223,11 +241,7 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
             schedule_pull(c.client, c.wire, foreground, 250, true);
             schedule_details(c.client, c.wire, foreground, 250);
         }
-        if switched || !c.client.focused { continue; }
-        // The ranges of an incremental change refer to this text, which
-        // the next edit replaces. Full synchronization coalesces edits.
-        if c.client.sync_kind == 2 && current_changes.len > 0 { send_changes(c); }
-        else { event::schedule(c.client.changed, rpc::now(), 24); }
+        if !switched && c.client.focused { event::schedule(c.client.changed, rpc::now(), 24); }
     }
 }
 

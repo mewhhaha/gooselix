@@ -61,9 +61,23 @@ fn awaiting_completion() -> bool {
     false
 }
 
+// Each provider may use a different LSP character encoding.
+fn hold_positions() -> bool {
+    if pending_positions.len > 0 { return true; }
+    for c in connections {
+        for r in rpc::pending(c.wire) {
+            if !initial_request(r) { continue; }
+            var queue = CompletionQueue { provider: c.client.id, encoding: c.client.encoding, .. };
+            if !cursor_shifts(queue, r.cursor, true) { clear_positions(); return false; }
+            pending_positions.push(queue);
+            break;
+        }
+    }
+    true
+}
+
 // Preserve the positions the server saw when Insert text changes while
 // a response is pending. Deleting the trigger itself cancels the request.
-// Each provider may use a different LSP character encoding.
 fn stage_completion(cursor: i64, ranges: const hx::Range[:], primary: i64, view: i64) {
     if !awaiting_completion() && !path_work::active() { return; }
     if cursor < completion_request.trigger || view != completion_request.view ||
@@ -71,17 +85,7 @@ fn stage_completion(cursor: i64, ranges: const hx::Range[:], primary: i64, view:
         cancel_completion();
         return;
     }
-    if pending_positions.len == 0 {
-        for c in connections {
-            for r in rpc::pending(c.wire) {
-                if !initial_request(r) { continue; }
-                var queue = CompletionQueue { provider: c.client.id, encoding: c.client.encoding, .. };
-                if !cursor_shifts(queue, r.cursor, true) { cancel_completion(); return; }
-                pending_positions.push(queue);
-                break;
-            }
-        }
-    }
+    if !hold_positions() { cancel_completion(); return; }
     completion_edit.ranges.clear();
     completion_edit.ranges.append(ranges);
     completion_edit.primary = primary;
