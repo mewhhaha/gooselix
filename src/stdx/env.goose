@@ -4,6 +4,7 @@
 namespace path;
 import os;
 import core.chars;
+import core.search.classes;
 import stdx.path;
 
 fn expand_variables(text: const u8[:], out: u8[>..]&) {
@@ -51,7 +52,7 @@ fn expand_variables(text: const u8[:], out: u8[>..]&) {
             }
             if last == text.len { out.append(text[p..]); return; }
         } else {
-            while end < text.len && hx::char_is_word(hx::char_at(text, end)) {
+            while end < text.len && hxre::word_char(hx::char_at(text, end), false) {
                 end = hx::next_char(text, end);
             }
         }
