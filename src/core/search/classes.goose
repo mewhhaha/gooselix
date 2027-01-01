@@ -69,8 +69,10 @@ fn holds(predicate: i64, flags: i64, left: i64, right: i64) -> bool {
     // A byte expression can stop inside a scalar. A missing UTF-8
     // character is not a word character, but Unicode negative and
     // half-boundaries also require valid bytes on the tested side.
-    if (left & SIDE_INVALID) != 0 && (predicate == NOT_BOUNDARY || predicate == BEGIN_HALF) { return false; }
-    if (right & SIDE_INVALID) != 0 && (predicate == NOT_BOUNDARY || predicate == END_HALF) { return false; }
+    if (flags & ASCII) == 0 {
+        if (left & SIDE_INVALID) != 0 && (predicate == NOT_BOUNDARY || predicate == BEGIN_HALF) { return false; }
+        if (right & SIDE_INVALID) != 0 && (predicate == NOT_BOUNDARY || predicate == END_HALF) { return false; }
+    }
     let word = if (flags & ASCII) != 0 { SIDE_ASCII_WORD } else { SIDE_WORD };
     let a = (left & word) != 0;
     let b = (right & word) != 0;

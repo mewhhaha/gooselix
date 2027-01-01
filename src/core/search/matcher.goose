@@ -317,7 +317,7 @@ fn scan_nfa(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
             if at >= end || following > end { continue; }
             let byte = (op.flags & BYTE_MATCH) != 0;
             if !byte && text[at] >= 128 && scalar_end == at+1 { continue; }
-            if consumes(p,op,if byte { text[at] as i64 } else { ch }) {
+            if consumes(p,op,if byte { text[at] } else { ch }) {
                 let target = if byte { following } else { scalar_end };
                 let next = Thread { pc:op.next,start:thread.start,trail:thread.trail,until:target };
                 if target > following { m.queue.push(next); }

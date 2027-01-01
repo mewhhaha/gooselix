@@ -84,7 +84,7 @@ fn collect_changes(p: const Program&, looks: i64, changes: Change[>..]&) {
         var words: Interval[>..] = [];
         property_ranges(words,WORD,0x110000);
         for span in words {
-            if span.high > 128 { add_range(changes,max(128,span.low),span.high,test_key(-3)); }
+            if span.high > 128 { add_range(changes,max(128,span.low),span.high,test_key(-4)); }
         }
     }
 }
@@ -114,7 +114,7 @@ fn divide_scalars(p: const Program&, m: Machine&) {
         m.cut_classes.push(class as u16);
     }
     m.samples.append([-1,-1]);
-    m.sides.append([(SIDE_INVALID & m.looks) as u8,(SIDE_EDGE & m.looks) as u8]);
+    m.sides.append([SIDE_INVALID & m.looks,SIDE_EDGE & m.looks]);
     for &class,byte in m.classes {
         class = if byte < 128 { m.cut_classes[hx::table_index(m.cuts,byte)] } else { wide_class(m) as u16 };
     }
