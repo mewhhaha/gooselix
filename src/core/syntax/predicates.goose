@@ -12,8 +12,8 @@ import core.search.compiler;
 
 struct Step { kind: i64, id: i64 = -1, text: const u8[:] = "" }
 struct RawCapture {
-    id: i64, start: i64, end: i64, kind: const u8[:],
-    child_first: i64, child_end: i64, subtree: i64 = 1, omit: bool = false,
+    id: i64, start: i64, end: i64, kind: const u8[:], subtree: i64 = 1,
+    child_first: i64, child_end: i64, omit: bool = false,
     parent_start: i64 = 0, parent_subtree: i64 = -1,
 }
 struct Group {
@@ -232,9 +232,8 @@ fn matches(text: const u8[:], names: const u8[:][>..]&, patterns: Pattern[>..]&,
         let first = raw.len;
         for _ in count {
             var item = RawCapture { id: number(r), start: number(r), end: number(r),
-                                    kind: bytes(r),
+                                    kind: bytes(r), subtree: number(r),
                                     child_first: children.len, child_end: children.len, .. };
-            if ranked || parents { item.subtree = number(r); }
             if parents {
                 item.parent_start = number(r)+base;
                 item.parent_subtree = number(r);

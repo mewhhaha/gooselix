@@ -288,9 +288,9 @@ fn follows_empty(c: const sitter::TreeCursor&) -> bool {
     false
 }
 
-// A record has start, end, one-based parent, flags, type and field. The
-// flags stand for: named, has a child at the requested byte, an empty node
-// that a lookup finds, a node after an empty hidden one, has children.
+// A record has start, end, one-based parent, flags, subtree size, type and
+// field. The flags stand for: named, has a child at the requested byte, an
+// empty node that a lookup finds, a node after an empty hidden one, has children.
 fn put_node(root: sitter::Node, node: sitter::Node, parent: i64, field: i64, child_for_byte: bool, follows: bool) {
     let start = sitter::node_start(node);
     let end = sitter::node_end(forest, node);
@@ -305,6 +305,7 @@ fn put_node(root: sitter::Node, node: sitter::Node, parent: i64, field: i64, chi
     number(end - origin);
     number(parent);
     number(flags);
+    number(sitter::node_descendant_count(forest, node));
     string(sitter::node_type(forest, lang, node));
     string(language::field_name_for_id(lang, field));
 }
@@ -542,7 +543,7 @@ fn put_capture(capture: const query::Capture&, slot: i64) {
     number(node.position.bytes - origin);
     number(sitter::node_end(forest, node) - origin);
     string(sitter::node_type(forest, lang, node));
-    if by_capture(slot) { number(sitter::node_descendant_count(forest, node)); }
+    number(sitter::node_descendant_count(forest, node));
     if slot == RAINBOWS {
         let parent = sitter::node_parent(forest, lang, node);
         let missing = sitter::is_null(parent);

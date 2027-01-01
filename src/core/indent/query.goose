@@ -74,10 +74,11 @@ fn indent_flag(name: const u8[:]) -> i64 {
     return 0;
 }
 
-fn capture_node(nodes: const ts::Node[:], start: i64, end: i64) -> i64 {
-    var i = last_node_before(nodes,start);
-    while i >= 0 && nodes[i].start == start {
-        if nodes[i].end == end { return i; }
+// A node and its parent can share one range. Their sizes always differ.
+fn capture_node(nodes: const ts::Node[:], capture: const ts::Capture&) -> i64 {
+    var i = last_node_before(nodes,capture.start);
+    while i >= 0 && nodes[i].start == capture.start {
+        if nodes[i].end == capture.end && nodes[i].subtree == capture.subtree { return i; }
         i = nodes[i].parent;
     }
     return -1;
@@ -86,7 +87,7 @@ fn capture_node(nodes: const ts::Node[:], start: i64, end: i64) -> i64 {
 fn attach_capture(tree: IndentTree&, capture: const ts::Capture&, anchor: i64) {
     var flag = indent_flag(capture.name);
     if flag == 0 && capture.name != "align" { return; }
-    let i = capture_node(tree.nodes,capture.start,capture.end);
+    let i = capture_node(tree.nodes,capture);
     if i < 0 { return; }
     if tree.info[i].flags == 0 && tree.info[i].anchor < 0 { tree.changed.push(i); }
     if capture.header && (flag == INCREASE || flag == INDENT_ALWAYS) {
@@ -242,13 +243,27 @@ fn candidate_body(tree: const IndentTree&, prior: i64, pos: i64) -> i64 {
     return -1;
 }
 
+// The leaf that ends the last child before pos in the node at pos. A token
+// that the parser found missing at pos is such a leaf.
+fn preceding_leaf(tree: const IndentTree&, node: i64, pos: i64) -> i64 {
+    var i = last_node_before(tree.nodes,pos);
+    while i > node {
+        while tree.nodes[i].parent > node { i = tree.nodes[i].parent; }
+        if tree.nodes[i].parent == node && tree.nodes[i].end <= pos { break; }
+        i -= 1;
+    }
+    if i <= node { return -1; }
+    while tree.info[i].last >= 0 { i = tree.info[i].last; }
+    return i;
+}
+
 // Include the preceding leaf for @extend and a following sibling that
 // may have a header-scoped body. All enclosing ancestors intersect this span.
 fn query_indents_at(tree: IndentTree&, text: const u8[:], pos: i64, newline: bool) -> bool {
-    let prior = point_candidate(tree.nodes,pos);
+    let prior = preceding_leaf(tree,descendant(tree.nodes,pos,pos),pos);
     var first = pos;
     var past = pos+1;
-    if prior >= 0 && tree.nodes[prior].start < pos && tree.nodes[prior].end <= pos {
+    if prior >= 0 {
         first = max(0,tree.nodes[prior].end-1);
         if newline {
             let body = candidate_body(tree,prior,pos);
@@ -308,11 +323,9 @@ fn is_opaque_interior(text: const u8[:], pos: i64, revision: i64 = -1) -> bool {
 
 fn indent_start_node(tree: const IndentTree&, text: const u8[:], pos: i64, start: i64, newline: bool,
                      tab_width: i64, unit: i64) -> i64 {
-    let prior = point_candidate(tree.nodes,pos);
-    if prior < 0 || tree.nodes[prior].start == pos { return prior; }
-    var node = prior;
-    while node > 0 && tree.nodes[node].end <= pos { node = tree.nodes[node].parent; }
-    if prior == node { return node; }
+    let node = descendant(tree.nodes,pos,pos);
+    let prior = preceding_leaf(tree,node,pos);
+    if prior < 0 { return node; }
     if newline {
         let body = candidate_body(tree,prior,pos);
         if body >= 0 && (tree.info[body].flags & HEADER_SCOPE) != 0 { return body; }

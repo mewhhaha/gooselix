@@ -16,6 +16,7 @@ struct Node {
     after_empty: bool = false,
     has_children: bool = false,
     child_for_byte: bool = false, // branch requests only, for the current byte
+    subtree: i64 = 1, // all descendants and the node itself, also those not listed
     kind: u8[..96] = "",
     field: u8[..64] = "",
 }
