@@ -101,7 +101,7 @@ The tests need Python 3.11 or newer. Run a single suite by its path, as in `make
 | `make bench-words` | Compare serial and parallel word completion on 150,000 distinct words |
 | `make bench-cursor` | Time cursor rasterization, individual terminal frames and full playback clips |
 | `make bench-latency` | Measure terminal redraw time after individual inserts at the start and end of large files |
-| `make test-large` | Edit and verify a 96 MiB file on x86-64 or 32 MiB on AArch64, then exercise file, encoding and history limits on a reduced build |
+| `make test-large` | Edit and verify a 96 MiB file, then exercise file, encoding and history limits on a reduced build |
 | `make test-grammars` | Networked integration with four pinned grammars |
 | `make test-grammars-extended` | Networked integration with sixteen grammars, including injections and regex highlights |
 | `make test-grammars-all` | Build all 301 default grammars and check the full syntax corpus (network access and several GiB of disk space) |

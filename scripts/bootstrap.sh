@@ -2,7 +2,7 @@
 # Install the pinned Linux build tools under .tools without changing the user's PATH.
 set -eu
 goose=v2026.6-35
-wtime=v0.18.59
+wtime=v0.18.64
 tools=$(dirname -- "$(readlink -f -- "$0")")/../.tools
 
 # install REPO TAG ASSET SHA256 BINARY
@@ -40,4 +40,4 @@ asset=goose-to-wasm-$goose-linux-x64
 install goose-to-wasm "$goose" "$asset" \
     3031d5fd6b13976c18bf4c27ea1fca973a9f5c173fd15617305a548939081695 "$asset/bin/goosew"
 install wtime "$wtime" "wtime-aot-$wtime-x86_64-unknown-linux-gnu" \
-    c3d6761af1bf893e35b3472561c90de052fa955bb7d544d31615cef5c7e2bdec wtime-aot
+    f6e4558d54bc3c5685dcefefd57b246b3f464a2d158b866e3129b80c4e23aa08 wtime-aot

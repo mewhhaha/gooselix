@@ -17,7 +17,7 @@ endif
 BUILD := $(if $(filter $(ARCH),$(NATIVE)),build,build/$(ARCH))
 OPT ?= -O2
 # Sparse regions reserve virtual address space. Pages are committed on use.
-STACK_RESERVE ?= $(if $(filter aarch64,$(ARCH)),64M,1G)
+STACK_RESERVE ?= $(if $(filter aarch64,$(ARCH)),256M,1G)
 GOOSE_FLAGS = --target wasm-direct --wasm-memory64 --wasm-max-pages 16384 --wasm-sparse-stacks --wasm-stack-reserve $(STACK_RESERVE) $(OPT)
 HOST_FLAGS = --library --target wasm-direct --wasm-memory64 --wasm-max-pages 128 --wasm-fixed-regions --wasm-outline -O2
 # The linker would otherwise choose the instructions of this machine, and the
@@ -174,7 +174,7 @@ test-small:
 
 test: check test-registry test-small $(UNIT_RUNS) $(SUITES)
 
-LARGE_MIB ?= $(if $(filter aarch64,$(ARCH)),32,96)
+LARGE_MIB ?= 96
 test-limits:
 	$(MAKE) BUILD="$(BUILD)/small" STACK_RESERVE=16M all "$(BUILD)/small/test_services" "$(BUILD)/small/test_core_walk"
 	$(PYTHON) -B tests/workspace_trust.py --large --binary "$(BUILD)/small/test_core_walk"
