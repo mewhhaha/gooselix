@@ -178,7 +178,7 @@ fn render_popup(e: Editor&, f: tui::Frame&, anchor: tui::Cursor) {
         let a,b = svc::signature_parameter();
         let index,count = svc::signature_index();
         tui::signature_help(f,e.popup,syntax::language_name(e.docs[e.doc].language),
-                            a,b,index,count,e.popup_offset);
+                            a,b,index,count,e.popup_offset,svc::signature_label);
         if e.completion && !f.popup_attached { e.popup.clear(); }
     } else if e.popup_title == "Hover" {
         let index,count = svc::hover_index();

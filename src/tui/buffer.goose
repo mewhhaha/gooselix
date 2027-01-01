@@ -198,7 +198,7 @@ enum PopupKind { Hover, Signature, Shell, Variables, InvalidRegex }
 struct SignatureKey {
     maximum: i64 = 0, index_width: i64 = 0,
     active_start: i64 = -1, active_end: i64 = -1,
-    language_len: i64 = 0,
+    language_len: i64 = 0, label_len: i64 = -1,
 }
 struct PreparedSignature {
     key: SignatureKey = SignatureKey {},

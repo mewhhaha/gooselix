@@ -5,6 +5,7 @@ tuple to resize. No step shows the temporary directory. The files have no
 language, except in cases with grammars.
 """
 
+import json
 from pathlib import Path
 
 PROSE = (
@@ -95,6 +96,21 @@ def served(*steps, config="", **options):
     base = BASE.replace("lsp.enable = false\n", "")
     return {"files": SERVED, "config": base + config, "steps": list(steps),
             "languages": SERVER, "args": ["a.fk"], **options}
+
+
+def answered(answers, *steps, config="", **options):
+    """A buffer whose language server gives answers of the scenario itself."""
+    return served(*steps, config=config, languages=SERVER.replace('.py"', '.py", "answers.json"'),
+                  files={**SERVED, "answers.json": json.dumps(answers).encode()}, **options)
+
+
+def signatures(*labels, documentation=None, **answer):
+    extra = {} if documentation is None else {"documentation": documentation}
+    return {"textDocument/signatureHelp": {"signatures": [{"label": label, **extra} for label in labels], **answer}}
+
+
+def hover(markdown):
+    return {"textDocument/hover": {"contents": {"kind": "markdown", "value": markdown}}}
 
 
 def click(x, y, button=0):
@@ -553,4 +569,16 @@ clipboard-provider.custom.paste-primary = { command = "tee", args = ["prim"] }
     "words that the menu keeps": case(
         b"o", b"Al", b"\x18", b"P", b"s", ESC, b"o", b"'bet", b"\x18", b"a", b"\x7f", b"a", b"\x0e", ESC,
         files={"a.txt": b"Alps beta gamma\n"}),
+    "signature past the end of the list": answered(
+        signatures("f(a)", "g(b)", activeSignature=5), b"a", b"\x1bp", b"\x1bp", b"\x1bn", b"\x1bn", b"(", ESC),
+    "signatures without text": answered(signatures("", "f(\n  a,\n\n  b)", documentation=""), b"a", b"\x1bn", ESC),
+    "counter in a narrow signature popup": answered(
+        signatures(*["f(a)"] * 12, documentation="x " * 30), b"a", b"\x1bp", (12, 9), (12, 7), (12, 5), (5, 30),
+        size=(12, 14)),
+    "signature with an empty code block": answered(signatures("f(a)", documentation="```\n\n```"), b"a", ESC),
+    "blanks at the edge of a popup": answered(
+        {**hover("```\n" + "x" * 30 + " " * 12 + "def\n" + "x" * 36 + " \n" + "x" * 30 + "\u00a0" * 12 + "y\n"
+                 + "x" * 20 + " " * 50 + "z\n```"),
+         **signatures("f(a)", documentation="```\n" + "x" * 36 + " \n" + "ab" + " " * 60 + "\nz\n```")},
+        b" k", ESC, b"a", ESC, size=(18, 40)),
 }

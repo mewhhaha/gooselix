@@ -106,8 +106,10 @@ def diagnostics(mode):
 
 def main():
     source = sys.stdin.buffer
+    # A scenario can also bring its answers in a file of its workspace.
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
-    answers = {"control": CONTROL, "wide": WIDE, "bare": BARE}.get(mode, {})
+    answers = json.load(open(mode)) if mode.endswith(".json") else \
+        {"control": CONTROL, "wide": WIDE, "bare": BARE}.get(mode, {})
     while header := source.readline():
         while (line := source.readline()) != b"\r\n":
             header = line if line.lower().startswith(b"content-length") else header

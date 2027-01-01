@@ -23,7 +23,7 @@ fn signature_layout(f: Frame&, body: const u8[:], language: const u8[:], key: Si
             return cached.width;
         }
     }
-    let separator = find(body,"\n\n");
+    let separator = if key.label_len < 0 { find(body,"\n\n") } else { key.label_len };
     let label = if separator < 0 { body } else { body[..separator] };
     markdown_code(sig,f.theme,label,language);
     highlight_markdown(f,sig);
@@ -33,7 +33,7 @@ fn signature_layout(f: Frame&, body: const u8[:], language: const u8[:], key: Si
                                   style: get_style(f.theme,"ui.selection"), order: 0x7fffffff });
         sort(sig.spans) { a,b => a.start < b.start };
     }
-    if separator >= 0 { render_markdown(f,doc,body[separator+2..]); }
+    if separator >= 0 && separator < body.len { render_markdown(f,doc,body[separator+2..]); }
     // Both sections use Paragraph::required_size. Use their actual wrapped
     // widths, then reflow once more to fit the chosen popup rectangle.
     let label_width = wrap_text(sig.text,key.maximum,false,label_rows);
@@ -43,6 +43,7 @@ fn signature_layout(f: Frame&, body: const u8[:], language: const u8[:], key: Si
         let _ = wrap_text(sig.text,width,false,label_rows);
         let _ = markdown_rows(doc.text,width,doc_rows);
     }
+    if doc.text.len == 0 && doc.measured_rows > 0 { doc_rows.push(TextLine { start: 0, end: 0, .. }); }
     let size = body.len + language.len + sig.text.len + doc.text.len + bytes_of(sig.spans).len +
                bytes_of(doc.spans).len + bytes_of(label_rows).len + bytes_of(doc_rows).len;
     if size <= MAX_PAGE_BYTES && !sig.unfinished && !doc.unfinished {
@@ -70,7 +71,7 @@ fn signature_layout(f: Frame&, body: const u8[:], language: const u8[:], key: Si
 
 fn signature_help(f: Frame&, body: const u8[:], language: const u8[:],
                   active_start: i64 = -1, active_end: i64 = -1, index: i64 = 0,
-                  count: i64 = 1, half_pages: i64 = 0) {
+                  count: i64 = 1, half_pages: i64 = 0, label_len: i64 = -1) {
     if body.len == 0 { return; }
     let limit,draw = popup_limits(f,true,popup_border());
     if area(limit) == 0 { return; }
@@ -83,7 +84,7 @@ fn signature_help(f: Frame&, body: const u8[:], language: const u8[:],
     if count > 1 { format(counter,"(",index+1,"/",count,")"); }
     let extra = if count > 1 { counter.len+1 } else { 0 };
     let key = SignatureKey { language_len: language.len, maximum: maximum, index_width: extra,
-                             active_start: active_start, active_end: active_end };
+                             active_start: active_start, active_end: active_end, label_len: label_len };
     let width = if maximum == 0 { 0 } else { signature_layout(f,body,language,key,sig,doc,label_rows,doc_rows) };
     let divider = if doc_rows.len > 0 { 1 } else { 0 };
     let height = label_rows.len + divider + doc_rows.len + 2;
@@ -92,8 +93,8 @@ fn signature_help(f: Frame&, body: const u8[:], language: const u8[:],
     if area(a) == 0 { return; }
     let viewport = inner(a,Margin { horizontal: 1, vertical: 1 });
     let offset = popup_scroll(f,height,a.height,half_pages);
-    if offset == 0 && viewport.width >= extra && count > 1 && viewport.height > 0 {
-        let _ = set_string(f,right(viewport)-extra,viewport.y,counter,counter.len,style);
+    if offset == 0 && viewport.width > 1 && count > 1 && viewport.height > 0 {
+        let _ = set_string(f,max(viewport.x,right(viewport)-extra),viewport.y,counter,viewport.width-1,style);
     }
     paragraph(f,viewport,sig.text,label_rows,offset,style,sig.spans);
     if divider > 0 {
