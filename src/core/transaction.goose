@@ -97,6 +97,33 @@ fn reset(t: Transaction&) {
     t.failure = EditFailure.None;
 }
 
+// Text of edits which arrived out of order is apart in the arena. Copy it
+// to the end, or keep the two edits separate once the byte limit is reached.
+fn join_insertions(t: Transaction&, prev: Edit&, op: Edit) -> bool {
+    if op.a == op.b { return true; }
+    if prev.a == prev.b { prev.a = op.a; }
+    else if prev.b != op.a {
+        let size = prev.b-prev.a+op.b-op.a;
+        if t.budget.bytes >= 0 && size > t.budget.bytes-t.data.len { return false; }
+        if prev.b != t.data.len {
+            let first = prev.a;
+            prev.a = t.data.len;
+            copy_insertion(t,first,prev.b);
+        }
+        copy_insertion(t,op.a,op.b);
+        prev.b = t.data.len;
+        return true;
+    }
+    prev.b = op.b;
+    true
+}
+
+fn copy_insertion(t: Transaction&, start: i64, end: i64) {
+    let a = t.data.len;
+    t.data.resize(a+end-start,0);
+    t.data[a..].move_from(t.data[start..end]);
+}
+
 // Stable order is important when two selections paste at the same line
 // boundary. Coalesce intersecting deletions, reject ambiguous replacements.
 fn prepare(t: Transaction&, len: i64) -> bool {
@@ -127,9 +154,8 @@ fn prepare(t: Transaction&, len: i64) -> bool {
             // ChangeSet inserts before an adjacent deletion and coalesces
             // consecutive inserts. Shared gaps are inside the replacement,
             // so this also affects sticky endpoint mapping.
-            if prev.end == op.start && prev.b == op.a {
+            if prev.end == op.start && join_insertions(t,t.edits[n-1],op) {
                 t.edits[n-1].end = op.end;
-                t.edits[n-1].b = op.b;
                 offset += op.b-op.a-(op.end-op.start);
                 continue;
             }

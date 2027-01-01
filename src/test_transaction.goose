@@ -177,7 +177,8 @@ fn unordered_edits() {
         hx::change(t,start,start+1,"y");
     }
     assert(hx::prepare(t,text.len));
-    assert(t.edits.len == text.len);
+    // Helix sorts them first and merges them into one replacement.
+    assert(t.edits.len == 1);
     hx::apply_text(text,t);
     expected.resize(32768,'y');
     assert(text == expected);

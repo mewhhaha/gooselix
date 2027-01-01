@@ -76,6 +76,46 @@ fn selection(op: usize, code: &str, text: &str) -> Selection {
     }
 }
 
+fn edit_list(doc: &Rope, changes: &helix_core::ChangeSet, out: &mut impl Write) -> io::Result<()> {
+    for (from,to,insert) in changes.changes_iter() {
+        write!(out,"{}:{}:{};",doc.char_to_byte(from),doc.char_to_byte(to),insert.as_deref().unwrap_or(""))?;
+    }
+    Ok(())
+}
+
+fn edits(code: &str, text: &str, out: &mut impl Write) -> io::Result<()> {
+    use helix_core::{Assoc::*, Tendril, Transaction};
+    let mut parts = text.split('\x01');
+    let original = parts.next().unwrap();
+    let doc = Rope::from_str(original);
+    let at = |s: &str| doc.byte_to_char(s.parse().unwrap());
+    let mut fields = code.split('|');
+    let mut list: Vec<_> = fields.next().unwrap().split(';').map(|edit| {
+        let (a,b) = edit.split_once(':').unwrap();
+        let insert = parts.next().unwrap();
+        (at(a),at(b),(!insert.is_empty()).then(|| Tendril::from(insert)))
+    }).collect();
+    // helix-lsp sorts the edits of a server in the same way.
+    list.sort_by_key(|edit| edit.0);
+    let tx = Transaction::change(&doc,list.into_iter());
+    let mut buffer = doc.clone();
+    assert!(tx.apply(&mut buffer));
+    edit_list(&doc,tx.changes(),out)?;
+    let places: Vec<_> = fields.next().unwrap().split(',').map(at).collect();
+    for assoc in [Before,After,AfterSticky,BeforeSticky,BeforeWord,AfterWord] {
+        let mut mapped = places.clone();
+        tx.changes().update_positions(mapped.iter_mut().map(|pos| (pos,assoc)));
+        write!(out,"/")?;
+        for pos in mapped { write!(out,"{},",buffer.char_to_byte(pos))?; }
+    }
+    let ranges = selection(3,fields.next().unwrap(),original);
+    let ranges = ranges.map(tx.changes()).ensure_invariants(buffer.slice(..));
+    write!(out,"/{}",ranges.primary_index())?;
+    for r in &ranges { write!(out,";{},{}",buffer.char_to_byte(r.anchor),buffer.char_to_byte(r.head))?; }
+    write!(out,"/{buffer}/")?;
+    edit_list(&buffer,tx.invert(&doc).changes(),out)
+}
+
 #[allow(deprecated)]
 fn positions(op: usize, code: &str, text: &str, out: &mut impl Write) -> io::Result<()> {
     use helix_core::{coords_at_pos, graphemes::*, line_ending::*, pos_at_coords, pos_at_visual_coords};
@@ -225,6 +265,9 @@ fn main() -> io::Result<()> {
         } else if kind == "Q" {
             let (params,text) = rest.split_once('\t').unwrap();
             positions(n,params,text,&mut out)?;
+        } else if kind == "T" {
+            let (params,text) = rest.split_once('\t').unwrap();
+            edits(params,text,&mut out)?;
         } else if kind == "B" {
             let (params,text) = rest.split_once('\t').unwrap();
             batches(n,params,text,&mut out)?;

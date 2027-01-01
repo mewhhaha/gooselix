@@ -221,6 +221,50 @@ fn pairs(ch: i64, data: const u8[:], text: const u8[:], out: u8[>..]&) {
     format(out,ranges[0].anchor,",",ranges[0].head,":",buffer);
 }
 
+fn edit_list(t: const hx::Transaction&, out: u8[>..]&) {
+    for op in t.edits { format(out,op.start,":",op.end,":",t.data[op.a..op.b],";"); }
+}
+
+// Map positions and selections through edits which may arrive out of order.
+// Byte 1 separates the document and each inserted text.
+fn edits(data: const u8[:], text: const u8[:], out: u8[>..]&) {
+    let list,tail,_ = split_once(data,'|');
+    let places,selected,_ = split_once(tail,'|');
+    let doc,inserted,_ = split_once(text,1);
+    var rest = inserted;
+    var t = hx::Transaction {};
+    for edit in split(list,';') {
+        if edit.len == 0 { continue; }
+        let a,b,_ = split_once(edit,':');
+        let insert,next,_ = split_once(rest,1);
+        rest = next;
+        hx::change(t,number(a),number(b),insert);
+    }
+    assert(hx::prepare(t,doc.len));
+    edit_list(t,out);
+    for assoc in [hx::Assoc.Before,hx::Assoc.After,hx::Assoc.AfterSticky,
+                  hx::Assoc.BeforeSticky,hx::Assoc.BeforeWord,hx::Assoc.AfterWord] {
+        var m = hx::Mapping {};
+        out.push('/');
+        for place in split(places,',') {
+            if place.len > 0 { format(out,hx::map_endpoint(doc,t,m,number(place),assoc),","); }
+        }
+    }
+    var buffer: u8[>..] = [];
+    buffer.append(doc);
+    var ranges: hx::Range[>..] = [];
+    var primary = ranges_from(selected,ranges);
+    hx::ensure_invariants(doc,ranges,primary);
+    hx::apply_changes(buffer,ranges,primary,t);
+    format(out,"/",primary);
+    for r in ranges { format(out,";",r.anchor,",",r.head); }
+    var inverse = hx::Transaction {};
+    hx::invert(doc,t,inverse);
+    assert(hx::prepare(inverse,buffer.len));
+    format(out,"/",buffer,"/");
+    edit_list(inverse,out);
+}
+
 fn main() {
     var input: u8[>..] = [];
     var out: u8[>..] = [];
@@ -257,6 +301,7 @@ fn main() {
             else if kind == "O" { object(n,code,text,out); }
             else if kind == "Q" { positions(n,code,text,out); }
             else if kind == "B" { batches(n,code,text,out); }
+            else if kind == "T" { edits(code,text,out); }
             else if kind == "S" { selection(n,code,text,out); }
             else if kind == "C" { comments(n,code,text,out); }
             else if kind == "P" { pairs(n,code,text,out); }
