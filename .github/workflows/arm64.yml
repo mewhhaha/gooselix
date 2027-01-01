@@ -6,26 +6,30 @@ permissions:
   contents: read
 jobs:
   build:
+    strategy: { matrix: { arch: [aarch64, x86_64] } }
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - run: make bootstrap
       - name: Cross-compile the editor and its test programs
         run: |
-          make -j4 ARCH=aarch64 BUILD=build all build/xtask \
-            $(make -s ARCH=aarch64 BUILD=build --eval='print-tests: ; @echo $(TESTS)' print-tests)
-          make ARCH=aarch64 BUILD=build/small STACK_RESERVE=16M all
+          make -j4 ARCH=${{ matrix.arch }} BUILD=build all build/xtask \
+            $(make -s ARCH=${{ matrix.arch }} BUILD=build --eval='print-tests: ; @echo $(TESTS)' print-tests)
+          make ARCH=${{ matrix.arch }} BUILD=build/small STACK_RESERVE=16M all
           tar czf ../tree.tgz .
           mv ../tree.tgz .
       - uses: actions/upload-artifact@v4
-        with: { name: tree, path: tree.tgz, retention-days: 1, compression-level: 0 }
+        with: { name: "tree-${{ matrix.arch }}", path: tree.tgz, retention-days: 1, compression-level: 0 }
   test:
     needs: build
-    runs-on: ubuntu-24.04-arm
+    strategy:
+      fail-fast: false
+      matrix: { arch: [aarch64, x86_64] }
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 60
     steps:
       - uses: actions/download-artifact@v4
-        with: { name: tree }
+        with: { name: "tree-${{ matrix.arch }}" }
       - run: mkdir work && tar xzf tree.tgz -C work
       - run: uname -a; nproc; python3 --version; id
       - name: Test
