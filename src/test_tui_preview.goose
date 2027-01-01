@@ -349,7 +349,7 @@ fn multi_line_preview() {
         tui::snapshot(f,f.bounds,out);
         assert(find(out,"(running) 2/15") >= 0);
         assert(find(out," > src/main.rs:2") >= 0 && find(out,"path") >= 0);
-        assert(tui::picker_page(tui::overlaid(f.bounds),true) == f.list_area.height);
+        assert(tui::picker_page(tui::overlaid(f.bounds),"",true) == f.list_area.height);
         assert(tui::item_at(f,4,3) < 0 && tui::item_at(f,4,4) == 0);
         assert(tui::cell_at(f,1,3).style.bg == 0x110011);
         assert(tui::cell_at(f,4,3).style.fg == (if cursor > 0 { 0x123456 } else { 0x654321 }));

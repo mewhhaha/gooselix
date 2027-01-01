@@ -96,6 +96,9 @@ fn prompt_history(e: Editor&, direction: i64) -> bool {
         cancel_regex_preview(e);
         restore_prompt_ranges(e);
         restore_prompt_view(e);
+    } else {
+        if is_goto_command(e.prompt) { cancel_goto(e); }
+        e.prompt_theme.clear();
     }
     let entry = reg::stored(e.registers,id);
     var values = reg::Values {};
@@ -242,13 +245,17 @@ fn prompt_key(e: Editor&, key: const u8[:]) {
     }
     if key == "C-r" {
         e.prompt_register = true;
+        // The selected row stays, now in the list of registers.
+        let selected = e.prompt_complete;
         update_prompt(e);
         register_labels(e);
+        e.prompt_complete = selected;
         return;
     }
     if key == "C-s" {
         let _ = regex_preview_tick(e,0);
         let word = hx::textobject_word(active_text(e),e.ranges[e.primary],false,false);
+        if word.anchor == word.head { return; }
         line::replace(e.prompt,e.prompt_pos,e.prompt_pos,e.prompt_pos,hx::fragment(active_text(e),word));
         update_prompt(e);
         return;
@@ -262,8 +269,8 @@ fn prompt_key(e: Editor&, key: const u8[:]) {
     }
     if key == "up" || key == "C-p" { if !prompt_history(e,1) { return; } }
     else if key == "down" || key == "C-n" { if !prompt_history(e,-1) { return; } }
+    else if line::travel(e.prompt,e.prompt_pos,key) { return; }
     else {
-        let before = e.prompt.len;
         if !line::edit(e.prompt,e.prompt_pos,key,!e.prompt_register) {
             // Ctrl-r installs a one-shot character handler. Bound actions
             // like Ctrl-b still run without consuming the next character.
@@ -274,7 +281,7 @@ fn prompt_key(e: Editor&, key: const u8[:]) {
             var values = reg::Values {};
             read_register(e,ch,values,1);
             line::replace(e.prompt,e.prompt_pos,e.prompt_pos,e.prompt_pos,reg::get(values,0));
-        } else if e.prompt.len == before { return; }
+        }
     }
     e.prompt_options.clear();
     e.prompt_complete = -1;

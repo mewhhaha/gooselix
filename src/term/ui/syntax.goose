@@ -101,7 +101,7 @@ fn lexer(queries: captures::Index&, path: const u8[:], text: const u8[:],
 }
 
 fn token_style(f: Frame&, start: i64, end: i64, scope: const u8[:]) {
-    if scope.len == 0 || end <= start { return; }
+    if scope.len == 0 || end <= start || (protocol.uncolored && !starts_with(scope,"rainbow.")) { return; }
     let style = get_style(f.theme,scope);
     if style == (Style {}) { return; }
     let n = f.syntax_spans.len;

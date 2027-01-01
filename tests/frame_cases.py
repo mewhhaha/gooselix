@@ -85,8 +85,9 @@ THEMES = {
 }
 
 
-def case(*steps, config="", files=FILES, **options):
-    return {"files": files, "config": BASE + config, "steps": list(steps), **options}
+def case(*steps, config="", files=FILES, theme="", **options):
+    top = f'theme = "{theme}"\n' if theme else ""
+    return {"files": files, "config": top + BASE + config, "steps": list(steps), **options}
 
 
 def served(*steps, config="", **options):
@@ -110,6 +111,13 @@ def release(x, y, button=0):
 
 DOWNWARD, UPWARD, DRAG = 65, 64, 32
 SMEAR = "[editor.cursor-smear]\nenabled = true\nduration = 60\n"
+TINY = [(1, 80), (3, 80), (4, 80), (6, 80), (7, 80), (3, 4), (6, 3), (12, 5), (2, 3)]
+TINY_KEYS = [b":w", ESC, b" ", ESC, b" e", ESC, b" b", ESC, b"/al", ESC, b"z", ESC, b":echo hi\r"]
+GOOD_THEME = """"ui.selection" = { bg = "blue" }
+string = "green"
+constant = "red"
+punctuation = "yellow"
+"""
 
 FILE_PICKER = (
     b" f", DOWN, DOWN, DOWN, b"\x10", b"\x04", b"\x15", b"\x1b[F", b"\x1b[H", b"txt", b" !a",
@@ -428,4 +436,45 @@ clipboard-provider.custom.paste-primary = { command = "tee", args = ["prim"] }
         b"x\x03", b"%=", b":tree-sitter-scopes\r", b":tree-sitter-layers\r", b":tree-sitter-subtree\r",
         b":tree-sitter-highlight-name\r", files={"a.fk": b"one {\n  two(\"three)\")\n}\n"}, args=["a.fk"],
         languages=UNPARSED + PLAIN_JSON),
+    **{f"tiny windows{' with a tab bar' * bool(tabs)}{' and splits' * bool(splits)}": case(
+        *splits, *[step for size in TINY for step in [size, *TINY_KEYS]],
+        config=f'bufferline = "{"always" if tabs else "never"}"\n')
+       for tabs in (False, True) for splits in ((), (b"\x17s", b"\x17v", b"\x17s"))},
+    "wide characters at the edges": case(
+        b"\"", ESC, b" ", ESC, b"g", ESC, b" f", ESC, b" b", ESC, (24, 81), b" ", ESC, b" f", ESC, b" b", ESC, b"mi", ESC,
+        (23, 72), b" e", ESC, "%s漢\r".encode(), b"g", ESC, b" ", b"/", files={
+            "a.txt": "".join(" " * (i % 2) + "漢字かな混じり文" * 9 + "\n" for i in range(30)).encode(),
+            "漢" * 18 + ".txt": b""}, args=["a.txt", "漢" * 18 + ".txt"],
+        config='statusline.right = ["file-name", "mode"]\nstatusline.center = ["file-name"]\n'),
+    "mouse without an effect": case(
+        click(60, 23), click(20, 24), press(20, 24, UPWARD), release(20, 5), click(3, 5), click(12, 5, 3), b"\x17v",
+        click(41, 7), press(60, 6, DOWNWARD), b"v", click(41, 9), ESC, b"i", click(12, 2, 2), b"l", ESC),
+    "mouse paste register": case(
+        b'v3l"ay', ESC, b"wv2ly", ESC, click(12, 4, 1), b"u", click(12, 5, 9), b"u", b"\x17v", click(60, 6, 9),
+        click(60, 1, 1), b"%", click(20, 3, 9), b"u", config='mouse-yank-register = "a"\n'),
+    "no lines per scroll": case(
+        b"8j", press(12, 4, DOWNWARD), b"20j", b"zt", press(12, 4, UPWARD), press(12, 4, DOWNWARD), b"\x17v",
+        press(5, 4, UPWARD), press(60, 4, DOWNWARD), config="scroll-lines = 0\nsoft-wrap.enable = true\n"),
+    "two escapes": case(
+        b"v2l", b"\x1b\x1b", b"v2l", b"\x1b\x1b[B", b"ix", b"\x1b\x1b", b":", b"\x1b\x1b", b"\x1b[27;5;120~", b"\x1b[E",
+        b"\x1b[1;2Z", b"\x1bOE", b"j"),
+    "scratch buffer commands": case(
+        b" d", ESC, b" D", ESC, b":lang \t", ESC, b":set-language \x1b[Z", ESC, click(3, 1), b"ga", b"gf", b":o b.txt\r",
+        b":o docs/\r", b"..", ESC, b" b", DOWN, ESC, args=[]),
+    "buffer picker order": case(
+        b":o b.txt\r", b":o crlf.txt\r", b":o empty.txt\r", b"ga", b" b", ESC, b":b a.txt\r", b" b", DOWN, b"\r",
+        b"\x17v", b":o docs/readme.txt\r", b"\x17w", b" b", ESC, b":bc\r", b" b", b"zz", ESC),
+    "prompt keys": case(
+        b":o b", b"\t", b"\x1b[Z", b"\x04", b"\x0b", b"\x1bd", b"\t", b"\x01", b"\x7f", b"\x17", b"\x15", ESC,
+        b"v3ly", ESC, b":echo ", b"\t", b"\x12", b'"', b"\x13", b"\x01", b"\x13", ESC, b"$a", b":\x13", ESC,
+        b":theme a", b"\t", b"\x10", ESC, b":goto 9", b"\x10", b"0", ESC, b"/four", b"\x10", b"\x0e", ESC),
+    "pages of a resized picker": case(
+        b" f", b"\x04", (12, 80), b"\x04", b"\x15", b"\x1b[6~", b"\x1b[F", (30, 100), b"\x15", ESC, b" '", b"\x04",
+        ESC, b" ?", b"\x04", b"\x04", (12, 80), b"\x15", ESC,
+        files={"a.txt": PROSE, **{f"d{i % 3}/file_{i:02}.txt": b"x\n" * i for i in range(40)}}),
+    "theme without a selection": parsed(
+        b"vj", ESC, b":theme\r", b"/a(b|c)", ESC, b":theme good", ESC, b":theme bad", ESC, b":config-reload\r",
+        b":theme good\r", b"j", b":theme bad\r", b":config-reload\r",
+        b":theme\r", b" f", b"a.json", ESC, themes={"bad": '"ui.text" = "white"\n', "good": GOOD_THEME},
+        theme="bad"),
 }

@@ -185,6 +185,7 @@ fn publish(e: Editor&, c: Config&, settings: const u8[:], project: const trust::
     clear_status(e);
     apply_profiles(e,profiles,read_editor_config);
     validate_theme(e);
+    tui::protocol.reread = reload;
     configure_workspaces(e,state,project.languages);
     if state == trust::Status.Stale && !e.local_trust && (e.doc < 0 || workspace_of(e,e.doc) == e.root) {
         message(e,STALE_WORKSPACE);

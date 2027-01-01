@@ -21,8 +21,8 @@ import term.ui.color;
 
 fn right_border(f: Frame&, a: Rect) {
     if right(a) >= f.bounds.width { return; }
-    let border = patch(f.background,get_style(f.theme,"ui.window"));
-    for y in a.y..bottom(a) { put(f,right(a),y,"│",1,border); }
+    let border = get_style(f.theme,"ui.window");
+    for y in a.y..bottom(a) { put(f,right(a),y,"│",1,patch(cell_at(f,right(a),y).style,border)); }
 }
 
 fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
@@ -30,7 +30,7 @@ fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
              mode: const u8[:], modified: bool, focused: bool, opts: const Options&,
              absolute_path: const u8[:] = "") {
     let a = intersection(area, f.bounds);
-    if a.width <= 0 || a.height <= 0 {
+    if a.width <= 0 {
         // A pane without room for text still separates its neighbors.
         if area.width == 0 { right_border(f,area); }
         clear_decorations(f);
@@ -130,7 +130,8 @@ fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
     right_border(f,a);
     let first = if ranges.len > 0 { clamp(hx::lo(ranges[index]),0,text.len) } else { 0 };
     let past = if ranges.len > 0 { clamp(hx::hi(ranges[index]),0,text.len) } else { 0 };
-    statusline(f,vp.cache.selection,rect(a.x,bottom(a)-1,a.width,1),path,mode,modified,
+    // A pane without any height still has a statusline, over its neighbors.
+    statusline(f,vp.cache.selection,rect(a.x,max(a.y,bottom(a)-1),a.width,1),path,mode,modified,
         focused,vp.cache.row,vp.cache.raw_column,ranges.len,index,opts,lines,text,absolute_path,first,past);
     clear_decorations(f);
 }

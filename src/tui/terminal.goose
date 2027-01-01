@@ -10,7 +10,6 @@ import tui.backend.protocol;
 
 fn invalidate(f: Frame&) {
     f.force_clear = true;
-    f.theme.name.clear();
     clear_cache(f.native_cache);
 }
 
@@ -40,6 +39,7 @@ fn start_update(out: u8[>..]&) {
 
 fn end_frame(f: Frame&, out: u8[>..]&) {
     update_protocol(out,f.background.bg);
+    cover_cells(f);
     let full = f.force_clear || f.previous.len != f.cells.len;
     let now = clock_ns();
     let changed = observe(f.graphics,f.cursor_target,now);

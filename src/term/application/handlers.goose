@@ -256,7 +256,7 @@ fn service_tick(e: Editor&) -> bool {
     }
     if e.completion_due >= 0 && clock_ns() >= e.completion_due {
         e.completion_due = -1;
-        if e.mode == Mode.Insert && !e.completion && e.prompt_kind.len == 0 && e.picker.len == 0 {
+        if trigger_ready(e) {
             let _ = invoke_service(e,"auto_completion","");
             return true;
         }

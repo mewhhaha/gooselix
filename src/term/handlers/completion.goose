@@ -18,6 +18,7 @@ fn trigger_completion(e: Editor&) {
     if svc::completion_character(at) {
         svc::cancel_completion();
         e.completion_pos = at;
+        e.completion_view = e.tree.focus;
         e.completion_due = clock_ns()+5000000;
         e.completion_fast = true;
         return;
@@ -26,9 +27,16 @@ fn trigger_completion(e: Editor&) {
     if e.completion_due < 0 {
         if svc::awaiting_completion() || svc::awaiting_local_completion() { return; }
         e.completion_pos = at;
+        e.completion_view = e.tree.focus;
         e.completion_fast = false;
     }
     delay_completion(e);
+}
+
+// Only the mouse moves the cursor without canceling the trigger.
+fn trigger_ready(e: const Editor&) -> bool {
+    e.mode == Mode.Insert && !e.completion && e.prompt_kind.len == 0 && e.picker.len == 0 &&
+    e.tree.focus == e.completion_view && cursor(e) >= e.completion_pos
 }
 
 fn delay_completion(e: Editor&) {

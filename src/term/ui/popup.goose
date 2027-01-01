@@ -34,6 +34,7 @@ fn markdown_box(f: Frame&, a: Rect, title: const u8[:], doc: const Markdown&, ha
     f.popup_area = a;
     if area(a) == 0 { return; }
     let style = popup_style(f);
+    erase_edges(f,a);
     var content = a;
     if title.len != 0 && a.height >= 4 && a.width >= 5 {
         content = bordered(f,a,title,style,patch(style,get_style(f.theme,"ui.text.focus")));
@@ -92,6 +93,7 @@ fn popup_panel(f: Frame&, width: i64, height: i64, prefer_above: bool,
     f.popup_kind = kind;
     f.popup_attached = true;
     f.popup_area = a;
+    erase_edges(f,a);
     if border { return bordered(f,a,"",style,style); }
     fill(f,a,style);
     a

@@ -17,6 +17,7 @@ import view.writes;
 import view.workspace;
 import view.register;
 import term.args;
+import term.picker;
 import term.commands.windows;
 import term.commands.options;
 import term.commands.movement;
@@ -253,9 +254,9 @@ fn typed_files(e: Editor&, name: const u8[:], args: const reg::Values&, format_o
             if path::directory(path_name) {
                 // In Helix directory callbacks are pushed on the compositor
                 // after the other files have opened. Retain the split action.
-                e.pending_directories.push(0);
-                e.pending_directories.append(path_name);
-                e.directory_split = split;
+                var directory: u8[>..] = [];
+                path::expand_tilde(file,directory);
+                queue_directory(e,directory,split,false);
                 continue;
             }
             if !resolve_pending_path(e,path_name) { break; }

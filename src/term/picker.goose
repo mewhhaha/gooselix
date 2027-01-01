@@ -31,6 +31,14 @@ import lsp.commands;
 import lsp.last_menu;
 import lsp.symbols;
 
+// Compositor::push measures the page for PageUp and PageDown. A terminal
+// that is resized later does not change it.
+fn measure_page(e: Editor&) {
+    if e.headless { return; }
+    let screen = tui::rect(0,0,e.tree.area.width,tui::bottom(e.tree.area)+1);
+    e.picker_page = tui::picker_page(tui::overlaid(screen),e.title,e.picker == "global_search");
+}
+
 fn picker_begin(e: Editor&, kind: const u8[:], title: const u8[:]) {
     cancel_scan();
     pick::cancel_preview();
@@ -53,6 +61,7 @@ fn picker_begin(e: Editor&, kind: const u8[:], title: const u8[:]) {
     e.popup_over = false;
     e.title.clear();
     e.title.append(title);
+    measure_page(e);
     e.picker_reg = e.register;
     if kind == "service" && title == "Syntax workspace symbols" {
         e.picker_reg = if e.request_reg >= 0 { e.request_reg } else { '/' };
@@ -64,6 +73,7 @@ fn picker_begin(e: Editor&, kind: const u8[:], title: const u8[:]) {
     e.picker_total = 0;
     e.picker_split = 0;
     e.picker_default = 0;
+    e.picker_unmatched = false;
     e.picker_root.clear();
     e.choices.clear();
     e.query.clear();
@@ -367,7 +377,7 @@ fn picker_preview(e: Editor&) {
         e.preview_last_line = c.last_row;
         id = c.doc;
     }
-    if id < 0 && file.len > 0 { id = document_id(e,file); }
+    if id < 0 && file.len > 0 && !e.picker_unmatched { id = document_id(e,file); }
     if id < 0 && file.len == 0 { pick::cancel_preview(); return; }
     if id >= 0 {
         pick::cancel_preview();
@@ -399,14 +409,27 @@ fn file_picker(e: Editor&, directory: const u8[:], explorer: bool) {
     let _ = advance_picker(e,e.headless);
 }
 
+// Helix compares paths without normalizing them. The rows of a picker on a
+// relative directory therefore never show the text of an open document.
+fn queue_directory(e: Editor&, directory: const u8[:], split: i64, relative: bool) {
+    let absolute = !relative && starts_with(directory,"/") &&
+                   find(directory,"/../") < 0 && !ends_with(directory,"/..");
+    e.pending_directories.push(0);
+    e.pending_directories.push(if absolute { '=' } else { '~' });
+    e.pending_directories.append(directory);
+    e.directory_split = split;
+}
+
 fn next_directory(e: Editor&) {
     while e.picker.len == 0 && e.pending_directories.len > 0 {
         let start = path::last_separator(e.pending_directories,0);
         var directory: u8[>..] = [];
-        directory.append(e.pending_directories[start+1..]);
+        let unmatched = e.pending_directories[start+1] == '~';
+        directory.append(e.pending_directories[start+2..]);
         e.pending_directories.pop_n(e.pending_directories.len-start);
         file_picker(e,directory,false);
         e.picker_default = e.directory_split;
+        e.picker_unmatched = unmatched;
     }
 }
 
@@ -653,6 +676,7 @@ fn picker_command(e: Editor&, cmd: const u8[:]) -> bool {
         e.picker.append(e.last_picker);
         e.title.clear();
         e.title.append(e.last_title);
+        measure_page(e);
         e.preview_index = -1;
         if e.picker_published < e.choices.len { publish_rows(e,true); }
     } else { return false; }

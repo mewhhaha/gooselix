@@ -159,6 +159,7 @@ struct RenderEntry {
     cursor: Cursor,
     target: CursorTarget,
     wake: bool,
+    overlapped: bool,
 }
 
 // Fixed per-item payload bounds keep 512 metadata records plus the
@@ -260,6 +261,9 @@ root struct Frame {
     picker_rows: RowCache = RowCache {},
     theme: Theme = Theme {},
     requested: u8[..256] = "",
+    // The theme that a canceled preview returns to.
+    settled: Theme = Theme {},
+    previewing: bool = false,
     protocol_epoch: i64 = -1,
     background: Style = Style {},
     base: Style = Style {},
@@ -307,6 +311,8 @@ root struct Frame {
     popup_kind: PopupKind = PopupKind.Hover,
     popup_attached: bool = false,
     cells: Cell[>..] = [],
+    // Some glyph covers a cell that something else was drawn into.
+    overlapped: bool = false,
     glyphs: u8[>..] = [],
     previous: Cell[>..] = [],
     prev_glyphs: u8[>..] = [],
@@ -427,7 +433,41 @@ fn frame_layout(f: Frame&, layout: const Layout&, data: const u8[:]) {
     f.layout_revision = layout.revision;
 }
 
-fn begin_frame(f: Frame&, cols: i64, rows: i64, theme_name: const u8[:]) {
+// Editor::set_theme_preview keeps the first theme it replaces in memory.
+fn end_preview(f: Frame&) {
+    if !f.previewing { return; }
+    copy_theme(f.theme,f.settled);
+    f.previewing = false;
+    protocol.uncolored = false;
+}
+
+// Application::load_configured_theme and Editor::set_theme. A theme without
+// `ui.selection` leaves the theme in use alone. The syntax loader that came
+// with the configuration then has no scopes and highlights nothing.
+fn configure_theme(f: Frame&, name: const u8[:], preview: bool) {
+    if !preview && f.previewing && !protocol.reread { end_preview(f); return; }
+    if f.theme.name == name && name.len != 0 && !protocol.reread && !protocol.uncolored &&
+       (true_color() || is_16_color(f.theme)) { return; }
+    var fresh = Theme {};
+    var err: u8[>..] = [];
+    if !read_named_theme(fresh,name,err) || (!true_color() && !is_16_color(fresh)) {
+        let _ = read_named_theme(fresh,if true_color() { "default" } else { "base16_default" },err);
+    }
+    if selectable(fresh) {
+        if preview && !f.previewing { copy_theme(f.settled,f.theme); }
+        f.previewing = preview;
+        copy_theme(f.theme,fresh);
+        protocol.uncolored = false;
+    } else {
+        end_preview(f);
+        let first = f.theme.entries.len == 0;
+        if first { let _ = load_theme(f.theme,"default"); }
+        protocol.uncolored = protocol.uncolored || first || protocol.reread;
+    }
+    protocol.reread = false;
+}
+
+fn begin_frame(f: Frame&, cols: i64, rows: i64, theme_name: const u8[:], preview: bool = false) {
     f.diagnostic_tick = -1;
     f.popup_pages = -1;
     f.popup_scrollable = false;
@@ -439,7 +479,7 @@ fn begin_frame(f: Frame&, cols: i64, rows: i64, theme_name: const u8[:]) {
     let bounds = rect(0, 0, width, min(rows, 1048576 / max(1, width)));
     if bounds != f.bounds { f.force_clear = true; f.bounds = bounds; }
     let name = requested_theme(theme_name);
-    if f.theme.name.len == 0 || f.requested != name || f.protocol_epoch != protocol.epoch {
+    if f.theme.name.len == 0 || protocol.reread || f.requested != name || f.protocol_epoch != protocol.epoch {
         f.requested.clear();
         if name.len <= f.requested.cap { f.requested.append(name); }
         f.force_clear = true;
@@ -451,9 +491,7 @@ fn begin_frame(f: Frame&, cols: i64, rows: i64, theme_name: const u8[:]) {
         f.picker_rows.entries.clear();
         f.popup_source.clear();
         f.signature.bytes.clear();
-        if !load_theme(f.theme,name) || (!true_color() && !is_16_color(f.theme)) {
-            let _ = load_theme(f.theme,if true_color() { "default" } else { "base16_default" });
-        }
+        configure_theme(f,name,preview);
         protocol.theme.clear();
         protocol.theme.append(f.theme.name);
     }
@@ -477,6 +515,7 @@ fn begin_frame(f: Frame&, cols: i64, rows: i64, theme_name: const u8[:]) {
     f.cells.clear();
     f.cells.resize(area(bounds), Cell { style: f.background, .. });
     f.glyphs.clear();
+    f.overlapped = false;
     clear_decorations(f);
 }
 
@@ -502,14 +541,62 @@ fn set_cursor(f: Frame&, x: i64, y: i64, kind: i64) {
     }
 }
 
-// Overwriting either half of a wide glyph erases the entire old glyph.
-// This matters for popups appearing over text and then disappearing.
-fn erase_overlap(f: Frame&, index: i64) {
-    if f.cells[index].width == 1 { return; }
-    var head = index;
-    while head > 0 && f.cells[head].width == 0 { head -= 1; }
-    let end = min(f.cells.len, head + f.cells[head].width);
-    for j in head..end { f.cells[j] = Cell { style: f.cells[j].style, .. }; }
+// Buffer::set_string and clear_with write only their own cells. A wide
+// glyph that starts left of them stays and still covers its second cell
+// on the terminal. Leave such cells to cover_cells, once all is drawn.
+fn note_overlap(f: Frame&, start: i64, end: i64) {
+    if f.cells[start].width == 0 || (end < f.cells.len && f.cells[end].width == 0) { f.overlapped = true; }
+}
+
+// Buffer::diff_iter skips the cell after a wide glyph, whatever it holds.
+// It also skips the cell after a hidden wide glyph. That one would show an
+// older frame, so leave it blank.
+fn cover_cells(f: Frame&) {
+    if !f.overlapped { return; }
+    f.overlapped = false;
+    for y in f.bounds.height {
+        let row = y*f.bounds.width;
+        var leader = row;
+        for i in row..row+f.bounds.width {
+            let cell .= f.cells[i];
+            let past = leader+f.cells[leader].width;
+            if i == leader+1 && i < past {
+                let hidden = cell.width;
+                cell = Cell { style: cell.style, width: 0, source: cell.source, .. };
+                if hidden > 1 && i+1 < row+f.bounds.width {
+                    f.cells[i+1] = Cell { style: f.cells[i+1].style, .. };
+                }
+            } else if cell.width > 0 {
+                // Other text can replace the padding of a cluster that
+                // measures more than two cells.
+                if i > leader && i < past { f.cells[leader].width = i-leader; }
+                leader = i;
+            } else if i >= past {
+                cell = Cell { style: cell.style, source: cell.source, .. };
+                leader = i;
+            }
+        }
+    }
+}
+
+// Buffer::clear_with_wide_edges. Only Popup removes both halves of a wide
+// glyph that one of its sides cuts.
+fn erase_edges(f: Frame&, r: Rect) {
+    let a = intersection(f.bounds,r);
+    if a.width == 0 { return; }
+    for y in a.y..bottom(a) {
+        let row = y*f.bounds.width;
+        for edge in [row+a.x,row+right(a)] {
+            if edge == row || edge == row+f.bounds.width { continue; }
+            var i = edge-1;
+            while i > row && f.cells[i].width <= edge-i && edge-i < SYMBOL_CAPACITY { i -= 1; }
+            let width = f.cells[i].width;
+            if width <= edge-i { continue; }
+            for &cell in f.cells[i..min(i+width,row+f.bounds.width)] {
+                cell = Cell { style: cell.style, source: cell.source, .. };
+            }
+        }
+    }
 }
 
 // helix-tui/src/buffer.rs::Symbol stores at most 28 UTF-8 bytes per cell.
@@ -522,7 +609,7 @@ const SYMBOL_CAPACITY = 28;
 fn put(f: Frame&, x: i64, y: i64, glyph: const u8[:], width: i64, style: Style, source: i64 = -1) {
     if !inside(f.bounds, x, y) || width <= 0 || width > f.bounds.width - x { return; }
     let index = y * f.bounds.width + x;
-    for i in index..index + width { erase_overlap(f, i); }
+    note_overlap(f,index,index+width);
     var cell = Cell { style: style, width: width, source: source, .. };
     if glyph.len == 1 && glyph[0] >= 32 && glyph[0] < 127 { cell.glyph = glyph[0]; }
     else if glyph.len > 0 {
@@ -550,8 +637,7 @@ fn fill(f: Frame&, r: Rect, style: Style) {
     for y in a.y..bottom(a) {
         let start = y * f.bounds.width + a.x;
         let end = start + a.width;
-        erase_overlap(f, start);
-        erase_overlap(f, end - 1);
+        note_overlap(f,start,end);
         for i in start..end { f.cells[i] = Cell { style: style, .. }; }
     }
 }
@@ -578,7 +664,8 @@ fn same_cell(f: const Frame&, index: i64) -> bool {
     f.glyphs[a.glyph..a.glyph + a.size] == f.prev_glyphs[b.glyph..b.glyph + b.size]
 }
 
-fn snapshot(f: const Frame&, area: Rect, out: u8[>..]&) {
+fn snapshot(f: Frame&, area: Rect, out: u8[>..]&) {
+    cover_cells(f);
     let a = intersection(f.bounds, area);
     for y in a.y..bottom(a) {
         if y != a.y { out.push('\n'); }

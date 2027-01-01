@@ -72,7 +72,7 @@ fn input_window(text: const u8[:], cursor: i64, width: i64) -> InputWindow {
 fn prompt_highlights(f: const Frame&, text: const u8[:], window: InputWindow,
                      spans: Highlight[>..]&) -> bool {
     var marks: ts::Mark[>..] = [];
-    if !ts::highlights("regex",text,window.start,window.end,-1,0,marks) { return false; }
+    if protocol.uncolored || !ts::highlights("regex",text,window.start,window.end,-1,0,marks) { return false; }
     for &m,i in marks {
         spans.push(Highlight { start:m.start,end:m.end,style:get_style(f.theme,m.name),order:i });
     }
@@ -189,7 +189,7 @@ fn prompt_suggestions(f: Frame&, items: const u8[:], selected: i64,
 fn prompt_suggestions(f: Frame&, items: const u8[:], selected: i64, documentation: const u8[:],
                       styles: const walk::EntryKind[:], ends: const i64[:], longest: i64) {
     let a = clip_bottom(f.bounds,1);
-    if area(a) == 0 { return; }
+    if a.width == 0 { return; }
     let columns = max(1,a.width / max(30,longest));
     let col_width = (a.width-columns) / columns;
     let height = min(min(10,a.height),(ends.len+columns-1) / columns);
@@ -214,7 +214,7 @@ fn prompt_suggestions(f: Frame&, items: const u8[:], selected: i64, documentatio
             let _ = set_string(f,x,y,label,max(0,col_width-1),style,false,true);
         }
     }
-    if documentation.len == 0 || f.bounds.height < 2 || a.width < 5 { return; }
+    if documentation.len == 0 || f.bounds.height < 2 { return; }
     // Text::required_size measures at three completion columns before
     // intersecting with the terminal. The box may overlap the grid on
     // short screens. Prompt::render paints the input over the final row.
@@ -224,6 +224,8 @@ fn prompt_suggestions(f: Frame&, items: const u8[:], selected: i64, documentatio
     let style = cleared(f,"ui.help");
     let box = bordered(f,rect(a.x,max(0,top-h),width,h),"",style,style);
     var rows: TextLine[>..] = [];
-    let _ = plain_layout(documentation,width-4,rows);
-    plain_text(f,clip_right(clip_left(box,1),1),documentation,rows,style);
+    let text = clip_right(clip_left(box,1),1);
+    if area(text) == 0 { return; }
+    let _ = plain_layout(documentation,text.width,rows);
+    plain_text(f,text,documentation,rows,style);
 }

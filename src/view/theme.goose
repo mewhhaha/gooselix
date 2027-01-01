@@ -428,15 +428,13 @@ fn load_theme_source(theme: Theme&, name: const u8[:], src: const u8[:]) -> bool
     resolve_theme(theme,name,src,true,dirs,warnings,err)
 }
 
-// Loader::load and Editor::set_theme. The error is ready to be shown.
-fn load_theme(theme: Theme&, name: const u8[:], err: u8[>..]&) -> bool {
-    if theme.name == name && name.len != 0 { return true; }
+// Loader::load. The error is ready to be shown.
+fn read_named_theme(theme: Theme&, name: const u8[:], err: u8[>..]&) -> bool {
     var dirs: ThemeDirectory[>..] = [];
     theme_directories(dirs);
-    var fresh = Theme {};
     var warnings: u8[>..] = [];
     var reason: u8[>..] = [];
-    if !resolve_theme(fresh,name,"",false,dirs,warnings,reason) {
+    if !resolve_theme(theme,name,"",false,dirs,warnings,reason) {
         format(err,"Could not load theme: ",reason);
         return false;
     }
@@ -448,16 +446,30 @@ fn load_theme(theme: Theme&, name: const u8[:], err: u8[>..]&) -> bool {
         hxlog::record(hxlog::WARN,"helix_view::theme",reason);
         start = i+1;
     }
-    if scope_exact(fresh,"ui.selection") < 0 {
+    true
+}
+
+// Editor::set_theme refuses a theme without this scope.
+fn selectable(theme: const Theme&) -> bool { scope_exact(theme,"ui.selection") >= 0 }
+
+fn copy_theme(theme: Theme&, src: const Theme&) {
+    theme.name.clear();
+    theme.name.append(src.name);
+    theme.rainbow_length = src.rainbow_length;
+    theme.buckets = src.buckets;
+    theme.entries.clear();
+    theme.entries.append(src.entries);
+}
+
+fn load_theme(theme: Theme&, name: const u8[:], err: u8[>..]&) -> bool {
+    if theme.name == name && name.len != 0 { return true; }
+    var fresh = Theme {};
+    if !read_named_theme(fresh,name,err) { return false; }
+    if !selectable(fresh) {
         err.append("Invalid theme: `ui.selection` required");
         return false;
     }
-    theme.name.clear();
-    theme.name.append(fresh.name);
-    theme.rainbow_length = fresh.rainbow_length;
-    theme.buckets = fresh.buckets;
-    theme.entries.clear();
-    theme.entries.append(fresh.entries);
+    copy_theme(theme,fresh);
     true
 }
 
