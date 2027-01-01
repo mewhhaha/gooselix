@@ -205,23 +205,7 @@ fn start(client: Client&, wire: rpc::Transport&, plan: const ServerConfig&, cwd:
     if plan.program.len == 0 || !string_list::usable(plan.arguments) || !string_list::usable(plan.environment) {
         return false;
     }
-    if plan.environment.len == 0 {
-        if !rpc::start(wire, plan.program, plan.arguments, cwd) { return false; }
-    } else {
-        // Process arguments remain NUL-separated. Values are passed directly
-        // through env(1), so shell interpolation is never involved.
-        // Resolve against the editor's PATH before applying server-specific
-        // environment variables, as helix-stdx::env::which does.
-        var executable: u8[>..] = [];
-        if !proc::which(plan.program, executable) { return false; }
-        var args: u8[>..] = [];
-        args.append("--\x00");
-        args.append(plan.environment);
-        args.append(executable);
-        args.push(0);
-        args.append(plan.arguments);
-        if !rpc::start(wire, "/usr/bin/env", args, cwd) { return false; }
-    }
+    if !rpc::start(wire, plan.program, plan.arguments, cwd, plan.environment) { return false; }
     reset(client);
     client.id++;
     svc_pool::add(client.name, plan.name);

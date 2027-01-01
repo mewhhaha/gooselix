@@ -250,9 +250,14 @@ fn close_many(batch: Closing[:], grace: i64 = 100) {
     }
 }
 
-fn start(t: Transport&, program: const u8[:], arguments: const u8[:], cwd: const u8[:]) -> bool {
+// Both clients resolve the command with the editor's PATH, and the program
+// sees the path as its own name. `variables` are NUL-terminated assignments.
+fn start(t: Transport&, program: const u8[:], arguments: const u8[:], cwd: const u8[:],
+         variables: const u8[:] = "") -> bool {
     disconnect(t);
-    t.handle = proc::spawn(program, arguments, cwd);
+    var executable: u8[>..] = [];
+    if !proc::which(program, executable) { t.handle = -2; return false; } // ENOENT
+    t.handle = proc::spawn(executable, arguments, cwd, false, proc::Mode.Program, variables);
     return t.handle > 0;
 }
 

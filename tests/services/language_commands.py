@@ -3,7 +3,10 @@
 Every expectation holds for the fork as well. Pass --reference to check it there.
 """
 import argparse
+import json
 from pathlib import Path
+import shutil
+import sys
 import time
 
 from scripted import COLUMNS, ROWS, editors, script
@@ -529,6 +532,16 @@ def covering_popups(s):
         d.press(ESC)
 
 
+def launched(s):
+    """A server sees its resolved path as its name, and its environment replaces variables of the editor."""
+    report = s.base / "launched.txt"
+    line = f'echo "$0 $ONE $HOME" > {report}; exec {sys.executable} -I {s.base}/relay.py {s.path}'
+    command = f"command = 'sh'\nargs = ['-c', {json.dumps(line)}]\n"
+    variables = "environment = { ONE = 'a=b $HOME', HOME = '/other', PATH = '/none' }"
+    Session(s, languages=LANGUAGES.replace("@relay@", command + variables))
+    assert report.read_text() == f"{shutil.which('sh')} a=b $HOME /other\n", report.read_text()
+
+
 def covering_menus(s):
     """A late answer opens above the picker or prompt, which comes back when it closes."""
     d = Session(s, renameProvider=dict(prepareProvider=True))
@@ -793,7 +806,7 @@ CASES = [locations, late, renames, prepares, commands, exits, questions, coverin
          empty_hover, versions, leaving, documents, annotations,
          action_hints, highlight_events, hint_events, unmarked, shared_server,
          reconfigured, directories, relabeled, crashed, leftover_marks,
-         stopped, rejected, covering_popups, covering_menus, preview_marks,
+         stopped, rejected, covering_popups, launched, covering_menus, preview_marks,
          diagnostic_lines, failed_save, slow_format]
 
 
