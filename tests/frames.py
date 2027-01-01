@@ -14,6 +14,7 @@ import argparse
 import concurrent.futures
 import json
 import os
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -42,7 +43,12 @@ def start(command, case, root, grammars):
         file.write_text(text)
     if "languages" in case:
         (config / "languages.toml").write_text(case["languages"])
-    env = {"PATH": os.environ["PATH"], "HOME": str(root / "home"), "LANG": "C.UTF-8",
+    # A command prompt completes the names of all programs on PATH.
+    programs = root / "bin"
+    programs.mkdir()
+    for name in ("cat", "dirname", "env", "grep", "printf", "python3", "readlink", "seq", "sh", "sleep", "sort", "tee", "tr"):
+        (programs / name).symlink_to(shutil.which(name))
+    env = {"PATH": str(programs), "HOME": str(root / "home"), "LANG": "C.UTF-8",
            "TERM": "xterm-256color", "COLORTERM": "truecolor",
            "HELIX_RUNTIME": str(ROOT / "runtime"), **case.get("env", {})}
     rows, columns = case.get("size", (24, 80))

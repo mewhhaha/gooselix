@@ -251,7 +251,10 @@ fn collect(job: Job, code: i64, results: Outcomes&) {
     let _ = unix::hx_close(job.fd);
     if n > 0 { settle(results,job.grammar,data[0],data[1..n]); return; }
     var problem: u8[>..] = [];
-    format(problem,"stopped by signal ",code-128,". The sources may be nested too deeply");
+    // On AArch64 the runtime notices an exhausted stack itself and exits.
+    if code > 128 { format(problem,"stopped by signal ",code-128); }
+    else { format(problem,"stopped with status ",code); }
+    problem.append(". The sources may be nested too deeply");
     settle(results,job.grammar,FAILED,problem);
 }
 

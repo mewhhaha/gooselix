@@ -21,7 +21,7 @@ EXPECTED = {
     "config": "c59af6a562c83a7f0e79d72bc5d033206bb2185d6a060b3fd963308584b63f05",
     "ignore": "f1cfae2c3ce5957b3caa9d02f2a0522c5808e91dac38f441a0912ee5dd92a8b9",
     "attributes": "49286a59e8657a5179e7f4b6a514966de99e6d84aa05f8571d8bf5e27e08d397",
-    "filters": "07d1d870e742a188af230984f5f5e12f935272794deb70963b3917307f7f05f7",
+    "filters": "1be7e5e0a6146dc37fcbb053354268a3b9b31ae70cc78c4d3a20e3dec0940ef2",
 }
 REFERENCE = r"""
 use gix::bstr::{BStr, ByteSlice};
@@ -455,7 +455,7 @@ def filter_config(c, r):
             text += f"[filter {name!r}]\n".replace("'", '"')
             text += "".join(f'{key} = "{r.choice(COMMANDS)}"\n' for key in ["clean", "smudge"] if r.random() < 0.8)
             if r.random() < 0.3:
-                text += f'process = "{sys.executable} -IS {c.root}/server.py {r.choice(MODES)}"\n'
+                text += f'process = "{c.root}/python -IS {c.root}/server.py {r.choice(MODES)}"\n'
             if r.random() < 0.4:
                 text += f"required = {r.choice(['true', 'false', 'true', 'false', 'x'])}\n"
     return text
@@ -463,6 +463,8 @@ def filter_config(c, r):
 
 def check_filters(c):
     (c.root / "server.py").write_text(SERVER)
+    # A name of the same form on every machine. Messages and choices contain it.
+    (c.root / "python").symlink_to(sys.executable)
     repo = c.root / "repo"
     files = [f"f{i}" for i in range(5)] + ["it's!"]
     for case in range(120):
