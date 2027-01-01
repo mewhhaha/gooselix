@@ -2,28 +2,30 @@
 // Persistent copy-on-write workers own disjoint parts of the dictionary.
 // Each receives complete word windows, never references to mutable editor
 // text. SOCK_SEQPACKET preserves the order of changes and prefix lookups.
-// The parent merges bounded sorted pages only for the current query.
+// The parent merges sorted pages only for the current query.
 namespace word_work;
 
 import std;
 import core.diff;
+import lsp.storage;
 import lsp.word_index;
+import platform.linux;
 import platform.worker;
 
 let MAX_PACKET: i64 = 32768;
 let ENTRY_BYTES: i64 = 25; // Menu score, provider score, frequency and label length.
-let RESPONSE_BYTES: i64 = 512*(200+ENTRY_BYTES);
 
 struct Worker {
     pid: i64,
     fd: i64,
     ready: bool = false,
-    data: u8[..115200] = [], // RESPONSE_BYTES
+    data: svc_pool::Span = svc_pool::Span {},
     offset: i64 = 0,
     count: i64 = 0,
 }
 
 var workers: Worker[>..] = [];
+var responses = slice_pool<u8> {};
 var invalid = false;
 var sequence: i64 = 0;
 var pending: i64 = 0;
@@ -99,6 +101,7 @@ fn run(socket: i64) {
 fn stop(wait: bool = false) {
     for &worker in workers {
         let _ = unix::hx_close(worker.fd);
+        svc_pool::release(responses, worker.data);
         unix::retire_child(exited, worker.pid);
     }
     unix::reap_children(exited, wait || exited.len >= 8);
@@ -152,7 +155,7 @@ fn submit(packet: const u8[:]) -> bool {
             discard();
             return false;
         }
-        worker.data.clear();
+        svc_pool::release(responses, worker.data);
         worker.ready = false;
         worker.offset = 0;
         worker.count = 0;
@@ -203,16 +206,17 @@ fn adjust(text: const u8[:], delta: i64) {
 }
 
 // Compare just the heads of up to four sorted pages. No omitted entry
-// can reach the global first page if 512 entries precede it in its own.
+// can reach the global page if a full page precedes it in its own.
 struct Entry { score: i64, raw: i64, frequency: i64, a: i64, b: i64 }
 
 fn front(worker: const Worker&) -> Entry, bool {
+    let response = svc_pool::view(responses, worker.data);
     let at = worker.offset;
     let a = at+ENTRY_BYTES;
     if a > worker.data.len || worker.count >= word_index::PAGE { return Entry {0,0,0,0,0},false; }
-    let b = a+worker.data[a-1];
+    let b = a+response[a-1];
     if b <= a || b-a > 200 || b > worker.data.len { return Entry {0,0,0,0,0},false; }
-    let data = worker.data[at..a];
+    let data = response[at..a];
     return Entry {read_id(data),read_id(data[8..]),read_id(data[16..]),a,b},true;
 }
 
@@ -220,7 +224,8 @@ fn first(i: i64, a: Entry, j: i64, b: Entry) -> bool {
     if a.score != b.score { return a.score > b.score; }
     if a.raw != b.raw { return a.raw < b.raw; }
     if a.frequency != b.frequency { return a.frequency > b.frequency; }
-    word_index::alphabetic(workers[i].data[a.a..a.b],workers[j].data[b.a..b.b])
+    word_index::alphabetic(svc_pool::view(responses,workers[i].data)[a.a..a.b],
+                           svc_pool::view(responses,workers[j].data)[b.a..b.b])
 }
 
 fn merge() -> bool {
@@ -239,7 +244,7 @@ fn merge() -> bool {
         if next < 0 { break; }
         let worker .= workers[next];
         let item = heads[next];
-        answer.append(worker.data[item.a..item.b]);
+        answer.append(svc_pool::view(responses,worker.data)[item.a..item.b]);
         answer.push(0);
         worker.offset = item.b;
         worker.count++;
@@ -247,8 +252,7 @@ fn merge() -> bool {
     true
 }
 
-// At most four 32 KiB packets are required for each partial page. Bound
-// every polling turn, including responses superseded by later requests.
+// Bound every polling turn, including responses superseded by later requests.
 fn drain(worker: Worker&) -> bool {
     if unix::hx_poll(worker.fd,-1,1,0) <= 0 { return true; }
     var packet: u8[32768] = [0;32768];
@@ -257,8 +261,10 @@ fn drain(worker: Worker&) -> bool {
         if n == -11 { break; }
         if n < 9 { return false; }
         if pending == 0 || read_id(packet[..8]) != pending { continue; }
-        if worker.ready || n-9 > RESPONSE_BYTES-worker.data.len { return false; }
-        worker.data.append(packet[9..n]);
+        if worker.ready || !svc_pool::reserve(responses,worker.data,worker.data.len+n-9,unix::document_limit()) {
+            return false;
+        }
+        svc_pool::append(responses,worker.data,packet[9..n]);
         if packet[8] != 0 { worker.ready = true; break; }
     }
     true

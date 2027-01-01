@@ -158,7 +158,7 @@ fn test_word_worker() {
         assert(starts_with(label,"candidate"));
         n++;
     }
-    assert(n == 512);
+    assert(n == 10000);
     assert(word_work::request("can",3));
     word_work::cancel();
     word_work::update("second shared","renamed shared");
@@ -214,7 +214,7 @@ fn test_word_ranking() {
                 assert(position < ranked.len && word == word_index::label(ranked[position].slot));
                 position++;
             };
-            assert(position == min(512,ranked.len));
+            assert(position == ranked.len);
         }
     }
     word_index::clear();

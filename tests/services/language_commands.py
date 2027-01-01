@@ -542,6 +542,19 @@ def launched(s):
     assert report.read_text() == f"{shutil.which('sh')} a=b $HOME /other\n", report.read_text()
 
 
+def large_document(s):
+    """Only messages from a server have a size limit."""
+    d = Session(s)
+    size = 65 << 20
+    (s.base / "large.probe").write_text(("x" * 1023 + "\n") * (size >> 10))
+    s.keys(f":open {s.base}/large.probe\r")
+    opened = s.wait(lambda: next((m for m in s.peers[0].queue if m.get("method") == "textDocument/didOpen"), None),
+                    "large didOpen", 60)
+    assert len(opened["params"]["textDocument"]["text"]) == size
+    d.press("gg")
+    s.expect_status("")
+
+
 def covering_menus(s):
     """A late answer opens above the picker or prompt, which comes back when it closes."""
     d = Session(s, renameProvider=dict(prepareProvider=True))
@@ -806,7 +819,7 @@ CASES = [locations, late, renames, prepares, commands, exits, questions, coverin
          empty_hover, versions, leaving, documents, annotations,
          action_hints, highlight_events, hint_events, unmarked, shared_server,
          reconfigured, directories, relabeled, crashed, leftover_marks,
-         stopped, rejected, covering_popups, launched, covering_menus, preview_marks,
+         stopped, rejected, covering_popups, launched, large_document, covering_menus, preview_marks,
          diagnostic_lines, failed_save, slow_format]
 
 
