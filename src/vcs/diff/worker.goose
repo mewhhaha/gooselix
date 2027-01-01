@@ -33,7 +33,8 @@ fn pool_free<T>(pool: slice_pool<T>&, span: Span) {
 
 fn bytes(span: Span) -> const u8[:] { blobs.items[span.start..span.end] }
 
-// A file that is too large to compare has a baseline without any hunks.
+// A file that Helix does not compare has a baseline without any hunks. One
+// that only this build has no room for has no diff at all.
 struct DiffWorker {
     base: Span = Span {},
     offsets: Span = Span {},
@@ -41,6 +42,7 @@ struct DiffWorker {
     generation: i64 = 0,
     valid: bool = false,
     ready: bool = false,
+    oversized: bool = false,
     pending: event::Debounce = event::Debounce {},
     blocking: bool = false,
     task: DiffTask = DiffTask {},
@@ -95,7 +97,7 @@ fn update_diff_base(worker: DiffWorker&, base: const u8[:], now: i64) {
     var offsets: i64[>..] = [];
     let limit = unix::document_limit();
     if !pooled::fits(blobs, base.len, limit) || !index_base(base, offsets) ||
-       !pooled::fits(lines, offsets.len, limit / 8) { worker.valid = true; return; }
+       !pooled::fits(lines, offsets.len, limit / 8) { worker.valid = is_too_large(base); return; }
     worker.base = pool_copy(blobs, base);
     worker.offsets = pool_copy(lines, offsets);
     worker.ready = true;
@@ -127,7 +129,7 @@ fn poll(worker: DiffWorker&, doc: const u8[:], now: i64, flush: bool = false, ba
         if !collect_diff(worker.task, flush) { return false; }
         pool_free(changes, worker.hunks);
         let task = worker.task;
-        worker.valid = true;
+        worker.valid = task.count >= 0 || worker.oversized;
         worker.hunks = if task.count > 0 { Span { task.at, task.at + task.count } } else { Span {} };
         worker.task = DiffTask {};
         worker.generation++;
@@ -141,12 +143,14 @@ fn poll(worker: DiffWorker&, doc: const u8[:], now: i64, flush: bool = false, ba
     if spawn && running_diffs >= MAX_DIFF_TASKS { return false; }
     event::dismiss(worker.pending);
     worker.blocking = false;
+    worker.oversized = is_too_large(doc);
     if spawn && submit_diff(worker.task, bytes(worker.base), offsets(worker), doc) { return false; }
     var out: Hunk[>..] = [];
-    let compared = perform_diff(bytes(worker.base), offsets(worker), doc, out);
+    let compared = perform_diff(bytes(worker.base), offsets(worker), doc, out) &&
+                   pooled::fits(changes, out.len, unix::document_limit() / 32);
     pool_free(changes, worker.hunks);
-    worker.valid = true;
-    worker.hunks = if compared && pooled::fits(changes, out.len, unix::document_limit() / 32) { pool_copy(changes, out) } else { Span {} };
+    worker.valid = compared || worker.oversized;
+    worker.hunks = if compared { pool_copy(changes, out) } else { Span {} };
     worker.generation++;
     true
 }

@@ -660,6 +660,7 @@ fn run(fd: i64, grammar: const u8[:], numbers: const u8[:], source: const u8[:],
         let _ = unix::hx_open("/dev/null", 2, 0);
     }
     let _ = unix::hx_signals(0);
+    let _ = unix::hx_skip_core_dump();
     if language::load(lang, grammar) {
         let _ = unix::hx_worker_isolate(fd);
         inbox.append(numbers);

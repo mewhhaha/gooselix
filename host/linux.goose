@@ -95,6 +95,17 @@ export fn hx_suspend() -> i64 {
     return rc;
 }
 export fn hx_session_leader() -> i64 { if call(sys::GETSID, 0) == call(sys::GETPID) { 1 } else { 0 } }
+// A worker may run out of stack, and its parent goes on without it. Saving
+// its memory then takes minutes where a program collects the core dumps.
+// The kernel gives such a program nothing under a limit of a single byte.
+export fn hx_skip_core_dump() -> i64 {
+    var limit: u8[16] = [0;16];
+    let p = host_address(limit[..]);
+    let rc = call(sys::PRLIMIT64, 0, 4, 0, p);
+    if rc < 0 { return rc; }
+    host_store64(p, 1);
+    return call(sys::PRLIMIT64, 0, 4, p);
+}
 // sched_getaffinity returns the number of bytes written, rounded up
 // to whole machine words. Fall back to a serial worker on older kernels.
 export fn hx_affinity() -> i64 {
