@@ -63,7 +63,7 @@ fn open_failed(e: Editor&, file: const u8[:], reason: const u8[:]) {
 }
 
 fn open_url(e: Editor&, url: const u8[:], layout: i64) {
-    if uri::scheme(url).len == 0 || contains(url,0) { fail(e,"Invalid URL"); return; }
+    // A server can send a target without a scheme, which goes to the opener.
     var file: u8[>..] = [];
     if uri::to_file_path(url,file) {
         var prefix: u8[>..] = [];

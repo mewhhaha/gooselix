@@ -50,9 +50,10 @@ BASE = '[editor]\nlsp.enable = false\nclipboard-provider = "none"\n'
 UP, DOWN, LEFT, RIGHT = (b"\x1b[" + key for key in (b"A", b"B", b"D", b"C"))
 SERVED = {"a.fk": b"alpha beta gamma\n  let foo = 1;\n    nested(line)\nmulti\nline range\nabc def\n"
           b"same line deprecated\ntail\n" + b"filler text here\n" * 25}
+SERVER_FILE = Path(__file__).with_name("frame_server.py")
 SERVER = f"""[language-server.frames]
 command = "python3"
-args = ["{Path(__file__).with_name("frame_server.py")}"]
+args = ["{SERVER_FILE}"]
 [[language]]
 name = "fk"
 scope = "source.fk"
@@ -95,6 +96,27 @@ def served(*steps, config="", **options):
     base = BASE.replace("lsp.enable = false\n", "")
     return {"files": SERVED, "config": base + config, "steps": list(steps),
             "languages": SERVER, "args": ["a.fk"], **options}
+
+
+def scripted(*steps, servers, config="", **options):
+    """A buffer with a language server for each script."""
+    names = [f"s{i}" for i, _ in enumerate(servers)]
+    languages = "".join(
+        f'[language-server.{name}]\ncommand = "python3"\nargs = ["{SERVER_FILE}", "--script", "$ROOT/server{i}.json"]\n'
+        for i, name in enumerate(names))
+    languages += f'[[language]]\nname = "fk"\nscope = "source.fk"\nfile-types = ["fk"]\nlanguage-servers = {names}\n'
+    for script in servers:
+        script["initialize"] = {"capabilities": {"textDocumentSync": 2, **script.pop("capabilities", {})}}
+    return {"files": SERVED, "config": BASE.replace("lsp.enable = false\n", "") + config, "steps": list(steps),
+            "languages": languages, "servers": servers, "args": ["a.fk"], **options}
+
+
+def span(line, start, last, end):
+    return {"start": {"line": line, "character": start}, "end": {"line": last, "character": end}}
+
+
+def link(*area, **fields):
+    return {"range": span(*area), **fields}
 
 
 def click(x, y, button=0):
@@ -576,4 +598,14 @@ g = { 1 = ":w" }
 q = { 1 = "@1" }
 z = "no_op"
 """}),
+    "document links from two servers": scripted(
+        b"gf", b"w", b"gf", b"ga", b"2w", b"gf", b"2j", b"gf", b"ga", b"ggd", b"gf", b"%", b"gf",
+        files={**SERVED, "b.fk": b"other\n"}, servers=[
+            {"capabilities": {"documentLinkProvider": {}}, "textDocument/documentLink": [
+                link(0, 0, 0, 5, target="/etc/passwd#3"), link(0, 9, 0, 3, target="/nothing")]},
+            {"capabilities": {"documentLinkProvider": {"resolveProvider": True}},
+             "textDocument/documentLink": [
+                 link(0, 9, 0, 3, target="file:///dev"), link(0, 5, 0, 8, target="file://$ROOT/work/b.fk?1#2"),
+                 link(0, 11, 0, 16, data=1), link(2, 2, 2, 10, data=2)],
+             "documentLink/resolve": {"$turns": [link(0, 0, 0, 1), link(0, 0, 0, 1, target="nothing")]}}]),
 }
