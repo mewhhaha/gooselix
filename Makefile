@@ -20,7 +20,10 @@ OPT ?= -O2
 STACK_RESERVE ?= $(if $(filter aarch64,$(ARCH)),64M,1G)
 GOOSE_FLAGS = --target wasm-direct --wasm-memory64 --wasm-max-pages 16384 --wasm-sparse-stacks --wasm-stack-reserve $(STACK_RESERVE) $(OPT)
 HOST_FLAGS = --library --target wasm-direct --wasm-memory64 --wasm-max-pages 128 --wasm-fixed-regions --wasm-outline -O2
-LINK_FLAGS = --backend $(BACKEND) --host $(BUILD)/host.wasm
+# The linker would otherwise choose the instructions of this machine, and the
+# program would refuse to start on an older one. make native does choose them.
+TARGET_CPU ?= $(if $(filter x86_64,$(ARCH)),generic)
+LINK_FLAGS = --backend $(BACKEND) --host $(BUILD)/host.wasm $(if $(TARGET_CPU),--target-cpu $(TARGET_CPU))
 # Inlines across all functions: parsers run about 10 % faster, and linking takes
 # 7 seconds instead of 1. Test programs do without it.
 EDITOR_FLAGS = $(LINK_FLAGS) --whole-program
@@ -236,21 +239,23 @@ pgo-merge: pgo-build
 	$(PYTHON) -B contrib/pgo.py merge "$(PGO)"
 pgo: $(PGO)/hx
 
+$(addsuffix /gooselix.elf,$(VARIANTS)): private TARGET_CPU = native
+
 $(BUILD)/native/gooselix.elf: $(BUILD)/gooselix.wasm $(BUILD)/host.wasm
 	mkdir -p "$(@D)"
-	$(WTIME_AOT) $< $(EDITOR_FLAGS) --target-cpu native -o "$@.tmp"
+	$(WTIME_AOT) $< $(EDITOR_FLAGS) -o "$@.tmp"
 	mv "$@.tmp" "$@"
 
 $(PGO)/instrumented/gooselix.elf: $(BUILD)/gooselix.wasm $(BUILD)/host.wasm
 	mkdir -p "$(@D)"
-	$(WTIME_AOT) $< $(EDITOR_FLAGS) --target-cpu native --pgo-gen "$(abspath $(PGO)/session.wtpgo)" -o "$@.tmp"
+	$(WTIME_AOT) $< $(EDITOR_FLAGS) --pgo-gen "$(abspath $(PGO)/session.wtpgo)" -o "$@.tmp"
 	mv "$@.tmp" "$@"
 
 $(PGO)/merged.wtpgo: $(PGO)/instrumented/hx contrib/pgo.py
 	$(PYTHON) -B contrib/pgo.py train "$(PGO)"
 
 $(PGO)/gooselix.elf: $(BUILD)/gooselix.wasm $(BUILD)/host.wasm $(PGO)/merged.wtpgo
-	$(WTIME_AOT) $< $(EDITOR_FLAGS) --target-cpu native --pgo-use "$(PGO)/merged.wtpgo" -o "$@.tmp"
+	$(WTIME_AOT) $< $(EDITOR_FLAGS) --pgo-use "$(PGO)/merged.wtpgo" -o "$@.tmp"
 	mv "$@.tmp" "$@"
 
 $(addsuffix /gooselix,$(VARIANTS)): %/gooselix: scripts/gooselix %/gooselix.elf
