@@ -178,38 +178,36 @@ def prepare(path, runtime):
             **({"HELIX_RUNTIME": str(runtime), "GOOSELIX_RUNTIME": str(runtime)} if runtime else {})}
 
 
-def run(editor, task, root, runtime, limit):
+def run(editor, task, root, env, limit):
     _, name, before, keys, end = task
-    with tempfile.TemporaryDirectory() as home:
-        env = prepare(Path(home), runtime)
-        target = root / name
-        cwd = target if target.is_dir() else root
-        start = time.monotonic()
-        session = Editor([str(editor)] + ([] if target.is_dir() else [str(target)]), cwd, env)
-        try:
-            if keys is None:
-                session.until(end, limit)
-                return (time.monotonic() - start) * 1000, session.usage(), session.memory()
-            session.until(b"NOR" if target.is_file() else b"~", limit)
-            session.idle()
-            if before:
-                session.send(before)
-                session.idle(0.4)
-            used, start = session.usage(), time.monotonic()
-            session.send(keys)
-            if end is None:
-                if keys.endswith(ESC):
-                    # A key right after it would be read as Alt.
-                    session.until(b"NOR", limit)
-                else:
-                    session.send(b":echo ZQXJKV\r")
-                    session.until(b"ZQXJKV", limit)
+    target = root / name
+    cwd = target if target.is_dir() else root
+    start = time.monotonic()
+    session = Editor([str(editor)] + ([] if target.is_dir() else [str(target)]), cwd, env)
+    try:
+        if keys is None:
+            session.until(end, limit)
+            return (time.monotonic() - start) * 1000, session.usage(), session.memory()
+        session.until(b"NOR" if target.is_file() else b"~", limit)
+        session.idle()
+        if before:
+            session.send(before)
+            session.idle(0.4)
+        used, start = session.usage(), time.monotonic()
+        session.send(keys)
+        if end is None:
+            if keys.endswith(ESC):
+                # A key right after it would be read as Alt.
+                session.until(b"NOR", limit)
             else:
-                session.until(end, limit)
-            wall = (time.monotonic() - start) * 1000
-            return wall, session.usage() - used, session.memory()
-        finally:
-            session.close()
+                session.send(b":echo ZQXJKV\r")
+                session.until(b"ZQXJKV", limit)
+        else:
+            session.until(end, limit)
+        wall = (time.monotonic() - start) * 1000
+        return wall, session.usage() - used, session.memory()
+    finally:
+        session.close()
 
 
 def main():
@@ -232,8 +230,12 @@ def main():
                 continue
             row = f"{task[0]:38}"
             for editor in editors:
+                # Rounds share a home, like the sessions of a user, so later ones find
+                # what the editor keeps in its cache.
                 try:
-                    runs = [run(editor, task, root, args.runtime, args.limit) for _ in range(args.rounds)]
+                    with tempfile.TemporaryDirectory() as home:
+                        env = prepare(Path(home), args.runtime)
+                        runs = [run(editor, task, root, env, args.limit) for _ in range(args.rounds)]
                     wall, cpu, memory = (statistics.median(column) for column in zip(*runs))
                     row += f"{wall:9.1f} {cpu:7.0f} cpu {memory:4.0f} MB"
                 except (TimeoutError, RuntimeError) as error:

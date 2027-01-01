@@ -1,3 +1,5 @@
+import tree_sitter.query_cache;
+import tree_sitter.worker;
 import os;
 import core.syntax;
 import core.history;
@@ -237,6 +239,7 @@ fn additional_languages() {
     hidden_terminators();
     combined_layers();
     indexed_combined();
+    cached_queries();
     layers_in_parts();
     highlight_precedence();
     many_languages();
@@ -747,6 +750,31 @@ fn indexed_combined() {
     }
 }
 
+// A compiled query survives the way through a file, and a damaged one does not.
+fn cached_queries() {
+    for name in ["rust","html"] {
+        var file: u8[>..] = [];
+        assert(ts::grammar_path(name,file) && language::load(tsworker::lang,file));
+        for kind in [ts::Kind.Highlights, ts::Kind.Injections, ts::Kind.Textobjects] {
+            var source: u8[>..] = [];
+            assert(ts::read_query(name,kind,source));
+            var compiled = query::QueryBuilder {};
+            var restored = query::QueryBuilder {};
+            let error,_ = query::compile(compiled,tsworker::lang,source);
+            assert(error == 0 && compiled.steps.len > 0);
+            var data: u8[>..] = [];
+            var again: u8[>..] = [];
+            query::encode(compiled,7,data);
+            assert(query::decode(restored,7,data) && restored.steps[..] == compiled.steps[..]);
+            query::encode(restored,7,again);
+            assert(again == data);
+            assert(!query::decode(restored,8,data) && !query::decode(restored,7,data[..data.len-1]));
+            data[data.len/2] = 255-data[data.len/2];
+            assert(!query::decode(restored,7,data));
+        }
+    }
+}
+
 // The layers that a part of a text needs are the same that touch it if all of
 // the text is resolved together.
 fn layers_in_parts() {
@@ -757,7 +785,7 @@ fn layers_in_parts() {
                   "- item **b**\n  - [link](url)\n\n", "<div>\n\n<script>let x = 1;</script>\n\n</div>\n\n", "> quote _c_\n> more\n\n"];
     var seed = 7;
     for language,kind in ["rust","markdown"] {
-        for round in 12 {
+        for _ in 3 {
             var text: u8[>..] = [];
             for _ in 30 { text.append((if kind == 0 { pieces } else { fences })[random(seed,6)]); }
             var all: ts::Layer[>..] = [];

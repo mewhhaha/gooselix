@@ -32,6 +32,7 @@ import platform.worker;
 import tree_sitter.motions;
 import tree_sitter.parser;
 import tree_sitter.query_analysis;
+import tree_sitter.query_cache;
 import tree_sitter.query_cursor;
 import tree_sitter.query_marks;
 import tree_sitter.query_set;
@@ -713,16 +714,25 @@ fn find_combined(q: const query::Query&, known: i64) {
 
 // ---- main loop -----------------------------------------------------------
 
+// Where the grammar came from, if its compiled queries should be kept.
+var grammar_file: u8[>..] = [];
+// The query in the builder that is not in the cache yet.
+var unsaved = query::CacheKey {};
+
 fn receive_query(slot: i64, size: i64) -> i64, bool {
     if size > MAX_REPLY { return 0, false; }
     var source: u8[>..] = [];
     if !receive_bytes(source, size) { return 0, false; }
-    let error, offset = query::compile(builder, lang, source);
-    if error != 0 {
-        queries.present[slot] = false;
-        number(error);
-        number(offset);
-        return BAD_QUERY, true;
+    let key = query::cache_key(grammar_file, source);
+    if grammar_file.len == 0 || !query::restore(builder, key) {
+        let error, offset = query::compile(builder, lang, source);
+        if error != 0 {
+            queries.present[slot] = false;
+            number(error);
+            number(offset);
+            return BAD_QUERY, true;
+        }
+        if grammar_file.len > 0 { unsaved = key; }
     }
     let q = query::view(builder);
     query::store(queries, slot, q);
@@ -777,7 +787,12 @@ fn answer(layered: bool&, given: const u8[:] = "") -> bool {
     if full { status = TOO_LARGE; }
     if full || cursor.timed_out { reply.clear(); }
     cursor.timed_out = false;
-    send_reply(status)
+    if !send_reply(status) { return false; }
+    if unsaved.name != 0 {
+        query::save(builder, unsaved);
+        unsaved = query::CacheKey {};
+    }
+    true
 }
 
 fn serve(fd: i64, source: const u8[:] = "") {
@@ -802,6 +817,7 @@ fn run(fd: i64, grammar: const u8[:], numbers: const u8[:], source: const u8[:],
     let _ = unix::hx_skip_core_dump();
     if language::load(lang, grammar) {
         let _ = unix::hx_worker_isolate(fd);
+        grammar_file.append(grammar);
         inbox.append(numbers);
         inbox.append(rest);
         serve(fd, source);
