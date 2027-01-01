@@ -25,6 +25,8 @@ const HEADER_SCOPE = 16;
 const EXTEND_SCOPE = 32;
 const PREVENT_ONCE = 64;
 const OPAQUE = 128;
+// Every capture of a header-scoped pattern marks a body, even an outdent.
+const BODY = 256;
 
 struct Indentation {
     levels: i64 = 0,
@@ -90,8 +92,9 @@ fn attach_capture(tree: IndentTree&, capture: const ts::Capture&, anchor: i64) {
     let i = capture_node(tree.nodes,capture);
     if i < 0 { return; }
     if tree.info[i].flags == 0 && tree.info[i].anchor < 0 { tree.changed.push(i); }
-    if capture.header && (flag == INCREASE || flag == INDENT_ALWAYS) {
-        flag |= HEADER_SCOPE;
+    if capture.header && flag < EXTEND_SCOPE {
+        if flag == INCREASE || flag == INDENT_ALWAYS { flag |= HEADER_SCOPE; }
+        flag |= BODY;
     }
     tree.info[i].flags |= flag;
     if capture.name == "align" && anchor >= 0 { tree.info[i].anchor = anchor; }
@@ -328,7 +331,7 @@ fn indent_start_node(tree: const IndentTree&, text: const u8[:], pos: i64, start
     if prior < 0 { return node; }
     if newline {
         let body = candidate_body(tree,prior,pos);
-        if body >= 0 && (tree.info[body].flags & HEADER_SCOPE) != 0 { return body; }
+        if body >= 0 && (tree.info[body].flags & BODY) != 0 { return body; }
     }
     var i = prior;
     var prevent = false;

@@ -299,7 +299,7 @@ fn layer_objects(text: const u8[:], key: ObjectKey, hits: Range[>..]&) -> bool {
     var raw: ts::RawCapture[>..] = [];
     var groups: ts::Group[>..] = [];
     var order: i64[>..] = [];
-    if !ts::matches(source,names,patterns,raw,groups,order,false,layer.start,-1) { return false; }
+    if !ts::matches(source,names,patterns,raw,groups,order,"textobjects",layer.start) { return false; }
     load_object_query(object_query,key.layer,layer.start,names,raw,groups);
     select_objects(object_query,key,hits);
     fit_object_query(object_query,object_ranges.len);

@@ -53,7 +53,7 @@ Paths omit `helix-core/src/` and `.rs` on the left and `src/core/` and `.goose` 
 | `helix-view/src/document::read_and_detect_encoding` | `src/view/{detect_encoding,detector_single,detector_cjk,detector_models}` | Initial document sample, UTF-8 and ISO-2022-JP validation, single-byte and CJK scoring, encoding selection |
 | `editor_config` | `editor_config`, `src/loader/editorconfig`, `src/loader/glob` | Section globs, inherited and unset properties, document defaults |
 | `transaction`, `history` | `transaction`, `history`, `history/compose` | Edit preparation and application, selection mapping, undo and redo branches |
-| `syntax`, `syntax/config`, `config` | `syntax`, `syntax/config`, `syntax/{tree_sitter,transport,layers,query,query_sources,query_result,predicates}`, `src/term/config` | Language table, configuration, parsing, injections and query evaluation |
+| `syntax`, `syntax/config`, `config` | `syntax`, `syntax/config`, `syntax/{tree_sitter,transport,layers,query,query_sources,query_result,predicates,query_check}`, `src/term/config` | Language table, configuration, parsing, injections and query evaluation |
 | `syntax/display`, `syntax/rainbow` | `syntax/highlighter`, `src/term/ui/syntax`, `src/tui/buffer` | Highlight spans, rainbow brackets and display cache |
 | `syntax::pretty_print_tree`, `indent::get_scopes`, inspection commands in `helix-term/src/commands/typed` | `syntax/inspect`, `src/term/commands/inspect` | Host syntax scopes, injection layer ancestry, pretty-printed subtrees, and visible highlight names from the active theme |
 | `syntax/textobject_cache` | `syntax/textobject_cache` | Per-revision indexes for grouped captures, with layer and query precedence |
