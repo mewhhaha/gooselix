@@ -542,8 +542,8 @@ fn test_help() {
     assert(keys::bind(config,"normal","m","h","move_char_right"));
     assert(keys::bind(config,"normal","m","h","move_char_left"));
     assert(keys::bind(config,"normal","m","g",":q"));
-    assert(keys::bind(config,"normal","m","q",":e test.md"));
     assert(keys::bind(config,"normal","m","j","move_line_down\0move_char_left"));
+    assert(keys::bind(config,"normal","m","q",":e test.md"));
     tui::begin_frame(f,96,20,"default");
     tui::key_info(f,"normal","m",config);
     out.clear();
