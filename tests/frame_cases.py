@@ -587,4 +587,12 @@ clipboard-provider.custom.paste-primary = { command = "tee", args = ["prim"] }
             {"position": {"line": 6, "character": 8}, "label": "a\tlong hint", "kind": 2},
             {"position": {"line": 6, "character": 14}, "label": "   ", "kind": 1}]},
         b"O", ESC, config="lsp.display-inlay-hints = true\nlsp.inlay-hints-length-limit = 6\n"),
+    "scrolling to new lines below a diagnostic": served(
+        b"5j", b"2jO", ESC, b"\x04", b"O", b"x", ESC, b"P", b"uu", config='inline-diagnostics.other-lines = "hint"\n', size=(18, 120)),
+    "deletion at the start of the text": answered(
+        {"textDocument/completion": [{"label": "gamut"}, {"label": "Aphid"}], **signatures("f(a)")},
+        b"O", b"\x7f", b"\x04", b"\x18", b"\x0e", ESC, config='completion-timeout = 5\nbufferline = "always"\n'),
+    "completion without room for its border": answered(
+        {"textDocument/completion": [{"label": f"item{i}"} for i in range(9)]}, b"i", b"\x0e", b"\x0e", ESC, size=(7, 40),
+        config='popup-border = "menu"\nbufferline = "always"\ncompletion-timeout = 5\nword-completion.enable = false\nlsp.auto-signature-help = false\n'),
 }

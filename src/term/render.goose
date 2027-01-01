@@ -242,7 +242,8 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
         center_jump(e);
         e.tree.nodes[e.tree.focus].vp.refresh = tui::ViewRefresh.Preserve;
     }
-    let viewport = tui::bufferline(f,e.docs,e.doc,e.config.view.bufferline);
+    let previewing = e.completion && e.completion_selected >= 0 && e.config.preview_completion;
+    let viewport = tui::bufferline(f,e.docs,e.doc,e.config.view.bufferline,previewing);
     tui::resize(e.tree,viewport);
     svc::begin_views();
     // Panes without any height share a row, and the last one drawn wins.

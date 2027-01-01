@@ -248,6 +248,9 @@ fn execute(e: Editor&, cmd: const u8[:]) {
         if cmd == "goto_next_paragraph" || cmd == "goto_prev_paragraph" { remember(e,cmd,-1); }
         return;
     }
+    // These set the selection even when they delete nothing.
+    if e.mode == Mode.Insert && (cmd == "delete_char_backward" || cmd == "delete_char_forward" ||
+                                 cmd == "delete_word_forward" || cmd == "kill_to_line_end") { svc::refresh_signature(); }
     if insert_command(e,cmd) || scroll(e,cmd) || selection_command(e,cmd) ||
        edit_command(e,cmd) || search_command(e,cmd) || windows(e,cmd) { return; }
     if is_service_motion(cmd) {

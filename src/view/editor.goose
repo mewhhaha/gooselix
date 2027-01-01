@@ -800,6 +800,7 @@ fn apply(e: Editor&, t: hx::Transaction&) -> bool {
         hx::record(e.history,e.docs[e.doc].branch,active_text(e),e.ranges,e.primary,t);
         hx::finish_cancelled(e.history,e.docs[e.doc].branch);
         map_view_positions(e.tree,e.views,e.doc,active_text(e),t,before);
+        tui::map_annotations(e.doc,before,active_text(e),t);
         map_panes(e.views,e.tree.focus,e.doc,active_text(e),t,true);
         changed(e);
         svc::record_change(active_text(e),t);
@@ -811,6 +812,7 @@ fn apply(e: Editor&, t: hx::Transaction&) -> bool {
         ts::advance_document(before,e.docs[e.doc].revision,old_size,active_text(e).len,
                              t.edits[0].start,old_size-t.edits[t.edits.len-1].end);
         tui::advance_wraps(t.edits[0].start,before,e.docs[e.doc].revision);
+        tui::advance_annotations(e.doc,before,e.docs[e.doc].revision);
         finish_view_positions(e.tree,e.views,e.doc,active_text(e),e.docs[e.doc].revision);
         map_panes(e.views,e.tree.focus,e.doc,active_text(e),t,false);
     }
@@ -837,12 +839,14 @@ fn travel(e: Editor&, delta: i64, chronological: bool = false, by_time: bool = f
                     tail = min(tail,src.len-t.edits[t.edits.len-1].end);
                 }
                 map_view_positions(e.tree,e.views,e.doc,src,t,current);
+                tui::map_annotations(e.doc,current,src,t);
                 svc::record_change(src,t);
             } else {
                 // Keep one document event for the whole command, with the
                 // correct index and anchors at every intermediate revision.
                 let next = fresh_revision();
                 hx::update_lines(src,t,current,next);
+                tui::advance_annotations(e.doc,current,next);
                 current = next;
             }
             map_views(e.views,e.jumps,e.tree.focus,e.doc,src,t,before)

@@ -232,7 +232,11 @@ fn route_key(e: Editor&, key: const u8[:]) {
     if !e.headless || e.service_active { sync_services(e); }
     if filter && (waiting || e.completion) {
         if e.mode == Mode.Insert {
-            if before == e.revision { return; }
+            // At the edge of the text only deleting backward closes the menu.
+            if before == e.revision {
+                if !deletes_forward(e,key) { dismiss_completion(e); }
+                return;
+            }
             svc::selections(e.ranges,e.primary,false,e.request_count);
             if ahead.len > 0 && svc::hold_completion(cursor(e)) {
                 e.completion_ahead.append(ahead[..clamp(size-active_text(e).len,0,ahead.len)]);
