@@ -439,7 +439,7 @@ fn did_open(client: Client&, wire: rpc::Transport&, uri: const u8[:], language: 
 // output snapshot and extend it by the removed text from the input.
 fn changeset_to_changes(out: u8[>..]&, old: const u8[:], text: const u8[:], encoding: OffsetEncoding,
                         changes: const diff::Change[:], starts: const i64[:]) -> bool {
-    let limit = min(unix::document_limit(), rpc::MAX_MESSAGE_BYTES) - 512;
+    let limit = unix::document_limit() - 512;
     var start = Position {};
     var previous = 0;
     for h, i in changes {

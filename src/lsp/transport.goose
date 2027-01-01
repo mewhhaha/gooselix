@@ -273,8 +273,7 @@ fn queued(t: const Transport&) -> bool { t.next < t.packets.len }
 
 fn enqueue(t: Transport&, body: const u8[:], request: i64 = 0) -> bool {
     if t.gone { return true; }
-    if t.sealed || t.handle <= 0 || t.failed || t.eof || body.len > MAX_MESSAGE_BYTES { return false; }
-    if t.output_size > 2 * MAX_MESSAGE_BYTES { t.failed = true; return false; }
+    if t.sealed || t.handle <= 0 || t.failed || t.eof { return false; }
     var header: u8[>..] = [];
     format(header, "Content-Length: ", body.len, "\r\n\r\n");
     var p = Packet { request: request, .. };
@@ -298,7 +297,6 @@ fn queue_text(t: Transport&, uri: const u8[:], version: i64, text: const u8[:],
               retained: svc_pool::Span = svc_pool::Span {}) -> bool {
     if t.gone { return true; }
     if t.sealed || t.handle <= 0 || t.failed || t.eof { return false; }
-    if text.len > MAX_MESSAGE_BYTES { t.failed = true; return false; }
     var target = -1;
     var i = t.packets.len;
     while kind == Snapshot.Full && i > t.next {
@@ -310,8 +308,7 @@ fn queue_text(t: Transport&, uri: const u8[:], version: i64, text: const u8[:],
     if target < 0 {
         let limit = unix::document_limit();
         var packet = Packet { kind: kind, .. };
-        if t.output_size > 2 * MAX_MESSAGE_BYTES ||
-           !svc_pool::reserve(packet_pool, t.packets, t.packets.len + 1, limit / 192) ||
+        if !svc_pool::reserve(packet_pool, t.packets, t.packets.len + 1, limit / 192) ||
            !pooled::fits(output_pool, uri.len + prefix.len, limit) { t.failed = true; return false; }
         if kind == Snapshot.Full { svc_pool::replace(output_pool, packet.uri, uri); }
         else { svc_pool::replace(output_pool, packet.prefix, prefix); }
@@ -355,7 +352,6 @@ fn snapshot_size(span: svc_pool::Span, deadline_ns: i64) -> i64 {
             let end = min(text.len, entry.measured + STREAM_THRESHOLD);
             entry.encoded += escaped_len(text[entry.measured..end]);
             entry.measured = end;
-            if entry.encoded > MAX_MESSAGE_BYTES { return entry.encoded; }
             if deadline_ns >= 0 && end < text.len && clock_ns() >= deadline_ns { return -1; }
         }
         return entry.encoded;
@@ -380,7 +376,6 @@ fn fill_snapshot(t: Transport&, p: Packet&, deadline_ns: i64 = -1) -> bool {
             prefix.append("},\"contentChanges\":[{\"text\":\"");
         }
         let length = prefix.len + encoded + suffix.len;
-        if length > MAX_MESSAGE_BYTES { t.failed = true; return false; }
         format(result, "Content-Length: ", length, "\r\n\r\n");
         result.append(prefix);
     }

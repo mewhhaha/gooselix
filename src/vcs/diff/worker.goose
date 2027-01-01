@@ -33,6 +33,7 @@ fn pool_free<T>(pool: slice_pool<T>&, span: Span) {
 
 fn bytes(span: Span) -> const u8[:] { blobs.items[span.start..span.end] }
 
+// A file that is too large to compare has a baseline without any hunks.
 struct DiffWorker {
     base: Span = Span {},
     offsets: Span = Span {},
@@ -94,7 +95,7 @@ fn update_diff_base(worker: DiffWorker&, base: const u8[:], now: i64) {
     var offsets: i64[>..] = [];
     let limit = unix::document_limit();
     if !pooled::fits(blobs, base.len, limit) || !index_base(base, offsets) ||
-       !pooled::fits(lines, offsets.len, limit / 8) { return; }
+       !pooled::fits(lines, offsets.len, limit / 8) { worker.valid = true; return; }
     worker.base = pool_copy(blobs, base);
     worker.offsets = pool_copy(lines, offsets);
     worker.ready = true;
@@ -121,7 +122,7 @@ fn poll(worker: DiffWorker&, doc: const u8[:], now: i64, flush: bool = false, ba
         if !collect_diff(worker.task, flush) { return false; }
         pool_free(changes, worker.hunks);
         let task = worker.task;
-        worker.valid = task.count >= 0;
+        worker.valid = true;
         worker.hunks = if task.count > 0 { Span { task.at, task.at + task.count } } else { Span {} };
         worker.task = DiffTask {};
         worker.generation++;
@@ -139,10 +140,10 @@ fn poll(worker: DiffWorker&, doc: const u8[:], now: i64, flush: bool = false, ba
     worker.blocking = false;
     if spawn && submit_diff(worker.task, bytes(worker.base), offsets(worker), doc) { return false; }
     var out: Hunk[>..] = [];
-    worker.valid = perform_diff(bytes(worker.base), offsets(worker), doc, out);
+    let compared = perform_diff(bytes(worker.base), offsets(worker), doc, out);
     pool_free(changes, worker.hunks);
-    worker.valid = worker.valid && pooled::fits(changes, out.len, unix::document_limit() / 32);
-    worker.hunks = if worker.valid { pool_copy(changes, out) } else { Span {} };
+    worker.valid = true;
+    worker.hunks = if compared && pooled::fits(changes, out.len, unix::document_limit() / 32) { pool_copy(changes, out) } else { Span {} };
     worker.generation++;
     true
 }

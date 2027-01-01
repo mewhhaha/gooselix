@@ -22,7 +22,10 @@ var next_ticket: i64 = 1;
 var git_diff = vcs::DiffWorker {};
 var git_async = true;
 var status_task = vcs::StatusTask {};
-var status_version: i64 = -1;
+
+// A hunk command waits this long for a baseline that is still on its way,
+// which covers everything but a slow filter command.
+let LOOKUP_PATIENCE_NS = 250000000;
 
 fn set_git_async(enabled: bool) { git_async = enabled; }
 
@@ -71,10 +74,18 @@ fn stop_git() {
     vcs::reap_jobs(true);
 }
 
+fn looking_up(index: i64) -> bool {
+    for lookup in lookups { if lookup.job.ticket != 0 && lookup.job.document == index { return true; } }
+    false
+}
+
 fn ensure_git(index: i64, encoding_name: const u8[:], allow: bool, force: bool = false) {
     if index < 0 || documents[index].version < 0 { return; }
     let old = documents[index].git;
-    if !force && old.ticket > 0 && old.trusted == allow && vcs::bytes(old.encoding) == encoding_name { return; }
+    // A new encoding matters to a lookup that is still running. Otherwise
+    // the baseline keeps the decoding of the text until both are read again.
+    let current = vcs::bytes(old.encoding) == encoding_name || (old.queued < 0 && !looking_up(index));
+    if !force && old.ticket > 0 && old.trusted == allow && current { return; }
     for lookup in lookups {
         if lookup.job.document == index { vcs::cancel_base(lookup.job); }
     }
@@ -145,10 +156,11 @@ fn finish_lookup(job: vcs::BaseJob&) {
 fn poll_git(flush: bool) {
     vcs::reap_jobs();
     dispatch_lookups(rpc::now(), flush);
+    let until = if git_async { clock_ns() + LOOKUP_PATIENCE_NS } else { -1 };
     for lookup in lookups {
         let job .= lookup.job;
         if job.ticket == 0 { continue; }
-        if vcs::pump_base(job, flush && job.document == foreground) {
+        if vcs::pump_base(job, flush && job.document == foreground, until) {
             finish_lookup(job);
         }
     }
@@ -165,7 +177,7 @@ fn poll_git(flush: bool) {
         }
     }
     if status_task.pid <= 0 && !status_task.complete { return; }
-    if status_version != buffer.version || (git_async && !menu.changed_files) {
+    if git_async && !menu.changed_files {
         vcs::cancel_status(status_task);
     } else if vcs::collect_status(status_task,!git_async) && !busy() {
         show_changed_files();
@@ -287,7 +299,6 @@ fn changed_file_picker() {
         status("Current working directory does not exist",event::Severity.Error);
         return;
     }
-    status_version = buffer.version;
     if git_async {
         begin_menu("Changed files", buffer.version);
         menu.changed_files = true;
@@ -357,9 +368,10 @@ fn git_command(name: const u8[:], cursor: i64, start: i64, end: i64) -> bool {
         result.primary = buffer.primary;
         return true;
     }
-    if vcs::hunks(active_diff()).len == 0 { return true; }
+    let bounds = name == "goto_first_change" || name == "goto_last_change";
+    if bounds && vcs::hunks(active_diff()).len == 0 { return true; }
     result.push_jump = true;
-    if name == "goto_first_change" || name == "goto_last_change" {
+    if bounds {
         let idx = if name == "goto_first_change" { 0 } else { vcs::hunks(active_diff()).len - 1 };
         select(hunk_selection(vcs::hunks(active_diff())[idx]));
     } else {

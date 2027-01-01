@@ -6006,7 +6006,7 @@ fn test_large_diffs() {
     data.clear();
     data.resize(vcs::MAX_DIFF_LINES, '\n');
     vcs::update_diff_base(other, data, 3);
-    assert(!other.ready && !other.valid && vcs::hunks(other).len == 0);
+    assert(!other.ready && other.valid && vcs::hunks(other).len == 0);
     vcs::update_diff_base(other, "one\n", 4);
     assert(vcs::poll(other, "two\n", 4));
     assert(other.valid && vcs::hunks(other).len == 1);

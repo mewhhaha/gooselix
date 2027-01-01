@@ -114,7 +114,7 @@ SUITES := tests/xtask.py tests/pgo.py tests/history_changes.py tests/core_walk.p
           tests/services/git_store.py tests/services/git_damage.py tests/services/git_library.py \
           tests/services/git_clean.py tests/services/rename_similarity.py tests/services/snippets.py tests/services/integration.py \
           tests/services/debug_sessions.py tests/services/workspace_edits.py \
-          tests/services/language_commands.py tests/services/completion_menu.py \
+          tests/services/git_commands.py tests/services/language_commands.py tests/services/completion_menu.py \
           tests/services/initialize_roots.py tests/services/save_kinds.py tests/services/file_watchers.py \
           tests/services/diagnostic_positions.py tests/services/yank_diagnostic.py \
           tests/services/workspace_commands.py tests/services/editor.py tests/services/history_steps.py \

@@ -21,11 +21,9 @@ import stdx.path;
 import vcs.process;
 import view.encoding;
 
-let BASE_TIMEOUT = 10000000000;
-
 root struct BaseJob {
     document: i64 = -1, ticket: i64 = 0,
-    pid: i64 = -1, fd: i64 = -1, deadline: i64 = 0,
+    pid: i64 = -1, fd: i64 = -1,
     named: bool = false, success: bool = false,
     branch: u8[>..] = [], data: u8[>..] = [],
 }
@@ -155,7 +153,6 @@ fn start_base(job: BaseJob&, file: const u8[:], trusted: bool) {
     }
     job.pid = pid;
     job.fd = fd[0];
-    job.deadline = clock_ns()+BASE_TIMEOUT;
 }
 
 fn stop_base(job: BaseJob&) {
@@ -178,14 +175,14 @@ fn cancel_base(job: BaseJob&) {
 }
 
 // Receive at most 256 KiB in one turn unless the caller waits for the
-// result. Return whether the lookup has ended.
-fn pump_base(job: BaseJob&, wait: bool = false) -> bool {
+// result, at most until the given time. Return whether the lookup has ended.
+fn pump_base(job: BaseJob&, wait: bool = false, until_ns: i64 = -1) -> bool {
     if job.pid <= 0 { return true; }
     var packet: u8[32768] = [0;32768];
     var budget = 8;
     while wait || budget > 0 {
         budget--;
-        if clock_ns() >= job.deadline { job.data.clear(); stop_base(job); return true; }
+        if wait && until_ns >= 0 && clock_ns() >= until_ns { return false; }
         let n = unix::hx_receive(packet[..],job.fd);
         if n == -4 { continue; }
         if n == -11 {
