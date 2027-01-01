@@ -33,7 +33,6 @@ fn reset_tag_scan() {
     tag_walk.logical.clear();
     tag_walk.files_only.clear();
     tag_walk.listing.clear();
-    tag_walk.seen.clear();
     tag_walk.flattening = false;
     tag_walk.parent_pending = false;
     tag_rules.clear();

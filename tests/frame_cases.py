@@ -599,4 +599,9 @@ clipboard-provider.custom.paste-primary = { command = "tee", args = ["prim"] }
         {"textDocument/completion": [{"label": "al."}], **signatures("f(a)", "g", "hhhhhhh", activeSignature=5)},
         b"o", b"\x18", b"\x0e", b"\x0e", b"\r", b"\x0e", b"x", ESC,
         config='completion-timeout = 5\nword-completion.enable = false\n'),
+    "explorer with links to directories above": case(
+        b" e", b"\x0e", ESC, b" e", b"s/", b"\r", b"back", b"\r", b"\r", ESC,
+        b":toggle file-explorer.follow-symlinks\r", b" e", b"\x0e", ESC,
+        files={"a.txt": b"x\n", "d/e/f/x": b"1", "s/q": b"", "s/r/t/y": b""},
+        links={"here": ".", "up": "..", "d2": "d", "only/me": ".", "s/back": "../s"}, size=(20, 200)),
 }
