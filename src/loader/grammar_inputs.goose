@@ -33,7 +33,7 @@ fn shared_headers(inputs: Inputs&, src: const u8[:], root_dir: const u8[:]) {
     while path::in_tree(dir,root_dir) {
         common.clear();
         path::join(dir,"common",common);
-        if is_dir(common) { input_name(inputs,common,true); }
+        if path::directory(common) { input_name(inputs,common,true); }
         if dir == root_dir { break; }
         dir = path::parent(dir);
     }

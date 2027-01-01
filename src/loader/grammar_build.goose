@@ -3,6 +3,7 @@
 // program itself.
 namespace grammar;
 import os;
+import stdx.fs;
 import stdx.path;
 import loader.grammar;
 import loader.grammar_inputs;
@@ -44,7 +45,7 @@ fn fetch(source: const Source&, dir: const u8[:]) -> bool {
     if rev.len == 0 || rev[0] == '-' { return false; }
     var git: u8[>..] = [];
     path::join(dir,".git",git);
-    if is_dir(git) {
+    if path::directory(git) {
         var head: u8[>..] = [];
         if proc::run("git","rev-parse\0HEAD",dir,"",head) == 0 && trim(head) == rev { return true; }
     } else {
@@ -64,7 +65,7 @@ fn temporary(name: const u8[:]) -> u8[>..] {
 
 fn current_build(output: const u8[:], stamp_path: const u8[:], expected: const u8[:]) -> bool {
     var old: u8[>..] = [];
-    return file_exists(output) && read_file(stamp_path,old) && old == expected;
+    return path::regular(output) && path::load(stamp_path,old) && old == expected;
 }
 
 // A fresh output needs no write access. Otherwise lock it like helix-loader,
@@ -96,11 +97,11 @@ fn prepare_build(output: const u8[:], base: const u8[:], stamp: const u8[:],
 fn publish_build(tmp: const u8[:], output: const u8[:], stamp_path: const u8[:],
                  stamp: const u8[:]) -> bool {
     let rc = unix::hx_unlink(stamp_path);
-    if (rc < 0 && rc != -2) || !rename_file(tmp,output) {
-        let _ = delete_file(tmp);
+    if (rc < 0 && rc != -2) || unix::hx_replace(tmp,output) != 0 {
+        let _ = unix::hx_unlink(tmp);
         return false;
     }
-    return write_file_atomic(stamp_path,stamp);
+    return disk::store(stamp_path,stamp);
 }
 
 fn failed_build(source: const Source&, reason: const u8[:]) -> bool {
@@ -116,7 +117,7 @@ fn build(source: const Source&, dir: const u8[:], dest: const u8[:]) -> bool {
     src.append("src");
     var parser: u8[>..] = [];
     path::join(src,"parser.c",parser);
-    if !file_exists(parser) { parser.append(". Run -g fetch first"); return complain("Missing ",parser); }
+    if !path::regular(parser) { parser.append(". Run -g fetch first"); return complain("Missing ",parser); }
     var output: u8[>..] = [];
     format(output,dest,"/",source.name,".tsg");
     var base: u8[>..] = [];
@@ -146,7 +147,7 @@ fn build(source: const Source&, dir: const u8[:], dest: const u8[:]) -> bool {
     language::encode(language,data);
     if !language::decode(language,data) { return failed_build(source,"the grammar is inconsistent"); }
     let tmp = temporary(output);
-    if !write_file(tmp,data) { let _ = delete_file(tmp); return false; }
+    if !disk::write_new(tmp,data,error) { return failed_build(source,error); }
     return publish_build(tmp,output,stamp_path,stamp);
 }
 

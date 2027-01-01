@@ -37,13 +37,13 @@ fn read_once(u: const Unit&, name: const u8[:]) -> bool {
 }
 
 fn include_path(u: Unit&, spelled: const u8[:]) -> bool {
-    // The runtime opens no path with `..` in it.
+    // One spelling per file, for `#pragma once` and the check of the root.
     var file: u8[>..] = [];
     if !path::canonicalize(spelled,file) { return false; }
     if u.source_root.len > 0 && !path::in_tree(file,u.source_root) { return false; }
     if read_once(u,file) { return true; }
     var text: u8[>..] = [];
-    if !file_exists(file) || !read_file(file,text) { return false; }
+    if !path::regular(file) || !path::load(file,text) { return false; }
     open_file(u,file,text);
     true
 }
@@ -616,7 +616,7 @@ fn integer_text(text: const u8[:]) -> i64 {
 
 fn preprocess(u: Unit&, file: const u8[:]) {
     var text: u8[>..] = [];
-    if !path::regular(path::metadata(file)) || !read_file(file,text) { fail_at(u,Token {},"cannot read the scanner"); }
+    if !path::regular(path::metadata(file)) || !path::load(file,text) { fail_at(u,Token {},"cannot read the scanner"); }
     predefine(u,"__STDC__","1");
     predefine(u,"__STDC_VERSION__","201112L");
     predefine(u,"__STDC_HOSTED__","1");

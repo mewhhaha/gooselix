@@ -143,6 +143,22 @@ fn replace(name: const u8[:], data: const u8[:], meta: path::Metadata, err: u8[>
     return false;
 }
 
+// A private file for the editor's own records. It replaces what was there in
+// one step, also where that is a symlink.
+fn store(name: const u8[:], data: const u8[:]) -> bool {
+    var tmp: u8[>..] = [];
+    let fd = temporary(name,"",tmp);
+    if fd < 0 { return false; }
+    var status = write(fd,data);
+    if status == 0 { status = sync(fd,false); }
+    let closed = unix::hx_close(fd);
+    if status == 0 { status = closed; }
+    if status == 0 { status = unix::hx_replace(tmp,name); }
+    if status == 0 { return true; }
+    let _ = unix::hx_unlink(tmp);
+    return false;
+}
+
 fn copy_bytes(source: i64, dest: i64) -> i64 {
     var chunk: u8[65536] = [0;65536];
     loop {

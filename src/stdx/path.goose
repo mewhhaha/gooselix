@@ -81,7 +81,7 @@ fn home_dir(out: u8[>..]&) -> bool {
     let at = out.len;
     if env("HOME",out) && out.len > at { return true; }
     var accounts: u8[>..] = [];
-    if !read_file("/etc/passwd",accounts) { return false; }
+    if !load("/etc/passwd",accounts) { return false; }
     var user: u8[..24] = "";
     format(user,metadata("/proc/self").uid);
     for line in split(accounts,'\n') {
@@ -414,6 +414,26 @@ fn os_message(out: u8[>..]&, status: i64) {
     if code == 121 { out.append("Remote I/O error"); }
     if code == 122 { out.append("Disk quota exceeded"); }
 }
+
+// The file functions of the standard library find a path only below a directory
+// that wtime has granted. They refuse absolute symlinks: always when they
+// rename or delete, and on AArch64 also when they read. Users keep their
+// configuration behind such links, so use the kernel's own lookup instead.
+fn load(name: const u8[:], out: u8[>..]&) -> bool {
+    let fd = unix::hx_open(name,0x80000,0); // O_CLOEXEC. A pipe makes this wait.
+    if fd < 0 { return false; }
+    defer { let _ = unix::hx_close(fd); }
+    let start = out.len;
+    var part: u8[32768] = [0;32768];
+    loop {
+        let n = unix::hx_read(part[..],fd);
+        if n == 0 { return true; }
+        if n < 0 { out.pop_n(out.len-start); return false; }
+        out.append(part[..n]);
+    }
+}
+
+fn regular(name: const u8[:]) -> bool { regular(metadata(name)) }
 
 fn regular(m: Metadata) -> bool { m.exists && (m.mode & 0xf000) == 0x8000 }
 

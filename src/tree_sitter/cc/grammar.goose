@@ -18,7 +18,7 @@ fn scanner_file(dir: const u8[:], out: u8[>..]&) -> bool {
     for name in SCANNERS {
         out.clear();
         format(out,dir,"/",name);
-        if file_exists(out) { return true; }
+        if path::regular(out) { return true; }
     }
     false
 }

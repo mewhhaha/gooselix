@@ -19,7 +19,7 @@ fn lookup(filename: const u8[:]) -> Settings {
         candidate.clear();
         path::join(dir,".editorconfig",candidate);
         source.clear();
-        if path::regular(path::metadata(candidate)) && read_file(candidate,source) && encoding::valid_utf8(source) {
+        if path::regular(path::metadata(candidate)) && path::load(candidate,source) && encoding::valid_utf8(source) {
             let item,ok = properties(path::relative(full,dir),source);
             if ok {
                 inherit(props,item);

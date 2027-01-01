@@ -2,6 +2,7 @@
 // Helix. A changed .helix directory invalidates explicit configuration trust.
 namespace trust;
 import os;
+import platform.linux;
 import stdx.string_list;
 import stdx.path;
 import stdx.directory;
@@ -107,7 +108,7 @@ fn snapshot_status(root: const u8[:], files: Files&) -> Status {
     clear(files);
     var file: u8[>..] = [];
     var record: u8[>..] = [];
-    if !storage(root,file) || !read_file(file,record) { return Status.Untrusted; }
+    if !storage(root,file) || !path::load(file,record) { return Status.Untrusted; }
     var expected: u8[>..] = [];
     var path_ok = false;
     var excluded = false;
@@ -155,7 +156,7 @@ fn status(root: const u8[:]) -> Status {
 fn change(root: const u8[:], command: const u8[:]) -> bool {
     var file: u8[>..] = [];
     if !storage(root,file) || find(root,"\n") >= 0 { return false; }
-    if command == "workspace-untrust" { return !file_exists(file) || delete_file(file); }
+    if command == "workspace-untrust" { return !path::regular(file) || unix::hx_unlink(file) == 0; }
     let excluded = command == "workspace-exclude";
     var digest: u8[>..] = [];
     var unused = Files {};
@@ -164,7 +165,7 @@ fn change(root: const u8[:], command: const u8[:]) -> bool {
     format(contents,"path = ",root,"\n");
     if digest.len > 0 { format(contents,"hash = ",digest,"\n"); }
     format(contents,"excluded = ",if excluded { "true" } else { "false" },"\n");
-    return path::mkdir_all(path::parent(file)) && write_file_atomic(file,contents);
+    return path::mkdir_all(path::parent(file)) && disk::store(file,contents);
 }
 
 fn local_config(root: const u8[:]) -> bool {
@@ -172,7 +173,7 @@ fn local_config(root: const u8[:]) -> bool {
     for file in [".helix/config.toml",".helix/languages.toml"] {
         name.clear();
         path::join(root,file,name);
-        if file_exists(name) { return true; }
+        if path::regular(name) { return true; }
     }
     return false;
 }

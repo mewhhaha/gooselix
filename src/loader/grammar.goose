@@ -149,7 +149,7 @@ fn settings(plan: Plan&) -> bool {
     for file in split(files,0) {
         if file.len == 0 { continue; }
         var text: u8[>..] = [];
-        if !read_file(file,text) || !langconfig::add(tree,text,err) { return false; }
+        if !path::load(file,text) || !langconfig::add(tree,text,err) { return false; }
     }
     // Parse the bytes that were checked against the trust record. A
     // workspace path must not be re-opened between approval and parsing.

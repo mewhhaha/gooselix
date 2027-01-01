@@ -1562,6 +1562,19 @@ formatter = {command="tr", args=["a-z", "A-Z"]}
         local.write_bytes(local.read_bytes() + b"# changed\n")
         self.assertEqual(self.snapshot("", "a.local")["language"], "text")
 
+    def test_trust_in_linked_directory(self):
+        self.file("config/helix/config.toml")
+        self.file(".helix/languages.toml", b'[[language]]\nname="local"\nscope="source.local"\nfile-types=["local"]\n')
+        self.file("a.local", b"one\n")
+        (self.root / "moved").mkdir()
+        (self.root / "link").symlink_to(self.root / "moved")
+        self.env["XDG_DATA_HOME"] = str(self.root / "link/share")
+        self.snapshot(":workspace-trust<ret>", "a.local")
+        self.assertEqual(self.snapshot("", "a.local")["language"], "local")
+        self.snapshot(":workspace-untrust<ret>", "a.local")
+        self.assertEqual(self.snapshot("", "a.local")["language"], "text")
+        self.assertEqual(list((self.root / "moved/share/helix/workspace_trust").iterdir()), [])
+
     def test_missing_config_on_reload(self):
         state = self.snapshot(":lang python<ret>:config-reload<ret>", "file.rs")
         self.assertTrue(state["error"])

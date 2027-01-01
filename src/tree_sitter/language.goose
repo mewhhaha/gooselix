@@ -30,6 +30,7 @@
 namespace language;
 import std;
 import os;
+import stdx.path;
 import binary;
 import tree_sitter.opcodes;
 
@@ -535,7 +536,7 @@ fn decode(lang: Language&, data: const u8[:]) -> bool {
 
 fn load(lang: Language&, file: const u8[:]) -> bool {
     var data: u8[>..] = [];
-    read_file(file,data) && decode(lang,data)
+    path::load(file,data) && decode(lang,data)
 }
 
 // ---- validation ----------------------------------------------------------

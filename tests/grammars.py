@@ -438,6 +438,22 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
         build(False)
         self.assertFalse(list(target.parent.glob("*.tmp*")))
 
+    def test_linked_directories(self):
+        """Dotfile managers put absolute symlinks in the config directory."""
+        self.sources_of("json", "real/json")
+        (self.root / "link").symlink_to(self.root / "real")
+        target = self.local("link/json", "json")
+        for directory, moved in ((self.config.parent, "moved-config"), (self.outputs, "moved-outputs")):
+            directory.mkdir(parents=True, exist_ok=True)
+            directory.rename(self.root / moved)
+            directory.symlink_to(self.root / moved)
+        self.assertIn("1/1 grammars ready", self.command("-g", "build", "--strict"))
+        self.assertEqual({file.name for file in target.parent.iterdir()} - {"sources"},
+                         {"json.tsg", "json.tsg.stamp", "json.tsg.build-lock"})
+        built = target.stat()
+        self.command("-g", "build", "--strict")
+        self.assertEqual(target.stat().st_ino, built.st_ino)
+
     def test_exhausted_compiler(self):
         """Sources that end one build do not end the others."""
         nested = self.sources_of("html", "nested")
@@ -449,7 +465,8 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
         for jobs in ("1", "4"):
             self.env["GOOSELIX_GRAMMAR_JOBS"] = jobs
             output = self.command("-g", "build", "--strict", rc=1)
-            self.assertIn("nested: stopped by signal 11", output)
+            # The AArch64 runtime reports the same limit itself.
+            self.assertRegex(output, "nested: stopped by signal 11|call depth exhausted\nbuild failed for nested")
             self.assertIn("1/2 grammars ready", output)
         # A name is all that a source file can hide behind.
         scanner.unlink()

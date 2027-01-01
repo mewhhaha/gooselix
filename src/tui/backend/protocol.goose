@@ -87,7 +87,7 @@ fn terminfo_file(root: const u8[:], term: const u8[:], out: u8[>..]&) -> bool {
         let meta = path::metadata(file);
         if !path::regular(meta) || meta.size > 1048576 { continue; }
         out.clear();
-        if read_file(file,out) && out.len >= 12 &&
+        if path::load(file,out) && out.len >= 12 &&
            (starts_with(out,"\x1a\x01") || starts_with(out,"\x1e\x02")) { return true; }
     }
     false

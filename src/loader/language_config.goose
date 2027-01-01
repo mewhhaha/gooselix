@@ -72,7 +72,7 @@ fn read(t: toml::Tree&, cwd: const u8[:], file: const u8[:], trusted: bool, err:
     for path in split(paths,0) {
         if path.len == 0 { continue; }
         var source: u8[>..] = [];
-        if read_file(path,source) && !add(t,source,err) { return false; }
+        if path::load(path,source) && !add(t,source,err) { return false; }
     }
     true
 }

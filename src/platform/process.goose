@@ -3,6 +3,7 @@
 // shell commands pass through a shell.
 namespace proc;
 import os;
+import stdx.path;
 import platform.linux;
 import platform.socket;
 
@@ -43,7 +44,7 @@ fn search<F>(program: const u8[:], launch: bool) -> i64 {
         candidate.append(program);
         if candidate.len >= 4096 { continue; }
         var status = unix::hx_access(candidate,1);
-        if status == 0 && is_dir(candidate) { status = -13; }
+        if status == 0 && path::directory(candidate) { status = -13; }
         if status == 0 {
             status = F(candidate[..]);
             if status > 0 || !launch { return status; }

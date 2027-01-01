@@ -139,19 +139,8 @@ fn physical(pathname: const u8[:], out: u8[>..]&) -> bool {
     return true;
 }
 
-// Worktree metadata and Git settings can name paths containing "..".
-// Resolve them component by component before passing them to the host.
 fn read_rules_file(file: const u8[:], out: u8[>..]&) -> bool {
-    if !path::regular(path::metadata(file)) { return false; }
-    if starts_with(file,"/") && find(file,"/../") < 0 { return read_file(file,out); }
-    var absolute: u8[>..] = [];
-    if !starts_with(file,"/") {
-        if !path::working_dir(absolute) { return false; }
-        absolute.push('/');
-    }
-    absolute.append(file);
-    var resolved: u8[>..] = [];
-    return physical(absolute,resolved) && read_file(resolved,out);
+    path::regular(file) && path::load(file,out)
 }
 
 fn load_rules(r: Rules&, file: const u8[:], base: i64, source: i64) {
@@ -274,7 +263,7 @@ fn directory_rules(r: Rules&, dir: const u8[:], parent_git: i64, ancestor: bool 
 var excludes_expr = hxre::Program {};
 fn configured_excludes(config_file: const u8[:], home: const u8[:], out: u8[>..]&) -> bool {
     var contents: u8[>..] = [];
-    if !read_file(config_file,contents) { return false; }
+    if !path::load(config_file,contents) { return false; }
     if excludes_expr.ops.len == 0 {
         var err: u8[>..] = [];
         let pattern = "(?im-u)^\\s*excludesfile\\s*=\\s*\"?\\s*(\\S+?)\\s*\"?\\s*$";
