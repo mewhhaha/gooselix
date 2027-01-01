@@ -235,7 +235,7 @@ fn request_preview(file: const u8[:], out: u8[>..]&, line: i64, cfg: const edito
                                    syntax: cfg.view.syntax, rainbow: rainbow, generation: ts::generation, .. };
     request.file.append(file);
     if (preview_job.due >= 0 || (preview_job.child > 0 && !preview_job.cancelled)) &&
-       preview_job.request == request { out.append(LOADING_PREVIEW); return PREVIEW_LOADING; }
+       preview_job.request == request { return first_preview(request,out); }
     cancel_preview();
     preview_clock += 1;
     for &entry,i in previews {
@@ -259,7 +259,22 @@ fn request_preview(file: const u8[:], out: u8[>..]&, line: i64, cfg: const edito
         return entry.kind;
     }
     preview_job.request = request;
-    preview_job.due = clock_ns()+PREVIEW_DELAY;
+    let kind = first_preview(request,out);
+    if kind == PREVIEW_LOADING || (kind == PREVIEW_FILE && request.syntax && syntax::detect(file,out) >= 0) {
+        preview_job.due = clock_ns()+PREVIEW_DELAY;
+    } else {
+        let syntax = PreviewSyntax { generation:request.generation, enabled:request.syntax, rainbow:request.rainbow, .. };
+        remember(file,path::metadata(file),kind,out,false,request.options,0,syntax);
+    }
+    kind
+}
+
+// A small file is there at once. The worker adds the colors of its grammar.
+// Everything else waits for the worker.
+fn first_preview(request: const PreviewRequest&, out: u8[>..]&) -> i64 {
+    const SMALL = 32768;
+    let meta = path::metadata(request.file);
+    if path::regular(meta) && meta.size <= SMALL { return read_preview(request.file,meta,out,false,request.options); }
     out.append(LOADING_PREVIEW);
     PREVIEW_LOADING
 }
