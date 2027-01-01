@@ -536,7 +536,7 @@ build/test_editor --allow-files / --allow-env '*' --
 
 ## Profile-guided builds
 
-The [training script](../contrib/pgo.py) adapts the fork’s `contrib/pgo.py` to wtime. Build and train on the target machine. `make native` selects `--target-cpu native` and `make install-native` installs this variant. The normal executable, native build and profile-guided build use separate directories.
+The [training script](../contrib/pgo.py) adapts the fork’s `contrib/pgo.py` to wtime. Build and train on the target machine. The normal executable runs on every x86-64-v2 processor, or on the one that `make TARGET_CPU=x86-64-v3` names. `make native` selects `--target-cpu native` and `make install-native` installs this variant. The normal executable, native build and profile-guided build use separate directories.
 
 | Command | Result |
 | --- | --- |
