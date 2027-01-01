@@ -106,6 +106,8 @@ fn open_selection(e: Editor&, layout: i64) {
         file.clear();
         path::expand(src,expanded);
         path::join(base,expanded,file);
+        // Helix asks the relative path, and an empty one is no directory.
+        if expanded.len == 0 && base == e.cwd { fail(e,"Open file failed: IrregularFile"); continue; }
         goto_path(e,file,layout,relative && !starts_with(expanded,"/"));
     }
 }

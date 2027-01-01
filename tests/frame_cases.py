@@ -625,4 +625,7 @@ z = "no_op"
                 {"label": "al1", "insertTextFormat": 2, "insertText": "for ${1:i} in ${2:list} {\n\t${3:body $1}\n}$0"},
                 {"label": "al2", "insertTextFormat": 2, "insertText": "${2:one} ${1:two $2 x} ${3:a ${4:b} c} $2$4"},
                 {"label": "al3", "insertTextFormat": 2, "insertText": ""}]}]),
+    "files named by unset variables": case(
+        b"xgf", b"jxgf", ESC, b":o docs/a.txt\r", b"xgf", ESC,
+        files={"a.txt": b"$UNSET_NAME\n.\n", "docs/a.txt": b"$UNSET_NAME\n"}),
 }
