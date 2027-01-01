@@ -122,6 +122,35 @@ fn track_words(index: i64, old: const u8[:], fresh: const u8[:], edits: const di
     if indexed_words(index) { word_work::update(old,fresh,edits); }
 }
 
+// Words only depend on the text close to an edit. Retain enough of it that
+// whatever a cut splits is either the same on both sides or longer than
+// the longest word. The texts can then be taken as wholes.
+let WORD_CONTEXT = 4096;
+
+fn track_edit(index: i64, text: const u8[:]) {
+    if current_changes.len == 0 { track_words(index,snapshot_text(),text); return; }
+    var old: u8[>..] = [];
+    var fresh: u8[>..] = [];
+    var edits: diff::Change[>..] = [];
+    var at = 0;
+    for h,i in current_changes {
+        let first = max(at,hx::floor_char(text,h.a-WORD_CONTEXT));
+        let next = if i+1 < current_changes.len { current_changes[i+1].a } else { text.len };
+        let past = hx::floor_char(text,min(next,h.b+WORD_CONTEXT));
+        old.append(text[first..h.a]);
+        fresh.append(text[first..h.a]);
+        let start = old.len;
+        let a = fresh.len;
+        old.append(removed_bytes(i));
+        fresh.append(text[h.a..h.b]);
+        edits.push(diff::Change { start, old.len, a, fresh.len });
+        old.append(text[h.b..past]);
+        fresh.append(text[h.b..past]);
+        at = past;
+    }
+    track_words(index,old,fresh,edits);
+}
+
 fn retain_bytes(text: const u8[:]) -> SavedSpan {
     if text.len == 0 { return SavedSpan {}; }
     let bytes = alloc_copy(document_bytes, text);

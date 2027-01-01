@@ -310,19 +310,10 @@ fn window_start(w: TextWindow, length: i64, size: i64, shift: i64) -> i64 {
     min(w.start,room)
 }
 
-// Extend without shrinking, so that slices of the text stay valid.
-fn extend(storage: u8[>..]&, size: i64) {
-    while storage.len < size {
-        let n = min(storage.len,size-storage.len);
-        if n == 0 { storage.push(0); } else { storage.append(storage[..n]); }
-    }
-}
-
-// The logical text has LENGTH bytes before the change. The storage only
-// grows here, since a caller may still hold a slice of it.
-fn move_span(storage: u8[>..]&, w: TextWindow&, length: i64, first: i64, last: i64, data: const u8[:]) {
+fn replace_span(storage: u8[>..]&, w: TextWindow&, first: i64, last: i64, data: const u8[:]) {
     let delta = data.len - (last-first);
     let old = w.start;
+    let length = storage.len-old;
     let size = length+delta;
     let wanted = if first < length-last { delta } else { 0 };
     let start = window_start(w,length,size,wanted);
@@ -332,23 +323,13 @@ fn move_span(storage: u8[>..]&, w: TextWindow&, length: i64, first: i64, last: i
     let past = start+size;
     let end = old+last;
     let dst = start+last+delta;
-    extend(storage,past);
+    if past > storage.len { storage.resize(past,0); }
     if start < old && first > 0 { storage[start..start+first].move_from(storage[old..old+first]); }
     if dst != end && last < length { storage[dst..past].move_from(storage[end..old+length]); }
     if start > old && first > 0 { storage[start..start+first].move_from(storage[old..old+first]); }
+    if past < storage.len { storage.pop_n(storage.len-past); }
     storage[start+first..dst].move_from(data);
     w.start = start;
-}
-
-fn trim_window(storage: u8[>..]&, w: TextWindow&, size: i64) {
-    let past = w.start+size;
-    if past < storage.len { storage.pop_n(storage.len-past); }
-}
-
-fn replace_span(storage: u8[>..]&, w: TextWindow&, first: i64, last: i64, data: const u8[:]) {
-    let length = storage.len-w.start;
-    move_span(storage,w,length,first,last,data);
-    trim_window(storage,w,length+data.len-(last-first));
 }
 
 fn apply_in_window(storage: u8[>..]&, w: TextWindow&, t: const Transaction&) {
@@ -377,21 +358,18 @@ fn retained_shift(length: i64, edits: const Edit[:], delta: i64) -> i64 {
     0
 }
 
-fn move_edits(storage: u8[>..]&, w: TextWindow&, length: i64, edits: const Edit[:], data: const u8[:], delta: i64) {
+fn replace_edits(storage: u8[>..]&, w: TextWindow&, edits: const Edit[:], data: const u8[:], delta: i64) {
+    if edits.len == 0 { return; }
     let old = w.start;
+    let length = storage.len-old;
     let size = length+delta;
     let shift = if w.limit > 0 { retained_shift(length,edits,delta) } else { 0 };
     let start = window_start(w,length,size,shift);
-    extend(storage,start+size);
+    let past = start+size;
+    if past > storage.len { storage.resize(past,0); }
     move_gaps(storage,old,start,length,edits,data);
+    if past < storage.len { storage.pop_n(storage.len-past); }
     w.start = start;
-}
-
-fn replace_edits(storage: u8[>..]&, w: TextWindow&, edits: const Edit[:], data: const u8[:], delta: i64) {
-    if edits.len == 0 { return; }
-    let length = storage.len-w.start;
-    move_edits(storage,w,length,edits,data,delta);
-    trim_window(storage,w,length+delta);
 }
 
 fn move_gaps<T>(text: T[:], old: i64, dest: i64, length: i64, edits: const Edit[:], data: const T[:]) {

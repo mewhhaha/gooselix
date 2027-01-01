@@ -182,19 +182,20 @@ fn advance(active: Active&, forward: bool) -> bool {
     true
 }
 
-fn map_changes(active: Active&, old: const u8[:], changes: const diff::Change[:], data: const u8[:]) {
+// LENGTH is the size of the text before the changes.
+fn map_changes(active: Active&, length: i64, changes: const diff::Change[:], data: const u8[:]) {
     if !running(active) || changes.len == 0 { return; }
     var t = hx::Transaction {};
     for h in changes { hx::change(t, h.start, h.end, data[h.a..h.b]); }
-    if !hx::prepare(t, old.len) { clear(active); return; }
+    if !hx::prepare(t, length) { clear(active); return; }
     // A replacement keeps its leading boundary in place. A pure insertion
     // moves the same boundary past the inserted text. Map each sorted run
     // in one walk so mirrored placeholders scale with the number of cursors.
     var mapping = hx::Mapping {};
     var empty = true;
     for &span in active.spans {
-        span.anchor = hx::map_endpoint(old, t, mapping, span.anchor, hx::Assoc.After);
-        span.head = hx::map_endpoint(old, t, mapping, span.head, hx::Assoc.After);
+        span.anchor = hx::map_endpoint("", t, mapping, span.anchor, hx::Assoc.After);
+        span.head = hx::map_endpoint("", t, mapping, span.head, hx::Assoc.After);
         if span.head > span.anchor { empty = false; }
     }
     if empty { clear(active); return; }
@@ -213,8 +214,8 @@ fn map_changes(active: Active&, old: const u8[:], changes: const diff::Change[:]
     for &s in active.stops {
         if s.id != previous { previous = s.id; end = 0; mapping = hx::Mapping {}; }
         let assoc = if ancestors.get(s.id) != null || s.start == s.end { hx::Assoc.After } else { hx::Assoc.Before };
-        s.start = max(end, hx::map_endpoint(old, t, mapping, s.start, hx::Assoc.After));
-        s.end = max(s.start, hx::map_endpoint(old, t, mapping, s.end, assoc));
+        s.start = max(end, hx::map_endpoint("", t, mapping, s.start, hx::Assoc.After));
+        s.end = max(s.start, hx::map_endpoint("", t, mapping, s.end, assoc));
         end = s.end;
     }
 }

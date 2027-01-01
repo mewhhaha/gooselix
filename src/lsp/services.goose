@@ -128,7 +128,7 @@ fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd:
 }
 
 fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const u8[:],
-        encoding_name: const u8[:] = "", editor_revision: i64 = -1, owner: i64 = -1) {
+        encoding_name: const u8[:] = "", editor_revision: i64 = -1, owner: i64 = -1, live: bool = false) {
     let changed = server_config_changed;
     server_config_changed = false;
     let revoked = file == buffer.path && policy_changed(foreground, trusted, servers_allowed);
@@ -137,9 +137,9 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
                      (file.len == 0 && owner != scratch_owner());
     if switched && (word_document() < 0 || (file.len == 0 && owner < 0)) { stop_word_index(); publish_words(-1); }
     if !switched { ensure_git(foreground, encoding_name, trusted); }
-    if !switched && unchanged(text,editor_revision) {
+    if !switched && unchanged(text,live) {
         buffer.editor_revision = editor_revision;
-        forget_transaction();
+        take_text(text,live);
         return;
     }
     var mapped = false;
@@ -159,22 +159,19 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
             closed(file, policy);
         }
     } else {
-        // Preserve the previous incremental transaction before advancing
-        // its snapshot. Full synchronization still coalesces rapid edits.
-        if current_changes.len > 0 {
-            for c in connections {
-                if c.client.sync_kind == 2 { send_changes(c); }
-            }
+        begin_transaction(text, false);
+        if tracks_words(word_document()) { track_edit(word_document(),text); }
+        if annotated(buffer.path) {
+            // Only comparing the texts needs the old one.
+            let old = if current_changes.len > 0 { "" } else { snapshot_text() };
+            mapped = map_diagnostic_bytes(buffer.path,old,text,current_changes);
         }
-        begin_transaction(text, false, editor_revision);
-        if tracks_words(word_document()) { track_words(word_document(),snapshot_text(),text,current_changes); }
-        if annotated(buffer.path) { mapped = map_diagnostic_bytes(buffer.path,snapshot_text(),text,current_changes); }
     }
     let keep = !switched && completion_edit.ranges.len > 0 && completion_request.version == buffer.version;
     if !keep { cancel_completion(); }
     if !keep { discard_group(lsp_request::Completion); }
     let rows = if mapped { lsp::indexed_lines(snapshot_rows()) } else { 0 };
-    update_buffer(file, text, language, cwd, switched, current_changes, editor_revision);
+    update_buffer(file, text, language, cwd, switched, current_changes, editor_revision, live);
     if mapped {
         let doc = lsp::Document { snapshot_text(), snapshot_rows(), lsp::OffsetEncoding.Utf8 };
         place_diagnostics(file, doc, current_changes, rows);
@@ -226,7 +223,11 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
             schedule_pull(c.client, c.wire, foreground, 250, true);
             schedule_details(c.client, c.wire, foreground, 250);
         }
-        if !switched && c.client.focused { event::schedule(c.client.changed, rpc::now(), 24); }
+        if switched || !c.client.focused { continue; }
+        // The ranges of an incremental change refer to this text, which
+        // the next edit replaces. Full synchronization coalesces edits.
+        if c.client.sync_kind == 2 && current_changes.len > 0 { send_changes(c); }
+        else { event::schedule(c.client.changed, rpc::now(), 24); }
     }
 }
 

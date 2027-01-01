@@ -14,6 +14,7 @@ import core.graphemes;
 import core.position;
 import core.line_ending;
 import core.line_index;
+import core.live_text;
 import core.history;
 import core.transaction;
 import lsp.buffer;
@@ -139,8 +140,6 @@ root struct Editor {
     closed_paths: ClosedPath[>..] = [],
     event_paths: u8[>..] = [],
     save_due: i64 = -1,
-    text_bytes: u8[>..] = [],
-    window: hx::TextWindow = hx::TextWindow {},
     ranges: hx::Range[>..] = [],
     primary: i64 = 0,
     mode: Mode = Mode.Normal,
@@ -334,6 +333,8 @@ fn advance_revision(e: Editor&) { e.revision = fresh_revision(); }
 fn init(e: Editor&) {
     let _ = path::working_dir(e.cwd);
     path::workspace(e.cwd,e.root);
+    svc::detach_text(hx::live_text());
+    hx::load_window(hx::live.bytes,hx::live.window,"",unix::document_limit());
     // Match the fork's TestBackend for commands run without a terminal.
     // The first real frame replaces this rectangle with the tty dimensions.
     tui::resize(e.tree,tui::screen(120,150));
@@ -353,11 +354,8 @@ fn fail(e: Editor&, msg: const u8[:]) {
     if e.strict { e.exit_code = 1; }
 }
 
-// The first logical byte can move inside the active buffer. Inactive
-// documents, histories and service snapshots store only document bytes.
-inline fn active_text(e: const Editor&) -> const u8[:] {
-    return e.text_bytes[e.window.start..];
-}
+// Inactive documents are stored in a pool of their own.
+inline fn active_text(e: const Editor&) -> const u8[:] { return hx::live_text(); }
 
 fn normalize(e: Editor&) { hx::ensure_invariants(active_text(e),e.ranges,e.primary); }
 
@@ -550,7 +548,8 @@ fn activate(e: Editor&, view: i64, doc: i64) {
     let old = e.doc;
     if old != doc {
         if old >= 0 && e.docs[old].active { store_text(e.docs[..],old,active_text(e)); }
-        hx::load_window(e.text_bytes,e.window,stored_text(e.docs[doc]),unix::document_limit());
+        svc::detach_text(active_text(e));
+        hx::load_window(hx::live.bytes,hx::live.window,stored_text(e.docs[doc]),unix::document_limit());
         release_text(e.docs[doc]);
         e.restore_cursor = false;
     }
@@ -774,12 +773,10 @@ fn apply(e: Editor&, t: hx::Transaction&) -> bool {
         map_view_positions(e.tree,e.views,e.doc,active_text(e),t,before);
         map_panes(e.views,e.tree.focus,e.doc,active_text(e),t,true);
         changed(e);
-        if e.service_active && e.doc == e.synced_doc && e.synced_revision == before {
-            svc::record_transaction(e.docs[e.doc].path,t,e.docs[e.doc].revision);
-        }
+        svc::record_change(active_text(e),t);
     }
-    e.window.limit = unix::document_limit();
-    hx::apply_window(e.text_bytes,e.window,e.ranges,e.primary,t);
+    hx::live.window.limit = unix::document_limit();
+    hx::apply_window(hx::live.bytes,hx::live.window,e.ranges,e.primary,t);
     if t.edits.len > 0 {
         hx::update_lines(active_text(e),t,before,e.docs[e.doc].revision);
         ts::advance_document(before,e.docs[e.doc].revision,old_size,active_text(e).len,
@@ -803,9 +800,7 @@ fn travel(e: Editor&, delta: i64, chronological: bool = false, by_time: bool = f
     var first = old_size;
     var tail = old_size;
     var current = old;
-    let synced = e.service_active && e.doc == e.synced_doc && e.synced_revision == old &&
-                 e.docs[e.doc].path == svc::buffer.path;
-    let moved,complete = hx::travel_window(e.history,e.docs[e.doc].branch,e.text_bytes,e.window,e.ranges,e.primary,delta,chronological,by_time) {
+    let moved,complete = hx::travel_window(e.history,e.docs[e.doc].branch,hx::live.bytes,hx::live.window,e.ranges,e.primary,delta,chronological,by_time) {
         src,t,before =>
             if before {
                 if t.edits.len > 0 {
@@ -813,12 +808,12 @@ fn travel(e: Editor&, delta: i64, chronological: bool = false, by_time: bool = f
                     tail = min(tail,src.len-t.edits[t.edits.len-1].end);
                 }
                 map_view_positions(e.tree,e.views,e.doc,src,t,current);
+                svc::record_change(src,t);
             } else {
                 // Keep one document event for the whole command, with the
                 // correct index and anchors at every intermediate revision.
                 let next = fresh_revision();
                 hx::update_lines(src,t,current,next);
-                if synced { svc::record_history(t,current == old,current,next); }
                 current = next;
             }
             map_views(e.views,e.jumps,e.tree.focus,e.doc,src,t,before)

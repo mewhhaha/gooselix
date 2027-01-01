@@ -121,7 +121,8 @@ fn selections(ranges: const hx::Range[:], primary: i64, selecting: bool, count: 
 }
 
 fn update_buffer(pathname: const u8[:], text: const u8[:], language: const u8[:],
-                 cwd: const u8[:], switched: bool, edits: const diff::Change[:] = [], editor_revision: i64 = -1) {
+                 cwd: const u8[:], switched: bool, edits: const diff::Change[:] = [], editor_revision: i64 = -1,
+                 live: bool = false) {
     if switched {
         snippet::clear(active);
         placeholder_pending = false;
@@ -140,11 +141,11 @@ fn update_buffer(pathname: const u8[:], text: const u8[:], language: const u8[:]
     } else if snippet::running(active) && inserted_version != buffer.version {
         placeholder_pending = false;
         snippet_boundary = false;
-        if edits.len > 0 { snippet::map_changes(active, snapshot_text(), edits, text); }
+        if edits.len > 0 { snippet::map_changes(active, buffer.length, edits, text); }
         else {
             var changes: diff::Change[>..] = [];
             diff::compare_ropes(snapshot_text(), text, changes);
-            snippet::map_changes(active, snapshot_text(), changes, text);
+            snippet::map_changes(active, buffer.length, changes, text);
         }
     }
     inserted_version = -1;
@@ -152,7 +153,7 @@ fn update_buffer(pathname: const u8[:], text: const u8[:], language: const u8[:]
     buffer.primary = 0;
     buffer.selecting = false;
     buffer.count = 1;
-    refresh_snapshot(text,edits);
+    refresh_snapshot(text,edits,0,live);
     buffer.version = revision();
     buffer.editor_revision = editor_revision;
 }

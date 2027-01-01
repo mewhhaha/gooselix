@@ -130,20 +130,18 @@ fn shift_rows(starts: i64[>..]&, count: i64, edits: const hx::Edit[:], rows: con
 // Entries are added and removed only past COUNT, so that slices of the
 // index stay valid. A validated edit cannot split a CRLF on either side.
 // Its replaced starts therefore lie in (start, end]. Insertions come from
-// DATA and OLD is the text before all edits.
-fn patch_rows(old: const u8[:], starts: i64[>..]&, count: i64&, edits: const hx::Edit[:], data: const u8[:],
-              compact_at: i64 = 0) -> bool {
+// DATA, and BREAKS tells whether the edits removed a line break.
+fn patch_rows(starts: i64[>..]&, count: i64&, edits: const hx::Edit[:], data: const u8[:],
+              breaks: bool = false, compact_at: i64 = 0) -> bool {
     if count == 0 || edits.len == 0 { return count > 0; }
     var rows: hx::Edit[>..] = [];
     var fresh: i64[>..] = [];
-    var breaks = false;
     var shift = 0;
     for op in edits {
         let a = fresh.len;
         row_breaks(data[..op.b],op.a,op.b) { at => fresh.push(at-op.a+op.start+shift) };
         let first = first_row_after(starts[..count],op.start);
         rows.push(hx::Edit { start:first, end:first_row_after(starts[..count],op.end), a:a, b:fresh.len });
-        if starts[0] < 0 { row_breaks(old[..op.end],op.start,op.end) { at => breaks = true; }; }
         shift += op.b-op.a-(op.end-op.start);
     }
     var delta = 0;

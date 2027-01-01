@@ -795,7 +795,7 @@ fn insert_completion(cursor: i64, target: hx::Range, text: const u8[:], is_snipp
             for change in result.edits {
                 changes.push(diff::Change { change.start, change.end, change.a, change.b });
             }
-            snippet::map_changes(active, snapshot_text(), changes, result.data);
+            snippet::map_changes(active, buffer.length, changes, result.data);
         }
         snippet::insert_subsnippet(active, inserted);
         result.primary = snippet::initial_primary(inserted, result.primary);

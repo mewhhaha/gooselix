@@ -26,72 +26,91 @@ fn check_lines(text: const u8[:], sample: i64) {
     }
 }
 
+// Replace random spans, and apply the same change to TEXT separately.
+fn random_change(seed: rng&, text: u8[>..]&, t: hx::Transaction&) {
+    let insert = ["","q","12","\n","β","🐈","XY","👩‍💻","é","\r\n","\t","xyz","\r","\n\r\n"];
+    var fresh: u8[>..] = [];
+    hx::reset(t);
+    var last = 0;
+    for _ in 1+rand_int(seed,4) {
+        var a = last+rand_int(seed,text.len-last+1);
+        while a < text.len && (text[a] & 192) == 128 { a++; }
+        var b = a;
+        for _ in rand_int(seed,6) { if b < text.len { b = hx::next_char(text,b); } }
+        let value = insert[rand_int(seed,insert.len)];
+        fresh.append(text[last..a]);
+        fresh.append(value);
+        hx::change(t,a,b,value);
+        last = b;
+    }
+    fresh.append(text[last..]);
+    assert(hx::prepare(t,text.len));
+    text.clear();
+    text.append(fresh);
+}
+
+// The services read the editor's text in place. Commands can make several
+// changes before a sync, and ask for the text or a row in between.
 fn batch(seed: rng&, sample: i64) {
-    let insert = ["","q","12","\n","β","🐈","XY","👩‍💻","é","\r\n","\t","xyz","\r","\n\r\n"];
     var old: u8[>..] = [];
     for _ in rand_int(seed,24) { old.append("a_β\n🙂\t👩‍💻猫\r\n\r"); }
-    svc::refresh_snapshot(old,[],sample);
+    hx::load_window(hx::live.bytes,hx::live.window,old,unix::document_limit());
+    svc::refresh_snapshot(hx::live_text(),[],sample,true);
     check_lines(old,sample);
     var t = hx::Transaction {};
     var text: u8[>..] = [];
+    text.append(old);
     for j in 24 {
-        hx::reset(t);
-        text.clear();
-        var last = 0;
-        for _ in 1+rand_int(seed,4) {
-            var a = last+rand_int(seed,old.len-last+1);
-            while a < old.len && (old[a] & 192) == 128 { a++; }
-            var b = a;
-            for _ in rand_int(seed,6) { if b < old.len { b = hx::next_char(old,b); } }
-            let value = insert[rand_int(seed,insert.len)];
-            text.append(old[last..a]);
-            text.append(value);
-            hx::change(t,a,b,value);
-            last = b;
+        let steps = 1+j%3;
+        for step in steps {
+            random_change(seed,text,t);
+            svc::record_change(hx::live_text(),t);
+            hx::apply_in_window(hx::live.bytes,hx::live.window,t);
+            assert(hx::live_text() == text);
+            if rand_int(seed,8) == 0 { check_lines(old,sample); }
         }
-        text.append(old[last..]);
-        assert(hx::prepare(t,old.len));
-        let rev = svc::revision();
-        svc::record_transaction("",t,rev);
-        assert(svc::unchanged(text,rev) == (text == old));
-        let id = if j % 3 == 0 { rev+1 } else { rev };
-        assert(svc::valid_transaction(text,id) == svc::valid_transaction(text));
-        svc::begin_transaction(text,false,id);
-        svc::refresh_snapshot(text,svc::current_changes,sample);
-        svc::buffer.version = rev;
-        // Let some edits wait together, and compare single bytes of those.
-        if j % 4 != 1 || svc::current_changes.len == 0 { check_lines(text,sample); }
-        else { for at in text.len+1 { assert(svc::snapshot_boundary(at) == lsp::valid_boundary(text,at)); } }
+        if rand_int(seed,16) == 0 { svc::detach_text(hx::live_text()); }
+        assert(svc::unchanged(text,true) == (text == old));
+        svc::begin_transaction(text,false);
+        var last = 0;
+        var start = 0;
+        for h in svc::current_changes {
+            assert(old[last..h.start] == text[start..h.a]);
+            for at in [h.start,h.end] { assert(lsp::valid_boundary(old,at)); }
+            last = h.end;
+            start = h.b;
+        }
+        if svc::current_changes.len > 0 { assert(old[last..] == text[start..]); }
+        svc::refresh_snapshot(hx::live_text(),svc::current_changes,sample,true);
+        svc::buffer.version += 1;
+        // Let some changes of the rows wait together.
+        if j%4 != 1 { check_lines(text,sample); }
         old.clear();
         old.append(text);
     }
 }
 
-fn large_snapshot() {
-    var base: u8[>..] = [];
-    for _ in 16384 { base.append("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789\r\n"); }
-    base.append("\r\ntail\n");
-    svc::refresh_snapshot(base,[]);
-    let loaded = svc::buffer.text_bytes.len;
-    assert(loaded == base.len+hx::FRONT_BYTES);
-    var text: u8[>..] = [];
-    text.append("β");
-    text.append(base);
-    svc::refresh_snapshot(text,[diff::Change { start:0,end:0,a:0,b:2 }]);
-    assert(svc::snapshot_text() == text && svc::buffer.window.start > 0);
-    let bytes = svc::buffer.text_bytes.len;
-    assert(bytes == loaded);
-    check_lines(text,0);
-    text.clear();
-    text.append("β🐈\n");
-    text.append(base);
-    svc::refresh_snapshot(text,[diff::Change { start:2,end:2,a:2,b:7 }]);
-    assert(svc::snapshot_text() == text && svc::buffer.text_bytes.len == bytes);
-    assert(lsp::indexed_start(svc::snapshot_text(),svc::snapshot_rows(),1) == 7);
-    svc::refresh_snapshot(base,[diff::Change { start:0,end:7,a:0,b:0 }]);
-    assert(svc::snapshot_text() == base);
-    svc::refresh_snapshot("short",[]);
-    assert(svc::snapshot_text() == "short" && svc::buffer.window.start == 0);
+// The same bytes at a distance must not look like the old text.
+fn equal_lengths() {
+    hx::load_window(hx::live.bytes,hx::live.window,"abcabcabc",unix::document_limit());
+    svc::refresh_snapshot(hx::live_text(),[],0,true);
+    for spans in [[0,3,9,9],[0,3,6,6]] {
+        var t = hx::Transaction {};
+        hx::delete(t,spans[0],spans[1]);
+        hx::change(t,spans[2],spans[3],"abc");
+        assert(hx::prepare(t,9));
+        svc::record_change(hx::live_text(),t);
+        hx::apply_in_window(hx::live.bytes,hx::live.window,t);
+        assert(svc::unchanged(hx::live_text(),true));
+        hx::reset(t);
+        hx::change(t,0,1,"c");
+        hx::change(t,2,3,"a");
+        svc::record_change(hx::live_text(),t);
+        hx::apply_in_window(hx::live.bytes,hx::live.window,t);
+        assert(!svc::unchanged(hx::live_text(),true) && svc::snapshot_text() == "abcabcabc");
+        hx::load_window(hx::live.bytes,hx::live.window,"abcabcabc",unix::document_limit());
+        svc::refresh_snapshot(hx::live_text(),[],0,true);
+    }
 }
 
 // Rebuild the reference index after editing near alternating ends.
@@ -121,7 +140,7 @@ fn shifted_rows() {
         fresh.append(text[b..]);
         if !lsp::valid_boundary(fresh,a) || !lsp::valid_boundary(fresh,end) { continue; }
         var count = starts.len;
-        assert(lsp::patch_rows(text,starts,count,[hx::Edit { a,b,a,end }],fresh));
+        assert(lsp::patch_rows(starts,count,[hx::Edit { a,b,a,end }],fresh));
         starts.pop_n(starts.len-count);
         let bias = lsp::row_shift(starts);
         if bias > 0 { right = true; }
@@ -148,8 +167,6 @@ fn shifted_rows() {
 fn distant_changes() {
     var base: u8[>..] = [];
     for _ in 16384 { base.append("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789\r\n"); }
-    // Shrinking below the optimization threshold can change the physical
-    // window during undo. Only the logical text and line index are fixed.
     let length = base.len;
     svc::refresh_snapshot(base,[]);
     let shortened = [diff::Change { 0,1,0,0 },diff::Change { length-4,length-3,length-5,length-5 }];
@@ -162,8 +179,6 @@ fn distant_changes() {
     svc::refresh_snapshot(base,restored);
     check_lines(base,0);
 
-    // Keep both sides of the following edits above the threshold.
-    base.append("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789\r\n");
     let n = base.len;
     let sites = [2,67,n-100,n-32];
     let values = ["", "q", "β", "🐈", "\n", "\r", "\r\n", "a\n\rb", "x\r\ny\nz"];
@@ -191,17 +206,14 @@ fn distant_changes() {
             text.append(base[pos..]);
             svc::refresh_snapshot(text,edits,sample);
             if turn%2 == 0 {
-                // Undo the edits before any reader applied them.
+                // Undo the edits before anything reads the rows.
                 svc::refresh_snapshot(base,inverse,sample);
                 check_lines(base,sample);
-                assert(svc::buffer.window.start == hx::FRONT_BYTES);
                 continue;
             }
             check_lines(text,sample);
-            assert(svc::buffer.window.start == hx::FRONT_BYTES+edits[1].end-edits[1].b);
             svc::refresh_snapshot(base,inverse,sample);
             check_lines(base,sample);
-            assert(svc::buffer.window.start == hx::FRONT_BYTES);
         }
     }
 }
@@ -231,7 +243,8 @@ fn history_cases() {
         let start = read_text(input,at);
         text.clear();
         text.append(start);
-        svc::refresh_snapshot(start,[]);
+        hx::load_window(hx::live.bytes,hx::live.window,start,unix::document_limit());
+        svc::refresh_snapshot(hx::live_text(),[],0,true);
         let count = read_length(input,at);
         for i in count {
             hx::reset(t);
@@ -244,20 +257,21 @@ fn history_cases() {
             }
             assert(hx::prepare(t,text.len));
             hx::apply_text(text,t);
-            svc::record_history(t,i == 0,i,i+1);
-            assert(svc::pending_editor_revision == i+1);
-            assert(svc::valid_transaction(text,i+1) == svc::valid_transaction(text));
+            svc::record_change(hx::live_text(),t);
+            hx::apply_in_window(hx::live.bytes,hx::live.window,t);
             binary::write_u16le(out,svc::pending_changes.len as u16);
             var x = 0;
             var z = 0;
-            for edit in svc::pending_changes {
+            for edit,j in svc::pending_changes {
                 assert(start[x..edit.start] == text[z..edit.a]);
+                assert(start[edit.start..edit.end] == svc::removed_bytes(j));
                 x = edit.end;
                 z = edit.b;
                 for v in [edit.start,edit.end,edit.a,edit.b] { binary::write_u16le(out,v as u16); }
             }
             assert(start[x..] == text[z..]);
         }
+        assert(svc::snapshot_text() == start);
     }
     write_stdout(out);
 }
@@ -266,20 +280,10 @@ fn main() {
     if arg_count() > 1 && args()[1] == "--history" { history_cases(); return; }
     distant_changes();
     shifted_rows();
-    large_snapshot();
+    equal_lengths();
     var seed = rng { s: 365459 };
     for sample in [0,8,35] {
         for _ in 250 { batch(seed,sample); }
     }
-    // A second unrecorded edit invalidates the first transaction's
-    // revision, even if the total byte length is unchanged.
-    svc::refresh_snapshot("left right",[]);
-    var t = hx::Transaction {};
-    hx::change(t,0,4,"LEFT");
-    svc::record_transaction("",t,40);
-    assert(!svc::unchanged("left RIGHT",41));
-    assert(!svc::valid_transaction("LEFT RIGHT",41));
-    svc::begin_transaction("LEFT RIGHT",false,41);
-    assert(svc::current_changes.len == 0);
     print("18000 service snapshot and CR/LF line index revisions passed");
 }
