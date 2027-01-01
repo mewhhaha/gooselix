@@ -11,6 +11,7 @@ import tempfile
 
 from cli import EXE
 from interactive_reference import terminal_exit
+from screen import Session
 from workspace_trust import record
 
 
@@ -409,6 +410,41 @@ def check_directory_settings(reference):
     print(f"{count} directory changes preserved runtime settings, themes and languages")
 
 
+def events(exe, changed, arguments, steps):
+    with tempfile.TemporaryDirectory() as tmp:
+        base, root = Path(tmp), Path(tmp) / "work"
+        for file, text in ((root / ".helix/config.toml", ""), (base / "config/helix/config.toml", ""),
+                           (root / "a.txt", "text\n"), (root / "b.txt", "text\n")):
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(text)
+        if changed:
+            trust = base / "data/helix/workspace_trust" / hashlib.sha256(os.fsencode(root)).hexdigest()
+            trust.parent.mkdir(parents=True)
+            trust.write_text(f"path = {root}\nhash = sha256:00\nexcluded = false\n")
+        session = Session([exe, *arguments], root, environment(tmp))
+        try:
+            session.wait(lambda: " NOR " in session.screen.text(22), 10)
+            for keys, shown, hidden in steps:
+                session.send(keys.encode())
+                session.idle(0.2, 5)
+                text = "\n".join(session.screen.text(y) for y in range(24))
+                assert shown in text and hidden not in text, (exe, arguments, keys, text)
+        finally:
+            session.close()
+
+
+def check_events(reference):
+    """Only opening a file asks for trust or mentions settings that changed since the grant."""
+    stale = "config changed since"
+    for exe in filter(None, (reference and reference.absolute(), EXE)):
+        events(exe, False, [], [("", "[scratch]", "Never"), (":new\r", "[scratch]", "Never"),
+                                (":o a.txt\r", "Never", "[scratch]")])
+        events(exe, True, [], [("", "[scratch]", stale), (":config-reload\r", "Config refreshed", stale),
+                               (":o a.txt\r", stale, "Never")])
+        events(exe, True, ["a.txt"], [("", "Loaded 1 file.", stale), (":o b.txt\r", stale, "Never")])
+    print("Opening a file asked for trust, other events did not")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", type=Path, help="ordinary interactive Rust hx executable")
@@ -418,6 +454,7 @@ def main():
     check_policy(args.reference)
     check_startup(args.reference)
     check_prompts(args.reference)
+    check_events(args.reference)
     count = 0
     for keys, directory in cases():
         for command in ("trust", "exclude", "untrust"):

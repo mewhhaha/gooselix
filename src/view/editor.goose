@@ -479,7 +479,8 @@ fn new_buffer(e: Editor&, name: const u8[:], text: const u8[:], in_editor: bool 
         assert(id == 0 && e.doc < 0);
         e.doc = id;
     } else { store_text(e.docs[..],id,text); }
-    workspace_opened(e,id);
+    // Only Editor::open tells the hooks about a document.
+    if name.len > 0 { workspace_opened(e,id); }
     return id;
 }
 

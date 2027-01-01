@@ -123,9 +123,6 @@ fn change_workspace(e: Editor&) -> bool {
     let entry = workspace_entry(e,id);
     e.local_trust = entry.local;
     e.server_trust = entry.servers;
-    if entry.stale && !entry.local && (e.doc < 0 || workspace_of(e,e.doc) == e.root) {
-        message(e,STALE_WORKSPACE);
-    }
     true
 }
 
@@ -192,9 +189,6 @@ fn publish(e: Editor&, c: Config&, settings: const u8[:], project: const trust::
     tui::protocol.reread = reload;
     tui::protocol.chosen = false;
     configure_workspaces(e,state,project.languages);
-    if state == trust::Status.Stale && !e.local_trust && (e.doc < 0 || workspace_of(e,e.doc) == e.root) {
-        message(e,STALE_WORKSPACE);
-    }
     true
 }
 
