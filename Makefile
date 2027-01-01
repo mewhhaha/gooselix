@@ -21,8 +21,8 @@ STACK_RESERVE ?= $(if $(filter aarch64,$(ARCH)),64M,1G)
 GOOSE_FLAGS = --target wasm-direct --wasm-memory64 --wasm-max-pages 16384 --wasm-sparse-stacks --wasm-stack-reserve $(STACK_RESERVE) $(OPT)
 HOST_FLAGS = --library --target wasm-direct --wasm-memory64 --wasm-max-pages 128 --wasm-fixed-regions --wasm-outline -O2
 LINK_FLAGS = --backend $(BACKEND) --host $(BUILD)/host.wasm
-# Inlines across all functions: parsers run about 8 % faster, and linking takes
-# a few seconds longer. Test programs do without it.
+# Inlines across all functions: parsers run about 10 % faster, and linking takes
+# 7 seconds instead of 1. Test programs do without it.
 EDITOR_FLAGS = $(LINK_FLAGS) --whole-program
 SRC := $(BUILD)/host-src/entry.goose $(shell find src -name '*.goose' ! -name 'test_*.goose') \
        theme.toml base16_theme.toml $(wildcard runtime/themes/*.toml) languages.toml \

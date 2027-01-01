@@ -296,6 +296,12 @@ fn damage() {
     }
     var lang = language::Language {};
     assert(language::decode(lang,data));
+    // A port reads a flag for each of its tokens.
+    for port in -1..ports::COUNT+1 {
+        lang.scan_port = port;
+        assert(language::valid_scanner(lang) == (port == ports::MACHINE || port == ports::HTML));
+    }
+    lang.scan_port = ports::MACHINE;
     // Whatever the code does, it stays in its own memory.
     for _ in 300 {
         let at = below(r,lang.scan_code.len);

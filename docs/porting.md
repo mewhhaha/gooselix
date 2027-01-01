@@ -79,7 +79,8 @@ python3 -B tests/tree_sitter_core.py --sources build/ts_all/runtime/grammars/sou
 A few scanners have undefined results in C. `djot` reads uninitialized
 variables. `cmake` reads memory that it has allocated but not written, which
 the port fills with nonzero bytes, as a used C heap mostly is. `jsonnet` keeps its state in globals across documents. On some
-broken input `earthfile` loops forever, where the port gives up on the parse.
+broken input `earthfile` and `tera` loop forever, where the port gives up on the
+parse.
 `markdown` crashes there, and the port goes on. The script reports such inputs
 and leaves them out.
 
@@ -106,6 +107,28 @@ still works but is slower. To update a port, translate the changes, copy the
 new source to the fixtures and set its digest in
 [ports.goose](../src/tree_sitter/scanners/ports.goose). Until the digest fits,
 the test prints the new one.
+
+These are the times for a parse from scratch in ms, the medians of five runs.
+The same source ran in the C library, in this version and in the one before
+the ports. The C library and the grammars were built with `-O2` and `-O3`. Each
+run took the best of ten parses on a shared x86-64 machine with four cores.
+
+| File | C | Before | Now | Now / C |
+| --- | --- | --- | --- | --- |
+| YAML, a 14 KB release workflow | 0.74 | 2.23 | 0.90 | 1.2 |
+| YAML, a 23 KB lock file | 2.21 | 6.21 | 2.65 | 1.2 |
+| Markdown blocks, 279 KB of the Helix changelog | 68 | 170 | 102 | 1.5 |
+| Markdown text, 32 KB of the Helix book | 9.9 | 19.7 | 16.0 | 1.6 |
+| HTML, 213 KB | 15.6 | 51.2 | 16.6 | 1.1 |
+| HTML with 1,980 nested elements | 22.3 | 77.7 | 10.4 | 0.5 |
+| HTML with 1,200 nested custom elements | 21.8 | 116 | 6.6 | 0.3 |
+| Rust, 251 KB | 36.8 | 42.5 | 38.0 | 1.0 |
+| Python, 126 KB | 20.9 | 36.5 | 32.6 | 1.6 |
+| Haskell, 35 KB, whose scanner has no port | 3.2 | 9.5 | 9.2 | 2.9 |
+
+The binary for these had the linker settings of the editor. `make` links it
+with `--whole-program`, which inlines across all functions. This makes parsers
+about 10 % faster, and linking takes 7 seconds instead of 1.
 
 Some behavior of the C code is not ported because it is undefined there. An
 alias that error recovery looks up past the last production does not exist
@@ -141,11 +164,9 @@ An additional comparison samples real files from the Helix checkout and the gram
 python3 -B tests/grammar_sources.py --reference ../helix/target/debug/xtask
 ```
 
-The sources without the twelve grammars on codeberg.org and git.sr.ht give 766 files in 39 languages with 279,891 spans for the default seed. All dumps are identical but for six position-sensitive ones and two of deeply nested HTML. In the six a predicate result in the Rust build depends on where a token falls across Ropey chunks, while Gooselix evaluates the full token. The script calls a result position-sensitive only if adding blank lines to the beginning of the file leaves the Goose dump unchanged and makes the Rust dump match it. It prints those that are not known yet with their spans. Other differences fail the comparison. Use `--strict` to fail on every difference.
+The sources without the twelve grammars on codeberg.org and git.sr.ht give 766 files in 39 languages with 279,891 spans for the default seed. All dumps are identical but for six position-sensitive ones. In these a predicate result in the Rust build depends on where a token falls across Ropey chunks, while Gooselix evaluates the full token. The script calls a result position-sensitive only if adding blank lines to the beginning of the file leaves the Goose dump unchanged and makes the Rust dump match it. It prints those that are not known yet with their spans. Other differences fail the comparison. Use `--strict` to fail on every difference.
 
 [tests/reference_spans.py](../tests/reference_spans.py) has the known cases in a reduced form with their exact spans: `#eq?` and `#any-of?` for eleven tokens in C, HTML, Nix, Python and Rust. It moves each token byte by byte across the boundary between two chunks, in separate files and with edits in one editor session. The spans have to stay the same at every position. With `--reference` it also confirms that Helix has these spans, except where the token is in both chunks. `make test-grammars` runs it for the grammars at hand.
-
-The two others are examples of the HTML grammar with 1,200 and 1,980 nested elements. On a busy computer a parse of them can take longer than its limit of 500 ms, and then the file has no highlights. With `--jobs 1` these two are identical as well.
 
 ## Regenerating data
 

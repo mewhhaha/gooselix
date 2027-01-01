@@ -226,7 +226,7 @@ def compare_grammar(args, reference, name, scratch):
         script.write_text(make_script(sample, seed + 1, args.rounds))
         try:
             expected = run(command, script)
-        except RuntimeError as error:
+        except (RuntimeError, subprocess.TimeoutExpired) as error:
             print(f"{name}: no expectation, the C library failed: {error}", file=sys.stderr)
             continue
         parses += sum(line.startswith("raw") for line in expected)
