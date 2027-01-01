@@ -249,6 +249,33 @@ def signatures(s):
         d.press("u")
 
 
+def covered_signatures(s):
+    """A hover that arrives in Insert mode doesn't keep the signature from being asked for."""
+    d = Session(s, signatureHelpProvider=dict(triggerCharacters=["("]))
+    d.on("signatureHelp", dict(signatures=[dict(label="shown()")]))
+    d.hold("hover")
+    d.press(" k")
+    s.keys("i")
+    s.wait(lambda: "INS" in s.screen.row(22), "Insert mode")
+    d.release(dict(contents="explained"))
+    d.shows("shown()")
+    d.press(ESC)
+
+
+def spellings(s):
+    """Repeated slashes and dots in a URI, or a slash at its end, still name the same file."""
+    d = Session(s)
+    base = d.root.as_uri()
+    for spelling in ("/%2E/main.probe", "//main.probe", "/../w/main.probe"):
+        d.peer.notify("textDocument/publishDiagnostics", dict(uri=base + spelling, diagnostics=[
+            dict(range=span(0, 0, 3), message="from " + spelling[1:])]))
+        s.settle()
+        d.shows("from " + spelling[1:])
+    d.on("definition", dict(uri=base + "/", range=span(0, 0, 1)))
+    d.press("gd")
+    d.shows(f'failed to open path: "{d.root}": IrregularFile'[:COLUMNS])
+
+
 def slow_details(s):
     """An accepted item waits for its edits elsewhere in the file as long as the server may take."""
     d = Session(s, completionProvider=dict(resolveProvider=True))
@@ -951,7 +978,8 @@ def leftover_marks(s):
     assert "before" not in s.text(), s.text()
 
 
-CASES = [locations, late, repeated, signatures, slow_details, renames, prepares, commands, exits, questions, covering_questions, starting,
+CASES = [locations, late, repeated, signatures, covered_signatures, spellings, slow_details, renames, prepares,
+         commands, exits, questions, covering_questions, starting,
          empty_hover, versions, leaving, documents, annotations,
          action_hints, highlight_events, hint_events, unmarked, shared_server,
          reconfigured, directories, relabeled, crashed, leftover_marks,

@@ -804,6 +804,8 @@ fn test_positions() {
     lsp::encode_uri("/a b/🐈#?.rs", url);
     assert(url == "file:///a%20b/%F0%9F%90%88%23%3F.rs");
     assert(lsp::decode_uri(url, file) && file == "/a b/🐈#?.rs");
+    file.clear();
+    assert(lsp::decode_uri("file:///a//b/%2E/c/../d/", file) && file == "/a/b/d");
     assert(!lsp::decode_uri("file:///bad%00name", file));
     assert(!lsp::decode_uri("https://example.com", file));
     assert(lsp::find_completion_range("hello 🐈alphabet", true, 12) == hx::range(10, 18));
@@ -4451,7 +4453,7 @@ fn staged_text(staged: const u8[:], file: const u8[:], out: u8[>..]&) {
     while change {
         var name: u8[>..] = [];
         let target = if ordered { rpc::string(json::member(change, "textDocument"), "uri") } else { change.key };
-        if svc::file_name(target, name) && name == file {
+        if lsp::decode_uri(target, name) && name == file {
             var edits: lsp::TextEdit[>..] = [];
             var updated: u8[>..] = [];
             assert(lsp::read_edits(if ordered { json::member(change, "edits") } else { change }, edits));

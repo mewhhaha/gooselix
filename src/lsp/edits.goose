@@ -56,11 +56,6 @@ fn uri_error(target: const u8[:], out: u8[>..]&) {
     else { format(out, "unsupported scheme '", scheme, "' in URL ", target); }
 }
 
-fn file_name(uri: const u8[:], out: u8[>..]&) -> bool {
-    var raw: u8[>..] = [];
-    lsp::decode_uri(uri, raw) && starts_with(raw, "/") && path::canonicalize(raw, out)
-}
-
 fn send_prepared_command() {
     if prepared_provider == 0 { return; }
     for c in connections {
@@ -124,7 +119,7 @@ fn active_edits(c: Connection, edits: const lsp::TextEdit[:]) -> bool {
 fn document_edits(c: Connection, uri: const u8[:], items: json::WireNode?) -> bool {
     var file: u8[>..] = [];
     var edits: lsp::TextEdit[>..] = [];
-    if busy() || !lsp::text_edits(items) || !file_name(uri, file) || !lsp::read_edits(items, edits) { return false; }
+    if busy() || !lsp::text_edits(items) || !lsp::decode_uri(uri, file) || !lsp::read_edits(items, edits) { return false; }
     if file == buffer.path { active_edits(c, edits) }
     else { hidden_edits(file, c.client.encoding, edits) }
 }

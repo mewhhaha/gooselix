@@ -5,6 +5,7 @@ namespace lsp;
 import std;
 import binary;
 import core.line_ending;
+import stdx.path;
 import stdx.uri;
 import platform.linux;
 import lsp_types.lib;
@@ -296,6 +297,8 @@ fn encode_uri(path: const u8[:], out: u8[>..]&) {
     let _ = uri::from_file_path(path,out);
 }
 
+// A server may spell a path with repeated slashes, dots or a final slash.
 fn decode_uri(value: const u8[:], out: u8[>..]&) -> bool {
-    return uri::to_file_path(value,out);
+    var raw: u8[>..] = [];
+    uri::to_file_path(value,raw) && path::canonicalize(raw,out)
 }
