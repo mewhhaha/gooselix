@@ -127,11 +127,7 @@ fn track_words(index: i64, old: const u8[:], fresh: const u8[:], edits: const di
 // the longest word. The texts can then be taken as wholes.
 let WORD_CONTEXT = 4096;
 
-fn track_edit(index: i64, text: const u8[:]) {
-    if current_changes.len == 0 { track_words(index,snapshot_text(),text); return; }
-    var old: u8[>..] = [];
-    var fresh: u8[>..] = [];
-    var edits: diff::Change[>..] = [];
+fn edit_context(text: const u8[:], old: u8[>..]&, fresh: u8[>..]&, edits: diff::Change[>..]&) {
     var at = 0;
     for h,i in current_changes {
         let first = max(at,hx::floor_char(text,h.a-WORD_CONTEXT));
@@ -148,6 +144,14 @@ fn track_edit(index: i64, text: const u8[:]) {
         fresh.append(text[h.b..past]);
         at = past;
     }
+}
+
+fn track_edit(index: i64, text: const u8[:]) {
+    if current_changes.len == 0 { track_words(index,snapshot_text(),text); return; }
+    var old: u8[>..] = [];
+    var fresh: u8[>..] = [];
+    var edits: diff::Change[>..] = [];
+    edit_context(text,old,fresh,edits);
     track_words(index,old,fresh,edits);
 }
 

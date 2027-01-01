@@ -4159,6 +4159,48 @@ fn test_language_options() {
     svc::lsp_options();
 }
 
+// Only the text close to each edit reaches the word index. The counts have
+// to stay those of the whole document.
+fn test_word_context() {
+    var random = rng { 4096 };
+    var text: u8[>..] = [];
+    for i in 9000 { format(text, ["alpha", "βήτα", "x", "this_is_a_name", "ábc", "👩‍💻"][rand_int(random, 6)], if i % 97 == 0 { "\n" } else { " " }); }
+    for _ in 6000 { text.append("́a"); }
+    hx::load_window(hx::live.bytes, hx::live.window, text, unix::document_limit());
+    svc::refresh_snapshot(hx::live_text(), [], 0, true);
+    word_index::adjust(text, 1);
+    for round in 200 {
+        var t = hx::Transaction {};
+        var from = 0;
+        for _ in 1+round % 5 {
+            let start = hx::floor_char(text, from+rand_int(random, 1+(text.len-from)/2));
+            let end = hx::floor_char(text, min(text.len, start+rand_int(random, 40)));
+            hx::change(t, start, end, ["", "gamma", " ", "b", "x y", "́"][rand_int(random, 6)]);
+            from = min(text.len, end+rand_int(random, 12000));
+            if end == text.len { break; }
+        }
+        if !hx::prepare(t, text.len) { continue; }
+        svc::record_change(hx::live_text(), t);
+        hx::apply_text(text, t);
+        hx::apply_in_window(hx::live.bytes, hx::live.window, t);
+        svc::begin_transaction(hx::live_text(), false);
+        if svc::current_changes.len > 0 {
+            var old: u8[>..] = [];
+            var fresh: u8[>..] = [];
+            var edits: diff::Change[>..] = [];
+            svc::edit_context(hx::live_text(), old, fresh, edits);
+            word_index::update(old, fresh, edits);
+        }
+        svc::refresh_snapshot(hx::live_text(), svc::current_changes, 0, true);
+        if round % 10 == 9 {
+            word_index::adjust(text, -1);
+            assert(word_index::distinct == 0);
+            word_index::adjust(text, 1);
+        }
+    }
+    word_index::adjust(text, -1);
+}
+
 fn test_word_index() {
     let before = "alpha βήτα alpha\n99 xy this_is_a_name\nzzzzz\nábc";
     let after = "alpha\nalpha βήτα\n99\nzzzzz\nábc";
@@ -7231,6 +7273,7 @@ fn main() {
     test_signature_labels();
     test_terminal_disabled();
     test_language_options();
+    test_word_context();
     test_word_index();
     test_document_words();
     test_scratch_words();
