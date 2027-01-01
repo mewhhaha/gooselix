@@ -1100,6 +1100,13 @@ These displays differ for the same input every time:
   as described under [Prompts and popups](#prompts-and-popups).
 - Helix panics in windows of about three by five cells. Gooselix draws
   what fits.
+- In a pane too small for a row of text, each Helix frame can move the hidden
+  scroll position, which page keys then start from. Helix panics on `Ctrl-b`
+  there. Gooselix keeps the position.
+- `:lsp-stop` leaves the color swatches of the stopped server in Helix until
+  the next edit. Gooselix removes them at once.
+- A click in the text below a previewed suggestion can open signature help in
+  Helix. Gooselix asks for it once the suggestion is accepted.
 
 These depend on timing or on the terminal, and are not gaps in the port:
 
