@@ -595,4 +595,8 @@ clipboard-provider.custom.paste-primary = { command = "tee", args = ["prim"] }
     "completion without room for its border": answered(
         {"textDocument/completion": [{"label": f"item{i}"} for i in range(9)]}, b"i", b"\x0e", b"\x0e", ESC, size=(7, 40),
         config='popup-border = "menu"\nbufferline = "always"\ncompletion-timeout = 5\nword-completion.enable = false\nlsp.auto-signature-help = false\n'),
+    "accepted item that ends in a trigger character": answered(
+        {"textDocument/completion": [{"label": "al."}], **signatures("f(a)", "g", "hhhhhhh", activeSignature=5)},
+        b"o", b"\x18", b"\x0e", b"\x0e", b"\r", b"\x0e", b"x", ESC,
+        config='completion-timeout = 5\nword-completion.enable = false\n'),
 }
