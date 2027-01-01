@@ -31,7 +31,7 @@ class Session:
         self.root.mkdir()
         for name, text in FILES.items():
             (self.root / name).write_text(text)
-        s.auto["initialize"] = result(dict(capabilities=dict(textDocumentSync=1, **{**CAPABILITIES, **capabilities})))
+        s.auto["initialize"] = result(dict(capabilities={**dict(textDocumentSync=1), **CAPABILITIES, **capabilities}))
         s.start(self.root / "main.probe")
         s.take("textDocument/didOpen")
         s.settle()
@@ -185,8 +185,6 @@ def commands(s):
 
 def exits(s):
     d = Session(s)
-    d.hold("hover")
-    d.press(" k")
     d.peer.close()
     s.settle()
     assert s.status == "Language server exited: one", s.text()
@@ -208,6 +206,123 @@ def questions(s):
     d.press("\r")
     assert d.replies() == [dict(id="first", result=actions[0])]
     d.shows(":abc")
+
+
+def covering_questions(s):
+    """A question covers a picker that was open before it, and lies below one that opens later."""
+    d = Session(s)
+    ask = lambda key: d.peer.call("window/showMessageRequest", dict(type=1, message=key, actions=[dict(title="Yes")]), key)
+    d.press(" f")
+    ask("first")
+    s.settle()
+    d.shows("first", "│ >")
+    # Neither text nor the picker's own keys reach it.
+    d.press("\r")
+    assert d.replies() == [dict(id="first", result=dict(title="Yes"))]
+    d.shows("│ >")
+    ask("second")
+    s.settle()
+    d.press("b")
+    assert d.replies() == [dict(id="second", result=None)]
+    d.shows("│ b ", "w/b.probe")
+    # A paste goes to the layer below and leaves the question alone.
+    ask("pasted")
+    s.settle()
+    d.press("\x1b[200~.probe\x1b[201~")
+    d.shows("│ b.probe ", "pasted")
+    d.press("\r")
+    assert d.replies() == [dict(id="pasted", result=dict(title="Yes"))]
+    d.press(ESC)
+    d.hold("references")
+    d.press("gr")
+    ask("third")
+    s.settle()
+    d.shows("third")
+    d.release([d.location("b.probe", 1, 0, 4), d.location("b.probe", 2, 0, 4)])
+    d.shows("│ >")
+    d.press(ESC)
+    assert d.replies() == []
+    d.shows("third")
+    d.press("\r")
+    assert d.replies() == [dict(id="third", result=dict(title="Yes"))]
+
+
+def starting(s):
+    """Commands don't wait for a server that is still starting."""
+    held = []
+    s.configure(LANGUAGES)
+    (s.base / "main.probe").write_text("one two\n")
+    s.auto["initialize"] = lambda peer, message: held.append(message)
+    s.start(s.base / "main.probe")
+    s.wait(lambda: held, "initialize")
+    assert "initializationOptions" not in held[0]["params"]
+    for keys, status in (
+            ("gd", "No definition found."), ("gr", "No references found."), ("gy", "No type definition found."),
+            (" k", "No configured language server supports hover"),
+            (" a", "No configured language server supports code actions"),
+            (" r", "No configured language server supports symbol renaming"),
+            (" h", "No configured language server supports document-highlight"),
+            (" s", "No language server supporting document symbols or syntax info available"),
+            ("=", "No configured language server supports range formatting"),
+            (":format\r", "'format': A formatter isn't available, and no language server provides formatting capabilities")):
+        s.keys(ESC + keys)
+        s.expect_status(status)
+    s.peers[0].result(held[0], dict(capabilities=dict(hoverProvider=True)))
+    s.take("textDocument/didOpen")
+    s.settle()
+    assert s.received() == [["initialize", "initialized"]], s.received()
+
+
+def empty_hover(s):
+    """An empty text still opens a popup."""
+    d = Session(s, hoverProvider=True)
+    for value in ("", [], [""], ["", ""], dict(kind="markdown", value="")):
+        d.on("hover", dict(contents=value))
+        d.press(" k", "")
+        assert s.screen.row(1) == "    2    ree", s.text()
+        d.press(ESC)
+    d.on("hover", None)
+    d.press(" k", "No hover results available.")
+
+
+def versions(s):
+    """Versions count the edits of one document. An edit that changes nothing counts too."""
+    d = Session(s, textDocumentSync=2)
+    d.press(":o w/b.probe\r")
+    opened = s.take("textDocument/didOpen")["params"]["textDocument"]
+    assert opened["version"] == 0, opened
+    s.drain()
+    replace = dict(start=dict(line=0, character=0), end=dict(line=0, character=1))
+    at = lambda column: dict(start=dict(line=0, character=column), end=dict(line=0, character=column))
+
+    def changes():
+        return [(m["params"]["textDocument"]["version"], m["params"]["contentChanges"])
+                for _, m in s.drain() if m.get("method") == "textDocument/didChange"]
+
+    # Every key of a burst is a change of its own.
+    d.press("iab" + ESC)
+    assert changes() == [(1, [dict(range=at(0), text="a")]), (2, [dict(range=at(1), text="b")])]
+    d.press("ghyR")
+    assert changes() == [(3, [dict(range=replace, text="a")])]
+    d.press("u")
+    version, items = changes()[0]
+    assert version == 4, (version, items)
+    # Another document has a count of its own.
+    d.press(":o w/main.probe\r")
+    d.press("gghrz")
+    assert changes() == [(1, [dict(range=replace, text="z")])]
+
+
+def leaving(s):
+    """A server gets the last change, but no didClose, before it has to exit."""
+    d = Session(s)
+    d.press(":o w/b.probe\r")
+    s.drain()
+    d.press("ix" + ESC)
+    s.quit()
+    s.wait_closed()
+    sent = [m.get("method") for _, m in s.drain()]
+    assert sent == ["textDocument/didChange", "shutdown", "exit"], sent
 
 
 def documents(s):
@@ -301,6 +416,10 @@ def rejected(s):
     s.keys("gd")
     s.settle()
     assert s.status == "No definition found.", s.text()
+    # Its input is closed, so nothing can follow.
+    s.keys(":lsp-stop\r")
+    s.settle()
+    assert s.received() == [["initialize"]], s.received()
 
 
 def covering_popups(s):
@@ -370,7 +489,8 @@ def slow_format(s):
     s.wait(lambda: (d.root / "main.probe").read_text().startswith("formatted one"), "save")
 
 
-CASES = [locations, late, renames, prepares, commands, exits, questions, documents, annotations,
+CASES = [locations, late, renames, prepares, commands, exits, questions, covering_questions, starting,
+         empty_hover, versions, leaving, documents, annotations,
          action_hints, stopped, rejected, covering_popups, diagnostic_lines, failed_save, slow_format]
 
 

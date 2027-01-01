@@ -18,8 +18,7 @@ fn receive_diagnostics(c: Connection, uri: const u8[:], version: i64, namespace_
     if index >= 0 && !documents[index].servers { return; }
     let active = file == buffer.path;
     if version >= 0 {
-        if active && version != buffer.version { return; }
-        if index >= 0 && !active && version != documents[index].version { return; }
+        if index >= 0 && version != documents[index].number { return; }
     }
     let persistent = if index >= 0 { stored(documents[index].persistent) } else { "" };
     if publish_prepared(c, file, identifier, items) { return; }

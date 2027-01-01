@@ -51,6 +51,7 @@ fn picker_begin(e: Editor&, kind: const u8[:], title: const u8[:]) {
     e.picker.clear();
     e.picker.append(kind);
     e.popup_over = false;
+    svc::cover_questions(true,false);
     e.title.clear();
     e.title.append(title);
     e.picker_reg = e.register;

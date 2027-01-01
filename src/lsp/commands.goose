@@ -9,13 +9,6 @@ import stdx.token_list;
 
 namespace req = lsp_request;
 
-root struct Deferred {
-    name: u8[>..] = [], arg: u8[>..] = [],
-    cursor: i64 = 0, start: i64 = 0, end: i64 = 0, version: i64 = -1,
-}
-
-var deferred = Deferred {};
-
 // helix-term/src/handlers/completion.rs. A request outlives the key that
 // issued it. A mode switch or motion cancels the request even if it ends
 // at the same cursor and the language server ignores cancellation.
@@ -36,7 +29,6 @@ fn cancel_completion() {
     completion_request = CompletionTrigger {};
     completion_edit.ranges.clear();
     clear_positions();
-    if deferred.name == "completion" || deferred.name == "auto_completion" { deferred.version = -1; }
     discard_group(req::Completion);
     for c in connections {
         var i = 0;
@@ -662,13 +654,6 @@ fn poll_highlights() {
     }
 }
 
-fn initializing() -> bool {
-    for c in connections {
-        if c.client.focused && c.wire.handle > 0 && !c.client.initialized && !c.client.rejected { return true; }
-    }
-    false
-}
-
 fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64, end: i64) -> bool {
     if name == "lsp-restart" || name == "lsp-stop" {
         let restart = name == "lsp-restart";
@@ -678,7 +663,6 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
         }
         var selected: u8[>..] = [];
         if !select_servers(arg, restart, selected) || selected.len == 0 { return true; }
-        deferred.version = -1;
         var at = 0;
         while at < selected.len {
             let id = token_list::next(selected,at);
@@ -745,19 +729,7 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
             return true;
         }
     }
-    // As in Helix, a server that is still starting provides no completions.
-    // Words and paths are available at once.
-    if method != req::Completion && initializing() {
-        deferred.name.clear();
-        deferred.name.append(name);
-        deferred.arg.clear();
-        deferred.arg.append(arg);
-        deferred.cursor = cursor;
-        deferred.start = start;
-        deferred.end = end;
-        deferred.version = buffer.version;
-        return true;
-    }
+    // As in Helix, a server that is still starting provides nothing.
     if method == req::ExecuteCommand { workspace_commands(arg); }
     else if method == req::Completion { complete(null, cursor, name == "auto_completion"); }
     else if method == req::HoverRequest { status("No configured language server supports hover", event::Severity.Error); }
@@ -787,15 +759,4 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
         status(message, event::Severity.Error);
     }
     true
-}
-
-fn resume_command() {
-    if deferred.version == buffer.version && !initializing() && !busy() {
-        deferred.version = -1;
-        var name: u8[>..] = [];
-        var arg: u8[>..] = [];
-        name.append(deferred.name);
-        arg.append(deferred.arg);
-        let _ = language_command(name, arg, deferred.cursor, deferred.start, deferred.end);
-    }
 }

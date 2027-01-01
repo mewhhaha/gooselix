@@ -63,6 +63,8 @@ struct Transport {
     timeout_ms: i64 = 20000,
     failed: bool = false,
     eof: bool = false,
+    // Nothing more is written. The peer sees the end of its input.
+    sealed: bool = false,
     input: svc_pool::Span = svc_pool::Span {},
     consumed: i64 = 0,
     decode_ticket: i64 = 0,
@@ -174,6 +176,7 @@ fn disconnect(t: Transport&) {
     t.next = 0;
     t.failed = false;
     t.eof = false;
+    t.sealed = false;
 }
 
 // Flush every selected endpoint concurrently, ignoring late replies. The
@@ -242,10 +245,18 @@ fn start(t: Transport&, program: const u8[:], arguments: const u8[:], cwd: const
     return t.handle > 0;
 }
 
+fn seal(t: Transport&) {
+    if t.sealed || t.handle <= 0 { return; }
+    for i in t.next..t.packets.len { discard_packet(t, rpc::packets(t)[i]); }
+    t.next = t.packets.len;
+    proc::close_input(t.handle);
+    t.sealed = true;
+}
+
 fn queued(t: const Transport&) -> bool { t.next < t.packets.len }
 
 fn enqueue(t: Transport&, body: const u8[:], request: i64 = 0) -> bool {
-    if t.handle <= 0 || t.failed || t.eof || body.len > MAX_MESSAGE_BYTES { return false; }
+    if t.sealed || t.handle <= 0 || t.failed || t.eof || body.len > MAX_MESSAGE_BYTES { return false; }
     if t.output_size > 2 * MAX_MESSAGE_BYTES { t.failed = true; return false; }
     var header: u8[>..] = [];
     format(header, "Content-Length: ", body.len, "\r\n\r\n");
@@ -268,7 +279,7 @@ fn enqueue(t: Transport&, body: const u8[:], request: i64 = 0) -> bool {
 fn queue_text(t: Transport&, uri: const u8[:], version: i64, text: const u8[:],
               kind: Snapshot, prefix: const u8[:], stamp: i64 = 0,
               retained: svc_pool::Span = svc_pool::Span {}) -> bool {
-    if t.handle <= 0 || t.failed || t.eof { return false; }
+    if t.sealed || t.handle <= 0 || t.failed || t.eof { return false; }
     if text.len > MAX_MESSAGE_BYTES { t.failed = true; return false; }
     var target = -1;
     var i = t.packets.len;

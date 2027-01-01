@@ -60,7 +60,7 @@ fn sync_services(e: Editor&) {
         if hidden {
             svc::prune_scratches() { id => id < e.docs.len && e.docs[id].active };
         }
-        svc::sync(doc.path,active_text(e),language,e.cwd,doc.encoding,doc.revision,e.doc);
+        svc::sync(doc.path,active_text(e),language,e.cwd,doc.encoding,doc.revision,e.doc,doc.version);
         e.synced_doc = e.doc;
         e.synced_revision = doc.revision;
         var snapshot: u8[>..] = [];
@@ -72,7 +72,7 @@ fn sync_services(e: Editor&) {
                 snapshot.clear();
                 snapshot.append(stored_text(d));
                 let local,servers,_ = document_trust(e,id);
-                svc::sync_hidden(d.path,snapshot,language,e.cwd,d.encoding,local,servers,id);
+                svc::sync_hidden(d.path,snapshot,language,e.cwd,d.encoding,local,servers,id,d.version);
             }
             e.hidden_changed = false;
         }

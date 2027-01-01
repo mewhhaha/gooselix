@@ -268,7 +268,7 @@ args = ["-B", {json.dumps(str(Path(__file__).resolve()))}, "--peer", "{mode}"]
         self.expect(b"xyzhead")
         self.file("resume")
         self.expect(b"ALLCHANGES", 15)
-        self.end(b":q!\r", "textDocument/didSave", "textDocument/didClose")
+        self.end(b":q!\r", "textDocument/didSave", "shutdown")
         self.assertEqual(self.path.read_text(), "xy" + self.original)
 
     def test_edit_before_publication(self):
@@ -290,7 +290,7 @@ args = ["-B", {json.dumps(str(Path(__file__).resolve()))}, "--peer", "{mode}"]
 
     def test_close_incomplete(self):
         self.begin("close")
-        self.end(b":q\r", "textDocument/didClose")
+        self.end(b":q\r", "shutdown")
         self.assertEqual(self.path.read_text(), self.original)
 
     def test_long_line(self):

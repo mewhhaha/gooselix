@@ -46,6 +46,8 @@ struct Document {
     last_disk: path::Metadata = path::Metadata {},
     branch: hx::Branch = hx::Branch {},
     revision: i64 = 0,
+    // Counts the edits since the document was opened, for language servers.
+    version: i64 = 0,
     // Keep room for any version still reachable through undo or redo.
     reserved_bytes: i64 = 0,
     last_access: i64 = 0,

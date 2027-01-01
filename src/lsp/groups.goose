@@ -102,8 +102,10 @@ fn collect(c: Connection, meta: rpc::Request, value: json::WireNode?) {
         }
     } else if meta.method == req::HoverRequest {
         var body: u8[>..] = [];
-        if lsp::hover_result(value) { lsp::hover(value, body); }
-        if waiting_hover.len + body.len <= unix::document_limit() {
+        let found = lsp::hover_result(value) && rpc::nonnull(value);
+        if found { lsp::hover(value, body); }
+        if !found { item.a = -1; item.b = -1; }
+        else if waiting_hover.len + body.len <= unix::document_limit() {
             item.a = waiting_hover.len;
             waiting_hover.append(body);
             item.b = waiting_hover.len;
@@ -137,7 +139,7 @@ fn display_group(r: rpc::Request) {
         if docs { begin_hover(); }
         var retained = 0;
         for answer in answers {
-            if answer.meta.generation != r.generation || answer.a == answer.b { continue; }
+            if answer.meta.generation != r.generation || (if docs { answer.a < 0 } else { answer.a == answer.b }) { continue; }
             for c in connections {
                 if c.client.id != answer.provider { continue; }
                 if docs {

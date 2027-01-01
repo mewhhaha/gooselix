@@ -98,7 +98,7 @@ fn prepare_diagnostics(c: Connection, payload: const u8[:], deadline_ns: i64) ->
             if slot < 0 || providers(documents[target])[slot].pull.pending != id { return true; }
             file.append(stored(documents[target].file));
             identifier.append(svc_pool::bytes(c.client.identifier));
-            version = request.version;
+            if request.version != documents[target].version { return true; }
             break;
         }
         if file.len == 0 { return true; }
@@ -110,7 +110,7 @@ fn prepare_diagnostics(c: Connection, payload: const u8[:], deadline_ns: i64) ->
     let revision = if active { buffer.version } else if index >= 0 { documents[index].version } else { -1 };
     // Versioned reports are discarded by the normal dispatch guards.
     // Unversioned reports restart on the latest snapshot after an edit.
-    if version >= 0 && revision >= 0 && version != revision { return true; }
+    if version >= 0 && index >= 0 && version != documents[index].number { return true; }
     let persistent = if index >= 0 { stored(documents[index].persistent) } else { "" };
     let maximum = if index >= 0 { documents[index].severity } else { 4 };
     if work.ticket != c.wire.decode_ticket || revision != work.revision || active != work.active ||

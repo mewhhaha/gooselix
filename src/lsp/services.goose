@@ -74,7 +74,8 @@ fn policy_changed(index: i64, local: bool, servers: bool) -> bool {
 // Called when an editor buffer is opened or edited without changing focus,
 // including unsaved edits returned by workspace/applyEdit.
 fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const u8[:],
-               encoding_name: const u8[:] = "", local: bool = false, servers: bool = true, owner: i64 = -1) {
+               encoding_name: const u8[:] = "", local: bool = false, servers: bool = true, owner: i64 = -1,
+               number: i64 = -1) {
     if file.len == 0 {
         if owner < 0 || owner == scratch_owner() { return; }
         let existing = scratch_index(owner);
@@ -97,6 +98,7 @@ fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd:
         lsp::language_config(cwd, file, local, user);
         let scratch = scratch_index(owner);
         index = new_document(file, cwd, language, user, revision(), local, servers, scratch);
+        documents[index].number = if number < 0 { documents[index].version } else { number };
         if !store_snapshot(index,text,unix::document_limit(),scratch >= 0) { closed(file); return; }
         ensure_git(index, encoding_name, local);
         restore_diagnostics(index, text);
@@ -105,13 +107,15 @@ fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd:
     }
     ensure_git(index, encoding_name, local);
     let doc = documents[index];
-    if stored(doc.text) != text {
+    if stored(doc.text) != text || (number >= 0 && number != doc.number) {
         vcs::update_document(documents[index].git.diff, rpc::now(), false);
         map_document_diagnostics(file, stored(doc.text), text);
         let version = revision();
+        documents[index].number = if number < 0 { version } else { number };
         for c in connections {
             if !associated(doc, c.client.id) || !c.client.initialized { continue; }
-            let _ = lsp::notify_change(c.client, c.wire, stored(doc.uri), stored(doc.text), text, version, [], [], true);
+            let _ = lsp::notify_change(c.client, c.wire, stored(doc.uri), stored(doc.text), text, documents[index].number,
+                                     [], [], version);
             schedule_pull(c.client, c.wire, index, 250, true);
             schedule_details(c.client, c.wire, index, 250);
         }
@@ -128,7 +132,7 @@ fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd:
 }
 
 fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const u8[:],
-        encoding_name: const u8[:] = "", editor_revision: i64 = -1, owner: i64 = -1) {
+        encoding_name: const u8[:] = "", editor_revision: i64 = -1, owner: i64 = -1, number: i64 = -1) {
     let changed = server_config_changed;
     server_config_changed = false;
     let revoked = file == buffer.path && policy_changed(foreground, trusted, servers_allowed);
@@ -137,7 +141,9 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
                      (file.len == 0 && owner != scratch_owner());
     if switched && (word_document() < 0 || (file.len == 0 && owner < 0)) { stop_word_index(); publish_words(-1); }
     if !switched { ensure_git(foreground, encoding_name, trusted); }
-    if !switched && unchanged(text,editor_revision) {
+    // An edit that leaves the text alone still counts for the servers.
+    let counted = !switched && foreground >= 0 && number >= 0 && number != documents[foreground].number;
+    if !switched && !counted && unchanged(text,editor_revision) {
         buffer.editor_revision = editor_revision;
         forget_transaction();
         return;
@@ -181,7 +187,6 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
     }
     if keep { continue_completion(); }
     changed_to = buffer.version;
-    deferred.version = -1;
     if switched {
         if file.len > 0 {
             var user = toml::Tree {};
@@ -196,12 +201,13 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
                 restore_diagnostics(foreground, text);
             } else {
                 let doc = documents[foreground];
-                if stored(doc.text) == text { buffer.version = doc.version; }
+                if stored(doc.text) == text && (number < 0 || number == doc.number) { buffer.version = doc.version; }
                 else {
                     track_words(foreground,stored(doc.text),text);
                     map_document_diagnostics(file, stored(doc.text), text);
                 }
             }
+            documents[foreground].number = if number < 0 { buffer.version } else { number };
             ensure_git(foreground, encoding_name, trusted);
             bind_document(foreground, user, "", true);
             release_bytes(documents[foreground].text);
@@ -218,7 +224,10 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
     if active_scratch >= 0 { documents[active_scratch].version = buffer.version; }
     let edited = foreground >= 0 && documents[foreground].version != buffer.version;
     if edited { vcs::update_document(active_diff(), rpc::now(), false); }
-    if foreground >= 0 { documents[foreground].version = buffer.version; }
+    if foreground >= 0 {
+        documents[foreground].version = buffer.version;
+        documents[foreground].number = if number < 0 { buffer.version } else { number };
+    }
     for c in connections {
         if !c.client.initialized { continue; }
         cancel_stale(c);
@@ -226,7 +235,7 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
             schedule_pull(c.client, c.wire, foreground, 250, true);
             schedule_details(c.client, c.wire, foreground, 250);
         }
-        if !switched && c.client.focused { event::schedule(c.client.changed, rpc::now(), 24); }
+        if !switched && c.client.focused { event::schedule(c.client.changed, rpc::now(), 0); }
     }
 }
 
@@ -263,7 +272,7 @@ fn stop() {
     var batch: rpc::Closing[>..] = [];
     dap::begin_shutdown(batch);
     let adapters = batch.len;
-    while questions.len > 0 { answer_question(""); }
+    while questions.len > 0 { answer_question(false); }
     queue_close(connections,"",batch);
     rpc::close_many(batch, if batch.len > adapters { 250 } else { 80 });
     dap::finish_shutdown();
@@ -276,7 +285,6 @@ fn stop() {
     inlay_windows.clear();
     lsp::remove_hints(hints, -1);
     colors.clear();
-    deferred.version = -1;
     dismiss();
 }
 
@@ -313,7 +321,6 @@ fn accept(index: i64, budget: hx::EditBudget = hx::EditBudget {}) {
 fn poll() -> bool {
     poll_git(false);
     dap::poll();
-    poll_questions();
     send_prepared_command();
     poll_highlights();
     poll_action_hints();
@@ -323,7 +330,6 @@ fn poll() -> bool {
     poll_inlays();
     poll_links();
     resume_group();
-    resume_command();
     if !busy() && !holding_paths() { poll_local_completions(); }
     present()
 }

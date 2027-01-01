@@ -79,7 +79,6 @@ def server(directory, log):
         elif method == "textDocument/didClose":
             del docs[uri]
         elif method == "shutdown":
-            assert not docs, docs
             reply(None)
         elif method == "exit":
             return

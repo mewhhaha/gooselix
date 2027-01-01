@@ -111,6 +111,26 @@ fn app_key(e: Editor&, key: const u8[:], shifted: bool = false) {
     route_key(e,key);
 }
 
+// A server's question waits below anything that opened after it.
+fn question_on_top(e: const Editor&) -> bool {
+    if svc::questions.len == 0 { return false; }
+    let last = svc::questions[svc::questions.len-1];
+    (last.above_menu || (e.picker.len == 0 && e.prompt_kind.len == 0)) && (last.above_popup || e.popup.len == 0)
+}
+
+// True if a question consumed the key. Like the trust dialog, each one
+// closes on an unrelated key and passes it on.
+fn question_key(e: Editor&, key: const u8[:], supersede: bool) -> bool {
+    while question_on_top(e) {
+        if supersede && (key == "tab" || key == "S-tab") { return false; }
+        let last .= svc::questions[svc::questions.len-1];
+        if select_move(key,last.choice,last.count,e.question_page,supersede) { return true; }
+        svc::answer_question(key == "ret");
+        if key == "ret" || key == "esc" || key == "C-c" { return true; }
+    }
+    false
+}
+
 fn route_key(e: Editor&, key: const u8[:]) {
     let waiting = !svc::holding_paths() && svc::awaiting_local_completion() &&
                   (!e.completion || e.completion_selected < 0);
@@ -128,6 +148,7 @@ fn route_key(e: Editor&, key: const u8[:]) {
         }
         if key == "esc" || key == "C-c" { return; }
     }
+    if question_key(e,key,supersede) { return; }
     if e.service_dialog && popup_on_top(e) && popup_input(e,key) { return; }
     if e.service_dialog {
         if select_move(key,e.choice,e.candidates.len,e.picker_page,supersede) { return; }
@@ -251,10 +272,9 @@ fn run_keys(e: Editor&, keys: const u8[:]) -> bool {
 }
 
 fn pasted(e: Editor&, data: const u8[:]) {
-    if e.ask_trust || e.service_dialog { return; }
     svc::cancel_local_completion();
     if !encoding::valid_utf8(data) { fail(e,"Pasted text is not UTF-8"); return; }
-    if e.picker.len > 0 {
+    if e.picker.len > 0 && !e.service_dialog {
         line::replace(e.query,e.picker_pos,e.picker_pos,e.picker_pos,data);
         query_edited(e,true);
     } else if e.prompt_kind.len > 0 {

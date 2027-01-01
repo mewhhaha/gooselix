@@ -27,7 +27,6 @@ struct Client {
     initialized: bool = false,
     // As in Helix, a server whose initialization failed stays connected
     // and unused until it exits or the user stops it.
-    rejected: bool = false,
     uri: svc_pool::Span = svc_pool::Span {}, previous: svc_pool::Span = svc_pool::Span {}, version: i64 = -1,
     previous_end: Position = Position {}, previous_missing: bool = false,
     encoding: OffsetEncoding = OffsetEncoding.Utf16,
@@ -63,7 +62,6 @@ fn reset(client: Client&) {
     svc_pool::clear(client.excluded);
     svc_pool::clear(client.capabilities);
     client.initialized = false;
-    client.rejected = false;
     svc_pool::clear(client.uri);
     svc_pool::release(snapshot_pool, client.previous);
     client.previous_missing = false;
@@ -176,8 +174,8 @@ fn initialize(client: const Client&, wire: rpc::Transport&) -> bool {
     json::format_string(p, svc_pool::bytes(client.cwd));
     p.append(",\"workspaceFolders\":");
     workspace_folders(client, p);
-    p.append(",\"initializationOptions\":");
-    p.append(if client.settings.len > 0 { svc_pool::bytes(client.settings)[..] } else { "null" });
+    let settings = svc_pool::bytes(client.settings);
+    if settings.len > 0 && settings != "null" { p.append(",\"initializationOptions\":"); p.append(settings); }
     p.append(",\"capabilities\":");
     client_capabilities(p, snippets_enabled);
     p.push('}');
@@ -359,10 +357,10 @@ fn text_document(out: u8[>..]&, uri: const u8[:], version: i64 = -1) {
     if version >= 0 { format(out, ",\"version\":", version); }
 }
 
-// tracked means this version came from the editor's global revision
-// counter. Standalone callers can use independent per-document numbers.
+// A stamp is the editor's global revision of the text, which lets providers
+// share one copy. Versions count the edits of a single document.
 fn notify_open(client: const Client&, wire: rpc::Transport&, uri: const u8[:], language: const u8[:],
-               text: const u8[:], version: i64, tracked: bool = false) -> bool {
+               text: const u8[:], version: i64, stamp: i64 = 0) -> bool {
     if !client.initialized || uri.len == 0 { return false; }
     var p: u8[>..] = [];
     text_document(p, uri, version);
@@ -370,8 +368,7 @@ fn notify_open(client: const Client&, wire: rpc::Transport&, uri: const u8[:], l
     json::format_string(p, language);
     p.append(",\"text\":");
     if text.len >= rpc::STREAM_THRESHOLD {
-        return rpc::text_notification(wire, rpc::Snapshot.Open, notify::DidOpenTextDocument, p, text,
-                                      if tracked { version } else { 0 });
+        return rpc::text_notification(wire, rpc::Snapshot.Open, notify::DidOpenTextDocument, p, text, stamp);
     }
     rpc::write_string(p, text);
     p.append("}}");
@@ -434,9 +431,9 @@ fn attach(client: Client&, uri: const u8[:], text: const u8[:], version: i64) {
 }
 
 fn did_open(client: Client&, wire: rpc::Transport&, uri: const u8[:], language: const u8[:],
-            text: const u8[:], version: i64, tracked: bool = false) -> bool {
-    if !notify_open(client, wire, uri, language, text, version, tracked) { return false; }
-    attach(client, uri, text, version);
+            text: const u8[:], version: i64, stamp: i64 = 0) -> bool {
+    if !notify_open(client, wire, uri, language, text, version, stamp) { return false; }
+    attach(client, uri, text, if stamp > 0 { stamp } else { version });
     true
 }
 
@@ -480,33 +477,33 @@ fn incremental_change(out: u8[>..]&, old: const u8[:], text: const u8[:], encodi
 }
 
 fn range_change(wire: rpc::Transport&, uri: const u8[:], span: Range, replacement: const u8[:],
-                version: i64, whole_revision: bool) -> bool {
+                version: i64, stamp: i64) -> bool {
     var p: u8[>..] = [];
     text_document(p, uri, version);
     p.append("},\"contentChanges\":[{\"range\":");
     write_range(p, span);
     p.append(",\"text\":");
-    rpc::text_notification(wire, rpc::Snapshot.Replacement, notify::DidChangeTextDocument, p, replacement,
-                           if whole_revision { version } else { 0 })
+    rpc::text_notification(wire, rpc::Snapshot.Replacement, notify::DidChangeTextDocument, p, replacement, stamp)
 }
 
 fn replacement_change(wire: rpc::Transport&, uri: const u8[:], end: Position, text: const u8[:],
-                      version: i64, tracked: bool = false) -> bool {
-    range_change(wire, uri, Range { Position {}, end }, text, version, tracked)
+                      version: i64, stamp: i64 = 0) -> bool {
+    range_change(wire, uri, Range { Position {}, end }, text, version, stamp)
 }
 
 fn notify_change(client: const Client&, wire: rpc::Transport&, uri: const u8[:],
                  previous: const u8[:], text: const u8[:], version: i64,
-                 edits: const diff::Change[:] = [], starts: const i64[:] = [], tracked: bool = false) -> bool {
+                 edits: const diff::Change[:] = [], starts: const i64[:] = [], stamp: i64 = 0) -> bool {
     if client.sync_kind == 0 { return true; }
-    if client.sync_kind == 1 { return rpc::full_change(wire, uri, version, text, if tracked { version } else { 0 }); }
+    if client.sync_kind == 1 { return rpc::full_change(wire, uri, version, text, stamp); }
     let first = if edits.len > 0 { edits[0] } else { single_change(previous, text) };
     if edits.len <= 1 && first.b - first.a >= rpc::STREAM_THRESHOLD {
         let start = if starts.len > 0 { pos_to_lsp_pos(Document { text, starts, client.encoding }, first.a) }
                     else { advance_position(Position {}, text[..first.a], client.encoding) };
         let end = advance_position(start, previous[first.start..first.end], client.encoding);
-        let whole = tracked && first.a == 0 && first.b == text.len;
-        return range_change(wire, uri, Range { start, end }, text[first.a..first.b], version, whole);
+        let whole = first.a == 0 && first.b == text.len;
+        return range_change(wire, uri, Range { start, end }, text[first.a..first.b], version,
+                            if whole { stamp } else { 0 });
     }
     var p: u8[>..] = [];
     text_document(p, uri, version);
@@ -515,25 +512,26 @@ fn notify_change(client: const Client&, wire: rpc::Transport&, uri: const u8[:],
                else { changeset_to_changes(p, previous, text, client.encoding, [first], starts) };
     if !fits {
         let end = advance_position(Position {}, previous, client.encoding);
-        return replacement_change(wire, uri, end, text, version, tracked);
+        return replacement_change(wire, uri, end, text, version, stamp);
     }
     p.append("}]}");
     return rpc::notification(wire, notify::DidChangeTextDocument, p);
 }
 
 fn did_change(client: Client&, wire: rpc::Transport&, text: const u8[:], version: i64,
-              edits: const diff::Change[:] = [], starts: const i64[:] = [], tracked: bool = false) -> bool {
+              edits: const diff::Change[:] = [], starts: const i64[:] = [], stamp: i64 = 0) -> bool {
     event::dismiss(client.changed);
-    if client.uri.len == 0 || version <= client.version { return false; }
+    let revision = if stamp > 0 { stamp } else { version };
+    if client.uri.len == 0 || revision <= client.version { return false; }
     let uri = svc_pool::bytes(client.uri);
     if client.previous_missing {
-        if !replacement_change(wire, uri, client.previous_end, text, version, tracked) { return false; }
+        if !replacement_change(wire, uri, client.previous_end, text, version, stamp) { return false; }
     } else {
         let old = svc_pool::view(snapshot_pool, client.previous);
-        if !notify_change(client, wire, uri, old, text, version, edits, starts, tracked) { return false; }
+        if !notify_change(client, wire, uri, old, text, version, edits, starts, stamp) { return false; }
     }
-    client.version = version;
-    if !tracked || client.sync_kind != 2 || !patch_previous(client, text, edits) {
+    client.version = revision;
+    if stamp == 0 || client.sync_kind != 2 || !patch_previous(client, text, edits) {
         remember_snapshot(client, text, starts);
     }
     true
@@ -576,17 +574,11 @@ fn detach(client: Client&) {
     event::dismiss(client.changed);
 }
 
-fn did_close(client: Client&, wire: rpc::Transport&) {
-    notify_close(wire, svc_pool::bytes(client.uri));
-    detach(client);
-}
-
 // helix-lsp/src/client.rs::force_shutdown. Queue Shutdown and Exit in
 // order. Shutdown is deliberately untracked so an unresponsive server
 // cannot hold up another process or the editor's quit operation.
 fn force_shutdown(client: Client&, wire: rpc::Transport&) {
-    if wire.handle <= 0 || wire.failed || wire.eof { return; }
-    did_close(client, wire);
+    if wire.handle <= 0 || wire.failed || wire.eof || wire.sealed { return; }
     wire.seq++;
     var body: u8[>..] = [];
     rpc::message(body, req::Shutdown, "", wire.seq);

@@ -207,7 +207,7 @@ The first occurrence of a tabstop controls later mirrors, even when it is a bare
 
 With Smart Tab enabled, Tab moves between placeholders when at least one cursor follows non-whitespace on its line. Otherwise it inserts indentation. To step explicitly, bind `goto_next_tabstop` and `goto_prev_tabstop` under `[keys.insert]`. Moving any selection outside the inserted snippet, stepping back from the first placeholder or reaching the final stop ends navigation. Choice placeholders preserve the available values in the parsed snippet and act as ordinary tabstops in the editor.
 
-When a server requests a choice with `window/showMessageRequest`, Enter sends the selected action to the server. Escape and `Ctrl-c` cancel the dialog. An unrelated key cancels the dialog and continues to the editor. A newer question covers the older ones, and a prompt keeps its text below them.
+When a server requests a choice with `window/showMessageRequest`, Enter sends the selected action to the server. Escape and `Ctrl-c` cancel the dialog. An unrelated key cancels the dialog and continues to the editor. A newer question covers the older ones and any picker or prompt. Those stay open below it.
 
 An edit, a move to another split or a switch to another document does not invalidate the answer to an interactive command. Only completion items need the text they were requested for. A malformed entry fails the whole answer and a failed request shows the server's error, as in Helix.
 
@@ -406,10 +406,9 @@ These differences are intentional. Everything else observed by the scripted sess
 
 - A language server that sends a JSON-RPC envelope of the wrong shape gets an error with code −32600 and stays connected. The fork ends the session. A capability of the wrong type disables only that feature. Errors about malformed answers omit the position that the Rust deserializer adds.
 - Answers from several servers appear in configured order. The fork uses the order of arrival, which can change between runs.
-- Repeated requests for unchanged ranges are left out, as are change notifications for edits that leave the text as it was. A burst of keys can arrive as one notification. Highlights and hints are requested as soon as a server is ready and when a split gains focus.
-- `relatedDocuments` in a pull diagnostic report are applied. The fork drops them. An empty hover reports that nothing was found.
-- A question from a server waits until an open picker closes. A command issued during initialization waits for the server.
+- Repeated requests for unchanged ranges are left out. Highlights and hints are requested as soon as a server is ready and when a split gains focus.
+- `relatedDocuments` in a pull diagnostic report are applied. The fork drops them.
+- Document versions don't count the previews of completion items, which servers never see. Pasting closes the completion menu. In the fork the menu stays, and choosing an item then removes the pasted text.
 - Accepting a previewed item reuses the details that the preview fetched. Selecting an item does not hold up input while its details are pending.
 - The client identifies itself as `gooselix`. It also advertises and handles `workspace/inlayHint/refresh`, which the fork's request parser does not know. The client request suite compares only the methods that both editors know.
-- Before a server exits, it receives `didClose` for its documents.
 - The debugger also advertises `supportsStartDebuggingRequest`, applies `capabilities` events and returns control to the parent when a child session ends. A failed request shows the adapter's `message`. The end of an adapter and a malformed frame are reported. `Space G t` sends `disconnect` to an adapter that cannot `terminate`, and closing the editor disconnects every adapter.

@@ -24,6 +24,7 @@ import term.ui.bufferline;
 import term.ui.lsp.hover;
 import term.ui.lsp.completion;
 import lsp.hover;
+import lsp.requests;
 import term.ui.lsp.signature_help;
 import lsp.decorations;
 import lsp.inlay_hints;
@@ -150,6 +151,22 @@ fn render_info(e: const Editor&, f: tui::Frame&) {
     }
 }
 
+// Draw the questions of one level: below the picker, below the popup or
+// above both.
+fn render_questions(e: Editor&, f: tui::Frame&, level: i64) {
+    for question in svc::questions {
+        let place = if !question.above_menu && e.picker.len > 0 { 0 }
+                    else if !question.above_popup && e.popup.len > 0 { 1 } else { 2 };
+        if place != level { continue; }
+        var message: u8[>..] = [];
+        var options: u8[>..] = [];
+        var answer: u8[>..] = [];
+        svc::read_question(question,message,options,answer);
+        tui::select_dialog(f,message,options,question.choice);
+        e.question_page = max(1,f.list_area.height);
+    }
+}
+
 // Popups refer to the cursor of the focused view, also while a prompt or a
 // picker has the terminal cursor.
 fn render_popup(e: Editor&, f: tui::Frame&, anchor: tui::Cursor) {
@@ -218,8 +235,11 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
     }
     let beneath = !e.popup_over && e.picker.len > 0;
     if e.popup.len > 0 && beneath { render_popup(e,f,anchor); }
+    render_questions(e,f,0);
     if e.service_dialog {
-        tui::select_dialog(f,e.title,e.choices,e.choice);
+        // Code actions are a Popup<Menu> at the cursor with no message box.
+        // The menu itself manages overflow, as it does for completions.
+        let _ = tui::menu(f,e.choices,e.choice);
         e.picker_page = max(1,f.list_area.height);
     } else if e.picker.len > 0 {
         locate_choice(e);
@@ -258,9 +278,11 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
         }
         e.completion_height = max(1,f.list_area.height);
     }
+    render_questions(e,f,1);
     if e.popup.len > 0 && !beneath && (!e.completion || e.popup_title == "Signature help") {
         render_popup(e,f,anchor);
     }
+    render_questions(e,f,2);
     if e.ask_trust { tui::workspace_trust(f,e.trust_selection); }
     tui::end_frame(f,out);
 }

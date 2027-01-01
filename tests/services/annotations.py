@@ -44,6 +44,8 @@ def run(provider, log):
             texts[name] = doc["text"]
             if offsets:
                 send(method="window/showMessage", params=dict(type=3, message="OFFSETSREADY"))
+            else:
+                print("open", name, file=log, flush=True)
         elif method == "textDocument/completion" and offsets:
             row, col = p["position"]["line"], p["position"]["character"]
             print("completion", row, col, file=log, flush=True)

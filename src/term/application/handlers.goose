@@ -78,7 +78,7 @@ fn show_document(e: Editor&) -> bool {
     if meta.exists && !path::regular(meta) { return false; }
     let id = load_document(e,svc::result.path);
     if id < 0 { return false; }
-    let overlay = e.ask_trust || e.service_dialog || e.picker.len > 0 ||
+    let overlay = e.ask_trust || e.service_dialog || svc::questions.len > 0 || e.picker.len > 0 ||
                   e.popup.len > 0 || e.prompt_kind.len > 0 || e.completion;
     let replace = svc::result.take_focus || !overlay;
     if replace {

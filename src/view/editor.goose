@@ -290,6 +290,7 @@ root struct Editor {
     popup: u8[>..] = [],
     popup_offset: i64 = 0,
     popup_over: bool = false,
+    question_page: i64 = 10,
     request: u8[>..] = [],
     request_arg: u8[>..] = [],
     picker_opened: i64 = 0,
@@ -702,6 +703,7 @@ fn refresh(e: Editor&, replayed: i64 = -1) {
 
 fn changed(e: Editor&, replayed: i64 = -1) {
     refresh(e,replayed);
+    e.docs[e.doc].version += 1;
     e.docs[e.doc].modified_since_accessed = true;
     if e.config.save_after_delay { e.save_due = clock_ns()+e.config.save_timeout*1000000; }
 }

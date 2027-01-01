@@ -29,7 +29,7 @@ fn pull_diagnostics(c: Connection, r: rpc::Request, value: json::WireNode?, erro
     providers(documents[index])[slot].pull.previous = retain_bytes(id);
     providers(documents[index])[slot].pull.has_previous = exists;
     if kind == "full" {
-        receive_diagnostics(c, stored(documents[index].uri), r.version, svc_pool::bytes(c.client.identifier),
+        receive_diagnostics(c, stored(documents[index].uri), -1, svc_pool::bytes(c.client.identifier),
                             json::member(value, "items"));
     }
     var related .= rpc::first(json::member(value, "relatedDocuments"));
@@ -125,7 +125,7 @@ fn language_response(c: Connection, r: rpc::Request, value: json::WireNode?) {
     let method = r.method;
     if multiple(method) && method != req::Completion { present_answer(c, r, value); return; }
     if method == req::Initialize {
-        if !lsp::initialized(c.client, c.wire, value) { c.client.rejected = true; return; }
+        if !lsp::initialized(c.client, c.wire, value) { rpc::seal(c.wire); return; }
         open_associated(c);
     } else if method == req::SignatureHelpRequest {
         if r.context == 1 && (signature.provider != c.client.id || signature.cursor != r.cursor ||
@@ -205,7 +205,8 @@ fn request_failed(c: Connection, r: rpc::Request, reason: const u8[:]) {
     if multiple(r.method) && r.method != req::Completion { present_answer(c, r, null); return; }
     if r.method == req::DocumentLinkResolve { resolved_link(r, ""); return; }
     if r.method == req::ResolveCompletionItem { resolved_preview(c, r, null); return; }
-    if r.method == req::Initialize { c.client.rejected = true; return; }
+    // As in Helix, the server finds its input closed and is expected to exit.
+    if r.method == req::Initialize { rpc::seal(c.wire); return; }
     if r.method == req::Completion && r.context != 2 { complete(null, r.cursor, r.context == 1); return; }
     if r.method == req::PrepareRenameRequest && !preparing_rename(c) { return; }
     if explicit || r.method == req::Rename || r.method == req::PrepareRenameRequest {
@@ -414,7 +415,6 @@ fn poll_connection(c: Connection) {
 
 fn language_item(item: Item, bytes: const u8[:], budget: hx::EditBudget) -> bool {
     if item.kind == ItemKind.Jump || item.kind == ItemKind.Symbol { open_location(item, bytes); return true; }
-    if item.kind == ItemKind.ServerMessage { answer_question(bytes); return true; }
     if item.kind == ItemKind.Completion && item.row != 0 { local_completion(item, bytes, budget); return true; }
     if item.kind != ItemKind.Completion && item.kind != ItemKind.CodeAction && item.kind != ItemKind.Execute {
         return false;

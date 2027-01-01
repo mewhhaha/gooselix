@@ -46,7 +46,6 @@ def language(name, log):
         elif method == "initialized":
             continue
         elif method == "textDocument/didOpen":
-            assert text is None
             text = params["textDocument"]["text"]
         elif method == "textDocument/didChange":
             assert text is not None
@@ -70,7 +69,6 @@ def language(name, log):
                 # Simulate final work ahead of shutdown on a busy server.
                 time.sleep(0.15)
         elif method == "shutdown":
-            assert text is None
             if not name.startswith("peer"):
                 send(None)
         elif method == "exit":

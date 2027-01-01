@@ -49,7 +49,9 @@ struct OpenDocument {
     language: SavedSpan = SavedSpan {}, language_id: SavedSpan = SavedSpan {},
     root: SavedSpan = SavedSpan {}, named_root: bool = false,
     project: SavedSpan = SavedSpan {}, local: bool = false, servers: bool = true, bound: bool = false,
-    text: TextSpan = TextSpan {}, version: i64 = -1,
+    // The version is unique among all documents and never leaves the editor.
+    // Servers see the number of edits, like Helix's Document::version.
+    text: TextSpan = TextSpan {}, version: i64 = -1, number: i64 = 0,
     providers: svc_pool::Span = svc_pool::Span {},
     indexed: bool = false, words: i64 = -1, paths: i64 = -1, trigger: i64 = 0,
     severity: i64 = 4, persistent: SavedSpan = SavedSpan {},

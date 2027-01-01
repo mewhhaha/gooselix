@@ -52,6 +52,7 @@ fn start_prompt(e: Editor&, kind: const u8[:]) -> bool {
     e.prompt_kind.clear();
     e.prompt_kind.append(kind);
     e.popup_over = false;
+    svc::cover_questions(true,false);
     e.prompt_label.clear();
     e.prompt_label.append(title);
     e.prompt_pos = 0;

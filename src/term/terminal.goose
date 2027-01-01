@@ -246,7 +246,7 @@ fn preview_pointer(e: Editor&, f: tui::Frame&, kind: const u8[:], x: i64, y: i64
 }
 
 fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) {
-    if e.ask_trust { return; }
+    if e.ask_trust || question_on_top(e) { return; }
     let kind,x,y = tui::parse_mouse(key);
     if kind.len == 0 { return; }
     let clicked = kind == "left" || kind == "right" || kind == "middle" ||
@@ -255,7 +255,6 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) {
     if e.service_dialog {
         // The untitled code action menu is a popup. A click dismisses
         // it, then continues to the underlying view.
-        if e.title.len > 0 { return; }
         if clicked { hide_picker(e); svc::dismiss(); }
         else if !starts_with(kind,"scroll-") { return; }
     }
@@ -374,7 +373,7 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) {
 
 // Popup geometry and picker page sizes depend on the preceding render.
 fn can_batch_terminal_keys(e: const Editor&) -> bool {
-    !e.ask_trust && !e.service_dialog && !e.completion &&
+    !e.ask_trust && !e.service_dialog && !e.completion && svc::questions.len == 0 &&
     e.prompt_kind.len == 0 && e.picker.len == 0 && e.popup.len == 0
 }
 
@@ -384,6 +383,7 @@ fn process_input(e: Editor&, frame: tui::Frame&, input: TerminalEvents&, final: 
     var events = 0;
     while !e.quit && !e.suspended && next_ready(input,final) {
         let key = input.key[..];
+        let before = e.revision;
         // DECSET 1003 reports motion without a pressed button. As in
         // EditorView, leave pending keymaps, idle work and the frame alone.
         if starts_with(key,"mouse-move:") {
@@ -410,6 +410,9 @@ fn process_input(e: Editor&, frame: tui::Frame&, input: TerminalEvents&, final: 
         } else if starts_with(key,"mouse-") { mouse_event(e,frame,key); }
         consume_event(input);
         events += 1;
+        // Helix notifies servers of each edit. Full snapshots of a burst
+        // replace each other, but incremental changes stay apart.
+        if e.revision != before && svc::incremental() { sync_services(e); }
         if !batch || !ordinary || !input.pending || events >= KEY_BATCH_LIMIT ||
            !can_batch_terminal_keys(e) || clock_ns() >= deadline { break; }
     }
@@ -493,8 +496,6 @@ fn interactive(e: Editor&) -> bool {
             dirty = true;
         }
         if write_tick(e) { sync_services(e); dirty = true; }
-        // Keys that were typed before a server's question must not answer it.
-        svc::may_ask = e.picker.len == 0 && !input.pending;
         if service_tick(e) { dirty = true; }
         if shell_tick(e) { dirty = true; }
         if pick::preview_tick() { e.preview_index = -1; dirty = true; }

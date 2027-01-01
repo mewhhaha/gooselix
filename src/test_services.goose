@@ -711,7 +711,8 @@ fn test_full_transport(arg: const u8[:]) {
     assert(lsp::did_change(client, wire, giant, 1004));
     assert(lsp::notify_open(client, wire, b, "rust", giant, 8));
     assert(rpc::shared_texts.len == 2 && rpc::shared_texts[1].refs == 2);
-    lsp::did_close(client, wire);
+    lsp::notify_close(wire, svc_pool::bytes(client.uri));
+    lsp::detach(client);
     flush_transport(wire);
     assert(rpc::shared_texts.len == 0);
     assert_reusable(rpc::text_pool);
@@ -2825,7 +2826,8 @@ fn test_client() {
     assert(queued_contains(wire, "\"character\":2"));
     assert(queued_contains(wire, "\"text\":\"b\""));
     assert(lsp::did_save(client, wire, "😀b\r\n"));
-    lsp::did_close(client, wire);
+    lsp::notify_close(wire, svc_pool::bytes(client.uri));
+    lsp::detach(client);
     assert(wire.packets.len == 7 && client.uri.len == 0);
     for packet in rpc::packets(wire) {
         let data = rpc::packet_data(packet);
@@ -3060,8 +3062,32 @@ fn wait_service(kind: const u8[:], timeout: i64 = 3000) {
     assert(false);
 }
 
+fn wait_ready(timeout: i64 = 5000) {
+    let until = rpc::now() + timeout;
+    while initializing() && rpc::now() < until {
+        // Some fixtures never answer one of the servers.
+        if until - rpc::now() < timeout - 500 {
+            for c in svc::connections { if c.client.focused && c.client.initialized { return; } }
+        }
+        let _ = svc::poll();
+        sleep_ms(1);
+    }
+    assert(!initializing());
+}
+
+// The fixture offers "No" and "Yes".
+fn answer_yes() {
+    let until = rpc::now() + 3000;
+    while svc::questions.len == 0 && rpc::now() < until { let _ = svc::poll(); sleep_ms(1); }
+    assert(svc::questions.len == 1 && svc::questions[0].count == 2);
+    svc::questions[0].choice = 1;
+    svc::answer_question(true);
+}
+
+// A command asks the servers that are ready. It does not wait for others.
 fn issue(name: const u8[:], arg: const u8[:] = "", cursor: i64 = 5, timeout: i64 = 3000) {
     svc::clear_result();
+    wait_ready();
     assert(svc::command(name, arg, cursor, 5, 7));
     wait_service("response", timeout);
 }
@@ -3075,7 +3101,6 @@ fn test_language_server(root: const u8[:]) {
     svc::begin_views();
     svc::track_view(0, svc::foreground, 0, 24);
     svc::end_views();
-    // This first command arrives while the server is initializing.
     issue("hover");
     assert(svc::result.popup == "💡 help");
     var names: u8[>..] = [];
@@ -3190,14 +3215,10 @@ fn test_language_server(root: const u8[:]) {
     assert(svc::result.menu == "fixture.apply");
     svc::clear_result();
     svc::accept(0);
-    wait_service("response");
-    assert(svc::result.menu == "No\nYes");
+    answer_yes();
     svc::clear_result();
-    svc::accept(1);
-    issue("lsp-workspace-command", "fixture.apply 10 true \"hello world\" [1, 2] {\"a\":\"x\"}");
-    assert(svc::result.menu == "No\nYes");
-    svc::clear_result();
-    svc::accept(1);
+    assert(svc::command("lsp-workspace-command", "fixture.apply 10 true \"hello world\" [1, 2] {\"a\":\"x\"}", 5, 5, 7));
+    answer_yes();
     issue("completion", "", 7);
     assert(starts_with(svc::result.menu, "print\tfunction"));
     svc::clear_result();
@@ -3836,7 +3857,7 @@ fn test_multiple_providers(directory: const u8[:]) {
     assert(svc::command("lsp-restart", "second", 0, 0, 0));
     assert(svc::connections[0].client.id == keep);
     let until = rpc::now() + 2000;
-    while svc::initializing() && rpc::now() < until { let _ = svc::poll(); sleep_ms(1); }
+    while initializing() && rpc::now() < until { let _ = svc::poll(); sleep_ms(1); }
     issue("hover");
     check_hover_pages();
     svc::clear_result();
@@ -4488,11 +4509,10 @@ fn test_async_save(root: const u8[:]) {
     let deadline = rpc::now() + 3000;
     while rpc::now() < deadline {
         let _ = svc::poll();
-        if svc::result.dialog {
-            assert(!accepted && svc::result.menu == "Accept");
+        if svc::questions.len > 0 {
+            assert(!accepted && svc::questions[0].count == 1);
             accepted = true;
-            svc::clear_result();
-            svc::accept(0);
+            svc::answer_question(true);
         } else if svc::has_workspace_edits() {
             assert(svc::result.workspace_provider > 0);
             var updated: u8[>..] = [];
@@ -4723,6 +4743,13 @@ fn test_parameter_prompts() {
     svc::clear_result();
 }
 
+fn initializing() -> bool {
+    for c in svc::connections {
+        if c.client.focused && c.wire.handle > 0 && !c.wire.sealed && !c.client.initialized { return true; }
+    }
+    false
+}
+
 fn test_dialog_menu() {
     svc::clear_result();
     svc::workspace_commands("");
@@ -4737,13 +4764,17 @@ fn test_dialog_menu() {
     let previous = c.client.id;
     c.client.id = 42;
     assert(svc::show_message(c, json::member(root, "id"), root));
-    assert(svc::result.dialog && svc::result.title == "Pick a target" && svc::result.menu == "first\nsecond");
-    assert(svc::asking && svc::questions[0].provider == 42 && svc_pool::bytes(svc::questions[0].id) == "12");
-    svc::clear_result();
-    assert(!svc::result.dialog && !svc::busy());
-    svc::accept(1);
+    assert(svc::questions[0].provider == 42 && svc_pool::bytes(svc::questions[0].id) == "12");
+    svc::questions[0].choice = 1;
+    var message: u8[>..] = [];
+    var options: u8[>..] = [];
+    var answer: u8[>..] = [];
+    svc::read_question(svc::questions[0], message, options, answer);
+    assert(svc::questions[0].count == 2 && message == "Pick a target" && options == "first\nsecond");
+    assert(answer == "{\"title\":\"second\",\"data\":42}");
+    svc::answer_question(true);
     c.client.id = previous;
-    assert(!svc::asking && svc::questions.len == 0 && svc::menu.items.len == 0);
+    assert(svc::questions.len == 0 && !svc::busy());
 }
 
 fn test_word_preview() {
@@ -6126,12 +6157,12 @@ fn test_sessions(root: const u8[:]) {
     format(file, root, "/fan/main.xyz");
     svc::sync(file, text, "fan", root);
     let fan_deadline = rpc::now() + 5000;
-    while svc::initializing() && rpc::now() < fan_deadline {
+    while initializing() && rpc::now() < fan_deadline {
         let _ = svc::poll();
         svc::clear_result();
         sleep_ms(1);
     }
-    assert(!svc::initializing() && svc::connections.len == 15);
+    assert(!initializing() && svc::connections.len == 15);
     saved();
     issue("hover", "", 0);
     let _, count = svc::hover_index();
@@ -6577,7 +6608,7 @@ fn test_incremental_stream() {
         lsp::attach(client, "file:///test", before, 1);
         let changes = [edit];
         let edits = if explicit { changes[..] } else { changes[..0] };
-        assert(lsp::did_change(client, wire, text, 2, edits, starts, true));
+        assert(lsp::did_change(client, wire, text, 2, edits, starts, 2));
         assert(svc_pool::view(lsp::snapshot_pool, client.previous) == text);
         let packet .= rpc::packets(wire)[0];
         assert(packet.text.len == body - prefix.len && rpc::streaming(packet));
@@ -6689,16 +6720,25 @@ fn client_request_cases() {
             let split_at = find(packet,"\r\n\r\n");
             assert(split_at >= 0);
             row.append(packet[split_at+4..]);
-        } else if svc::result.dialog {
+        } else if svc::questions.len > 0 {
+            var question = svc::questions[0];
             row.push('[');
-            json::format_string(row,svc::result.title);
-            for item in svc::menu.items {
-                row.push(',');
-                row.append(svc::menu.data[item.a..item.b]);
+            for i in question.count {
+                var message: u8[>..] = [];
+                var options: u8[>..] = [];
+                question.choice = i;
+                if i > 0 { svc::read_question(question,message,options,row); }
+                else {
+                    var action: u8[>..] = [];
+                    svc::read_question(question,message,options,action);
+                    json::format_string(row,message);
+                    row.push(',');
+                    row.append(action);
+                }
+                if i+1 < question.count { row.push(','); }
             }
             row.push(']');
-            svc::drop_question();
-            svc::dismiss();
+            svc::answer_question(false);
         } else if svc::result.show_document {
             json::format_string(row,svc::result.url);
         } else { row.append("null"); }

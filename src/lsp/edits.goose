@@ -158,7 +158,6 @@ fn provider_encoding(id: i64) -> lsp::OffsetEncoding {
 }
 
 fn document_version(file: const u8[:]) -> i64 {
-    if file == buffer.path { return buffer.version; }
     let index = document_index(file);
-    if index < 0 { -1 } else { documents[index].version }
+    if index < 0 { -1 } else { documents[index].number }
 }
