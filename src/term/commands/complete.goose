@@ -258,9 +258,10 @@ fn suggest_argument(e: Editor&, name: const u8[:], kind: cmdline::TokenKind, con
             var pos = 0;
             var arg: u8[>..] = [];
             var err: u8[>..] = [];
+            // Blanks behind the last name belong to it.
             while pos < content.len {
                 let t = cmdline::next_token(content,pos,false,false,arg,err);
-                from = t.content_start;
+                if t.kind != cmdline::TokenKind.End { from = t.content_start; }
             }
         }
         from += file_names(e,content[from..],name == "directory",names,styles,home_name);

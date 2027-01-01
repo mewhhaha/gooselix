@@ -478,6 +478,9 @@ clipboard-provider.custom.paste-primary = { command = "tee", args = ["prim"] }
     "reloaded views": parsed(
         b"2n3x", b"\x17F", b"\x17t", b":rla\r", b"\x17k", b"j", b":vs\r", b"gg", b":rla\r", size=(12, 40)),
     "missing directory entries": case(b":open /~", ESC, b":open ./~", ESC),
+    "names after shell commands": case(
+        b":sh cat   ", ESC, b":sh cat  ./", b"  ", ESC, b":sh cat 'su", b"b'", b" ", ESC, b"|", b"cat  ", b"b", b".txt  ", ESC,
+        b"!c", b"at ", b"x ", ESC, b":sh   ", b'cat "b', b'" ', b"\t", ESC, b":pipe cat ", b"b.txt b", b" ", b"\x1b[Z", ESC),
     "crlf in a small window": case(b"O\r", ESC, b":line-ending crlf\r", b"j", size=(6, 30)),
     "panes sharing a row": case(
         b"\x17s", b"\x17s", b"\x17v", b"j", b"\x17k", b"5j", b"\x17w", b"x", size=(5, 20)),

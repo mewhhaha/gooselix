@@ -885,9 +885,9 @@ their predicates.
 
 ## Verification and limits
 
-- `python3 -B tests/frames.py` replays 90 sessions in a pseudo-terminal and
+- `python3 -B tests/frames.py` replays 91 sessions in a pseudo-terminal and
   compares every cell, color, cursor shape and Kitty image on the screen
-  with 2,050 frames recorded from Helix. The sessions in
+  with 2,079 frames recorded from Helix. The sessions in
   `tests/frame_cases.py` cover splits, scrolling, resizing, soft wrap,
   gutters, the status line, pickers, prompts, completion and Markdown
   popups, inline diagnostics, the file explorer, mouse input, themes,
