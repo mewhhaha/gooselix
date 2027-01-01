@@ -1718,6 +1718,9 @@ fn test_highlight_cache() {
         assert(!tui::cached_highlights(f.native_cache,i,syntax::language_id("rust"),100,200,true,out));
         assert(!tui::cached_highlights(f.native_cache,i,syntax::language_id("go"),100,200,false,out));
         assert(!tui::cached_highlights(f.native_cache,i,syntax::language_id("rust"),100,201,false,out));
+        out.clear();
+        assert(tui::cached_highlights(f.native_cache,i,syntax::language_id("rust"),102,150,false,out));
+        assert(out.len == clamp(i+i%7-103,0,i%7));
         assert(!tui::cached_highlights(f.native_cache,i-4,syntax::language_id("rust"),100,200,false,out));
     }
     assert(tui::cached_highlights(f.native_cache,196,syntax::language_id("rust"),100,200,false,out));

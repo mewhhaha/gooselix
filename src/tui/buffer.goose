@@ -51,7 +51,6 @@ struct Breakpoint {
 }
 struct Highlight { start: i64, end: i64, style: Style, order: i64 = 0 }
 // Only a nonnegative, globally unique document revision may be reused.
-// Matching both viewport boundaries also handles resizes and soft wrapping.
 struct HighlightSlot {
     revision: i64 = -1,
     language: i64 = -1,
@@ -84,13 +83,18 @@ fn cached_highlights(cache: HighlightCache&, revision: i64, language: i64,
                      left: i64 = -1, width: i64 = -1) -> bool {
     if revision < 0 { return false; }
     for &entry in cache.entries {
-        if entry.revision == revision && entry.language == language && entry.rainbow == rainbow &&
-           entry.first == first && entry.past == past && entry.left == left && entry.width == width {
-            cache.clock += 1;
-            entry.used = cache.clock;
-            out.append(cache.spans[entry.start..entry.end]);
-            return true;
+        if entry.revision != revision || entry.language != language || entry.rainbow != rainbow ||
+           entry.left != left || entry.width != width { continue; }
+        let exact = entry.first == first && entry.past == past;
+        // Whole lines may also be a part of what is cached.
+        if !exact && (left != -1 || entry.first > first || entry.past < past) { continue; }
+        cache.clock += 1;
+        entry.used = cache.clock;
+        if exact { out.append(cache.spans[entry.start..entry.end]); return true; }
+        for &span in cache.spans[entry.start..entry.end] {
+            if span.end > first && span.start < past { out.push(span); }
         }
+        return true;
     }
     false
 }

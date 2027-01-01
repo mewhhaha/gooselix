@@ -37,6 +37,8 @@ struct Lexer {
 // A user-defined language without a parser is shown like plain text.
 fn has_colors(id: i64) -> bool { id == GOOSE_LANGUAGE || syntax::recognized(id) }
 
+// A few screens of long lines.
+const MAX_LINES_AHEAD = 32768;
 // How long a frame waits for the colors of a document. An edit or a short
 // scroll first shows the colors from before. Without any, one frame waits
 // longer rather than flicker.
@@ -450,6 +452,25 @@ fn lexer_due(f: const Frame&, drawing: bool) -> bool {
     f.plain_since > 0 && (drawing || !f.plain_lexed) && clock_ns() >= f.plain_since+LEXED_NS
 }
 
+// The lines to color for a pane that shows first..past. When it scrolls, take
+// as many again in that direction, so that the next frames need no reply.
+fn lines_ahead(cache: const HighlightCache&, text: const u8[:], revision: i64, language: i64,
+               first: i64, past: i64) -> i64, i64 {
+    let size = past-first;
+    if revision < 0 || size > MAX_LINES_AHEAD { return first, past; }
+    for &entry in cache.entries {
+        if entry.revision != revision || entry.language != language || entry.left != -1 { continue; }
+        if entry.first <= first && first < entry.past {
+            let end = hx::next_line(text,min(past+size,text.len));
+            if end-past <= MAX_LINES_AHEAD { return first, end; }
+        } else if entry.first < past && past <= entry.past {
+            let start = hx::line_start(text,max(first-size,0));
+            if first-start <= MAX_LINES_AHEAD { return start, past; }
+        }
+    }
+    return first, past;
+}
+
 // Colors for a pane of the terminal. If the parser needs more time, use
 // earlier ones, or else those parts that are known by now. The terminal
 // draws the pane again as soon as there is a reply.
@@ -457,10 +478,11 @@ fn pane_highlights(f: Frame&, language: i64, text: const u8[:],
                    first: i64, past: i64, opts: const Options&, remember: bool) -> bool {
     let slot,covered = earlier_colors(f.native_cache,opts.revision,language,first,past,text.len,opts.rainbow_brackets);
     let carry = covered*2 >= past-first;
-    let from = f.syntax_spans.len;
+    let kept = f.syntax_spans.len;
     let waiting = f.plain_since > 0 && f.plain_view == opts.diagnostic_view;
     ts::be_patient(opts.revision,if carry || waiting { COLORED_NS } else { PLAIN_NS });
-    let ok = native_highlights(f,language,text,first,past,opts,remember);
+    let from, to = lines_ahead(f.native_cache,text,opts.revision,language,first,past);
+    let ok = native_highlights(f,language,text,from,to,opts,remember);
     ts::impatient();
     if !ts::stopped {
         if waiting { f.plain_since = 0; }
@@ -476,7 +498,7 @@ fn pane_highlights(f: Frame&, language: i64, text: const u8[:],
         if f.plain_lexed { return false; }
     }
     if slot >= 0 && (carry || !ok) {
-        f.syntax_spans.pop_n(f.syntax_spans.len-from);
+        f.syntax_spans.pop_n(f.syntax_spans.len-kept);
         carry_colors(f,slot,opts.revision,text.len);
     }
     true
