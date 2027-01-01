@@ -608,4 +608,8 @@ clipboard-provider.custom.paste-primary = { command = "tee", args = ["prim"] }
         b"x", b":w\r", b":o b.txt\r", b"gex",
         files={"a.txt": b"\xff\xfe\0\0h\0\0\0\xe9\0\0\0\n\0\0\0", "b.txt": b"\0\0\xfe\xff\0\0\0h\0\0\0\xe9\0\0\0\n"},
         size=(10, 70), config='statusline.left = ["file-encoding", "position"]\n'),
+    "link into a directory that is missing": case(
+        b":o gone\r", b"ix\x1b", b":w\r", b":w! \r", b":o d\r", b":o b.txt\r",
+        b":sh python3 -c \"import os;os.remove('b.txt');os.mkdir('b.txt')\"\r", b":reload\r", b":w\r",
+        files={"a.txt": b"x\n", "b.txt": b"y\n", "d/c.txt": b"z\n"}, links={"gone": "no/where"}, size=(10, 90)),
 }

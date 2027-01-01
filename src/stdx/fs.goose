@@ -296,7 +296,8 @@ fn save(name: const u8[:], data: const u8[:], expected: path::Metadata,
         }
         return false;
     }
-    let dir = path::parent(target);
+    // Helix looks for the directory of the link, not of its target.
+    let dir = path::parent(name);
     if !path::directory(dir) {
         if !force { err.append(MISSING_PARENT); return false; }
         let rc = path::mkdir_all_result(dir);

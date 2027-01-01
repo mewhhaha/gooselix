@@ -193,6 +193,9 @@ fn reload(e: Editor&) -> bool {
         fail(e,msg);
         return false;
     }
+    e.docs[e.doc].readonly = disk::readonly(doc.path);
+    // Only opening checks for a regular file, so a read reports a directory.
+    if path::directory(meta) { fail(e,"Is a directory (os error 21)"); return false; }
     var text: u8[>..] = [];
     var name: u8[>..] = [];
     var bom = false;
@@ -203,7 +206,6 @@ fn reload(e: Editor&) -> bool {
     let updated .= e.docs[e.doc];
     updated.last_disk = meta;
     updated.branch.saved = updated.branch.current;
-    updated.readonly = disk::readonly(doc.path);
     // A BOM can select the decoder for this read. As in reload_text,
     // retain the document's chosen output encoding and original BOM flag.
     detect_indent_and_line_ending(updated,active_text(e));
