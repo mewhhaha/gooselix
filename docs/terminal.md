@@ -246,22 +246,22 @@ A dash means that Helix gave up parsing and showed no colors.
 | File | Editor | First text | First color | First jump | Edit at the end |
 | --- | --- | ---: | ---: | ---: | ---: |
 | Rust, 0.05 MiB | Before | 233 | 237 | 30 | 45 |
-| | Gooselix | 148 | 213 | 7.2 | 5.0 |
+| | Gooselix | 115 | 128 | 6.9 | 5.2 |
 | | Helix | 135 | 141 | 1.9 | 11 |
 | Rust, 1 MiB | Before | 595 | 604 | 13 | 0.8 |
-| | Gooselix | 141 | 542 | 6.1 | 5.1 |
+| | Gooselix | 65 | 467 | 6.3 | 5.3 |
 | | Helix | 458 | 462 | 1.7 | 241 |
 | Rust, 8 MiB | Before | 629 | 642 | 86 | 1.8 |
-| | Gooselix | 164 | 565 | 6.2 | 1.2 |
+| | Gooselix | 73 | 474 | 6.5 | 1.1 |
 | | Helix | 600 | – | 1.5 | 0.4 |
 | Rust, 32 MiB | Before | 723 | 733 | 326 | 4.1 |
-| | Gooselix | 238 | 638 | 5.9 | 4.6 |
+| | Gooselix | 100 | 500 | 6.6 | 1.9 |
 | | Helix | 619 | – | 1.4 | 0.4 |
 | Python, 1 MiB | Before | 560 | 566 | 7.7 | 0.7 |
-| | Gooselix | 141 | 541 | 5.6 | 0.7 |
+| | Gooselix | 67 | 343 | 5.4 | 5.1 |
 | | Helix | 285 | 288 | 1.3 | 117 |
 | Python, 32 MiB | Before | 687 | 694 | 215 | 5.6 |
-| | Gooselix | 238 | 247 | 1.1 | 14 |
+| | Gooselix | 100 | 105 | 1.3 | 11 |
 | | Helix | 598 | 601 | 1.0 | 0.4 |
 
 Before, a Rust file of 1 MiB missed the 500 ms deadline and kept its lexical
@@ -273,14 +273,14 @@ session. A page that several processes share counts once:
 
 | File | Gooselix, 1 MiB | Helix | Gooselix, 8 MiB | Helix | Gooselix, 32 MiB | Helix |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Rust | 97 | 100 | 123 | 197 | 200 | 214 |
+| Rust | 96 | 100 | 194 | 197 | 162 | 214 |
 | C | 72 | 75 | 176 | 166 | 203 | 195 |
 | JSON | 67 | 68 | 117 | 232 | 194 | 260 |
 | Markdown | 89 | 262 | 93 | 210 | 224 | 237 |
 
 A syntax tree takes about 36 bytes per byte of source. Helix has none for most of
 the files of 8 and 32 MiB. If Gooselix can finish one, it uses more: up to 350 MiB
-for the C file of 8 MiB. Two trees exist while a parser applies an edit. After
+for the C file of 8 MiB, and 540 MiB for the Rust file of 8 MiB during edits. Two trees exist while a parser applies an edit. After
 200 edits in the middle, the Rust file of 1 MiB takes up to 120 MiB and the
 Markdown file up to 175 MiB. Another 2,800 edits add nothing.
 
@@ -289,15 +289,15 @@ middle and at the end of a Rust file:
 
 | Size | Before | Gooselix | Slowest | Helix | Slowest |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 0.05 MiB | 83, 65, 62 | 12, 12, 10 | 24 | 14, 13, 14 | 19 |
-| 1 MiB | 9.5, 9.6, 8.7 | 7.6, 6.5, 7.0 | 19 | 256, 253, 255 | 283 |
-| 8 MiB | 19, 18, 20 | 6.5, 7.5, 6.0 | 12 | 2.1, 2.8, 1.5 | 7.3 |
+| 0.05 MiB | 83, 65, 62 | 9.1, 7.6, 7.7 | 14 | 14, 13, 14 | 19 |
+| 1 MiB | 9.5, 9.6, 8.7 | 6.9, 6.8, 6.3 | 17 | 256, 253, 255 | 283 |
+| 8 MiB | 19, 18, 20 | 7.9, 8.0, 5.4 | 14 | 2.1, 2.8, 1.5 | 7.3 |
 
 The first jump to the end of one wrapped line takes the time that is needed to
 measure all graphemes before it. The [cell widths](../src/core/graphemes.goose)
 of common characters come from a table, and plain ASCII is counted 32 bytes at a time.
-For lines of 32 MiB, `tests/latency.py --wrap` takes 62 ms for ASCII, 183 ms for
-Chinese and 245 ms for mixed text. The next motions and edits take about
+For lines of 32 MiB, `tests/latency.py --wrap` takes 41 ms for ASCII, 150 ms for
+Chinese and 195 ms for mixed text. The next motions and edits take about
 1 ms. Helix takes 4.0, 2.4 and 3.2 seconds for the jump and more than 2 seconds for each
 edit.
 
