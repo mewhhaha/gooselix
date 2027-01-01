@@ -45,6 +45,13 @@ fn initial_request(r: rpc::Request) -> bool {
     r.method == req::Completion && r.context != 2
 }
 
+fn awaiting(method: const u8[:]) -> bool {
+    for c in connections {
+        for r in rpc::pending(c.wire) { if r.method == method { return true; } }
+    }
+    false
+}
+
 fn awaiting_completion() -> bool {
     if completion_request.version != buffer.version { return false; }
     for c in connections {
@@ -141,15 +148,8 @@ fn signature_trigger(c: Connection, cursor: i64) -> const u8[:] {
 
 fn cancel_signature() {
     if signature.provider == 0 { return; }
-    for c in connections {
-        if c.client.id != signature.provider { continue; }
-        for r in rpc::pending(c.wire) {
-            if r.method == req::SignatureHelpRequest && r.context == 1 {
-                let _ = rpc::cancel(c.wire, r.id);
-                break;
-            }
-        }
-    }
+    // A running request stays. The next one replaces it, and its answer is
+    // ignored unless Insert mode is active again.
     if signature.active { result.dismiss_signature = true; event::request_redraw(redraw); }
     signature = Signature {};
 }
@@ -282,21 +282,22 @@ fn send_request(c: Connection, method: const u8[:], arg: const u8[:],
                 cursor: i64, start: i64, end: i64, auto: bool = false, group: i64 = 0, incomplete: bool = false) -> bool {
     var params: u8[>..] = [];
     if method == req::DocumentHighlightRequest && !auto { focus(cursor, start, end, focus_view); }
-    if method == req::DocumentSymbolRequest { outlined.clear(); outlined.append(buffer.uri); }
     request_params(c, method, arg, cursor, start, end, params, auto, incomplete);
     send_changes(c);
     let formatting = method == req::Formatting || method == req::RangeFormatting;
     let target = if formatting || method == req::Rename { foreground } else { -1 };
-    // Each fresh interactive request supersedes a pending one of the same kind.
+    // As in Helix, the answers to most commands are all used, in the order
+    // in which they arrive. These three only keep their latest request.
+    let latest = method == req::Completion || method == req::SignatureHelpRequest || method == req::WorkspaceSymbolRequest;
     var i = 0;
-    while i < c.wire.pending.len {
+    while latest && i < c.wire.pending.len {
         let r = rpc::pending(c.wire)[i];
-        if r.save || r.target != target { i++; continue; }
-        if r.method == method && auto && r.context == 0 { return false; }
-        if r.method == method { let _ = rpc::cancel(c.wire, r.id); }
-        else { i++; }
+        if r.method != method || r.save { i++; continue; }
+        if method == req::Completion && auto && r.context == 0 { return false; }
+        let _ = rpc::cancel(c.wire, r.id);
     }
     let context = if method == req::WorkspaceSymbolRequest && menu.dynamic_symbols { symbol_generation }
+                  else if method == req::DocumentSymbolRequest { remember_outline(buffer.uri) }
                   else if incomplete { 2 } else if auto { 1 } else { 0 };
     let meta = rpc::Request { version: buffer.version, cursor: cursor, context: context, generation: group, target: target, .. };
     return rpc::request(c.wire, method, params, meta) > 0;
@@ -417,21 +418,21 @@ fn prepare_rename(cursor: i64, start: i64, end: i64) -> bool {
         if !send_request(c, req::PrepareRenameRequest, "", cursor, start, end) {
             rename_target = RenameTarget {};
             status("Language server unavailable", event::Severity.Error);
-        }
+        } else { rename_target.request = c.wire.seq; }
     } else { rename_prompt(rename_word()); }
     true
 }
 
 // At most one outstanding preparation can open a prompt.
-fn preparing_rename(c: Connection) -> bool {
-    if !rename_target.pending || rename_target.provider != c.client.id ||
+fn preparing_rename(c: Connection, r: rpc::Request) -> bool {
+    if !rename_target.pending || rename_target.provider != c.client.id || rename_target.request != r.id ||
        rename_target.version != buffer.version { return false; }
     rename_target.pending = false;
     true
 }
 
-fn prepared(c: Connection, value: json::WireNode?) {
-    if !preparing_rename(c) { return; }
+fn prepared(c: Connection, r: rpc::Request, value: json::WireNode?) {
+    if !preparing_rename(c, r) { return; }
     if !rpc::nonnull(value) {
         status("lsp did not respond to prepare rename request", event::Severity.Error);
         return;
@@ -713,7 +714,7 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
                 start_workspace_symbols();
                 return true;
             }
-            discard_group(method);
+            if method == req::Completion || method == req::WorkspaceSymbolRequest { discard_group(method); }
             let auto = name == "auto_completion";
             let local = method == req::Completion && background_completion;
             let words = local && words_enabled() && (if auto {

@@ -212,7 +212,8 @@ fn service_result(e: Editor&, late: bool = false) {
                 e.preview_name.clear();
                 e.preview_index = -1;
             } else {
-                cover_picker(e);
+                // A second code action menu replaces the one that is open.
+                if !e.service_dialog || !svc::result.dialog { cover_picker(e); }
                 picker_begin(e,"service",svc::result.title);
             }
             e.dynamic_symbols = svc::result.dynamic_symbols;

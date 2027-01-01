@@ -130,8 +130,7 @@ fn language_response(c: Connection, r: rpc::Request, value: json::WireNode?) {
         open_associated(c);
         ready_servers++;
     } else if method == req::SignatureHelpRequest {
-        if r.context == 1 && (signature.provider != c.client.id || signature.cursor != r.cursor ||
-                              signature.version != r.version) { return; }
+        if r.context == 1 && signature.provider != c.client.id { return; }
         var text: u8[>..] = [];
         receive_signature(value, text, signature.visible);
         signature.pending = false;
@@ -139,7 +138,7 @@ fn language_response(c: Connection, r: rpc::Request, value: json::WireNode?) {
         if text.len > 0 { show("Signature help", text); }
         else { result.dismiss_signature = true; event::request_redraw(redraw); }
     } else if method == req::PrepareRenameRequest {
-        prepared(c, value);
+        prepared(c, r, value);
     } else if method == req::Rename {
         if !rpc::nonnull(value) { return; }
         if r.target < 0 || documents[r.target].version != r.version {
@@ -210,7 +209,7 @@ fn request_failed(c: Connection, r: rpc::Request, reason: const u8[:]) {
     // As in Helix, the server finds its input closed and is expected to exit.
     if r.method == req::Initialize { rpc::seal(c.wire); return; }
     if r.method == req::Completion && r.context != 2 { complete(null, r.cursor, r.context == 1); return; }
-    if r.method == req::PrepareRenameRequest && !preparing_rename(c) { return; }
+    if r.method == req::PrepareRenameRequest && !preparing_rename(c, r) { return; }
     if explicit || r.method == req::Rename || r.method == req::PrepareRenameRequest {
         status(reason, event::Severity.Error);
     }
@@ -448,7 +447,7 @@ fn language_item(item: Item, bytes: const u8[:], budget: hx::EditBudget) -> bool
                 let id = if item.pending > 0 { item.pending }
                          else { rpc::request(c.wire, req::ResolveCompletionItem, bytes, meta) };
                 var answer: u8[>..] = [];
-                if wait_response(c, id, rpc::now() + 1000, answer) {
+                if wait_response(c, id, rpc::now() + c.wire.timeout_ms, answer) {
                     var nodes: json::WireNode[>..] = [];
                     var strings: u8[>..] = [];
                     let resolved, err = json::parse(answer, nodes, strings);

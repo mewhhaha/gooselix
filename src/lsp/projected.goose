@@ -25,8 +25,9 @@ root struct ProjectedRows {
     overflow: bool = false, malformed: bool = false,
 }
 
-// The file of the last document symbol request. Its answer belongs to that
-// file even when another one has the focus by the time it arrives.
+// The files of the document symbol requests that are still running. An
+// answer belongs to the file it was asked for even when another one has the
+// focus by then. The context of a request is the offset of its file here.
 var outlined: u8[>..] = [];
 var rows = RowBatch {};
 var row_parents: i64[>..] = [];
@@ -100,7 +101,20 @@ fn push_row(projected: ProjectedRows&, c: Connection, location: lsp::Location,
     true
 }
 
-fn project_row(projected: ProjectedRows&, c: Connection, form: lsp::Listing, workspace: bool, node: json::WireNode?) -> bool {
+fn remember_outline(uri: const u8[:]) -> i64 {
+    if !awaiting(req::DocumentSymbolRequest) { outlined.clear(); }
+    let at = outlined.len;
+    format(outlined, uri, "\x00");
+    at
+}
+
+fn outline_file(r: rpc::Request) -> const u8[:] {
+    if r.method != req::DocumentSymbolRequest || r.context >= outlined.len { return ""; }
+    let uri, _, _ = split_once(outlined[r.context..], 0);
+    uri
+}
+
+fn project_row(projected: ProjectedRows&, c: Connection, form: lsp::Listing, outline: const u8[:], node: json::WireNode?) -> bool {
     if !lsp::listed(form, node) { projected.malformed = true; return false; }
     var file: u8[>..] = [];
     if form == lsp::Listing.Locations || form == lsp::Listing.Links {
@@ -110,8 +124,9 @@ fn project_row(projected: ProjectedRows&, c: Connection, form: lsp::Listing, wor
         format(label, path::relative(file, buffer.cwd), ":", loc.range.start.line + 1);
         return push_row(projected, c, loc, file, [label[..]]);
     }
-    let name, kind, container, loc = lsp::read_symbol(node, outlined);
-    if !lsp::decode_uri(if workspace { loc.uri } else { outlined[..] }, file) { return true; }
+    let workspace = outline.len == 0;
+    let name, kind, container, loc = lsp::read_symbol(node, outline);
+    if !lsp::decode_uri(if workspace { loc.uri } else { outline }, file) { return true; }
     if workspace {
         return push_row(projected, c, loc, file, [kind, name, container, path::relative(file, buffer.cwd)]);
     }
@@ -125,15 +140,16 @@ fn build_rows(projected: ProjectedRows&, c: Connection, r: rpc::Request, value: 
     let single = rpc::object(value) && !workspace && r.method != req::DocumentSymbolRequest && r.method != req::References;
     let head .= if single { value } else { rpc::first(value) };
     let form = lsp::listing(r.method, head);
+    let outline = outline_file(r);
     if single {
-        if form == lsp::Listing.Links || !project_row(projected, c, form, workspace, head) { projected.malformed = true; }
+        if form == lsp::Listing.Links || !project_row(projected, c, form, outline, head) { projected.malformed = true; }
         return;
     }
     if rpc::nonnull(value) && !rpc::array(value) { projected.malformed = true; return; }
     var parents: json::WireNode?[>..<] = [];
     var node .= head;
     while node {
-        if !project_row(projected, c, form, workspace, node) {
+        if !project_row(projected, c, form, outline, node) {
             projected.overflow = !projected.malformed;
             return;
         }
@@ -181,7 +197,7 @@ fn project_rows(c: Connection, r: rpc::Request, array: i64, deadline_ns: i64) ->
     var count = 0;
     while rows.next >= 0 {
         let node .= incoming::node(rows.next);
-        if !project_row(projected, c, rows.form, workspace, node) {
+        if !project_row(projected, c, rows.form, outline_file(r), node) {
             projected.overflow = !projected.malformed;
             break;
         }

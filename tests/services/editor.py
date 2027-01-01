@@ -2729,6 +2729,9 @@ environment = {{ HOLD_COMPLETION = "{provider}" }}
         self.commit_completion(b"\x03", "pr\n")
 
     def test_completion_resolution_timeout(self):
+        peer = self.env.pop("GOOSELIX_LSP")
+        self.file("config/helix/languages.toml",
+                  f"[language-server.rust-analyzer]\ncommand = {peer!r}\ntimeout = 1\n".encode())
         self.commit_completion(b"value\t", "print(value)\n", no_reply=True)
 
     def resolved_preview(self, navigate):

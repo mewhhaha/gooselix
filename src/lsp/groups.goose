@@ -1,7 +1,8 @@
 // helix-term/src/commands/lsp.rs polls a set of language servers concurrently.
 // Keep the provider with each response so a UTF-8 server and a UTF-16 server
 // can participate in the same picker. Slow or failed providers do not block
-// the terminal loop. A repeated command supersedes only its own previous set.
+// the terminal loop. A repeated command does not supersede the previous one:
+// each set of answers is shown once it is complete.
 namespace svc;
 
 import lsp.symbols;
@@ -17,9 +18,9 @@ struct Answer {
     queue: CompletionQueue = CompletionQueue {}, stored: RowStorage = RowStorage {},
 }
 var answers: Answer[>..] = [];
-// Only one generation per method can be live. Hover pages and equally
-// ranked actions preserve arrival order. The other result sets are joined
-// in configured provider order.
+// Hover pages and equally ranked actions preserve arrival order. The other
+// result sets are joined in configured provider order. Several generations
+// of hovers and actions share these buffers until the last one is shown.
 var waiting_hover: u8[>..] = [];
 var waiting_actions = Actions {};
 var next_group = 1;
@@ -72,21 +73,35 @@ fn clear_groups() {
     waiting_actions.bytes.clear();
 }
 
-fn discard_group(method: const u8[:], keep_window: bool = false) {
-    if method == req::Completion && !keep_window { completion_window = CompletionWindow {}; }
+// Forget the answers to one method, or only those to one command.
+fn discard_answers(method: const u8[:], generation: i64 = 0) {
     var count = 0;
+    var left = false;
+    for i in answers.len {
+        var entry = answers[i];
+        if entry.meta.method == method {
+            if generation == 0 || entry.meta.generation == generation {
+                reset_queue(entry.queue);
+                release_rows(entry.stored);
+                continue;
+            }
+            left = true;
+        }
+        answers[count] = entry;
+        count++;
+    }
+    answers.pop_n(answers.len - count);
+    if left { return; }
     if method == req::HoverRequest { waiting_hover.clear(); }
     if method == req::CodeActionRequest {
         waiting_actions.entries.clear();
         waiting_actions.bytes.clear();
     }
-    for i in answers.len {
-        var entry = answers[i];
-        if entry.meta.method == method { reset_queue(entry.queue); release_rows(entry.stored); continue; }
-        answers[count] = entry;
-        count++;
-    }
-    answers.pop_n(answers.len - count);
+}
+
+fn discard_group(method: const u8[:], keep_window: bool = false) {
+    if method == req::Completion && !keep_window { completion_window = CompletionWindow {}; }
+    discard_answers(method);
 }
 
 fn collect(c: Connection, meta: rpc::Request, value: json::WireNode?) {
@@ -137,7 +152,7 @@ fn display_group(r: rpc::Request) {
         // The Rust FuturesUnordered collector preserves arrival order for
         // hovers and equally ranked actions.
         if docs { begin_hover(); }
-        var retained = 0;
+        var chosen = Actions {};
         for answer in answers {
             if answer.meta.generation != r.generation || (if docs { answer.a < 0 } else { answer.a == answer.b }) { continue; }
             for c in connections {
@@ -145,17 +160,14 @@ fn display_group(r: rpc::Request) {
                 if docs {
                     append_hover_page(svc_pool::bytes(c.client.name), waiting_hover[answer.a..answer.b]);
                 } else {
-                    for i in answer.a..answer.b {
-                        waiting_actions.entries[retained] = waiting_actions.entries[i];
-                        retained++;
-                    }
+                    chosen.entries.append(waiting_actions.entries[answer.a..answer.b]);
                 }
                 break;
             }
         }
         if docs { show_hover(0); } else {
-            waiting_actions.entries.pop_n(waiting_actions.entries.len - retained);
-            display_actions(waiting_actions);
+            chosen.bytes.append(waiting_actions.bytes);
+            display_actions(chosen);
         }
         return;
     }
@@ -231,7 +243,7 @@ fn resume_group() {
         let r = answers[i].meta;
         if r.generation == completion_window.meta.generation || pending(r.generation) { continue; }
         display_group(r);
-        discard_group(r.method);
+        discard_answers(r.method, r.generation);
         return;
     }
 }

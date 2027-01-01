@@ -98,21 +98,26 @@ fn matches_server(only: const u8[:], name: const u8[:]) -> bool {
     only.len == 0 || token_list::includes(only,name)
 }
 
-fn configured_names(out: u8[>..]&) {
+// The names of a language's servers. An override takes the language's name.
+fn language_servers(language: const u8[:], user: const toml::Tree&, out: u8[>..]&) {
     for entry in overrides {
-        if override_bytes[entry.a..entry.program] == buffer.language {
-            token_list::add(out,buffer.language);
+        if override_bytes[entry.a..entry.program] == language {
+            token_list::add(out,language);
             return;
         }
     }
     var override: u8[>..] = [];
     if env("GOOSELIX_LSP", override) {
-        if override.len > 0 { token_list::add(out,buffer.language); }
+        if override.len > 0 { token_list::add(out,language); }
         return;
     }
+    lsp::server_names(user, language, out);
+}
+
+fn configured_names(out: u8[>..]&) {
     var user = toml::Tree {};
     lsp::language_config(buffer.cwd, buffer.path, trusted, user);
-    lsp::server_names(user, buffer.language, out);
+    language_servers(buffer.language, user, out);
 }
 
 fn select_servers(arg: const u8[:], restart: bool, out: u8[>..]&) -> bool {
@@ -669,7 +674,7 @@ fn restart_servers(names: const u8[:], explicit: bool) {
 
 fn lists_server(doc: OpenDocument, user: const toml::Tree&, names: const u8[:]) -> bool {
     var listed: u8[>..] = [];
-    lsp::server_names(user, stored(doc.language), listed);
+    language_servers(stored(doc.language), user, listed);
     var at = 0;
     while at < listed.len {
         if token_list::includes(names, token_list::next(listed,at)) { return true; }
@@ -684,6 +689,7 @@ fn outlives_edits(r: rpc::Request) -> bool {
     r.method == lsp_request::GotoImplementation || r.method == lsp_request::GotoTypeDefinition ||
     r.method == lsp_request::References || r.method == lsp_request::HoverRequest ||
     r.method == lsp_request::DocumentSymbolRequest || r.method == lsp_request::Rename ||
+    r.method == lsp_request::SignatureHelpRequest ||
     (r.method == lsp_request::DocumentHighlightRequest || r.method == lsp_request::CodeActionRequest) && r.context == 0
 }
 
@@ -695,16 +701,15 @@ fn stale_request(r: rpc::Request) -> bool {
     r.target >= documents.len || documents[r.target].version != r.version
 }
 
+// Helix tells a server to stop only for the requests that it may repeat on
+// every key. The answers to the others are dropped when they arrive.
 fn cancel_stale(c: Connection) {
     var i = 0;
     while i < c.wire.pending.len {
         let pending = rpc::pending(c.wire)[i];
-        if !pending.save && pending.method != lsp_request::DocumentDiagnosticRequest &&
-           pending.method != lsp_request::DocumentLinkRequest &&
-           pending.method != lsp_request::DocumentColor &&
-           pending.method != lsp_request::InlayHintRequest &&
-           !(pending.method == lsp_request::CodeActionRequest && pending.context > 2) &&
-           stale_request(pending) {
+        let repeats = pending.method == lsp_request::Completion || pending.method == lsp_request::WorkspaceSymbolRequest ||
+                      pending.method == lsp_request::ResolveCompletionItem;
+        if repeats && stale_request(pending) {
             let _ = rpc::cancel(c.wire, pending.id);
         } else { i++; }
     }

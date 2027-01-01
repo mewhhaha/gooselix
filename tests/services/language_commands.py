@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import shutil
 import sys
+import threading
 import time
 
 from scripted import COLUMNS, ROWS, editors, script
@@ -142,6 +143,128 @@ def late(s):
     assert ":abc" not in s.text(), s.text()
 
 
+def repeated(s):
+    """Repeating a command cancels nothing. Every answer is used, in the order of arrival."""
+    d = Session(s, renameProvider=dict(prepareProvider=True), documentHighlightProvider=True,
+                documentFormattingProvider=True)
+
+    def twice(name, keys, other=None):
+        """Issue a command on the first two rows. Return functions that answer them."""
+        d.hold(name)
+        d.press("gg" + keys)
+        d.press(other or "j" + keys)
+        assert len(d.held) == 2, (name, d.held)
+        sent = [m["method"] for _, m in s.drain()]
+        assert "$/cancelRequest" not in sent, (name, sent)
+
+        def answer(message, value):
+            d.peer.result(message, value)
+            s.settle()
+        return [lambda value, message=message: answer(message, value) for message in d.held]
+
+    def outline(name):
+        return [dict(name=name, kind=12, range=span(1, 0, 3), selectionRange=span(1, 0, 3))]
+
+    first, second = twice("definition", "gd")
+    second(d.location("b.probe", 4, 0, 1))
+    d.at("b.probe", "5:1")
+    first(d.location("b.probe", 8, 0, 1))
+    d.at("b.probe", "9:1")
+    d.reset()
+    first, second = twice("hover", " k")
+    second(dict(contents="later"))
+    d.shows("later")
+    first(dict(contents="earlier"))
+    d.shows("earlier")
+    assert "later" not in s.text(), s.text()
+    d.reset()
+    # There is only one menu of code actions.
+    first, second = twice("codeAction", " a")
+    second([dict(title="later")])
+    d.shows("later")
+    first([dict(title="earlier")])
+    d.shows("earlier")
+    d.press(ESC)
+    assert "later" not in s.text() and "earlier" not in s.text(), s.text()
+    # Each list of symbols belongs to the file it was asked for.
+    d.reset()
+    first, second = twice("documentSymbol", " s", ":o w/b.probe\r s")
+    first(outline("earlier"))
+    d.shows("earlier", "two")
+    second(outline("later"))
+    d.shows("later", "line 1")
+    d.press(ESC)
+    d.shows("earlier", "two")
+    d.press("\r")
+    d.at("main.probe", "2:1")
+    d.reset()
+    first, second = twice("documentHighlight", " h")
+    second([dict(range=span(1, 0, 2))])
+    assert "1 sel" in s.screen.row(22), s.text()
+    first([dict(range=span(0, 0, 1)), dict(range=span(0, 2, 3))])
+    d.shows("2 sels")
+    d.press(",")
+    d.reset()
+    # Only the question for the latest name is asked.
+    first, second = twice("prepareRename", " r")
+    first(span(0, 0, 3))
+    assert "rename-to:" not in s.text(), s.text()
+    second(span(1, 0, 2))
+    d.shows("rename-to:th")
+    d.reset()
+    first, second = twice("formatting", ":format\r", ":format\r")
+    first([insert("A")])
+    second([insert("B")])
+    assert s.screen.row(0).split()[1] == "Aone", s.text()
+
+
+def signatures(s):
+    """The parameters of a call appear even if the user typed, moved or left Insert mode meanwhile."""
+    d = Session(s, signatureHelpProvider=dict(triggerCharacters=["("]))
+
+    def held(count):
+        s.wait(lambda: len(d.held) >= count, "signature help")
+
+    def answer(label):
+        d.peer.result(d.held.pop(0), dict(signatures=[dict(label=label)]))
+        s.settle()
+
+    d.hold("signatureHelp")
+    d.press("ia(")
+    held(1)
+    d.press(ESC)
+    answer("unseen()")
+    assert "unseen()" not in s.text(), s.text()
+    assert "$/cancelRequest" not in [m["method"] for _, m in s.drain()]
+    d.press("u")
+    for act in ("b", "\x1b[D"):
+        d.hold("signatureHelp")
+        d.press("ia(")
+        held(1)
+        s.keys(act)
+        s.wait(lambda: " 1:3" not in s.screen.row(22), act)
+        answer("shown()")
+        d.shows("shown()")
+        d.press(ESC + ESC)
+        d.press("u")
+
+
+def slow_details(s):
+    """An accepted item waits for its edits elsewhere in the file as long as the server may take."""
+    d = Session(s, completionProvider=dict(resolveProvider=True))
+    d.on("completion", [dict(label="alphabet")])
+    d.press("jio al\x18")
+    d.shows("alphabet")
+
+    def later(peer, message):
+        edits = [insert("import ")]
+        threading.Timer(2, peer.result, (message, dict(label="alphabet", additionalTextEdits=edits))).start()
+    s.auto["completionItem/resolve"] = later
+    s.keys("\x0e\r")
+    s.wait(lambda: "import one two" in s.text(), "the edit that came with the details")
+    d.shows("alphabetthree")
+
+
 def renames(s):
     d = Session(s)
     d.hold("rename")
@@ -151,6 +274,19 @@ def renames(s):
     d.release(d.edit("R"))
     assert s.status == "Rename target changed before the server responded", s.text()
     assert s.screen.row(0).split()[1] == "qone", s.text()
+    d.press("u")
+    # A second name doesn't cancel the first. Only one of them still fits the text.
+    d.hold("rename")
+    for name in "AB":
+        d.press(" r\x15" + name + "\r")
+    first, second = d.held
+    assert "$/cancelRequest" not in [m["method"] for _, m in s.drain()]
+    d.peer.result(first, d.edit("A"))
+    s.settle()
+    assert s.screen.row(0).split()[1] == "Aone", s.text()
+    d.peer.result(second, d.edit("B"))
+    s.expect_status("Rename target changed before the server responded")
+    d.held.clear()
     d.press("u")
     # The names have a history of their own, in the selected register.
     d.press('"a r')
@@ -815,7 +951,7 @@ def leftover_marks(s):
     assert "before" not in s.text(), s.text()
 
 
-CASES = [locations, late, renames, prepares, commands, exits, questions, covering_questions, starting,
+CASES = [locations, late, repeated, signatures, slow_details, renames, prepares, commands, exits, questions, covering_questions, starting,
          empty_hover, versions, leaving, documents, annotations,
          action_hints, highlight_events, hint_events, unmarked, shared_server,
          reconfigured, directories, relabeled, crashed, leftover_marks,

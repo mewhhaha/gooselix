@@ -3248,6 +3248,8 @@ fn test_language_server(root: const u8[:]) {
     svc::clear_result();
     assert(svc::command("signature_help", "", 5, 5, 7));
     let _ = svc::poll();
+    // The next request cancels this one. The answer that still comes is ignored.
+    assert(svc::command("signature_help", "", 5, 5, 7));
     svc::sync(file, "💡 print(input)\npr\n", "rust", root);
     assert(svc::command("goto_next_tabstop", "", 11, 11, 16));
     assert(svc::result.selections[0] == hx::point(17));

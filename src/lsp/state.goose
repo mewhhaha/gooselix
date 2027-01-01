@@ -7,10 +7,11 @@ import lsp.registry;
 import stdx.path;
 import lsp.view_events;
 
+// Only the latest request for a name can open the prompt.
 struct RenameTarget {
     provider: i64 = 0, version: i64 = -1,
     cursor: i64 = -1, start: i64 = -1, end: i64 = -1,
-    pending: bool = false,
+    pending: bool = false, request: i64 = 0,
 }
 var rename_target = RenameTarget {};
 
