@@ -11,12 +11,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: make bootstrap
-      - name: Cross-compile the editor and its test programs
+      - uses: actions/checkout@v4
+        with: { repository: mewhhaha/wtime, ref: claude/project-thread-kkopo9, path: .wtime }
+      - name: Build the linker with larger ARM64 memories
         run: |
+          root=$PWD; cd .wtime
+          python3 -B scripts/build.py --goosew "$root/.tools/bin/goosew" --wtime-aot "$root/.tools/bin/wtime-aot" --target wtime-aot
+      - name: Cross-compile the editor and its test programs
+        env:
+          STACK_RESERVE: ${{ matrix.arch == 'aarch64' && '256M' || '1G' }}
+        run: |
+          sed -i "s/,64M,1G)/,256M,1G)/" Makefile
+          export WTIME_AOT=$PWD/.wtime/build/wtime-aot
           make -j4 ARCH=${{ matrix.arch }} BUILD=build all build/xtask \
-            $(make -s ARCH=${{ matrix.arch }} BUILD=build --eval='print-tests: ; @echo $(TESTS)' print-tests)
+            $(make -s ARCH=${{ matrix.arch }} BUILD=build --eval='print-tests: ; @echo $(TESTS)' print-tests) build/test_debug_text build/test_tui_formatter build/test_tui_markdown
           make ARCH=${{ matrix.arch }} BUILD=build/small STACK_RESERVE=16M all
-          tar czf ../tree.tgz .
+          tar czf ../tree.tgz --exclude=.wtime .
           mv ../tree.tgz .
       - uses: actions/upload-artifact@v4
         with: { name: "tree-${{ matrix.arch }}", path: tree.tgz, retention-days: 1, compression-level: 0 }
@@ -32,6 +42,14 @@ jobs:
         with: { name: "tree-${{ matrix.arch }}" }
       - run: mkdir work && tar xzf tree.tgz -C work
       - run: uname -a; nproc; python3 --version; id
+      - name: Trace
+        working-directory: work
+        run: |
+          sudo apt-get install -y -q strace > /dev/null
+          for t in test_tui_preview test_cases; do
+            strace -f -o $t.st build/$t --allow-files / --allow-env '*' -- < /dev/null; echo "$t $?"; tail -40 $t.st
+          done
+          GOOSELIX_X=1 python3 -B tests/services/editor.py Session.test_git_bad_submodule_policy Session.test_git_without_command || true
       - name: Test
         working-directory: work
         # Everything is built. A rebuild would be a mistake and fails to link.
