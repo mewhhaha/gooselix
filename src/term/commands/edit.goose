@@ -110,7 +110,8 @@ fn normalize_endings(src: const u8[:], newline: const u8[:], out: u8[>..]&) {
 
 fn paste(e: Editor&, values: const reg::Values&, action: Paste, repeat: i64) {
     if values.items.len == 0 { return; }
-    if e.mode == Mode.Insert { checkpoint(e); }
+    // In Insert mode a paste stores the edits before it. A replacement does not.
+    if e.mode == Mode.Insert && action != Paste.Replace { checkpoint(e); }
     var lines = false;
     for _,i in values.items {
         if ends_with(reg::get(values,i),"\n") { lines = true; break; }

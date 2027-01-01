@@ -258,3 +258,39 @@ def chords(seed=5021, count=6000):
         yield dict(input="one two three\nfour é\n\nabc def\n", primary=0, keymap=keymap,
                    ranges=rng.choice([[[0, 1]], [[4, 7], [14, 18]], [[9, 2]]]),
                    keys="".join(rng.choices(keys, k=rng.randint(1, 9))))
+
+
+def insert_commands(seed=7213, count=3000):
+    """Normal-mode commands bound in Insert mode, with dot and undo after them."""
+    from random import Random
+
+    rng = Random(seed)
+    commands = """jump_backward jump_forward save_selection goto_word extend_to_word insert_register find_next_char
+        replace surround_add select_textobject_inner replace_with_yanked paste_after paste_before delete_selection
+        page_cursor_half_down page_cursor_half_up page_down scroll_down goto_window_top goto_window_center align_view_top
+        goto_last_line goto_file_start extend_line_below extend_line switch_case increment open_below join_selections
+        commit_undo_checkpoint undo move_next_word_end collapse_selection normal_mode""".split()
+    letters = dict(zip(commands, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOP"))
+    labels = [name for name in commands if not any(part in name for part in ("window", "page", "scroll", "align"))]
+    windows = [name for name in commands if "word" not in name]
+    keymap = "[keys.insert.F5]\n" + "".join(f'{key} = "{name}"\n' for name, key in letters.items())
+    typed = """a b x ( " é 1 w <space> <ret> <tab> <backspace> <C-w> <del> <left> <right> <up> <home> <end>""".split()
+    outside = """d j w y x gg ge 2l <C-o> <C-i> <C-s> u U v;<esc> ab . 3. j. ge. gg2. uU""".split()
+    documents = ["abc def\nghi jk\n\nlm no\npq\n", "a, b,  c\n1, 22, 333\nxx", "".join(f"line {n}\n" for n in range(90))]
+    # jump_backward stores a position of the uncommitted text. Leaving Insert
+    # mode maps it a second time, and Helix panics if that is past the end.
+    beyond = {21, 356, 597, 990, 1398, 1652, 1942, 2264, 2298, 2580, 2658, 2835, 2843, 2950}
+    for index in range(count):
+        keys = ""
+        # The labels of a word jump stay behind in Helix while dot edits the
+        # text below them, and can cover a line break in the visible rows.
+        chosen = rng.choice([labels, windows])
+        for _ in range(rng.randint(1, 3)):
+            keys += "".join(rng.choices(outside, k=rng.randint(0, 2))) + rng.choice("iaAoOc")
+            for _ in range(rng.randint(1, 6)):
+                keys += f"<F5>{letters[rng.choice(chosen)]}" if rng.random() < .4 else rng.choice(typed)
+            keys += "<esc>" + "".join(rng.choices(outside, k=rng.randint(0, 2)))
+        spec = dict(input=rng.choice(documents), primary=0, keymap=keymap, keys=keys, scroll=True,
+                    ranges=rng.choice([[[0, 1]], [[4, 7], [9, 12]], [[6, 2]]]))
+        if index not in beyond:
+            yield spec

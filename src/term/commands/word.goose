@@ -28,6 +28,8 @@ fn word_jump(e: Editor&, extend: bool) {
     let pos = cursor(e);
     hx::jump_words(active_text(e),start,end,pos,limit,e.labels);
     e.label_extend = extend;
+    // The selection can change before the label is typed, if dot repeats this.
+    e.label_origin = e.ranges[e.primary];
     e.label_first = -1;
 }
 
@@ -48,7 +50,7 @@ fn label_key(e: Editor&, key: const u8[:]) {
     }
     let index = e.label_first*e.alphabet.len+i;
     if index < e.labels.len {
-        let main = e.ranges[e.primary];
+        let main = e.label_origin;
         var r = e.labels[index];
         if !e.label_extend { r = hx::with_direction(r,true); }
         else if r.head > r.anchor { r.anchor = min(hx::lo(main),r.anchor); }

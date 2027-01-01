@@ -184,7 +184,7 @@ fn handle_key(e: Editor&, key: const u8[:]) {
     // A next-key callback consumes an event before Insert sees it.
     // Dot replays only the recorded Insert events, leaving callbacks
     // created during replay for the next externally dispatched key.
-    if e.labels.len > 0 || (e.pending.len > 0 && layers) {
+    if layers && (e.labels.len > 0 || e.pending.len > 0) {
         // Register, surround, and text-object callbacks drop their help
         // on completion. The next keymap lookup restores a sticky panel.
         if e.sticky.len > 0 && tui::has_callback_info(e.pending) { e.sticky_help_hidden = true; }
@@ -242,7 +242,12 @@ fn handle_key(e: Editor&, key: const u8[:]) {
         for cmd in split(action,0) {
             if cmd.len == 0 { continue; }
             let previous = e.mode;
+            let labeled = e.labels.len > 0;
             execute(e,cmd);
+            // Only the last callback waits for the next key.
+            if e.pending.len > 0 && e.labels.len > 0 {
+                if labeled { clear_labels(e); } else { e.pending.clear(); }
+            }
             if e.quit { break; }
             if e.mode == Mode.Insert && previous != Mode.Insert {
                 e.insert_command.clear();
