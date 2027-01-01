@@ -412,33 +412,63 @@ fn suspend(it: Iter&, phase: Phase, at: i64, row: i64) {
     it.state = row;
 }
 
-// The end of the first match from it.at. Otherwise -1, or -2 at the deadline.
-fn scan_forward(p: const Program&, m: Machine&, text: const u8[:], it: Iter&, end: i64, deadline_ns: i64) -> i64 {
+// A try that fails costs as much as the search after it.
+const MAX_TRIES = 64;
+
+fn is_idle(s: State) -> bool { s.first == s.past }
+
+// The first match from it.at. Its start is -1 if it is not known, or -2 at
+// the deadline.
+fn scan_forward(p: const Program&, m: Machine&, text: const u8[:], it: Iter&, end: i64, deadline_ns: i64) -> Hit {
     let resumed = it.phase == Phase.Forward;
     var at = if resumed { it.resume } else { it.at };
-    var row = if resumed { it.state } else { first_row(p,m,side_before(text,at,m.looks) as u8,false) & ROW_MASK };
+    var row = if resumed { it.state } else { first_row(p,m,side_before(text,at,m.looks) as u8,Task.Search) };
+    // Where the try started that is under way.
+    var origin = if resumed { it.best.start } else { -1 };
     var best = if resumed { it.best.end } else { -1 };
-    var idle = m.states[row >> m.shift].first == m.states[row >> m.shift].past;
+    var idle = is_idle(m.states[row >> m.shift]);
     var check = if deadline_ns > 0 { at+QUANTUM } else { end+1 };
     loop {
         if at >= check {
             if clock_ns() >= deadline_ns {
-                it.best.end = best;
+                it.best = Hit { start:origin,end:best, .. };
                 suspend(it,Phase.Forward,at,row);
-                return -2;
+                return Hit { start:-2, .. };
             }
             check = at+QUANTUM;
         }
+        let stop = min(end,check);
         if idle && m.skips && at < end {
             let next,ready = next_start(p,text,it,at,end);
-            if next < 0 { return -1; }
+            if next < 0 { return Hit {}; }
             if next > at {
                 at = next;
-                row = first_row(p,m,side_before(text,at,m.looks) as u8,false) & ROW_MASK;
+                row = first_row(p,m,side_before(text,at,m.looks) as u8,Task.Search);
             }
             if !ready || at >= check { if deadline_ns > 0 { check = at; } continue; }
         }
-        let stop = min(end,check);
+        // No thread is under way. If one that starts at the next place where
+        // that is possible gets to a match, then this is the first match.
+        if idle && m.tries >= 0 && at >= it.tried {
+            let same = if m.skips { row | STOP } else { row };
+            while at < stop && m.table[row+m.classes[text[at]]] == same { at += 1; }
+            if at == stop && stop < end { continue; }
+            if at < end {
+                let class,past = class_at(m,text,at);
+                m.position = at;
+                let next = step(p,m,row,class);
+                if m.failed { return Hit {}; }
+                let s = row_state(m,next);
+                if is_idle(s) && !s.matched {
+                    at = past;
+                    row = next & ROW_MASK;
+                    continue;
+                }
+                origin = at;
+                row = first_row(p,m,side_before(text,at,m.looks) as u8,Task.Try);
+                idle = false;
+            }
+        }
         var next = UNKNOWN as i64;
         at,row,next = follow(m.table,m.classes,text,at,stop,row);
         if at == stop && stop < end { continue; }
@@ -450,11 +480,23 @@ fn scan_forward(p: const Program&, m: Machine&, text: const u8[:], it: Iter&, en
             next = step(p,m,row,class);
             if m.effort > EFFORT && deadline_ns > 0 { check = at; m.effort = 0; }
         }
-        if m.failed { return -1; }
+        if m.failed { return Hit {}; }
         let s = row_state(m,next);
         if s.matched { best = at; }
-        idle = s.first == s.past;
-        if past > end || (idle && !s.searching) { return best; }
+        idle = is_idle(s);
+        if past > end || (idle && !s.searching) {
+            if origin < 0 || best >= 0 {
+                if origin >= 0 { m.tries = min(m.tries+1,MAX_TRIES); }
+                return Hit { start:origin,end:best, .. };
+            }
+            m.tries -= 2;
+            it.tried = at;
+            at = origin;
+            origin = -1;
+            row = first_row(p,m,side_before(text,at,m.looks) as u8,Task.Search);
+            idle = true;
+            continue;
+        }
         at = past;
         row = next & ROW_MASK;
         // The same marked row often follows, as in a run of letters.
@@ -506,13 +548,49 @@ fn scan_backward(p: const Program&, m: Machine&, text: const u8[:], it: Iter&, d
 fn scan_table(p: const Program&, m: Machine&, text: const u8[:], it: Iter&, end: i64, deadline_ns: i64) -> Hit {
     if it.phase != Phase.Backward {
         let found = scan_forward(p,m,text,it,end,deadline_ns);
-        if found < 0 { return Hit { start:found, .. }; }
-        it.best = Hit { start:-1,end:found, .. };
-        let row = first_row(p,m,side_after(text,found,m.looks) as u8,true) & ROW_MASK;
-        suspend(it,Phase.Backward,found,row);
+        if found.start != -1 || found.end < 0 { return found; }
+        it.best = found;
+        suspend(it,Phase.Backward,found.end,first_row(p,m,side_after(text,found.end,m.looks) as u8,Task.Retrace));
     }
     let start = scan_backward(p,m,text,it,deadline_ns);
     Hit { start:start, end:it.best.end, .. }
+}
+
+// The common case of a short match with all rows there. The second
+// result is false for anything else, which the general scan does from the start.
+fn scan_quickly(p: const Program&, m: Machine&, text: const u8[:], it: Iter&, end: i64) -> Hit, bool {
+    var at = it.at;
+    var hit = Hit {};
+    if m.skips {
+        let next,ready = next_start(p,text,it,at,end);
+        if next < 0 { return hit,true; }
+        if !ready { return hit,false; }
+        at = next;
+    }
+    let side = if m.looks == 0 { 0 } else { side_before(text,at,m.looks) };
+    let same: i64 = m.initial[side];
+    var next: i64 = m.initial[64+side];
+    if same == UNKNOWN || next == UNKNOWN { return hit,false; }
+    let stop = min(end,at+QUANTUM);
+    let ended: i64 = ended_row(m);
+    let row = same & ROW_MASK;
+    while at < stop && m.table[row+m.classes[text[at]]] == same { at += 1; }
+    hit.start = at;
+    while at < stop {
+        let current = next & ROW_MASK;
+        let before = next;
+        next = m.table[current+m.classes[text[at]]];
+        // The processor can predict that a row leads to itself.
+        if next == before { while at+1 < stop && m.table[current+m.classes[text[at+1]]] == next { at += 1; } }
+        if next < 0 {
+            if next == STOP { return hit,hit.end >= 0; }
+            if next == UNKNOWN || next == WIDE { return hit,false; }
+            hit.end = at;
+            if next == ended { return hit,true; }
+        }
+        at += 1;
+    }
+    return hit,false;
 }
 
 // A pattern that is one literal has nothing to follow after a sighting.
@@ -547,6 +625,10 @@ fn find_span(p: const Program&, m: Machine&, text: const u8[:], it: Iter&, end: 
     let window = p.run.atom >= 0 && p.ops.len > 256;
     if it.phase == Phase.Forward || it.phase == Phase.Backward ||
        (it.phase == Phase.Fresh && !window && has_table(p,m,end-it.at)) {
+        if it.phase == Phase.Fresh && m.tries >= 0 {
+            let hit,done = scan_quickly(p,m,text,it,end);
+            if done { return hit; }
+        }
         let hit = scan_table(p,m,text,it,end,deadline_ns);
         if !m.failed { return hit; }
         it.phase = Phase.Fresh;

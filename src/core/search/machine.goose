@@ -12,6 +12,10 @@ struct Hit { start: i64 = -1, end: i64 = -1, trail: i64 = -1 }
 // How the matcher goes through the text, and what it does when it resumes.
 enum Phase { Fresh, Threads, Window, Forward, Backward, Captures }
 
+// What a scan with the table does: find any match, see if one starts here, or
+// go back from the end of a match to its start.
+enum Task { Search, Try, Retrace }
+
 struct Iter {
     at: i64 = 0,
     last_end: i64 = -1,
@@ -27,6 +31,8 @@ struct Iter {
     // may be there if `sighted`.
     sought: i64 = -1,
     sighted: bool = false,
+    // The table was tried up to here for a match that starts at a known place.
+    tried: i64 = 0,
     // A match is found without captures. They are then collected between
     // its ends.
     span: Hit = Hit {},
@@ -76,7 +82,9 @@ root struct Machine {
     states: State[>..] = [],
     members: i32[>..] = [],
     index: i32[>..] = [],
-    initial: i32[128] = [0;128],
+    initial: i32[192] = [0;192],
+    // Goes up with successful tries and down with others, to stop trying.
+    tries: i64 = 0,
     // Scratch for the next state.
     targets: i32[>..] = [],
     stack: i32[>..] = [],

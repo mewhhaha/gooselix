@@ -159,10 +159,12 @@ fn literal_plan(p: Program&, expression: i64) {
     var s = Stretches {};
     collect_stretches(p,s,expression);
     finish_stretch(p,s);
-    let size = s.best.past-s.best.first;
+    var size = s.best.past-s.best.first;
+    // A byte that is everywhere stops the search more often than it helps.
+    if size == 1 && !s.exact && rarity(p.literal[s.best.first]) < 10 { size = 0; }
     if s.best.first > 0 {
-        p.literal[..size].move_from(p.literal[s.best.first..s.best.past]);
-        p.literal_folds[..size].move_from(p.literal_folds[s.best.first..s.best.past]);
+        p.literal[..size].move_from(p.literal[s.best.first..s.best.first+size]);
+        p.literal_folds[..size].move_from(p.literal_folds[s.best.first..s.best.first+size]);
     }
     p.literal.pop_n(p.literal.len-size);
     p.literal_folds.pop_n(p.literal_folds.len-size);

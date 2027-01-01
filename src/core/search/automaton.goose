@@ -200,11 +200,14 @@ fn clear_table(m: Machine&) {
     m.members.clear();
     m.index.clear();
     m.index.resize(1024,-1);
-    m.initial = [-1;128];
-    // The first row is the end of every scan.
-    m.states.push(State {});
-    m.table.resize(1 << m.shift,STOP);
+    m.initial = [-1;192];
+    m.tries = 8;
+    // The first two rows are the end of a scan, without and with a match.
+    m.states.append([State {},State { matched:true, .. }]);
+    m.table.resize(2 << m.shift,STOP);
 }
+
+fn ended_row(m: const Machine&) -> i32 { (1 << m.shift) as i32 | STOP }
 
 // The offset of a row, marked if the scan has to look at its state.
 fn row_of(m: const Machine&, id: i64) -> i32 {
@@ -222,7 +225,7 @@ fn state_hash(members: const i32[:], s: State) -> u64 {
 
 // Find or add the state with these flags and the threads in m.targets.
 fn add_state(m: Machine&, flags: State) -> i32 {
-    if m.targets.len == 0 && !flags.matched && !flags.searching { return STOP; }
+    if m.targets.len == 0 && !flags.searching { return if flags.matched { ended_row(m) } else { STOP }; }
     let mask = m.index.len-1;
     var slot = (state_hash(m.targets,flags) & (mask as u64)) as i64;
     while m.index[slot] >= 0 {
@@ -249,23 +252,27 @@ fn grow_index(m: Machine&) {
     m.index.clear();
     m.index.resize(size,-1);
     for s,id in m.states {
-        if id == 0 { continue; }
+        if id < 2 { continue; }
         var slot = (state_hash(m.members[s.first..s.past],s) & ((size-1) as u64)) as i64;
         while m.index[slot] >= 0 { slot = (slot+1)&(size-1); }
         m.index[slot] = id as i32;
     }
 }
 
-// The state at the start of a scan, which depends on the scalar next to it.
-fn first_row(p: const Program&, m: Machine&, side: u8, backward: bool) -> i64 {
-    let known = (if backward { 64 } else { 0 })+side;
+// The row at the start of a scan, which depends on the scalar next to it.
+fn first_row(p: const Program&, m: Machine&, side: u8, task: Task) -> i64 {
+    let known: i64 = match task { Search => side, Try => side+64, Retrace => side+128 };
     if m.initial[known] == -1 {
         m.targets.clear();
-        // The first instruction of every program is the end of a match.
-        if backward { m.targets.push(0); }
-        m.initial[known] = add_state(m,State { side:side,searching:!backward,backward:backward, .. });
+        match task {
+            Search => {},
+            Try => { m.targets.push(p.entry as i32); },
+            // The first instruction of every program is the end of a match.
+            Retrace => { m.targets.push(0); },
+        }
+        m.initial[known] = add_state(m,State { side:side, searching:task == Task.Search, backward:task == Task.Retrace, .. });
     }
-    m.initial[known]
+    m.initial[known] & ROW_MASK
 }
 
 fn add_target(m: Machine&, pc: i64) {
@@ -344,7 +351,7 @@ fn forward_step(p: const Program&, m: Machine&, s: State, class: i64) -> i32 {
     // New threads come last. All states with the same side share them.
     var fresh = State {};
     if s.searching && s.first < s.past {
-        let row = first_row(p,m,s.side,false) & ROW_MASK;
+        let row = first_row(p,m,s.side,Task.Search);
         if m.table[row+class] == UNKNOWN {
             let next = forward_step_from(p,m,State { side:s.side,searching:true, .. },class,fresh);
             m.table[row+class] = next;
