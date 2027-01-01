@@ -19,6 +19,10 @@ import core.syntax.patience;
 const MAX_PAYLOAD = 33554432;
 const MAX_SOURCE = 1073741824;
 const MAX_PARSERS = 6;
+const MAX_SIBLINGS = 300000;
+// Marks numbers of a request, see tree_sitter/worker.goose.
+const HIGH_BIT = 2147483648;
+const KEEP_SOURCE = 4294967295;
 // The socket to a worker has room for this much and a query, so that a send
 // need not wait until the worker reads.
 const MAX_SENT = 131072;
@@ -429,9 +433,9 @@ fn finish(p: Parser&, arrival: Arrival) -> bool {
         p.loaded |= flag;
         forget_failure(p,asked.source);
         var error: u8[>..] = [];
-        if known || asked.slot == 0 || check_query(QUERIES[asked.slot],error) { return true; }
+        if known || asked.slot == 0 || asked.slot >= KINDS.len || check_query(KINDS[asked.slot],error) { return true; }
         p.unavailable |= flag;
-        format(last_error,syntax::language_name(p.language),"/",QUERIES[asked.slot],".scm: ",error);
+        format(last_error,syntax::language_name(p.language),"/",kind_name(KINDS[asked.slot]),".scm: ",error);
         return false;
     }
     if status == 1 {
@@ -444,7 +448,7 @@ fn finish(p: Parser&, arrival: Arrival) -> bool {
         var r = Read {};
         let code = number(r);
         let offset = number(r);
-        format(last_error,syntax::language_name(p.language),"/",QUERIES[asked.slot],".scm error ",code," at byte ",offset);
+        format(last_error,syntax::language_name(p.language),"/",kind_name(KINDS[asked.slot]),".scm error ",code," at byte ",offset);
     } else { format(last_error,"Tree-sitter status ",status); }
     p.revision = -1;
     p.layer_id = -1;
@@ -534,20 +538,50 @@ fn post(handle: i64, bytes: const u8[:]) -> bool {
     proc::send(handle,bytes,cancel_fd,if interactive { SEND_NS } else { REPLY_NS })
 }
 
-fn request_ranges(language: i64, text: const u8[:], kind: const u8[:],
-           first: i64, past: i64, revision: i64, ranges: const Span[:], base: i64, layer_id: i64 = -1,
-           branch_limit: i64 = -1, injected: bool = false) -> bool {
+// A text to parse, which can be a part of a document: an injection layer with
+// its ranges, or the whole. Queries about the same revision or the same layer
+// reuse its tree.
+struct Source {
+    language: i64,
+    text: const u8[:],
+    revision: i64 = -1,
+    base: i64 = 0,                  // where the text starts in the document
+    ranges: const Span[:] = no_ranges, // what belongs to the text, or all of it
+    layer: i64 = -1,                // identity of an immutable layer
+    injected: bool = false,
+}
+
+enum Ask {
+    Nodes { first: i64, past: i64 },        // around these bytes
+    Branch { at: i64, siblings: i64 },      // the ancestors of a byte with their children
+    Captures { kind: Kind, first: i64, past: i64 },
+    Motions,                                // the question of the request, see tree_sitter/motions.goose
+}
+
+// The slot and the two numbers that stand for it in a request.
+fn encode(ask: Ask) -> i64, i64, i64 {
+    match ask {
+        Nodes n => { return 0,n.first,n.past; },
+        // The source limit keeps bit 31 of a position free.
+        Branch b => { return 0,b.at,HIGH_BIT+min(MAX_SIBLINGS,b.siblings); },
+        Captures c => { return slot(c.kind),c.first,c.past; },
+        Motions => { return tsworker::MOTION_SLOT,0,0; },
+    }
+}
+
+fn request(source: const Source&, ask: Ask, question: const u8[:] = "") -> bool {
     last_error.clear();
     if cancelled() || (patient && stopped) { return false; }
-    let id = slot(kind);
-    if id < 0 || first < 0 || first > past || past > text.len { return false; }
-    if text.len > source_limit() { return false; }
+    let id,first,past = encode(ask);
+    let text = source.text;
+    if first < 0 || first > text.len || (past < HIGH_BIT && (past < first || past > text.len)) ||
+       text.len > source_limit() || source.base > source_limit()-text.len { return false; }
     var key = 0;
-    if keyed(revision,layer_id) {
-        key = request_key([language,id,first,past,revision,layer_id,text.len,branch_limit],no_ranges);
+    if keyed(source.revision,source.layer) {
+        key = request_key([source.language,id,first,past,source.revision,source.layer,text.len],no_ranges,question);
         if recall(key) { return true; }
     }
-    let index = parser_for(language,parser_role(revision,injected),revision);
+    let index = parser_for(source.language,parser_role(source.revision,source.injected),source.revision);
     if index < 0 { return false; }
     let p .= parsers[index];
     if p.asked.since > 0 {
@@ -556,92 +590,65 @@ fn request_ranges(language: i64, text: const u8[:], kind: const u8[:],
     }
     let flag = 1 << id;
     if (p.unavailable & flag) != 0 { return false; }
-    // A single immutable injection layer can need highlights, locals,
-    // rainbows, and indentation. The included ranges belong to the same
-    // parsed tree throughout, even if the outer buffer has no revision.
-    let reuse = p.handle > 0 && ((revision >= 0 && p.revision == revision && ranges.len == 0) ||
-                                 (layer_id >= 0 && p.layer_id == layer_id));
-    let change = p.change;
-    var patch = p.handle > 0 && !reuse && p.role == DOCUMENT && p.revision >= 0 &&
-                revision >= 0 && change.revision == revision && change.size == text.len &&
-                ranges.len == 0 && base == 0;
-    let sent = if reuse { 0 } else if patch { text.len-change.tail-change.first } else { text.len+ranges.len*8 };
+    var delivery = delivery_to(p,source);
     // A new worker does not know the old text and has no queries yet.
-    if p.handle > 0 && sent > MAX_SENT {
+    if p.handle > 0 && delivery.size > MAX_SENT {
         retire(p.handle);
         p.handle = 0;
         p.loaded = 0;
-        patch = false;
+        delivery = Delivery { mode: Transfer.Whole, size: delivery.size };
     }
-    var query: u8[>..] = [];
-    if id != 0 && (p.loaded & flag) == 0 {
-        if !read_query(syntax::language_name(language),kind,query) {
+    var payload: u8[>..] = [];
+    if question.len > 0 { payload.append(question); }
+    else if id != 0 && (p.loaded & flag) == 0 {
+        if !read_query(syntax::language_name(source.language),KINDS[id],payload) {
             p.unavailable |= flag;
             return false;
         }
     }
-    let start = if patch { change.first } else { 0 };
-    let end = if patch { text.len-change.tail } else { text.len };
     var header: u8[>..] = [];
-    put_u32(header,id);
-    put_u32(header,first);
-    // The source limit keeps bit 31 free for a branch request in
-    // slot zero and a replacement in the source length field.
-    put_u32(header,if id == 0 && branch_limit >= 0 { 2147483648 + min(300000,branch_limit) } else { past });
-    put_u32(header,if reuse { 4294967295 } else if patch { 2147483648 + end-start } else { text.len });
-    put_u32(header,query.len);
-    // Give embedded parsers absolute document offsets without transmitting
-    // any source outside this layer. tree-house gives each injection explicit
-    // ranges, even a single one, and the parser treats their ends differently
-    // from the end of a document.
-    let embedded = injected && !reuse;
-    var encoded: u8[>..] = [];
-    if embedded {
-        if base > source_limit()-text.len { return false; }
-        put_u32(header,2147483648+max(1,ranges.len));
-        put_u32(encoded,base);
-        if ranges.len == 0 { put_u32(encoded,0); put_u32(encoded,text.len); }
-    } else { put_u32(header,if reuse { 0 } else { ranges.len }); }
-    if patch {
-        // Tree-sitter counts LF rows and byte columns. Both points before
-        // the replacement are identical in the old and new snapshots.
-        let row = hx::line_number(text,start,revision);
-        let line = if hx::lines_indexed(text.len,revision) { hx::line_pos(text,row,revision) }
-                   else { hx::line_start(text,start) };
-        put_u32(header,p.source_size);
-        put_u32(header,start);
-        put_u32(header,change.tail);
-        put_u32(header,row);
-        put_u32(header,start-line);
+    for n in [id,first,past] { put_u32(header,n); }
+    var rest: u8[>..] = [];
+    var sent = text[..0];
+    match delivery.mode {
+        Kept => { for n in [KEEP_SOURCE,payload.len,0] { put_u32(header,n); } },
+        Change => {
+            let start = p.change.first;
+            sent = text[start..text.len-p.change.tail];
+            for n in [HIGH_BIT+sent.len,payload.len,0] { put_u32(header,n); }
+            // Tree-sitter counts LF rows and byte columns. Both points before
+            // the replacement are identical in the old and new snapshots.
+            let row = hx::line_number(text,start,source.revision);
+            let line = if hx::lines_indexed(text.len,source.revision) { hx::line_pos(text,row,source.revision) }
+                       else { hx::line_start(text,start) };
+            for n in [p.source_size,start,p.change.tail,row,start-line] { put_u32(header,n); }
+        },
+        Whole => {
+            sent = text;
+            for n in [text.len,payload.len] { put_u32(header,n); }
+            if !put_ranges(header,rest,source) { return false; }
+        },
     }
-    var last = base;
-    for span in ranges {
-        if reuse { break; }
-        if span.start < last || span.end < span.start || span.end > base + text.len { return false; }
-        put_u32(encoded,span.start - base);
-        put_u32(encoded,span.end - base);
-        last = span.end;
-    }
-    encoded.append(query);
+    rest.append(payload);
     var ok = false;
     if p.handle == 0 {
-        p.handle = start_worker(language,header,text,encoded);
+        p.handle = start_worker(source.language,header,text,rest);
         ok = p.handle > 0;
-    } else { ok = post(p.handle,header) && (reuse || post(p.handle,text[start..end])) && post(p.handle,encoded); }
+    } else { ok = post(p.handle,header) && (sent.len == 0 || post(p.handle,sent)) && post(p.handle,rest); }
     if !ok {
-        discard(p,revision);
-        format(last_error,"Unable to parse ",syntax::language_name(language)," with Tree-sitter");
+        discard(p,source.revision);
+        format(last_error,"Unable to parse ",syntax::language_name(source.language)," with Tree-sitter");
         return false;
     }
     // The worker holds this source from here on, also while the editor
     // no longer waits for the reply.
-    if !reuse {
+    if delivery.mode != Transfer.Kept {
         p.source_size = text.len;
         p.change = SourceChange {};
     }
-    p.layer_id = layer_id;
-    p.revision = if ranges.len == 0 { revision } else { -1 };
-    p.asked = Question { key: key, slot: id, source: revision, since: clock_ns() };
+    p.layer_id = source.layer;
+    p.revision = if source.ranges.len == 0 { source.revision } else { -1 };
+    p.asked = Question { key: key, slot: id, source: source.revision, since: clock_ns() };
     let arrival = await_reply(p);
     if arrival == Arrival.Waiting { return false; }
     ok = finish(p,arrival);
@@ -649,7 +656,45 @@ fn request_ranges(language: i64, text: const u8[:], kind: const u8[:],
     ok
 }
 
-fn request(language: const u8[:], text: const u8[:], kind: const u8[:],
-           first: i64, past: i64, revision: i64 = -1) -> bool {
-    return request_ranges(syntax::language_id(language),text,kind,first,past,revision,no_ranges,0);
+// What a worker needs to know about the text: nothing if it has parsed it
+// before, or the bytes between the unchanged ends.
+enum Transfer { Kept, Change, Whole }
+struct Delivery { mode: Transfer, size: i64 }
+
+fn delivery_to(p: const Parser&, source: const Source&) -> Delivery {
+    let size = source.text.len;
+    // A single immutable injection layer can need highlights, locals,
+    // rainbows, and indentation. The included ranges belong to the same
+    // parsed tree throughout, even if the outer buffer has no revision.
+    if p.handle > 0 && ((source.revision >= 0 && p.revision == source.revision && source.ranges.len == 0) ||
+                        (source.layer >= 0 && p.layer_id == source.layer)) {
+        return Delivery { mode: Transfer.Kept, size: 0 };
+    }
+    let change = p.change;
+    if p.handle > 0 && p.role == DOCUMENT && p.revision >= 0 && source.revision >= 0 &&
+       change.revision == source.revision && change.size == size && source.ranges.len == 0 && source.base == 0 {
+        return Delivery { mode: Transfer.Change, size: size-change.tail-change.first };
+    }
+    Delivery { mode: Transfer.Whole, size: size+source.ranges.len*8 }
 }
+
+// Give embedded parsers absolute document offsets without transmitting
+// any source outside this layer. tree-house gives each injection explicit
+// ranges, even a single one, and the parser treats their ends differently
+// from the end of a document.
+fn put_ranges(header: u8[>..]&, rest: u8[>..]&, source: const Source&) -> bool {
+    let whole = source.injected && source.ranges.len == 0;
+    let count = if whole { 1 } else { source.ranges.len };
+    put_u32(header,if source.injected { HIGH_BIT+count } else { count });
+    if source.injected { put_u32(rest,source.base); }
+    if whole { put_u32(rest,0); put_u32(rest,source.text.len); }
+    var last = source.base;
+    for span in source.ranges {
+        if span.start < last || span.end < span.start || span.end > source.base+source.text.len { return false; }
+        put_u32(rest,span.start-source.base);
+        put_u32(rest,span.end-source.base);
+        last = span.end;
+    }
+    true
+}
+

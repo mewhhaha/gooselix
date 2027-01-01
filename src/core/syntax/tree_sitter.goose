@@ -19,14 +19,13 @@ fn activate(language: const u8[:]) {
 // Position queries for indentation only need a small part of a large
 // tree. Include ancestors, the last preceding leaf and following siblings.
 fn layer_nodes(layer: Layer, spans: const Span[:], text: const u8[:], out: Node[>..]&,
-               first: i64 = 0, past: i64 = -1, revision: i64 = -1, branch_limit: i64 = -1) -> bool {
+               first: i64 = 0, past: i64 = -1, revision: i64 = -1) -> bool {
     let a = max(first,layer.start);
     let b = if past < 0 { layer.end } else { min(past,layer.end) };
     if b < a || layer.end > text.len || layer.start < 0 { return false; }
-    return request_ranges(layer.language,text[layer.start..layer.end],"nodes",a-layer.start,b-layer.start,
-                          if layer.parent < 0 { revision } else { -1 },
-                          layer_ranges(layer,spans),layer.start,layer.id,branch_limit,
-                          layer.parent >= 0) && decode_nodes(layer,out);
+    let source = layer_source(layer,spans,text,revision);
+    request(source,Ask.Nodes { first: a-layer.start, past: b-layer.start }) &&
+        decode_nodes(layer,out)
 }
 
 // A compact wire record expands into a node with inline kind and
@@ -67,8 +66,10 @@ fn decode_nodes(layer: Layer, out: Node[>..]&) -> bool {
 // and last child are always visible. A zero limit includes all siblings.
 fn layer_branch(layer: Layer, spans: const Span[:], text: const u8[:], out: Node[>..]&,
                 at: i64, revision: i64 = -1, limit: i64 = 64) -> bool {
-    if at < layer.start || at > layer.end || limit < 0 { return false; }
-    layer_nodes(layer,spans,text,out,at,at,revision,limit)
+    if at < layer.start || at > layer.end || layer.end > text.len || layer.start < 0 || limit < 0 { return false; }
+    let source = layer_source(layer,spans,text,revision);
+    request(source,Ask.Branch { at: at-layer.start, siblings: limit }) &&
+        decode_nodes(layer,out)
 }
 
 // Replace an opaque content leaf (e.g. HTML raw_text) with its embedded
@@ -112,8 +113,9 @@ fn nodes(text: const u8[:]) -> const Node[:] {
     tree_nodes[..]
 }
 
-fn captures(text: const u8[:], kind: const u8[:]) -> const Capture[:] {
+fn captures(text: const u8[:], kind: Kind) -> const Capture[:] {
     query_captures.clear();
-    let _ = query_ranges(active,text,kind,0,text.len,query_captures,-1,no_ranges,0);
+    let source = Source { language: active, text: text, .. };
+    let _ = captures_of(source,kind,0,text.len,query_captures);
     query_captures[..]
 }

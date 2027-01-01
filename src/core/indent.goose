@@ -151,7 +151,7 @@ fn query_newline_in(tree: IndentTree&, text: const u8[:], pos: i64, style: i64,
     // Markdown code fences, for example, use the simple fallback.
     if tree.active > 0 {
         var root: u8[>..] = [];
-        if !ts::read_query(syntax::language_name(ts::active),"indents",root) { return false; }
+        if !ts::read_query(syntax::language_name(ts::active),ts::Kind.Indents,root) { return false; }
     }
     let unit = indent_width(style,tab_width);
     let _ = seek_line(text,tree.line,pos,tree.revision);

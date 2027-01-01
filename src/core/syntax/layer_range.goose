@@ -8,10 +8,14 @@ import core.syntax.transport;
 fn layer_contains(layer: ts::Layer, spans: const ts::Span[:], pos: i64) -> bool {
     if layer.start > pos || layer.end <= pos { return false; }
     if layer.first == layer.past { return true; }
-    for span in spans[layer.first..layer.past] {
-        if span.start <= pos && pos < span.end { return true; }
+    // The ranges are sorted and do not overlap.
+    var low = layer.first;
+    var high = layer.past;
+    while low < high {
+        let mid = (low+high)/2;
+        if spans[mid].end <= pos { low = mid+1; } else { high = mid; }
     }
-    return false;
+    low < layer.past && spans[low].start <= pos
 }
 
 fn layer_for_range(layers: const ts::Layer[:], spans: const ts::Span[:],

@@ -8,9 +8,10 @@ import core.syntax.predicates;
 import core.syntax.query;
 import core.syntax.transport;
 
+// Nodes stands for any kind of query.
 // Arguments: a capture, a string or either one, then an optional string
 // or any number of strings.
-struct Operator { name: const u8[:], arguments: const u8[:], kind: const u8[:] = "" }
+struct Operator { name: const u8[:], arguments: const u8[:], kind: Kind = Kind.Nodes }
 
 let OPERATORS = [
     Operator { name: "eq?", arguments: "c.", .. },
@@ -26,28 +27,28 @@ let OPERATORS = [
     Operator { name: "set!", arguments: "s?", .. },
     Operator { name: "is?", arguments: "s?", .. },
     Operator { name: "is-not?", arguments: "s?", .. },
-    Operator { name: "not-kind-eq?", arguments: "cs", kind: "indents" },
-    Operator { name: "same-line?", arguments: "cc", kind: "indents" },
-    Operator { name: "not-same-line?", arguments: "cc", kind: "indents" },
-    Operator { name: "one-line?", arguments: "c", kind: "indents" },
-    Operator { name: "not-one-line?", arguments: "c", kind: "indents" },
+    Operator { name: "not-kind-eq?", arguments: "cs", kind: Kind.Indents },
+    Operator { name: "same-line?", arguments: "cc", kind: Kind.Indents },
+    Operator { name: "not-same-line?", arguments: "cc", kind: Kind.Indents },
+    Operator { name: "one-line?", arguments: "c", kind: Kind.Indents },
+    Operator { name: "not-one-line?", arguments: "c", kind: Kind.Indents },
 ];
 
 // A value of "*" allows any, and "+" requires one.
-struct Property { kind: const u8[:], op: const u8[:], key: const u8[:], value: const u8[:] = "" }
+struct Property { kind: Kind, op: const u8[:], key: const u8[:], value: const u8[:] = "" }
 
 let PROPERTIES = [
-    Property { kind: "highlights", op: "is-not?", key: "local", .. },
-    Property { kind: "highlights", op: "set!", key: "local.scope-inherits", value: "*" },
-    Property { kind: "locals", op: "set!", key: "local.scope-inherits", value: "*" },
-    Property { kind: "injections", op: "set!", key: "injection.include-unnamed-children", .. },
-    Property { kind: "injections", op: "set!", key: "injection.include-children", .. },
-    Property { kind: "injections", op: "set!", key: "injection.combined", .. },
-    Property { kind: "injections", op: "set!", key: "injection.language", value: "+" },
-    Property { kind: "indents", op: "set!", key: "scope", value: "header" },
-    Property { kind: "tags", op: "is?", key: "local", value: "*" },
-    Property { kind: "tags", op: "is-not?", key: "local", value: "*" },
-    Property { kind: "rainbows", op: "set!", key: "rainbow.include-children", .. },
+    Property { kind: Kind.Highlights, op: "is-not?", key: "local", .. },
+    Property { kind: Kind.Highlights, op: "set!", key: "local.scope-inherits", value: "*" },
+    Property { kind: Kind.Locals, op: "set!", key: "local.scope-inherits", value: "*" },
+    Property { kind: Kind.Injections, op: "set!", key: "injection.include-unnamed-children", .. },
+    Property { kind: Kind.Injections, op: "set!", key: "injection.include-children", .. },
+    Property { kind: Kind.Injections, op: "set!", key: "injection.combined", .. },
+    Property { kind: Kind.Injections, op: "set!", key: "injection.language", value: "+" },
+    Property { kind: Kind.Indents, op: "set!", key: "scope", value: "header" },
+    Property { kind: Kind.Tags, op: "is?", key: "local", value: "*" },
+    Property { kind: Kind.Tags, op: "is-not?", key: "local", value: "*" },
+    Property { kind: Kind.Rainbows, op: "set!", key: "rainbow.include-children", .. },
 ];
 
 fn arguments_fit(args: const Step[:], shape: const u8[:]) -> bool {
@@ -65,7 +66,7 @@ fn arguments_fit(args: const Step[:], shape: const u8[:]) -> bool {
     i == args.len
 }
 
-fn known_property(kind: const u8[:], op: const u8[:], args: const Step[:]) -> bool {
+fn known_property(kind: Kind, op: const u8[:], args: const Step[:]) -> bool {
     for p in PROPERTIES {
         if p.kind != kind || p.op != op || p.key != args[0].text { continue; }
         if p.value == "*" { return true; }
@@ -77,11 +78,11 @@ fn known_property(kind: const u8[:], op: const u8[:], args: const Step[:]) -> bo
 
 // Write what is wrong with a predicate. Text object queries can hold
 // predicates for other editors, and tags two that are not in use yet.
-fn check_predicate(kind: const u8[:], op: const u8[:], args: const Step[:], error: u8[>..]&) -> bool {
+fn check_predicate(kind: Kind, op: const u8[:], args: const Step[:], error: u8[>..]&) -> bool {
     var known = -1;
-    for o,i in OPERATORS { if o.name == op && (o.kind.len == 0 || o.kind == kind) { known = i; } }
+    for o,i in OPERATORS { if o.name == op && (o.kind == Kind.Nodes || o.kind == kind) { known = i; } }
     if known < 0 {
-        if kind == "textobjects" || (kind == "tags" && (op == "strip!" || op == "select-adjacent!")) { return true; }
+        if kind == Kind.Textobjects || (kind == Kind.Tags && (op == "strip!" || op == "select-adjacent!")) { return true; }
         format(error,"unknown predicate #",op);
         return false;
     }
@@ -89,7 +90,7 @@ fn check_predicate(kind: const u8[:], op: const u8[:], args: const Step[:], erro
         format(error,"invalid arguments for #",op);
         return false;
     }
-    if OPERATORS[known].arguments == "s?" && kind != "textobjects" && !known_property(kind,op,args) {
+    if OPERATORS[known].arguments == "s?" && kind != Kind.Textobjects && !known_property(kind,op,args) {
         format(error,"unknown property '",args[0].text,"'");
         return false;
     }
@@ -99,7 +100,7 @@ fn check_predicate(kind: const u8[:], op: const u8[:], args: const Step[:], erro
 }
 
 // Check the query in the latest reply, which starts with its metadata.
-fn check_query(kind: const u8[:], error: u8[>..]&) -> bool {
+fn check_query(kind: Kind, error: u8[>..]&) -> bool {
     var names: const u8[:][>..] = [];
     var patterns: Pattern[>..] = [];
     var steps: Step[>..] = [];

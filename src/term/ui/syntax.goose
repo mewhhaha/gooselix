@@ -8,7 +8,7 @@ import core.graphemes;
 import core.line_ending;
 import core.match_brackets;
 import core.object;
-import core.structure;
+import tree_sitter.motions;
 import core.syntax.recognized;
 import core.syntax;
 import core.syntax.highlighter;
@@ -63,14 +63,15 @@ fn document_match(f: const Frame&, path: const u8[:], text: const u8[:],
     if !ts::available(language) ||
        !ts::layers(language,text,at,hx::next_char(text,at),opts.revision,layers,spans) { return -1; }
     var index = hx::layer_for_range(layers,spans,at,at);
-    var raw: ts::Node[>..] = [];
-    var nodes: hx::SyntaxNode[>..] = [];
     while index >= 0 {
-        raw.clear();
-        nodes.clear();
-        if ts::layer_branch(layers[index],spans,text,raw,at,opts.revision) &&
-           hx::native_tree(text,raw,nodes) {
-            return hx::matching_in_tree(text,nodes,at,false);
+        let origin = layers[index].start;
+        var question: u8[>..] = [];
+        for n in tsworker::encode(tsworker::Question { motion: tsworker::Motion.Bracket, .. }) { ts::put_u32(question,n); }
+        for _ in 2 { ts::put_u32(question,at-origin); }
+        let source = ts::layer_source(layers[index],spans,text,opts.revision);
+        if ts::request(source,ts::Ask.Motions,question) {
+            var r = ts::Read {};
+            return if ts::number(r) > 0 { origin+ts::number(r) } else { -1 };
         }
         index = layers[index].parent;
     }

@@ -108,7 +108,7 @@ fn query_indents(tree: IndentTree&, text: const u8[:], first: i64, past: i64, ne
     tree.changed.clear();
     tree.captures.clear();
     let layer = tree.layers[tree.active];
-    if !ts::layer_query(layer,tree.spans,text,"indents",first,past,tree.revision,tree.captures,newline) {
+    if !ts::layer_query(layer,tree.spans,text,ts::Kind.Indents,first,past,tree.revision,tree.captures,newline) {
         return false;
     }
     var i = 0;
@@ -155,7 +155,7 @@ fn select_indent_layer(tree: IndentTree&, text: const u8[:], pos: i64) -> bool {
     if selected > 0 {
         let language = tree.layers[selected].language;
         var source: u8[>..] = [];
-        if ts::parser_for(language) < 0 || !ts::read_query(syntax::language_name(language),"indents",source) {
+        if ts::parser_for(language) < 0 || !ts::read_query(syntax::language_name(language),ts::Kind.Indents,source) {
             selected = 0;
         }
     }

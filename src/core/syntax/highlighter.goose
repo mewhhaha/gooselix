@@ -289,7 +289,7 @@ fn gather_prefix(layer: Layer, spans: const Span[:], text: const u8[:], edge: i6
     var from = 0;
     if slot >= 0 && prefixes[slot].edge < edge {
         let entry = prefixes[slot];
-        if layer_query(layer,spans,text,"locals",entry.edge,edge,revision,page) &&
+        if layer_query(layer,spans,text,Kind.Locals,entry.edge,edge,revision,page) &&
            scopes_match(page,entry.edge,prefix_scopes[entry.scopes..entry.scopes+entry.depth]) {
             // An enclosing pattern can return captures outside the query
             // window. Earlier definitions already belong to the cache.
@@ -313,7 +313,7 @@ fn gather_prefix(layer: Layer, spans: const Span[:], text: const u8[:], edge: i6
         var until = min(edge,from+PREFIX_PAGE);
         while until < edge && (text[until]&192) == 128 { until += 1; }
         page.clear();
-        if !layer_query(layer,spans,text,"locals",from,until,revision,page) { return false; }
+        if !layer_query(layer,spans,text,Kind.Locals,from,until,revision,page) { return false; }
         if !prefix_declarations(page,from,until,edge,gathered_definitions,gathered_scopes) {
             gathered = Gathered { .. };
             return false;
@@ -343,7 +343,7 @@ fn local_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64
     let slot = if large { matching_prefix(layer.language,text,first,revision) } else { -1 };
     if slot >= 0 {
         let entry = prefixes[slot];
-        if layer_query(layer,spans,text,"locals",entry.edge,past,revision,caps) &&
+        if layer_query(layer,spans,text,Kind.Locals,entry.edge,past,revision,caps) &&
            caps.len+entry.count <= capture_limit() &&
            scopes_match(caps,entry.edge,prefix_scopes[entry.scopes..entry.scopes+entry.depth]) {
             caps.append(prefix_definitions[entry.defs..entry.defs+entry.count]);
@@ -358,7 +358,7 @@ fn local_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64
     }
     if !large {
         let until = if layer.end-layer.start <= 65536 { layer.end } else { past };
-        if layer_query(layer,spans,text,"locals",layer.start,until,revision,caps) {
+        if layer_query(layer,spans,text,Kind.Locals,layer.start,until,revision,caps) {
             let _ = references(text,caps,first,past,marks,locals);
             // An unresolved local reference or a discard still starts
             // a new dump span. Keep its position in the owning layer.
@@ -378,7 +378,7 @@ fn local_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64
     while edge > 0 && (text[edge]&192) == 128 { edge -= 1; }
     var definitions: Capture[>..] = [];
     var scopes: i64[>..] = [];
-    if edge <= PREFIX_PAGE && layer_query(layer,spans,text,"locals",0,past,revision,caps) {
+    if edge <= PREFIX_PAGE && layer_query(layer,spans,text,Kind.Locals,0,past,revision,caps) {
         if prefix_declarations(caps,0,edge,edge,definitions,scopes) {
             save_prefix(layer.language,text,edge,revision,definitions,scopes);
         }
@@ -390,7 +390,7 @@ fn local_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64
     // names can be resolved within the enclosing function. In that case
     // earlier declarations cannot change the result, even after an edit.
     caps.clear();
-    if !layer_query(layer,spans,text,"locals",edge,past,revision,caps) { return; }
+    if !layer_query(layer,spans,text,Kind.Locals,edge,past,revision,caps) { return; }
     let before = marks.len;
     if references(text,caps,first,past,marks,locals,edge) { return; }
 
@@ -483,7 +483,7 @@ fn layer_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64
 fn raw_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64, past: i64,
              revision: i64, marks: Mark[>..]&, dump: bool) -> bool {
     var highlights: Capture[>..] = [];
-    if !layer_query(layer,spans,text,"highlights",first,past,revision,highlights) { return false; }
+    if !layer_query(layer,spans,text,Kind.Highlights,first,past,revision,highlights) { return false; }
     var locals: Span[>..] = [];
     // Resolve definitions before the viewport. The root and enclosing
     // local scopes are included by Tree-sitter's overlapping byte range.

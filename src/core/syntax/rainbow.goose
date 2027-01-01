@@ -30,7 +30,7 @@ fn rainbow_query(q: HighlightQuery&, stack: const Layer[:], spans: const Span[:]
         if !injection_parts(q,stack,spans,i,first,next) { return false; }
         let begin = q.marks.len;
         captures.clear();
-        if layer_query(layer,spans,text,"rainbows",first,past,revision,captures) {
+        if layer_query(layer,spans,text,Kind.Rainbows,first,past,revision,captures) {
             if captures.len > mark_limit()-begin { return false; }
             for &c in captures {
                 let scope = c.name == "rainbow.scope";

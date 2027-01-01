@@ -61,16 +61,15 @@ fn append_capture(out: Capture[>..]&, name: const u8[:], start: i64, end: i64,
     out.push(value);
 }
 
-fn query_ranges(language: i64, text: const u8[:], kind: const u8[:], first: i64, past: i64,
-         out: Capture[>..]&, revision: i64, ranges: const Span[:], base: i64, newline: i64 = -1,
-         layer_id: i64 = -1, injected: bool = false) -> bool {
-    if !request_ranges(language,text,kind,first,past,revision,ranges,base,layer_id,-1,injected) { return false; }
+fn captures_of(source: const Source&, kind: Kind, first: i64, past: i64, out: Capture[>..]&, newline: i64 = -1) -> bool {
+    if !request(source,Ask.Captures { kind: kind, first: first, past: past }) { return false; }
+    let base = source.base;
     var names: const u8[:][>..] = [];
     var patterns: Pattern[>..] = [];
     var raw: RawCapture[>..] = [];
     var groups: Group[>..] = [];
     var order: i64[>..] = [];
-    if !matches(text,names,patterns,raw,groups,order,kind,base,newline-base) { return false; }
+    if !matches(source.text,names,patterns,raw,groups,order,kind,base,newline-base) { return false; }
     // A caller can accumulate several layers in one array. Keep all
     // earlier layers intact when a new one exceeds the reserve.
     let saved = out.len;
@@ -94,7 +93,8 @@ fn query_ranges(language: i64, text: const u8[:], kind: const u8[:], first: i64,
     true
 }
 
-fn query(language: const u8[:], text: const u8[:], kind: const u8[:], first: i64, past: i64,
+fn query(language: const u8[:], text: const u8[:], kind: Kind, first: i64, past: i64,
          out: Capture[>..]&, revision: i64 = -1) -> bool {
-    return query_ranges(syntax::language_id(language),text,kind,first,past,out,revision,no_ranges,0);
+    let source = Source { language: syntax::language_id(language), text: text, revision: revision, .. };
+    captures_of(source,kind,first,past,out)
 }

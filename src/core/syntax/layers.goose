@@ -53,14 +53,20 @@ fn layer_ranges(layer: Layer, spans: const Span[:]) -> const Span[:] {
     return spans[layer.first..layer.past];
 }
 
-fn layer_query(layer: Layer, spans: const Span[:], text: const u8[:], kind: const u8[:],
+fn layer_source(layer: Layer, spans: const Span[:], text: const u8[:], revision: i64) -> Source {
+    Source {
+        language: layer.language, text: text[layer.start..layer.end],
+        revision: if layer.parent < 0 { revision } else { -1 }, base: layer.start, ranges: layer_ranges(layer,spans),
+        layer: layer.id, injected: layer.parent >= 0,
+    }
+}
+
+fn layer_query(layer: Layer, spans: const Span[:], text: const u8[:], kind: Kind,
                first: i64, past: i64, revision: i64, out: Capture[>..]&, newline: i64 = -1) -> bool {
     let a = max(first,layer.start);
     let b = min(past,layer.end);
-    if b < a { return false; }
-    return query_ranges(layer.language,text[layer.start..layer.end],kind,a-layer.start,b-layer.start,
-                        out,if layer.parent < 0 { revision } else { -1 },
-                        layer_ranges(layer,spans),layer.start,newline,layer.id,layer.parent >= 0);
+    let source = layer_source(layer,spans,text,revision);
+    b >= a && captures_of(source,kind,a-layer.start,b-layer.start,out,newline)
 }
 
 // tree-house's injection query searches the first two lines of the
@@ -390,7 +396,7 @@ fn query_injections(layer: Layer, spans: const Span[:], text: const u8[:],
                     first: i64, past: i64, revision: i64, results: Capture[>..]&) -> bool,bool {
     var from = max(first,layer.start);
     var to = min(past,layer.end);
-    if !layer_query(layer,spans,text,"injections",from,to,revision,results) { return false,false; }
+    if !layer_query(layer,spans,text,Kind.Injections,from,to,revision,results) { return false,false; }
     var expanded = false;
     while true {
         var a = from;
@@ -410,17 +416,37 @@ fn query_injections(layer: Layer, spans: const Span[:], text: const u8[:],
         }
         if a == from && b == to { return true,combined; }
         results.clear();
-        if !layer_query(layer,spans,text,"injections",a,b,revision,results) {
+        if !layer_query(layer,spans,text,Kind.Injections,a,b,revision,results) {
             // Recover the narrower matches and their child ranges if the
             // wider response could not fit in the query buffer.
             results.clear();
-            return layer_query(layer,spans,text,"injections",from,to,revision,results),false;
+            return layer_query(layer,spans,text,Kind.Injections,from,to,revision,results),false;
         }
         if combined { return true,true; }
         expanded = true;
         from = a;
         to = b;
     }
+}
+
+fn push_root(out: Layer[>..]&, language: i64, text: const u8[:], revision: i64) {
+    let root = Layer { language: language, start: 0, end: text.len, .. };
+    out.push(root);
+    out[out.len-1].id = layer_identity(root,no_ranges,revision);
+}
+
+// Append the children of a layer that are visible in a part of it, also those
+// without a parser. Return the part that was searched in the end: patterns
+// with injection.combined need the whole layer.
+fn find_children(stack: Layer[>..]&, parent: i64, spans: Span[>..]&, text: const u8[:],
+                 first: i64, past: i64, revision: i64) -> i64, i64, bool {
+    let layer = stack[parent];
+    var results: Capture[>..] = [];
+    let ok,combined = query_injections(layer,spans,text,first,past,revision,results);
+    let from = if combined { layer.start } else { first };
+    let until = if combined { layer.end } else { past };
+    if ok { let _ = add_children(parent,text,results,stack,spans,from,until,true,layer_limits(),revision); }
+    return from,until,ok;
 }
 
 fn indexed_layers(index: InjectionIndex&, language: i64, text: const u8[:],
@@ -430,8 +456,7 @@ fn indexed_layers(index: InjectionIndex&, language: i64, text: const u8[:],
     if parser_for(language,parser_role(revision),revision) < 0 { return false; }
     // Even callers without a persistent revision reuse the tree across
     // related queries of this layer stack.
-    out.push(Layer { language: language, start: 0, end: text.len, .. });
-    out[0].id = layer_identity(out[0],spans,revision);
+    push_root(out,language,text,revision);
     let limits = layer_limits();
     var i = if indexed_children(index,revision,first,past,out,spans) { 1 } else { 0 };
     var results: Capture[>..] = [];

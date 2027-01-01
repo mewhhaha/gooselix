@@ -17,6 +17,8 @@
 // - Bit 31 of the range count marks an extract from a larger document. The
 //   byte where it starts follows the source. All other offsets, in both
 //   directions, count from the start of the extract.
+// - Instead of a query, slot 15 has a question about many ranges. Its first
+//   numbers are the motion, both brackets and a count, see motions.goose.
 // - Slot zero asks for nodes. Bit 31 of its last byte asks for the branch
 //   at the first byte instead. The other bits then limit the siblings on
 //   each side, with zero for all.
@@ -27,6 +29,7 @@ import std;
 import os;
 import platform.linux;
 import platform.worker;
+import tree_sitter.motions;
 import tree_sitter.parser;
 import tree_sitter.query_analysis;
 import tree_sitter.query_cursor;
@@ -49,6 +52,7 @@ const HIGH = 0x80000000;
 const HIGHLIGHTS = 1;
 const INDENT_CHILDREN = 4;
 const RAINBOWS = 7;
+const MOTION_SLOT = 15;
 
 const OK = 0;
 const NO_TREE = 1;
@@ -620,7 +624,9 @@ fn answer(layered: bool&, given: const u8[:] = "") -> bool {
         if !unchanged { parse_text(ranges); }
     }
     var status = OK;
-    if request[4] > 0 {
+    if slot == MOTION_SLOT {
+        if !answer_question(request[4] / 4) { return false; }
+    } else if request[4] > 0 {
         let result, open = receive_query(slot, request[4]);
         if !open { return false; }
         status = result;
@@ -629,6 +635,7 @@ fn answer(layered: bool&, given: const u8[:] = "") -> bool {
     if status == OK {
         if slot == 0 && past >= HIGH { put_branch(first + origin, past - HIGH); }
         else if slot == 0 { put_nodes(first + origin, past + origin); }
+        else if slot == MOTION_SLOT {}
         else if !queries.present[slot] { status = BAD_QUERY; }
         else {
             put_captures(slot, first + origin, past + origin);

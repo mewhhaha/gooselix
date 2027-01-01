@@ -117,7 +117,7 @@ fn hurry() { limit_ns = 0; }
 
 fn impatient() { patient = false; }
 
-fn request_key(parts: const i64[:], ranges: const Span[:]) -> i64 {
+fn request_key(parts: const i64[:], ranges: const Span[:], question: const u8[:] = "") -> i64 {
     var hash: u64 = 14695981039346656037;
     hash = (hash ^ (generation as u64))*1099511628211;
     for n in parts { hash = (hash ^ (n as! u64))*1099511628211; hash = hash ^ (hash >> 29); }
@@ -126,6 +126,7 @@ fn request_key(parts: const i64[:], ranges: const Span[:]) -> i64 {
         hash = (hash ^ (span.end as u64))*1099511628211;
         hash = hash ^ (hash >> 29);
     }
+    for byte in question { hash = (hash ^ byte)*1099511628211; }
     // Zero stands for a request without a key.
     (hash >> 2) as i64 + 1
 }

@@ -22,14 +22,12 @@ fn select_object(e: Editor&, ch: i64, around: bool, n: i64) {
         hx::textobject_paragraphs(active_text(e),e.ranges,around,n,e.docs[e.doc].revision);
     } else if ch == 't' || ch == 'f' || ch == 'a' || ch == 'c' || ch == 'T' || ch == 'e' || ch == 'x' {
         if syntax {
-            for &r in e.ranges { r = hx::textobject_syntax(active_text(e),r,ch,around,e.docs[e.doc].revision); }
+            hx::textobject_syntax(active_text(e),e.ranges,ch,around,e.docs[e.doc].revision);
         }
     } else if ch == 'm' || ch >= 128 || !hx::char_is_word(ch) || ch == '_' {
         let code = if ch == 'm' { -1 } else { ch };
         if syntax {
-            for &r in e.ranges {
-                r = hx::textobject_pair_syntax(active_text(e),r,code,around,n,e.docs[e.doc].revision);
-            }
+            hx::textobject_pair_syntax(active_text(e),e.ranges,code,around,n,e.docs[e.doc].revision);
         } else { hx::textobject_pairs(active_text(e),e.ranges,code,around,n); }
     }
     normalize(e);
@@ -99,64 +97,69 @@ fn surround(e: Editor&, cmd: const u8[:], ch: i64, target: i64 = -1) {
     exit_select(e);
 }
 
-fn object_key(name: const u8[:]) -> i64 {
-    if name == "function" { return 'f'; }
-    if name == "class" { return 't'; }
-    if name == "comment" { return 'c'; }
-    if name == "parameter" { return 'a'; }
-    if name == "test" { return 'T'; }
-    if name == "entry" { return 'e'; }
-    if name == "xml_element" { return 'x'; }
-    return -1;
+fn object_key(name: const u8[:]) -> i64, bool {
+    if name == "function" { return 'f', true; }
+    if name == "class" { return 't', true; }
+    if name == "comment" { return 'c', true; }
+    if name == "parameter" { return 'a', true; }
+    if name == "test" { return 'T', true; }
+    if name == "entry" { return 'e', true; }
+    if name == "xml_element" { return 'x', true; }
+    return 0, false;
+}
+
+fn expand_selection(e: Editor&) {
+    var original: hx::Range[>..] = [];
+    original.append(e.ranges);
+    hx::expand_selection(active_text(e), e.ranges, e.docs[e.doc].revision);
+    if original[..] != e.ranges[..] { remember_expansion(e, original, e.primary); }
+}
+
+fn goto_object(e: Editor&, ch: i64, delta: i64) {
+    push_jump(e);
+    var found: hx::Range[>..] = [];
+    found.append(e.ranges);
+    hx::goto_object(active_text(e), found, ch, delta, e.docs[e.doc].revision);
+    for &r, i in e.ranges {
+        let next = found[i];
+        r = if e.mode != Mode.Select { hx::with_direction(next, delta > 0) }
+            else { hx::range(r.anchor, if next.head < r.anchor { next.anchor } else { next.head }) };
+    }
+}
+
+fn is_parent_motion(cmd: const u8[:]) -> bool {
+    (starts_with(cmd, "move_parent_node_") || starts_with(cmd, "extend_parent_node_")) &&
+        (ends_with(cmd, "_start") || ends_with(cmd, "_end"))
 }
 
 fn syntax_command(e: Editor&, cmd: const u8[:]) -> bool {
     let syntax = has_syntax(e.docs[e.doc]);
-    let extend = e.mode == Mode.Select;
+    let revision = e.docs[e.doc].revision;
     if cmd == "match_brackets" {
-        if syntax {
-            for &r in e.ranges {
-                let pos = hx::cursor(active_text(e),r);
-                let dest = hx::find_matching_bracket_fuzzy(active_text(e),pos,e.docs[e.doc].revision);
-                if dest >= 0 { r = hx::put_cursor(active_text(e),r,dest,extend); }
-            }
-        } else { hx::match_brackets_plaintext(active_text(e),e.ranges,extend); }
-    } else if cmd == "move_parent_node_end" || cmd == "extend_parent_node_end" ||
-              cmd == "move_parent_node_start" || cmd == "extend_parent_node_start" ||
-              (cmd == "smart_tab" && tab_jumps(e)) {
+        let extend = e.mode == Mode.Select;
+        if syntax { hx::match_brackets(active_text(e), e.ranges, extend, revision); }
+        else { hx::match_brackets_plaintext(active_text(e), e.ranges, extend); }
+    } else if is_parent_motion(cmd) || (cmd == "smart_tab" && tab_jumps(e)) {
         if !syntax { return true; }
-        for &r in e.ranges {
-            r = hx::move_parent_node_end(active_text(e),r,!ends_with(cmd,"start"),starts_with(cmd,"extend"),e.docs[e.doc].revision);
-        }
+        hx::move_parent_node_end(active_text(e), e.ranges, !ends_with(cmd, "start"), starts_with(cmd, "extend"), revision);
     } else if cmd == "select_all_children" || cmd == "select_all_siblings" {
         if !syntax { return true; }
-        hx::select_children(active_text(e),e.ranges,e.primary,cmd == "select_all_siblings",e.docs[e.doc].revision);
-    } else if cmd == "expand_selection" || cmd == "shrink_selection" ||
-              cmd == "select_next_sibling" || cmd == "select_prev_sibling" {
-        if cmd == "shrink_selection" && restore_expansion(e) { return true; }
+        hx::select_children(active_text(e), e.ranges, e.primary, cmd == "select_all_siblings", revision);
+    } else if cmd == "select_next_sibling" || cmd == "select_prev_sibling" {
         if !syntax { return true; }
-        var original: hx::Range[>..] = [];
-        if cmd == "expand_selection" { original.append(e.ranges); }
-        for &r in e.ranges {
-            if cmd == "expand_selection" { r = hx::expand_selection(active_text(e),r,e.docs[e.doc].revision); }
-            else if cmd == "shrink_selection" { r = hx::shrink_selection(active_text(e),r,e.docs[e.doc].revision); }
-            else { r = hx::select_sibling(active_text(e),r,cmd == "select_next_sibling",e.docs[e.doc].revision); }
-        }
-        if original.len > 0 && original[..] != e.ranges[..] {
-            remember_expansion(e,original,e.primary);
-        }
-    } else if starts_with(cmd,"goto_next_") || starts_with(cmd,"goto_prev_") {
-        let code = object_key(cmd[10..]);
-        if code < 0 { return false; }
-        if !syntax { message(e,"Syntax-tree is not available in current buffer"); return true; }
-        push_jump(e);
-        let delta = if starts_with(cmd,"goto_next_") { count(e) } else { -count(e) };
-        for &r in e.ranges {
-            let next = hx::goto_object(active_text(e),r,code,delta,e.docs[e.doc].revision);
-            if extend { r = hx::range(r.anchor,if next.head < r.anchor { next.anchor } else { next.head }); }
-            else { r = hx::with_direction(next,delta > 0); }
-        }
+        hx::select_sibling(active_text(e), e.ranges, cmd == "select_next_sibling", revision);
+    } else if cmd == "expand_selection" {
+        if !syntax { return true; }
+        expand_selection(e);
+    } else if cmd == "shrink_selection" {
+        if restore_expansion(e) || !syntax { return true; }
+        hx::shrink_selection(active_text(e), e.ranges, revision);
+    } else if starts_with(cmd, "goto_next_") || starts_with(cmd, "goto_prev_") {
+        let ch, known = object_key(cmd[10..]);
+        guard known else { return false; }
+        if !syntax { message(e, "Syntax-tree is not available in current buffer"); return true; }
+        goto_object(e, ch, if starts_with(cmd, "goto_next_") { count(e) } else { -count(e) });
     } else { return false; }
     normalize(e);
-    return true;
+    true
 }

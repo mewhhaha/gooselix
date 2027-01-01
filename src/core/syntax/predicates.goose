@@ -6,6 +6,7 @@ import std;
 import core.syntax;
 import core.line_ending;
 import platform.linux;
+import core.syntax.query;
 import core.syntax.transport;
 import core.search.matcher;
 import core.search.compiler;
@@ -193,9 +194,9 @@ fn metadata(r: Read&, names: const u8[:][>..]&, patterns: Pattern[>..]&, steps: 
 
 fn matches(text: const u8[:], names: const u8[:][>..]&, patterns: Pattern[>..]&,
            raw: RawCapture[>..]&, groups: Group[>..]&, order: i64[>..]&,
-           kind: const u8[:], base: i64, newline: i64 = -1) -> bool {
-    let parents = kind == "rainbows";
-    let ranked = kind == "highlights" || parents;
+           kind: Kind, base: i64, newline: i64 = -1) -> bool {
+    let parents = kind == Kind.Rainbows;
+    let ranked = kind == Kind.Highlights || parents;
     children.clear();
     var steps: Step[>..] = [];
     var r = Read {};
@@ -238,7 +239,7 @@ fn matches(text: const u8[:], names: const u8[:][>..]&, patterns: Pattern[>..]&,
                 item.parent_start = number(r)+base;
                 item.parent_subtree = number(r);
             }
-            if kind == "injections" {
+            if kind == Kind.Injections {
                 let length = number(r);
                 if length > 1000000 || length > child_limit-children.len { return false; }
                 for _ in length {
@@ -255,6 +256,6 @@ fn matches(text: const u8[:], names: const u8[:][>..]&, patterns: Pattern[>..]&,
         patterns[id].tail = groups.len - 1;
     }
     if r.failed { return false; }
-    apply_predicates(text,raw,groups,patterns,steps,kind == "indents",newline);
+    apply_predicates(text,raw,groups,patterns,steps,kind == Kind.Indents,newline);
     true
 }
