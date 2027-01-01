@@ -478,7 +478,7 @@ fn begin_frame(f: Frame&, cols: i64, rows: i64, theme_name: const u8[:], preview
     let width = clamp(cols, 0, 65535);
     let bounds = rect(0, 0, width, min(rows, 1048576 / max(1, width)));
     if bounds != f.bounds { f.force_clear = true; f.bounds = bounds; }
-    let name = requested_theme(theme_name);
+    let name = requested_theme(theme_name,preview);
     if f.theme.name.len == 0 || protocol.reread || f.requested != name || f.protocol_epoch != protocol.epoch {
         f.requested.clear();
         if name.len <= f.requested.cap { f.requested.append(name); }

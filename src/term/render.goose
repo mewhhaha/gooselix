@@ -233,6 +233,8 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
         tui::invalidate(f);
         e.redraw = false;
     }
+    // Choosing or loading a theme ends the preview of another one.
+    if tui::protocol.reread { e.prompt_theme.clear(); }
     let preview = e.prompt_theme.len > 0;
     tui::begin_frame(f,cols,rows,if preview { e.prompt_theme[..] } else { e.config.theme[..] },preview);
     // Application::new aligns the focused view with the real terminal

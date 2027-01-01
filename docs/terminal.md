@@ -678,8 +678,8 @@ theme = { dark = "ayu_dark", light = "ayu_light", fallback = "default" }
 ```
 
 The optional `fallback` is used until the terminal reports a preference.
-Without a fallback the dark theme is used. A manual `:theme NAME` override
-keeps the selected theme across later preference changes.
+Without a fallback the dark theme is used. `:theme NAME` replaces an adaptive
+theme until the terminal reports another preference.
 
 The backend checks environment variables, terminfo extension names and
 terminal reports for RGB colors and extended underline styles. The options

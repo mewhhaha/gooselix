@@ -83,7 +83,7 @@ fn set_theme(e: Editor&, name: const u8[:], specified: bool, preview: bool) {
     } else {
         e.config.theme.clear();
         e.config.theme.append(name);
-        tui::constant_theme(e.config.view);
+        tui::protocol.chosen = true;
         tui::protocol.reread = true;
         e.redraw = true;
     }
