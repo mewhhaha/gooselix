@@ -25,7 +25,7 @@ root struct Result {
     show_document: bool = false, take_focus: bool = false, external: bool = false,
     show_provider: i64 = 0, show_id: u8[>..] = [],
     // A negative row keeps the selection that the view already has.
-    row: i64 = 0, col: i64 = 0, split: i64 = 0, center: bool = false,
+    row: i64 = 0, col: i64 = 0, split: i64 = 0, center: bool = false, stack_frame: bool = false,
     completion: bool = false, error: bool = false, push_jump: bool = false, show_diagnostic: bool = false,
     edits: Edit[>..] = [],
     // A WorkspaceEdit and the server whose position encoding it uses.
@@ -69,6 +69,7 @@ fn clear_result() {
     result.preview = false;
     result.path.clear();
     result.url.clear();
+    result.stack_frame = false;
     result.show_document = false;
     result.take_focus = false;
     result.external = false;

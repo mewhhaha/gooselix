@@ -5,8 +5,13 @@ import dap.stack;
 
 namespace msg = dap_types;
 
+// Once a session has ended, only these events have something left to report.
+fn outlives_session(name: const u8[:]) -> bool {
+    name == msg::Output || name == msg::Breakpoint || name == msg::Exited
+}
+
 fn dispatch_event(name: const u8[:], body: json::WireNode?) {
-    if session().stage == Stage.Ending { return; }
+    if session().stage == Stage.Ending || (!running() && !outlives_session(name)) { return; }
     let tag,optional = dap_wire::event_type(name);
     if !dap_wire::decode(tag,body,optional) { return; }
     if name == msg::Initialized {
@@ -59,10 +64,10 @@ fn dispatch_event(name: const u8[:], body: json::WireNode?) {
         svc::status(line);
     } else if name == msg::Capabilities {
         capabilities(json::member(body, "capabilities"));
-    } else if name == msg::Breakpoint && active() {
+    } else if name == msg::Breakpoint {
         breakpoint_event(body);
     } else if name == msg::Exited {
-        resume();
+        if running() { resume(); }
         let code,_ = json::as_u64(json::member(body,"exitCode"));
         if code != 0 {
             var message: u8[>..] = [];
@@ -191,7 +196,30 @@ fn dispatch_response(meta: rpc::Request, body: json::WireNode?) {
         if !session().manual_termination {
             svc::status("Terminated debugging session and disconnected debugger.");
         }
-        reset();
+        finish_session();
+    }
+}
+
+// The commands that still wait for an answer learn that none will come, and
+// the events that arrived behind the terminated event are handled.
+fn finish_session() {
+    var lost = false;
+    for meta in rpc::pending(wire()) { if callback(meta) { lost = true; } }
+    var bytes: u8[>..] = [];
+    var rows: Field[>..] = [];
+    take_postponed(bytes, rows);
+    reset();
+    for row in rows { dispatch_late(field(bytes, row)); }
+    if lost { svc::status(STREAM_CLOSED, event::Severity.Error); }
+}
+
+fn dispatch_late(bytes: const u8[:]) {
+    var parsed: json::WireNode[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, _ = json::parse(bytes, parsed, decoded);
+    json::order_objects(parsed);
+    if rpc::string(root, "type") == "event" {
+        dispatch_event(rpc::string(root, "event"), json::member(root, "body"));
     }
 }
 
@@ -226,14 +254,18 @@ fn dispatch(bytes: const u8[:]) {
     }
 }
 
-fn replay_postponed() {
-    if session().disconnecting || session().postponed_rows.len == 0 { return; }
-    var bytes: u8[>..] = [];
-    var rows: Field[>..] = [];
+fn take_postponed(bytes: u8[>..]&, rows: Field[>..]&) {
     bytes.append(svc_pool::bytes(session().postponed));
     rows.append(svc_pool::view(field_pool, session().postponed_rows));
     svc_pool::release(svc_pool::byte_pool, session().postponed);
     svc_pool::release(field_pool, session().postponed_rows);
+}
+
+fn replay_postponed() {
+    if session().disconnecting || session().postponed_rows.len == 0 { return; }
+    var bytes: u8[>..] = [];
+    var rows: Field[>..] = [];
+    take_postponed(bytes, rows);
     for row in rows { if running() { dispatch(field(bytes, row)); } }
 }
 

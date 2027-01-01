@@ -49,6 +49,11 @@ fn service_jump(e: Editor&, file: const u8[:], row: i64, col: i64) -> bool {
     e.picker_split = 0;
     if load_document(e,file) < 0 {
         var reason: u8[>..] = [];
+        if svc::result.stack_frame {
+            format(reason,"Unable to jump to stack frame: ",e.status);
+            fail(e,reason);
+            return false;
+        }
         let meta = path::metadata(file);
         if meta.exists && !path::regular(meta) { reason.append("IrregularFile"); }
         else { reason.append(e.status); }
