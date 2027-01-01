@@ -501,4 +501,22 @@ clipboard-provider.custom.paste-primary = { command = "tee", args = ["prim"] }
         b":theme good\r", b"j", b":theme bad\r", b":config-reload\r",
         b":theme\r", b" f", b"a.json", ESC, themes={"bad": '"ui.text" = "white"\n', "good": GOOD_THEME},
         theme="bad"),
+    "closing after a failed save": case(
+        b":vnew\rihey" + ESC, b":wq\r", b":bn\r", b"ix" + ESC, b":x\r", b":vs\r", b":wq!\r", b":o b.txt\r",
+        b":bc docs//readme.txt b.txt/\r", b":o docs/readme.txt\r", b":bc docs/./readme.txt\r", b":bn\r", b"ix" + ESC,
+        b":x!\r"),
+    "closing during a slow save": case(
+        b"ihey" + ESC, b":w\r", b":q\r", b":x\r", size=(12, 80), args=["a.slow"], files={"a.slow": b"text\n"},
+        languages="""[[language]]
+name = "slow"
+scope = "source.slow"
+file-types = ["slow"]
+auto-format = true
+formatter = { command = "sh", args = ["-c", "sleep 2; tr a-z A-Z"] }
+"""),
+    "a second shell popup": case(
+        b":sh printf ':'\r", b"2j2l", b":sh printf ': :'\r", b"l", b":sh printf ': : :'\r", b"k", ESC),
+    "moves and reloads": case(
+        b":mv b.txt/\r", b":mv ./docs/.\r", b":mv! z/.\r", b":sh python3 -c \"import os; os.remove('z'); os.mkdir('z')\"\r",
+        b":rl\r", b":rla\r"),
 }

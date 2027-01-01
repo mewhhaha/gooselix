@@ -23,6 +23,7 @@ import term.config;
 import term.keymap;
 import term.commands.registry;
 import term.commands.signature;
+import term.input;
 import term.commands.options;
 import term.commands.edit;
 import term.commands.movement;
@@ -46,6 +47,7 @@ fn show_popup(e: Editor&, title: const u8[:], body: const u8[:]) {
     e.popup.clear();
     e.popup.append(body);
     e.popup_offset = 0;
+    e.popup_fresh = persistent_popup(e);
     e.popup_over = e.picker.len > 0 || e.prompt_kind.len > 0;
     svc::cover_questions(false,true);
 }

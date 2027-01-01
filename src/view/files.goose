@@ -193,6 +193,7 @@ fn reload(e: Editor&) -> bool {
         fail(e,msg);
         return false;
     }
+    if path::directory(meta) { fail(e,disk::DIRECTORY); return false; }
     var text: u8[>..] = [];
     var name: u8[>..] = [];
     var bom = false;
@@ -441,6 +442,7 @@ fn wait_for_saves(e: Editor&, id: i64 = -1, name: const u8[:] = "", renames: boo
     // the last matching job, leaving unrelated later requests queued.
     var limit = 0;
     for request,i in e.preparing {
+        if request.manual { continue; }
         if renames && (!request.explicit || request.name == e.docs[request.doc].path) { continue; }
         if (id < 0 && name.len == 0) || id == request.doc || (name.len > 0 && name == request.name) { limit = i+1; }
     }
@@ -490,7 +492,18 @@ fn format_document(e: Editor&) -> bool {
 fn save(e: Editor&, file: const u8[:], force: bool, format_on_save: bool = true, code_actions: bool = true,
         background: bool = false, command: const u8[:] = "", supplied: bool = false) -> bool {
     let async = background && e.async_writes;
-    if !wait_for_saves(e,if async { e.doc } else { -1 }) && !force { return false; }
+    // An earlier save that fails does not stop this one. A command that waits
+    // for both reports the first failure.
+    var earlier: u8[>..] = [];
+    if !wait_for_saves(e,if async { e.doc } else { -1 }) && !async { earlier.append(e.status); }
+    let ok = start_save(e,file,force,format_on_save,code_actions,async,command,supplied);
+    if earlier.len == 0 { return ok; }
+    fail(e,earlier);
+    return false;
+}
+
+fn start_save(e: Editor&, file: const u8[:], force: bool, format_on_save: bool, code_actions: bool,
+              async: bool, command: const u8[:], supplied: bool) -> bool {
     // Helix normalizes the current revision before submitting a save,
     // even if the destination check or a deferred formatter then fails.
     normalize_write(e);
@@ -523,7 +536,7 @@ fn save(e: Editor&, file: const u8[:], force: bool, format_on_save: bool = true,
         else { fail(e,"Path is read only"); }
         return false;
     }
-    if !wait_for_saves(e,-1,name) && !force { return false; }
+    let _ = wait_for_saves(e,-1,name);
     let id = document_id(e,name);
     if id >= 0 && id != e.doc { fail(e,"A buffer for this file is already open"); return false; }
     let doc = e.docs[e.doc];
@@ -619,7 +632,7 @@ fn move_file(e: Editor&, dest: const u8[:], force: bool) -> bool {
             if contains(dir,0) {
                 return move_error(e,force,if force { path::UNEXPECTED_NUL } else { MISSING_MOVE_PARENT });
             }
-            if !force && (path::basename(dest) == dest || !path::metadata(dir).exists) {
+            if !force && (path::single_component(dest) || !path::metadata(dir).exists) {
                 return move_error(e,force,MISSING_MOVE_PARENT);
             }
         }
@@ -640,7 +653,7 @@ fn move_file(e: Editor&, dest: const u8[:], force: bool) -> bool {
         if parent.exists && !path::directory(parent) {
             return move_error(e,force,"Could not move file: Not a directory (os error 20)");
         }
-        let missing = (!directory && path::basename(dest) == dest) || !parent.exists;
+        let missing = (!directory && path::single_component(dest)) || !parent.exists;
         if missing {
             if !force { return move_error(e,false,MISSING_MOVE_PARENT); }
             let rc = path::mkdir_all_result(dir);

@@ -294,6 +294,7 @@ root struct Editor {
     popup: u8[>..] = [],
     popup_offset: i64 = 0,
     popup_over: bool = false,
+    popup_fresh: bool = false,
     question_page: i64 = 10,
     request: u8[>..] = [],
     request_arg: u8[>..] = [],

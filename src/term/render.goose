@@ -173,6 +173,8 @@ fn render_questions(e: Editor&, f: tui::Frame&, level: i64) {
 fn render_popup(e: Editor&, f: tui::Frame&, anchor: tui::Cursor) {
     let actual = f.cursor;
     f.cursor = anchor;
+    // A new popup takes the place of an open one at its own position.
+    if e.popup_fresh { f.popup_anchor = tui::Cursor {}; e.popup_fresh = false; }
     if e.popup_title == "Signature help" {
         let a,b = svc::signature_parameter();
         let index,count = svc::signature_index();
