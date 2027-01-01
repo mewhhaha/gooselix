@@ -392,8 +392,19 @@ fn collect(p: Parser&) -> Arrival {
         }
         p.asked.got += n;
         if p.asked.size > limit || p.asked.got > p.asked.size { return Arrival.Broken; }
-        if p.asked.got == p.asked.size { return Arrival.Complete; }
+        if p.asked.got < p.asked.size { continue; }
+        let status = path::number(arrived,first_piece(p.handle),4);
+        if status < tsworker::EARLY { return Arrival.Complete; }
+        if status-tsworker::EARLY >= KINDS.len { return Arrival.Broken; }
+        keep_early(p,KINDS[status-tsworker::EARLY]);
+        p.asked.size = 0;
+        p.asked.got = 0;
     }
+}
+
+fn first_piece(handle: i64) -> i64 {
+    for piece in pieces { if piece.handle == handle { return piece.start; } }
+    0
 }
 
 // Move the parts of a reply into REPLY.
@@ -606,8 +617,9 @@ fn request(source: const Source&, ask: Ask, question: const u8[:] = "") -> bool 
             return false;
         }
     }
+    let early = if delivery.mode == Transfer.Whole && shows_early(source) { visible } else { Early {} };
     var header: u8[>..] = [];
-    for n in [id,first,past] { put_u32(header,n); }
+    for n in [if early.past > 0 { HIGH_BIT+id } else { id },first,past] { put_u32(header,n); }
     var rest: u8[>..] = [];
     var sent = text[..0];
     match delivery.mode {
@@ -627,6 +639,7 @@ fn request(source: const Source&, ask: Ask, question: const u8[:] = "") -> bool 
             sent = text;
             for n in [text.len,payload.len] { put_u32(header,n); }
             if !put_ranges(header,rest,source) { return false; }
+            if early.past > 0 { put_early_look(rest,source.language,early); }
         },
     }
     rest.append(payload);
@@ -648,12 +661,28 @@ fn request(source: const Source&, ask: Ask, question: const u8[:] = "") -> bool 
     }
     p.layer_id = source.layer;
     p.revision = if source.ranges.len == 0 { source.revision } else { -1 };
-    p.asked = Question { key: key, slot: id, source: source.revision, since: clock_ns() };
+    p.asked = Question { key: key, slot: id, source: source.revision, since: clock_ns(), early: early, .. };
     let arrival = await_reply(p);
     if arrival == Arrival.Waiting { return false; }
     ok = finish(p,arrival);
     if ok && key != 0 { keep_reply(key); }
     ok
+}
+
+// Whether a frame needs colors long before the parser reaches the end.
+fn shows_early(source: const Source&) -> bool {
+    patient && !source.injected && source.ranges.len == 0 && visible.past > 0 &&
+    source.text.len > max(EARLY_SIZE,2*visible.past)
+}
+
+fn put_early_look(out: u8[>..]&, language: i64, early: Early) {
+    var queries: u8[>..] = [];
+    let name = syntax::language_name(language);
+    let _ = read_query(name,Kind.Highlights,queries);
+    let split = queries.len;
+    let _ = read_query(name,Kind.Locals,queries);
+    for n in [early.from,early.first,early.past,split,queries.len-split] { put_u32(out,n); }
+    out.append(queries);
 }
 
 // What a worker needs to know about the text: nothing if it has parsed it

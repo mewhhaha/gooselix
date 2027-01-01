@@ -62,7 +62,11 @@ fn append_capture(out: Capture[>..]&, name: const u8[:], start: i64, end: i64,
 }
 
 fn captures_of(source: const Source&, kind: Kind, first: i64, past: i64, out: Capture[>..]&, newline: i64 = -1) -> bool {
-    if !request(source,Ask.Captures { kind: kind, first: first, past: past }) { return false; }
+    request(source,Ask.Captures { kind: kind, first: first, past: past }) && read_captures(source,kind,out,newline)
+}
+
+// Read the captures in the latest reply.
+fn read_captures(source: const Source&, kind: Kind, out: Capture[>..]&, newline: i64 = -1) -> bool {
     let base = source.base;
     var names: const u8[:][>..] = [];
     var patterns: Pattern[>..] = [];

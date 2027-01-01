@@ -19,10 +19,15 @@
 //   directions, count from the start of the extract.
 // - Instead of a query, slot 15 has a question about many ranges. Its first
 //   numbers are the motion, both brackets and a count, see motions.goose.
+// - Bit 31 of the slot asks for an early look at the captures of highlights
+//   and local variables in a part of the text, before all of it is parsed.
+//   The first byte for the locals, both ends of that part, and the lengths
+//   of both queries precede the queries themselves and the one of the slot.
 // - Slot zero asks for nodes. Bit 31 of its last byte asks for the branch
 //   at the first byte instead. The other bits then limit the siblings on
 //   each side, with zero for all.
-// Each reply is a status, a byte count and that many bytes of records.
+// Each reply is a status, a byte count and that many bytes of records. Early
+// looks come first, if there are any. Their status is EARLY plus the slot.
 namespace tsworker;
 
 import std;
@@ -53,6 +58,7 @@ const HIGH = 0x80000000;
 
 const HIGHLIGHTS = 1;
 const INJECTIONS = 4;
+const LOCALS = 6;
 const RAINBOWS = 7;
 const MOTION_SLOT = 15;
 
@@ -60,6 +66,10 @@ const OK = 0;
 const NO_TREE = 1;
 const BAD_QUERY = 2;
 const TOO_LARGE = 3;
+const EARLY = 256;
+// The parser reads this much more before an early look, since what is around
+// a word can decide its color.
+const EARLY_MARGIN = 8192;
 
 var lang = language::Language {};
 var forest = sitter::Forest {};
@@ -177,7 +187,7 @@ fn measure(start: sitter::Point, bytes: const u8[:]) -> sitter::Point {
 
 // Parse the text again, reusing what an edited tree still has in common
 // with it. A parse that takes too long leaves no tree.
-fn parse_text(ranges: const sitter::Range[:]) {
+fn parse_text(ranges: const sitter::Range[:], early: EarlyLook = EarlyLook {}) {
     let now = clock_ns();
     var source = sitter::Source {
         head: text[..head], tail: text[text.len - tail..], origin: origin,
@@ -186,7 +196,12 @@ fn parse_text(ranges: const sitter::Range[:]) {
     };
     var result = sitter::Tree {};
     let old: const sitter::Tree? = if tree.root != 0 { &tree } else { null };
-    let ok = sitter::parse(forest, lang, source, ranges, old, result);
+    let pause_at = if early.past > 0 { early.past + EARLY_MARGIN } else { MAX_SOURCE };
+    let ok = sitter::parse(forest, lang, source, ranges, old, result, pause_at as u32) {
+        tree.root = result.root;
+        send_early_look(early);
+        tree.root = 0;
+    };
     sitter::delete_tree(forest, tree);
     if !ok { return; }
     tree.root = result.root;
@@ -712,6 +727,40 @@ fn find_combined(q: const query::Query&, known: i64) {
     }
 }
 
+// ---- early looks ---------------------------------------------------------
+
+struct EarlyLook { from: i64 = 0, first: i64 = 0, past: i64 = 0 }
+
+// Take a request for an early look and prepare its queries. One that fails
+// will fail again when the editor asks for all of it.
+fn receive_early_look(early: EarlyLook&) -> bool {
+    var numbers: i64[5] = [0; 5];
+    if !receive_numbers(numbers[..]) { return false; }
+    early = EarlyLook { from: numbers[0], first: numbers[1], past: numbers[2] };
+    if early.from > early.first || early.first > early.past || early.past > head { return false; }
+    for slot, i in [HIGHLIGHTS, LOCALS] {
+        if numbers[3 + i] == 0 { continue; }
+        let _, open = receive_query(slot, numbers[3 + i]);
+        if !open { return false; }
+        save_query();
+    }
+    reply.clear();
+    true
+}
+
+fn send_early_look(early: EarlyLook) {
+    // The editor draws once it has the highlights.
+    for slot in [LOCALS, HIGHLIGHTS] {
+        if !queries.present[slot] { continue; }
+        reply.clear();
+        put_captures(slot, if slot == LOCALS { early.from } else { early.first }, early.past);
+        if !full && !cursor.timed_out { let _ = send_reply(EARLY + slot); }
+        full = false;
+        cursor.timed_out = false;
+    }
+    reply.clear();
+}
+
 // ---- main loop -----------------------------------------------------------
 
 // Where the grammar came from, if its compiled queries should be kept.
@@ -744,7 +793,7 @@ fn receive_query(slot: i64, size: i64) -> i64, bool {
 fn answer(layered: bool&, given: const u8[:] = "") -> bool {
     var request: i64[6] = [0; 6];
     if !receive_numbers(request[..]) { return false; }
-    let slot = request[0];
+    let slot = request[0] & ~HIGH;
     let first = request[1];
     let past = request[2];
     let size = request[3];
@@ -762,7 +811,9 @@ fn answer(layered: bool&, given: const u8[:] = "") -> bool {
         if size > MAX_SOURCE || !replace_text(size, given, unchanged) { return false; }
         if (layered || layers) && !receive_ranges(request[5], ranges) { return false; }
         layered = layers;
-        if !unchanged { parse_text(ranges); }
+        var early = EarlyLook {};
+        if request[0] >= HIGH && !receive_early_look(early) { return false; }
+        if !unchanged { parse_text(ranges, early); }
     }
     var status = OK;
     if slot == MOTION_SLOT {
@@ -788,11 +839,14 @@ fn answer(layered: bool&, given: const u8[:] = "") -> bool {
     if full || cursor.timed_out { reply.clear(); }
     cursor.timed_out = false;
     if !send_reply(status) { return false; }
-    if unsaved.name != 0 {
-        query::save(builder, unsaved);
-        unsaved = query::CacheKey {};
-    }
+    save_query();
     true
+}
+
+fn save_query() {
+    if unsaved.name == 0 { return; }
+    query::save(builder, unsaved);
+    unsaved = query::CacheKey {};
 }
 
 fn serve(fd: i64, source: const u8[:] = "") {

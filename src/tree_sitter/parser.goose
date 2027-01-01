@@ -210,19 +210,22 @@ fn resume_best_version(p: Parser&, given_cost: u32) -> u32 {
     min_cost
 }
 
-// Advance all versions in turn until one has reached the end.
-fn run_versions(p: Parser&) {
-    var last_position: u32 = 0;
+// Advance all versions in turn until one has reached the end. Returns false
+// if it stops after this position because there is only one version, without
+// an error. It can go on from there.
+fn run_versions(p: Parser&, pause_at: u32 = MAX_BYTE) -> bool {
     loop {
+        if pause_at < p.last_position && version_count(p.s) == 1 && is_active(p.s,0) &&
+           stack_error_cost(p.s,0) == 0 { return false; }
         var position: u32 = 0;
         var count = version_count(p.s);
         var version = 0;
         while version < count {
             while is_active(p.s,version) {
-                if !advance_version(p,version,count == 1) { return; }
+                if !advance_version(p,version,count == 1) { return true; }
                 position = stack_position(p.s,version).bytes;
-                if position > last_position || (version > 0 && position == last_position) {
-                    last_position = position;
+                if position > p.last_position || (version > 0 && position == p.last_position) {
+                    p.last_position = position;
                     break;
                 }
             }
@@ -234,12 +237,28 @@ fn run_versions(p: Parser&) {
         // tree. Balancing only changes subtrees without other owners.
         if p.finished != 0 && subtree_error_cost(p.f,p.finished) < min_cost {
             clear_stack(p.s,p.f);
-            return;
+            return true;
         }
         while p.difference < p.w.differences.len &&
               p.w.differences[p.difference].end_byte <= position { p.difference += 1; }
-        if count == 0 { return; }
+        if count == 0 { return true; }
     }
+}
+
+// What a single version has read so far, under a hidden root.
+fn unfinished_tree(p: Parser&) -> u64 {
+    var subtrees: u64[>..] = [];
+    var n .= p.s.nodes[p.s.heads[0].node];
+    while n.link_count > 0 {
+        let t = n.links[0].subtree;
+        if t != 0 {
+            retain(p.f,t);
+            subtrees.push(t);
+        }
+        n .= p.s.nodes[n.links[0].node];
+    }
+    reverse(subtrees[..]);
+    new_node(p.f,p.lang,language::END,subtrees,0)
 }
 
 // Repetitions come out of the parser as left-recursive chains. Make those
@@ -284,6 +303,13 @@ fn balance_chain(p: Parser&, t: u64) -> bool {
 // memory has run out, or an external scanner failed.
 fn parse(f: Forest&, lang: const language::Language&, source: Source&, ranges: const Range[:],
          old: const Tree?, out: Tree&) -> bool {
+    parse(f,lang,source,ranges,old,out,MAX_BYTE) {}
+}
+
+// The same, but calls F() once with a tree of what comes before some position
+// after `pause_at` in OUT. Constructs that are still open there are missing.
+fn parse<F>(f: Forest&, lang: const language::Language&, source: Source&, ranges: const Range[:],
+            old: const Tree?, out: Tree&, pause_at: u32) -> bool {
     out.ranges.clear();
     if ranges.len > 0 { out.ranges.append(ranges); }
     else { out.ranges.push(Range { end_byte: MAX_BYTE, end: Point { row: MAX_BYTE, column: MAX_BYTE }, .. }); }
@@ -304,7 +330,14 @@ fn parse(f: Forest&, lang: const language::Language&, source: Source&, ranges: c
         range_differences(old.ranges,out.ranges,scratch.differences);
         reset_reusable(old_nodes,f,tree_root(f,old));
     }
-    run_versions(p);
+    if !run_versions(p,pause_at) {
+        set_tree_root(f,out,unfinished_tree(p));
+        F();
+        release(f,tree_root(f,out));
+        free_slots(f,out.root,1);
+        out.root = 0;
+        let _ = run_versions(p);
+    }
     let ok = !p.cancelled && p.finished != 0 && balance_tree(p) && !source_expired(source);
 
     set_cached_token(p,0,0,0);

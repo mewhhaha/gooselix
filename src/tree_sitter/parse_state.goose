@@ -39,6 +39,7 @@ struct Parser {
     cache: TokenCache = TokenCache {},
     finished: u64 = 0,
     accept_count: i64 = 0,
+    last_position: u32 = 0,     // how far any version has come
     operations: i64 = 0,
     difference: i64 = 0,        // first of w.differences that still matters
     cancelled: bool = false,

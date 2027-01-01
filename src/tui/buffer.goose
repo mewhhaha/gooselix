@@ -48,6 +48,9 @@ struct Breakpoint {
     condition: bool, log: bool, frame_only: bool,
 }
 struct Highlight { start: i64, end: i64, style: Style, order: i64 = 0 }
+// In place of the left edge: these colors are not final and only serve until
+// the parser is done.
+const EARLY_COLORS = -2;
 // Only a nonnegative, globally unique document revision may be reused.
 // Matching both viewport boundaries also handles resizes and soft wrapping.
 struct HighlightSlot {

@@ -32,11 +32,24 @@ const SEND_NS = 50000000;
 struct Question {
     key: i64 = 0, slot: i64 = 0, source: i64 = -1, since: i64 = 0,
     size: i64 = 0, got: i64 = 0,    // bytes of the reply
+    early: Early = Early {},        // what it can show before the reply
 }
+
+// The lines that a frame draws of a long text that is new to its parser. Their
+// colors arrive ahead of the reply to the question. They are close to the
+// final ones, but constructs that end far below are missing.
+struct Early { from: i64 = 0, first: i64 = 0, past: i64 = 0 }
+
+// Below this size a parse takes no longer than a few milliseconds.
+const EARLY_SIZE = 65536;
+const EARLY_ABOVE = 16384;
 
 // Set in the process that draws on a terminal.
 var interactive: bool = false;
 var patient: bool = false;
+var visible: Early = Early {};
+// Early colors have arrived since this frame began.
+var early_arrived: bool = false;
 // A request did not get its reply in time. No others follow in this part
 // of the frame, and the frame needs to be drawn again.
 var stopped: bool = false;
@@ -61,6 +74,7 @@ fn begin_frame() {
     frame_serial += 1;
     pending = false;
     postponed = false;
+    early_arrived = false;
     waiting_since = 0;
     wasted_ns = 0;
 }
@@ -96,9 +110,11 @@ fn drop_replies(oldest: i64) {
 }
 
 // Every request until impatient() may leave its reply for a later frame.
-// The limit counts from the first request of the frame.
-fn be_patient(revision: i64, limit: i64) {
+// The limit counts from the first request of the frame. It draws these bytes
+// of a document, if any.
+fn be_patient(revision: i64, limit: i64, first: i64 = 0, past: i64 = 0) {
     stopped = false;
+    visible = early_look(first,past);
     // Only a revision tells replies about different text apart.
     if !interactive || revision < 0 { return; }
     if waiting_since == 0 { waiting_since = clock_ns(); }
@@ -116,6 +132,26 @@ fn postpone() {
 fn hurry() { limit_ns = 0; }
 
 fn impatient() { patient = false; }
+
+// Definitions of local variables can be somewhat above the visible lines.
+fn early_look(first: i64, past: i64) -> Early {
+    Early { from: if first <= EARLY_ABOVE { 0 } else { first-4096 }, first: first, past: past }
+}
+
+// Early colors wait among the other replies until the final ones arrive.
+fn early_key(language: i64, kind: Kind, revision: i64, size: i64, early: Early) -> i64 {
+    request_key([language,slot(kind),early.first,early.past,revision,size,-1],no_ranges)
+}
+
+fn keep_early(p: Parser&, kind: Kind) {
+    assemble(p.handle);
+    let asked = p.asked;
+    var error: u8[>..] = [];
+    if !check_query(kind,error) { return; }
+    p.loaded |= 1 << slot(kind);
+    keep_reply(early_key(p.language,kind,asked.source,p.source_size,asked.early));
+    early_arrived = kind == Kind.Highlights;
+}
 
 fn request_key(parts: const i64[:], ranges: const Span[:], question: const u8[:] = "") -> i64 {
     var hash: u64 = 14695981039346656037;
@@ -164,7 +200,7 @@ fn await_until(p: Parser&, deadline: i64) -> Arrival {
     loop {
         let before = p.asked.got;
         let arrival = collect(p);
-        if arrival != Arrival.Waiting { return arrival; }
+        if arrival != Arrival.Waiting || (patient && early_arrived) { return arrival; }
         let now = clock_ns();
         if p.asked.got > before { until = max(until,now+FLOW_NS); }
         if now >= until { return Arrival.Waiting; }
@@ -221,5 +257,5 @@ fn replies_arrived() -> bool {
         if finish(p,arrival) && key != 0 { keep_reply(key); }
         changed = true;
     }
-    changed || !busy
+    changed || early_arrived || !busy
 }

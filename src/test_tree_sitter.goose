@@ -430,6 +430,7 @@ fn main() {
     large_source();
     interrupted_parser();
     retained_document();
+    early_colors();
     alternating_documents();
     format_injection();
     injection_coordinates();
@@ -773,6 +774,37 @@ fn cached_queries() {
             assert(!query::decode(restored,7,data));
         }
     }
+}
+
+// A frame gets the colors of its lines while the parser is busy with the rest
+// of a long text. For lines between complete items they are the final ones.
+fn early_colors() {
+    let pieces = ["fn first(a: u8) -> u8 { let b = a + 1; b }\n", "struct Pair { left: i64, right: String }\n",
+                  "impl Pair { fn sum(&self) -> i64 { self.left } }\n", "const LIMIT: usize = 12;\n",
+                  "enum Kind { One, Two(u8) }\n", "fn text() -> &'static str { \"a\\n\" }\n\n"];
+    var seed = 11;
+    ts::interactive = true;
+    for round in 4 {
+        ts::shutdown();
+        var text: u8[>..] = [];
+        while text.len < 400000 { text.append(pieces[random(seed,pieces.len)]); }
+        let revision = 77000+round;
+        let first = hx::line_start(text,round*30000);
+        let past = hx::line_start(text,first+3000);
+        var marks: ts::Mark[>..] = [];
+        var early: ts::Mark[>..] = [];
+        for _ in 100 {
+            ts::begin_frame();
+            ts::be_patient(revision,1000000000,first,past);
+            assert(!ts::highlights("rust",text,first,past,revision,0,marks));
+            ts::impatient();
+            if ts::early_highlights(syntax::language_id("rust"),text,first,past,revision,early) { break; }
+        }
+        assert(early.len > 300 && marks.len == 0 && !ts::early_arrived);
+        assert(ts::highlights("rust",text,first,past,revision,0,marks) && marks.len == early.len);
+        for &mark,i in marks { assert(mark.start == early[i].start && mark.end == early[i].end && mark.name == early[i].name); }
+    }
+    ts::interactive = false;
 }
 
 // The layers that a part of a text needs are the same that touch it if all of

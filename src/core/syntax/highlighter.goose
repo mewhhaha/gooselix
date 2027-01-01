@@ -488,15 +488,37 @@ fn raw_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64, 
     // Resolve definitions before the viewport. The root and enclosing
     // local scopes are included by Tree-sitter's overlapping byte range.
     local_marks(layer,spans,text,first,past,revision,marks,locals,dump);
+    add_highlights(highlights,locals,first,past,marks)
+}
+
+fn add_highlights(captures: const Capture[:], locals: const Span[:], first: i64, past: i64, marks: Mark[>..]&) -> bool {
     let limit = mark_limit();
     if marks.len >= limit { return false; }
-    for &c in highlights {
+    for &c in captures {
         if c.end <= first || c.start >= past { continue; }
         if c.negative_local && local_identifier(locals,c.start,c.end) { continue; }
         if marks.len >= limit { return false; }
         mark(marks,c.start,c.end,c.name,c.pattern,c.subtree);
     }
     true
+}
+
+// Colors of the outer language for a frame that still waits for the parser.
+fn early_highlights(language: i64, text: const u8[:], first: i64, past: i64, revision: i64, out: Mark[>..]&) -> bool {
+    let source = Source { language: language, text: text, revision: revision, .. };
+    let early = early_look(first,past);
+    var highlights: Capture[>..] = [];
+    if !recall(early_key(language,Kind.Highlights,revision,text.len,early)) ||
+       !read_captures(source,Kind.Highlights,highlights) { return false; }
+    early_arrived = false;
+    var marks: Mark[>..] = [];
+    var locals: Span[>..] = [];
+    var definitions: Capture[>..] = [];
+    if recall(early_key(language,Kind.Locals,revision,text.len,early)) &&
+       read_captures(source,Kind.Locals,definitions) {
+        let _ = references(text,definitions,first,past,marks,locals);
+    }
+    add_highlights(highlights,locals,first,past,marks) && resolve_marks(marks,no_ranges,out)
 }
 
 fn resolve_marks(marks: Mark[>..]&, ranges: const Span[:], out: Mark[>..]&,

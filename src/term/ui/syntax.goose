@@ -429,7 +429,7 @@ fn earlier_colors(cache: const HighlightCache&, revision: i64, language: i64, fi
         edits.clear();
         if entry.revision != revision && !ts::edits_between(entry.revision,revision,size,edits) { continue; }
         let n = min(carried_byte(entry.past,edits),past)-max(carried_byte(entry.first,edits),first);
-        if n > covered { covered = n; best = i; }
+        if n > covered || (best >= 0 && n == covered && entry.used > cache.entries[best].used) { covered = n; best = i; }
     }
     return best,covered;
 }
@@ -452,20 +452,26 @@ fn lexer_due(f: const Frame&, drawing: bool) -> bool {
 }
 
 // Colors for a pane of the terminal. If the parser needs more time, use
-// earlier ones, or else those parts that are known by now. The terminal
-// draws the pane again as soon as there is a reply.
+// earlier ones, or else those parts that are known by now, or that the parser
+// sends ahead. The terminal draws the pane again as soon as there is a reply.
 fn pane_highlights(f: Frame&, language: i64, text: const u8[:],
                    first: i64, past: i64, opts: const Options&, remember: bool) -> bool {
     let slot,covered = earlier_colors(f.native_cache,opts.revision,language,first,past,text.len,opts.rainbow_brackets);
     let carry = covered*2 >= past-first;
     let from = f.syntax_spans.len;
     let waiting = f.plain_since > 0 && f.plain_view == opts.diagnostic_view;
-    ts::be_patient(opts.revision,if carry || waiting { COLORED_NS } else { PLAIN_NS });
+    ts::be_patient(opts.revision,if carry || waiting { COLORED_NS } else { PLAIN_NS },first,past);
     let ok = native_highlights(f,language,text,first,past,opts,remember);
     ts::impatient();
     if !ts::stopped {
         if waiting { f.plain_since = 0; }
         return ok;
+    }
+    if !carry && !ok && early_highlights(f,language,text,first,past,opts.revision) {
+        if remember {
+            cache_highlights(f.native_cache,opts.revision,language,first,past,opts.rainbow_brackets,f.syntax_spans,EARLY_COLORS);
+        }
+        return true;
     }
     if !carry {
         if !waiting {
@@ -489,14 +495,25 @@ fn native_highlights(f: Frame&, language: i64, text: const u8[:],
     var marks: ts::Mark[>..] = [];
     let colors = if opts.rainbow_brackets { f.theme.rainbow_length } else { 0 };
     if !ts::highlights(language,text,first,past,opts.revision,colors,marks) { return false; }
-    for &m in marks { token_style(f,m.start,m.end,m.name); }
-    // Outer grammar first, then children. Rendering consumes spans by
-    // position but restores this order when several styles overlap.
-    sort(f.syntax_spans) { a,b => a.start < b.start };
+    add_marks(f,marks);
     if remember && !(ts::patient && ts::stopped) {
         cache_highlights(f.native_cache,opts.revision,language,first,past,
                          opts.rainbow_brackets,f.syntax_spans);
     }
+    true
+}
+
+// Outer grammar first, then children. Rendering consumes spans by position
+// but restores this order when several styles overlap.
+fn add_marks(f: Frame&, marks: const ts::Mark[:]) {
+    for &m in marks { token_style(f,m.start,m.end,m.name); }
+    sort(f.syntax_spans) { a,b => a.start < b.start };
+}
+
+fn early_highlights(f: Frame&, language: i64, text: const u8[:], first: i64, past: i64, revision: i64) -> bool {
+    var marks: ts::Mark[>..] = [];
+    if !ts::early_highlights(language,text,first,past,revision,marks) { return false; }
+    add_marks(f,marks);
     true
 }
 
