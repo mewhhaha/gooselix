@@ -407,7 +407,7 @@ fn process_input(e: Editor&, frame: tui::Frame&, input: TerminalEvents&, final: 
             frame.terminal_focused = key == "focus";
             if key == "blur" { let _ = auto_save(e,true); }
             if key == "focus" { tui::invalidate(frame); }
-        } else if starts_with(key,"mouse-") { mouse_event(e,frame,key); }
+        } else if starts_with(key,"mouse-") { mouse_event(e,frame,key); uncover(e); }
         consume_event(input);
         events += 1;
         // Helix notifies servers of each edit. Full snapshots of a burst
@@ -499,7 +499,7 @@ fn interactive(e: Editor&) -> bool {
         if service_tick(e) { dirty = true; }
         if shell_tick(e) { dirty = true; }
         if pick::preview_tick() { e.preview_index = -1; dirty = true; }
-        if picker_tick(e) { sync_services(e); dirty = true; }
+        if picker_tick(e) { uncover(e); sync_services(e); dirty = true; }
         if auto_save(e,false) { sync_services(e); dirty = true; }
         // Drain queued keys first. A newer pattern can supersede an
         // expensive preview without exposing a partial selection.
@@ -546,7 +546,13 @@ fn interactive(e: Editor&) -> bool {
                 sync_services(e);
                 dirty = true;
             }
-            else { e.quit = true; e.exit_code = (128+code) as i32; break; }
+            // SIGINT and SIGTERM end the session like :quit-all!. Rust has no
+            // handler for SIGHUP, which ends it with the signal's own status.
+            else {
+                e.quit = true;
+                if code == 1 { e.exit_code = 129; }
+                break;
+            }
             // A resize, resume, or config reload can move panes and their
             // hit targets. Present that layout before dispatching queued
             // events, then consume them in this same poll iteration even

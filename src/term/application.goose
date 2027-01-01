@@ -25,6 +25,7 @@ import term.commands.typed;
 import term.configuration;
 import term.input;
 import term.keymap;
+import term.layers;
 import term.picker;
 import term.ui.preview;
 import term.prompt;
@@ -105,10 +106,12 @@ fn app_key(e: Editor&, key: const u8[:], shifted: bool = false) {
             clean.append(key[..i]);
             clean.append(key[i+2..]);
             route_key(e,clean);
+            uncover(e);
             return;
         }
     }
     route_key(e,key);
+    uncover(e);
 }
 
 // A server's question waits below anything that opened after it.
@@ -161,6 +164,7 @@ fn route_key(e: Editor&, key: const u8[:]) {
         }
         svc::dismiss();
         if key == "esc" || key == "C-c" { return; }
+        uncover(e);
     }
     // The signature popup is a compositor layer above EditorView's
     // completion menu. A key it consumes never changes the completion.

@@ -1125,9 +1125,11 @@ language-servers = ["log"]
         self.finish()
 
     def test_signal_restores_terminal(self):
-        self.start()
-        self.app.send_signal(signal.SIGTERM)
-        self.finish(128 + signal.SIGTERM)
+        # Helix leaves its event loop and reports the usual status.
+        for number, status in ((signal.SIGTERM, 0), (signal.SIGINT, 0), (signal.SIGHUP, 128 + signal.SIGHUP)):
+            self.start()
+            self.app.send_signal(number)
+            self.finish(status)
 
     def test_signal_reload_configuration(self):
         config = self.file("editor.toml", b'[editor]\nline-number = "absolute"\n')

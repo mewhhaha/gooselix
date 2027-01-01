@@ -6,7 +6,8 @@ import argparse
 from pathlib import Path
 import time
 
-from scripted import editors, script
+from scripted import COLUMNS, ROWS, editors, script
+import screen
 from workspace_edits import ESC, LANGUAGES, insert, result
 
 FILES = {"main.probe": "one two\nthree\n", "b.probe": "".join(f"line {i}\n" for i in range(60))}
@@ -528,6 +529,74 @@ def covering_popups(s):
         d.press(ESC)
 
 
+def covering_menus(s):
+    """A late answer opens above the picker or prompt, which comes back when it closes."""
+    d = Session(s, renameProvider=dict(prepareProvider=True))
+    actions = [dict(title="one fix", kind="quickfix"), dict(title="other fix")]
+    d.on("documentSymbol", [dict(name=name, kind=12, range=span(row, 0, 3), selectionRange=span(row, 0, 3))
+                            for row, name in enumerate(("alpha", "beta"))])
+    # A list of places covers the symbols, which keep their query.
+    d.hold("references")
+    d.press("gr")
+    d.press(" s")
+    d.press("al")
+    d.shows("alpha", "1/2")
+    d.release([d.location("main.probe", 0, 0, 1), d.location("b.probe", 1, 0, 1)])
+    d.shows("w/b.probe", "2/2")
+    d.press(ESC)
+    d.shows("alpha", "1/2")
+    # The code actions open at the text cursor. The menu takes Return, and a letter reaches the picker.
+    for keys, shown in (("\r", "beta"), ("p", "1/2")):
+        d.reset()
+        d.hold("codeAction")
+        d.press(" a")
+        d.press(" s")
+        d.release(actions)
+        assert "one fix" in s.screen.row(1) and "other fix" in s.screen.row(2), s.text()
+        d.press(keys)
+        d.shows("alpha", shown)
+        assert "other fix" not in s.text(), s.text()
+        d.press(ESC)
+    d.reset()
+    d.hold("codeAction")
+    d.press(" a")
+    d.press(":foo")
+    d.release(actions)
+    d.shows("one fix", ":foo")
+    d.press(ESC)
+    assert s.screen.row(23) == ":foo" and "one fix" not in s.text(), s.text()
+    d.press(ESC)
+    # The question for a new name waits above the symbols.
+    d.reset()
+    d.hold("prepareRename")
+    d.press(" r")
+    d.press(" s")
+    d.release(span(0, 0, 3))
+    d.shows("rename-to:one", "alpha")
+    d.press("X")
+    d.shows("rename-to:oneX")
+    d.press(ESC)
+    d.shows("alpha", "2/2")
+    assert "rename-to:" not in s.text(), s.text()
+
+
+def preview_marks(s):
+    """The preview of a file that no buffer holds underlines its diagnostics."""
+    full = screen.Screen(ROWS, COLUMNS)
+    feed = s.screen.feed
+    s.screen.feed = lambda chunk: (feed(chunk), full.feed(chunk))
+    d = Session(s)
+    d.peer.notify("textDocument/publishDiagnostics",
+                  dict(uri=(d.root / "b.probe").as_uri(),
+                       diagnostics=[dict(range=span(1, 2, 4), message="bad", severity=1)]))
+    s.settle()
+    d.press(" D")
+    row = next(row for row in full.cells if "line 1 " in "".join(ch for ch, _ in row))
+    left = "".join(ch for ch, _ in row).index("line 1")
+    marked = [x - left for x in range(left, COLUMNS) if row[x][1][3]]
+    assert marked == [2, 3], (marked, s.text())
+
+
 def diagnostic_lines(s):
     """The more permissive filter applies until the cursor has rested on its line."""
     d = Session(s, '[editor.inline-diagnostics]\ncursor-line = "hint"\nother-lines = "error"\n')
@@ -724,7 +793,8 @@ CASES = [locations, late, renames, prepares, commands, exits, questions, coverin
          empty_hover, versions, leaving, documents, annotations,
          action_hints, highlight_events, hint_events, unmarked, shared_server,
          reconfigured, directories, relabeled, crashed, leftover_marks,
-         stopped, rejected, covering_popups, diagnostic_lines, failed_save, slow_format]
+         stopped, rejected, covering_popups, covering_menus, preview_marks,
+         diagnostic_lines, failed_save, slow_format]
 
 
 def main():

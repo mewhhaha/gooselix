@@ -7,6 +7,7 @@ import stdx.path;
 import core.selection;
 import view.register;
 import event.lib;
+import lsp.last_menu;
 import lsp.lib;
 
 struct Edit { start: i64, end: i64, a: i64, b: i64 }
@@ -239,6 +240,7 @@ fn dismiss() {
 }
 
 fn begin_menu(title: const u8[:], version: i64 = -1, completion: bool = false) {
+    if picker_open && !completion { copy_menu(spare_menu,menu); }
     dismiss();
     menu.revision += 1;
     menu.version = version;

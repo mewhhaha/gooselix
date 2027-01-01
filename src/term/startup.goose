@@ -78,10 +78,15 @@ fn startup(e: Editor&, opts: const cli::Args&) -> bool {
     }
     if e.doc < 0 {
         var data: u8[>..] = [];
-        let from_input = opts.files.len == 0 && !is_terminal(0);
-        if from_input && !disk::read_remaining(0,data) {
-            fail(e,"Could not read stdin within the document size limit");
-            return false;
+        var from_input = opts.files.len == 0 && !is_terminal(0);
+        if from_input {
+            let result = disk::read_remaining(0,data);
+            if result == disk::TOO_LARGE {
+                fail(e,"Could not read stdin within the document size limit");
+                return false;
+            }
+            // Input that cannot be read, such as a directory, starts a scratch.
+            if result < 0 { from_input = false; data.clear(); }
         }
         var name: u8[>..] = [];
         var bom = false;

@@ -28,6 +28,40 @@ fn copy_menu(dst: Menu&, src: const Menu&) {
     dst.changed_files = src.changed_files;
 }
 
+// The menus of pickers that a later layer covers, in the order of those
+// layers. The editor says when a menu is open. The one that replaces it
+// keeps a spare copy, as the answer that brings it may cover the picker.
+struct MenuLayer { items: i64, data: i64, version: i64, dynamic_symbols: bool, syntax_search: bool, changed_files: bool }
+root struct Menus { layers: MenuLayer[>..] = [], items: Item[>..] = [], data: u8[>..] = [] }
+var spare_menu = Menu {};
+var beneath = Menus {};
+var lifted = Menus {};
+var picker_open = false;
+
+fn menu_open(open: bool) { picker_open = open; }
+
+fn put_menu(menus: Menus&, src: const Menu&) {
+    menus.layers.push(MenuLayer { menus.items.len, menus.data.len, src.version, src.dynamic_symbols,
+                                  src.syntax_search, src.changed_files });
+    menus.items.append(src.items);
+    menus.data.append(src.data);
+}
+
+fn take_menu(menus: Menus&) {
+    let layer = menus.layers[menus.layers.len-1];
+    menus.layers.pop_n(1);
+    dismiss();
+    menu.revision += 1;
+    menu.items.append(menus.items[layer.items..]);
+    menu.data.append(menus.data[layer.data..]);
+    menus.items.pop_n(menus.items.len-layer.items);
+    menus.data.pop_n(menus.data.len-layer.data);
+    menu.version = layer.version;
+    menu.dynamic_symbols = layer.dynamic_symbols;
+    menu.syntax_search = layer.syntax_search;
+    menu.changed_files = layer.changed_files;
+}
+
 // Byte ranges of the current document say so by leaving out the path.
 // Name it now, because another document can be active later.
 fn keep_menu() {

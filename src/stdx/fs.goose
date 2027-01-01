@@ -50,9 +50,9 @@ fn read_prefixed(name: const u8[:], meta: path::Metadata, data: u8[>..]&, start:
     return read_extra(fd,data,start);
 }
 
-fn read_remaining(fd: i64, data: u8[>..]&) -> bool {
+fn read_remaining(fd: i64, data: u8[>..]&) -> i64 {
     var start = 0;
-    return read_extra(fd,data,start) == 0;
+    return read_extra(fd,data,start);
 }
 
 let TOO_LARGE = -27;

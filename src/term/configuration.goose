@@ -28,14 +28,17 @@ fn load_settings(c: Config&, src: const u8[:], err: u8[>..]&, local: const u8[:]
 }
 
 // helix-term/src/main.rs explains a bad file on the plain screen and waits
-// before the editor covers it. A piped document has to stay unread.
+// before the editor covers it. A piped document has to stay unread. Rust waits
+// with an empty read, which leaves the line for the next question as well.
+var acknowledged = false;
 fn acknowledge(problem: const u8[:], hint: const u8[:]) {
     write_stderr(problem);
     write_stderr("\nPress <ENTER> to continue with ");
     write_stderr(hint);
     write_stderr("\n");
     var line: u8[4096] = [0;4096];
-    if is_terminal(0) { let _ = unix::hx_read(line[..],0); }
+    if !acknowledged && is_terminal(0) { let _ = unix::hx_read(line[..],0); }
+    acknowledged = true;
 }
 
 fn apply_profiles(e: Editor&, profiles: const syntax::Profiles&, editor_config: bool) {
@@ -219,7 +222,8 @@ fn configure(e: Editor&, reload: bool = false) -> bool {
         }
     }
     if global && (!path::regular(meta) || !disk::read(config_file,meta,settings)) {
-        format(err,"Failed to read ",config_file);
+        let code = if path::directory(meta) { -21 } else { disk::open_error(config_file) };
+        if code < 0 { path::os_error(err,code); } else { format(err,"Failed to read ",config_file); }
         e.quit = !reload && !e.headless;
         return invalid_config(e,err,reload && (!e.local_trust || state == trust::Status.Trusted));
     }

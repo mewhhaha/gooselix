@@ -1,6 +1,8 @@
 namespace svc;
 
 import lsp.services;
+import lsp.language_options;
+import core.syntax;
 import tui.buffer;
 
 // With inline diagnostics on every line, off-screen messages determine
@@ -36,6 +38,56 @@ fn decorate_diagnostics(frame: tui::Frame&, file: const u8[:], top: i64 = 0, hei
                         entry.deprecated, entry.level_present, diagnostic::field(diagnostics, entry.code), served);
     }
     if clipped { tui::diagnostic_counts(frame, counts); }
+}
+
+// ui/picker/handlers.rs, PreviewRequest: a file that no buffer holds takes its
+// marks from the servers that its language names. The positions belong to the
+// previewed text, so they are converted once for each text and each report.
+struct PreviewMarks { language: i64 = -1, size: i64 = -1, revision: i64 = -1 }
+var preview_file: u8[>..] = [];
+var preview_marks = PreviewMarks {};
+var preview_records = diagnostic::Diagnostics {};
+
+fn preview_diagnostics(file: const u8[:], text: const u8[:], language: i64, cwd: const u8[:], local: bool) {
+    let asked = PreviewMarks { language, text.len, report_revision };
+    if preview_file == file && preview_marks == asked { return; }
+    preview_file.clear();
+    preview_file.append(file);
+    preview_marks = asked;
+    diagnostic::clear(preview_records);
+    if language < 0 { return; }
+    var user = toml::Tree {};
+    lsp::language_config(cwd, "", local, user);
+    let name = syntax::language_name(language);
+    var names: u8[>..] = [];
+    lsp::server_names(user, name, names);
+    var persistent: u8[>..] = [];
+    let severity = diagnostic_options(user, name, persistent);
+    var starts: i64[>..] = [];
+    for d in reports {
+        if report_file(d) != file { continue; }
+        var plan = lsp::ServerConfig {};
+        for c in connections { if c.client.id == d.server { plan.name.append(svc_pool::bytes(c.client.name)); } }
+        if plan.name.len == 0 || !token_list::includes(names, plan.name) { continue; }
+        lsp::language_features(user, name, plan);
+        if !lsp::has_feature(lsp::plan_features(plan), "diagnostics") { continue; }
+        if starts.len == 0 { lsp::index_document(text, starts); }
+        var nodes: json::WireNode[>..] = [];
+        var decoded: u8[>..] = [];
+        let items, err = json::parse(report_body(d), nodes, decoded);
+        if err.len != 0 { continue; }
+        lsp::diagnostics(items, lsp::Document { text, starts, d.encoding }, file, d.server,
+                         report_identifier(d), preview_records, severity);
+    }
+}
+
+fn decorate_preview(frame: tui::Frame&, file: const u8[:], text: const u8[:], cwd: const u8[:], local: bool) {
+    if reports.len == 0 { return; }
+    preview_diagnostics(file, text, syntax::detect(file, text), cwd, local);
+    for d in preview_records.entries {
+        tui::diagnostic(frame, d.line, d.start, d.end, d.level, diagnostic::field(preview_records, d.message),
+                        d.unnecessary, d.deprecated, d.level_present, diagnostic::field(preview_records, d.code), true);
+    }
 }
 
 fn decorate(frame: tui::Frame&, file: const u8[:], view: i64 = 0, top: i64 = 0, height: i64 = 24,

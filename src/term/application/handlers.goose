@@ -32,6 +32,7 @@ import term.commands.repeat;
 import term.commands.goto_file;
 import term.commands.movement;
 import term.handlers.shell;
+import term.layers;
 import term.picker;
 import term.prompt;
 import term.ui.line;
@@ -164,6 +165,8 @@ fn service_result(e: Editor&, late: bool = false) {
     }
     if svc::result.prompt_kind.len > 0 || svc::result.prompt.len > 0 {
         let kind = if svc::result.prompt_kind.len > 0 { svc::result.prompt_kind[..] } else { "command_mode" };
+        cover_picker(e);
+        cover_prompt(e);
         if !start_prompt(e,kind) { fail(e,"Invalid prompt"); return; }
         if kind == "dap_parameter" {
             e.prompt_label.clear();
@@ -208,7 +211,10 @@ fn service_result(e: Editor&, late: bool = false) {
                 e.preview.clear();
                 e.preview_name.clear();
                 e.preview_index = -1;
-            } else { picker_begin(e,"service",svc::result.title); }
+            } else {
+                cover_picker(e);
+                picker_begin(e,"service",svc::result.title);
+            }
             e.dynamic_symbols = svc::result.dynamic_symbols;
             e.service_dialog = svc::result.dialog;
             e.service_preview = svc::result.preview;
@@ -234,6 +240,7 @@ fn invoke_service(e: Editor&, cmd: const u8[:], arg: const u8[:]) -> bool {
     }
     let handled = svc::command(cmd,arg,cursor(e),hx::lo(primary),hx::hi(primary));
     svc::prompt_active(e.prompt_kind.len > 0);
+    svc::menu_open(e.picker == "service");
     let immediate = svc::busy();
     if svc::poll() { service_result(e,!immediate); }
     return handled;
@@ -261,6 +268,7 @@ fn service_tick(e: Editor&) -> bool {
         }
     }
     svc::prompt_active(e.prompt_kind.len > 0);
+    svc::menu_open(e.picker == "service");
     let changed = svc::poll();
     if changed { service_result(e,true); sync_services(e); }
     if save_tick(e) { sync_services(e); return true; }

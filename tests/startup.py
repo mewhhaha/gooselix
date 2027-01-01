@@ -14,8 +14,9 @@ import time
 
 from cli import EXE
 from interactive_reference import controlling_tty, terminal_exit
+from screen import Screen
 
-EXPECTED = "ff42f4afcdb24148d6749ce6b2dab9099c3604cad12b580c7e017a61649ded85"
+EXPECTED = "1ed0a344010154dae5e58467496ba28e8caad5e77d8897f443650d28a39495e9"
 FILES = {
     "a.txt": "abcde\nABCDEF\none two three\n",
     "b.txt": "hello\nworld\n",
@@ -61,7 +62,8 @@ def errors():
     for flag in ["-g", "--grammar", "-w", "--working-dir", "-c", "--config", "--log",
                  "-vx", "-vé", "--unknown", "--help=1"]:
         yield [flag]
-    for args in [["--vsplit", "--hsplit"], ["--hsplit", "--hsplit"], ["-g", "missing"], ["-w", "a.txt"]]:
+    for args in [["--vsplit", "--hsplit"], ["--hsplit", "--hsplit"], ["-g", "missing"], ["-w", "a.txt"],
+                 ["-c", "dir"]]:
         yield args
 
 
@@ -101,7 +103,57 @@ def error(exe, argv, root, env):
                           capture_output=True, timeout=10)
     if proc.returncode != 1:
         raise AssertionError((argv, proc.returncode, proc.stderr))
-    return proc.stderr.splitlines()[-1].strip().removeprefix(b"gooselix: ")
+    return proc.stderr.splitlines()[-1].strip().removeprefix(b"gooselix: ").removeprefix(b"Error: ")
+
+
+def first_screen(exe, root, env, stdin=None, keys=b""):
+    """Start without a file, answer the configuration questions and return the first lines of the screen."""
+    master, slave = os.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
+
+    def lead():
+        os.setsid()
+        fcntl.ioctl(1, termios.TIOCSCTTY, 0)
+
+    process = subprocess.Popen([exe], cwd=root, env=env, stdin=slave if stdin is None else stdin,
+                               stdout=slave, stderr=slave, preexec_fn=lead)
+    os.close(slave)
+    screen, data, end = Screen(24, 100), bytearray(), time.monotonic() + 10
+    try:
+        while b" NOR " not in data:
+            assert time.monotonic() < end and process.poll() is None, bytes(data)
+            if select.select([master], [], [], .05)[0]:
+                chunk = os.read(master, 65536)
+                data.extend(chunk)
+                if b"\x1b[c" in chunk:
+                    os.write(master, b"\x1b[?62c")
+            if keys and b"<ENTER>" in data:
+                os.write(master, keys)
+                keys = b""
+        screen.feed(bytes(data).split(b"\x1b[?1049h")[-1])
+        return ["".join(cell for cell, _ in row).rstrip() for row in screen.cells]
+    finally:
+        process.kill()
+        process.wait()
+        os.close(master)
+
+
+def unusual_starts(root, env, rust):
+    """A directory as standard input opens a scratch, and one Return accepts both default configurations."""
+    folder = root / "broken/helix"
+    folder.mkdir(parents=True)
+    (folder / "config.toml").write_text("theme = \n")
+    (folder / "languages.toml").write_text("language = \n")
+    for exe in filter(None, (rust, EXE)):
+        source = os.open(root, os.O_RDONLY)
+        try:
+            lines = first_screen(exe, root, env, source)
+        finally:
+            os.close(source)
+        assert lines[22].startswith(" NOR   [scratch]"), (exe, lines)
+        lines = first_screen(exe, root, dict(env, XDG_CONFIG_HOME=str(root / "broken")), keys=b"\r")
+        assert lines[22].startswith(" NOR   [scratch]"), (exe, lines)
+    print("Unreadable input and two broken configurations passed")
 
 
 def tutor_paths(root, env, rust):
@@ -268,6 +320,7 @@ def main():
                 expected = error(rust, argv, root, env)
                 assert actual == expected, (argv, expected, actual)
             digest.update(actual + b"\0")
+        unusual_starts(root, env, rust)
         tutor_paths(root, env, rust)
         configuration_paths(root, env, rust)
     if EXPECTED != digest.hexdigest():
