@@ -29,6 +29,22 @@ fn valid_bytes(text: const u8[:]) -> i64 {
     return p;
 }
 
+// `==` compares slices byte by byte, which shows in whole documents.
+fn same_text(a: const u8[:], b: const u8[:]) -> bool {
+    a.len == b.len && equal_prefix(a,b) == a.len
+}
+
+// The number of equal bytes at the start of two texts.
+fn equal_prefix(a: const u8[:], b: const u8[:]) -> i64 {
+    let n = min(a.len,b.len);
+    var p = 0;
+    while p+32 <= n && ((binary::u64le(a,p)^binary::u64le(b,p)) | (binary::u64le(a,p+8)^binary::u64le(b,p+8)) |
+                        (binary::u64le(a,p+16)^binary::u64le(b,p+16)) |
+                        (binary::u64le(a,p+24)^binary::u64le(b,p+24))) == 0 { p += 32; }
+    while p < n && a[p] == b[p] { p += 1; }
+    p
+}
+
 // Editor selections use UTF-8 byte offsets while Helix reports Unicode
 // scalar counts. A continuation byte has high bits 10. Identify all eight
 // lanes independently and subtract their count from the byte length.

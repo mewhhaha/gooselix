@@ -191,11 +191,11 @@ fn valid_changes(text: const u8[:]) -> bool {
 
 fn unchanged(text: const u8[:], live: bool) -> bool {
     if buffer.length != text.len { return false; }
-    if !live || !buffer.live || buffer.lost { return snapshot_text() == text; }
+    if !live || !buffer.live || buffer.lost { return hx::same_text(snapshot_text(),text); }
     var at = 0;
     var shift = 0;
     for h,i in pending_changes {
-        if shift != 0 && text[at+shift..h.a] != text[at..h.start] { return false; }
+        if shift != 0 && !hx::same_text(text[at+shift..h.a],text[at..h.start]) { return false; }
         if removed_bytes(i) != text[h.start..h.end] { return false; }
         at = h.end;
         shift = h.b-h.end;

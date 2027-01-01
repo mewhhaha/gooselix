@@ -126,7 +126,7 @@ fn open_resolved(e: Editor&, file: const u8[:], pos: hx::Position, split: i64) -
 }
 
 fn replace_document(e: Editor&, text: const u8[:]) -> bool {
-    if active_text(e) == text { return true; }
+    if hx::same_text(active_text(e),text) { return true; }
     var changes: diff::Change[>..] = [];
     diff::compare_ropes(active_text(e),text,changes);
     var t = hx::Transaction {};

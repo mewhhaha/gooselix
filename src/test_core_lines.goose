@@ -1,4 +1,6 @@
 import std;
+import core.chars;
+import core.diff;
 import core.line_ending;
 import core.line_index;
 import core.transaction;
@@ -282,7 +284,27 @@ fn shifted_chunks() {
     assert(hx::line_origin == hx::LineBoundary {});
 }
 
+// Put one different byte at every place around the compared blocks.
+fn equality_tests() {
+    var a: u8[>..] = [];
+    for i in 75 { a.push('a'+(i%23) as u8); }
+    for size in a.len+1 {
+        var b: u8[>..] = [];
+        b.append(a[..size]);
+        assert(hx::same_text(a[..size],b));
+        assert(size == 0 || !hx::same_text(a[..size-1],b));
+        for i in size {
+            b[i] = '!';
+            assert(hx::equal_prefix(a[..size],b) == i && !hx::same_text(a[..size],b));
+            let prefix,suffix = diff::equal_edges(a[..size],b);
+            assert(prefix == i && suffix == size-i-1);
+            b[i] = a[i];
+        }
+    }
+}
+
 fn main() {
+    equality_tests();
     distant_columns();
     shifted_chunks();
     var seed = rng { s: 58954 };
