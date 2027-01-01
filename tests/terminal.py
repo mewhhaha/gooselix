@@ -1050,8 +1050,13 @@ sys.stdout.buffer.write(data.upper())
         # One terminal read can contain edits, a save-as, and another edit
         # before the first completion has been collected.
         self.send(b"iA\x1b[27u:w changed.txt\riB\x1b[27u:q\r")
-        self.expect(b"written")
-        # The result of the save may replace the message of the first :q.
+        # The save may finish before or after the first :q, and its message
+        # replaces the one about unsaved buffers.
+        end = time.monotonic() + 5
+        while not (self.root / "changed.txt").exists():
+            self.read(end - time.monotonic())
+        self.send(b":echo settled\r")
+        self.expect(b"settled")
         self.send(b":q\r")
         self.expect(b"unsaved buffer")
         self.assertEqual((self.root / "changed.txt").read_bytes(), b"Abody\n")

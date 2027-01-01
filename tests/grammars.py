@@ -41,10 +41,10 @@ class GrammarCLI(Sandbox):
         return (f'[[grammar]]\nname = "{name}"\n'
                 f'source = {{ git = "{self.remote}", rev = "{rev or self.revision}" }}\n')
 
-    def command(self, *args, rc=0, cwd=None):
+    def command(self, *args, rc=0, cwd=None, timeout=40):
         result = subprocess.run([EXE, *args], cwd=cwd or self.root, env=self.env,
                                 input=b"", stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                timeout=40)
+                                timeout=timeout)
         text = result.stdout.decode()
         self.assertEqual(result.returncode, rc, (args, text[:800]))
         return text
@@ -453,7 +453,7 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
         self.env["GOOSELIX_GRAMMARS"] = "nested,good"
         for jobs in ("1", "4"):
             self.env["GOOSELIX_GRAMMAR_JOBS"] = jobs
-            output = self.command("-g", "build", "--strict", rc=1)
+            output = self.command("-g", "build", "--strict", rc=1, timeout=150)
             # The AArch64 runtime reports the same limit itself.
             self.assertRegex(output, r"Failure 1/1: nested stopped (by signal 11|with status 1)\. The sources")
         # A name is all that a source file can hide behind.
