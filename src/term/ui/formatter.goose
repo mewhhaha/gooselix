@@ -605,6 +605,10 @@ fn logical_row(text: const u8[:], r: hx::Range, delta: i64, extend: bool,
     result
 }
 
+// Annotations can take more rows than the text has bytes. This is past any
+// row and leaves room to add offsets.
+const FAR_ROWS = 1 << 40;
+
 // Visual motion preserves the requested screen column across shorter rows.
 fn move_visual(text: const u8[:], r: hx::Range, delta: i64, extend: bool,
                vp: Viewport, opts: const Options&, hints: const Inlay[:] = []) -> hx::Range {
@@ -621,7 +625,7 @@ fn move_visual(text: const u8[:], r: hx::Range, delta: i64, extend: bool,
 
 fn move_source_row(text: const u8[:], r: hx::Range, delta: i64, extend: bool,
                    vp: Viewport, opts: const Options&, hints: const Inlay[:]) -> hx::Range {
-    let distance = clamp(delta,-text.len-1,text.len+1);
+    let distance = clamp(delta,-FAR_ROWS,FAR_ROWS);
     if !wraps(vp.width,opts) {
         return logical_row(text,r,distance,extend,vp,opts,hints);
     }
@@ -646,8 +650,9 @@ fn move_source_row(text: const u8[:], r: hx::Range, delta: i64, extend: bool,
     var pos = 0;
     if at+offset >= 0 && at+offset < rows.len {
         let target = rows[at+offset];
-        if target.start == target.end && distance < 0 && target.start > target.line_start {
+        if target.start == target.end && target.start > target.line_start {
             pos = hx::prev_grapheme(text,target.start,true);
+            if distance > 0 { pos = hx::next_char(text,pos); }
         } else { pos = row_position(text,target,col,opts.tab_width,hints); }
     } else {
         var anchor = vp;
@@ -678,6 +683,8 @@ fn measure_viewport(text: const u8[:], vp: Viewport&, opts: const Options&, pane
 struct VisualOffset {
     line: i64, part: i64, byte: i64, moved: i64,
     virtual_offset: i64 = 0,
+    // The requested row has no source grapheme, so its columns hit none.
+    blank: bool = false,
 }
 
 // A row made entirely of inline text maps to the preceding source
@@ -687,6 +694,7 @@ fn row_offset(text: const u8[:], row: VisualLine, moved: i64, origin: i64,
               width: i64, opts: const Options&, hints: const Inlay[:]) -> VisualOffset {
     var result = VisualOffset { line: row.line, part: row.part, byte: row.start, moved: moved, .. };
     if row.start < row.end { return result; }
+    result.blank = true;
     if row.start == row.line_start && row.line == origin {
         result.part = first_source_part(text,row.line,row.line_start,row.line_end,width,opts,hints);
         result.virtual_offset = row.part;
@@ -879,7 +887,7 @@ fn source_offset(text: const u8[:], vp: Viewport, opts: const Options&, offset: 
                  hints: const Inlay[:]) -> VisualOffset {
     let lines = hx::line_count(text,opts.revision);
     let top = clamp(vp.top,0,lines-1);
-    let distance = clamp(offset,-text.len-1,text.len+1);
+    let distance = clamp(offset,-FAR_ROWS,FAR_ROWS);
     if !wraps(vp.width,opts) && !has_hint_break(hints) {
         let target = clamp(top+distance,0,lines-1);
         return VisualOffset { line: target, part: 0,
@@ -934,8 +942,10 @@ fn viewport_line(text: const u8[:], vp: Viewport, opts: const Options&, offset: 
     if distance > target.moved { return text.len; }
     if target.virtual_offset > 0 {
         if ignore_virtual { return -1; }
-        return if forward { hx::next_grapheme(text,target.byte,true) } else { target.byte };
+        // The fork advances one character, which leaves the cursor on a CRLF.
+        return if forward { hx::next_char(text,target.byte) } else { target.byte };
     }
+    if target.blank { return target.byte; }
     let wrapped = wraps(vp.width,opts);
     let col = if column >= 0 { column } else if wrapped { 0 } else { vp.left };
     if col <= 0 { return target.byte; }
