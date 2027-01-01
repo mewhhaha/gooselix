@@ -102,7 +102,8 @@ fn clean_label(out: u8[>..]&, value: const u8[:], label: PendingLabel&) {
                 continue;
             }
         }
-        out.push(' ');
+        // Byte 1 takes no cells, like other control characters.
+        out.push(if c == '\n' { ' ' } else { 1 });
     }
     if at > first { out.append(value[first..at]); }
 }
@@ -134,9 +135,11 @@ fn add_diagnostic_row(t: DiagnosticTable&, node: json::WireNode?, deadline_ns: i
         return svc_pool::Copy.Ready;
     }
     let level = rpc::integer(node, "severity", MISSING_LEVEL);
-    let source = rpc::string(node, "source");
+    // A picker cell shows one line. Only the message keeps the rest to search.
+    let source, _, _ = split_once(rpc::string(node, "source"), '\n');
     let number .= json::member(node, "code");
-    let code, string = json::as_string(number);
+    let text, string = json::as_string(number);
+    let code, _, _ = split_once(text, '\n');
     let value = rpc::string(node, "message");
     if t.label.part == LabelPart.Start {
         let limit = unix::document_limit();

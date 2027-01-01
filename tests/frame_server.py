@@ -64,6 +64,16 @@ WIDE = {
         {"label": "al漢字かな交じり文の長い長い名前", "kind": 5, "deprecated": True, "detail": "漢字かな交じり文 " * 2},
         {"label": "al", "kind": 6, "documentation": "漢字かな交じり文 " * 5}],
 }
+# Tabs, line breaks and other control characters in labels.
+CONTROL = {
+    "textDocument/inlayHint": [{"position": {"line": 0, "character": 5}, "label": "a\tb\nc"}],
+    "textDocument/completion": [
+        {"label": "al\tpha", "kind": 3, "detail": "de\ttail\x01"}, {"label": "alp\nhabet", "kind": 6},
+        {"label": "al\x01b", "kind": 5}, {"label": "", "kind": 2, "filterText": "al"},
+        {"label": "al\u200bz", "kind": 4}, {"label": "al\x7fy\u0301", "kind": 1}],
+    "textDocument/documentSymbol": [
+        symbol("al\tpha\nx", 12, 0, 0, 2, 0, children=[symbol("be\x01ta", 13, 1, 0, 1, 3)]), symbol("", 13, 3, 0, 3, 3)],
+}
 
 
 def send(message):
@@ -72,7 +82,11 @@ def send(message):
     sys.stdout.buffer.flush()
 
 
-def diagnostics():
+def diagnostics(control):
+    if control:
+        yield {"range": span(0, 0, 0, 5), "severity": 1, "message": "an\terror x\r\nsecond\tline\n\nthird",
+               "source": "fra\tmes\nx", "code": "a\x01b\nc"}
+        return
     for *area, severity, message in DIAGNOSTICS:
         tags = {"unnecessary": [1], "deprecated": [2]}.get(message, [])
         yield {"range": span(*area), "severity": severity, "message": message, "source": "frames", "tags": tags}
@@ -80,6 +94,8 @@ def diagnostics():
 
 def main():
     source = sys.stdin.buffer
+    control = "control" in sys.argv
+    answers = CONTROL if control else WIDE if "wide" in sys.argv else {}
     while header := source.readline():
         while (line := source.readline()) != b"\r\n":
             header = line if line.lower().startswith(b"content-length") else header
@@ -87,9 +103,9 @@ def main():
         method = message.get("method")
         if method == "textDocument/didOpen":
             send({"method": "textDocument/publishDiagnostics", "params": {
-                "uri": message["params"]["textDocument"]["uri"], "diagnostics": list(diagnostics())}})
+                "uri": message["params"]["textDocument"]["uri"], "diagnostics": list(diagnostics(control))}})
         elif method in ANSWERS:
-            send({"id": message["id"], "result": (WIDE if "wide" in sys.argv else ANSWERS).get(method, ANSWERS[method])})
+            send({"id": message["id"], "result": answers.get(method, ANSWERS[method])})
         elif method == "exit":
             return
 

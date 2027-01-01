@@ -147,8 +147,10 @@ map to `C-4` through `C-7`. For Kitty character keys the shifted alternate
 code point wins when supplied. Without one the reported character is
 used directly.
 Text from files and popups passes through the cell renderer, which displays
-control characters as glyphs. Single-line status messages skip tabs, line
-breaks and other zero-width graphemes. The backend repositions the cursor
+control characters as glyphs. Single-line status messages, menu and picker
+rows skip tabs, line breaks and other zero-width graphemes. Helix writes
+control characters in an inline diagnostic to the terminal as they are,
+where Gooselix shows their glyphs. The backend repositions the cursor
 after wide characters so later text stays aligned across different terminal
 width tables. As in Helix, a grapheme longer than 28 UTF-8 bytes displays
 as `�`. The document keeps its original bytes.
@@ -883,9 +885,9 @@ their predicates.
 
 ## Verification and limits
 
-- `python3 -B tests/frames.py` replays 87 sessions in a pseudo-terminal and
+- `python3 -B tests/frames.py` replays 90 sessions in a pseudo-terminal and
   compares every cell, color, cursor shape and Kitty image on the screen
-  with 2,022 frames recorded from Helix. The sessions in
+  with 2,050 frames recorded from Helix. The sessions in
   `tests/frame_cases.py` cover splits, scrolling, resizing, soft wrap,
   gutters, the status line, pickers, prompts, completion and Markdown
   popups, inline diagnostics, the file explorer, mouse input, themes,

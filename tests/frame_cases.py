@@ -358,6 +358,9 @@ CASES = {
     "wide hints and labels": served(
         b"40l", b"3h", b"h", b"h", b"h", b"h", b"h", b"h", b":vs\r", b"40l", b"3h", b"h", b"h", b"h", b"oal", b"\x0e", b"\x0e",
         languages=SERVER.replace('.py"', '.py", "wide"'), config="lsp.display-inlay-hints = true\n", size=(24, 27)),
+    "control characters in labels": served(
+        b"oal", b"\x0e", b"\x0e", b"\x0e", ESC, b" s", DOWN, ESC, b" d", ESC, b" D", ESC,
+        languages=SERVER.replace('.py"', '.py", "control"'), config="lsp.display-inlay-hints = true\n"),
     "suggestions in every pane": served(
         b":vs\r", b"oa", b"\x0e\x0e", b"\x0e", b"\x0e", b"\x10", ESC, b"h", b":hs\r", b"oal", b"\x0e", b"\x0e", b"x", b"\x17k",
         size=(24, 80)),
@@ -472,6 +475,9 @@ clipboard-provider.custom.paste-primary = { command = "tee", args = ["prim"] }
         b" f", b"\x04", (12, 80), b"\x04", b"\x15", b"\x1b[6~", b"\x1b[F", (30, 100), b"\x15", ESC, b" '", b"\x04",
         ESC, b" ?", b"\x04", b"\x04", (12, 80), b"\x15", ESC,
         files={"a.txt": PROSE, **{f"d{i % 3}/file_{i:02}.txt": b"x\n" * i for i in range(40)}}),
+    "reloaded views": parsed(
+        b"2n3x", b"\x17F", b"\x17t", b":rla\r", b"\x17k", b"j", b":vs\r", b"gg", b":rla\r", size=(12, 40)),
+    "missing directory entries": case(b":open /~", ESC, b":open ./~", ESC),
     "crlf in a small window": case(b"O\r", ESC, b":line-ending crlf\r", b"j", size=(6, 30)),
     "panes sharing a row": case(
         b"\x17s", b"\x17s", b"\x17v", b"j", b"\x17k", b"5j", b"\x17w", b"x", size=(5, 20)),

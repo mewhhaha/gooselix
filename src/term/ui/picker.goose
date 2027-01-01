@@ -111,7 +111,7 @@ fn directory_preview(f: Frame&, area: Rect, text: const u8[:]) {
         let name = text[pos..end];
         if name == pick::TRUNCATED_DIRECTORY_PREVIEW { break; }
         let style = if ends_with(name,"/") { themed(f,"ui.text.directory") } else { f.base };
-        let _ = set_string(f,area.x,area.y+i,name,area.width,style);
+        let _ = set_string(f,area.x,area.y+i,name,area.width,style,false,true);
         pos = hx::next_grapheme(text,end);
     }
     if truncated {

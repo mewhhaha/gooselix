@@ -1457,13 +1457,15 @@ fn test_large_diagnostic_label() {
             var filler: u8[>..] = [];
             filler.resize(incoming::QUANTUM - 2, 'x');
             body.append(filler);
-            expected.append(filler);
             body.append("🪿\\t\\r\\n\\u007f\\u001f");
+            // Only the message keeps more than its first line.
+            if key != "message" && i > 0 { continue; }
+            expected.append(filler);
             if key == "message" {
                 raw.append(filler);
                 raw.append("🪿\t\r\n\x7f\x1f");
-                expected.append(if i == 0 { "🪿\r  " } else { "🪿   " });
-            } else { expected.append("🪿     "); }
+                expected.append(if i == 0 { "🪿\r\x01\x01" } else { "🪿 \x01\x01" });
+            } else { expected.append("🪿\x01\x01"); }
         }
         body.push('"');
         if key == "code" { code_end = body.len; }
@@ -2539,7 +2541,7 @@ fn test_diagnostics() {
     svc::begin_menu("Symbols");
     svc::add_item("a\nb", svc::Item { start: 1, end: 2, .. });
     svc::add_item("c", svc::Item {});
-    assert(svc::present() && svc::result.menu == "a b\nc");
+    assert(svc::present() && svc::result.menu == "ab\nc");
     svc::clear_result();
     svc::open_item(svc::menu.items[0], "");
     assert(svc::present() && svc::result.selections[0] == hx::range(1, 2));
@@ -5012,7 +5014,7 @@ fn test_completion_pages() {
     page.clear();
     styles.clear();
     svc::completion_page(4094, 4096, page, styles);
-    assert(page == "a b c\tmethod\npr14095\tmethod" && styles == [-2,-1]);
+    assert(page == "abc\tmethod\npr14095\tmethod" && styles == [-2,-1]);
     var docs: u8[>..] = [];
     assert(svc::completion_documentation(2048, docs) && docs == "help 12048");
     // Filtering below the threshold publishes the whole list again.
@@ -5712,11 +5714,11 @@ fn test_diagnostic_picker_merge() {
     assert(svc::workspace_diagnostics() == [5, 4, 0, 3]);
     // Equal locations use provider order, then identifier and wire order.
     svc::diagnostic_picker(false);
-    assert(svc::result.menu == "ERROR\ts  \t-1\tfirst\nERROR\t\ta b\textra\nERROR\t\t\tone\nERROR\t\t\ttwo\n\t\t\tdetail\rsecond last\nHINT\t\t\thint");
+    assert(svc::result.menu == "ERROR\ts\x01\t-1\tfirst\nERROR\t\ta\x01b\textra\nERROR\t\t\tone\nERROR\t\t\ttwo\n\t\t\tdetail\rsecond last\nHINT\t\t\thint");
     assert(svc::menu.items.len == 6 && svc::menu.items[0].index == 8 && svc::menu.items[2].index == 16);
     svc::diagnostic_picker(true);
     assert(svc::menu.items.len == 8 && svc::menu.items[0].index == 32);
-    assert(find(svc::result.menu, "ERROR\t\t\tc/new.rs\ttwo\nERROR\ts  \t-1\ttest.rs\tfirst") == 0);
+    assert(find(svc::result.menu, "ERROR\t\t\tc/new.rs\ttwo\nERROR\ts\x01\t-1\ttest.rs\tfirst") == 0);
     assert(find(svc::result.menu, "HINT\t\t\tc/new.rs\thint\n\t\t\ttest.rs\tdetail\rsecond last\nHINT\t\t\ttest.rs\thint") > 0);
     // Path components order code/new.rs before code.rs. A present
     // severity of zero sorts before errors and has a blank label.
@@ -5725,7 +5727,7 @@ fn test_diagnostic_picker_merge() {
     assert(find(svc::result.menu, "ERROR\t\t\tc/new.rs\ttwo\nERROR\t\t\tcode.rs\tone") == 0);
     report(file, 3, "a", lsp::OffsetEncoding.Utf8, ["\"message\":\"zero\",\"severity\":0", first]);
     svc::diagnostic_picker(false);
-    assert(find(svc::result.menu, "\t\t\tzero\nERROR\ts  \t-1\tfirst") == 0);
+    assert(find(svc::result.menu, "\t\t\tzero\nERROR\ts\x01\t-1\tfirst") == 0);
     svc::diagnostic_picker(true);
     // Retiring a provider while a picker is open must leave its jump intact.
     let action = svc::menu.items[1];

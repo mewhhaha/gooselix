@@ -289,12 +289,12 @@ fn draw_eol_message(f: Frame&, body: Rect, d: Diagnostic, y: i64, col: i64) {
         let line = text[pos..end];
         // Helix keeps the last column for the ellipsis, which it draws in
         // the style that is already there, even if the text would just fit.
-        if text_width(line) >= room {
-            let n = set_string(f,x,y,line,room-1,style,true);
+        if span_width(line) >= room {
+            let n = set_string(f,x,y,line,room-1,style,true,true);
             put(f,x+n,y,"…",1,f.cells[y*f.bounds.width+x+n].style,d.start);
             break;
         }
-        x += set_string(f,x,y,line,room,style,true)+2;
+        x += set_string(f,x,y,line,room,style,true,true)+2;
         pos = hx::next_grapheme(text,end);
     }
 }

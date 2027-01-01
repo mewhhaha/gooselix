@@ -145,7 +145,7 @@ fn offer_names(e: Editor&, names: const u8[:], token: const u8[:], offset: i64, 
                kind: cmdline::TokenKind, paths: bool = false, flags: bool = false,
                styles: const walk::EntryKind[:] = [], home_name: const u8[:] = "",
                separator: u8 = '\n') {
-    let query = if paths && token[from..] == "~" { home_name } else { token[from..] };
+    let query = if paths && token == "~" { home_name } else { token[from..] };
     var m = fuzzy::Matcher {};
     fuzzy::parse(m,query,paths,false);
     var matches: Suggestion[>..] = [];

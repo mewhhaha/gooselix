@@ -278,13 +278,19 @@ fn typed_files(e: Editor&, name: const u8[:], args: const reg::Values&, format_o
     else if cmd == "read" { read_into_selection(e,arg); }
     else if cmd == "reload" { if wait_for_saves(e,e.doc) && !reload(e) { explain(e,cmd); } }
     else if cmd == "reload-all" {
+        // Each view of a reloaded buffer then follows its cursor.
+        var loaded: bool[>..] = [];
         var visit = begin_visit(e);
         for i in e.docs.len {
-            if !e.docs[i].active || e.docs[i].path.len == 0 { continue; }
+            loaded.push(e.docs[i].path.len == 0);
+            if !e.docs[i].active || loaded[i] { continue; }
             visit_document(e,visit,i);
-            if wait_for_saves(e,i) { let _ = reload(e); }
+            if wait_for_saves(e,i) { loaded[i] = reload(e); }
         }
         finish_visit(e,visit);
+        for &node,id in e.tree.nodes {
+            if tui::is_view(e.tree,id) && loaded[node.doc] { node.vp.refresh = tui::ViewRefresh.Ensure; }
+        }
     } else if cmd == "encoding" {
         if !set_encoding(e,arg,args.items.len > 0) { command_error(e,cmd,"unknown encoding"); }
     } else if cmd == "show-directory" { show_directory(e); }
