@@ -293,11 +293,52 @@ middle and at the end of a Rust file:
 
 The first jump to the end of one wrapped line takes the time that is needed to
 measure all graphemes before it. The [cell widths](../src/core/graphemes.goose)
-of common characters come from a table. For lines of 32 MiB,
-`tests/latency.py --wrap` went from 107 to 77 ms for ASCII, 896 to 127 ms for
-Chinese and 1,058 to 205 ms for mixed text. The next motions and edits take less than
+of common characters come from a table, and plain ASCII is counted 32 bytes at a time.
+For lines of 32 MiB, `tests/latency.py --wrap` takes 62 ms for ASCII, 183 ms for
+Chinese and 245 ms for mixed text. The next motions and edits take about
 1 ms. Helix takes 4.0, 2.4 and 3.2 seconds for the jump and more than 2 seconds for each
 edit.
+
+### Large files
+
+The active document is [one array](../src/core/live_text.goose) instead of a rope,
+with free space before the first byte. An edit moves the shorter side of the text,
+so it is cheap at both ends of a file and dearest in the middle. Language
+servers, Git, the word index and debuggers read the same array. They only
+[copy it](../src/lsp/buffer.goose) when something asks for the text
+before an edit after that edit, and index its lines when something asks for a row.
+
+`tests/large_keys.py` sends the same keys to both editors. These are medians in
+milliseconds on the machine above, with completion and the word index off. “Before” is commit
+`bae4be1`. The files have lines of 64 bytes. “All markers” has one cursor in
+every 32 KiB, which is 8,192 cursors in 256 MiB.
+
+| Step | 32 MiB: before | Gooselix | Helix | 128 MiB: before | Gooselix | Helix | 256 MiB: before | Gooselix | Helix |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Open | 127 | 61 | 66 | 447 | 168 | 152 | 834 | 303 | 260 |
+| Type at the start | 1.4 | 1.4 | 1.1 | 1.3 | 1.4 | 1.0 | 1.1 | 1.4 | 1.0 |
+| Paste a line at the start | 2.4 | 1.6 | 1.4 | 4.0 | 2.1 | 1.2 | 5.5 | 1.8 | 1.2 |
+| Type in the middle | 5.7 | 2.9 | 1.1 | 18 | 9.1 | 1.0 | 33 | 16 | 0.9 |
+| Undo in the middle | 6.6 | 2.9 | 0.9 | 21 | 10 | 1.1 | 38 | 19 | 1.0 |
+| Paste a line in the middle | 7.1 | 4.4 | 1.4 | 23 | 12 | 1.4 | 43 | 18 | 1.1 |
+| Type at the end | 1.5 | 1.5 | 1.1 | 1.5 | 1.7 | 1.0 | 1.5 | 1.4 | 1.0 |
+| Search to the end | 54 | 21 | 16 | 157 | 50 | 43 | 295 | 89 | 80 |
+| Search around the end | 12 | 9.3 | 13 | 10 | 9.5 | 37 | 11 | 10 | 71 |
+| `%` | 7.9 | 6.7 | 7.3 | 7.0 | 7.8 | 6.6 | 6.4 | 6.9 | 7.6 |
+| `%s` with all markers | 34 | 28 | 42 | 86 | 56 | 148 | 125 | 93 | 291 |
+| All markers: type | 36 | 7.4 | 5.2 | 138 | 26 | 21 | 262 | 49 | 47 |
+| All markers: undo | 35 | 5.8 | 6.2 | 133 | 36 | 20 | 259 | 45 | 46 |
+| All markers: delete lines | 36 | 7.7 | 7.1 | 177 | 25 | 28 | 262 | 50 | 66 |
+| `%s` with both ends | 33 | 28 | 36 | 76 | 53 | 122 | 129 | 91 | 241 |
+| Both ends: type | 1.4 | 1.3 | 1.1 | 1.3 | 1.3 | 1.2 | 1.2 | 1.2 | 0.9 |
+| Save | 107 | 61 | 177 | 399 | 226 | 682 | 767 | 423 | 1,318 |
+| Peak memory in MiB | 97 | 69 | 67 | 320 | 173 | 199 | 618 | 311 | 374 |
+
+At 8 MiB, no edit takes longer than 4 ms. An edit in the middle of a file of more than
+about 200 MiB can take longer than a frame of 16 ms, because it moves up to half of the bytes at
+the speed of the memory. The first one at a new place takes about twice as long. A
+gap in the array would avoid this. It would also split the text in two for everything that
+runs after a key, all of which reads one slice.
 
 ## Prompts and popups
 
@@ -1022,6 +1063,11 @@ their predicates.
   those timings as fallback and returns a nonzero exit status.
   Use `--lexical` in place of `--grammar-runtime DIR` to benchmark the
   same edits with no installed grammar.
+- `python3 -B tests/large_keys.py --editor build/hx HELIX --size-mib 32 256`
+  times single keys at the start, in the middle and at the end of a large file,
+  with one cursor, two and thousands. Each time ends when the status line shows
+  the result. `--memory` adds the peak memory and `--words` leaves the
+  word index and completion on.
 - `python3 -B tests/stalls.py --runtime DIR --size-mib 1 8` times the first
   text, the first key, the first colors, the first jump to the end and edits
   there. With `--busy` a language server sends 5,000 diagnostics, inlay hints

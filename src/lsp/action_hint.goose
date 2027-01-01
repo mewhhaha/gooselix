@@ -122,7 +122,7 @@ fn poll_action_hints() {
         automatic_action.waiting = false;
         show_action_hint(automatic_action.found);
     }
-    if !event::due(automatic_action.timer, now) || focus_start < 0 || focus_end > snapshot_text().len { return; }
+    if !event::due(automatic_action.timer, now) || focus_start < 0 || focus_end > buffer.length { return; }
     let method = lsp_request::CodeActionRequest;
     for c in connections {
         if !lsp::supports(c.client, method) { continue; }

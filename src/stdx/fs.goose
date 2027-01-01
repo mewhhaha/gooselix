@@ -30,6 +30,14 @@ fn read(name: const u8[:], meta: path::Metadata, data: u8[>..]&) -> bool {
     return read_prefixed(name,meta,data,start) == 0;
 }
 
+// Copying what is there is several times faster than resize, which sets
+// one byte at a time. The caller overwrites the new bytes.
+fn extend(data: u8[>..]&, size: i64) {
+    if data.len < 4096 { data.resize(min(size,4096),0); }
+    while data.len < size { data.append(data[..min(data.len,size-data.len)]); }
+    if data.len > size { data.pop_n(data.len-size); }
+}
+
 // Return zero, the error that stopped the read or EFBIG for a document
 // over the size limit.
 fn read_prefixed(name: const u8[:], meta: path::Metadata, data: u8[>..]&, start: i64&) -> i64 {
@@ -41,7 +49,7 @@ fn read_prefixed(name: const u8[:], meta: path::Metadata, data: u8[>..]&, start:
     var pos: i64 = start;
     while pos < start+meta.size {
         // Read each part while the pages that it cleared are in the cache.
-        if pos == data.len || pos == start { data.resize(min(start+meta.size,pos+READ_SIZE),0); }
+        if pos == data.len || pos == start { extend(data,min(start+meta.size,pos+READ_SIZE)); }
         let n = unix::hx_read(data[pos..],fd);
         if n < 0 { return n; }
         if n == 0 { data.pop_n(data.len-pos); return 0; }

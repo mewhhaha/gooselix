@@ -39,7 +39,7 @@ fn keep_menu() {
     last_context.located = last_context.path.len > 0;
     let a = last_menu.data.len;
     last_menu.data.append(buffer.path);
-    let doc = lsp::Document { snapshot_text(),buffer.starts,lsp::OffsetEncoding.Utf8 };
+    let doc = lsp::Document { snapshot_text(),snapshot_rows(),lsp::OffsetEncoding.Utf8 };
     for &item in last_menu.items {
         if item.start < 0 { continue; }
         if item.b == item.a { item.a = a; item.b = last_menu.data.len; }

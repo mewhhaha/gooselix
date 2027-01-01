@@ -19,7 +19,7 @@ fn picker_target(index: i64, file: u8[>..]&) -> i64, i64 {
        item.kind != ItemKind.Thread && item.kind != ItemKind.Frame { return -1, -1; }
     let path = menu.data[item.a..item.b];
     if item.start >= 0 && (path.len == 0 || path == buffer.path) {
-        let doc = lsp::Document { snapshot_text(), buffer.starts, lsp::OffsetEncoding.Utf8 };
+        let doc = lsp::Document { snapshot_text(), snapshot_rows(), lsp::OffsetEncoding.Utf8 };
         let row = lsp::pos_to_lsp_pos(doc, min(item.start, item.end)).line;
         let last = lsp::pos_to_lsp_pos(doc, max(item.start, item.end)).line;
         file.append(buffer.path);

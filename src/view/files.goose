@@ -61,7 +61,7 @@ fn read_document(e: Editor&, name: const u8[:], meta: path::Metadata, preferred:
                else { "Could not decode file with the requested encoding" });
         return false;
     }
-    if active { e.window = hx::TextWindow { start,unix::document_limit() }; }
+    if active { hx::live.window = hx::TextWindow { start,unix::document_limit() }; }
     return true;
 }
 
@@ -81,7 +81,7 @@ fn load_document(e: Editor&, file: const u8[:]) -> i64 {
     // file directly into it, bypassing the inactive document pool.
     let first = e.docs.len == 0 && e.doc < 0 && meta.exists;
     if first {
-        if !read_document(e,name,meta,preferred,e.text_bytes,label,bom,true) { return -1; }
+        if !read_document(e,name,meta,preferred,hx::live.bytes,label,bom,true) { return -1; }
     } else if meta.exists {
         if !read_document(e,name,meta,preferred,text,label,bom) { return -1; }
     } else {
@@ -126,7 +126,7 @@ fn open_resolved(e: Editor&, file: const u8[:], pos: hx::Position, split: i64) -
 }
 
 fn replace_document(e: Editor&, text: const u8[:]) -> bool {
-    if active_text(e) == text { return true; }
+    if hx::same_text(active_text(e),text) { return true; }
     var changes: diff::Change[>..] = [];
     diff::compare_ropes(active_text(e),text,changes);
     var t = hx::Transaction {};

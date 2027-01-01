@@ -31,11 +31,6 @@ fn remove_hints(hints: Inlays&, server: i64, view: i64 = -1) {
     hints.labels.resize(at, 0);
 }
 
-fn inlay_hints(doc: Document, result: json::WireNode?, server: i64, out: Inlays&, limit: i64 = 0) {
-    remove_hints(out, server);
-    append_inlay_hints(doc, result, server, out, limit);
-}
-
 fn append_inlay_hints(doc: Document, result: json::WireNode?, server: i64, out: Inlays&, limit: i64) {
     var item .= rpc::first(result);
     var cursor = PositionCursor {};

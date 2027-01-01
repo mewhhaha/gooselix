@@ -120,10 +120,10 @@ fn prepare_word_index() -> bool {
         if !word_work::invalid { return true; }
         stop_word_index();
     }
-    var bytes = if source < 0 { snapshot_text().len } else { 0 };
+    var bytes = if source < 0 { buffer.length } else { 0 };
     for doc, i in documents {
         if doc.version >= 0 && index_enabled(doc) {
-            bytes += if i == source { snapshot_text().len } else { doc.text.b-doc.text.a };
+            bytes += if i == source { buffer.length } else { doc.text.b-doc.text.a };
         }
     }
     if background_completion && bytes >= 256*1024 {
@@ -601,7 +601,7 @@ fn render_preview(ranges: const hx::Range[:], text: const u8[:], is_snippet: boo
     var last = 0;
     if ranges.len > limit / 32 - edits.len { return -1; }
     for r in ranges {
-        if r.anchor < last || r.head < r.anchor || r.head > snapshot_text().len { continue; }
+        if r.anchor < last || r.head < r.anchor || r.head > buffer.length { continue; }
         let start = out.len;
         if is_snippet && render_at(text, r.anchor, pos, rendered, newline) {
             if rendered.text.len > limit - start ||
@@ -616,7 +616,7 @@ fn render_preview(ranges: const hx::Range[:], text: const u8[:], is_snippet: boo
         edits.push(Edit { r.anchor, r.head, start, out.len });
         last = r.head;
     }
-    if selected < 0 || delta > limit - snapshot_text().len || stops.stops.len > limit / 32 - selections.len {
+    if selected < 0 || delta > limit - buffer.length || stops.stops.len > limit / 32 - selections.len {
         return -1;
     }
     ready = true;
@@ -752,7 +752,7 @@ fn insert_completion(cursor: i64, target: hx::Range, text: const u8[:], is_snipp
         }
         index++;
     }
-    if delta > limit - snapshot_text().len { return; }
+    if delta > limit - buffer.length { return; }
     if budget.bytes >= 0 {
         if delta > budget.bytes { return; }
         if 2 * (result.data.len - data_start) - delta > budget.history ||
@@ -795,7 +795,7 @@ fn insert_completion(cursor: i64, target: hx::Range, text: const u8[:], is_snipp
             for change in result.edits {
                 changes.push(diff::Change { change.start, change.end, change.a, change.b });
             }
-            snippet::map_changes(active, snapshot_text(), changes, result.data);
+            snippet::map_changes(active, buffer.length, changes, result.data);
         }
         snippet::insert_subsnippet(active, inserted);
         result.primary = snippet::initial_primary(inserted, result.primary);

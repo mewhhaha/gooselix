@@ -116,6 +116,11 @@ fn suspend_diff(worker: DiffWorker&, now: i64) {
     event::schedule(worker.pending, now, 0);
 }
 
+// Whether the next poll starts a comparison and needs the document.
+fn needs_document(worker: const DiffWorker&, now: i64, flush: bool) -> bool {
+    worker.ready && worker.pending.deadline >= 0 && (flush || worker.pending.deadline <= now)
+}
+
 fn poll(worker: DiffWorker&, doc: const u8[:], now: i64, flush: bool = false, background: bool = false) -> bool {
     if worker.task.pid > 0 {
         if !collect_diff(worker.task, flush) { return false; }
@@ -127,9 +132,7 @@ fn poll(worker: DiffWorker&, doc: const u8[:], now: i64, flush: bool = false, ba
         worker.generation++;
         return true;
     }
-    if !worker.ready || worker.pending.deadline < 0 || (!flush && worker.pending.deadline > now) {
-        return false;
-    }
+    if !needs_document(worker,now,flush) { return false; }
     // Keep quick comparisons in the editor. A long document or many short
     // lines can make interning and hunk computation span multiple frames.
     let large = doc.len + bytes(worker.base).len >= 256 * 1024 || offsets(worker).len >= 8192;

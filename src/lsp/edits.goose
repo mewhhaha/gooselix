@@ -114,7 +114,7 @@ fn active_edits(c: Connection, edits: const lsp::TextEdit[:]) -> bool {
     var changes: diff::Change[>..] = [];
     var updated: u8[>..] = [];
     lsp::generate_transaction_from_edits(current_document(c), edits, changes, updated);
-    if changed_size(snapshot_text().len, changes) > unix::document_limit() { return false; }
+    if changed_size(buffer.length, changes) > unix::document_limit() { return false; }
     for change in changes { edit(change.start, change.end, updated[change.a..change.b]); }
     true
 }

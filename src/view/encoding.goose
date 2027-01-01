@@ -68,11 +68,9 @@ fn append_lossy_checked(src: const u8[:], out: u8[>..]&) -> bool {
     let limit = unix::document_limit();
     var p = 0;
     var start = 0;
-    while p < src.len {
-        let b = src[p];
-        if b < 128 { p += 1; continue; }
-        let _,q = hx::decode_char(src,p);
-        if q > p+1 { p = q; continue; }
+    loop {
+        p += hx::valid_bytes(src[p..]);
+        if p == src.len { break; }
         if p-start+3 > limit-out.len { return false; }
         out.append(src[start..p]);
         push_utf8(out,0xfffd);

@@ -104,6 +104,13 @@ fn expire_words(now: i64) {
     if word_delay::deadline >= 0 && now >= word_delay::deadline { publish_words(); }
 }
 
+// Most documents have no index until the first completion. Callers that
+// must first produce the old text can ask whether anything reads it.
+fn tracks_words(index: i64) -> bool {
+    indexed_words(index) || (background_completion &&
+        (if index < 0 { word_completion } else { index_enabled(documents[index]) }))
+}
+
 fn track_words(index: i64, old: const u8[:], fresh: const u8[:], edits: const diff::Change[:] = []) {
     if background_completion {
         let now = rpc::now();
@@ -113,6 +120,39 @@ fn track_words(index: i64, old: const u8[:], fresh: const u8[:], edits: const di
         publish_words(index);
     }
     if indexed_words(index) { word_work::update(old,fresh,edits); }
+}
+
+// Words only depend on the text close to an edit. Retain enough of it that
+// whatever a cut splits is either the same on both sides or longer than
+// the longest word. The texts can then be taken as wholes.
+let WORD_CONTEXT = 4096;
+
+fn edit_context(text: const u8[:], old: u8[>..]&, fresh: u8[>..]&, edits: diff::Change[>..]&) {
+    var at = 0;
+    for h,i in current_changes {
+        let first = max(at,hx::floor_char(text,h.a-WORD_CONTEXT));
+        let next = if i+1 < current_changes.len { current_changes[i+1].a } else { text.len };
+        let past = hx::floor_char(text,min(next,h.b+WORD_CONTEXT));
+        old.append(text[first..h.a]);
+        fresh.append(text[first..h.a]);
+        let start = old.len;
+        let a = fresh.len;
+        old.append(removed_bytes(i));
+        fresh.append(text[h.a..h.b]);
+        edits.push(diff::Change { start, old.len, a, fresh.len });
+        old.append(text[h.b..past]);
+        fresh.append(text[h.b..past]);
+        at = past;
+    }
+}
+
+fn track_edit(index: i64, text: const u8[:]) {
+    if current_changes.len == 0 { track_words(index,snapshot_text(),text); return; }
+    var old: u8[>..] = [];
+    var fresh: u8[>..] = [];
+    var edits: diff::Change[>..] = [];
+    edit_context(text,old,fresh,edits);
+    track_words(index,old,fresh,edits);
 }
 
 fn retain_bytes(text: const u8[:]) -> SavedSpan {
@@ -181,7 +221,7 @@ fn document_index(path: const u8[:]) -> i64 {
 }
 
 fn document_snapshot(index: i64, encoding: lsp::OffsetEncoding, starts: i64[>..]&) -> lsp::Document {
-    if index == foreground { return lsp::Document { snapshot_text(), buffer.starts, encoding }; }
+    if index == foreground { return lsp::Document { snapshot_text(), snapshot_rows(), encoding }; }
     let text = stored(documents[index].text);
     lsp::index_document(text, starts);
     lsp::Document { text, starts, encoding }

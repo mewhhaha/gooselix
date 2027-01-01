@@ -61,9 +61,23 @@ fn awaiting_completion() -> bool {
     false
 }
 
+// Each provider may use a different LSP character encoding.
+fn hold_positions() -> bool {
+    if pending_positions.len > 0 { return true; }
+    for c in connections {
+        for r in rpc::pending(c.wire) {
+            if !initial_request(r) { continue; }
+            var queue = CompletionQueue { provider: c.client.id, encoding: c.client.encoding, .. };
+            if !cursor_shifts(queue, r.cursor, true) { clear_positions(); return false; }
+            pending_positions.push(queue);
+            break;
+        }
+    }
+    true
+}
+
 // Preserve the positions the server saw when Insert text changes while
 // a response is pending. Deleting the trigger itself cancels the request.
-// Each provider may use a different LSP character encoding.
 fn stage_completion(cursor: i64, ranges: const hx::Range[:], primary: i64, view: i64) {
     if !awaiting_completion() && !path_work::active() { return; }
     if cursor < completion_request.trigger || view != completion_request.view ||
@@ -71,17 +85,7 @@ fn stage_completion(cursor: i64, ranges: const hx::Range[:], primary: i64, view:
         cancel_completion();
         return;
     }
-    if pending_positions.len == 0 {
-        for c in connections {
-            for r in rpc::pending(c.wire) {
-                if !initial_request(r) { continue; }
-                var queue = CompletionQueue { provider: c.client.id, encoding: c.client.encoding, .. };
-                if !cursor_shifts(queue, r.cursor, true) { cancel_completion(); return; }
-                pending_positions.push(queue);
-                break;
-            }
-        }
-    }
+    if !hold_positions() { cancel_completion(); return; }
     completion_edit.ranges.clear();
     completion_edit.ranges.append(ranges);
     completion_edit.primary = primary;
@@ -164,7 +168,7 @@ fn cancel_signature() {
 
 fn signature_context(cursor: i64, enabled: bool, show_docs: bool = true, visible: bool = false) {
     signature_docs = show_docs;
-    if !enabled || cursor < 0 || cursor > snapshot_text().len { cancel_signature(); return; }
+    if !enabled || cursor < 0 || cursor > buffer.length { cancel_signature(); return; }
     for c in connections {
         if !lsp::supports(c.client, req::SignatureHelpRequest) { continue; }
         let now = rpc::now();
@@ -207,7 +211,7 @@ fn trigger_character(c: Connection, cursor: i64) -> const u8[:] {
 
 // A character before the cursor that asks for completions by itself.
 fn completion_character(cursor: i64) -> bool {
-    if cursor <= 0 || cursor > snapshot_text().len { return false; }
+    if cursor <= 0 || cursor > buffer.length { return false; }
     for c in connections {
         if !c.client.focused || !c.client.initialized || !lsp::has_feature(c.client, "completion") { continue; }
         if trigger_character(c, cursor).len > 0 { return true; }
@@ -620,7 +624,7 @@ fn clear_highlights() {
 
 fn poll_highlights() {
     if !auto_highlight || !lsp_enabled || foreground < 0 { return; }
-    let at = clamp(focus_cursor, 0, snapshot_text().len);
+    let at = clamp(focus_cursor, 0, buffer.length);
     var index = highlight_window(foreground, focus_view);
     let chosen = document_provider(foreground, req::DocumentHighlightRequest);
     if chosen >= 0 {

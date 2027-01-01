@@ -372,7 +372,7 @@ fn replace_edits(storage: u8[>..]&, w: TextWindow&, edits: const Edit[:], data: 
     w.start = start;
 }
 
-fn move_gaps(text: u8[:], old: i64, dest: i64, length: i64, edits: const Edit[:], data: const u8[:]) {
+fn move_gaps<T>(text: T[:], old: i64, dest: i64, length: i64, edits: const Edit[:], data: const T[:]) {
     // All coordinates below are absolute positions in storage. Move gaps
     // whose destination is to the left in ascending order, and those moving
     // to the right in descending order. Destinations are disjoint and ordered.

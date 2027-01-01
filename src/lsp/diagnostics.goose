@@ -201,7 +201,7 @@ fn diagnostic_motion(name: const u8[:], cursor: i64) -> bool {
     let last = name == "goto_last_diag";
     if !first && !last && name != "goto_next_diag" && name != "goto_prev_diag" { return false; }
     let forward = first || name == "goto_next_diag";
-    var position = if first { -1 } else if last { snapshot_text().len + 1 } else { cursor };
+    var position = if first { -1 } else if last { buffer.length + 1 } else { cursor };
     var index = -1;
     for _ in (if first || last { 1 } else { min(buffer.count, diagnostics.entries.len) }) {
         let hit = diagnostic::nearest(diagnostics, buffer.path, position, forward);
@@ -222,7 +222,7 @@ fn diagnostic_motion(name: const u8[:], cursor: i64) -> bool {
 // Input offsets are old document bytes and must be mapped before sync.
 fn map_document_diagnostics(file: const u8[:], old: const u8[:], text: const u8[:],
                             edits: const diff::Change[:] = []) {
-    if !map_diagnostic_bytes(file, old, text, edits) { return; }
+    if !annotated(file) || !map_diagnostic_bytes(file, old, text, edits) { return; }
     var starts: i64[>..] = [];
     lsp::index_document(text, starts);
     place_diagnostics(file, lsp::Document { text, starts, lsp::OffsetEncoding.Utf8 }, [], 0);
@@ -248,28 +248,37 @@ fn moved_line(doc: lsp::Document, line: i64, at: i64, first: i64, past: i64, mov
     if at < first { line } else if at > past { line + moved } else { lsp::pos_to_lsp_pos(doc, at).line }
 }
 
-fn map_diagnostic_bytes(file: const u8[:], old: const u8[:], text: const u8[:],
-                        edits: const diff::Change[:]) -> bool {
-    let diagnostics .= diagnostic_records();
+struct Annotated { links: bool, colors: bool, inlays: bool, highlights: bool, diagnostics: bool }
+
+fn annotations_of(file: const u8[:]) -> Annotated {
     let index = if links.len > 0 || colors.len > 0 || hints.items.len > 0 || highlight_windows.len > 0 {
         document_index(file)
     } else { -1 };
-    let linked = index >= 0 && ordered_links(index).len > 0;
-    let colored = has_colors(index);
-    let annotated = has_inlays(index);
-    let highlighted = has_highlights(index);
-    if diagnostics.entries.len == 0 && !linked && !colored && !annotated && !highlighted { return false; }
+    Annotated { links:index >= 0 && ordered_links(index).len > 0, colors:has_colors(index), inlays:has_inlays(index),
+                highlights:has_highlights(index), diagnostics:diagnostic_records().entries.len > 0 }
+}
+
+fn annotated(file: const u8[:]) -> bool {
+    let has = annotations_of(file);
+    has.links || has.colors || has.inlays || has.highlights || has.diagnostics
+}
+
+fn map_diagnostic_bytes(file: const u8[:], old: const u8[:], text: const u8[:],
+                        edits: const diff::Change[:]) -> bool {
+    let diagnostics .= diagnostic_records();
+    let index = document_index(file);
+    let has = annotations_of(file);
     var changes: diff::Change[>..] = [];
     if edits.len == 0 { diff::compare_ropes(old, text, changes); }
     var t = hx::Transaction {};
     for h in (if edits.len > 0 { edits } else { changes[..] }) {
         hx::change(t, h.start, h.end, text[h.a..h.b]);
     }
-    if linked { map_links(index, old, t); }
-    if colored { map_colors(index, old, t); }
-    if annotated { map_inlays(index, old, t); }
-    if highlighted { map_highlights(index, old, t, text.len); }
-    if diagnostics.entries.len == 0 { return false; }
+    if has.links { map_links(index, old, t); }
+    if has.colors { map_colors(index, old, t); }
+    if has.inlays { map_inlays(index, old, t); }
+    if has.highlights { map_highlights(index, old, t, text.len); }
+    if !has.diagnostics { return false; }
     mapped_revision++;
     var count = 0;
     var mapping = hx::Mapping {};

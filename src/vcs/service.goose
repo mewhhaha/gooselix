@@ -153,7 +153,8 @@ fn poll_git(flush: bool) {
         }
     }
     let now = rpc::now();
-    if vcs::poll(active_diff(), snapshot_text(), now, flush, git_async) { event::request_redraw(redraw); }
+    let text = if vcs::needs_document(active_diff(), now, flush) { snapshot_text() } else { "" };
+    if vcs::poll(active_diff(), text, now, flush, git_async) { event::request_redraw(redraw); }
     // Diff at most one hidden document per turn. Its snapshot includes
     // unsaved edits from any source, including workspace/applyEdit.
     if !flush {
@@ -183,33 +184,35 @@ fn git_line_starts() -> const i64[:] {
     if git_lines_version != buffer.version {
         git_lines_version = buffer.version;
         git_lines.clear();
-        if buffer.starts.len > 0 && buffer.starts[0] < 0 {
+        let text = snapshot_text();
+        let starts = snapshot_rows();
+        if starts.len > 0 && starts[0] < 0 {
             // A sampled LSP index can have many standalone CRs but few
             // Git lines. Valid diffs always fit in the full LF-only index.
             let bound = unix::document_limit() / 8;
             git_lines.push(0);
-            for c, i in snapshot_text() {
+            for c, i in text {
                 if c == '\n' && git_lines.len < bound { git_lines.push(i + 1); }
             }
             return git_lines[..];
         }
-        let bias = lsp::row_shift(buffer.starts);
+        let bias = lsp::row_shift(starts);
         if bias != 0 { git_lines.push(0); }
-        for i in 1..buffer.starts.len {
-            let p = buffer.starts[i]+bias;
-            if p > 0 && snapshot_text()[p - 1] != '\n' {
-                if git_lines.len == 0 { git_lines.append(buffer.starts[..i]); }
+        for i in 1..starts.len {
+            let p = starts[i]+bias;
+            if p > 0 && text[p - 1] != '\n' {
+                if git_lines.len == 0 { git_lines.append(starts[..i]); }
             } else if git_lines.len > 0 { git_lines.push(p); }
         }
     }
     if git_lines.len > 0 { return git_lines[..]; }
-    buffer.starts[..]
+    snapshot_rows()
 }
 
 fn git_line_pos(row: i64) -> i64 {
     let offsets = git_line_starts();
     if row < 0 { return 0; }
-    if row >= offsets.len { return snapshot_text().len; }
+    if row >= offsets.len { return buffer.length; }
     offsets[row]
 }
 

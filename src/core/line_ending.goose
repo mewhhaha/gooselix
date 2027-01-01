@@ -72,6 +72,12 @@ fn count_newlines(text: const u8[:], pos: i64) -> i64 {
     let end = clamp(pos, 0, text.len);
     var n = 0;
     var p = 0;
+    // The marks of four words fit in one, since each uses one bit per byte.
+    while p + 32 <= end {
+        n += popcount(newline_mask(binary::u64le(text,p)) >> 3 | newline_mask(binary::u64le(text,p+8)) >> 2 |
+                      newline_mask(binary::u64le(text,p+16)) >> 1 | newline_mask(binary::u64le(text,p+24)));
+        p += 32;
+    }
     while p + 8 <= end {
         n += popcount(newline_mask(binary::u64le(text,p)));
         p += 8;

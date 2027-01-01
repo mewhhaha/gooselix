@@ -391,6 +391,73 @@ fn scan_wildcard(p: const Program&, text: const u8[:], it: Iter&, end: i64, dead
     return Hit {};
 }
 
+// Two bytes of the literal at a fixed distance, and its first bytes as a
+// word. Requiring all of them rules out most places in text that repeats
+// the first byte. The fold bits select lower case.
+struct LiteralProbe {
+    gap: i64 = 0,
+    first: u64 = 0, first_fold: u64 = 0,
+    last: u64 = 0, last_fold: u64 = 0,
+    head: u64 = 0, head_fold: u64 = 0, head_mask: u64 = 0,
+}
+
+inline fn repeated(byte: u8) -> u64 { (byte as u64) * 0x0101010101010101 }
+
+inline fn fold_bits(p: const Program&, byte: u8) -> u64 {
+    if p.ascii_fold && byte >= 'a' && byte <= 'z' { 0x2020202020202020 } else { 0 }
+}
+
+fn literal_probe(p: const Program&) -> LiteralProbe {
+    // Some letters also match scalars of other lengths. Bytes after such
+    // a letter have no fixed distance.
+    var size = 0;
+    while size < p.literal.len && folded_start(p.literal[size],p.extended_fold) == 0 { size += 1; }
+    if size < 2 { return LiteralProbe {}; }
+    let last = p.literal[size-1];
+    var probe = LiteralProbe {
+        gap:size-1, first:repeated(p.literal[0]), first_fold:fold_bits(p,p.literal[0]),
+        last:repeated(last), last_fold:fold_bits(p,last), ..
+    };
+    for i in min(size,8) {
+        let lane: u64 = (255 as u64) << (8*i);
+        probe.head |= repeated(p.literal[i]) & lane;
+        probe.head_fold |= fold_bits(p,p.literal[i]) & lane;
+        probe.head_mask |= lane;
+    }
+    probe
+}
+
+// Find the two bytes, or a place in the last sixteen bytes before PAST or
+// after it. The text must continue for gap+16 bytes from there.
+fn next_pair(text: const u8[:], start: i64, past: i64, gap: i64,
+             first: u64, first_fold: u64, last: u64, last_fold: u64) -> i64 {
+    const LOW: u64 = 0x7f7f7f7f7f7f7f7f;
+    var i = start;
+    while i < past {
+        let a = text[i..i+16];
+        let b = text[i+gap..i+gap+16];
+        let x = ((binary::u64le(a,0) | first_fold) ^ first) | ((binary::u64le(b,0) | last_fold) ^ last);
+        let y = ((binary::u64le(a,8) | first_fold) ^ first) | ((binary::u64le(b,8) | last_fold) ^ last);
+        // lanes::zero of both words at once. Most text has no pair in either.
+        if ((((x & LOW)+LOW) | x) & (((y & LOW)+LOW) | y) | LOW) != 0xffffffffffffffff {
+            let hit = lanes::zero(x);
+            return if hit != 0 { i+ctz(hit)/8 } else { i+8+ctz(lanes::zero(y))/8 };
+        }
+        i += 16;
+    }
+    i
+}
+
+fn next_probe(text: const u8[:], start: i64, past: i64, q: const LiteralProbe&) -> i64 {
+    var i = start;
+    loop {
+        i = next_pair(text,i,past,q.gap,q.first,q.first_fold,q.last,q.last_fold);
+        if i >= past || (((binary::u64le(text,i) | q.head_fold) ^ q.head) & q.head_mask) == 0 { return i; }
+        i += 1;
+    }
+    i
+}
+
 fn scan_literal(p: const Program&, text: const u8[:], it: Iter&, end: i64, deadline_ns: i64) -> Hit {
     var n = if it.resume < 0 { 0 } else { it.matched };
     var i = if it.resume < 0 { it.at } else { it.resume };
@@ -398,10 +465,12 @@ fn scan_literal(p: const Program&, text: const u8[:], it: Iter&, end: i64, deadl
     it.resume = -1;
     var check = if deadline_ns > 0 { i+4096 } else { end+1 };
     let first = p.literal[0];
-    let needle = (first as u64) * 0x0101010101010101;
-    let fold_bits: u64 = if p.ascii_fold && first >= 'a' && first <= 'z' { 0x2020202020202020 } else { 0 };
+    let needle = repeated(first);
+    let fold = fold_bits(p,first);
     let alt = folded_start(first,p.extended_fold);
+    let probe = literal_probe(p);
     while i < end {
+        if probe.gap > 0 && n == 0 { i = next_probe(text,i,min(check,end-probe.gap-32),probe); }
         if i >= check {
             if clock_ns() >= deadline_ns {
                 it.resume = i;
@@ -413,7 +482,7 @@ fn scan_literal(p: const Program&, text: const u8[:], it: Iter&, end: i64, deadl
         }
         if n == 0 && i+8 <= end {
             let word = binary::u64le(text,i);
-            var candidates = lanes::zero((word | fold_bits) ^ needle);
+            var candidates = lanes::zero((word | fold) ^ needle);
             if alt != 0 { candidates |= lanes::zero(word ^ alt); }
             if candidates == 0 { i += 8; continue; }
             i += ctz(candidates) / 8;

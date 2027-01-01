@@ -79,7 +79,7 @@ fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd:
         if owner < 0 || owner == scratch_owner() { return; }
         let existing = scratch_index(owner);
         let id = open_scratch(owner,language,cwd,local,revision());
-        if stored(documents[id].text) != text {
+        if !hx::same_text(stored(documents[id].text),text) {
             if !store_snapshot(id,text,unix::document_limit(),existing >= 0) { release_document(id); }
             else { documents[id].version = revision(); }
         }
@@ -105,7 +105,7 @@ fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd:
     }
     ensure_git(index, encoding_name, local);
     let doc = documents[index];
-    if stored(doc.text) != text {
+    if !hx::same_text(stored(doc.text),text) {
         vcs::update_document(documents[index].git.diff, rpc::now(), false);
         map_document_diagnostics(file, stored(doc.text), text);
         let version = revision();
@@ -127,8 +127,25 @@ fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd:
     }
 }
 
+// The terminal calls this before it handles input. The same work after an
+// edit would need a copy of the old text.
+fn before_input() {
+    send_edits();
+    if awaiting_completion() { let _ = hold_positions(); }
+    if annotated(buffer.path) { let _ = snapshot_rows(); }
+}
+
+// Preserve the last incremental transaction before another one replaces
+// it. Full synchronization still coalesces rapid edits.
+fn send_edits() {
+    if current_changes.len == 0 { return; }
+    for c in connections {
+        if c.client.sync_kind == 2 { send_changes(c); }
+    }
+}
+
 fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const u8[:],
-        encoding_name: const u8[:] = "", editor_revision: i64 = -1, owner: i64 = -1) {
+        encoding_name: const u8[:] = "", editor_revision: i64 = -1, owner: i64 = -1, live: bool = false) {
     let changed = server_config_changed;
     server_config_changed = false;
     let revoked = file == buffer.path && policy_changed(foreground, trusted, servers_allowed);
@@ -137,9 +154,9 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
                      (file.len == 0 && owner != scratch_owner());
     if switched && (word_document() < 0 || (file.len == 0 && owner < 0)) { stop_word_index(); publish_words(-1); }
     if !switched { ensure_git(foreground, encoding_name, trusted); }
-    if !switched && unchanged(text,editor_revision) {
+    if !switched && unchanged(text,live) {
         buffer.editor_revision = editor_revision;
-        forget_transaction();
+        take_text(text,live);
         return;
     }
     var mapped = false;
@@ -159,24 +176,22 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
             closed(file, policy);
         }
     } else {
-        // Preserve the previous incremental transaction before advancing
-        // its snapshot. Full synchronization still coalesces rapid edits.
-        if current_changes.len > 0 {
-            for c in connections {
-                if c.client.sync_kind == 2 { send_changes(c); }
-            }
+        send_edits();
+        begin_transaction(text, false);
+        if tracks_words(word_document()) { track_edit(word_document(),text); }
+        if annotated(buffer.path) {
+            // Only comparing the texts needs the old one.
+            let old = if current_changes.len > 0 { "" } else { snapshot_text() };
+            mapped = map_diagnostic_bytes(buffer.path,old,text,current_changes);
         }
-        begin_transaction(text, false, editor_revision);
-        track_words(word_document(),snapshot_text(),text,current_changes);
-        mapped = map_diagnostic_bytes(buffer.path,snapshot_text(),text,current_changes);
     }
     let keep = !switched && completion_edit.ranges.len > 0 && completion_request.version == buffer.version;
     if !keep { cancel_completion(); }
     if !keep { discard_group(lsp_request::Completion); }
-    let rows = lsp::indexed_lines(buffer.starts);
-    update_buffer(file, text, language, cwd, switched, current_changes, editor_revision);
+    let rows = if mapped { lsp::indexed_lines(snapshot_rows()) } else { 0 };
+    update_buffer(file, text, language, cwd, switched, current_changes, editor_revision, live);
     if mapped {
-        let doc = lsp::Document { snapshot_text(), buffer.starts, lsp::OffsetEncoding.Utf8 };
+        let doc = lsp::Document { snapshot_text(), snapshot_rows(), lsp::OffsetEncoding.Utf8 };
         place_diagnostics(file, doc, current_changes, rows);
     }
     if keep { continue_completion(); }
@@ -190,13 +205,13 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
             if foreground < 0 {
                 let scratch = scratch_index(owner);
                 foreground = new_document(file, cwd, language, user, buffer.version, trusted, servers_allowed, scratch);
-                if scratch >= 0 && stored(documents[scratch].text) != text {
+                if scratch >= 0 && !hx::same_text(stored(documents[scratch].text),text) {
                     track_words(scratch,stored(documents[scratch].text),text);
                 }
                 restore_diagnostics(foreground, text);
             } else {
                 let doc = documents[foreground];
-                if stored(doc.text) == text { buffer.version = doc.version; }
+                if hx::same_text(stored(doc.text),text) { buffer.version = doc.version; }
                 else {
                     track_words(foreground,stored(doc.text),text);
                     map_document_diagnostics(file, stored(doc.text), text);
@@ -210,7 +225,7 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
             let existing = scratch_index(owner);
             active_scratch = open_scratch(owner,language,cwd,trusted,buffer.version);
             let snapshot = documents[active_scratch].text;
-            if existing >= 0 && stored(snapshot) != text { track_words(active_scratch,stored(snapshot),text); }
+            if existing >= 0 && !hx::same_text(stored(snapshot),text) { track_words(active_scratch,stored(snapshot),text); }
             release_bytes(snapshot);
             documents[active_scratch].text = TextSpan {};
         }
@@ -294,8 +309,8 @@ fn command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64, end: i6
     method.append(name);
     var value: u8[>..] = [];
     value.append(arg);
-    language_command(method, value, clamp(cursor, 0, snapshot_text().len),
-                     clamp(start, 0, snapshot_text().len), clamp(end, 0, snapshot_text().len))
+    language_command(method, value, clamp(cursor, 0, buffer.length),
+                     clamp(start, 0, buffer.length), clamp(end, 0, buffer.length))
 }
 
 fn accept(index: i64, budget: hx::EditBudget = hx::EditBudget {}) {

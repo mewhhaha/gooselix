@@ -163,6 +163,16 @@ inline fn plain_cells(word: u64) -> bool {
     (word & HIGH) == 0 && (((word | HIGH) - SPACES) & HIGH) == HIGH
 }
 
+// Skip blocks of ordinary ASCII that end before STOP and are followed by
+// another ASCII byte.
+fn plain_run_end(text: const u8[:], from: i64, stop: i64) -> i64 {
+    var p = from;
+    while p+32 <= stop && text[p+32] < 128 &&
+          plain_cells(binary::u64le(text,p)) && plain_cells(binary::u64le(text,p+8)) &&
+          plain_cells(binary::u64le(text,p+16)) && plain_cells(binary::u64le(text,p+24)) { p += 32; }
+    p
+}
+
 // Walk scalars that need no context until the target, the given byte or the
 // first other scalar.
 fn column_run(text: const u8[:], from: Column, target: i64, unit: ColumnUnit, stop: i64) -> Column {
@@ -222,9 +232,11 @@ fn column_at(text: const u8[:], start: i64, target: i64, unit: ColumnUnit,
             let word = binary::u64le(text,p);
             if plain_cells(word) {
                 if word != 0x2020202020202020 { col.leading = false; }
-                col.byte += 8;
-                col.visual += 8;
-                col.raw += 8;
+                var after = p+8;
+                if !col.leading { after = plain_run_end(text,after,min(next,min(p+remaining,text.len-1))); }
+                col.byte = after;
+                col.visual += after-p;
+                col.raw += after-p;
                 plain_run = true;
             }
         }

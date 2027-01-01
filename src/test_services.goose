@@ -2430,7 +2430,8 @@ fn test_diagnostic_lines() {
     for i in 60 { format(text,"line ",i,if i % 5 == 1 { "\r" } else if i % 5 == 3 { "\r\n\n" } else { "\n" }); }
     svc::set_enabled(false);
     var revision = 5000;
-    svc::sync("/rows.txt", text, "text", "/", "", revision);
+    hx::load_window(hx::live.bytes, hx::live.window, text, unix::document_limit());
+    svc::sync("/rows.txt", hx::live_text(), "text", "/", "", revision, -1, true);
     diagnostic::clear(svc::diagnostic_records());
     let path = diagnostic::store(svc::diagnostic_records(), "/rows.txt");
     let other = diagnostic::store(svc::diagnostic_records(), "/other.txt");
@@ -2457,10 +2458,11 @@ fn test_diagnostic_lines() {
             from = end+1;
         }
         if t.edits.len == 0 { continue; }
-        svc::record_history(t, true, revision, revision+1);
+        svc::record_change(hx::live_text(), t);
         hx::apply_text(text, t);
+        hx::apply_in_window(hx::live.bytes, hx::live.window, t);
         revision += 1;
-        svc::sync("/rows.txt", text, "text", "/", "", revision);
+        svc::sync("/rows.txt", hx::live_text(), "text", "/", "", revision, -1, true);
         lsp::index_document(text, starts);
         let edited = lsp::Document { text, starts, lsp::OffsetEncoding.Utf8 };
         for &entry in svc::diagnostic_records().entries {
@@ -2628,7 +2630,7 @@ fn test_snippets() {
     var old: u8[>..] = [];
     old.append("    ");
     old.append(nested.text);
-    snippet::map_changes(active, old, [diff::Change { 4, 4 + nested.text.len, 0, 0 }], "");
+    snippet::map_changes(active, old.len, [diff::Change { 4, 4 + nested.text.len, 0, 0 }], "");
     assert(!snippet::running(active) && !snippet::valid(active, 4));
     snippet::insert(active, nested, 4);
     snippet::insert(active, nested, 64);
@@ -2643,20 +2645,20 @@ fn test_snippets() {
     // by navigation, the selected stop and its parent expand together.
     while old.len < 64 { old.push(' '); }
     old.append(nested.text);
-    snippet::map_changes(active, old, [diff::Change { 18,18,0,1 }], "x");
+    snippet::map_changes(active, old.len, [diff::Change { 18,18,0,1 }], "x");
     assert(active.stops[0].end == 18 && active.stops[4].end == 18);
     assert(snippet::advance(active, true));
     var edited: u8[>..] = [];
     edited.append(old[..18]);
     edited.push('x');
     edited.append(old[18..]);
-    snippet::map_changes(active, edited, [diff::Change { 18,18,0,1 }], "x");
+    snippet::map_changes(active, edited.len, [diff::Change { 18,18,0,1 }], "x");
     assert(active.stops[0].end == 19 && active.stops[4].end == 19);
     edited.clear();
     edited.append(old[..18]);
     edited.append("xx");
     edited.append(old[18..]);
-    snippet::map_changes(active, edited, [diff::Change { 11,19,0,3 }], "abc");
+    snippet::map_changes(active, edited.len, [diff::Change { 11,19,0,3 }], "abc");
     assert(active.stops[0].start == 11 && active.stops[0].end == 14);
     var cyclic = snippet::Rendered {};
     assert(snippet::render("${1:self $1}", ctx, cyclic) && cyclic.text.len == 0);
@@ -2674,13 +2676,15 @@ fn test_git_shifted_lines() {
     text.append("xy");
     for _ in 5000 { text.append("a\rb\r\nc\n"); }
     svc::update_buffer("/file", text, "rust", "/", true);
+    // Edits only shift an index that exists.
+    assert(lsp::row_shift(svc::snapshot_rows()) == 0);
     for extra in ["more", "", "xy"] {
         var next: u8[>..] = [];
         next.append(extra);
         next.append(text[2..]);
         let old_len = svc::snapshot_text().len - (text.len - 2);
         svc::update_buffer("/file", next, "rust", "/", false, [diff::Change { 0, old_len, 0, extra.len }]);
-        assert(lsp::row_shift(svc::buffer.starts) == extra.len - 2);
+        assert(lsp::row_shift(svc::snapshot_rows()) == extra.len - 2);
         assert(svc::git_line_starts().len == 10001);
         hx::index_lines(next,svc::buffer.version);
         assert(svc::git_line_pos(0) == 0);
@@ -2690,7 +2694,7 @@ fn test_git_shifted_lines() {
             assert(svc::git_line_pos(2*i+2) == at+7);
             assert(svc::git_line_index(at+2) == 2*i);
             assert(svc::git_line_index(at+5) == 2*i+1);
-            assert(lsp::indexed_start(next,svc::buffer.starts,3*i+1) == at+2);
+            assert(lsp::indexed_start(next,svc::snapshot_rows(),3*i+1) == at+2);
             assert(dap::frame_position(next,2*i+1,0,-1,svc::buffer.version) == at+5);
         }
     }
@@ -2992,7 +2996,8 @@ fn test_service_responses() {
     assert(out == "abc()");
     svc::update_buffer("/test", "abc", "rust", "/", true);
     let c = svc::connections[0];
-    lsp::inlay_hints(svc::document(), json::member(root, "hints"), c.client.id, svc::hints);
+    lsp::remove_hints(svc::hints, c.client.id);
+    lsp::append_inlay_hints(svc::document(), json::member(root, "hints"), c.client.id, svc::hints, 0);
     assert(svc::hints.labels == ": int");
     assert(svc::workspace_edit(c, root) && svc::has_workspace_edits());
     var staged: u8[>..] = [];
@@ -4144,12 +4149,56 @@ fn test_language_options() {
     let root, err = json::parse("[{\"position\":{\"line\":0,\"character\":1},\"label\":[{\"value\":\"a\"},{\"value\":\"💡b\"}],\"paddingLeft\":true,\"paddingRight\":true}]", nodes, decoded);
     assert(err.len == 0);
     svc::update_buffer("", "x́", "text", "/", true);
-    lsp::inlay_hints(svc::document(), root, 1, svc::hints, svc::inlay_limit);
+    lsp::remove_hints(svc::hints, 1);
+    lsp::append_inlay_hints(svc::document(), root, 1, svc::hints, svc::inlay_limit);
     assert(svc::hints.labels == " a💡… " && svc::hints.items[0].pos == 0);
-    lsp::inlay_hints(svc::document(), root, 1, svc::hints, 2);
+    lsp::remove_hints(svc::hints, 1);
+    lsp::append_inlay_hints(svc::document(), root, 1, svc::hints, 2);
     assert(svc::hints.labels == " a… ");
     lsp::remove_hints(svc::hints, -1);
     svc::lsp_options();
+}
+
+// Only the text close to each edit reaches the word index. The counts have
+// to stay those of the whole document.
+fn test_word_context() {
+    var random = rng { 4096 };
+    var text: u8[>..] = [];
+    for i in 9000 { format(text, ["alpha", "βήτα", "x", "this_is_a_name", "ábc", "👩‍💻"][rand_int(random, 6)], if i % 97 == 0 { "\n" } else { " " }); }
+    for _ in 6000 { text.append("́a"); }
+    hx::load_window(hx::live.bytes, hx::live.window, text, unix::document_limit());
+    svc::refresh_snapshot(hx::live_text(), [], 0, true);
+    word_index::adjust(text, 1);
+    for round in 200 {
+        var t = hx::Transaction {};
+        var from = 0;
+        for _ in 1+round % 5 {
+            let start = hx::floor_char(text, from+rand_int(random, 1+(text.len-from)/2));
+            let end = hx::floor_char(text, min(text.len, start+rand_int(random, 40)));
+            hx::change(t, start, end, ["", "gamma", " ", "b", "x y", "́"][rand_int(random, 6)]);
+            from = min(text.len, end+rand_int(random, 12000));
+            if end == text.len { break; }
+        }
+        if !hx::prepare(t, text.len) { continue; }
+        svc::record_change(hx::live_text(), t);
+        hx::apply_text(text, t);
+        hx::apply_in_window(hx::live.bytes, hx::live.window, t);
+        svc::begin_transaction(hx::live_text(), false);
+        if svc::current_changes.len > 0 {
+            var old: u8[>..] = [];
+            var fresh: u8[>..] = [];
+            var edits: diff::Change[>..] = [];
+            svc::edit_context(hx::live_text(), old, fresh, edits);
+            word_index::update(old, fresh, edits);
+        }
+        svc::refresh_snapshot(hx::live_text(), svc::current_changes, 0, true);
+        if round % 10 == 9 {
+            word_index::adjust(text, -1);
+            assert(word_index::distinct == 0);
+            word_index::adjust(text, 1);
+        }
+    }
+    word_index::adjust(text, -1);
 }
 
 fn test_word_index() {
@@ -6605,29 +6654,27 @@ fn test_incremental_stream() {
 fn test_transactions() {
     let old = "💡foo\r\nxx😃yy\nlast";
     let text = "💡fooX\nβ\r\n😃👋\nlast!";
-    svc::update_buffer("/source", old, "text", "/", true);
+    hx::load_window(hx::live.bytes, hx::live.window, old, unix::document_limit());
+    svc::update_buffer("/source", hx::live_text(), "text", "/", true, [], -1, true);
     var tx = hx::Transaction {};
     hx::change(tx, 4, 7, "fooX\nβ");
     hx::delete(tx, 9, 11);
     hx::change(tx, 15, 17, "👋");
     hx::change(tx, 22, 22, "!");
     assert(hx::prepare(tx, old.len));
-    svc::record_transaction("/other", tx);
-    assert(!svc::valid_transaction(text));
-    svc::record_transaction("/source", tx);
-    assert(!svc::valid_transaction("💡fooX\nβ\r\n😃👋\nlost!"));
-    assert(!svc::valid_transaction("short"));
-    assert(svc::valid_transaction(text));
+    svc::record_change(hx::live_text(), tx);
+    hx::apply_in_window(hx::live.bytes, hx::live.window, tx);
+    assert(hx::live_text() == text);
     let before = svc::buffer.version;
     svc::begin_transaction(text, false);
-    svc::update_buffer("/source", text, "text", "/", false, svc::current_changes);
+    svc::update_buffer("/source", hx::live_text(), "text", "/", false, svc::current_changes, -1, true);
     svc::changed_to = svc::buffer.version;
     assert(svc::changes_since(before - 1).len == 0 && svc::changes_since(before).len == 4);
     for mode in [lsp::OffsetEncoding.Utf8, lsp::OffsetEncoding.Utf16, lsp::OffsetEncoding.Utf32] {
         let n = if mode == lsp::OffsetEncoding.Utf8 { 4 } else if mode == lsp::OffsetEncoding.Utf16 { 2 } else { 1 };
         var body: u8[>..] = [];
         body.append("[{");
-        assert(lsp::changeset_to_changes(body, old, text, mode, svc::changes_since(before), svc::buffer.starts));
+        assert(lsp::changeset_to_changes(body, old, text, mode, svc::changes_since(before), svc::snapshot_rows()));
         body.append("}]");
         var nodes: json::WireNode[>..] = [];
         var bytes: u8[>..] = [];
@@ -6647,12 +6694,13 @@ fn test_transactions() {
         assert(rpc::nth(root, rows.len) == null);
     }
     // A CRLF cannot be addressed as two independent protocol positions.
-    svc::update_buffer("/source", "a\r\nb", "text", "/", true);
+    hx::load_window(hx::live.bytes, hx::live.window, "a\r\nb", unix::document_limit());
+    svc::update_buffer("/source", hx::live_text(), "text", "/", true, [], -1, true);
     hx::reset(tx);
     hx::delete(tx, 1, 2);
-    svc::record_transaction("/source", tx);
-    assert(!svc::valid_transaction("a\nb"));
-    svc::begin_transaction("a\nb", false);
+    svc::record_change(hx::live_text(), tx);
+    hx::apply_in_window(hx::live.bytes, hx::live.window, tx);
+    svc::begin_transaction(hx::live_text(), false);
     assert(svc::current_changes.len == 0);
     var fallback: u8[>..] = [];
     assert(lsp::incremental_change(fallback, "a\r\nb", "a\nb", lsp::OffsetEncoding.Utf16));
@@ -7225,6 +7273,7 @@ fn main() {
     test_signature_labels();
     test_terminal_disabled();
     test_language_options();
+    test_word_context();
     test_word_index();
     test_document_words();
     test_scratch_words();

@@ -4,6 +4,9 @@ namespace diff;
 
 import std;
 import platform.linux;
+import binary;
+import core.chars;
+import core.line_ending;
 import core.diff.postprocess;
 import core.diff.myers;
 
@@ -25,11 +28,11 @@ fn index_lines(text: const u8[:], offsets: i64[>..]&, limit: i64) -> bool {
     let bound = min(limit, unix::document_limit() / 8 - 1);
     if bound <= 0 { return false; }
     offsets.push(0);
-    for c, i in text {
-        if c == '\n' {
-            if offsets.len >= bound { return false; }
-            offsets.push(i + 1);
-        }
+    var at = hx::next_lf(text,0);
+    while at < text.len {
+        if offsets.len >= bound { return false; }
+        offsets.push(at + 1);
+        at = hx::next_lf(text,at + 1);
     }
     // Like Rope::lines, include the empty line after a trailing newline.
     offsets.push(text.len);
@@ -94,11 +97,12 @@ fn characters(text: const u8[:], ids: i64[>..]&, offsets: i64[>..]&, limit: i64)
 
 fn equal_edges(before: const u8[:], after: const u8[:]) -> i64, i64 {
     let n = min(before.len, after.len);
-    var prefix = 0;
-    while prefix < n && before[prefix] == after[prefix] { prefix++; }
+    var prefix = hx::equal_prefix(before,after);
     while prefix > 0 && ((prefix < before.len && continuation(before[prefix])) ||
                          (prefix < after.len && continuation(after[prefix]))) { prefix--; }
     var suffix = 0;
+    while suffix + 8 <= n - prefix && binary::u64le(before,before.len-suffix-8) ==
+                                      binary::u64le(after,after.len-suffix-8) { suffix += 8; }
     while suffix < n - prefix && before[before.len - suffix - 1] == after[after.len - suffix - 1] {
         suffix++;
     }

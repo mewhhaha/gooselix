@@ -522,7 +522,8 @@ fn completion_checkpoint(e: Editor&) {
     // The view and service state already include the filtering input.
     // Reconstruct the earlier text only while writing the undo records.
     if preview && end_byte > active_text(e).len+reverse.offset { return; }
-    hx::apply_in_window(e.text_bytes,e.window,reverse);
+    svc::record_change(active_text(e),reverse);
+    hx::apply_in_window(hx::live.bytes,hx::live.window,reverse);
     e.history.steps.pop_n(e.history.steps.len-step);
     e.history.patches.pop_n(e.history.patches.len-first);
     e.history.data.pop_n(e.history.data.len-start);
@@ -535,7 +536,8 @@ fn completion_checkpoint(e: Editor&) {
     hx::checkpoint(e.history,e.docs[e.doc].branch,e.completion_ranges,e.completion_primary);
     if id == e.docs[e.doc].branch.current { map_committed(e.jumps,e.doc,e.history,id,active_text(e)); }
     hx::record(e.history,e.docs[e.doc].branch,active_text(e),e.completion_ranges,e.completion_primary,forward);
-    hx::apply_in_window(e.text_bytes,e.window,forward);
+    svc::record_change(active_text(e),forward);
+    hx::apply_in_window(hx::live.bytes,hx::live.window,forward);
 }
 
 // RequestCompletion records a savepoint. On dot, Helix restores that
