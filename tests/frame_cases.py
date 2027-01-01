@@ -540,4 +540,9 @@ clipboard-provider.custom.paste-primary = { command = "tee", args = ["prim"] }
     "line breaks in the jump list": case(
         b":o d/ddd.zzz\r", b":o a.txt\r", b" j", b".", ESC, b"x", b"\x13", b"2x", b"\x13", b" j", b"%c b", ESC, b" j", b"%c d g",
         ESC, files={"a.txt": b"\nab\r\ncd\r\nef gh\r\n", "d/ddd.zzz": b"beta\n\n"}, size=(20, 100)),
+    "register names while a prompt is open": case(
+        b'"a', b"/", b"o", ESC, b'"b', b":", ESC, b'"c', b"|", ESC, b'"d', b" f", ESC, b'"e', b"s", b"o\r",
+        config='statusline.right = ["register", "position"]\n'),
+    "popup over a restored view": case(
+        b"%", b"s", b"[", (8, 60), b"\r", ESC, b"j", files={"a.txt": b"line\n" * 20}, size=(24, 60)),
 }

@@ -121,8 +121,8 @@ fn popup_input(e: Editor&, key: const u8[:]) -> bool {
 fn handle_key(e: Editor&, key: const u8[:]) {
     if key.len == 0 || e.quit || e.doc < 0 { return; }
     ts::activate(syntax::language_name(e.docs[e.doc].language));
-    e.follow = true;
     if popup_on_top(e) && popup_input(e,key) { return; }
+    e.follow = true;
     if e.picker.len > 0 {
         var selected: u8[>..] = [];
         picker_key(e,key,selected);

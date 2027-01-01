@@ -91,7 +91,8 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
     }
     let branch = svc::head(doc.path);
     if branch.len <= opts.branch.cap { opts.branch.append(branch); }
-    opts.register = if e.register >= 0 { e.register } else { 0 };
+    // An open prompt keeps the register that its command took.
+    opts.register = if e.register >= 0 && e.prompt_kind.len == 0 { e.register } else { 0 };
     var short: u8[>..] = [];
     let file = path::display(doc.path,e.cwd,short);
     let modified = hx::modified(doc.branch);
