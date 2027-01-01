@@ -681,13 +681,15 @@ kitty-keyboard-protocol = "enabled"
         self.file("config/helix/config.toml", b'theme = "dark"\n')
         path = self.file("sample.txt", b"\n")
         self.start(path.name)
-        self.expect(b"\x1b[?1003h\x1b[?1015h")
+        # All of this can arrive in a single read.
         self.expect(b"NOR")
+        self.assertIn(b"\x1b[?1003h\x1b[?1015h", self.packet)
+        started = self.packet
         # Primary device attributes without synchronization or OSC 11.
         self.send(b"\x1b[?1;2ci")
         self.expect(b"INS")
         self.assertNotIn(b"\x1b[?2026h", self.packet)
-        self.assertIn(b"\x1b]11;#123456\x1b\\", self.packet)
+        self.assertIn(b"\x1b]11;#123456\x1b\\", started + self.packet)
         # Motion without a button leaves the pending 'g' binding intact.
         self.send(b"text\x1b[27ug\x1b[<35;11;2MhrX:wq\r")
         self.finish()
