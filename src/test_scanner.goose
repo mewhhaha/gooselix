@@ -153,8 +153,9 @@ fn outcome(t: Trial&, on_machine: bool, out: u8[>..]&, saved: u8[>..]&) -> bool 
     sitter::lexer_start(l);
     saved.clear();
     saved.resize(code::BUFFER_SIZE,0);
-    if on_machine { scanner::deserialize(t.lang,t.machine,t.state); } else { external::deserialize(t.lang,t.machine,t.state); }
-    let found = if on_machine { scanner::scan(t.lang,t.machine,l,t.row) } else { external::scan(t.lang,t.machine,l,t.row) };
+    if on_machine { scanner::deserialize(t.lang,t.machine,t.state); } else { external::deserialize(t.lang.scan_port,t.state); }
+    let count = t.lang.external_token_count;
+    let found = if on_machine { scanner::scan(t.lang,t.machine,l,t.row) } else { external::scan(t.lang.scan_port,l,t.lang.external_states[t.row*count..][..count]) };
     out.clear();
     for number in [l.position.bytes as i64,l.token_start.bytes,if found { l.token_end.bytes } else { 0 },if found { l.result_symbol } else { -1 }] {
         format_int(out,number);
@@ -162,7 +163,7 @@ fn outcome(t: Trial&, on_machine: bool, out: u8[>..]&, saved: u8[>..]&) -> bool 
     }
     if !found { return false; }
     t.end = if sitter::is_undefined(l.token_end) { l.position.bytes } else { l.token_end.bytes };
-    let length = if on_machine { scanner::serialize(t.lang,t.machine,saved[..]) } else { external::serialize(t.lang,t.machine,saved[..]) };
+    let length = if on_machine { scanner::serialize(t.lang,t.machine,saved[..]) } else { max(external::serialize(t.lang.scan_port,saved[..]),0) };
     saved.resize(length,0);
     for b in saved { format_int(out,b); out.push(','); }
     true
@@ -208,7 +209,7 @@ fn compare_port() {
     if lang.scan_port == ports::MACHINE { print("no port for ",u.digest); return; }
     var machine = scanner::Scanner {};
     scanner::create(lang,machine);
-    external::create(lang,machine);
+    external::create(lang.scan_port);
     // States that were found. The first one is the empty one.
     var states: u8[>..] = [0; MOST_STATES*code::BUFFER_SIZE];
     var sizes: i64[>..] = [0];

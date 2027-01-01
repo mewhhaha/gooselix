@@ -70,7 +70,7 @@ struct Lexer {
     column: i64 = 0,            // negative if unknown
 }
 
-fn eof(l: const Lexer&) -> bool { l.range == l.ranges.len }
+inline fn eof(l: const Lexer&) -> bool { l.range == l.ranges.len }
 
 fn clear_chunk(l: Lexer&) {
     l.chunk = l.chunk[..0];
@@ -211,15 +211,12 @@ fn advance(l: Lexer&, skip: bool) {
 }
 
 // Can be called repeatedly while longer matches are found.
-fn mark_end(l: Lexer&) {
+inline fn mark_end(l: Lexer&) {
+    if l.range == 0 || !is_at_included_range_start(l) { copy_length(l.token_end,l.position); return; }
     // A token that stops where an included range begins ends with the
     // previous range.
-    if l.range > 0 && !eof(l) && l.position.bytes == l.ranges[l.range].start_byte {
-        let previous .= l.ranges[l.range-1];
-        l.token_end = length_at(previous.end_byte,previous.end);
-        return;
-    }
-    copy_length(l.token_end,l.position);
+    let previous .= l.ranges[l.range-1];
+    set_length(l.token_end,previous.end_byte,previous.end.row,previous.end.column);
 }
 
 // The number of characters since the start of the line. After a jump they

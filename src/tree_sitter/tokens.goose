@@ -10,6 +10,7 @@ import tree_sitter.lexer;
 import tree_sitter.lex;
 import tree_sitter.vm;
 import tree_sitter.external;
+import tree_sitter.scanners.ports;
 import tree_sitter.subtree;
 import tree_sitter.stack;
 import tree_sitter.reuse;
@@ -155,12 +156,26 @@ struct ExternalToken { found: bool = false, state_len: i64 = 0, changed: bool = 
 // Run the external scanner from the state after the last external token.
 fn scan_external(p: Parser&, last_token: u64, external_lex_state: i64, lookahead_end: u32&) -> ExternalToken {
     let previous = scanner_state_bytes(p.f,last_token);
-    external::deserialize(p.lang,p.scanner,previous);
-    let found = external::scan(p.lang,p.scanner,p.lexer,external_lex_state);
+    if p.lang.scan_port != ports::MACHINE { return scan_with_port(p,previous,external_lex_state,lookahead_end); }
+    scanner::deserialize(p.lang,p.scanner,previous);
+    let found = scanner::scan(p.lang,p.scanner,p.lexer,external_lex_state);
     lexer_finish(p.lexer,lookahead_end);
     var len = 0;
-    if found { len = external::serialize(p.lang,p.scanner,p.w.scanner_state); }
+    if found { len = scanner::serialize(p.lang,p.scanner,p.w.scanner_state); }
     if p.scanner.failed || (found && p.lexer.result_symbol >= p.lang.external_token_count) { p.cancelled = true; }
+    ExternalToken { found: found, state_len: len, changed: p.w.scanner_state[..len] != previous }
+}
+
+// The same in a function of its own. In the one above it would slow down the
+// tokens of all grammars.
+fn scan_with_port(p: Parser&, previous: const u8[:], external_lex_state: i64, lookahead_end: u32&) -> ExternalToken {
+    let port = p.lang.scan_port;
+    let count = p.lang.external_token_count;
+    external::deserialize(port,previous);
+    let found = external::scan(port,p.lexer,p.lang.external_states[external_lex_state*count..][..count]);
+    lexer_finish(p.lexer,lookahead_end);
+    let len = if found { external::serialize(port,p.w.scanner_state) } else { 0 };
+    if len < 0 { p.cancelled = true; return ExternalToken {}; }
     ExternalToken { found: found, state_len: len, changed: p.w.scanner_state[..len] != previous }
 }
 

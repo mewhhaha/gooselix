@@ -21,6 +21,9 @@ STACK_RESERVE ?= $(if $(filter aarch64,$(ARCH)),64M,1G)
 GOOSE_FLAGS = --target wasm-direct --wasm-memory64 --wasm-max-pages 16384 --wasm-sparse-stacks --wasm-stack-reserve $(STACK_RESERVE) $(OPT)
 HOST_FLAGS = --library --target wasm-direct --wasm-memory64 --wasm-max-pages 128 --wasm-fixed-regions --wasm-outline -O2
 LINK_FLAGS = --backend $(BACKEND) --host $(BUILD)/host.wasm
+# Inlines across all functions: parsers run about 8 % faster, and linking takes
+# a few seconds longer. Test programs do without it.
+EDITOR_FLAGS = $(LINK_FLAGS) --whole-program
 SRC := $(BUILD)/host-src/entry.goose $(shell find src -name '*.goose' ! -name 'test_*.goose') \
        theme.toml base16_theme.toml $(wildcard runtime/themes/*.toml) languages.toml \
        $(wildcard runtime/queries/*/*.scm src/tree_sitter/cc/*.txt) \
@@ -58,7 +61,7 @@ $(BUILD)/gooselix.wasm: src/main.goose $(SRC) | $(BUILD)
 	@grep -aq 'goose.reserve' $@ || { echo "Missing goose.reserve export for wtime" >&2; exit 1; }
 
 $(BUILD)/gooselix.elf: $(BUILD)/gooselix.wasm $(BUILD)/host.wasm
-	$(WTIME_AOT) $< $(LINK_FLAGS) -o $@.tmp
+	$(WTIME_AOT) $< $(EDITOR_FLAGS) -o $@.tmp
 	mv $@.tmp $@
 
 $(BUILD)/gooselix: scripts/gooselix $(BUILD)/gooselix.elf
@@ -235,19 +238,19 @@ pgo: $(PGO)/hx
 
 $(BUILD)/native/gooselix.elf: $(BUILD)/gooselix.wasm $(BUILD)/host.wasm
 	mkdir -p "$(@D)"
-	$(WTIME_AOT) $< $(LINK_FLAGS) --target-cpu native -o "$@.tmp"
+	$(WTIME_AOT) $< $(EDITOR_FLAGS) --target-cpu native -o "$@.tmp"
 	mv "$@.tmp" "$@"
 
 $(PGO)/instrumented/gooselix.elf: $(BUILD)/gooselix.wasm $(BUILD)/host.wasm
 	mkdir -p "$(@D)"
-	$(WTIME_AOT) $< $(LINK_FLAGS) --target-cpu native --pgo-gen "$(abspath $(PGO)/session.wtpgo)" -o "$@.tmp"
+	$(WTIME_AOT) $< $(EDITOR_FLAGS) --target-cpu native --pgo-gen "$(abspath $(PGO)/session.wtpgo)" -o "$@.tmp"
 	mv "$@.tmp" "$@"
 
 $(PGO)/merged.wtpgo: $(PGO)/instrumented/hx contrib/pgo.py
 	$(PYTHON) -B contrib/pgo.py train "$(PGO)"
 
 $(PGO)/gooselix.elf: $(BUILD)/gooselix.wasm $(BUILD)/host.wasm $(PGO)/merged.wtpgo
-	$(WTIME_AOT) $< $(LINK_FLAGS) --target-cpu native --pgo-use "$(PGO)/merged.wtpgo" -o "$@.tmp"
+	$(WTIME_AOT) $< $(EDITOR_FLAGS) --target-cpu native --pgo-use "$(PGO)/merged.wtpgo" -o "$@.tmp"
 	mv "$@.tmp" "$@"
 
 $(addsuffix /gooselix,$(VARIANTS)): %/gooselix: scripts/gooselix %/gooselix.elf
