@@ -211,14 +211,18 @@ class PendingColors(Sandbox):
             return Path(f"/proc/{pid}/cmdline").read_bytes()
 
     def asleep(self, pid):
-        """Wait until a process has nothing left to do, or cannot go on."""
+        """Wait until a process has nothing left to do, or cannot go on,
+        or has ended after its one short task."""
         def used():
             fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
             return fields[0], fields[11], fields[12]
 
         last, since = None, time.monotonic()
         while time.monotonic() - since < 0.1:
-            now = used()
+            try:
+                now = used()
+            except (FileNotFoundError, ProcessLookupError):
+                return
             if now[0] != "S" or now != last:
                 last, since = now, time.monotonic()
             time.sleep(0.005)

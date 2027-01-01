@@ -111,6 +111,8 @@ class Frames:
 
 
 class Terminal(Sandbox):
+    synchronized = True
+
     def resize(self, rows, columns):
         size = struct.pack("HHHH", rows, columns, 0, 0)
         fcntl.ioctl(self.slave, termios.TIOCSWINSZ, size)
@@ -136,7 +138,8 @@ class Terminal(Sandbox):
         self.assertNotEqual(termios.tcgetattr(self.slave), self.before)
 
     def wait_for_first_frame(self):
-        marker = b"\x1b[?2026l"
+        # A terminal without these markers gets the probes before any frame.
+        marker = b"\x1b[?2026l" if self.synchronized else b"\x1b[c"
         end = time.monotonic() + 5
         while marker not in self.data:
             self.read(end - time.monotonic())
@@ -161,7 +164,7 @@ class Terminal(Sandbox):
             self.fail(f"timeout with rc={self.app.poll()}, last screen output {self.data[-400:]!r}")
         chunk = os.read(self.master, 65536)
         # The markers that end each frame are only for terminals that know them.
-        if b"\x1b[?2026$p" in chunk:
+        if self.synchronized and b"\x1b[?2026$p" in chunk:
             os.write(self.master, b"\x1b[?2026;2$y")
         if not self.data:
             self.frames.rendered.clear()
@@ -1047,6 +1050,14 @@ sys.stdout.buffer.write(data.upper())
         # One terminal read can contain edits, a save-as, and another edit
         # before the first completion has been collected.
         self.send(b"iA\x1b[27u:w changed.txt\riB\x1b[27u:q\r")
+        # The save may finish before or after the first :q, and its message
+        # replaces the one about unsaved buffers.
+        end = time.monotonic() + 5
+        while not (self.root / "changed.txt").exists():
+            self.read(end - time.monotonic())
+        self.send(b":echo settled\r")
+        self.expect(b"settled")
+        self.send(b":q\r")
         self.expect(b"unsaved buffer")
         self.assertEqual((self.root / "changed.txt").read_bytes(), b"Abody\n")
         self.assertEqual(path.read_bytes(), b"body\n")

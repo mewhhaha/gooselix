@@ -1,6 +1,7 @@
 // helix-lsp/src/file_event.rs
 namespace lsp;
 
+import stdx.uri;
 import lsp.file_operations;
 import lsp.transport;
 import platform.linux;
@@ -115,7 +116,8 @@ fn register(w: Watchers&, id: const u8[:], options: json::WireNode?) {
         // URL decoding is lazy in helix_stdx. A non-file URL disables
         // just this entry, leaving its siblings registered.
         if spec.relative {
-            if !decode_uri(spec.base,prefix) { continue; }
+            // Unlike the paths of documents, a base stays as it is written.
+            if !uri::to_file_path(spec.base,prefix) { continue; }
             watch_base(prefix);
         }
         let key = if first { w.bytes.len } else { -1 };

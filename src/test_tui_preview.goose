@@ -25,7 +25,8 @@ fn main() {
     assert(pick::load_preview("src/test_tui_preview.goose",out) == pick::PREVIEW_FILE);
     assert(pick::preview_total == total && out.len == total);
     assert(pick::load_preview("src",out) == pick::PREVIEW_DIRECTORY && find(out,"term/") >= 0);
-    assert(pick::load_preview("build/test_tui_preview",out) == pick::PREVIEW_PLACEHOLDER);
+    assert(write_file_atomic("build/tui_preview_binary","\x7fELF\0\0"));
+    assert(pick::load_preview("build/tui_preview_binary",out) == pick::PREVIEW_PLACEHOLDER);
     assert(out == "<Binary file>");
     assert(pick::load_preview("build/missing-picker-preview-xyz",out) == pick::PREVIEW_PLACEHOLDER);
     assert(out == "<File not found>");

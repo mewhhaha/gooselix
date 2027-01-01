@@ -24,6 +24,9 @@ from screen import Session
 
 ROOT = Path(__file__).resolve().parent.parent
 RECORD = Path(__file__).with_name("frames.json")
+# Equal matches of a completion keep the order of the directory, which only a
+# file system in memory has in common on every machine.
+MEMORY = "/dev/shm" if os.access("/dev/shm", os.W_OK) else None
 
 
 def start(command, case, root, grammars):
@@ -77,7 +80,7 @@ def expand(frames):
 
 def record(command, case, grammars):
     frames, rows = [], {}
-    with tempfile.TemporaryDirectory() as temporary:
+    with tempfile.TemporaryDirectory(dir=MEMORY) as temporary:
         session = start(command, case, Path(temporary), grammars)
         try:
             for step in [None, *case["steps"]]:
@@ -107,7 +110,7 @@ def difference(screen, cursor, rows):
 
 
 def compare(command, case, frames, grammars):
-    with tempfile.TemporaryDirectory() as temporary:
+    with tempfile.TemporaryDirectory(dir=MEMORY) as temporary:
         session = start(command, case, Path(temporary), grammars)
         try:
             previous = None
