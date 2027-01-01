@@ -14,6 +14,7 @@ var layer_serial: i64 = 0;
 // Identities from here on depend on the revision and the ranges, and smaller
 // ones are only serial numbers.
 const LASTING_LAYER = 4611686018427387904;
+const LOOK_AHEAD = 16384;
 
 struct Layer {
     language: i64 = -1,
@@ -324,56 +325,58 @@ fn layer_identity(layer: Layer, spans: const Span[:], revision: i64) -> i64 {
     request_key([revision,layer.language,layer.start,layer.end],spans) | LASTING_LAYER
 }
 
-// injection.combined needs the full query even for a single visible
-// doc comment. Cache the resolved children, including their immutable
-// layer ids, so scrolling can reuse both the ranges and the child tree.
-// Syntax commands may also need metadata for languages without parsers.
+// The children of a document that were found in a part of it, for the next
+// frames. Syntax commands also need those of languages without parsers.
 root struct InjectionIndex {
     generation: i64 = -1,
     revision: i64 = -1,
-    layers: Layer[>..] = [],
+    first: i64 = 0,
+    past: i64 = 0,
+    layers: Layer[>..] = [],    // the document, and then its children
     spans: Span[>..] = [],
 }
 var display_index = InjectionIndex {};
 var metadata_index = InjectionIndex {};
 
-fn indexed_children(index: const InjectionIndex&, revision: i64, first: i64, past: i64,
-                    layers: Layer[>..]&, spans: Span[>..]&) -> bool {
-    if revision < 0 || index.generation != generation || revision != index.revision ||
-       index.layers.len == 0 || index.layers[0].language != layers[0].language ||
-       index.layers[0].end != layers[0].end { return false; }
-    // A cached root already fit within both budgets. A viewport can
-    // only remove layers and ranges from this set.
+fn belongs(index: const InjectionIndex&, root: Layer, revision: i64) -> bool {
+    revision >= 0 && index.revision == revision && index.generation == generation &&
+        index.layers[0].language == root.language && index.layers[0].end == root.end
+}
+
+// Look up the children, unless they are known. A view that moves in an
+// unchanged document will move on, so look further ahead then.
+fn index_children(index: InjectionIndex&, root: Layer, text: const u8[:], first: i64, past: i64,
+                  revision: i64, unavailable: bool) -> bool {
+    var from = first;
+    var until = past;
+    if belongs(index,root,revision) {
+        if index.first <= first && past <= index.past { return true; }
+        from = max(0,first-LOOK_AHEAD);
+        until = min(text.len,past+LOOK_AHEAD);
+    }
+    index.revision = -1;
+    index.layers.clear();
+    index.spans.clear();
+    index.layers.push(root);
+    if !find_children(index.layers,0,index.spans,text,from,until,revision,unavailable) { return false; }
+    index.first = from;
+    index.past = until;
+    index.revision = revision;
+    index.generation = generation;
+    true
+}
+
+fn visible_children(index: const InjectionIndex&, first: i64, past: i64, layers: Layer[>..]&, spans: Span[>..]&) {
     for &item in index.layers[1..] {
         if item.start >= past { break; }
-        if item.end <= first { continue; }
         let pieces = index.spans[item.first..item.past];
-        if !visible_content(pieces,first,past) { continue; }
+        if item.end <= first || !visible_content(pieces,first,past) { continue; }
         var child = item;
         child.first = spans.len;
         spans.append(pieces);
         child.past = spans.len;
         layers.push(child);
     }
-    true
-}
-
-fn index_children(index: InjectionIndex&, root: Layer, text: const u8[:], revision: i64,
-                  results: const Capture[:], unavailable: bool, limits: LayerLimits) -> bool {
-    // At most one node per capture and one more range per excluded child.
-    // Larger inputs fall back to resolving only the requested viewport.
-    if revision < 0 || revision >= PREVIEW_REVISION_BASE ||
-       results.len > 32767 || results.len+children.len > 65536 { return false; }
-    index.layers.clear();
-    index.spans.clear();
-    index.layers.push(root);
-    index.revision = -1;
-    if !add_children(0,text,results,index.layers,index.spans,0,text.len,unavailable,limits,revision) {
-        return false;
-    }
-    index.revision = revision;
-    index.generation = generation;
-    true
 }
 
 fn layers(language: const u8[:], text: const u8[:], first: i64, past: i64, revision: i64,
@@ -387,66 +390,18 @@ fn layers(language: i64, text: const u8[:], first: i64, past: i64, revision: i64
     indexed_layers(display_index,language,text,first,past,revision,out,spans,false)
 }
 
-// A later pattern can displace an entire injection even when it
-// matches outside the requested viewport. For example, a fenced code
-// block replaces the general comment injection for a JSDoc document.
-// Examine the containing matches before filtering the final layers.
-// Combined patterns also need all sibling matches in the host tree.
-fn query_injections(layer: Layer, spans: const Span[:], text: const u8[:],
-                    first: i64, past: i64, revision: i64, results: Capture[>..]&) -> bool,bool {
-    var from = max(first,layer.start);
-    var to = min(past,layer.end);
-    if !layer_query(layer,spans,text,Kind.Injections,from,to,revision,results) { return false,false; }
-    var expanded = false;
-    while true {
-        var a = from;
-        var b = to;
-        var combined = false;
-        for &c in results {
-            if c.combined {
-                combined = true;
-                a = layer.start;
-                b = layer.end;
-                break;
-            }
-            if !expanded && c.name == "injection.content" && (c.include_children || c.include_unnamed) {
-                a = min(a,c.start);
-                b = max(b,c.end);
-            }
-        }
-        if a == from && b == to { return true,combined; }
-        results.clear();
-        if !layer_query(layer,spans,text,Kind.Injections,a,b,revision,results) {
-            // Recover the narrower matches and their child ranges if the
-            // wider response could not fit in the query buffer.
-            results.clear();
-            return layer_query(layer,spans,text,Kind.Injections,from,to,revision,results),false;
-        }
-        if combined { return true,true; }
-        expanded = true;
-        from = a;
-        to = b;
-    }
-}
-
 fn push_root(out: Layer[>..]&, language: i64, text: const u8[:], revision: i64) {
     let root = Layer { language: language, start: 0, end: text.len, .. };
     out.push(root);
     out[out.len-1].id = layer_identity(root,no_ranges,revision);
 }
 
-// Append the children of a layer that are visible in a part of it, also those
-// without a parser. Return the part that was searched in the end: patterns
-// with injection.combined need the whole layer.
-fn find_children(stack: Layer[>..]&, parent: i64, spans: Span[>..]&, text: const u8[:],
-                 first: i64, past: i64, revision: i64) -> i64, i64, bool {
-    let layer = stack[parent];
+// Append the children of a layer that are visible in a part of it.
+fn find_children(stack: Layer[>..]&, parent: i64, spans: Span[>..]&, text: const u8[:], first: i64, past: i64,
+                 revision: i64, unavailable: bool) -> bool {
     var results: Capture[>..] = [];
-    let ok,combined = query_injections(layer,spans,text,first,past,revision,results);
-    let from = if combined { layer.start } else { first };
-    let until = if combined { layer.end } else { past };
-    if ok { let _ = add_children(parent,text,results,stack,spans,from,until,true,layer_limits(),revision); }
-    return from,until,ok;
+    layer_query(stack[parent],spans,text,Kind.Injections,max(first,stack[parent].start),min(past,stack[parent].end),revision,results) &&
+        add_children(parent,text,results,stack,spans,first,past,unavailable,layer_limits(),revision)
 }
 
 fn indexed_layers(index: InjectionIndex&, language: i64, text: const u8[:],
@@ -457,19 +412,10 @@ fn indexed_layers(index: InjectionIndex&, language: i64, text: const u8[:],
     // Even callers without a persistent revision reuse the tree across
     // related queries of this layer stack.
     push_root(out,language,text,revision);
-    let limits = layer_limits();
-    var i = if indexed_children(index,revision,first,past,out,spans) { 1 } else { 0 };
-    var results: Capture[>..] = [];
+    if index_children(index,out[0],text,first,past,revision,unavailable) { visible_children(index,first,past,out,spans); }
+    var i = 1;
     while i < out.len {
-        let layer = out[i];
-        results.clear();
-        let ok,combined = query_injections(layer,spans,text,first,past,revision,results);
-        if ok {
-            if i != 0 || !combined || !index_children(index,layer,text,revision,results,unavailable,limits) ||
-               !indexed_children(index,revision,first,past,out,spans) {
-                if !add_children(i,text,results,out,spans,first,past,unavailable,limits,revision) { break; }
-            }
-        }
+        find_children(out,i,spans,text,first,past,revision,unavailable);
         i += 1;
     }
     true

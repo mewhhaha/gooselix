@@ -83,11 +83,10 @@ fn window_at(layer: i64, pos: i64) -> i64 {
 fn search_layer(text: const u8[:], layer: i64, from: i64, until: i64) -> i64 {
     let m .= layer_map;
     let first = m.layers.len;
-    let a,b,ok = ts::find_children(m.layers,layer,m.spans,text,from,until,m.revision);
     // Try again with the next command.
-    if !ok { m.revision = -1; }
+    if !ts::find_children(m.layers,layer,m.spans,text,from,until,m.revision,true) { m.revision = -1; }
     m.latest.resize(m.layers.len,-1);
-    m.windows.push(LayerWindow { from: a, until: b, first: first, past: m.layers.len, next: m.latest[layer] });
+    m.windows.push(LayerWindow { from: from, until: until, first: first, past: m.layers.len, next: m.latest[layer] });
     m.latest[layer] = m.windows.len-1;
     m.latest[layer]
 }

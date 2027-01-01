@@ -26,6 +26,8 @@ fn begin(c: QueryCursor&, node: sitter::Node) {
     c.halted = false;
     c.exceeded_limit = false;
     c.timed_out = false;
+    c.fertile = 0;
+    c.only.clear();
 }
 
 // An end of zero means no limit.
@@ -59,6 +61,23 @@ fn intersects(a: sitter::Range, b: sitter::Range) -> bool {
     let empty = a.start_byte == a.end_byte;
     (a.end_byte > b.start_byte || (empty && a.end_byte == b.start_byte)) &&
     (sitter::point_lt(b.start, a.end) || (empty && a.end == b.start))
+}
+
+// Whether a range touches the included range, and one of the windows in it.
+fn in_windows(c: const QueryCursor&, range: sitter::Range) -> bool {
+    if !intersects(range, c.included) { return false; }
+    if c.windows.len == 0 { return true; }
+    var a = 0;
+    var b = c.windows.len;
+    while a < b {
+        let mid = (a + b) / 2;
+        if c.windows[mid].end_byte < range.start_byte { a = mid + 1; } else { b = mid; }
+    }
+    while a < c.windows.len && c.windows[a].start_byte <= range.end_byte {
+        if intersects(range, c.windows[a]) { return true; }
+        a += 1;
+    }
+    false
 }
 
 fn within(a: sitter::Range, b: sitter::Range) -> bool {
@@ -280,18 +299,25 @@ fn is_repetition(f: const sitter::Forest&, subtree: u64) -> bool {
     sitter::subtree_child_count(f, subtree) > 0 && !sitter::has(f, subtree, sitter::VISIBLE | sitter::NAMED)
 }
 
+// Whether the query has already looked for the start of a pattern below this
+// node, and found none.
+fn is_barren(c: const QueryCursor&, f: const sitter::Forest&, subtree: u64) -> bool {
+    c.fertile != 0 && !sitter::is_inline(subtree) && sitter::subtree_flags(f, subtree) & c.fertile == 0
+}
+
 fn should_descend(c: const QueryCursor&, q: const Query&, f: const sitter::Forest&, in_range: bool) -> bool {
-    if in_range && c.depth < c.max_start_depth { return true; }
+    let subtree = sitter::cursor_subtree(c.tree);
+    let barren = is_barren(c, f, subtree);
+    if in_range && c.depth < c.max_start_depth && !barren { return true; }
     // A match in progress may continue further down.
     for &state in c.states {
         let depth: i64 = q.steps[state.step].depth;
         if depth != PATTERN_DONE && state.start_depth + depth > c.depth { return true; }
     }
-    if c.depth >= c.max_start_depth || c.on_visible { return false; }
+    if barren || c.depth >= c.max_start_depth || c.on_visible { return false; }
     // The roots of one pattern can lie in a hidden node and beside it. A
     // repetition outside the range can have very many children, so enter it
     // only if such a pattern can match inside.
-    let subtree = sitter::cursor_subtree(c.tree);
     if !is_repetition(f, subtree) { return true; }
     contains(q.rootless_repeats, sitter::subtree_symbol(f, subtree) as u16)
 }
@@ -334,32 +360,38 @@ fn go_on(c: QueryCursor&, f: const sitter::Forest&, lang: const language::Langua
 // What the patterns can ask about the current node.
 struct Visit {
     node: sitter::Node,
-    parent: sitter::Node,
     symbol: i64,
     named: bool,
     missing: bool,
     in_range: bool,
-    // A pattern without a single root starts here only if the parent is in
-    // range and no error.
-    siblings_allowed: bool,
     status: sitter::CursorStatus = sitter::CursorStatus {},
 }
 
-fn start_patterns(c: QueryCursor&, q: const Query&, visit: const Visit&) {
+// Start the patterns that begin with this symbol, from an index in the map.
+fn start_patterns(c: QueryCursor&, q: const Query&, f: const sitter::Forest&, lang: const language::Language&,
+                  visit: const Visit&, first: i64) {
     if visit.symbol != language::ERROR {
-        for entry in q.pattern_map[..q.wildcard_roots] { start_pattern(c, q, visit, entry); }
+        for entry in q.pattern_map[..q.wildcard_roots] { start_pattern(c, q, f, lang, visit, entry); }
     }
-    let first, found = search_patterns(q, visit.symbol);
-    if !found { return; }
     for entry in q.pattern_map[first..] {
         if q.steps[entry.step].symbol != visit.symbol { break; }
-        start_pattern(c, q, visit, entry);
+        start_pattern(c, q, f, lang, visit, entry);
     }
 }
 
-fn start_pattern(c: QueryCursor&, q: const Query&, visit: const Visit&, entry: PatternEntry) {
+// A pattern without a single root starts only if the parent is in range and
+// no error.
+fn siblings_allowed(c: const QueryCursor&, f: const sitter::Forest&, lang: const language::Language&) -> bool {
+    let parent = sitter::cursor_parent_node(f, lang, c.tree);
+    sitter::is_null(parent) ||
+        (in_windows(c, node_range(f, parent)) && sitter::node_symbol(f, lang, parent) != language::ERROR)
+}
+
+fn start_pattern(c: QueryCursor&, q: const Query&, f: const sitter::Forest&, lang: const language::Language&,
+                 visit: const Visit&, entry: PatternEntry) {
+    if c.only.len > 0 && !c.only[entry.pattern] { return; }
     let step .= q.steps[entry.step];
-    if !(if entry.rooted { visit.in_range } else { visit.siblings_allowed }) { return; }
+    if !(if entry.rooted { visit.in_range } else { siblings_allowed(c, f, lang) }) { return; }
     if step.field != 0 && step.field != visit.status.field { return; }
     if step.symbol == WILDCARD && step.supertype != 0 && visit.status.supertypes.len == 0 { return; }
     if start_depth(c, step.depth) <= c.max_start_depth { add_state(c, q, entry); }
@@ -394,12 +426,13 @@ fn fallible(q: const Query&, at: i64) -> bool {
 
 // The pattern map skipped a wildcard root. Require the parent and capture
 // it on behalf of that step.
-fn capture_parent(c: QueryCursor&, q: const Query&, f: const sitter::Forest&, at: i64, visit: const Visit&) {
-    if sitter::is_null(visit.parent) { c.states[at].dead = true; return; }
+fn capture_parent(c: QueryCursor&, q: const Query&, f: const sitter::Forest&, lang: const language::Language&, at: i64) {
+    let parent = sitter::cursor_parent_node(f, lang, c.tree);
+    if sitter::is_null(parent) { c.states[at].dead = true; return; }
     c.states[at].needs_parent = false;
     var step = c.states[at].step - 1;
     while has(q.steps[step], STEP_DEAD_END) || has(q.steps[step], STEP_PASS_THROUGH) || q.steps[step].depth > 0 { step -= 1; }
-    if q.steps[step].captures[0] != NONE { capture_node(c, q, f, at, q.steps[step], visit.parent); }
+    if q.steps[step].captures[0] != NONE { capture_node(c, q, f, at, q.steps[step], parent); }
 }
 
 // Advance the state at an index by the current node. Return the index of
@@ -420,7 +453,7 @@ fn advance_state(c: QueryCursor&, q: const Query&, f: const sitter::Forest&, lan
     var end = at + 1;
     // Keep a state that skips this node to match a later sibling instead.
     if later && (has(step, STEP_CAPTURES) || fallible(q, c.states[at].step)) && copy_state(c, q, f, at) { end += 1; }
-    if c.states[at].needs_parent { capture_parent(c, q, f, at, visit); }
+    if c.states[at].needs_parent { capture_parent(c, q, f, lang, at); }
     if step.captures[0] != NONE { capture_node(c, q, f, at, step, visit.node); }
     // Return past the copy like the original, or to it without one.
     if c.states[at].dead { erase(c.states, at); return end - 1; }
@@ -494,28 +527,33 @@ fn collect_finished(c: QueryCursor&, q: const Query&, f: const sitter::Forest&) 
     matched
 }
 
+fn parent_in_range(c: const QueryCursor&, f: const sitter::Forest&, lang: const language::Language&) -> bool {
+    let parent = sitter::cursor_parent_node(f, lang, c.tree);
+    sitter::is_null(parent) || in_windows(c, node_range(f, parent))
+}
+
 fn enter_node(c: QueryCursor&, q: const Query&, f: const sitter::Forest&, lang: const language::Language&, stop_on_definite: bool) -> bool {
     let node = sitter::cursor_node(f, lang, c.tree);
-    let parent = sitter::cursor_parent_node(f, lang, c.tree);
-    let parent_in_range = sitter::is_null(parent) || intersects(node_range(f, parent), c.included);
     let range = node_range(f, node);
-    let in_range = parent_in_range && intersects(range, c.included);
+    // Only an empty node can touch the range without its parent.
+    let in_range = in_windows(c, range) &&
+        (range.start_byte < range.end_byte || parent_in_range(c, f, lang));
     var matched = false;
     if c.on_visible && within(range, c.containing) {
-        var visit = Visit {
-            node: node, parent: parent, symbol: sitter::node_symbol(f, lang, node),
-            named: sitter::node_is_named(f, lang, node), missing: sitter::node_is_missing(f, node),
-            in_range: in_range,
-            siblings_allowed: parent_in_range &&
-                (sitter::is_null(parent) || sitter::node_symbol(f, lang, parent) != language::ERROR),
-            ..
-        };
-        sitter::cursor_status(f, lang, c.tree, visit.status);
-        start_patterns(c, q, visit);
-        var definite = false;
-        var at = 0;
-        while at < c.states.len { at = advance_state(c, q, f, lang, at, visit, definite); }
-        matched = collect_finished(c, q, f) || (stop_on_definite && definite);
+        let symbol = sitter::node_symbol(f, lang, node);
+        let first, found = search_patterns(q, symbol);
+        if c.states.len > 0 || found || q.wildcard_roots > 0 {
+            var visit = Visit {
+                node: node, symbol: symbol, named: sitter::node_is_named(f, lang, node),
+                missing: sitter::node_is_missing(f, node), in_range: in_range, ..
+            };
+            sitter::cursor_status(f, lang, c.tree, visit.status);
+            start_patterns(c, q, f, lang, visit, if found { first } else { q.pattern_map.len });
+            var definite = false;
+            var at = 0;
+            while at < c.states.len { at = advance_state(c, q, f, lang, at, visit, definite); }
+            matched = collect_finished(c, q, f) || (stop_on_definite && definite);
+        }
     }
     if intersects(range, c.containing) && should_descend(c, q, f, in_range) {
         let step = sitter::cursor_first_child_step(f, lang, c.tree);

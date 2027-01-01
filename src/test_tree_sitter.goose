@@ -237,6 +237,7 @@ fn additional_languages() {
     hidden_terminators();
     combined_layers();
     indexed_combined();
+    layers_in_parts();
     highlight_precedence();
     many_languages();
     for language in ["typescript","tsx","markdown","markdown.inline","css","json",
@@ -744,6 +745,58 @@ fn indexed_combined() {
         let parser = ts::parser_for("markdown-rustdoc",ts::INJECTION);
         assert(parser >= 0 && ts::parsers[parser].layer_id == child);
     }
+}
+
+// The layers that a part of a text needs are the same that touch it if all of
+// the text is resolved together.
+fn layers_in_parts() {
+    let pieces = ["/// Doc *text* with \x60code\x60.\nfn f() { g(1); }\n", "// plain words\n",
+                  "fn m() { println!(\"{x}\", vec![1, /* inner */ 2]); }\n", "outer!(inner!(some(\"a\")), /// odd\n b);\n",
+                  "macro_rules! m { ($a:expr) => { /// doc\n $a }; }\n", "fn j() { json!({\"a\": [1, {}]}); }\n\n"];
+    let fences = ["# Title *x*\n\n", "Text with \x60code\x60 and <b>html</b>.\n\n", "\x60\x60\x60rust\n/// doc *y*\nfn f() {}\n\x60\x60\x60\n\n",
+                  "- item **b**\n  - [link](url)\n\n", "<div>\n\n<script>let x = 1;</script>\n\n</div>\n\n", "> quote _c_\n> more\n\n"];
+    var seed = 7;
+    for language,kind in ["rust","markdown"] {
+        for round in 12 {
+            var text: u8[>..] = [];
+            for _ in 30 { text.append((if kind == 0 { pieces } else { fences })[random(seed,6)]); }
+            var all: ts::Layer[>..] = [];
+            var all_spans: ts::Span[>..] = [];
+            assert(ts::layers(language,text,0,text.len,-1,all,all_spans));
+            assert(all.len > 10);
+            for _ in 20 {
+                let first = random(seed,text.len);
+                let past = min(text.len,first+1+random(seed,200));
+                var part: ts::Layer[>..] = [];
+                var spans: ts::Span[>..] = [];
+                assert(ts::layers(language,text,first,past,-1,part,spans));
+                var expected = 0;
+                for layer in all {
+                    let wanted = all_spans[layer.first..layer.past];
+                    if layer.parent < 0 || !ts::visible_content(wanted,first,past) { continue; }
+                    expected += 1;
+                    var found = false;
+                    for other in part[1..] {
+                        found = found || (other.language == layer.language && other.depth == layer.depth &&
+                                          same_spans(spans[other.first..other.past],wanted));
+                    }
+                    assert(found);
+                }
+                assert(part.len == expected+1);
+            }
+        }
+    }
+}
+
+fn same_spans(a: const ts::Span[:], b: const ts::Span[:]) -> bool {
+    if a.len != b.len { return false; }
+    for span,i in a { if span.start != b[i].start || span.end != b[i].end { return false; } }
+    true
+}
+
+fn random(seed: i64&, limit: i64) -> i64 {
+    seed = (seed*1103515245+12345)%2147483648;
+    (seed >> 8)%limit
 }
 
 fn partial_nodes() {

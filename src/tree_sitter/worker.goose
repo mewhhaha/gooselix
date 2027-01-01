@@ -33,6 +33,7 @@ import tree_sitter.motions;
 import tree_sitter.parser;
 import tree_sitter.query_analysis;
 import tree_sitter.query_cursor;
+import tree_sitter.query_marks;
 import tree_sitter.query_set;
 
 const MAX_SOURCE = 1073741824;
@@ -50,7 +51,7 @@ const KEEP_SOURCE = 0xffffffff;
 const HIGH = 0x80000000;
 
 const HIGHLIGHTS = 1;
-const INDENT_CHILDREN = 4;
+const INJECTIONS = 4;
 const RAINBOWS = 7;
 const MOTION_SLOT = 15;
 
@@ -508,10 +509,7 @@ fn by_capture(slot: i64) -> bool { slot == HIGHLIGHTS || slot == RAINBOWS }
 fn put_captures(slot: i64, first: i64, past: i64) {
     let q = query::stored(queries, slot);
     put_metadata(q);
-    cursor.match_limit = 256;
-    cursor.deadline = clock_ns() + QUERY_NS;
-    let _ = query::set_byte_range(cursor.included, first, past);
-    query::begin(cursor, sitter::root_node(forest, tree));
+    start_query(first, past);
     groups.clear();
     var match_ = query::Match {};
     var group = 0;
@@ -543,6 +541,14 @@ fn put_captures(slot: i64, first: i64, past: i64) {
     }
 }
 
+fn start_query(first: i64, past: i64) {
+    cursor.match_limit = 256;
+    cursor.deadline = clock_ns() + QUERY_NS;
+    cursor.windows.clear();
+    let _ = query::set_byte_range(cursor.included, first, past);
+    query::begin(cursor, sitter::root_node(forest, tree));
+}
+
 fn put_group(pattern: i64, given: const query::Capture[:], selected: i64, slot: i64) {
     // Both fields have 16 bits, like the original's capture count.
     let captures = given[..min(given.len, 65535)];
@@ -564,7 +570,7 @@ fn put_capture(capture: const query::Capture&, slot: i64) {
         number(if missing { 0 } else { sitter::node_start(parent) - origin });
         number(if missing { 0 } else { sitter::node_descendant_count(forest, parent) });
     }
-    if slot == INDENT_CHILDREN { put_children(node); }
+    if slot == INJECTIONS { put_children(node); }
 }
 
 fn put_children(node: sitter::Node) {
@@ -577,6 +583,131 @@ fn put_children(node: sitter::Node) {
         number(sitter::node_end(forest, child) - origin);
         number(if sitter::node_is_named(forest, lang, child) { 1 } else { 0 });
         more = sitter::cursor_next_sibling(forest, lang, walker);
+    }
+}
+
+// ---- injections ----------------------------------------------------------
+
+// What the settings of a pattern say about its content.
+struct Content { combined: bool = false, nested: bool = false }
+var contents: Content[>..] = [];
+var combining: query::Roots = query::Roots {};
+// Parts of the text, sorted and disjoint.
+var parts: sitter::Range[>..] = [];
+
+fn read_contents(q: const query::Query&) {
+    contents.clear();
+    var only: bool[>..] = [];
+    for pattern in q.patterns.len {
+        var content = Content {};
+        for step in query::predicates_for(q, pattern) {
+            if step.kind != query::PREDICATE_STRING { continue; }
+            let key = query::string_value(q, step.value);
+            if key == "injection.combined" { content.combined = true; }
+            if key == "injection.include-children" || key == "injection.include-unnamed-children" { content.nested = true; }
+        }
+        contents.push(content);
+        only.push(content.combined);
+    }
+    query::find_roots(combining, q, lang, only);
+}
+
+// Whether one of the first parts, which are sorted, has the whole range.
+fn holds_part(known: i64, range: sitter::Range) -> bool {
+    var a = 0;
+    var b = known;
+    while a < b {
+        let mid = (a + b) / 2;
+        if parts[mid].end_byte < range.end_byte { a = mid + 1; } else { b = mid; }
+    }
+    a < known && parts[a].start_byte <= range.start_byte
+}
+
+fn merge_parts() {
+    sort(parts) { a, b => a.start_byte < b.start_byte };
+    var last = 0;
+    for part in parts[1..] {
+        if part.start_byte <= parts[last].end_byte { parts[last].end_byte = max(parts[last].end_byte, part.end_byte); }
+        else { last += 1; parts[last] = part; }
+    }
+    parts.pop_n(parts.len - last - 1);
+}
+
+fn add_part(known: i64, node: sitter::Node) {
+    var part = query::whole();
+    if !query::set_byte_range(part, sitter::node_start(node), sitter::node_end(forest, node)) { return; }
+    if !holds_part(known, part) { parts.push(part); }
+}
+
+// Write the injections in a part of the text. Others that take part in the
+// same decisions belong to it: everything that a pattern with
+// injection.combined captures, and what overlaps with content that includes
+// its children, where a later pattern can win.
+fn put_injections(first: i64, past: i64) {
+    let q = query::stored(queries, INJECTIONS);
+    put_metadata(q);
+    if contents.len == 0 { read_contents(q); }
+    let begin = reply.len;
+    parts.clear();
+    parts.push(query::whole());
+    let _ = query::set_byte_range(parts[0], first, past);
+    var combined = false;
+    loop {
+        let known = parts.len;
+        let wide = put_parts(q);
+        if cursor.timed_out { return; }
+        if full && known == 1 { return; }
+        if full {
+            // Without the others it can still fit.
+            full = false;
+            reply.resize(begin, 0);
+            parts.clear();
+            parts.push(query::whole());
+            let _ = query::set_byte_range(parts[0], first, past);
+            let _ = put_parts(q);
+            return;
+        }
+        if wide && !combined { combined = true; find_combined(q, known); }
+        if parts.len == known { return; }
+        merge_parts();
+        reply.resize(begin, 0);
+    }
+}
+
+// Write the matches in all parts, and add new parts for nested content.
+// Return whether any of it is combined.
+fn put_parts(q: const query::Query&) -> bool {
+    let known = parts.len;
+    start_query(parts[0].start_byte, parts[known - 1].end_byte);
+    if known > 1 { cursor.windows.append(parts); }
+    var wide = false;
+    var count = 0;
+    var match_ = query::Match {};
+    while !full && query::next_match(cursor, q, forest, lang, match_) {
+        let captures = query::captured(cursor, match_.list);
+        put_group(match_.pattern, captures, 0, INJECTIONS);
+        count += captures.len;
+        if count > MAX_RECORDS { full = true; }
+        let content = contents[match_.pattern];
+        wide = wide || content.combined;
+        if !content.nested { continue; }
+        for &capture in captures { if is_content(q, capture) { add_part(known, capture.node); } }
+    }
+    wide
+}
+
+fn is_content(q: const query::Query&, capture: const query::Capture&) -> bool {
+    query::capture_name(q, capture.index) == "injection.content"
+}
+
+fn find_combined(q: const query::Query&, known: i64) {
+    let fertile = query::mark_fertile(forest, lang, combining, sitter::tree_root(forest, tree));
+    start_query(0, 0);
+    cursor.fertile = fertile;
+    for content in contents { cursor.only.push(content.combined); }
+    var match_ = query::Match {};
+    while query::next_match(cursor, q, forest, lang, match_) {
+        for &capture in query::captured(cursor, match_.list) { if is_content(q, capture) { add_part(known, capture.node); } }
     }
 }
 
@@ -638,7 +769,8 @@ fn answer(layered: bool&, given: const u8[:] = "") -> bool {
         else if slot == MOTION_SLOT {}
         else if !queries.present[slot] { status = BAD_QUERY; }
         else {
-            put_captures(slot, first + origin, past + origin);
+            if slot == INJECTIONS { put_injections(first + origin, past + origin); }
+            else { put_captures(slot, first + origin, past + origin); }
             if cursor.timed_out { status = NO_TREE; }
         }
     }

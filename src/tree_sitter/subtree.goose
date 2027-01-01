@@ -27,6 +27,10 @@ const FRAGILE_RIGHT = 256;
 const EXTERNAL_TOKENS = 512;
 const EXTERNAL_STATE_CHANGE = 1024;
 const DEPENDS_ON_COLUMN = 2048;
+// Set by queries: whether a search for injections knows if one can start in
+// this subtree, and if so.
+const SEARCHED = 4096;
+const FERTILE = 8192;
 
 const NO_STATE = 0xffff;    // TS_TREE_STATE_NONE
 
@@ -488,7 +492,7 @@ fn summarize_children(f: Forest&, lang: const language::Language&, at: i64) {
     // C reads the size of the previous summary for the first child.
     var row = n.size.row;
     var column: u32 = 0;
-    var flags: i64 = n.flags & ~(EXTERNAL_TOKENS|EXTERNAL_STATE_CHANGE|DEPENDS_ON_COLUMN);
+    var flags: i64 = n.flags & ~(EXTERNAL_TOKENS|EXTERNAL_STATE_CHANGE|DEPENDS_ON_COLUMN|SEARCHED|FERTILE);
     var visible: u32 = 0;
     var named: u32 = 0;
     var descendants: u32 = 0;
