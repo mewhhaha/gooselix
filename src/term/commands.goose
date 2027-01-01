@@ -223,7 +223,13 @@ fn execute(e: Editor&, cmd: const u8[:]) {
     if cmd == "replay_macro" { replay_macro(e); return; }
     if cmd == "repeat_last_motion" { repeat_motion(e); return; }
     if cmd == "increment" || cmd == "decrement" { increment(e,if cmd == "increment" { 1 } else { -1 }); return; }
-    if cmd == "suspend" { e.suspended = true; return; }
+    // No shell could resume the leader of a session.
+    if cmd == "suspend" {
+        if unix::hx_session_leader() != 0 { return; }
+        let _ = wait_for_saves(e);
+        e.suspended = true;
+        return;
+    }
     if cmd == "rename_symbol" { e.rename_register = e.register; request(e,"prepare_rename",""); return; }
     if cmd == "dap_edit_condition" { request(e,"prepare_condition",""); return; }
     if cmd == "dap_edit_log" { request(e,"prepare_log",""); return; }

@@ -86,7 +86,10 @@ fn signal_mask(on: bool) -> i64 {
 }
 
 export fn hx_signals(on: i64) -> i64 { signal_mask(on != 0) }
-export fn hx_suspend() -> i64 { call(sys::KILL, call(sys::GETPID), 19) }
+// Stop the whole process group. A program such as `git commit` waits for the
+// editor, and the shell takes the terminal back only once that stops too.
+export fn hx_suspend() -> i64 { call(sys::KILL, 0, 19) }
+export fn hx_session_leader() -> i64 { if call(sys::GETSID, 0) == call(sys::GETPID) { 1 } else { 0 } }
 // sched_getaffinity returns the number of bytes written, rounded up
 // to whole machine words. Fall back to a serial worker on older kernels.
 export fn hx_affinity() -> i64 {

@@ -16,6 +16,7 @@ let GETCWD: i64 = 17;
 let CHDIR: i64 = 49;
 let SCHED_GETAFFINITY: i64 = 123;
 let GETPID: i64 = 172;
+let GETSID: i64 = 156;
 let GETUID: i64 = 174;
 let GETEUID: i64 = 175;
 let SETPGID: i64 = 154;

@@ -117,14 +117,16 @@ class Terminal(Sandbox):
         if hasattr(self, "app"):
             self.app.send_signal(signal.SIGWINCH)
 
-    def start(self, *args):
+    def start(self, *args, command=(EXE,), **options):
         self.master, self.slave = os.openpty()
         self.addCleanup(os.close, self.master)
         self.addCleanup(os.close, self.slave)
         self.resize(24, 96)
         self.before = termios.tcgetattr(self.slave)
-        self.app = subprocess.Popen([EXE, *args], env=self.env, cwd=self.root,
-                                    stdin=self.slave, stdout=self.slave, stderr=self.slave)
+        # Suspending stops the whole process group, which must not hold the tests.
+        self.app = subprocess.Popen([*command, *args], env=self.env, cwd=self.root,
+                                    stdin=self.slave, stdout=self.slave, stderr=self.slave,
+                                    **(options or {"process_group": 0}))
         self.addCleanup(self.cleanup_process)
         self.data = b""
         self.frames = Frames()
@@ -1158,6 +1160,37 @@ language-servers = ["log"]
     def test_external_suspend_resume(self):
         self.start()
         self.app.send_signal(signal.SIGTSTP)
+        self.wait_for_stop()
+        self.app.send_signal(signal.SIGCONT)
+        self.expect(b"\x1b[?1049h")
+        self.send(b":echo resumed\r")
+        self.expect(b"resumed")
+        self.send(b":q\r")
+        self.finish()
+
+    def test_suspend_stops_the_waiting_parent(self):
+        # `git commit` waits for the editor like this shell.
+        path = self.file("large", b"abcdefg\n" * 4_000_000)
+        self.start(path, command=["/bin/sh", "-c", '"$0" "$1"; exit 0', EXE])
+        self.send(b"d:w\r\x1a")
+        self.wait_for_stop()
+        # The command finishes the save, whose writer would stop as well.
+        self.assertEqual(path.stat().st_size, 31_999_999)
+        os.killpg(self.app.pid, signal.SIGCONT)
+        self.expect(b"\x1b[?1049h")
+        self.send(b":echo resumed\r")
+        self.expect(b"resumed")
+        self.send(b":q\r")
+        self.finish()
+
+    def test_session_leader_ignores_suspend(self):
+        self.start(start_new_session=True)
+        self.send(b"\x1a:echo running\r")
+        self.expect(b"running")
+        self.send(b":q\r")
+        self.finish()
+
+    def wait_for_stop(self):
         self.expect(LEAVE)
         until = time.monotonic() + 5
         while True:
@@ -1168,12 +1201,6 @@ language-servers = ["log"]
             self.assertLess(time.monotonic(), until)
             time.sleep(.005)
         self.assertEqual(termios.tcgetattr(self.slave), self.before)
-        self.app.send_signal(signal.SIGCONT)
-        self.expect(b"\x1b[?1049h")
-        self.send(b":echo resumed\r")
-        self.expect(b"resumed")
-        self.send(b":q\r")
-        self.finish()
 
     def test_keyboard_escape_and_splits(self):
         path = self.file("out.txt", b"abc\n")
