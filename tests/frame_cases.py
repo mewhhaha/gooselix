@@ -631,4 +631,6 @@ clipboard-provider.custom.paste-primary = { command = "tee", args = ["prim"] }
     "save that adds a line without scrolling to it": case(
         b"\x17s", b"o\x1b", b"onew\r\x1b", b"5j", b"c", b"zz", ESC, b":w\r", b":echo a\r", b"h",
         files={"a.txt": b"x\n"}, config='bufferline = "always"\n', size=(24, 80)),
+    "global search in a narrow window": case(b" /line", *[(12, width) for width in (6, 7, 8, 9, 20)], ESC,
+        files={"a.txt": b"a line\n" * 3}, size=(12, 60)),
 }
