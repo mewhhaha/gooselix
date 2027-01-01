@@ -13,6 +13,7 @@ import terminal
 
 
 class Protocol(Sandbox):
+    synchronized = True
     # Share the real terminal harness without rerunning its editing tests.
     resize = terminal.Terminal.resize
     start = terminal.Terminal.start
@@ -611,6 +612,7 @@ inherits = "default"
         self.assertEqual(p.read_bytes(), b"Xbefore\n")
 
     def test_chosen_theme_gives_way_to_preference(self):
+        self.env["COLORTERM"] = "truecolor"
         self.file("config/helix/config.toml", b'theme = {dark="dark", light="light"}\n')
         for name, color in (("red", b"#aa0000"), ("blue", b"#0000bb")):
             self.file(f"config/helix/themes/{name}.toml", b'inherits = "dark"\n"ui.background" = { bg = "%s" }\n' % color)
@@ -674,11 +676,13 @@ kitty-keyboard-protocol = "enabled"
         self.assertNotIn(b"\x1b[?1000l", self.packet)
 
     def test_device_attributes_complete_probes(self):
+        self.synchronized = False
         self.env["COLORTERM"] = "truecolor"
         self.file("config/helix/config.toml", b'theme = "dark"\n')
         path = self.file("sample.txt", b"\n")
         self.start(path.name)
-        self.assertIn(b"\x1b[?1003h\x1b[?1015h", self.packet)
+        self.expect(b"\x1b[?1003h\x1b[?1015h")
+        self.expect(b"NOR")
         # Primary device attributes without synchronization or OSC 11.
         self.send(b"\x1b[?1;2ci")
         self.expect(b"INS")
@@ -692,6 +696,7 @@ kitty-keyboard-protocol = "enabled"
         self.assertIn(b"\x1b[?1003l\x1b[?1015l", self.packet)
 
     def test_silent_terminal(self):
+        self.synchronized = False
         self.env["COLORTERM"] = "truecolor"
         self.file("config/helix/config.toml", b'theme = "dark"\n')
         self.start()

@@ -7197,6 +7197,7 @@ fn progress_cases() {
     read_stdin(input);
     for line in split(input,'\n') {
         if line.len == 0 { continue; }
+        dap::session().stage = dap::Stage.Running;
         dap::dispatch(line);
         var status: u8[>..] = [];
         let _,present = event::receive(svc::messages,status);
