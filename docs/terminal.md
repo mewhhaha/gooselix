@@ -689,7 +689,9 @@ when a theme requires RGB foreground or background colors. Standalone RGB
 swatches are approximated with the xterm indexed palette. A terminal
 that answers the OSC 11 query gets its original background restored on
 exit. If discovery completes without a color reply, OSC 111 restores
-the terminal default. The editor skips background changes under tmux.
+the terminal default. A terminal that answers nothing for 100 ms has no
+extensions. As in Helix, `:theme` accepts an RGB theme only if the
+environment, terminfo or `editor.true-color` announce RGB colors. The editor skips background changes under tmux.
 
 A short `config.toml` example enables wrapping, rainbow brackets, and the
 fork's optional graphical cursor.
