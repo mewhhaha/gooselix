@@ -12,6 +12,7 @@ import stdx.path;
 import stdx.path_pattern;
 import stdx.uri;
 import term.handlers.shell;
+import term.picker;
 import term.ui.preview;
 import view.editor;
 import view.files;
@@ -41,11 +42,9 @@ fn selection_path(text: const u8[:], r: hx::Range, single: bool) -> const u8[:] 
     return text[a..b];
 }
 
-fn goto_path(e: Editor&, file: const u8[:], layout: i64) {
+fn goto_path(e: Editor&, file: const u8[:], layout: i64, relative: bool = false) {
     if path::directory(file) {
-        e.pending_directories.push(0);
-        e.pending_directories.append(file);
-        e.directory_split = 0;
+        queue_directory(e,file,0,relative);
     } else {
         var reason: u8[>..] = [];
         if !open_path(e,file,layout,reason) && reason.len > 0 { open_failed(e,file,reason); }
@@ -81,6 +80,7 @@ fn open_url(e: Editor&, url: const u8[:], layout: i64) {
 fn open_selection(e: Editor&, layout: i64) {
     var base: u8[>..] = [];
     let original = e.docs[e.doc].path;
+    let relative = path::relative(original,e.cwd).len < original.len || original.len == 0;
     if original.len > 0 { base.append(path::parent(original)); }
     else { base.append(e.cwd); }
     var urls: u8[>..] = [];
@@ -106,6 +106,6 @@ fn open_selection(e: Editor&, layout: i64) {
         file.clear();
         path::expand(src,expanded);
         path::join(base,expanded,file);
-        goto_path(e,file,layout);
+        goto_path(e,file,layout,relative && !starts_with(expanded,"/"));
     }
 }

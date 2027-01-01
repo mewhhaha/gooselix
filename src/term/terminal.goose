@@ -136,21 +136,21 @@ fn source_at(e: const Editor&, f: const tui::Frame&, view: i64, x: i64, y: i64,
 // commands::scroll with sync_cursor=false. Keep the primary where it
 // is until the configured scrolloff would push it out of the viewport.
 fn scroll_range(text: const u8[:], vp: tui::Viewport&, opts: const tui::Options&,
-                delta: i64, current: hx::Range, extend: bool) -> hx::Range {
-    tui::scroll_rows(text,vp,opts,delta);
+                amount: i64, forward: bool, current: hx::Range, extend: bool) -> hx::Range {
+    tui::scroll_rows(text,vp,opts,if forward { amount } else { -amount });
     let height = max(1,vp.height);
     let off = min(opts.scrolloff,(height-1)/2);
-    let edge = if delta > 0 { off } else { height-off-1 };
-    let head = tui::scroll_boundary(text,vp,opts,edge,delta > 0);
+    let edge = if forward { off } else { height-off-1 };
+    let head = tui::scroll_boundary(text,vp,opts,edge,forward);
     let at = hx::cursor(text,current);
-    if (delta > 0 && head <= at) || (delta < 0 && head >= at) { return current; }
+    if (forward && head <= at) || (!forward && head >= at) { return current; }
     hx::range(if extend { current.anchor } else { head },head)
 }
 
 // A wheel event targets the pane under the pointer. The Rust editor
 // temporarily changes tree.focus. Update the stored pane directly here
 // so the active document, mode, undo group and buffer history stay put.
-fn scroll_inactive(e: Editor&, view: i64, delta: i64) {
+fn scroll_inactive(e: Editor&, view: i64, amount: i64, forward: bool) {
     let node = e.tree.nodes[view];
     let doc = e.docs[node.doc];
     let opts = display_options(e.config,doc);
@@ -165,7 +165,7 @@ fn scroll_inactive(e: Editor&, view: i64, delta: i64) {
     tui::measure_viewport(text,vp,opts,node.area);
     let state .= e.views[index];
     let current = stored_ranges(state)[state.primary];
-    let moved = scroll_range(text,vp,opts,delta,current,e.mode == Mode.Select);
+    let moved = scroll_range(text,vp,opts,amount,forward,current,e.mode == Mode.Select);
     state.vp = vp;
     if moved == current { return; }
     var ranges: hx::Range[>..] = [];
@@ -176,8 +176,8 @@ fn scroll_inactive(e: Editor&, view: i64, delta: i64) {
     store_selection(state,ranges,primary);
 }
 
-fn mouse_release(e: Editor&, text: const u8[:], r: hx::Range) {
-    if !e.config.middle_click_paste { return; }
+fn mouse_release(e: Editor&, text: const u8[:], r: hx::Range) -> bool {
+    if !e.config.middle_click_paste { return false; }
     // Any release yanks an extended selection, including one after a
     // click in the gutter. Only a click in Select mode compares it with
     // the range that click made.
@@ -196,6 +196,7 @@ fn mouse_release(e: Editor&, text: const u8[:], r: hx::Range) {
             message(e,status);
         }
     }
+    changed
 }
 
 // A completion preview is a temporary document. Pointer motion can
@@ -210,7 +211,7 @@ fn preview_pointer(e: Editor&, f: tui::Frame&, kind: const u8[:], x: i64, y: i64
     let primary .= f.provisional_primary;
     let text = f.provisional_text[..];
     if kind == "release" || kind == "alt-release" {
-        mouse_release(e,text,ranges[primary]);
+        let _ = mouse_release(e,text,ranges[primary]);
         return true;
     }
     let view = tui::view_at(e.tree,x,y);
@@ -222,9 +223,7 @@ fn preview_pointer(e: Editor&, f: tui::Frame&, kind: const u8[:], x: i64, y: i64
     opts.revision = vp.cache.revision;
     if kind == "scroll-up" || kind == "scroll-down" {
         let amount = abs(clamp(e.config.scroll_lines,-2147483647,2147483647));
-        if amount == 0 { return true; }
-        let delta = if kind == "scroll-down" { amount } else { -amount };
-        ranges[primary] = scroll_range(text,vp,opts,delta,ranges[primary],false);
+        ranges[primary] = scroll_range(text,vp,opts,amount,kind == "scroll-down",ranges[primary],false);
     } else {
         let left = kind == "left" || kind == "alt-left";
         let right = kind == "release-right" || kind == "alt-release-right";
@@ -245,99 +244,98 @@ fn preview_pointer(e: Editor&, f: tui::Frame&, kind: const u8[:], x: i64, y: i64
     true
 }
 
-fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) {
-    if e.ask_trust { return; }
+// Returns false for an event that EditorView ignores. The frame then stays
+// as it is, with an old status message, until the next event draws it.
+fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) -> bool {
+    if e.ask_trust { return true; }
     let kind,x,y = tui::parse_mouse(key);
-    if kind.len == 0 { return; }
+    if kind.len == 0 { return false; }
     let clicked = kind == "left" || kind == "right" || kind == "middle" ||
                kind == "alt-left" || kind == "alt-right" || kind == "alt-middle";
     if clicked { svc::cancel_local_completion(); }
     if e.service_dialog {
         // The untitled code action menu is a popup. A click dismisses
         // it, then continues to the underlying view.
-        if e.title.len > 0 { return; }
+        if e.title.len > 0 { return true; }
         if clicked { hide_picker(e); svc::dismiss(); }
-        else if !starts_with(kind,"scroll-") { return; }
+        else if !starts_with(kind,"scroll-") { return true; }
     }
     if popup_on_top(e) {
         let persistent = persistent_popup(e) || e.popup_title == "Signature help";
         if clicked && !persistent { e.popup.clear(); }
         else if tui::inside(f.popup_area,x,y) {
-            if kind == "scroll-down" { e.popup_offset += 1; return; }
-            if kind == "scroll-up" { e.popup_offset = max(0,e.popup_offset-1); return; }
+            if kind == "scroll-down" { e.popup_offset += 1; return true; }
+            if kind == "scroll-up" { e.popup_offset = max(0,e.popup_offset-1); return true; }
         }
     }
     // Picker and Prompt consume mouse events. The completion menu is
     // part of the editor view and forwards its pointer events to it.
-    if (e.picker.len != 0 && !e.service_dialog) || e.prompt_kind.len > 0 { return; }
+    if (e.picker.len != 0 && !e.service_dialog) || e.prompt_kind.len > 0 { return true; }
     if kind != "move" {
         svc::defer_inlays(e.config.idle_timeout);
-        // The null-key dismissal in handle_non_key_input cancels a
-        // partial binding while retaining a sticky parent such as Z.
-        var sticky: u8[>..] = [];
-        sticky.append(e.sticky);
         cancel_pending(e);
-        e.prefix.append(sticky);
-        e.sticky.append(sticky);
     }
-    if preview_pointer(e,f,kind,x,y) { return; }
+    if preview_pointer(e,f,kind,x,y) { return true; }
     if e.completion && e.menu_ranges.len == 0 {
         e.menu_ranges.append(e.ranges);
         e.menu_primary = e.primary;
     }
     if kind == "release" || kind == "alt-release" {
-        mouse_release(e,active_text(e),e.ranges[e.primary]);
-        return;
+        return mouse_release(e,active_text(e),e.ranges[e.primary]);
     }
     if kind == "alt-release-middle" {
-        if e.config.middle_click_paste { paste_register(e,e.config.mouse_yank,Paste.Replace); }
-        return;
+        if e.config.middle_click_paste {
+            paste_register(e,e.config.mouse_yank,Paste.Replace,1);
+            e.follow = true;
+        }
+        return e.config.middle_click_paste;
     }
     let view = tui::view_at(e.tree,x,y);
-    if view == 0 { return; }
+    if view == 0 { return false; }
     let node = e.tree.nodes[view];
     let gutter = x < node.area.x+node.vp.gutter;
     let status = y+1 >= node.area.y+node.area.height;
     if kind == "scroll-up" || kind == "scroll-down" {
-        if gutter || status { return; }
-        let amount = clamp(e.config.scroll_lines,-2147483647,2147483647);
-        if amount == 0 { return; }
+        if gutter || status { return false; }
+        let amount = abs(clamp(e.config.scroll_lines,-2147483647,2147483647));
         let down = kind == "scroll-down";
         if view == e.tree.focus {
-            let old = e.count;
-            e.count = abs(amount);
-            let _ = scroll(e,if down { "scroll_down" } else { "scroll_up" });
-            e.count = old;
-        } else {
-            scroll_inactive(e,view,if down { abs(amount) } else { -abs(amount) });
-        }
+            let opts = display_options(e.config,e.docs[e.doc]);
+            let vp .= e.tree.nodes[view].vp;
+            tui::measure_viewport(active_text(e),vp,opts,node.area);
+            e.ranges[e.primary] = scroll_range(active_text(e),vp,opts,amount,down,e.ranges[e.primary],
+                                               e.mode == Mode.Select);
+            normalize(e);
+        } else { scroll_inactive(e,view,amount,down); }
+        e.follow = true;
         ensure_cursor(e);
-        return;
+        return true;
     }
     let left = kind == "left" || kind == "alt-left";
     let right = kind == "release-right" || kind == "alt-release-right";
     let middle = kind == "release-middle" || kind == "alt-release-middle";
-    if !left && !right && !middle && kind != "drag" { return; }
-    if middle && !e.config.middle_click_paste { return; }
-    if middle && (gutter || status) { return; }
-    if kind == "drag" && (view != e.tree.focus || gutter || status) { return; }
+    if !left && !right && !middle && kind != "drag" { return false; }
+    if middle && !e.config.middle_click_paste { return false; }
+    if middle && (gutter || status) { return false; }
+    if kind == "drag" && (view != e.tree.focus || gutter || status) { return false; }
     // Resolve the original left hit before focus adjusts an inactive
     // pane's scroll margins. Virtual-only rows have no selection target.
     // The Rust gutter fallback and right release both resolve after focus.
     let column = if right && (gutter || status) { node.area.x } else { x };
     var pos = source_at(e,f,view,column,y,!status && !gutter);
-    if pos < 0 && !left && !right { return; }
+    if pos < 0 && !left && !right { return false; }
     let fallback = gutter || status || (left && pos < 0);
-    if e.tree.focus != view {
+    let focused = e.tree.focus != view;
+    if focused {
         let index = state_index(e,view,node.doc);
         if index >= 0 { e.views[index].vp = node.vp; }
         focus(e,view);
         if !middle { ensure_cursor(e); }
         if right || fallback { pos = source_at(e,f,view,column,y,false); }
     }
-    if pos < 0 { return; }
+    if pos < 0 { return right; }
     if fallback {
-        if e.docs[e.doc].path.len == 0 { return; }
+        if left && e.docs[e.doc].path.len == 0 { return focused; }
         if left {
             sync_services(e);
             dap::edit_breakpoint("dap_toggle_breakpoint","",pos);
@@ -347,7 +345,7 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) {
             e.follow = true;
             ensure_cursor(e);
         }
-        return;
+        return true;
     }
     if left {
         if e.mode == Mode.Insert { checkpoint(e); }
@@ -366,10 +364,15 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) {
         select(e,hx::point(pos));
     } else if middle {
         select(e,hx::point(pos));
-        paste_register(e,e.config.mouse_yank,Paste.Before);
+        if focused { ensure_cursor(e); }
+        // A paste with the mouse does not scroll to its cursor. The next key does.
+        paste_register(e,e.config.mouse_yank,Paste.Before,1);
+        e.follow = false;
+        return true;
     }
     e.follow = true;
     ensure_cursor(e);
+    true
 }
 
 // Popup geometry and picker page sizes depend on the preceding render.
@@ -383,6 +386,7 @@ fn process_input(e: Editor&, frame: tui::Frame&, input: TerminalEvents&, final: 
     let deadline = clock_ns()+KEY_BATCH_NS;
     let batch = can_batch_terminal_keys(e);
     var events = 0;
+    var consumed = false;
     while !e.quit && !e.suspended && next_ready(input,final) {
         let key = input.key[..];
         // DECSET 1003 reports motion without a pressed button. As in
@@ -407,8 +411,9 @@ fn process_input(e: Editor&, frame: tui::Frame&, input: TerminalEvents&, final: 
         } else if key == "focus" || key == "blur" {
             frame.terminal_focused = key == "focus";
             if key == "blur" { let _ = auto_save(e,true); }
-            if key == "focus" { tui::invalidate(frame); }
-        } else if starts_with(key,"mouse-") { mouse_event(e,frame,key); }
+        }
+        let handled = !starts_with(key,"mouse-") || mouse_event(e,frame,key);
+        consumed = consumed || handled;
         consume_event(input);
         events += 1;
         if !batch || !ordinary || !input.pending || events >= KEY_BATCH_LIMIT ||
@@ -416,7 +421,7 @@ fn process_input(e: Editor&, frame: tui::Frame&, input: TerminalEvents&, final: 
     }
     if events == 0 { return false; }
     sync_services(e);
-    true
+    consumed
 }
 
 fn present_frame(e: Editor&, tty: Terminal&, frame: tui::Frame&, out: u8[>..]&) -> bool {

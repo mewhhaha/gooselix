@@ -86,6 +86,7 @@ fn close_buffer(e: Editor&, id: i64, force: bool) -> bool {
         let previous = last_visit(e,view);
         if previous >= 0 {
             e.tree.nodes[view].doc = previous;
+            mark_focused(e,previous);
             let index = state_index(e,view,previous);
             if index >= 0 { e.tree.nodes[view].vp = e.views[index].vp; }
             else { e.tree.nodes[view].vp = tui::Viewport {}; }
@@ -100,6 +101,7 @@ fn close_buffer(e: Editor&, id: i64, force: bool) -> bool {
         for doc,i in e.docs { if doc.active { next = i; break; } }
         if next < 0 { next = new_scratch(e); }
         switch(e,next,0,false);
+        mark_focused(e,next);
         e.mode = mode;
     } else if e.doc == id { activate_in_mode(e,mode); }
     return true;

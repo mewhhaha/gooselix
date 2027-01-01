@@ -31,6 +31,9 @@ struct TerminalProtocol {
     epoch: i64 = 0,
     adaptive: AdaptiveTheme = AdaptiveTheme {},
     theme: u8[..256] = "",
+    // :theme and :config-reload read the file again under the same name.
+    reread: bool = false,
+    uncolored: bool = false,
 }
 
 // One terminal spans all panes, popups and prompt overlays.

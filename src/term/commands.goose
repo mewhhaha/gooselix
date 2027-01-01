@@ -239,11 +239,13 @@ fn execute(e: Editor&, cmd: const u8[:]) {
         else if cmd != "match_brackets" { remember(e,cmd,-1); }
         return;
     }
-    if insert_command(e,cmd) || motion(e,cmd) || scroll(e,cmd) || selection_command(e,cmd) ||
-       edit_command(e,cmd) || search_command(e,cmd) || windows(e,cmd) {
+    if motion(e,cmd) {
+        if e.mode == Mode.Insert { svc::refresh_signature(); }
         if cmd == "goto_next_paragraph" || cmd == "goto_prev_paragraph" { remember(e,cmd,-1); }
         return;
     }
+    if insert_command(e,cmd) || scroll(e,cmd) || selection_command(e,cmd) ||
+       edit_command(e,cmd) || search_command(e,cmd) || windows(e,cmd) { return; }
     if is_service_motion(cmd) {
         remember(e,cmd,-1);
         request(e,cmd,"");

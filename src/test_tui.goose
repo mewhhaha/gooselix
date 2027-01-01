@@ -266,7 +266,13 @@ fn test_input() {
     check_key("\x1b[1;5R", "");
     check_key("\x1bOP", "F1");
     check_key("\x1b[27u", "esc");
-    check_key("\x1b[27;5;105~", "C-i");
+    // termina knows neither modifyOtherKeys nor the keypad in SS3, and an old
+    // Alt-Up is an Escape followed by two keys.
+    check_key("\x1b[27;5;105~", "");
+    check_key("\x1bOM", "");
+    check_key("\x1bOR", "F3");
+    check_key("\x1b[E", "");
+    check_key("\x1b[1;2Z", "");
     check_key("\x1b[119;5u", "C-w");
     check_key("\x1b[119:87;4u", "A-W");
     check_key("\x1b[97;2u", "a");
@@ -294,6 +300,9 @@ fn test_input() {
     check_key("\x1b[<33;4;3M", "mouse-drag-middle:3:2");
     check_key("\x1b[<34;4;3M", "mouse-drag-right:3:2");
     check_key("\x1b[<35;4;3M", "mouse-move:3:2");
+    check_key("\x1b[<32;4;3m", "mouse-drag:3:2");
+    check_key("\x1b[<97;4;3M", "mouse-move:3:2");
+    check_key("\x1b[<98;4;3M", "");
     check_key("\x1b[<128;4;3M", "");
     check_key("\x1b[<65;4;3M", "mouse-scroll-down:3:2");
     let kind, x, y = tui::parse_mouse("mouse-drag:14:451");
@@ -323,7 +332,8 @@ fn test_input() {
     assert(tui::decode("\x1b[At",false,key) == 3 && key == "up");
     assert(tui::decode("\xe2\x82",false,key) == 0);
     assert(tui::decode("\xe2\x82x",false,key) == 2 && key.len == 0);
-    assert(tui::decode("\x1b\x1b",true,key) == 2 && key == "esc");
+    assert(tui::decode("\x1b\x1b",false,key) == 2 && key == "esc");
+    assert(tui::decode("\x1b\x1b[A",false,key) == 2 && key == "esc");
     var decoder = tui::InputDecoder {};
     for event in [paste,"\x1b]10;rgb:0/1/aA23\x07","\x1b]4;1;rgb:0/1/2\x1b\\",
                   "\x1bP>|WezTerm 20240402\x1b\\","\x1bP1+r544e=787465726d\x1b\\",
@@ -458,6 +468,16 @@ fn test_terminal() {
         assert(find(out,ch[1..4]) >= 0);
         out.clear();
     }
+    // Helix skips the cell after a wide glyph, whatever was drawn there.
+    // Only a popup erases the glyph that its border cuts.
+    tui::put(f,2,0,"|",1,f.base);
+    tui::snapshot(f,tui::rect(0,0,4,1),out);
+    assert(out == "a界é");
+    out.clear();
+    tui::end_frame(f,out);
+    assert(find(out,"|") < 0);
+    out.clear();
+    tui::erase_edges(f,tui::rect(2,0,2,1));
     tui::put(f,2,0,"|",1,f.base);
     tui::snapshot(f,tui::rect(0,0,4,1),out);
     assert(out == "a |é");
@@ -1612,13 +1632,14 @@ fn test_status_config() {
     // The following pane, with no supplied counts, must count its own.
     out.clear();
     assert(tui::layout_option(opts,data,"statusline.left","set","diagnostics",out));
+    tui::begin_frame(f,90,3,"default");
     tui::diagnostic(f,0,0,1,1);
     tui::diagnostic_counts(f,[416,32,8,2]);
     tui::statusline(f,length,tui::rect(0,0,90,1),"a","normal",false,true,0,0,1,0,opts);
     tui::snapshot(f,tui::rect(0,0,90,1),out);
     assert(starts_with(out,"● 32 ● 416 "));
     out.clear();
-    tui::clear_decorations(f);
+    tui::begin_frame(f,90,3,"default");
     tui::diagnostic(f,0,0,1,2);
     tui::statusline(f,length,tui::rect(0,0,90,1),"b","normal",false,false,0,0,1,0,opts);
     tui::snapshot(f,tui::rect(0,0,90,1),out);
@@ -3156,11 +3177,14 @@ fn test_markdown_layout() {
     f.color_swatches = false;
     f.color_values = false;
     let color = "`#abc`";
-    let _ = tui::layout_markdown(f,doc,color,30,rows);
+    let _ = tui::layout_markdown(f,doc,color,30,rows,true);
     assert(doc.text == "#abc");
     f.color_swatches = true;
-    let _ = tui::layout_markdown(f,doc,color,30,rows);
+    let _ = tui::layout_markdown(f,doc,color,30,rows,true);
     assert(doc.text == "■ #abc");
+    // Only a hover shows the colors that its text names.
+    let _ = tui::layout_markdown(f,doc,color,30,rows);
+    assert(doc.text == "#abc");
     tui::begin_frame(f,80,24,"base16_default");
     assert(f.popup_source.len == 0);
     tui::parse_markdown(doc,f.theme,"\\* literal \\* x_y_z ` code ` <code>A_B</code> <https://helix-editor.com>");
@@ -3201,7 +3225,7 @@ fn test_markdown_layout() {
     tui::parse_markdown(doc,f.theme,unmatched);
     assert(doc.text == unmatched);
     f.color_values = true;
-    tui::render_markdown(f,doc,"~~~css\n.foo {\tcolor: red;\tbackground: #00f; }\n~~~");
+    tui::render_markdown(f,doc,"~~~css\n.foo {\tcolor: red;\tbackground: #00f; }\n~~~",true);
     assert(doc.text == ".foo {    color: ■ red;    background: ■ #00f; }");
     assert(doc.offsets.len == 2 && doc.code.len == 1);
     assert(doc.tabs.len == 2 && doc.raw == ".foo {\tcolor: red;\tbackground: #00f; }");

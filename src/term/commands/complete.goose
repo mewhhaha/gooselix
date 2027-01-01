@@ -145,7 +145,7 @@ fn offer_names(e: Editor&, names: const u8[:], token: const u8[:], offset: i64, 
                kind: cmdline::TokenKind, paths: bool = false, flags: bool = false,
                styles: const walk::EntryKind[:] = [], home_name: const u8[:] = "",
                separator: u8 = '\n') {
-    let query = if paths && token[from..] == "~" { home_name } else { token[from..] };
+    let query = if paths && token == "~" { home_name } else { token[from..] };
     var m = fuzzy::Matcher {};
     fuzzy::parse(m,query,paths,false);
     var matches: Suggestion[>..] = [];
@@ -238,7 +238,7 @@ fn suggest_argument(e: Editor&, name: const u8[:], kind: cmdline::TokenKind, con
     if name == "theme" { tui::theme_names(names); }
     else if name == "language" {
         separator = token_list::END;
-        for i in syntax::language_count() { token_list::add(names,syntax::language_name(i)); }
+        for i in syntax::language_count() { token_list::add(names,syntax::language_name(syntax::configured_id(i))); }
         token_list::add(names,"text");
     } else if name == "setting" {
         for key in keys::SETTINGS { line::add(names,key); }
@@ -258,9 +258,10 @@ fn suggest_argument(e: Editor&, name: const u8[:], kind: cmdline::TokenKind, con
             var pos = 0;
             var arg: u8[>..] = [];
             var err: u8[>..] = [];
+            // Blanks behind the last name belong to it.
             while pos < content.len {
                 let t = cmdline::next_token(content,pos,false,false,arg,err);
-                from = t.content_start;
+                if t.kind != cmdline::TokenKind.End { from = t.content_start; }
             }
         }
         from += file_names(e,content[from..],name == "directory",names,styles,home_name);
@@ -300,7 +301,8 @@ fn argument_labels(e: Editor&, spec: keys::Typable, input: const u8[:], offset: 
             return;
         }
         if content == "--" && flags { flags = false; }
-        else if !flag { n += 1; }
+        // Args::push keeps a flag that it does not know as a positional.
+        else if !flag || flag_index(spec,content) < 0 { n += 1; }
     }
 }
 

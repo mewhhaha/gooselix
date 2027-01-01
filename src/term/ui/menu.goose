@@ -71,6 +71,7 @@ fn menu(f: Frame&, items: const u8[:], selected: i64, completion_items: bool = f
     let border = if draw { 2 } else { 0 };
     let a = popup_area(f,width+border,height+border,false);
     let base = menu_style(f);
+    erase_edges(f,a);
     let contents = if draw { bordered(f,a,"",base,base) } else { a };
     if area(contents) == 0 { return a; }
     menu_rows(f,contents,items,widths,selected,draw,completion_items,styles);

@@ -100,9 +100,8 @@ fn option_width(data: const u8[:], span: CompletionSpan, last: LabelWidth&) -> i
     var prefix = 0;
     for ch, i in label {
         if ch < 32 || ch == 127 {
-            // Match append_label's sanitization, including tabs.
             var clean: u8[>..] = [];
-            for c in label { clean.push(if c < 32 || c == 127 { ' ' } else { c }); }
+            write_label(clean, label);
             return tui::text_width(clean, 0, 4, 120), false;
         }
         if ch >= 128 { prefix = i + 1; }
@@ -457,6 +456,10 @@ fn change_filter(cursor: i64, waiting: bool = false) -> bool {
     let prefix = hx::fragment(snapshot_text(), completion::word_edit(snapshot_text(), cursor));
     if prefix.len == 0 ||
         (!starts_with(prefix, filter_text) && !starts_with(filter_text, prefix)) { return false; }
+    advance_shifts(cursor)
+}
+
+fn advance_shifts(cursor: i64) -> bool {
     // A provider with an incomplete list may have a newer base revision.
     // Validate every provider before advancing any of them.
     var fresh: lsp::CompletionShift[>..] = [];

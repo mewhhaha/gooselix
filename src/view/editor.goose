@@ -177,6 +177,7 @@ root struct Editor {
     request_count: i64 = 0,
     request_reg: i64 = -1,
     completion_due: i64 = -1,
+    completion_view: i64 = 0,
     completion_pos: i64 = 0,
     completion_fast: bool = false,
     insert_commands: i64 = 0,
@@ -279,6 +280,8 @@ root struct Editor {
     picker_default: i64 = 0,
     pending_directories: u8[>..] = [],
     directory_split: i64 = 0,
+    // The open file picker lists names that no open document has.
+    picker_unmatched: bool = false,
     title: u8[>..] = [],
     choices: u8[>..] = [],
     filtered: u8[>..] = [],
@@ -306,6 +309,7 @@ root struct Editor {
     completion_primary: i64 = 0,
     completion_items: u8[>..] = [],
     completion_selected: i64 = -1,
+    completion_ahead: u8[>..] = [], // text deleted after the cursor while the menu was open
     mouse_down: hx::Range = hx::Range { anchor:-1, head:-1, .. },
     completion_height: i64 = 10,
     // Selections from before the mouse moved them below an open menu.
@@ -445,6 +449,7 @@ fn new_buffer(e: Editor&, name: const u8[:], text: const u8[:], in_editor: bool 
     // A document without a file counts as saved now, so an existing
     // file only stops a save if it changes later.
     doc.last_disk.mtime = time_ns();
+    mark_focused(e,id);
     if name.len <= doc.path.cap { doc.path.append(name); }
     doc.branch = hx::new_history(e.history);
     advance_revision(e);
@@ -544,6 +549,13 @@ fn restore_view(e: Editor&, source: i64) {
     }
 }
 
+// Document::mark_as_focused orders the buffer picker. It follows a change
+// of focus and every opened file, but not the closing of a view.
+fn mark_focused(e: Editor&, doc: i64) {
+    e.serial += 1;
+    e.docs[doc].last_access = e.serial;
+}
+
 fn activate(e: Editor&, view: i64, doc: i64) {
     let old = e.doc;
     if old != doc {
@@ -557,8 +569,6 @@ fn activate(e: Editor&, view: i64, doc: i64) {
     e.tree.nodes[view].doc = doc;
     e.doc = doc;
     hx::index_lines(active_text(e),e.docs[doc].revision);
-    e.serial += 1;
-    e.docs[doc].last_access = e.serial;
     hxlog::record(hxlog::DEBUG,"helix_view::editor","Focused ",e.docs[doc].path);
     restore_view(e,view);
     e.follow = true;
@@ -653,6 +663,7 @@ fn switch(e: Editor&, doc: i64, split: i64 = 0, record: bool = true) {
         }
     }
     activate(e,view,doc);
+    if record { mark_focused(e,doc); }
 }
 
 // commands.rs::split copies the selection and scroll offset after switching.
@@ -680,6 +691,7 @@ fn focus(e: Editor&, view: i64) {
     normal_mode(e,false);
     save_view(e);
     activate(e,view,e.tree.nodes[view].doc);
+    mark_focused(e,e.doc);
 }
 
 fn release(e: Editor&) {

@@ -194,7 +194,9 @@ fn yank_diagnostic(name: const u8[:], start: i64, end: i64) {
 fn diagnostic_motion(name: const u8[:], cursor: i64) -> bool {
     let diagnostics .= diagnostic_records();
     if name == "diagnostics_picker" || name == "workspace_diagnostics_picker" {
-        diagnostic_picker(name == "workspace_diagnostics_picker");
+        // A scratch buffer has no URI to look up.
+        let workspace = name == "workspace_diagnostics_picker";
+        if workspace || buffer.path.len > 0 { diagnostic_picker(workspace); }
         return true;
     }
     let first = name == "goto_first_diag";

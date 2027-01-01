@@ -147,8 +147,10 @@ map to `C-4` through `C-7`. For Kitty character keys the shifted alternate
 code point wins when supplied. Without one the reported character is
 used directly.
 Text from files and popups passes through the cell renderer, which displays
-control characters as glyphs. Single-line status messages skip tabs, line
-breaks and other zero-width graphemes. The backend repositions the cursor
+control characters as glyphs. Single-line status messages, menu and picker
+rows skip tabs, line breaks and other zero-width graphemes. Helix writes
+control characters in an inline diagnostic to the terminal as they are,
+where Gooselix shows their glyphs. The backend repositions the cursor
 after wide characters so later text stays aligned across different terminal
 width tables. As in Helix, a grapheme longer than 28 UTF-8 bytes displays
 as `�`. The document keeps its original bytes.
@@ -483,9 +485,12 @@ A line ending in CRLF adds a blank row to a code block, and a line break
 inside inline code shows as two spaces. Helix displays both this way
 because the Markdown parser reports the line feed separately.
 
-Pasted text goes to a prompt or picker. The workspace trust and language
-server action dialogs ignore it. Helix passes it to the editor underneath,
-where it would change the document while the question is open.
+Pasted text goes to an open prompt or picker, otherwise to the editor, also
+under the workspace trust and language server action dialogs. An open
+completion menu stays. Text pasted over a previewed suggestion accepts the
+suggestion first, and letters typed after a paste filter on the whole word.
+Helix loses the pasted text in the first case and filters without it in the
+second.
 
 ## Opening files and links
 
@@ -656,7 +661,9 @@ before resolving style scopes. Mistakes inside a theme match Helix. One
 invalid palette entry disables the whole palette, an invalid style keeps the
 attributes that precede the mistake in sorted order, and the log names each
 of them. Every top-level key is one scope, so quote dotted names as in
-`"ui.cursor"`. A theme needs `ui.selection`.
+`"ui.cursor"`. A theme needs `ui.selection`. Without it the theme in use
+stays. At startup, and after `:config-reload`, there are then no syntax
+colors until a complete theme is chosen.
 
 Blank cells use `ui.background`. Text adds `ui.text` where characters are
 drawn, so its colors and modifiers leave blank space and status lines
@@ -925,9 +932,9 @@ their predicates.
 
 ## Verification and limits
 
-- `python3 -B tests/frames.py` replays 65 sessions in a pseudo-terminal and
+- `python3 -B tests/frames.py` replays 91 sessions in a pseudo-terminal and
   compares every cell, color, cursor shape and Kitty image on the screen
-  with 1,238 frames recorded from Helix. The sessions in
+  with 2,079 frames recorded from Helix. The sessions in
   `tests/frame_cases.py` cover splits, scrolling, resizing, soft wrap,
   gutters, the status line, pickers, prompts, completion and Markdown
   popups, inline diagnostics, the file explorer, mouse input, themes,
@@ -1130,21 +1137,28 @@ Tables, footnotes and task lists appear as ordinary text.
 
 These displays differ for the same input every time:
 
-- When a popup or the right part of the status line covers half of a two-cell
-  character, Gooselix leaves a blank cell. Helix draws the character across
-  the edge, or leaves what was there before.
+- Helix does not repaint the second half of a two-cell character that a box
+  or a later cell has covered, so the terminal keeps whatever an earlier
+  frame left there. Gooselix leaves a blank cell.
 - A built-in language without an installed grammar gets the lexical colors
   described above. Helix shows plain text. Everything else that needs a
   grammar behaves as in Helix without one.
 - With `max-wrap` set to 0 or 1, Helix stops at a wide word character in the
   last column of a row and leaves the rest of the pane or message blank.
   Gooselix shows the text.
-- When the configured theme lacks `ui.selection`, Helix starts with its
-  default theme but without syntax colors. Gooselix keeps the colors.
+- Clearing a `:theme NAME` prompt with `Ctrl-u` and then leaving it keeps the
+  previewed theme in Helix. Gooselix returns to the theme in use.
 - Path completion keeps the typed directory after quotes and backslashes,
   as described under [Prompts and popups](#prompts-and-popups).
 - Helix panics in windows of about three by five cells. Gooselix draws
   what fits.
+- In a pane too small for a row of text, each Helix frame can move the hidden
+  scroll position, which page keys then start from. Helix panics on `Ctrl-b`
+  there. Gooselix keeps the position.
+- `:lsp-stop` leaves the color swatches of the stopped server in Helix until
+  the next edit. Gooselix removes them at once.
+- A click in the text below a previewed suggestion can open signature help in
+  Helix. Gooselix asks for it once the suggestion is accepted.
 
 These depend on timing or on the terminal, and are not gaps in the port:
 
@@ -1159,4 +1173,3 @@ These depend on timing or on the terminal, and are not gaps in the port:
   Kitty images only after the terminal announces them. With `COLORTERM`
   set but empty Helix also resets the background color on exit.
 - Malformed UTF-8 from the terminal is dropped and the next key is kept.
-  An Escape directly before an arrow key's sequence counts as Alt.

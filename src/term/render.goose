@@ -176,7 +176,8 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
         tui::invalidate(f);
         e.redraw = false;
     }
-    tui::begin_frame(f,cols,rows,if e.prompt_theme.len > 0 { e.prompt_theme[..] } else { e.config.theme[..] });
+    let preview = e.prompt_theme.len > 0;
+    tui::begin_frame(f,cols,rows,if preview { e.prompt_theme[..] } else { e.config.theme[..] },preview);
     // Application::new aligns the focused view with the real terminal
     // dimensions before the first render reserves a bufferline row.
     if e.center_startup {
@@ -188,10 +189,8 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
     let viewport = tui::bufferline(f,e.docs,e.doc,e.config.view.bufferline);
     tui::resize(e.tree,viewport);
     svc::begin_views();
-    for id in 1..e.tree.nodes.len {
-        if tui::is_view(e.tree,id) && id != e.tree.focus { render_pane(e,f,id); }
-    }
-    render_pane(e,f,e.tree.focus);
+    // Panes without any height share a row, and the last one drawn wins.
+    for id in 1..e.tree.nodes.len { if tui::is_view(e.tree,id) { render_pane(e,f,id); } }
     let anchor = f.cursor;
     svc::end_views();
     render_info(e,f);
@@ -240,7 +239,6 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
                     e.picker == "global_search",e.picker_busy && e.picker_due < 0,e.picker_path,e.preview_last_line,
                     e.picker_preview && (e.picker != "service" || e.service_preview) && e.picker != "command_palette",
                     reg::get(history,0),e.picker_anchor_byte);
-        e.picker_page = max(1,f.list_area.height);
     } else if e.completion {
         var docs: u8[>..] = [];
         let _ = svc::completion_documentation(e.completion_selected,docs);

@@ -120,6 +120,7 @@ fn replay_pane(f: Frame&, key: const RenderKey&, state: const u8[:]) -> bool {
             f.cursor_target = entry.target;
         }
         if entry.wake { wake_diagnostics(f); }
+        if entry.overlapped { f.overlapped = true; }
         return true;
     }
     false
@@ -182,7 +183,7 @@ fn save_pane(f: Frame&, key: const RenderKey&, state: const u8[:], origin: i64) 
     let entry = RenderEntry {
         key: key, used: f.render_clock, cells: c, start: start, split: split,
         end: start+size, origin: origin, cursor: f.cursor, target: f.cursor_target,
-        wake: f.diagnostic_wake
+        wake: f.diagnostic_wake, overlapped: f.overlapped
     };
     if slot < 0 {
         f.render_entries.push(entry);

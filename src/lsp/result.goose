@@ -258,11 +258,15 @@ fn begin_menu(title: const u8[:], version: i64 = -1, completion: bool = false) {
 fn append_label(label: const u8[:]) { write_label(result.menu, label); }
 
 fn write_label(dst: u8[>..]&, label: const u8[:]) {
-    // Sanitize each field before adding tabs between picker columns.
-    // Embedded newlines must never shift the mapping from rows to items.
-    for c in label {
-        if c < 32 || c == 127 { dst.push(' '); } else { dst.push(c); }
-    }
+    // Control characters take no cells in a menu. Tabs separate its columns
+    // and newlines its rows, so neither may come from a label.
+    for c in label { if c >= 32 && c != 127 { dst.push(c); } }
+}
+
+// A picker row shows the first line of each cell.
+fn write_cell(dst: u8[>..]&, field: const u8[:]) {
+    let first, _, _ = split_once(field, '\n');
+    write_label(dst, first);
 }
 
 fn add_item(label: const u8[:], action: Item, payload: const u8[:] = "") {
@@ -279,7 +283,7 @@ fn add_row(fields: const u8[:][:], action: Item, payload: const u8[:] = "") {
     if menu.items.len != 0 { result.menu.push('\n'); }
     for field, i in fields {
         if i > 0 { result.menu.push('\t'); }
-        append_label(field);
+        write_cell(result.menu, field);
     }
     add_action(action, payload);
 }

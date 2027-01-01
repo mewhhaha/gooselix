@@ -94,7 +94,7 @@ fn push_row(projected: ProjectedRows&, c: Connection, location: lsp::Location,
     if projected.items.len > 0 { projected.labels.push('\n'); }
     for field, i in columns {
         if i > 0 { projected.labels.push('\t'); }
-        for ch in field { projected.labels.push(if ch < 32 || ch == 127 { ' ' } else { ch }); }
+        write_cell(projected.labels, field);
     }
     projected.items.push(item);
     true

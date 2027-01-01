@@ -28,7 +28,6 @@ fn info(f: Frame&, title: const u8[:], body: const u8[:], fixed: i64 = 0) {
     if fixed > 0 { width = fixed; }
     let w = min(f.bounds.width,width+4);
     let h = min(f.bounds.height,max(1,rows.len)+2);
-    if w < 4 || h < 3 { return; }
     let a = rect(right(f.bounds)-w,max(0,bottom(f.bounds)-h-2),w,h);
     let base = patch(base_style(),get_style(f.theme,"ui.popup.info"));
     let content = bordered(f,a,"",base,base);

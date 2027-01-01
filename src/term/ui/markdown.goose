@@ -494,8 +494,8 @@ fn code_offset(insertions: const i64[:], byte: i64, size: i64 = 4) -> i64 {
 // Each language-tagged example uses a transient tree. The page cache
 // already retains the combined spans, so avoid evicting document
 // highlights for every block in a longer response.
-fn render_markdown(f: Frame&, doc: Markdown&, body: const u8[:]) {
-    parse_markdown(doc,f.theme,body,f.color_swatches,f.color_values);
+fn render_markdown(f: Frame&, doc: Markdown&, body: const u8[:], colors: bool = false) {
+    parse_markdown(doc,f.theme,body,colors && f.color_swatches,colors && f.color_values);
     highlight_markdown(f,doc);
 }
 
@@ -546,11 +546,14 @@ fn markdown_rows(text: const u8[:], width: i64, rows: TextLine[>..]&) -> i64 {
 // Cache styled text and wrapping independently. An edit, a different
 // completion item, a palette reload or new color settings invalidate
 // the styled text. Very large responses are rendered without retention.
+// Only a hover shows the colors that its text names.
 fn layout_markdown(f: Frame&, doc: Markdown&, body: const u8[:], width: i64,
-                   rows: TextLine[>..]&) -> i64 {
+                   rows: TextLine[>..]&, colors: bool = false) -> i64 {
     ensure_syntax_generation(f);
+    let values = colors && f.color_values;
+    let swatches = colors && f.color_swatches;
     let hit = body.len > 0 && f.popup_source == body &&
-              f.popup_values == f.color_values && f.popup_swatches == f.color_swatches;
+              f.popup_values == values && f.popup_swatches == swatches;
     if hit {
         doc.text.clear();
         doc.spans.clear();
@@ -562,7 +565,7 @@ fn layout_markdown(f: Frame&, doc: Markdown&, body: const u8[:], width: i64,
             doc.measured_rows = f.popup_measured_rows;
             return f.popup_measure;
         }
-    } else { render_markdown(f,doc,body); }
+    } else { render_markdown(f,doc,body,colors); }
     let _ = markdown_rows(doc.text,width,rows);
     let measure,estimated = text_required_size(doc.text,max(0,width));
     let height = if ends_with(doc.text,"\n") { estimated+1 } else { estimated };
@@ -575,8 +578,8 @@ fn layout_markdown(f: Frame&, doc: Markdown&, body: const u8[:], width: i64,
             f.popup_source.append(body);
             f.popup_text.append(doc.text);
             f.popup_spans.append(doc.spans);
-            f.popup_values = f.color_values;
-            f.popup_swatches = f.color_swatches;
+            f.popup_values = values;
+            f.popup_swatches = swatches;
         }
         f.popup_width = width;
         f.popup_measure = measure;

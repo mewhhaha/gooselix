@@ -35,10 +35,8 @@ fn character(key: u8[>..]&, cp: i64, bits: i64) {
         push_utf8(key, if cp <= 26 { cp + 96 } else { cp - 28 + '4' });
         return;
     }
-    // Legacy xterm modifyOtherKeys supplies the unshifted base.
-    modifiers(key, bits & ~SHIFT);
-    if (bits & SHIFT) != 0 && cp >= 'a' && cp <= 'z' { push_utf8(key, cp - 32); }
-    else { push_utf8(key, cp); }
+    modifiers(key, bits);
+    push_utf8(key, cp);
 }
 
 // UTF-8 input can cross read boundaries. Incomplete scalars wait for more
@@ -157,14 +155,15 @@ fn kitty_key(key: u8[>..]&, cp: i64, shifted: i64, mask: i64) {
 
 fn mouse_event(key: u8[>..]&, code: i64, x: i64, y: i64, released: bool) {
     if x < 1 || y < 1 { return; }
-    if code < 0 || code > 127 { return; }
+    if code < 0 || code > 127 || code & 98 == 98 { return; }
     let button = code & 3;
     key.append("mouse-");
-    if (code & 64) != 0 {
+    if (code & 96) == 96 { key.append("move"); }
+    else if (code & 64) != 0 {
         key.append(match button {
             0 => "scroll-up", 1 => "scroll-down", 2 => "scroll-left", _ => "scroll-right",
         });
-    } else if (code & 32) != 0 && !released {
+    } else if (code & 32) != 0 {
         key.append(match button {
             0 => "drag", 1 => "drag-middle", 2 => "drag-right", _ => "move",
         });
@@ -191,9 +190,18 @@ fn parse_mouse(key: const u8[:]) -> const u8[:], i64, i64 {
     return "", -1, -1;
 }
 
-// Parse CSI, SS3, xterm modifyOtherKeys and Kitty progressive enhancement
-// parameters. Unknown terminal responses are consumed as a unit.
-fn control_sequence(body: const u8[:], last: u8, key: u8[>..]&, alt: bool, shift: bool&) {
+// The keys that SS3 and CSI share. SS3 R is F3, and CSI R the cursor position.
+fn cursor_key(last: u8) -> const u8[:] {
+    match last {
+        'A' => "up", 'B' => "down", 'C' => "right", 'D' => "left",
+        'F' => "end", 'H' => "home",
+        'P' => "F1", 'Q' => "F2", 'S' => "F4", _ => "",
+    }
+}
+
+// Parse the CSI sequences that termina knows, including Kitty's. Unknown
+// terminal responses are consumed as a unit.
+fn control_sequence(body: const u8[:], last: u8, key: u8[>..]&, shift: bool&) {
     if body.len != 0 && body[0] == '?' { private_report(body[1..],last); return; }
     let mouse = body.len != 0 && body[0] == '<';
     var fields: i64[3] = [0, 0, 0];
@@ -224,7 +232,7 @@ fn control_sequence(body: const u8[:], last: u8, key: u8[>..]&, alt: bool, shift
         mouse_event(key, fields[0] - 32, fields[1], fields[2], false);
         return;
     }
-    let bits = max(0, fields[1] - 1) | (if alt { ALT } else { 0 });
+    let bits = max(0, fields[1] - 1);
     if last == 'u' && body.len > 0 && body[0] >= '0' && body[0] <= '9' {
         kitty_key(key, fields[0], shifted, bits);
         // Kitty's alternate scalar absorbs Shift. Without one the
@@ -233,19 +241,12 @@ fn control_sequence(body: const u8[:], last: u8, key: u8[>..]&, alt: bool, shift
                                       (shifted >= 0xd800 && shifted <= 0xdfff));
         return;
     }
-    if last == '~' {
-        if fields[0] == 27 && field == 2 { character(key, fields[2], bits); }
-        else { function_key(key, fields[0], bits); }
+    if last == '~' { function_key(key, fields[0], bits); return; }
+    if body.len == 0 && (last == 'Z' || last == 'I' || last == 'O') {
+        key.append(match last { 'Z' => "S-tab", 'I' => "focus", _ => "blur", });
         return;
     }
-    if last == 'Z' { modifiers(key, bits | SHIFT); key.append("tab"); return; }
-    if last == 'R' && body.len > 0 { return; } // Cursor position report
-    let name: const u8[:] = match last {
-        'A' => "up", 'B' => "down", 'C' => "right", 'D' => "left",
-        'F' => "end", 'H' => "home", 'E' => "keypadbegin",
-        'I' => "focus", 'O' => "blur",
-        'P' => "F1", 'Q' => "F2", 'R' => "F3", 'S' => "F4", _ => "",
-    };
+    let name = cursor_key(last);
     if name.len == 0 { return; }
     // Older terminals omit the initial "1;" when reporting a modified
     // arrow or function key. termina uses the final parameter digit.
@@ -333,44 +334,41 @@ fn decode(d: InputDecoder&, bytes: const u8[:], final: bool, key: u8[>..]&) -> i
             if !final { return 0; }
         } else if bytes[1] != '_' || bytes[2] == 'G' { return read_report(d,bytes); }
     }
-    // Traditional Alt-prefixed arrows are ESC followed by ESC [ <key>.
-    // Any other ESC ESC is Alt-Escape, which termina reads as one Escape.
-    if bytes[1] == 27 && bytes.len == 2 && !final { return 0; }
-    let alt = bytes[1] == 27 && bytes.len > 2 && bytes[2] == '[';
-    let start = if alt { 2 } else { 1 };
-    if bytes[start] == 27 { key.append("esc"); return 2; }
-    if bytes[start] != '[' && bytes[start] != 'O' {
-        let n = decode_char(bytes[start..], final, key, ALT, d.shifted_char);
-        return if n == 0 { 0 } else { start + n };
+    // ESC ESC is Alt-Escape, which termina reads as one Escape at once. An
+    // old Alt-prefixed arrow thus ends in the keys that follow its ESC [.
+    if bytes[1] == 27 { key.append("esc"); return 2; }
+    if bytes[1] != '[' && bytes[1] != 'O' {
+        let n = decode_char(bytes[1..], final, key, ALT, d.shifted_char);
+        return if n == 0 { 0 } else { 1 + n };
     }
-    if bytes.len == start + 1 {
+    if bytes.len == 2 {
         if !final { return 0; }
-        character(key, bytes[start], ALT);
-        return start + 1;
+        character(key, bytes[1], ALT);
+        return 2;
     }
-    if bytes[start] == '[' && bytes[start + 1] == 'M' {
-        if bytes.len < start + 5 { return if final { bytes.len } else { 0 }; }
-        let code: i64 = bytes[start + 2];
-        let x: i64 = bytes[start + 3];
-        let y: i64 = bytes[start + 4];
+    if bytes[1] == '[' && bytes[2] == 'M' {
+        if bytes.len < 6 { return if final { bytes.len } else { 0 }; }
+        let code: i64 = bytes[3];
+        let x: i64 = bytes[4];
+        let y: i64 = bytes[5];
         if code >= 32 { mouse_event(key, code - 32, x - 32, y - 32, false); }
-        return start + 5;
+        return 6;
     }
     // Linux virtual consoles use ESC [[ A through E for F1 through F5.
-    if bytes[start] == '[' && bytes[start+1] == '[' {
-        if bytes.len < start+3 { return if final { bytes.len } else { 0 }; }
-        let last = bytes[start+2];
-        if last >= 'A' && last <= 'E' {
-            if alt { key.append("A-"); }
-            format(key,"F",(last as i64)-'A'+1);
-        }
-        return start+3;
+    if bytes[1] == '[' && bytes[2] == '[' {
+        if bytes.len < 4 { return if final { bytes.len } else { 0 }; }
+        let last = bytes[3];
+        if last >= 'A' && last <= 'E' { format(key,"F",(last as i64)-'A'+1); }
+        return 4;
     }
-    if bytes[start] == 'O' && bytes[start + 1] == 'M' { key.append("ret"); return start + 2; }
-    for i in (start + 1)..min(128, bytes.len) {
+    if bytes[1] == 'O' {
+        key.append(if bytes[2] == 'R' { "F3" } else { cursor_key(bytes[2]) });
+        return 3;
+    }
+    for i in 2..min(128, bytes.len) {
         let c = bytes[i];
         if c >= 0x40 && c <= 0x7e {
-            control_sequence(bytes[start + 1..i], c, key, alt, d.shifted_char);
+            control_sequence(bytes[2..i], c, key, d.shifted_char);
             return i + 1;
         }
         if c < 0x20 || c > 0x3f { return i; }

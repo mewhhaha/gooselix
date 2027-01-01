@@ -83,8 +83,7 @@ fn signature_help(f: Frame&, body: const u8[:], language: const u8[:],
     if count > 1 { format(counter,"(",index+1,"/",count,")"); }
     let extra = if count > 1 { counter.len+1 } else { 0 };
     let key = SignatureKey { language_len: language.len, maximum: maximum, index_width: extra,
-                             active_start: active_start, active_end: active_end,
-                             swatches: f.color_swatches, values: f.color_values, .. };
+                             active_start: active_start, active_end: active_end };
     let width = if maximum == 0 { 0 } else { signature_layout(f,body,language,key,sig,doc,label_rows,doc_rows) };
     let divider = if doc_rows.len > 0 { 1 } else { 0 };
     let height = label_rows.len + divider + doc_rows.len + 2;

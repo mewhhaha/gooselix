@@ -527,14 +527,15 @@ file-types = []
     def test_buffer_picker(self):
         p = self.file("first.txt", b"one\n")
         q = self.file("second.txt", b"two\n")
-        self.file("last.txt", b"three\n")
+        r = self.file("last.txt", b"three\n")
         args = ["first.txt", "second.txt", "last.txt"]
         self.assertEqual(self.snapshot(":bn<ret><space>b<ret>", *args)["file"], str(q))
-        self.assertEqual(self.snapshot(":bn<ret><space>b<down><ret>", *args)["file"], str(p))
-        self.assertEqual(self.snapshot(":bn<ret><space>b<down><backspace><ret>", *args)["file"], str(p))
+        # Helix lists the latest focused buffer first. Opening a file counts.
+        self.assertEqual(self.snapshot(":bn<ret><space>b<down><ret>", *args)["file"], str(r))
+        self.assertEqual(self.snapshot(":bn<ret><space>b<down><backspace><ret>", *args)["file"], str(r))
         self.assertEqual(self.snapshot(":bn<ret><space>btxt<down><left><ret>", *args)["file"], str(p))
         self.file("config/helix/config.toml", b'[editor.buffer-picker]\nstart-position="previous"\n')
-        self.assertEqual(self.snapshot(":bn<ret><space>b<ret>", *args)["file"], str(p))
+        self.assertEqual(self.snapshot(":bn<ret><space>b<ret>", *args)["file"], str(r))
         self.assertEqual(self.snapshot("<space>bsecond<ret>", *args)["file"], str(q))
         self.assertEqual(self.snapshot("<space>b%id 2<ret>", *args)["file"], str(q))
         self.assertEqual(self.snapshot("iX<esc>:bn<ret><space>b%flags +<ret>", *args)["file"], str(p))

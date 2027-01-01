@@ -25,8 +25,14 @@ import core.fuzzy;
 import core.graphemes;
 import core.selection;
 
-fn picker_page(area: Rect, global_search: bool) -> i64 {
-    max(0,area.height - (if global_search { 5 } else { 4 }))
+fn tabular(title: const u8[:]) -> bool {
+    title == "Buffers" || title == "Jumps" || pick::service_columns(title)
+}
+
+// Borders, query, separator and column headings surround the rows.
+fn picker_page(area: Rect, title: const u8[:], global_search: bool) -> i64 {
+    let headed = global_search || (tabular(title) && pick::columns(title).len > 1);
+    max(0,area.height - (if headed { 5 } else { 4 }))
 }
 
 fn path_header(f: Frame&, a: Rect, query: const u8[:], cursor: i64) {
@@ -45,8 +51,7 @@ fn render_picker(f: Frame&, a: Rect, title: const u8[:], query: const u8[:],
                  items: const u8[:], selected: i64, total: i64, cursor: i64, matched: i64,
                  global_search: bool, running: bool, path_query: const u8[:],
                  suggestion: const u8[:], kind: i64, selected_byte: i64) {
-    if area(a) == 0 { return; }
-    let tabular = title == "Buffers" || title == "Jumps" || pick::service_columns(title);
+    let tabular = tabular(title);
     let paths = global_search || starts_with(title,"Files") || starts_with(title,"Explorer");
     let list = bordered(f,a,"",f.background,f.background);
     let n = if matched >= 0 { matched } else if items.len == 0 { 0 }
@@ -71,7 +76,9 @@ fn render_picker(f: Frame&, a: Rect, title: const u8[:], query: const u8[:],
     // list. Retain the absolute offset for mouse activation.
     let offset = list_bounds(f,body,n,selected,true);
     f.picker_visible = true;
-    if area(body) == 0 { return; }
+    // A box with room for nothing else still shows the column headings.
+    let headed = tabular && body.y > list.y+2 && area(clip_top(list,2)) > 0;
+    if area(body) == 0 && !headed { return; }
     fill(f,body,f.base);
     var rows: TextLine[>..] = [];
     var p = line::row_start(items,offset,n,selected,selected_byte);
@@ -104,7 +111,7 @@ fn directory_preview(f: Frame&, area: Rect, text: const u8[:]) {
         let name = text[pos..end];
         if name == pick::TRUNCATED_DIRECTORY_PREVIEW { break; }
         let style = if ends_with(name,"/") { themed(f,"ui.text.directory") } else { f.base };
-        let _ = set_string(f,area.x,area.y+i,name,area.width,style);
+        let _ = set_string(f,area.x,area.y+i,name,area.width,style,false,true);
         pos = hx::next_grapheme(text,end);
     }
     if truncated {
@@ -206,9 +213,9 @@ fn render_preview(f: Frame&, a: Rect, path: const u8[:], text: const u8[:],
                   line: i64, options: const Options&, last_line: i64 = -1) {
     let inner = bordered(f,a,"",f.background,f.background);
     let content = clip_left(clip_right(inner,1),1);
+    if line == pick::PREVIEW_PLACEHOLDER || line == pick::PREVIEW_LOADING { preview_message(f,content,text); return; }
     if area(content) == 0 { return; }
     if line == pick::PREVIEW_DIRECTORY { directory_preview(f,content,text); return; }
-    if line == pick::PREVIEW_PLACEHOLDER || line == pick::PREVIEW_LOADING { preview_message(f,content,text); return; }
     if path.len == 0 && text.len == 0 { return; }
     var opts = options;
     opts.cursor_smear = false;

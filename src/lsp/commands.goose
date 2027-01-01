@@ -202,6 +202,11 @@ fn retrigger_signature() {
     event::schedule(signature.timer, rpc::now(), 120);
 }
 
+// A movement sets the selection, even if the cursor cannot move.
+fn refresh_signature() {
+    if signature.active || signature.pending { event::schedule(signature.timer, rpc::now(), 120); }
+}
+
 fn trigger_character(c: Connection, cursor: i64) -> const u8[:] {
     for ch in split(svc_pool::bytes(c.client.triggers), '\x00') {
         if ch.len > 0 && ends_with(snapshot_text()[..cursor], ch) { return ch; }
@@ -335,6 +340,23 @@ fn refilter_completion(cursor: i64, waiting: bool = false) -> bool {
             }
         }
     }
+    true
+}
+
+// A paste or a deletion ahead of the cursor leaves an open menu as it is.
+// Its rows now replace the pasted text as well, just like text typed since
+// the response.
+fn hold_completion(cursor: i64) -> bool {
+    if !filter_active() || cursor <= 0 || cursor > snapshot_text().len || !advance_shifts(cursor) { return false; }
+    filter_text.clear();
+    filter_text.append(hx::fragment(snapshot_text(), completion::word_edit(snapshot_text(), cursor)));
+    for &item in menu.items {
+        if item.end == filter_cursor { item.end = cursor; }
+        item.index = cursor;
+    }
+    filter_cursor = cursor;
+    filter_version = buffer.version;
+    menu.version = buffer.version;
     true
 }
 

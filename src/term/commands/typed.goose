@@ -62,7 +62,8 @@ fn set_theme(e: Editor&, name: const u8[:], specified: bool, preview: bool) {
     var theme = tui::Theme {};
     var err: u8[>..] = [];
     if !tui::load_theme(theme,name,err) {
-        if !preview { command_error(e,"theme",err); }
+        // A preview ignores only names that do not load.
+        if !preview || starts_with(err,"Invalid theme") { command_error(e,"theme",err); }
         return;
     }
     if !e.config.view.true_color && !tui::is_16_color(theme) {
@@ -80,6 +81,7 @@ fn set_theme(e: Editor&, name: const u8[:], specified: bool, preview: bool) {
         e.config.theme.clear();
         e.config.theme.append(name);
         tui::constant_theme(e.config.view);
+        tui::protocol.reread = true;
         e.redraw = true;
     }
 }
