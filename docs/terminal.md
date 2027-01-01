@@ -1174,6 +1174,13 @@ These displays differ for the same input every time:
 - After `:write` to another path, Helix asks a server that only answers
   diagnostic requests again at the next edit, and shows none until then.
   Gooselix asks for the new path at once.
+- `Alt-Enter` on a directory in the file explorer opens a second explorer over
+  the first in Helix, and `Escape` returns to the first. Gooselix replaces it.
+- Undo after a click away from a previewed suggestion takes one step in Helix
+  and two in Gooselix.
+- A signature with an empty label opens a blank popup in Helix.
+- Clicks and wheel events one column past the edge of the window, which
+  terminals only send during a resize, go to different panes.
 
 These depend on timing or on the terminal, and are not gaps in the port:
 
