@@ -63,7 +63,6 @@ var completion_matches = slice_pool<u32> {};
 var filter_version: i64 = -1;
 var filter_cursor: i64 = -1;
 var filter_text: u8[>..] = [];
-var filter_auto = false;
 
 fn retain_field(data: u8[>..]&, text: const u8[:], base: i64) -> CompletionSpan {
     let a = data.len;
@@ -423,9 +422,8 @@ fn cache_response(queue: CompletionQueue&, source: Response, cursor: i64) -> boo
     commit_queue(queue, items, data)
 }
 
-fn cache_completions(sources: const Response[:], cursor: i64, auto: bool) {
+fn cache_completions(sources: const Response[:], cursor: i64) {
     clear_completion_cache();
-    filter_auto = auto;
     for source in sources {
         if !rpc::nonnull(source.value) { continue; }
         completion_queues.push(CompletionQueue {});

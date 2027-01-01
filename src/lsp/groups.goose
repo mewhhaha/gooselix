@@ -192,11 +192,10 @@ fn display_group(r: rpc::Request) {
         }
         clear_completion_cache();
         completion_queues.append(queues);
-        filter_auto = r.context == 1;
         if append {
             render_completions(r.cursor, false);
             result.refresh_menu = true;
-        } else { show_completions(r.cursor, filter_auto, completion_window.paths); }
+        } else { show_completions(r.cursor, r.context == 1, completion_window.paths); }
         return;
     }
     if symbols { begin_symbols(workspace, workspace && r.context != 0); }

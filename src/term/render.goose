@@ -285,7 +285,7 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
         raise_layer(e);
     } else if e.completion {
         var docs: u8[>..] = [];
-        let _ = svc::completion_documentation(e.completion_selected,docs);
+        let documented = svc::completion_documentation(e.completion_selected,docs);
         let columns = tui::completion_columns();
         if svc::menu.paged {
             let count = svc::menu_count();
@@ -293,10 +293,10 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
             var page: u8[>..] = [];
             var styles: i64[>..] = [];
             svc::completion_page(first,end,page,styles);
-            tui::completion(f,page,e.completion_selected,docs,styles,columns,svc::menu.revision,first,count);
+            tui::completion(f,page,e.completion_selected,docs,styles,columns,svc::menu.revision,first,count,documented);
         } else {
             tui::completion(f,e.completion_items,e.completion_selected,docs,svc::completion_styles(),
-                            columns,svc::menu.revision);
+                            columns,svc::menu.revision,0,-1,documented);
         }
         e.completion_height = max(1,f.list_area.height);
     }

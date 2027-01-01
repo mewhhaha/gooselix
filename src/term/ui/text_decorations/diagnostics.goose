@@ -210,7 +210,7 @@ fn measure_diagnostic_row(layout: DiagnosticLayout&, entries: const Diagnostic[:
             wake = true;
         }
         if d.severity > filter {
-            if d.severity <= c.end_of_line && (line.eol < 0 || d.severity <= entries[line.eol].severity) {
+            if d.severity <= c.end_of_line && (line.eol < 0 || severity_rank(d) <= severity_rank(entries[line.eol])) {
                 line.eol = id;
             }
             continue;

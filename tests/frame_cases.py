@@ -545,4 +545,12 @@ clipboard-provider.custom.paste-primary = { command = "tee", args = ["prim"] }
         config='statusline.right = ["register", "position"]\n'),
     "popup over a restored view": case(
         b"%", b"s", b"[", (8, 60), b"\r", ESC, b"j", files={"a.txt": b"line\n" * 20}, size=(24, 60)),
+    "fields that are empty or left out": served(
+        b"o", b"al", b"\x18", b"\x0e", b"\x0e", b"\x0e", b"\x0e", ESC, b"u", b"gg", b" d", ESC,
+        languages=SERVER.replace('.py"', '.py", "bare"'), config='end-of-line-diagnostics = "hint"\n'),
+    "words after an empty request": served(
+        b"o", b"\x18", b"a", b"l", b"p", ESC, languages=SERVER.replace('.py"', '.py", "bare"')),
+    "words that the menu keeps": case(
+        b"o", b"Al", b"\x18", b"P", b"s", ESC, b"o", b"'bet", b"\x18", b"a", b"\x7f", b"a", b"\x0e", ESC,
+        files={"a.txt": b"Alps beta gamma\n"}),
 }
