@@ -15,6 +15,7 @@ import tree_sitter.subtree;
 import tree_sitter.stack;
 import tree_sitter.reuse;
 import tree_sitter.vm;
+import tree_sitter.external;
 import tree_sitter.changed_ranges;
 import tree_sitter.tree;
 import tree_sitter.parse_state;
@@ -290,7 +291,7 @@ fn parse(f: Forest&, lang: const language::Language&, source: Source&, ranges: c
     var scratch = Scratch {};
     var old_nodes = ReusableNode {};
     var scanner = scanner::Scanner {};
-    scanner::create(lang,scanner);
+    external::create(lang,scanner);
     clear_stack(stack,f);
     var p = Parser {
         lang: lang, f: f, s: stack, w: scratch, reuse: old_nodes, scanner: scanner,
@@ -307,7 +308,7 @@ fn parse(f: Forest&, lang: const language::Language&, source: Source&, ranges: c
 
     set_cached_token(p,0,0,0);
     for head in stack.heads { delete_head(stack,f,head); }
-    scanner::destroy(lang,scanner);
+    external::destroy(lang,scanner);
     if ok { set_tree_root(f,out,p.finished); } else { release(f,p.finished); }
     ok
 }

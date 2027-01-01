@@ -3,6 +3,7 @@ namespace cc;
 import std;
 import tree_sitter.language;
 import tree_sitter.opcodes;
+import tree_sitter.scanners.ports;
 import tree_sitter.cc.unit;
 import tree_sitter.cc.tokens;
 import tree_sitter.cc.preprocess;
@@ -86,6 +87,7 @@ fn compile(u: Unit&, file: const u8[:], include_dir: const u8[:], entries: const
     lang.scan_data.append(u.data);
     for &entry in lang.scan_entries { entry = u.functions[entry].entry as! u32; }
     for function in u.functions { lang.scan_functions.push(max(function.entry,0) as! u32); }
+    lang.scan_port = ports::port_of(u.digest,lang.external_token_count);
     language::renew(lang);
     true
 }

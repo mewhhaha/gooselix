@@ -36,6 +36,11 @@ fn read_once(u: const Unit&, name: const u8[:]) -> bool {
     false
 }
 
+// The headers that Tree-sitter generates next to each scanner do not count.
+fn add_to_digest(u: Unit&, file: const u8[:], text: const u8[:]) {
+    if path::basename(path::parent(file)) != "tree_sitter" { u.digest = hash_combine(u.digest,hash(text)); }
+}
+
 fn include_path(u: Unit&, spelled: const u8[:]) -> bool {
     // One spelling per file, for `#pragma once` and the check of the root.
     var file: u8[>..] = [];
@@ -44,6 +49,7 @@ fn include_path(u: Unit&, spelled: const u8[:]) -> bool {
     if read_once(u,file) { return true; }
     var text: u8[>..] = [];
     if !path::regular(file) || !path::load(file,text) { return false; }
+    add_to_digest(u,file,text);
     open_file(u,file,text);
     true
 }
@@ -617,6 +623,7 @@ fn integer_text(text: const u8[:]) -> i64 {
 fn preprocess(u: Unit&, file: const u8[:]) {
     var text: u8[>..] = [];
     if !path::regular(path::metadata(file)) || !path::load(file,text) { fail_at(u,Token {},"cannot read the scanner"); }
+    add_to_digest(u,"",text);
     predefine(u,"__STDC__","1");
     predefine(u,"__STDC_VERSION__","201112L");
     predefine(u,"__STDC_HOSTED__","1");

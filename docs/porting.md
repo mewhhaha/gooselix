@@ -79,8 +79,9 @@ python3 -B tests/tree_sitter_core.py --sources build/ts_all/runtime/grammars/sou
 A few scanners have undefined results in C. `djot` reads uninitialized
 variables. `cmake` reads memory that it has allocated but not written, which
 the port fills with nonzero bytes, as a used C heap mostly is. `jsonnet` keeps its state in globals across documents. On some
-broken input `earthfile` loops forever and `markdown` crashes, where the port
-gives up on the parse.
+broken input `earthfile` loops forever, where the port gives up on the parse.
+`markdown` crashes there, and the port goes on. The script reports such inputs
+and leaves them out.
 
 `tests/tree_sitter_query.py` does the same for compiled queries, matches,
 captures and cursor limits, with good and broken queries. Every error has the
@@ -94,6 +95,17 @@ exercise the supported language, and their output is compared with what a C or
 C++ compiler has produced. `faults.c` breaks the rules of memory, and damaged
 `.tsg` files must be refused or stay in their own memory. `--record` runs the
 real compilers to write the expected output anew.
+
+It also compares the [ports of scanners](../src/tree_sitter/scanners) with the
+original sources, which run on the scanner machine. Both scan the same random
+texts from random states and have to find the same tokens, read equally far and
+leave the same state. A port only replaces a scanner with exactly the source
+that it was made from. If `languages.toml` pins another revision of `html`,
+`yaml`, `markdown` or `markdown_inline` whose scanner has changed, its grammar
+still works but is slower. To update a port, translate the changes, copy the
+new source to the fixtures and set its digest in
+[ports.goose](../src/tree_sitter/scanners/ports.goose). Until the digest fits,
+the test prints the new one.
 
 Some behavior of the C code is not ported because it is undefined there. An
 alias that error recovery looks up past the last production does not exist
@@ -133,7 +145,7 @@ The sources without the twelve grammars on codeberg.org and git.sr.ht give 766 f
 
 [tests/reference_spans.py](../tests/reference_spans.py) has the known cases in a reduced form with their exact spans: `#eq?` and `#any-of?` for eleven tokens in C, HTML, Nix, Python and Rust. It moves each token byte by byte across the boundary between two chunks, in separate files and with edits in one editor session. The spans have to stay the same at every position. With `--reference` it also confirms that Helix has these spans, except where the token is in both chunks. `make test-grammars` runs it for the grammars at hand.
 
-The two others are examples of the HTML grammar with 1,200 and 1,980 nested elements. The scanner rebuilds the list of open elements for each tag, which takes the machine that runs scanners 0.2 and 0.4 seconds. The compiled scanner of Helix needs 20 ms. On a busy computer that exceeds the 500 ms for a parse, and the file has no highlights. With `--jobs 1` these two are identical as well.
+The two others are examples of the HTML grammar with 1,200 and 1,980 nested elements. On a busy computer a parse of them can take longer than its limit of 500 ms, and then the file has no highlights. With `--jobs 1` these two are identical as well.
 
 ## Regenerating data
 

@@ -191,6 +191,7 @@ root struct Unit {
     error: u8[>..] = [],
     include_dir: u8[>..] = [],
     source_root: u8[>..] = [],      // what includes may reach, if not empty
+    digest: u64 = 0,                // of the scanner's own files, to find a port
 
     text: u8[>..] = [],
     files: File[>..] = [],

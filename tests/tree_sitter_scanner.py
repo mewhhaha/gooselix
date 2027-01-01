@@ -4,11 +4,15 @@
 features.c and features.cc use the parts of C and C++ that scanners may use.
 expected.txt has what they print when a C compiler builds them with
 tests/tree_sitter_scanner.c; --record writes it anew. faults.c does what a
-scanner must not do. src/test_scanner.goose runs all of them.
+scanner must not do. The directories have the scanners that
+src/tree_sitter/scanners has a port of, except HTML, which is in
+tests/tree_sitter_core. Each has to do the same as its port for random texts,
+states and sets of valid tokens. src/test_scanner.goose runs all of them.
 """
 import argparse
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -20,6 +24,14 @@ HTML = ROOT / "tests/tree_sitter_core/html/src"
 # File, number of tests, number of scanners.
 FEATURES = [("features.c", 15, 5), ("features.cc", 7, 1)]
 FAULTS = 23
+# The scanners with a port: name, file, number of tokens.
+PORTS = [
+    ("html", HTML / "scanner.c", 9),
+    ("yaml", FIXTURES / "yaml/scanner.cc", 105),
+    ("markdown", FIXTURES / "markdown/scanner.c", 47),
+    ("markdown_inline", FIXTURES / "markdown_inline/scanner.c", 15),
+]
+STEPS = 200000
 
 PRELUDE = '#include "transcript.h"\n'
 UNUSED = "static bool run_scan(int test, TSLexer *lexer, const bool *valid_symbols) { return false; }\n"
@@ -90,6 +102,20 @@ def check_errors(binary, scratch):
     return failures
 
 
+def check_ports(binary, scratch):
+    """Any change to a source makes its port unfit. A scanner only fails where C would read or write out of bounds."""
+    failures = []
+    for name, file, tokens in PORTS:
+        output = goose(binary, "port", file, HTML, name, tokens, STEPS).strip()
+        if not re.fullmatch(r"same \d{5,} tokens, \d+ faults", output):
+            failures.append(f"ports: {name}: {output}")
+    name, file, tokens = PORTS[-1]
+    changed = scratch / file.name
+    changed.write_bytes(file.read_bytes() + b"\n")
+    output = goose(binary, "port", changed, HTML, name, tokens, STEPS).strip()
+    return failures + ([] if output.startswith("no port for ") else [f"ports: changed {name}: {output}"])
+
+
 def check_damage(binary):
     output = goose(binary, "damage", HTML).splitlines()
     return [] if output == ["shorter files accepted: 0", "done"] else [f"damage: {output}"]
@@ -105,7 +131,8 @@ def main():
         if args.record:
             (FIXTURES / "expected.txt").write_text(reference(scratch))
             return 0
-        failures = check_features(args.binary) + check_faults(args.binary) + check_errors(args.binary, scratch) + check_damage(args.binary)
+        failures = check_features(args.binary) + check_faults(args.binary) + check_errors(args.binary, scratch) + \
+            check_ports(args.binary, scratch) + check_damage(args.binary)
     for failure in failures:
         print(failure, file=sys.stderr)
     print(f"tree-sitter scanners: {len(failures)} failures")

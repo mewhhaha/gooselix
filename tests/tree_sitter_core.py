@@ -151,6 +151,11 @@ def check_fixtures(args, scratch):
             script = scratch / f"{folder.name}-{seed}"
             script.write_text(make_script(sample, seed + 1, args.rounds))
             lines.append(run(command, script) if command else goose(args.binary, folder / "src", script))
+            if folder.name == "html" and not command:
+                # The scanner that its port replaces has to do the same.
+                script.write_text("machine\n" + script.read_text())
+                if goose(args.binary, folder / "src", script) != lines[-1]:
+                    failures.append(f"{folder.name}: script {seed}: the scanner and its port differ")
         lines = [line for output in lines for line in output]
         parses += sum(line.startswith("raw") for line in lines)
         if command:
@@ -219,7 +224,11 @@ def compare_grammar(args, reference, name, scratch):
         sample.write_bytes(text[start:start + 6000])
         script = scratch / f"{name}-{seed}"
         script.write_text(make_script(sample, seed + 1, args.rounds))
-        expected = run(command, script)
+        try:
+            expected = run(command, script)
+        except RuntimeError as error:
+            print(f"{name}: no expectation, the C library failed: {error}", file=sys.stderr)
+            continue
         parses += sum(line.startswith("raw") for line in expected)
         if difference := first_difference(expected, goose(args.binary, source, script)):
             failures.append(f"{name}: script {seed}: {difference}")

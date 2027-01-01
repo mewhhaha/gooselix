@@ -7,6 +7,10 @@
 //   compile FILE           print the message for a scanner that has errors
 //   grammar DIR            print the message for a grammar that has errors, or
 //                          run its scanner
+//   port FILE HEADERS LANG TOKENS STEPS
+//                          compare the port of a scanner with its source, which
+//                          runs on the machine, or print the digest of a
+//                          source without one
 //   damage DIR             load damaged forms of a compiled grammar and run
 //                          a scanner whose code was changed
 import std;
@@ -17,6 +21,8 @@ import tree_sitter.lexer;
 import tree_sitter.length;
 import tree_sitter.opcodes;
 import tree_sitter.vm;
+import tree_sitter.external;
+import tree_sitter.scanners.ports;
 import tree_sitter.cc.compile;
 import tree_sitter.cc.grammar;
 
@@ -105,6 +111,142 @@ fn faults() {
     start(lang,s,0);
     scan_from(lang,s,0);
     print("scan",if s.failed { " stopped" } else { " went on" });
+}
+
+// ---- ports ---------------------------------------------------------------
+
+const ROWS = 200;
+const MOST_STATES = 300;
+// Random texts consist of these and what the scanner looks for.
+let COMMON: const u8[:][] = ["\n","\n","\n","\r\n","\r"," "," ","  ","    ","\t","a","Word9","1","-",":","'","\"",">","é","😀","\xff","\0"];
+let HTML: const u8[:][] = [
+    "<","</","/>","/","<!--","--","<div>","</div>","<p>","</p>","<li>","<br>","<tr>","<td>","<script>","</script>","<my-tag>","</my-tag>",
+    "td>","tr>","td>","tr>","p>","div>","li>","dt>","dd>","script>","STYLE>","my-tag>","colgroup>","col>","rt>","rb>","optgroup>","html>","body>","br>","table>"
+];
+let YAML: const u8[:][] = [
+    ": ","? ","- ","---","...","#","[","]","{","}",", ","!","!<a>","!!b","%20","%","%YAML 1.2","%TAG","&","*","@","|","|2-",">+","\\","\\x4f","\\u12ab","\\U0001F600","\xef\xbb\xbf","\xc2\x85","''",
+    "null","true","~","0x1F","-.inf","1e+3","0o7","07"
+];
+let MARKDOWN: const u8[:][] = [
+    "- ","-","---","+","+ ","+++","* ","***","_","___","`","```","~","~~~","~~","$","$$","|","|-|","|:-:|","\\","\\|","> ","#","## ","#######","=","===",
+    ".",")","1.","123456789)","<div>","</p ","<script>","</pre>","<!--","<?","<!A","<![CDATA[","<b a='c'>","<x-y z=1 />","<td/","</b >","<i _a : = \"b\">"
+];
+
+struct Trial {
+    lang: const language::Language&,
+    machine: scanner::Scanner&,
+    text: const u8[:],
+    at: i64,
+    row: i64,
+    state: const u8[:],
+    end: i64,                   // of the token
+}
+
+// What one scan does: the lexer after it and, if it found a token, the state.
+fn outcome(t: Trial&, on_machine: bool, out: u8[>..]&, saved: u8[>..]&) -> bool {
+    let none: const u8[:] = "";
+    let source = sitter::Source { head: t.text, tail: none, .. };
+    let ranges = [sitter::Range { start_byte: 0, end_byte: 0xffffffff, .. }];
+    var l = sitter::Lexer { source: source, ranges: ranges[..], chunk: none, .. };
+    let from = sitter::Length { bytes: t.at as u32, .. };
+    sitter::lexer_reset(l,from);
+    sitter::lexer_start(l);
+    saved.clear();
+    saved.resize(code::BUFFER_SIZE,0);
+    if on_machine { scanner::deserialize(t.lang,t.machine,t.state); } else { external::deserialize(t.lang,t.machine,t.state); }
+    let found = if on_machine { scanner::scan(t.lang,t.machine,l,t.row) } else { external::scan(t.lang,t.machine,l,t.row) };
+    out.clear();
+    for number in [l.position.bytes as i64,l.token_start.bytes,if found { l.token_end.bytes } else { 0 },if found { l.result_symbol } else { -1 }] {
+        format_int(out,number);
+        out.push(' ');
+    }
+    if !found { return false; }
+    t.end = if sitter::is_undefined(l.token_end) { l.position.bytes } else { l.token_end.bytes };
+    let length = if on_machine { scanner::serialize(t.lang,t.machine,saved[..]) } else { external::serialize(t.lang,t.machine,saved[..]) };
+    saved.resize(length,0);
+    for b in saved { format_int(out,b); out.push(','); }
+    true
+}
+
+fn random_rows(r: Random&, lang: language::Language&) {
+    for row in ROWS {
+        let rarity = [2,8,8,24][row%4];
+        for _ in lang.external_token_count { lang.external_states.push(if below(r,rarity) == 0 { 1 } else { 0 }); }
+    }
+}
+
+fn random_text(r: Random&, pieces: const u8[:][:], text: u8[>..]&, starts: i64[>..]&) {
+    text.clear();
+    starts.clear();
+    for _ in 16 {
+        starts.push(text.len);
+        text.append(if below(r,2) == 0 { COMMON[below(r,COMMON.len)] } else { pieces[below(r,pieces.len)] });
+    }
+}
+
+fn compare_port() {
+    var file: u8[>..] = [];
+    var headers: u8[>..] = [];
+    var name: u8[>..] = [];
+    text_arg(2,file);
+    text_arg(3,headers);
+    text_arg(4,name);
+    var r = Random {};
+    var lang = language::Language {};
+    lang.external_token_count = number_arg(5);
+    random_rows(r,lang);
+    var entries: u8[>..] = [];
+    for function in ["create","destroy","scan","serialize","deserialize"] {
+        if entries.len > 0 { entries.push(0); }
+        entries.append("tree_sitter_");
+        entries.append(name);
+        entries.append("_external_scanner_");
+        entries.append(function);
+    }
+    var u = cc::Unit {};
+    if !cc::compile(u,file,headers,entries,lang) { print(u.error); return; }
+    if lang.scan_port == ports::MACHINE { print("no port for ",u.digest); return; }
+    var machine = scanner::Scanner {};
+    scanner::create(lang,machine);
+    external::create(lang,machine);
+    // States that were found. The first one is the empty one.
+    var states: u8[>..] = [0; MOST_STATES*code::BUFFER_SIZE];
+    var sizes: i64[>..] = [0];
+    var text: u8[>..] = [];
+    var starts: i64[>..] = [];
+    let pieces = if name == "html" { HTML[..] } else if name == "yaml" { YAML[..] } else { MARKDOWN[..] };
+    var expected: u8[>..] = [];
+    var actual: u8[>..] = [];
+    // Half of the scans go on after the last token.
+    var end = -1;
+    var last = 0;
+    var state: u8[>..] = [];
+    var tokens = 0;
+    var faults = 0;
+    for step in number_arg(6) {
+        if step%16 == 0 { random_text(r,pieces,text,starts); end = -1; }
+        let goes_on = end >= 0 && below(r,2) == 0;
+        let from = if goes_on { last } else { below(r,sizes.len) };
+        let at = if goes_on { end } else { starts[below(r,starts.len)] };
+        let previous = states[from*code::BUFFER_SIZE..][..sizes[from]];
+        var t = Trial { lang: lang, machine: machine, text: text, at: at, row: below(r,ROWS), state: previous, end: 0 };
+        let found = outcome(t,true,expected,state);
+        if machine.failed { faults += 1; scanner::create(lang,machine); continue; }
+        outcome(t,false,actual,state);
+        if expected[..] != actual {
+            print("step ",step,": ",actual," instead of ",expected);
+            return;
+        }
+        if !found { continue; }
+        tokens += 1;
+        if sizes.len < MOST_STATES { sizes.push(0); }
+        let to = 1+below(r,sizes.len-1);
+        sizes[to] = state.len;
+        last = to;
+        end = t.end;
+        states[to*code::BUFFER_SIZE..][..state.len].copy_from(state);
+    }
+    print("same ",tokens," tokens, ",faults," faults");
 }
 
 // ---- damage --------------------------------------------------------------
@@ -211,6 +353,7 @@ fn main() -> i32 {
     else if mode == "faults" { faults(); }
     else if mode == "compile" { var lang = language::Language {}; if scanner_language(lang) { print("compiled"); } }
     else if mode == "grammar" { grammar(); }
+    else if mode == "port" { compare_port(); }
     else if mode == "damage" { damage(); }
     else { return 1; }
     0

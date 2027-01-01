@@ -2,7 +2,7 @@
 // grammar is loaded from the `.tsg` file that `hx -g build` writes instead
 // of a shared object. See LICENSE-tree-sitter for the upstream notice.
 //
-// .tsg format, version 4. All integers are little-endian.
+// .tsg format, version 5. All integers are little-endian.
 //
 //   8 bytes    "gooseTSG"
 //   u64        format version
@@ -23,7 +23,8 @@
 //   lex.goose).
 // - scan_* hold the external scanner (see vm.goose): its instructions, wide
 //   constants and jump tables, the image of its static data, where each
-//   function starts and where the five entry points do.
+//   function starts and where the five entry points do. scan_port tells
+//   whether a port runs in place of it (see external.goose).
 //
 // The hash rejects damaged files. `valid` then checks every index stored in
 // a table, so the parser may follow them without further tests.
@@ -33,9 +34,10 @@ import os;
 import stdx.path;
 import binary;
 import tree_sitter.opcodes;
+import tree_sitter.scanners.ports;
 
 let MAGIC: const u8[:] = "gooseTSG";
-const VERSION = 4;
+const VERSION = 5;
 const HEADER = 24;
 
 const ERROR = 0xffff;
@@ -117,6 +119,7 @@ root struct Language {
     // All empty for a grammar without an external scanner.
     // `serial` tells the scanner machine whose code it has.
     serial: i64 = 0,
+    scan_port: i64 = 0,
     scan_code: code::Instruction[>..] = [],
     scan_constants: i64[>..] = [],
     scan_tables: u32[>..] = [],
@@ -423,7 +426,7 @@ fn scalars<F>(lang: Language&) {
     F(&lang.production_id_count); F(&lang.field_count); F(&lang.max_alias_sequence_length);
     F(&lang.keyword_capture_token); F(&lang.max_reserved_word_set_size); F(&lang.supertype_count);
     F(&lang.major_version); F(&lang.minor_version); F(&lang.patch_version);
-    F(&lang.lex_states); F(&lang.keyword_states);
+    F(&lang.lex_states); F(&lang.keyword_states); F(&lang.scan_port);
 }
 
 // Applies F to each table in file order.
@@ -741,6 +744,7 @@ fn valid_lexer(lang: const Language&) -> bool {
 // The machine checks what a scanner does to memory. That it stays in its
 // code, tables and registers is checked here.
 fn valid_scanner(lang: const Language&) -> bool {
+    if !ports::is_valid(lang.scan_port,lang.external_token_count) { return false; }
     let code = lang.scan_code[..];
     if lang.scan_entries.len == 0 { return code.len == 0 && lang.scan_functions.len == 0; }
     if lang.scan_entries.len != 5 || code.len == 0 || code.len > code::MAX_CODE || lang.scan_tables.len > code::MAX_TABLES || lang.scan_functions.len > code::MAX_FUNCTIONS ||

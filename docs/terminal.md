@@ -757,7 +757,12 @@ supported and give an error with the file and line.
 
 Building and using a grammar never runs native code. Parse tables are data,
 and scanners run in an interpreter that checks every memory access and
-bounds the number of steps. A faulty scanner fails the parse. The grammar
+bounds the number of steps. A faulty scanner fails the parse. The scanners of
+HTML, YAML and both Markdown grammars have a
+[port in Goose](../src/tree_sitter/scanners), which is several times as fast
+and accepts the same tokens. The builder recognizes their sources by a digest
+of the files. A grammar at another revision whose scanner has changed runs in
+the interpreter like any other. The grammar
 commands still read a project's `.helix/languages.toml` only with a current
 on-disk `:workspace-trust` record. Changes anywhere in `.helix/` invalidate
 that record. Relaxing the editor's trust level does not opt a project into
@@ -797,7 +802,8 @@ The parser and query engine in [src/tree_sitter](../src/tree_sitter) are a
 port of Tree-sitter's C library as pinned by Helix (`tree-house-bindings`
 0.3.2). Trees, error recovery, incremental parsing, query analysis and
 capture order match the original. The [license](../src/tree_sitter/LICENSE-tree-sitter)
-applies to these files.
+applies to these files, and those of the grammars to the
+[ported scanners](../src/tree_sitter/scanners).
 
 Each parser runs in a [worker process](../src/tree_sitter/worker.goose) that
 the editor forks when it first needs a grammar. A worker loads one grammar

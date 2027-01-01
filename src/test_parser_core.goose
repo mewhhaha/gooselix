@@ -11,6 +11,8 @@
 //   reparse                parse again with the help of the tree
 //   probe SEED COUNT       call random node and cursor functions
 //   cancel                 parse with a deadline that has passed
+//   machine                from now on, run the scanner's own code even if there
+//                          is a port of it
 //   bench COUNT            time parses from scratch
 //   ebench COUNT           time parses after typing a character
 //   damage FIRST LAST      change tables of the grammar and parse with those
@@ -21,6 +23,7 @@ import std;
 import os;
 import tree_sitter.language;
 import tree_sitter.opcodes;
+import tree_sitter.scanners.ports;
 import tree_sitter.cc.grammar;
 import tree_sitter.parser;
 import tree_sitter.tree;
@@ -443,6 +446,8 @@ fn run(s: Session&, tree: sitter::Tree&, name: const u8[:], rest: const u8[:]) {
     } else if name == "damage" {
         let first = number(rest,at);
         damage(s,first,number(rest,at));
+    } else if name == "machine" {
+        lang.scan_port = ports::MACHINE;
     } else if name == "arenas" {
         let states = forest.scanner_states.len;
         print("arenas ",forest.nodes.len," ",forest.slots.len," ",states," ",forest.scanner_bytes.len);
