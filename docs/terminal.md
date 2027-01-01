@@ -619,7 +619,7 @@ Yanking to `*` does run `paste-primary`.
 
 The yank command reads the clipboard and writes to stdout. The paste
 command receives the selected text on stdin. With Wayland's `wl-clipboard`
-installed, the following configuration also enables the primary selection.
+installed, the following configuration also writes the primary selection.
 
 ```toml
 [editor.clipboard-provider.custom]
@@ -629,10 +629,10 @@ yank-primary = { command = "wl-paste", args = ["--primary", "--no-newline"] }
 paste-primary = { command = "wl-copy", args = ["--primary"] }
 ```
 
-Without `yank-primary` the primary register reads the output of `yank`, as
-in Helix. Helix also does so when `yank-primary` is set and never runs that
-command. Gooselix runs it. A program that is missing, fails or prints
-invalid UTF-8 is reported with the message of Helix and logged.
+A program that is missing, fails, stops reading or prints invalid UTF-8 is
+reported with the message of Helix and logged. Programs run in a session of
+their own without a terminal, so that one like `xclip` can stay behind and
+serve the selection after the editor has exited.
 
 Use `:get clipboard-provider` to check the resolved settings. Each argument
 is passed literally, including empty strings. A NUL inside an argument

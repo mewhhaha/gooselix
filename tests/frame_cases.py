@@ -196,6 +196,12 @@ UNBOUND_KEYS = "".join(
     f'[keys.{mode}.{key}]\n' + "".join(f'{chr(97 + i)} = "{name}"\n' for i, name in enumerate(names))
     for mode in ("normal", "select") for key, names in UNBOUND.items())
 
+# The value is the rest of a TOML table that starts with the command.
+CLIPBOARD = """
+clipboard-provider.custom.yank = { command = %s }
+clipboard-provider.custom.paste = { command = %s }
+"""
+
 
 CASES = {
     "file picker": case(*FILE_PICKER),
@@ -501,4 +507,15 @@ clipboard-provider.custom.paste-primary = { command = "tee", args = ["prim"] }
         b":theme good\r", b"j", b":theme bad\r", b":config-reload\r",
         b":theme\r", b" f", b"a.json", ESC, themes={"bad": '"ui.text" = "white"\n', "good": GOOD_THEME},
         theme="bad"),
+    "names of unfocused modes": case(
+        b"v", b"\x17v", b"i", ESC, files={"t\tb\x01\u200b漢.txt": b"a\n"}, args=["t\tb\x01\u200b漢.txt"],
+        config='statusline.mode = { normal = "N\\tO\\u0001漢", insert = "", select = "é\\nS" }\n'
+               'statusline.right = ["file-name", "mode", "position"]\n'),
+    "clipboard programs that stay": case(
+        b'"+y', b'"+p', b'"*y', files={"a.txt": b"one two\n", "clip": b"CLIP"}, size=(10, 60), config=CLIPBOARD % (
+            '"sh", args = ["-c", "cat clip; sleep 7 >/dev/null &"]', '"sh", args = ["-c", "sleep 7 &"]')),
+    "clipboard programs without a name": case(b'"+y', b'"+p', size=(10, 60), config=CLIPBOARD % ('""', '""')),
+    "clipboard programs that stop reading": case(
+        b'%"+y', files={"a.txt": b"x\n" * 100000}, size=(10, 60), config=CLIPBOARD % (
+            '"false"', '"sh", args = ["-c", "exec <&-; exit 4"]')),
 }

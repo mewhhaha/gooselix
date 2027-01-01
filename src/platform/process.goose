@@ -7,7 +7,16 @@ import stdx.path;
 import platform.linux;
 import platform.socket;
 
-enum Mode { Program, Shell, Filter }
+// A source only writes its output and a sink only reads its input. Both may
+// leave a process behind, in a session of its own.
+enum Mode { Program, Shell, Filter, Source, Sink }
+
+fn stream_flags(mode: Mode) -> i64 {
+    if mode == Mode.Program { return 0; }
+    if mode == Mode.Shell { return 2; }
+    if mode == Mode.Filter { return 6; }
+    return if mode == Mode.Source { 18 } else { 22 };
+}
 
 // Ordinary protocol processes use one duplex socket plus stderr. Shell
 // commands have independent output pipes. Only filters have a third pipe.
@@ -70,8 +79,7 @@ fn which(program: const u8[:], out: u8[>..]&) -> bool {
 
 fn spawn(program: const u8[:], arguments: const u8[:], cwd: const u8[:],
          group: bool = false, mode: Mode = Mode.Program, variables: const u8[:] = "") -> i64 {
-    let streams = if mode == Mode.Program { 0 } else if mode == Mode.Filter { 6 } else { 2 };
-    let flags = streams | (if group { 1 } else { 0 }) | (if variables.len > 0 { 8 } else { 0 });
+    let flags = stream_flags(mode) | (if group { 1 } else { 0 }) | (if variables.len > 0 { 8 } else { 0 });
     let launched = search(program,mode != Mode.Program) { path =>
         spawn_at(path,program,arguments,cwd,flags,variables)
     };
@@ -221,7 +229,7 @@ fn run(program: const u8[:], arguments: const u8[:], cwd: const u8[:],
     if h <= 0 { return h; }
     let c = children[h-1];
     var pos = 0;
-    var eof = mode == Mode.Shell;
+    var eof = mode == Mode.Shell || mode == Mode.Source;
     var done = false;
     var err_done = false;
     let first = out.len;
@@ -232,7 +240,10 @@ fn run(program: const u8[:], arguments: const u8[:], cwd: const u8[:],
                 let n = if c.pipes { unix::hx_pipe_send(input[pos..],c.input) }
                         else { unix::hx_send(input[pos..],c.io) };
                 if n > 0 { pos += n; }
-                else if n != -11 { pos = input.len; }
+                else if n != -11 {
+                    if mode == Mode.Sink { release(h); return n; }
+                    pos = input.len;
+                }
             }
             if pos == input.len { close_input(h); eof = true; }
         }
