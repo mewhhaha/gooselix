@@ -1,7 +1,8 @@
-// Prioritized NFA evaluation. At each UTF-8 scalar boundary the first
-// thread reaching an instruction wins, keeping memory bounded by program
-// size instead of exploring a backtracking tree. Every assertion sees the
-// original document, including when a search is limited to one selection.
+// Searches with a compiled program. Most of them find the end of a match
+// with the table of automaton.goose, and its start with the same table read
+// backwards. The general matcher below takes captures, short texts and the
+// patterns that need too many rows. Every assertion sees the original
+// document, also if a search is limited to one selection.
 namespace hxre;
 
 import std;
@@ -9,88 +10,18 @@ import os;
 import binary;
 import stdx.byte_lanes;
 import core.chars;
+import core.line_ending;
+import core.search.automaton;
 import core.search.classes;
 import core.search.compiler;
+import core.search.literal;
+import core.search.machine;
 import core.search.program;
 
-struct Thread { pc: i64, start: i64, trail: i64 = -1, until: i64 = -1 }
-struct Capture { slot: i64, pos: i64, prev: i64 }
-struct Hit { start: i64 = -1, end: i64 = -1, trail: i64 = -1 }
-struct Iter {
-    at: i64 = 0,
-    last_end: i64 = -1,
-    // A suspended scan owns the machine's live threads. Keep the public
-    // match boundary intact while the internal scan head moves forward.
-    resume: i64 = -1,
-    best: Hit = Hit {},
-    matched: i64 = 0,
-    converted: i64 = 0,
-    priority: i64 = -1,
-    sliding: bool = false,
-    // Large NFAs first locate the winning span, then replay only that
-    // path's starting position to obtain capture offsets.
-    capture_start: i64 = -1,
-    capture_end: i64 = -1,
-}
-
-root struct Machine {
-    queue: Thread[>..] = [],
-    pending: Thread[>..] = [],
-    seen: i64[>..] = [],
-    epoch: i64 = 0,
-    saved: Capture[>..] = [],
-    compact: Capture[>..] = [],
-    reclaim_at: i64 = 32768,
-    slots: i64[>..] = [],
-    starts: i64[>..] = [],
-}
-
-fn check_assertion(text: const u8[:], at: i64, predicate: i64, flags: i64) -> bool {
-    if predicate == BEGIN_TEXT { return at == 0; }
-    if predicate == END_TEXT { return at == text.len; }
-    let left = hx::char_before(text[..at], at);
-    let right = hx::char_at(text, at);
-    if predicate == BEGIN_LINE {
-        if at == 0 { return true; }
-        if (flags & MULTILINE) == 0 { return false; }
-        if (flags & CRLF) != 0 && left == '\r' { return right != '\n'; }
-        return left == '\n';
-    }
-    if predicate == END_LINE {
-        if at == text.len { return true; }
-        if (flags & MULTILINE) == 0 { return false; }
-        if (flags & CRLF) != 0 { return right == '\r' || (right == '\n' && left != '\r'); }
-        return right == '\n';
-    }
-    // A byte expression can stop inside a scalar. A missing UTF-8
-    // character is not a word character, but Unicode negative and
-    // half-boundaries also require valid bytes on the tested side.
-    if (flags & ASCII) == 0 {
-        if (predicate == NOT_BOUNDARY || predicate == BEGIN_HALF) &&
-                left == 0xfffd && hx::prev_char(text[..at],at)+1 == at { return false; }
-        if (predicate == NOT_BOUNDARY || predicate == END_HALF) &&
-                right == 0xfffd && hx::next_char(text,at) == at+1 { return false; }
-    }
-    let a = word_char(left, (flags & ASCII) != 0);
-    let b = word_char(right, (flags & ASCII) != 0);
-    if predicate == BOUNDARY { return a != b; }
-    if predicate == NOT_BOUNDARY { return a == b; }
-    if predicate == BEGIN_WORD { return !a && b; }
-    if predicate == END_WORD { return a && !b; }
-    if predicate == BEGIN_HALF { return !a; }
-    if predicate == END_HALF { return !b; }
-    return false;
-}
-
-fn consumes(p: const Program&, op: Op, ch: i64) -> bool {
-    if op.kind == Kind.Literal { return op.value == fold(ch,op.flags); }
-    if op.kind == Kind.Dot {
-        return (op.flags & DOT_ALL) != 0 || (ch != '\n' && ((op.flags & CRLF) == 0 || ch != '\r'));
-    }
-    if op.kind == Kind.Class { return class_contains(p,op.value,ch); }
-    return false;
-}
-
+// Prioritized NFA evaluation. At each UTF-8 scalar boundary the first
+// thread reaching an instruction wins, keeping memory bounded by program
+// size instead of exploring a backtracking tree.
+//
 // Traverse epsilon transitions in priority order. Delaying the second arm
 // of each split on a stack avoids recursion for deep or nullable repeats.
 fn enqueue(p: const Program&, m: Machine&, text: const u8[:], at: i64,
@@ -199,12 +130,6 @@ fn compact_captures(m: Machine&, best: Hit&, count: i64) {
     m.saved.append(m.compact);
 }
 
-inline fn valid_boundaries(p: const Program&, text: const u8[:], start: i64, end: i64) -> bool {
-    if (p.boundaries & 1) != 0 && !check_assertion(text,start,BOUNDARY,p.literal_flags) { return false; }
-    if (p.boundaries & 2) != 0 && !check_assertion(text,end,BOUNDARY,p.literal_flags) { return false; }
-    return true;
-}
-
 // Return limit when this quantum has no candidate. Always leave the
 // final byte eligible when the next byte belongs to a later quantum.
 fn skip_to_prefix(p: const Program&, text: const u8[:], start: i64, limit: i64) -> i64 {
@@ -245,401 +170,6 @@ fn skip_to_line(text: const u8[:], start: i64, limit: i64, crlf: bool) -> i64 {
     at
 }
 
-// The ring stores original byte positions for the folded scalar window.
-// A failed boundary still leaves a suffix usable by an overlapping match.
-fn scan_symbols(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
-                end: i64, deadline_ns: i64) -> Hit {
-    var n = if it.resume < 0 { 0 } else { it.matched };
-    var slot = if it.resume < 0 { 0 } else { it.converted };
-    var at = if it.resume < 0 { it.at } else { it.resume };
-    it.resume = -1;
-    if m.starts.len < p.symbols.len { m.starts.resize(p.symbols.len,0); }
-    var check = if deadline_ns > 0 { at+4096 } else { end+1 };
-    while at < end {
-        if at >= check {
-            if clock_ns() >= deadline_ns {
-                it.resume = at;
-                it.matched = n;
-                it.converted = slot;
-                return Hit { start:-2, .. };
-            }
-            check = at+4096;
-        }
-        if n == 0 {
-            let limit = min(check,end);
-            at = skip_to_prefix(p,text,at,limit);
-            if at >= limit { continue; }
-        }
-        let ch,next = hx::decode_char(text,at);
-        if next > end { break; }
-        if text[at] >= 128 && next == at+1 { n = 0; at = next; continue; }
-        m.starts[slot] = at;
-        slot += 1;
-        if slot == p.symbols.len { slot = 0; }
-        at = next;
-        let value = fold(ch,p.literal_flags);
-        while n > 0 && value != p.symbols[n] { n = p.failures[n-1]; }
-        if value == p.symbols[n] { n += 1; }
-        if n == p.symbols.len {
-            if valid_boundaries(p,text,m.starts[slot],at) {
-                it.converted = slot;
-                return Hit { start:m.starts[slot], end:at, .. };
-            }
-            n = p.failures[n-1];
-        }
-    }
-    return Hit {};
-}
-
-// Only these two non-ASCII scalars fold to an ASCII byte.
-inline fn folded_byte(text: const u8[:], at: i64, end: i64) -> u8,i64 {
-    let b = text[at];
-    if b == 0xC5 && at+1 < end && text[at+1] == 0xBF { return 's',at+2; }
-    if b == 0xE2 && at+2 < end && text[at+1] == 0x84 && text[at+2] == 0xAA { return 'k',at+3; }
-    return b,at+1;
-}
-
-inline fn folded_start(first: u8, special: bool) -> u64 {
-    if special {
-        if first == 's' { return 0xC5C5C5C5C5C5C5C5; }
-        if first == 'k' { return 0xE2E2E2E2E2E2E2E2; }
-    }
-    return 0;
-}
-
-// On a line the first prefix can reach every suffix that a later
-// prefix could reach. Keep the last complete suffix for a greedy loop,
-// including overlaps. A lazy loop stops at the first one. In dot-all
-// mode the entire search range is one line.
-fn scan_wildcard(p: const Program&, text: const u8[:], it: Iter&, end: i64, deadline_ns: i64) -> Hit {
-    let plan = p.wildcard;
-    let lines = (plan.flags & DOT_ALL) == 0;
-    let crlf = (plan.flags & CRLF) != 0;
-    let first = p.literal[plan.left];
-    let needle = (first as u64) * 0x0101010101010101;
-    let bits: u64 = if p.ascii_fold && first >= 'a' && first <= 'z' { 0x2020202020202020 } else { 0 };
-    let alt = folded_start(first,p.extended_fold);
-    var best = if it.resume < 0 { Hit {} } else { it.best };
-    var n = if it.resume < 0 { 0 } else { it.matched };
-    var remaining = if it.resume < 0 { 0 } else { it.priority };
-    var i = if it.resume < 0 { it.at } else { it.resume };
-    it.resume = -1;
-    var check = if deadline_ns > 0 { i+4096 } else { end+1 };
-    while i < end {
-        if i >= check {
-            if clock_ns() >= deadline_ns {
-                it.resume = i;
-                it.matched = n;
-                it.best = best;
-                it.priority = remaining;
-                return Hit { start:-2, .. };
-            }
-            check = i+4096;
-        }
-        let right = best.start >= 0;
-        let base = if right { plan.left } else { 0 };
-        let size = if right { p.literal.len-plan.left } else { plan.left };
-        if n == 0 && !right {
-            i = skip_to_prefix(p,text,i,min(end,check));
-            if i >= end || i >= check { continue; }
-        } else if n == 0 && remaining == 0 && i+8 <= end {
-            let word = binary::u64le(text,i);
-            var candidates = lanes::zero((word | bits) ^ needle);
-            if alt != 0 { candidates |= lanes::zero(word ^ alt); }
-            if lines {
-                candidates |= lanes::zero(word ^ 0x0A0A0A0A0A0A0A0A);
-                if crlf { candidates |= lanes::zero(word ^ 0x0D0D0D0D0D0D0D0D); }
-            }
-            if candidates == 0 { i += 8; continue; }
-            i += ctz(candidates) / 8;
-        }
-        var b = text[i];
-        if right && lines && (b == '\n' || (crlf && b == '\r')) {
-            if best.end >= 0 { return best; }
-            best = Hit {};
-            remaining = 0;
-            n = 0;
-            i += 1;
-            continue;
-        }
-        if remaining > 0 {
-            i = hx::next_char(text,i);
-            remaining -= 1;
-            continue;
-        }
-        if p.extended_fold && b >= 128 { b,i = folded_byte(text,i,end); }
-        else { i += 1; }
-        if p.ascii_fold && b >= 'A' && b <= 'Z' { b += 32; }
-        while n > 0 && b != p.literal[base+n] { n = p.failures[base+n-1]; }
-        if b == p.literal[base+n] { n += 1; }
-        if n != size { continue; }
-        if right {
-            best.end = i;
-            if !plan.greedy { return best; }
-            n = p.failures[base+n-1];
-        } else {
-            best.start = i-plan.left;
-            if p.extended_fold {
-                best.start = i;
-                for _ in plan.left { best.start = hx::prev_char(text,best.start); }
-            }
-            remaining = plan.minimum;
-            n = 0;
-        }
-    }
-    if best.end >= 0 { return best; }
-    return Hit {};
-}
-
-// Two bytes of the literal at a fixed distance, and its first bytes as a
-// word. Requiring all of them rules out most places in text that repeats
-// the first byte. The fold bits select lower case.
-struct LiteralProbe {
-    gap: i64 = 0,
-    first: u64 = 0, first_fold: u64 = 0,
-    last: u64 = 0, last_fold: u64 = 0,
-    head: u64 = 0, head_fold: u64 = 0, head_mask: u64 = 0,
-}
-
-inline fn repeated(byte: u8) -> u64 { (byte as u64) * 0x0101010101010101 }
-
-inline fn fold_bits(p: const Program&, byte: u8) -> u64 {
-    if p.ascii_fold && byte >= 'a' && byte <= 'z' { 0x2020202020202020 } else { 0 }
-}
-
-fn literal_probe(p: const Program&) -> LiteralProbe {
-    // Some letters also match scalars of other lengths. Bytes after such
-    // a letter have no fixed distance.
-    var size = 0;
-    while size < p.literal.len && folded_start(p.literal[size],p.extended_fold) == 0 { size += 1; }
-    if size < 2 { return LiteralProbe {}; }
-    let last = p.literal[size-1];
-    var probe = LiteralProbe {
-        gap:size-1, first:repeated(p.literal[0]), first_fold:fold_bits(p,p.literal[0]),
-        last:repeated(last), last_fold:fold_bits(p,last), ..
-    };
-    for i in min(size,8) {
-        let lane: u64 = (255 as u64) << (8*i);
-        probe.head |= repeated(p.literal[i]) & lane;
-        probe.head_fold |= fold_bits(p,p.literal[i]) & lane;
-        probe.head_mask |= lane;
-    }
-    probe
-}
-
-// Find the two bytes, or a place in the last sixteen bytes before PAST or
-// after it. The text must continue for gap+16 bytes from there.
-fn next_pair(text: const u8[:], start: i64, past: i64, gap: i64,
-             first: u64, first_fold: u64, last: u64, last_fold: u64) -> i64 {
-    const LOW: u64 = 0x7f7f7f7f7f7f7f7f;
-    var i = start;
-    while i < past {
-        let a = text[i..i+16];
-        let b = text[i+gap..i+gap+16];
-        let x = ((binary::u64le(a,0) | first_fold) ^ first) | ((binary::u64le(b,0) | last_fold) ^ last);
-        let y = ((binary::u64le(a,8) | first_fold) ^ first) | ((binary::u64le(b,8) | last_fold) ^ last);
-        // lanes::zero of both words at once. Most text has no pair in either.
-        if ((((x & LOW)+LOW) | x) & (((y & LOW)+LOW) | y) | LOW) != 0xffffffffffffffff {
-            let hit = lanes::zero(x);
-            return if hit != 0 { i+ctz(hit)/8 } else { i+8+ctz(lanes::zero(y))/8 };
-        }
-        i += 16;
-    }
-    i
-}
-
-fn next_probe(text: const u8[:], start: i64, past: i64, q: const LiteralProbe&) -> i64 {
-    var i = start;
-    loop {
-        i = next_pair(text,i,past,q.gap,q.first,q.first_fold,q.last,q.last_fold);
-        if i >= past || (((binary::u64le(text,i) | q.head_fold) ^ q.head) & q.head_mask) == 0 { return i; }
-        i += 1;
-    }
-    i
-}
-
-fn scan_literal(p: const Program&, text: const u8[:], it: Iter&, end: i64, deadline_ns: i64) -> Hit {
-    var n = if it.resume < 0 { 0 } else { it.matched };
-    var i = if it.resume < 0 { it.at } else { it.resume };
-    var converted = if it.resume < 0 { it.at } else { it.converted };
-    it.resume = -1;
-    var check = if deadline_ns > 0 { i+4096 } else { end+1 };
-    let first = p.literal[0];
-    let needle = repeated(first);
-    let fold = fold_bits(p,first);
-    let alt = folded_start(first,p.extended_fold);
-    let probe = literal_probe(p);
-    while i < end {
-        if probe.gap > 0 && n == 0 { i = next_probe(text,i,min(check,end-probe.gap-32),probe); }
-        if i >= check {
-            if clock_ns() >= deadline_ns {
-                it.resume = i;
-                it.matched = n;
-                it.converted = converted;
-                return Hit { start:-2, .. };
-            }
-            check = i+4096;
-        }
-        if n == 0 && i+8 <= end {
-            let word = binary::u64le(text,i);
-            var candidates = lanes::zero((word | fold) ^ needle);
-            if alt != 0 { candidates |= lanes::zero(word ^ alt); }
-            if candidates == 0 { i += 8; continue; }
-            i += ctz(candidates) / 8;
-        }
-        var b = text[i];
-        if p.extended_fold && b >= 128 {
-            b,i = folded_byte(text,i,end);
-            if b < 128 { converted = i; }
-        } else { i += 1; }
-        if p.ascii_fold && b >= 'A' && b <= 'Z' { b += 32; }
-        while n > 0 && b != p.literal[n] { n = p.failures[n - 1]; }
-        if b == p.literal[n] { n += 1; }
-        if n == p.literal.len {
-            var begin = i-n;
-            if converted > begin {
-                begin = i;
-                for _ in n { begin = hx::prev_char(text,begin); }
-            }
-            if valid_boundaries(p,text,begin,i) { return Hit { start:begin, end:i, .. }; }
-            n = p.failures[n-1];
-        }
-    }
-    return Hit {};
-}
-
-fn alternative_rank(p: const Program&, terminal: i64, text: const u8[:], start: i64, end: i64) -> i64 {
-    let ranks = p.endings[terminal].ranks;
-    var best = ranks[0];
-    for mask in 1..4 {
-        let rank = ranks[mask];
-        if rank < 0 || (best >= 0 && rank >= best) { continue; }
-        if (mask & 1) != 0 && !check_assertion(text,start,BOUNDARY,p.literal_flags) { continue; }
-        if (mask & 2) != 0 && !check_assertion(text,end,BOUNDARY,p.literal_flags) { continue; }
-        best = rank;
-    }
-    return best;
-}
-
-// The earliest start wins. At a shared start the first matching branch
-// in the regex wins, even if a later branch is longer. Keep byte offsets
-// for the last longest-pattern scalars so Unicode folds need no rescans.
-fn scan_alternatives(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
-                     end: i64, deadline_ns: i64) -> Hit {
-    var state = if it.resume < 0 { 0 } else { it.matched };
-    var slot = if it.resume < 0 { 0 } else { it.converted };
-    var at = if it.resume < 0 { it.at } else { it.resume };
-    var best = if it.resume < 0 { Hit {} } else { it.best };
-    var priority = if it.resume < 0 { -1 } else { it.priority };
-    it.resume = -1;
-    if m.starts.len < p.longest { m.starts.resize(p.longest,0); }
-    var check = if deadline_ns > 0 { at+4096 } else { end+1 };
-    while at < end {
-        if at >= check {
-            if clock_ns() >= deadline_ns {
-                it.resume = at;
-                it.matched = state;
-                it.converted = slot;
-                it.best = best;
-                it.priority = priority;
-                return Hit { start:-2, .. };
-            }
-            check = at+4096;
-        }
-        if state == 0 {
-            let limit = min(check,end);
-            at = skip_to_prefix(p,text,at,limit);
-            if at >= limit { continue; }
-        }
-        let ch,next = hx::decode_char(text,at);
-        if next > end { break; }
-        m.starts[slot] = at;
-        slot += 1;
-        if slot == p.longest { slot = 0; }
-        if text[at] >= 128 && next == at+1 { state = 0; }
-        else { state = prefix_step(p,state,fold(ch,p.literal_flags)); }
-        at = next;
-        var id = p.prefixes[state].output;
-        while id != 0 {
-            let prefix = p.prefixes[id];
-            let index = slot-prefix.depth;
-            let start = m.starts[if index < 0 { index+p.longest } else { index }];
-            if best.start >= 0 && start > best.start { break; }
-            let rank = alternative_rank(p,prefix.terminal,text,start,at);
-            if rank >= 0 {
-                if start != best.start || rank < priority {
-                    best = Hit { start:start,end:at, .. };
-                    priority = rank;
-                }
-                break;
-            }
-            id = p.prefixes[prefix.failure].output;
-        }
-        if best.start >= 0 {
-            if state == 0 { break; }
-            let prefix = p.prefixes[state];
-            let index = slot-prefix.depth;
-            let earliest = m.starts[if index < 0 { index+p.longest } else { index }];
-            if earliest > best.start || (earliest == best.start && prefix.earliest >= priority) { break; }
-        }
-    }
-    return best;
-}
-
-// An unanchored, nonempty class run has no assertion to check at either
-// edge. A short run cannot contain a longer match, and the ASCII portion
-// of the initial-byte table is exact for this single predicate.
-fn scan_class(p: const Program&, text: const u8[:], it: Iter&, end: i64, deadline_ns: i64) -> Hit {
-    let run = p.run;
-    let op = p.ops[run.atom];
-    let byte = (op.flags & BYTE_MATCH) != 0;
-    let high = if !run.greedy { run.low } else if run.high < 0 { end } else { run.high };
-    var at = if it.resume < 0 { it.at } else { it.resume };
-    var start = if it.resume < 0 { it.at } else { it.converted };
-    var count = if it.resume < 0 { 0 } else { it.matched };
-    it.resume = -1;
-    var limit = if deadline_ns > 0 { min(at+1024,end) } else { end };
-    while at < end {
-        if at >= limit {
-            if clock_ns() >= deadline_ns {
-                it.resume = at;
-                it.converted = start;
-                it.matched = count;
-                return Hit { start:-2, .. };
-            }
-            limit = min(at+1024,end);
-        }
-        if count == 0 {
-            at = skip_to_prefix(p,text,at,limit);
-            if at >= limit { continue; }
-            start = at;
-        }
-        let stop = at+min(limit-at,high-count);
-        let before = at;
-        while at < stop && (text[at] < 128 || byte) && p.leading[text[at]] { at += 1; }
-        count += at-before;
-        if count == high { break; }
-        if at >= limit { continue; }
-        var next = at+1;
-        if !byte && text[at] >= 128 {
-            let ch,past = hx::decode_char(text,at);
-            if past > end { break; }
-            if past > next && class_contains(p,op.value,ch) {
-                at = past;
-                count += 1;
-                if count == high { break; }
-                continue;
-            }
-            next = past;
-        }
-        if count >= run.low { break; }
-        count = 0;
-        at = next;
-    }
-    if count >= run.low { return Hit { start:start, end:at, .. }; }
-    return Hit {};
-}
-
 // Only the earliest eligible start can win. Extend it until the longest
 // admissible end is known (or the first one for a lazy quantifier). If a
 // bounded window reaches its maximum with no valid end, slide the start
@@ -650,8 +180,9 @@ fn scan_run(p: const Program&, text: const u8[:], it: Iter&, end: i64, deadline_
     let op = p.ops[run.atom];
     let byte = (op.flags & BYTE_MATCH) != 0;
     var at = if it.resume < 0 { it.at } else { it.resume };
-    var start = if it.resume < 0 { it.at } else { it.converted };
-    var count = if it.resume < 0 { 0 } else { it.matched };
+    var start = if it.resume < 0 { it.at } else { it.span.start };
+    var count = if it.resume < 0 { 0 } else { it.state };
+    it.phase = Phase.Window;
     var best = if it.resume < 0 { Hit {} } else { it.best };
     var sliding = it.resume >= 0 && it.sliding;
     it.resume = -1;
@@ -660,8 +191,8 @@ fn scan_run(p: const Program&, text: const u8[:], it: Iter&, end: i64, deadline_
         if at >= check {
             if clock_ns() >= deadline_ns {
                 it.resume = at;
-                it.converted = start;
-                it.matched = count;
+                it.span.start = start;
+                it.state = count;
                 it.best = best;
                 it.sliding = sliding;
                 return Hit { start:-2, .. };
@@ -716,110 +247,18 @@ fn scan_run(p: const Program&, text: const u8[:], it: Iter&, end: i64, deadline_
     return best;
 }
 
-// Materialize the same capture trail as the Thompson machine. Folded
-// scalar offsets use the original UTF-8 positions from the KMP ring.
-fn captured_hit(p: const Program&, m: Machine&, text: const u8[:], hit: Hit, origin: i64) -> Hit {
-    m.saved.clear();
-    var last = hit.end;
-    if p.run.last_group >= 0 && p.run.last_group < p.groups.len && hit.start < hit.end {
-        last = if (p.ops[p.run.atom].flags & BYTE_MATCH) != 0 { hit.end-1 }
-               else { hx::prev_char(text,hit.end) };
-    }
-    let folded_gap = p.wildcard.left > 0 && p.extended_fold;
-    let map = p.capture_offsets.len > 0 &&
-              (folded_gap || (p.run.atom >= 0 && hit.end-hit.start != p.run.high));
-    if map && folded_gap {
-        // Only visit the two literals. The gap may span the document.
-        m.starts.resize(p.literal.len+2,0);
-        var left = hit.start;
-        var right = hit.end;
-        for i in p.wildcard.left {
-            m.starts[i] = left;
-            left = hx::next_char(text,left);
-        }
-        m.starts[p.wildcard.left] = left;
-        for i in p.literal.len-p.wildcard.left {
-            m.starts[p.literal.len+1-i] = right;
-            right = hx::prev_char(text,right);
-        }
-        m.starts[p.wildcard.left+1] = right;
-    } else if map {
-        m.starts.clear();
-        var at = hit.start;
-        while at < hit.end {
-            m.starts.push(at);
-            at = hx::next_char(text,at);
-        }
-        m.starts.push(at);
-    }
-    for slot in 2..p.groups.len*2 {
-        var pos = if slot%2 == 0 { hit.start } else { hit.end };
-        if p.capture_offsets.len > 0 {
-            let offset = p.capture_offsets[slot];
-            if offset < 0 { continue; }
-            if map { pos = m.starts[offset]; }
-            else if p.wildcard.left > 0 && offset > p.wildcard.left {
-                pos = hit.end-(p.literal.len+1-offset);
-            } else if p.symbols.len == 0 { pos = hit.start+offset; }
-            else if offset == p.symbols.len { pos = hit.end; }
-            else { pos = m.starts[(origin+offset)%p.symbols.len]; }
-        } else if p.run.last_group >= 0 && slot/2 >= p.run.last_group {
-            if hit.start == hit.end { continue; }
-            if slot%2 == 0 { pos = last; }
-        }
-        m.saved.push(Capture { slot:slot,pos:pos,prev:m.saved.len-1 });
-    }
-    return Hit { start:hit.start,end:hit.end,trail:m.saved.len-1 };
-}
-
-fn scan_match(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
-              end: i64, capture: bool, deadline_ns: i64) -> Hit {
-    if it.at < 0 || it.at > end || end > text.len || p.error.len > 0 { return Hit {}; }
-    if p.literal.len != 0 || p.symbols.len != 0 || p.prefixes.len != 0 || p.run.atom >= 0 {
-        let hit = if p.wildcard.left > 0 { scan_wildcard(p,text,it,end,deadline_ns) }
-                  else if p.literal.len != 0 { scan_literal(p,text,it,end,deadline_ns) }
-                  else if p.symbols.len != 0 { scan_symbols(p,m,text,it,end,deadline_ns) }
-                  else if p.prefixes.len != 0 { scan_alternatives(p,m,text,it,end,deadline_ns) }
-                  else if p.filter_start && p.run.low > 0 && p.run.before < 0 &&
-                          p.run.after < 0 && p.ops[p.run.atom].kind == Kind.Class {
-                      scan_class(p,text,it,end,deadline_ns)
-                  } else { scan_run(p,text,it,end,deadline_ns) };
-        if capture && p.groups.len > 1 && hit.start >= 0 { return captured_hit(p,m,text,hit,it.converted); }
-        return hit;
-    }
-    // Searching from every possible starting point can create many
-    // independent capture histories. For a large program, keep only the
-    // start byte until a match wins. Replay from that one position up to
-    // the known end. Assertions in both passes still see the full input.
-    if !capture || p.groups.len == 1 || p.ops.len <= 128 {
-        return scan_nfa(p,m,text,it,end,capture,deadline_ns);
-    }
-    if it.capture_start < 0 {
-        let span = scan_nfa(p,m,text,it,end,false,deadline_ns);
-        if span.start < 0 { return span; }
-        it.capture_start = span.start;
-        it.capture_end = span.end;
-    }
-    let stop = it.capture_end;
-    let hit = scan_nfa(p,m,text,it,stop,true,deadline_ns);
-    if hit.start != -2 {
-        it.capture_start = -1;
-        it.capture_end = -1;
-    }
-    return hit;
-}
-
 fn scan_nfa(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
             end: i64, capture: bool, deadline_ns: i64) -> Hit {
-    let replay = it.capture_start >= 0;
+    let replay = it.phase == Phase.Captures;
     let last_start = end-p.min_bytes;
-    var at = if replay { it.capture_start } else { it.at };
+    var at = if replay { it.span.start } else { it.at };
     var best = Hit {};
     if it.resume >= 0 {
         at = it.resume;
         best = it.best;
         it.resume = -1;
     } else {
+        if !replay { it.phase = Phase.Threads; }
         m.queue.clear();
         m.saved.clear();
         m.reclaim_at = 32768;
@@ -842,30 +281,14 @@ fn scan_nfa(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
             check = at + stride;
         }
         if m.queue.len == 0 && at > last_start { break; }
-        if best.start < 0 && at <= last_start && (!replay || at == it.capture_start) {
+        if best.start < 0 && at <= last_start && (!replay || at == it.span.start) {
             if !replay && m.queue.len == 0 && at < end {
-                // Assertions see the entire document, even for a shorter
-                // search range. Never skip over live higher-priority paths.
-                if at > 0 && p.end_window >= 0 && at < text.len-p.end_window {
-                    let bound = text.len-p.end_window;
-                    let first = if p.byte_mode { bound } else { hx::floor_char(text,bound) };
-                    if first > at {
-                        at = first;
-                        m.epoch += 1;
-                        continue;
-                    }
-                }
-                let previous = at;
-                let limit = min(check,last_start);
-                if p.anchored && at > 0 {
-                    if !p.multiline { break; }
-                    at = skip_to_line(text,at,limit,p.crlf);
-                } else if p.filter_start {
-                    at = skip_to_prefix(p,text,at,limit);
-                }
+                let next,ready = next_start(p,text,it,at,end);
+                if next < 0 { break; }
                 // Failed assertions may have marked this epoch even with
                 // no live threads. A skipped position is a new closure.
-                if at != previous { m.epoch += 1; }
+                if next != at { m.epoch += 1; at = next; }
+                if !ready { check = at; }
                 if at >= check { continue; }
             }
             enqueue(p,m,text,at,Thread { pc: p.entry, start: at, .. },capture);
@@ -910,6 +333,246 @@ fn scan_nfa(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
         at = following;
     }
     return best;
+}
+
+const QUANTUM = 4096;
+// Instructions to follow for new rows before a look at the clock.
+const EFFORT = 65536;
+// Literals are found much faster than other text is matched.
+const LITERAL_QUANTUM = 16384;
+
+// The next place from START where a match can begin, or -1. The second result
+// is false if the search for a literal has to go on after a look at the clock.
+fn next_start(p: const Program&, text: const u8[:], it: Iter&, start: i64, end: i64) -> i64, bool {
+    var at = start;
+    if p.anchored && !p.multiline && at > 0 { return -1,true; }
+    if p.literal.len > 0 {
+        if it.sought < at { it.sought = at; it.sighted = false; }
+        if !it.sighted {
+            let past = end-p.literal.len+1;
+            let stop = min(past,it.sought+LITERAL_QUANTUM);
+            if it.sought < stop {
+                it.sought = find_literal(p,text,it.sought,stop);
+                it.sighted = it.sought < stop;
+            }
+            if it.sought >= past { return -1,true; }
+            if p.before.bytes >= 0 {
+                at = max(at,it.sought-p.before.bytes);
+                while !p.byte_mode && at < it.sought && (text[at] & 192) == 128 { at += 1; }
+            } else if !p.before.breaks { at += hx::line_start(text[at..it.sought],it.sought-at); }
+            if !it.sighted { return at,false; }
+        }
+    }
+    if p.end_window >= 0 && at > 0 && at < text.len-p.end_window {
+        let bound = text.len-p.end_window;
+        at = max(at,if p.byte_mode { bound } else { hx::floor_char(text,bound) });
+    }
+    let limit = min(end,at+QUANTUM);
+    if p.anchored { if at > 0 { at = skip_to_line(text,at,limit,p.crlf); } }
+    else if p.filter_start && p.literal.len == 0 { at = skip_to_prefix(p,text,at,limit); }
+    return (if at > end-p.min_bytes { -1 } else { at }),true;
+}
+
+// Follow rows while they need no attention. Returns the place, the row before
+// the byte there, and its entry for that byte unless the place is STOP.
+fn follow(table: const i32[:], classes: const u16[256]&, text: const u8[:],
+          start: i64, stop: i64, first: i64) -> i64, i64, i64 {
+    var at = start;
+    var row = first;
+    while at+4 <= stop {
+        let bytes = text[at..at+4];
+        let a = table[row+classes[bytes[0]]];
+        if a < 0 { return at,row,a; }
+        let b = table[a+classes[bytes[1]]];
+        if b < 0 { return at+1,a,b; }
+        let c = table[b+classes[bytes[2]]];
+        if c < 0 { return at+2,b,c; }
+        let d = table[c+classes[bytes[3]]];
+        if d < 0 { return at+3,c,d; }
+        at += 4;
+        // The processor can predict that a row leads to itself. It then
+        // need not wait for one lookup before the next.
+        if a == row && d == row {
+            while at < stop && table[row+classes[text[at]]] == row { at += 1; }
+        }
+        row = d;
+    }
+    while at < stop {
+        let next = table[row+classes[text[at]]];
+        if next < 0 { return at,row,next; }
+        row = next;
+        at += 1;
+    }
+    return at,row,UNKNOWN;
+}
+
+fn suspend(it: Iter&, phase: Phase, at: i64, row: i64) {
+    it.phase = phase;
+    it.resume = at;
+    it.state = row;
+}
+
+// The end of the first match from it.at. Otherwise -1, or -2 at the deadline.
+fn scan_forward(p: const Program&, m: Machine&, text: const u8[:], it: Iter&, end: i64, deadline_ns: i64) -> i64 {
+    let resumed = it.phase == Phase.Forward;
+    var at = if resumed { it.resume } else { it.at };
+    var row = if resumed { it.state } else { first_row(p,m,side_before(text,at,m.looks) as u8,false) & ROW_MASK };
+    var best = if resumed { it.best.end } else { -1 };
+    var idle = m.states[row >> m.shift].first == m.states[row >> m.shift].past;
+    var check = if deadline_ns > 0 { at+QUANTUM } else { end+1 };
+    loop {
+        if at >= check {
+            if clock_ns() >= deadline_ns {
+                it.best.end = best;
+                suspend(it,Phase.Forward,at,row);
+                return -2;
+            }
+            check = at+QUANTUM;
+        }
+        if idle && m.skips && at < end {
+            let next,ready = next_start(p,text,it,at,end);
+            if next < 0 { return -1; }
+            if next > at {
+                at = next;
+                row = first_row(p,m,side_before(text,at,m.looks) as u8,false) & ROW_MASK;
+            }
+            if !ready || at >= check { if deadline_ns > 0 { check = at; } continue; }
+        }
+        let stop = min(end,check);
+        var next = UNKNOWN as i64;
+        at,row,next = follow(m.table,m.classes,text,at,stop,row);
+        if at == stop && stop < end { continue; }
+        var past = at+1;
+        if next == UNKNOWN || next == WIDE {
+            let class,after = class_at(m,text,at);
+            past = after;
+            m.position = at;
+            next = step(p,m,row,class);
+            if m.effort > EFFORT && deadline_ns > 0 { check = at; m.effort = 0; }
+        }
+        if m.failed { return -1; }
+        let s = row_state(m,next);
+        if s.matched { best = at; }
+        idle = s.first == s.past;
+        if past > end || (idle && !s.searching) { return best; }
+        at = past;
+        row = next & ROW_MASK;
+        // The same marked row often follows, as in a run of letters.
+        let bound = if idle { min(stop,it.sought) } else { stop };
+        let from = at;
+        while at < bound && m.table[row+m.classes[text[at]]] == next { at += 1; }
+        if s.matched && at > from { best = at-1; }
+    }
+}
+
+// The first place from which the program matches up to it.best.end.
+fn scan_backward(p: const Program&, m: Machine&, text: const u8[:], it: Iter&, deadline_ns: i64) -> i64 {
+    var at = it.resume;
+    var row = it.state;
+    var best = it.best.start;
+    var check = if deadline_ns > 0 { at-QUANTUM } else { -1 };
+    loop {
+        let stop = max(it.at,check);
+        while at > stop {
+            let next = m.table[row+m.classes[text[at-1]]];
+            if next < 0 { break; }
+            row = next;
+            at -= 1;
+        }
+        if at <= check {
+            if clock_ns() >= deadline_ns {
+                it.best.start = best;
+                suspend(it,Phase.Backward,at,row);
+                return -2;
+            }
+            check = at-QUANTUM;
+        }
+        let class,before = class_before(m,text,at);
+        m.position = at;
+        let next = step(p,m,row,class);
+        if m.effort > EFFORT && deadline_ns > 0 { check = at; m.effort = 0; }
+        if m.failed { return -1; }
+        let s = row_state(m,next);
+        if s.matched { best = at; }
+        if at == it.at || s.first == s.past { return best; }
+        at = before;
+        row = next & ROW_MASK;
+        let from = at;
+        while at > stop && m.table[row+m.classes[text[at-1]]] == next { at -= 1; }
+        if s.matched && at < from { best = at+1; }
+    }
+}
+
+fn scan_table(p: const Program&, m: Machine&, text: const u8[:], it: Iter&, end: i64, deadline_ns: i64) -> Hit {
+    if it.phase != Phase.Backward {
+        let found = scan_forward(p,m,text,it,end,deadline_ns);
+        if found < 0 { return Hit { start:found, .. }; }
+        it.best = Hit { start:-1,end:found, .. };
+        let row = first_row(p,m,side_after(text,found,m.looks) as u8,true) & ROW_MASK;
+        suspend(it,Phase.Backward,found,row);
+    }
+    let start = scan_backward(p,m,text,it,deadline_ns);
+    Hit { start:start, end:it.best.end, .. }
+}
+
+// A pattern that is one literal has nothing to follow after a sighting.
+fn scan_literal(p: const Program&, text: const u8[:], it: Iter&, end: i64, deadline_ns: i64) -> Hit {
+    loop {
+        let at,ready = next_start(p,text,it,it.at,end);
+        if at < 0 { return Hit {}; }
+        if ready {
+            it.sighted = false;
+            return Hit { start:it.sought, end:it.sought+p.literal.len, .. };
+        }
+        if deadline_ns > 0 && clock_ns() >= deadline_ns { return Hit { start:-2, .. }; }
+    }
+}
+
+// A table pays off after a while. Short texts are often matched once.
+fn has_table(p: const Program&, m: Machine&, size: i64) -> bool {
+    if p.byte_mode || p.ops.len > MAX_TABLE_OPS { return false; }
+    if m.program != p.id { m.program = p.id; m.uses = 0; }
+    if m.uses < 16 {
+        m.uses += 1;
+        if size < 1024 && m.uses < 16 { return false; }
+        m.uses = 16;
+        prepare_table(p,m);
+    }
+    !m.failed
+}
+
+fn find_span(p: const Program&, m: Machine&, text: const u8[:], it: Iter&, end: i64, deadline_ns: i64) -> Hit {
+    if p.exact { return scan_literal(p,text,it,end,deadline_ns); }
+    // A table would have a row for each length of a long repetition.
+    let window = p.run.atom >= 0 && p.ops.len > 256;
+    if it.phase == Phase.Forward || it.phase == Phase.Backward ||
+       (it.phase == Phase.Fresh && !window && has_table(p,m,end-it.at)) {
+        let hit = scan_table(p,m,text,it,end,deadline_ns);
+        if !m.failed { return hit; }
+        it.phase = Phase.Fresh;
+        it.resume = -1;
+    }
+    if p.run.atom >= 0 { return scan_run(p,text,it,end,deadline_ns); }
+    scan_nfa(p,m,text,it,end,false,deadline_ns)
+}
+
+fn scan_match(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
+              end: i64, capture: bool, deadline_ns: i64) -> Hit {
+    if it.at < 0 || it.at > end || end > text.len || p.error.len > 0 { return Hit {}; }
+    if it.phase != Phase.Captures {
+        let span = find_span(p,m,text,it,end,deadline_ns);
+        if span.start == -2 { return span; }
+        it.phase = Phase.Fresh;
+        it.resume = -1;
+        if span.start < 0 || !capture || p.groups.len == 1 { return span; }
+        it.phase = Phase.Captures;
+        it.span = span;
+    }
+    // Searching from every possible starting point can create many
+    // independent capture histories. Follow only the match that won.
+    let hit = scan_nfa(p,m,text,it,it.span.end,true,deadline_ns);
+    if hit.start != -2 { it.phase = Phase.Fresh; }
+    return hit;
 }
 
 fn find_match(p: const Program&, m: Machine&, text: const u8[:],

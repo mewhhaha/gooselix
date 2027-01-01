@@ -6,6 +6,7 @@ namespace hxre;
 import std;
 import core.chars;
 import core.search.classes;
+import core.search.literal;
 import core.search.parser;
 import core.search.program;
 import core.search.size;
@@ -112,171 +113,6 @@ fn has_uppercase(text: const u8[:]) -> bool {
     return false;
 }
 
-fn failure_links<T>(pattern: const T[:], failures: i64[>..]&) {
-    let base = failures.len;
-    failures.push(0);
-    var n = 0;
-    for i in 1..pattern.len {
-        while n > 0 && pattern[n] != pattern[i] { n = failures[base+n-1]; }
-        if pattern[n] == pattern[i] { n += 1; }
-        failures.push(n);
-    }
-}
-
-fn skip_saves(p: const Program&, input: i64) -> i64 {
-    var pc = input;
-    while p.ops[pc].kind == Kind.Save { pc = p.ops[pc].next; }
-    return pc;
-}
-
-// Use Knuth–Morris–Pratt for a uniform literal with optional word
-// boundaries. Unicode-insensitive patterns may match scalars with
-// different UTF-8 lengths. Preserve a scalar plan for those searches.
-fn literal_plan(p: Program&) -> bool {
-    var pc = skip_saves(p,p.entry);
-    let initial = p.ops[pc];
-    var boundaries = 0;
-    if initial.kind == Kind.Look && initial.value == BOUNDARY {
-        boundaries = 1;
-        pc = skip_saves(p,initial.next);
-    }
-    let first = pc;
-    if p.ops[pc].kind != Kind.Literal { return false; }
-    let flags = p.ops[pc].flags;
-    if boundaries != 0 && (flags & ASCII) != (initial.flags & ASCII) { return false; }
-    let unicode_fold = (flags & (IGNORE_CASE|ASCII)) == IGNORE_CASE;
-    var scalar = false;
-    var special = false;
-    while p.ops[pc].kind == Kind.Literal {
-        let op = p.ops[pc];
-        if flags != op.flags { return false; }
-        if unicode_fold {
-            if op.value > 127 { scalar = true; }
-            // Only Kelvin sign and long s have non-ASCII encodings
-            // that fold to ASCII with Unicode simple case folding.
-            if op.value == 'k' || op.value == 's' { special = true; }
-        }
-        pc = skip_saves(p,op.next);
-    }
-    let last = p.ops[pc];
-    if last.kind == Kind.Look && last.value == BOUNDARY && (flags & ASCII) == (last.flags & ASCII) {
-        boundaries |= 2;
-        pc = skip_saves(p,last.next);
-    }
-    if p.ops[pc].kind != Kind.Accept { return false; }
-    p.literal_flags = flags;
-    p.boundaries = boundaries;
-    let symbols = scalar || (special && (boundaries != 0 || p.groups.len > 1));
-    if symbols {
-        p.leading = [false;256];
-        add_leading(p,p.ops[first]);
-    } else {
-        p.ascii_fold = (flags & IGNORE_CASE) != 0;
-        p.extended_fold = special;
-    }
-    // A literal has just one path. Capture positions are fixed offsets
-    // along that path. The final copy of a repeated capture wins.
-    if p.groups.len > 1 { p.capture_offsets.resize(p.groups.len*2,-1); }
-    pc = p.entry;
-    while p.ops[pc].kind != Kind.Accept {
-        let op = p.ops[pc];
-        if op.kind == Kind.Save {
-            p.capture_offsets[op.value] = if symbols { p.symbols.len } else { p.literal.len };
-        } else if op.kind == Kind.Literal {
-            if symbols { p.symbols.push(op.value); }
-            else if (op.flags & BYTE_MATCH) != 0 { p.literal.push(op.value as u8); }
-            else { push_utf8(p.literal,op.value); }
-        }
-        pc = op.next;
-    }
-    if symbols { failure_links(p.symbols[..],p.failures); }
-    else { failure_links(p.literal[..],p.failures); }
-    return true;
-}
-
-// Two nonempty literals separated by one unbounded dot loop. Captures
-// may surround either literal or the gap, but cannot repeat in the loop
-// or split up the required dots. Recognize the compiled instructions so
-// flags, nested non-capturing groups and expanded repeats are resolved.
-fn wildcard_plan(p: Program&) {
-    var pc = skip_saves(p,p.entry);
-    if p.ops[pc].kind != Kind.Literal { return; }
-    let flags = p.ops[pc].flags & (IGNORE_CASE|ASCII);
-    let fold_case = (flags & IGNORE_CASE) != 0;
-    var special = false;
-    var plan = Wildcard {};
-    var gap = -1;
-    var stop = -1;
-    for side in 2 {
-        if p.ops[pc].kind != Kind.Literal { return; }
-        while p.ops[pc].kind == Kind.Literal {
-            let op = p.ops[pc];
-            if op.value == '\n' || op.value == '\r' { return; }
-            if (op.flags & (IGNORE_CASE|ASCII)) != flags { return; }
-            if fold_case && op.value > 127 { return; }
-            if flags == IGNORE_CASE && (op.value == 'k' || op.value == 's') { special = true; }
-            pc = skip_saves(p,op.next);
-        }
-        if side == 1 { break; }
-        gap = pc;
-        while p.ops[pc].kind == Kind.Dot {
-            if ((p.ops[pc].flags ^ p.ops[gap].flags) & (CRLF|DOT_ALL)) != 0 { return; }
-            plan.minimum += 1;
-            pc = p.ops[pc].next;
-        }
-        let split = p.ops[pc];
-        if split.kind != Kind.Split { return; }
-        let preferred = p.ops[split.next];
-        plan.greedy = preferred.kind == Kind.Dot && preferred.next == pc;
-        let dot = if plan.greedy { preferred } else { p.ops[split.value] };
-        if dot.kind != Kind.Dot || dot.next != pc { return; }
-        plan.flags = dot.flags & (CRLF|DOT_ALL);
-        if plan.minimum > 0 && (p.ops[gap].flags & (CRLF|DOT_ALL)) != plan.flags { return; }
-        stop = if plan.greedy { split.value } else { split.next };
-        pc = skip_saves(p,stop);
-    }
-    if p.ops[pc].kind != Kind.Accept { return; }
-
-    // One virtual byte separates offsets relative to the start from
-    // offsets relative to the end, even when the gap can be empty.
-    if p.groups.len > 1 { p.capture_offsets.resize(p.groups.len*2,-1); }
-    pc = p.entry;
-    while p.ops[pc].kind != Kind.Accept {
-        if pc == gap {
-            plan.left = p.literal.len;
-            pc = stop;
-            continue;
-        }
-        let op = p.ops[pc];
-        if op.kind == Kind.Save {
-            p.capture_offsets[op.value] = p.literal.len + (if plan.left > 0 { 1 } else { 0 });
-        } else { push_utf8(p.literal,op.value); }
-        pc = op.next;
-    }
-    failure_links(p.literal[..plan.left],p.failures);
-    failure_links(p.literal[plan.left..],p.failures);
-    p.wildcard = plan;
-    p.ascii_fold = fold_case;
-    p.extended_fold = special;
-}
-
-// Alternative branches can recover enclosing captures from the match
-// itself. Inner captures depend on the winning branch.
-fn outer_captures(p: const Program&, input: i64) -> bool {
-    var id = input;
-    var next = 1;
-    while id >= 0 {
-        let n = p.nodes[id];
-        if n.kind != Kind.Group || n.next >= 0 { break; }
-        if n.group != 0 {
-            if n.group != next { return false; }
-            next += 1;
-        }
-        id = n.value;
-    }
-    return next == p.groups.len;
-}
-
 // A single scalar predicate, possibly repeated and anchored on either
 // side, needs just one active window rather than a thread per repetition.
 // Walk through nested parentheses, tracking which groups lie inside the
@@ -338,9 +174,7 @@ fn same_atom(p: const Program&, a: Op, b: Op) -> bool {
     return p.ranges[left.first..left.past] == p.ranges[right.first..right.past];
 }
 
-// Fixed blocks such as ((.{2}){8}) have one path through their capture
-// instructions. Save each group's final offsets in scalars. No history
-// is needed for failed candidates or earlier copies of the same block.
+// Fixed blocks such as ((.{2}){8}) have one path through the program.
 fn fixed_run_plan(p: Program&) {
     var run = Run {};
     var pc = p.entry;
@@ -368,16 +202,6 @@ fn fixed_run_plan(p: Program&) {
     run.low = count;
     run.high = count;
     p.run = run;
-    if p.groups.len == 1 { return; }
-    p.capture_offsets.resize(p.groups.len*2,-1);
-    count = 0;
-    pc = p.entry;
-    while p.ops[pc].kind != Kind.Accept {
-        let op = p.ops[pc];
-        if op.kind == Kind.Save { p.capture_offsets[op.value] = count; }
-        else if op.kind != Kind.Look { count += 1; }
-        pc = op.next;
-    }
 }
 
 // The table also handles large classes. For one or two possible
@@ -541,129 +365,6 @@ fn start_plan(p: Program&) {
     p.filter_start = if op.kind == Kind.Split { branched_start(p,pc) } else { initial_bytes(p,op) };
 }
 
-// Build Aho-Corasick failure links in breadth-first order. A state can
-// depend on a shorter prefix that was inserted later in the expression.
-fn prefix_links(p: Program&) {
-    var children: i64[>..] = [];
-    var sibling: i64[>..] = [];
-    children.resize(p.prefixes.len,0);
-    sibling.push(0);
-    for id in 1..p.prefixes.len {
-        let parent = p.prefixes[id].parent;
-        sibling.push(children[parent]);
-        children[parent] = id;
-    }
-    var order: i64[>..] = [0];
-    var position = 0;
-    while position < order.len {
-        let parent = order[position];
-        position += 1;
-        var id = children[parent];
-        while id != 0 {
-            let fail = if parent == 0 { 0 }
-                       else { prefix_step(p,p.prefixes[parent].failure,p.prefixes[id].symbol) };
-            p.prefixes[id].failure = fail;
-            p.prefixes[id].output = if p.prefixes[id].terminal >= 0 { id } else { p.prefixes[fail].output };
-            order.push(id);
-            id = sibling[id];
-        }
-    }
-}
-
-// The injection loader groups literal alternatives from multiple
-// languages into a single automaton with its own terminal metadata.
-fn begin_prefixes(p: Program&, total: i64) {
-    p.prefixes.clear();
-    p.prefixes.push(Prefix {});
-    p.edges.clear();
-    p.longest = 0;
-    var slots = 8;
-    while slots <= 2*total { slots *= 2; }
-    p.edges.resize(slots,0);
-}
-
-fn extend_prefix(p: Program&, state: i64, symbol: i64, rank: i64) -> i64 {
-    let slot = edge_slot(p,state,symbol);
-    if p.edges[slot] == 0 {
-        let depth = p.prefixes[state].depth+1;
-        p.edges[slot] = p.prefixes.len;
-        p.prefixes.push(Prefix { parent:state,symbol:symbol,depth:depth,earliest:rank, .. });
-        p.longest = max(p.longest,depth);
-    }
-    return p.edges[slot];
-}
-
-struct Alternative { first: i64, boundaries: i64 }
-
-// A multi-selection * or Alt-* search can contain hundreds of literal
-// alternatives. Validate the entire shape before allocating a trie.
-// Other expressions keep using the prioritized Thompson program.
-fn alternative_plan(p: Program&) -> bool {
-    if p.byte_mode { return false; }
-    var branch = skip_saves(p,p.entry);
-    let initial = p.ops[branch];
-    let anchored = initial.kind == Kind.Look && initial.value == BOUNDARY;
-    if anchored { branch = initial.next; }
-    if p.ops[branch].kind != Kind.Split { return false; }
-    var flags = -1;
-    var total = 0;
-    var arms: Alternative[>..] = [];
-    while true {
-        let split = p.ops[branch];
-        var at = if split.kind == Kind.Split { split.next } else { branch };
-        let begin = p.ops[at];
-        var mask = if anchored { 1 } else { 0 };
-        if begin.kind == Kind.Look && begin.value == BOUNDARY {
-            mask = 1;
-            at = begin.next;
-        }
-        let first = at;
-        if p.ops[first].kind != Kind.Literal { return false; }
-        if flags < 0 { flags = p.ops[first].flags; }
-        if (anchored && (initial.flags & ASCII) != (flags & ASCII)) ||
-                (mask == 1 && (begin.flags & ASCII) != (flags & ASCII)) { return false; }
-        while p.ops[at].kind == Kind.Literal {
-            // A common continuation can occur on multiple arms. Limit
-            // expansion to twice the compiled size, including any loop.
-            total += 1;
-            if total > 2*p.ops.len || p.ops[at].flags != flags { return false; }
-            at = p.ops[at].next;
-        }
-        let last = p.ops[at];
-        if last.kind == Kind.Look && last.value == BOUNDARY {
-            if (last.flags & ASCII) != (flags & ASCII) { return false; }
-            mask |= 2;
-            at = last.next;
-        }
-        if p.ops[skip_saves(p,at)].kind != Kind.Accept { return false; }
-        arms.push(Alternative { first:first,boundaries:mask });
-        if split.kind != Kind.Split { break; }
-        branch = split.value;
-    }
-
-    p.literal_flags = flags;
-    p.leading = [false;256];
-    begin_prefixes(p,total);
-    for arm,rank in arms {
-        var at = arm.first;
-        var state = 0;
-        add_leading(p,p.ops[at]);
-        while p.ops[at].kind == Kind.Literal {
-            let op = p.ops[at];
-            state = extend_prefix(p,state,op.value,rank);
-            at = op.next;
-        }
-        if p.prefixes[state].terminal < 0 {
-            p.prefixes[state].terminal = p.endings.len;
-            p.endings.push(Endings {});
-        }
-        let index = p.prefixes[state].terminal;
-        if p.endings[index].ranks[arm.boundaries] < 0 { p.endings[index].ranks[arm.boundaries] = rank; }
-    }
-    prefix_links(p);
-    return true;
-}
-
 // grep-regex/src/ast.rs inspects literal scalars and both ends of each
 // character range. Flags, group names, escapes and property names do
 // not contribute uppercase letters. A literal-free query stays sensitive.
@@ -682,11 +383,14 @@ fn smart_literals(p: const Program&) -> bool {
     return literal;
 }
 
+var programs = 0;
+
 fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[>..]&,
            workspace: bool = false, multiline: bool = true) -> bool {
+    p.id = programs;
+    programs += 1;
     p.at = 0;
     p.run = Run {};
-    p.wildcard = Wildcard {};
     p.entry = 0;
     p.work = 0;
     p.min_bytes = 0;
@@ -703,16 +407,9 @@ fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[
     p.error.clear();
     p.size_error = false;
     p.literal.clear();
-    p.symbols.clear();
-    p.capture_offsets.clear();
-    p.boundaries = 0;
-    p.failures.clear();
-    p.prefixes.clear();
-    p.edges.clear();
-    p.endings.clear();
-    p.longest = 0;
-    p.ascii_fold = false;
-    p.extended_fold = false;
+    p.literal_folds.clear();
+    p.before = Extent {};
+    p.exact = false;
     p.filter_start = false;
     p.prefix_filter = PrefixFilter {};
     p.workspace = workspace;
@@ -754,14 +451,11 @@ fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[
     if workspace {
         for op in p.ops { if (op.flags & BYTE_MATCH) != 0 { p.byte_mode = true; break; } }
     }
-    if literal_plan(p) { return true; }
-    if !outer_captures(p,expression_id) || !alternative_plan(p) {
-        if p.members.len > 0 && !compile_classes(p) { err.append(p.error); return false; }
-        if !run_plan(p,expression_id) { fixed_run_plan(p); }
-        if p.run.atom < 0 && p.ops.len > 16 { p.min_bytes = minimum_bytes(p); }
-        if p.end_window == 0 { p.end_window = end_window(p); }
-        start_plan(p);
-        if p.run.atom < 0 && !p.byte_mode { wildcard_plan(p); }
-    }
+    if p.members.len > 0 && !compile_classes(p) { err.append(p.error); return false; }
+    if !run_plan(p,expression_id) { fixed_run_plan(p); }
+    if p.run.atom < 0 && p.ops.len > 16 { p.min_bytes = minimum_bytes(p); }
+    if p.end_window == 0 { p.end_window = end_window(p); }
+    start_plan(p);
+    literal_plan(p,expression_id);
     return true;
 }

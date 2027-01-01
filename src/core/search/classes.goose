@@ -29,6 +29,83 @@ fn word_char(ch: i64, ascii_only: bool) -> bool {
     return !ascii_only && unicode_contains(WORD,ch);
 }
 
+// What an assertion can ask about the scalar on either side of it.
+const SIDE_EDGE = 1;
+const SIDE_LF = 2;
+const SIDE_CR = 4;
+const SIDE_WORD = 8;
+const SIDE_ASCII_WORD = 16;
+const SIDE_INVALID = 32;
+
+// The questions of one kind of assertion.
+fn sides_of(predicate: i64, flags: i64) -> i64 {
+    if predicate <= END_TEXT { return SIDE_EDGE; }
+    if predicate <= END_LINE { return SIDE_EDGE | (if (flags & MULTILINE) != 0 { SIDE_LF|SIDE_CR } else { 0 }); }
+    return if (flags & ASCII) != 0 { SIDE_ASCII_WORD } else { SIDE_WORD|SIDE_INVALID };
+}
+
+fn scalar_side(ch: i64, looks: i64) -> i64 {
+    var side = if ch == '\n' { SIDE_LF } else if ch == '\r' { SIDE_CR } else { 0 };
+    if (looks & SIDE_WORD) != 0 && word_char(ch,false) { side |= SIDE_WORD; }
+    if (looks & SIDE_ASCII_WORD) != 0 && word_char(ch,true) { side |= SIDE_ASCII_WORD; }
+    side & looks
+}
+
+fn holds(predicate: i64, flags: i64, left: i64, right: i64) -> bool {
+    if predicate == BEGIN_TEXT { return (left & SIDE_EDGE) != 0; }
+    if predicate == END_TEXT { return (right & SIDE_EDGE) != 0; }
+    let crlf = (flags & CRLF) != 0;
+    if predicate == BEGIN_LINE {
+        if (left & SIDE_EDGE) != 0 { return true; }
+        if (flags & MULTILINE) == 0 { return false; }
+        return (left & SIDE_LF) != 0 || (crlf && (left & SIDE_CR) != 0 && (right & SIDE_LF) == 0);
+    }
+    if predicate == END_LINE {
+        if (right & SIDE_EDGE) != 0 { return true; }
+        if (flags & MULTILINE) == 0 { return false; }
+        if !crlf { return (right & SIDE_LF) != 0; }
+        return (right & SIDE_CR) != 0 || ((right & SIDE_LF) != 0 && (left & SIDE_CR) == 0);
+    }
+    // A byte expression can stop inside a scalar. A missing UTF-8
+    // character is not a word character, but Unicode negative and
+    // half-boundaries also require valid bytes on the tested side.
+    if (left & SIDE_INVALID) != 0 && (predicate == NOT_BOUNDARY || predicate == BEGIN_HALF) { return false; }
+    if (right & SIDE_INVALID) != 0 && (predicate == NOT_BOUNDARY || predicate == END_HALF) { return false; }
+    let word = if (flags & ASCII) != 0 { SIDE_ASCII_WORD } else { SIDE_WORD };
+    let a = (left & word) != 0;
+    let b = (right & word) != 0;
+    return match predicate {
+        BOUNDARY => a != b,
+        NOT_BOUNDARY => a == b,
+        BEGIN_WORD => !a && b,
+        END_WORD => a && !b,
+        BEGIN_HALF => !a,
+        END_HALF => !b,
+        _ => false,
+    };
+}
+
+fn side_before(text: const u8[:], at: i64, looks: i64) -> i64 {
+    if at == 0 { return SIDE_EDGE & looks; }
+    let first = hx::prev_char(text[..at],at);
+    if text[first] >= 128 && first+1 == at { return SIDE_INVALID & looks; }
+    scalar_side(hx::char_at(text[..at],first),looks)
+}
+
+fn side_after(text: const u8[:], at: i64, looks: i64) -> i64 {
+    if at == text.len { return SIDE_EDGE & looks; }
+    let ch,past = hx::decode_char(text,at);
+    if text[at] >= 128 && past == at+1 { return SIDE_INVALID & looks; }
+    scalar_side(ch,looks)
+}
+
+// An assertion always sees the whole document, also if the search is limited
+// to a part of it.
+fn check_assertion(text: const u8[:], at: i64, predicate: i64, flags: i64) -> bool {
+    let looks = sides_of(predicate,flags);
+    holds(predicate,flags,side_before(text,at,looks),side_after(text,at,looks))
+}
+
 const POSIX_NAMES: const u8[:][14] = [
     "alnum", "alpha", "ascii", "blank", "cntrl", "digit", "graph",
     "lower", "print", "punct", "space", "upper", "word", "xdigit",
@@ -369,4 +446,13 @@ fn compile_classes(p: Program&) -> bool {
         p.ops[i].value = p.members[index].compiled;
     }
     true
+}
+
+fn consumes(p: const Program&, op: Op, ch: i64) -> bool {
+    if op.kind == Kind.Literal { return op.value == fold(ch,op.flags); }
+    if op.kind == Kind.Dot {
+        return (op.flags & DOT_ALL) != 0 || (ch != '\n' && ((op.flags & CRLF) == 0 || ch != '\r'));
+    }
+    if op.kind == Kind.Class { return class_contains(p,op.value,ch); }
+    return false;
 }

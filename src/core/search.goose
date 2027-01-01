@@ -223,16 +223,32 @@ fn cache_hit(cache: ReverseSearchCache&, hit: hxre::Hit) {
     cache.size += 1;
 }
 
-// A one-scalar match cannot overlap another, nor can a literal with no
-// proper prefix that is also a suffix. The final KMP failure link gives
-// that property in the same byte or folded-scalar alphabet as the scan.
-// All other patterns must preserve forward find_iter's alignment.
+// The largest size of a match if matches cannot overlap each other, or 0. That
+// is so for one scalar, and for a literal unless one of its ends is also the
+// other. All other patterns must preserve forward find_iter's alignment.
 fn disjoint_width(p: const hxre::Program&) -> i64 {
-    if p.run.atom >= 0 && p.run.low == 1 && p.run.high == 1 { return 4; }
-    if p.wildcard.left > 0 { return 0; }
-    if p.failures.len == 0 || p.failures[p.failures.len-1] != 0 { return 0; }
-    if p.symbols.len > 0 || p.extended_fold { return p.failures.len*4; }
-    return p.literal.len;
+    var scalars: i64[>..] = [];
+    var flags = -1;
+    var at = p.entry;
+    while p.ops[at].kind != hxre::Kind.Accept {
+        let op = p.ops[at];
+        at = op.next;
+        if op.kind == hxre::Kind.Save || op.kind == hxre::Kind.Look { continue; }
+        if op.kind == hxre::Kind.Split { return 0; }
+        if scalars.len > 0 && (op.kind != hxre::Kind.Literal || op.flags != flags) { return 0; }
+        flags = if op.kind == hxre::Kind.Literal { op.flags } else { -1 };
+        scalars.push(op.value);
+    }
+    if scalars.len == 0 { return 0; }
+    // Links from each place to the longest start that also ends there.
+    var links: i64[>..] = [0];
+    var n = 0;
+    for i in 1..scalars.len {
+        while n > 0 && scalars[n] != scalars[i] { n = links[n-1]; }
+        if scalars[n] == scalars[i] { n += 1; }
+        links.push(n);
+    }
+    return if n == 0 { 4*scalars.len } else { 0 };
 }
 
 // A reverse search replays matches in forward order. Keep the window,

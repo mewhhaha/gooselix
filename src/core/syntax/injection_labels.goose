@@ -8,6 +8,7 @@ import core.syntax.languages;
 import core.search.compiler;
 import core.search.program;
 import core.search.matcher;
+import core.search.trie;
 
 struct InjectionMatch { language: i64 = -1, start: i64 = 0, length: i64 = 0 }
 struct Alias { name: u8[..96] = "", result: InjectionMatch = InjectionMatch {} }
@@ -34,7 +35,7 @@ struct LabelPath {
 var aliases: Alias[>..] = [];
 var alias_patterns: InjectionPattern[>..] = [];
 var alias_generation: i64 = -1;
-var label_trie = hxre::Program {};
+var label_trie = hxre::Trie {};
 var label_matches: i64[>..] = [];
 var label_regexes: i64[>..] = [];
 var label_outputs: LabelOutput[>..] = [];
@@ -129,7 +130,7 @@ fn injection_patterns() {
         else {
             words.pop_n(words.len-first);
             label_regexes.push(alias_patterns.len);
-            if regex.filter_start || regex.prefixes.len > 0 || regex.symbols.len > 0 {
+            if regex.filter_start {
                 for yes,b in regex.leading { if yes { starts |= 1 << (b&63); } }
             }
         }
@@ -138,7 +139,7 @@ fn injection_patterns() {
     hxre::begin_prefixes(label_trie,total);
     for &path,rank in words {
         var state = 0;
-        for b in path.bytes { state = hxre::extend_prefix(label_trie,state,b,rank); }
+        for b in path.bytes { state = hxre::extend_prefix(label_trie,state,b); }
         var result = path.output;
         result.next = label_trie.prefixes[state].terminal;
         label_trie.prefixes[state].terminal = rank;

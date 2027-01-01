@@ -639,7 +639,6 @@ fn literal_tests() {
     assert(hx::compile_rope_regex(p,input,false,false,err));
     var it = hxre::Iter {};
     var hit = hxre::resume_match(p,m,input,it,1);
-    assert(hit.start == -2);
     while hit.start == -2 { hit = hxre::resume_match(p,m,input,it,1); }
     assert(hit.start == 0 && hit.end == input.len);
     assert(hx::compile_rope_regex(p,"x{200000}y",false,false,err));
@@ -680,7 +679,7 @@ fn literal_probe_tests() {
         for _ in rand_int(seed,200) { text.append(letters[rand_int(seed,count)]); }
         for _ in 1+rand_int(seed,11) { pattern.append(letters[rand_int(seed,count)]); }
         if n%3 == 0 { text.append(pattern[if n%2 == 0 { 4 } else { 0 }..]); }
-        assert(hx::compile_rope_regex(p,pattern,false,false,err) && p.literal.len+p.symbols.len > 0);
+        assert(hx::compile_rope_regex(p,pattern,false,false,err));
         for at in [0,min(9,text.len)] {
             if at < text.len && (text[at] & 192) == 128 { continue; }
             var it = hxre::Iter { at, .. };
@@ -700,7 +699,6 @@ fn literal_capture_tests() {
     // The folded symbols are ASCII, yet the captured scalar boundaries
     // are three and two bytes apart. Suspend partway through the match.
     assert(hxre::compile(p,"(?i)((k)(s)){2}(k)x",false,false,err));
-    assert(p.symbols.len == 6);
     var it = hxre::Iter {};
     var hit = hxre::next_match(p,m,text,it,text.len,true,1);
     assert(hit.start == -2);
@@ -772,7 +770,7 @@ fn repeated_capture_tests() {
     loop {
         hit = hxre::next_match(p,m,input,it,input.len,true,1);
         if hit.start != -2 { break; }
-        passes[if it.capture_start < 0 { 0 } else { 1 }] += 1;
+        passes[if it.phase == hxre::Phase.Captures { 1 } else { 0 }] += 1;
     }
     assert(passes[0] > 0 && passes[1] > 0);
     assert(hit.start == 0 && hit.end == input.len);
@@ -1248,9 +1246,11 @@ fn wildcard_search_tests() {
     var err: u8[>..] = [];
     let text = "aabaabaaab\rab\nKſ猫KſkSs猫λa猫";
     for pattern in ["(a)(.*)(aab)", "((a.*?)(ab))", "(a){2}(.+?)(b)", "(a)(b){0}.*(a)",
-                    "(?i)((K)(s))(.{1,})((k)S)", "(?i)k(.*?)(s)", "(?s)(a)(.*)(猫)", "猫(.+)猫"] {
+                    "(?i)((K)(s))(.{1,})((k)S)", "(?i)k(.*?)(s)", "(?s)(a)(.*)(猫)", "猫(.+)猫",
+                    "a(.*)\\nb", "a\\r.*b", "a(?s:.).*b", "a.*b.*c", "(a.)(.*)b", "a(.)*b",
+                    "a.?.*b", "a.*", "a.*b$", "(?i:a).*b", "(?i)λ.*b", "a(.{0,3})b"] {
         assert(hxre::compile(p,pattern,false,true,err));
-        assert(p.wildcard.left > 0 && hx::disjoint_width(p) == 0);
+        assert(hx::disjoint_width(p) == 0);
         var start = 0;
         while start < text.len {
             var end = start;
@@ -1269,11 +1269,6 @@ fn wildcard_search_tests() {
             }
             start = hx::next_char(text,start);
         }
-    }
-    for pattern in ["a(.*)\\nb", "a\\r.*b", "a(?s:.).*b", "a.*b.*c", "(a.)(.*)b", "a(.)*b",
-                    "a.?.*b", "a.*", "a.*b$", "(?i:a).*b", "(?i)λ.*b", "abc", "a(.{0,3})b"] {
-        assert(hxre::compile(p,pattern,false,true,err));
-        assert(p.wildcard.left == 0);
     }
 }
 
@@ -1435,25 +1430,22 @@ fn resume_search_tests() {
     // At the deadline the short alternative has accepted, but a higher
     // priority branch with a different UTF-8 byte length is still live.
     assert(hxre::compile(p,"kstar|k|ks",true,true,err));
-    assert(p.prefixes.len > 0);
     it = hxre::Iter {};
     assert(hxre::resume_match(p,m,text,it,1).start == -2);
-    assert(it.best.start == 4093 && it.best.end == 4096);
+    assert(it.phase == hxre::Phase.Forward && it.resume == 4096);
     let longer = hxre::resume_match(p,m,text,it,1);
     assert(longer.start == 4093 && text[longer.start..longer.end] == "Kſtar");
     assert(hxre::compile(p,"(foo|bar)",true,true,err));
-    assert(p.prefixes.len > 0);
     let captured = hxre::find_match(p,m,"a Bar",0,5,true);
     hxre::capture_slots(m,captured.trail,p.groups.len);
     assert(m.slots == [-1,-1,2,5]);
     assert(hxre::compile(p,"(foo)|(bar)",true,true,err));
-    assert(p.prefixes.len == 0);
     var pattern: u8[>..] = [];
     for i in 500 {
         if i > 0 { pattern.push('|'); }
         format(pattern,"\\bfile-",i,"\\.goose\\b");
     }
-    assert(hxre::compile(p,pattern,true,true,err) && p.prefixes.len > 0);
+    assert(hxre::compile(p,pattern,true,true,err));
     let paths = "file-451.goose2 file-421.goose";
     let file = hxre::find_match(p,m,paths,0,paths.len,false);
     assert(paths[file.start..file.end] == "file-421.goose");

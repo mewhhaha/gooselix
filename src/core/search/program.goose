@@ -88,21 +88,6 @@ struct CharSet {
 
 struct Name { start: i64, end: i64 }
 
-// Literal alternatives share a prefix tree. A failure link finds the
-// longest proper suffix that is also a prefix. Output links skip suffixes
-// without a complete match. Four ranks distinguish the optional leading
-// and trailing word boundaries produced by search_selection_pattern.
-struct Prefix {
-    parent: i64 = 0,
-    symbol: i64 = -1,
-    depth: i64 = 0,
-    earliest: i64 = -1,
-    failure: i64 = 0,
-    output: i64 = 0,
-    terminal: i64 = -1,
-}
-struct Endings { ranks: i64[4] = [-1;4] }
-
 struct Run {
     // Groups outside the quantifier span the match. Groups at or above
     // this index capture the final scalar, if there was a repetition.
@@ -117,15 +102,21 @@ struct Run {
     after_flags: i64 = 0,
 }
 
-struct Wildcard {
-    left: i64 = 0,
-    minimum: i64 = 0,
-    greedy: bool = false,
-    flags: i64 = 0,
+// What comes before a place in the expression: its largest size in bytes,
+// or -1 without a limit, and whether it can include a line break.
+struct Extent { bytes: i64 = 0, breaks: bool = false }
+
+// The two rarest bytes at the start of the literal, and its first eight as a
+// word. The fold bits select lower case.
+struct Probe {
+    a: i64 = 0, first: u64 = 0, first_fold: u64 = 0,
+    b: i64 = 0, second: u64 = 0, second_fold: u64 = 0,
+    head: u64 = 0, head_fold: u64 = 0, head_mask: u64 = 0,
 }
 
 root struct Program {
-    wildcard: Wildcard = Wildcard {},
+    // Tells machines that the program has changed.
+    id: i64 = 0,
     run: Run = Run {},
     at: i64 = 0,
     nodes: Node[>..] = [],
@@ -143,18 +134,13 @@ root struct Program {
     work: i64 = 0,
     min_bytes: i64 = 0,
     end_window: i64 = -1,
+    // Text that every match contains. Bits in literal_folds make upper
+    // case letters lower.
     literal: u8[>..] = [],
-    symbols: i64[>..] = [],
-    capture_offsets: i64[>..] = [],
-    boundaries: i64 = 0,
-    failures: i64[>..] = [],
-    prefixes: Prefix[>..] = [],
-    edges: i64[>..] = [],
-    endings: Endings[>..] = [],
-    longest: i64 = 0,
-    literal_flags: i64 = 0,
-    ascii_fold: bool = false,
-    extended_fold: bool = false,
+    literal_folds: u8[>..] = [],
+    probe: Probe = Probe {},
+    before: Extent = Extent {},
+    exact: bool = false,
     filter_start: bool = false,
     prefix_filter: PrefixFilter = PrefixFilter {},
     workspace: bool = false,
@@ -165,24 +151,10 @@ root struct Program {
     crlf: bool = false,
 }
 
-fn edge_slot(p: const Program&, state: i64, ch: i64) -> i64 {
-    let mask = p.edges.len-1;
-    var slot = (hash((state << 21) | ch) & (mask as u64)) as i64;
-    while p.edges[slot] != 0 {
-        let next = p.prefixes[p.edges[slot]];
-        if next.parent == state && next.symbol == ch { break; }
-        slot = (slot+1)&mask;
-    }
-    return slot;
-}
-
-fn prefix_step(p: const Program&, state: i64, ch: i64) -> i64 {
-    var at = state;
-    loop {
-        let next = p.edges[edge_slot(p,at,ch)];
-        if next != 0 || at == 0 { return next; }
-        at = p.prefixes[at].failure;
-    }
+fn skip_saves(p: const Program&, input: i64) -> i64 {
+    var pc = input;
+    while p.ops[pc].kind == Kind.Save { pc = p.ops[pc].next; }
+    return pc;
 }
 
 fn fail(p: Program&, message: const u8[:]) {
