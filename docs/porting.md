@@ -130,6 +130,22 @@ The binary for these had the linker settings of the editor. `make` links it
 with `--whole-program`, which inlines across all functions. This makes parsers
 about 10 % faster, and linking takes 7 seconds instead of 1.
 
+### Results that slow down the program
+
+Take a function with several results, one of which is a growing array that it
+creates in the `return`:
+
+```goose
+fn failed(pos: i64) -> Node?, u8[>..] { return null, str("bad byte ", pos); }
+```
+
+The caller then sees the array before it is complete. To support this, goosew
+v2026.6-35 makes the whole program look up addresses in a list before it uses
+them. A single such function tripled the time of most work in the editor and
+made parsers up to 20 times slower. Return an array with a fixed capacity
+such as `u8[..96]`, or fill an array of the caller. `make` checks the module
+of the editor and stops if it contains the lookup.
+
 Some behavior of the C code is not ported because it is undefined there. An
 alias that error recovery looks up past the last production does not exist
 in the port. C reads whatever follows the table. C also fails an assertion if
