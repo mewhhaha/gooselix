@@ -82,6 +82,7 @@ fn completion_edit(doc: Document, item: json::WireNode?, cursor: i64, replace: b
                    offsets: const CompletionShift[:] = []) -> CompletionEdit {
     let is_snippet = rpc::integer(item, "kind") == SNIPPET_KIND ||
                      rpc::integer(item, "insertTextFormat") == SNIPPET_FORMAT;
+    let nothing = CompletionEdit { hx::point(-1), "", .. };
     let edit .= json::member(item, "textEdit");
     let new_text, ok = json::as_string(json::member(edit, "newText"));
     if ok {
@@ -89,13 +90,15 @@ fn completion_edit(doc: Document, item: json::WireNode?, cursor: i64, replace: b
                 else if replace { read_range(json::member(edit, "replace")) }
                 else { read_range(json::member(edit, "insert")) };
         let mapped = lsp_range_to_range(doc, shifted_completion(r, offsets));
-        // An edit outside of the document inserts nothing.
-        if mapped.anchor < 0 { return CompletionEdit { hx::point(-1), "", .. }; }
+        // Neither an edit outside of the document nor an empty snippet, which
+        // Helix cannot parse, changes anything.
+        if mapped.anchor < 0 || (is_snippet && new_text.len == 0) { return nothing; }
         return CompletionEdit { mapped, new_text, is_snippet, true };
     }
     let fallback = find_completion_range(doc.text, replace, cursor);
     let insert, given = json::as_string(json::member(item, "insertText"));
     let text = if given { insert } else { rpc::string(item, "label") };
+    if is_snippet && text.len == 0 { return nothing; }
     CompletionEdit { fallback, text, is_snippet, false }
 }
 

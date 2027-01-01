@@ -618,4 +618,11 @@ z = "no_op"
         b"oal", b"\x1b[200~ph\x1b[201~", b"a", b"\x7f", b"\x7f", b"\x7f", ESC, servers=[
             {"capabilities": {"completionProvider": {"triggerCharacters": ["."]}},
              "textDocument/completion": [{"label": "alpha"}, {"label": "alto"}, {"label": "gala"}]}]),
+    "stops of a snippet": scripted(
+        b"oal", b"\x0e", b"\r", b"xy", b"\t", b"\t", b"\x1b[Z", ESC, b":vs\r", b"i", b"\t", ESC,
+        b"\x17qggOal", b"\x0e\x0e", b"\r", b"\t", ESC, b"oal", b"\x0e\x0e\x0e", b"\r", b"x", ESC, servers=[
+            {"capabilities": {"completionProvider": {}}, "textDocument/completion": [
+                {"label": "al1", "insertTextFormat": 2, "insertText": "for ${1:i} in ${2:list} {\n\t${3:body $1}\n}$0"},
+                {"label": "al2", "insertTextFormat": 2, "insertText": "${2:one} ${1:two $2 x} ${3:a ${4:b} c} $2$4"},
+                {"label": "al3", "insertTextFormat": 2, "insertText": ""}]}]),
 }
