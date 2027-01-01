@@ -83,7 +83,6 @@ fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
             bind_annotations(f,vp,opts,cursor,expanded);
             var rows: VisualLine[>..] = [];
             let first = visible_rows(rows, text, vp, opts, cursor, vp.cache.row, lines, f.inlays,resized);
-            draw_rulers(f,body,vp.left,opts);
             if first < rows.len {
                 let past = min(rows.len,first + body.height + max(0,vp.virtual_offset));
                 let last = rows[past-1];

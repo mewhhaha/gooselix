@@ -18,6 +18,8 @@ fn stream_flags(mode: Mode) -> i64 {
     return if mode == Mode.Source { 18 } else { 22 };
 }
 
+const PIPE_SIZE = 65536;
+
 // Ordinary protocol processes use one duplex socket plus stderr. Shell
 // commands have independent output pipes. Only filters have a third pipe.
 struct Child { pid: i64, io: i64, err: i64, input: i64 = -1, pipes: bool = false }
@@ -241,7 +243,8 @@ fn run(program: const u8[:], arguments: const u8[:], cwd: const u8[:],
                         else { unix::hx_send(input[pos..],c.io) };
                 if n > 0 { pos += n; }
                 else if n != -11 {
-                    if mode == Mode.Sink { release(h); return n; }
+                    // Rust fills the pipe before such a program can end.
+                    if mode == Mode.Sink && input.len > PIPE_SIZE { release(h); return n; }
                     pos = input.len;
                 }
             }

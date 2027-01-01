@@ -52,7 +52,6 @@ fn start_tags(pattern: const u8[:]) {
     // A process limit may prevent a fork. Keep the same definitions and
     // file filtering in a resumable local walk.
     if !compile_tags(pattern) {
-        status("Failed to compile regex", event::Severity.Error);
         tag_menu(true, true);
         return;
     }

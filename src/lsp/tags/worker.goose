@@ -81,8 +81,7 @@ fn worker_query(pattern: const u8[:]) {
     // Retry that parser immediately for the next immutable snapshot.
     ts::parser_failures.clear();
     if !compile_tags(pattern) {
-        start_tag_packet('E');
-        tag_channel.packet.append("Failed to compile regex");
+        start_tag_packet('D');
         let _ = flush_tag_packet();
         return;
     }

@@ -311,6 +311,7 @@ fn draw_document(f: Frame&, text: const u8[:], selections: const hx::Range[:],
     var indent_level = 0;
     var diagnostics = DiagnosticLayout {};
     if v.focused && opts.cursorcolumn { draw_cursor_columns(f,v,text,selections,opts,columns); }
+    if !v.preview { draw_rulers(f,v.body,v.left,opts); }
     var first = 0;
     var past = selections.len;
     if v.focused && selections.len > 8 && rows.len > 0 {

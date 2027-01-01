@@ -464,6 +464,15 @@ fn picker_field(out: u8[>..]&, text: const u8[:]) {
     for ch in text { out.push(if ch >= 32 && ch != 127 { ch } else { 1 }); }
 }
 
+// PathStyleConfig::stylize writes a slash after the name of the directory,
+// also if that is the root.
+fn picker_path(out: u8[>..]&, e: const Editor&, name: const u8[:]) {
+    var short: u8[>..] = [];
+    let shown = path::display(name,e.cwd,short);
+    if starts_with(shown,"/") && find(shown[1..],"/") < 0 { out.push('/'); }
+    picker_field(out,shown);
+}
+
 // A cell shows its first line and matches against all of them. The
 // carriage return separates that line from the hidden remainder.
 fn picker_lines(out: u8[>..]&, text: const u8[:], first: bool&) {
@@ -489,7 +498,7 @@ fn picker_buffers(e: Editor&) {
         if i == e.doc { e.choices.push('*'); }
         e.choices.push('\t');
         if d.path.len == 0 { e.choices.append("[scratch]"); }
-        else { var short: u8[>..] = []; picker_field(e.choices,path::display(d.path,e.cwd,short)); }
+        else { picker_path(e.choices,e,d.path); }
         e.targets.push(Choice { doc:i, .. });
     }
     refilter(e);
@@ -633,8 +642,7 @@ fn picker_jumps(e: Editor&) {
         let data = picker_document(e,row.doc);
         if e.choices.len > 0 { e.choices.push('\n'); }
         format(e.choices,row.doc+1,"\t");
-        var short: u8[>..] = [];
-        picker_field(e.choices,if doc.path.len == 0 { "[scratch]" } else { path::display(doc.path,e.cwd,short) });
+        if doc.path.len == 0 { e.choices.append("[scratch]"); } else { picker_path(e.choices,e,doc.path); }
         format(e.choices,":",row.row+1,"\t",if current[i] { " (*)" } else { "" },"\t");
         var first = true;
         for saved,k in e.picker_ranges[row.a..row.b] {
@@ -704,7 +712,6 @@ fn hide_picker(e: Editor&) {
     pick::cancel_filter();
     e.picker_busy = false;
     e.picker_accept = -1;
-    e.picker_register = false;
     e.last_title.clear();
     if !dialog && e.picker_total <= 1000000 {
         if e.picker == "service" { svc::keep_menu(); }

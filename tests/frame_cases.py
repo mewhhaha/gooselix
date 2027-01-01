@@ -522,4 +522,19 @@ clipboard-provider.custom.paste-primary = { command = "tee", args = ["prim"] }
     "tabs as wrap indicators": case(
         b"4l", b"l", b"10l", files={"a.txt": "漢字 ab\tcd ".encode() * 12 + b"\n"}, size=(12, 30),
         config='cursorcolumn = true\nsoft-wrap.enable = true\nsoft-wrap.wrap-indicator = "\\t"\n'),
+    "rulers over cursor columns": case(
+        b"gl", b"C", b"C", files={"a.txt": b"one two\nthree four\nfive\n"}, theme="t",
+        themes={"t": '"ui.cursorcolumn" = { bg = "blue", fg = "red" }\n"ui.virtual.ruler" = { bg = "yellow" }\n'},
+        config="cursorcolumn = true\nrulers = [7, 10]\n"),
+    "patterns without a grammar": case(
+        b"/o", b"\x1b[D", ESC, b"sx", ESC, theme="t", themes={"t": '"ui.text" = { bg = "blue", modifiers = ["italic"] }\n'}),
+    "fields without a name": case(
+        b":o b.txt\r", b" b", b"%f ", b"%", b" ", b"*", b"\x1b[D" * 4, b"\x05", b"%%", b" 2", b"\x1b[D" * 3, ESC,
+        theme="t", themes={"t": '"ui.picker.header.column" = "red"\n"ui.picker.header.column.active" = "blue"\n'}),
+    "files in the root directory": case(b":o /nothing:here\r", b" b", ESC, b" j", ESC),
+    "register names for a hidden picker": case(
+        b"w", b"y", b" f", b"\x12", b"\x06", ESC, b" '", b'"', b"b", ESC, b" /", b"\x12\x17", b"\x13", b" '", b"ab", ESC),
+    "patterns that are not finished": case(b" /", b"(", b"a", b"\x0e", b"*)", ESC),
+    "headings in a narrow picker": case(
+        b" ?", b"w", ESC, size=(12, 40), theme="t", themes={"t": '"ui.picker.header.column" = { bg = "red" }\n'}),
 }

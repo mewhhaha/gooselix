@@ -64,7 +64,8 @@ fn cancel_scan() {
 
 fn start_scan(e: Editor&) -> bool {
     if !hgrep::compile(workspace_regex,e.picker_pattern,e.config.smart_case) {
-        fail(e,"Failed to compile regex");
+        // A pattern is often invalid while it is typed. Only the log tells.
+        hxlog::record(hxlog::INFO,"helix_term::commands","Failed to compile search pattern in global search");
         return false;
     }
     if !path::directory(e.picker_root) {
