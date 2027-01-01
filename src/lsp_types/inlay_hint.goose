@@ -41,7 +41,8 @@ fn append_inlay_hints(doc: Document, result: json::WireNode?, server: i64, out: 
 }
 
 fn append_inlay(doc: Document, item: json::WireNode?, server: i64, out: Inlays&, limit: i64, cursor: PositionCursor&) {
-    let pos = cached_position(doc, read_position(json::member(item, "position")), cursor);
+    let position = read_position(json::member(item, "position"));
+    let pos = cached_position(doc, position, cursor);
     if pos >= 0 {
         let start = out.labels.len;
         let left = rpc::boolean(item, "paddingLeft");
@@ -62,7 +63,7 @@ fn append_inlay(doc: Document, item: json::WireNode?, server: i64, out: Inlays&,
             var p = 0;
             while p < text.len {
                 let end = hx::next_grapheme(text, p);
-                width += hx::grapheme_width(text, p, width, 4, end);
+                width += hx::unicode_span_width(text, p, end);
                 if width > limit { usable = p; break; }
                 p = end;
             }
@@ -73,6 +74,7 @@ fn append_inlay(doc: Document, item: json::WireNode?, server: i64, out: Inlays&,
         let kind = rpc::integer(item, "kind");
         out.items.push(Inlay { pos: hx::floor_grapheme(doc.text, pos), a: start, b: out.labels.len,
                               server: server, kind: if kind == 1 || kind == 2 { kind } else { 0 },
-                              left: left, right: right, original: pos, .. });
+                              left: left, right: right,
+                              original: (position.line << 32) + position.character, .. });
     }
 }

@@ -581,4 +581,10 @@ clipboard-provider.custom.paste-primary = { command = "tee", args = ["prim"] }
                  + "x" * 20 + " " * 50 + "z\n```"),
          **signatures("f(a)", documentation="```\n" + "x" * 36 + " \n" + "ab" + " " * 60 + "\nz\n```")},
         b" k", ESC, b"a", ESC, size=(18, 40)),
+    "hints past the end of a line": answered(
+        {"textDocument/inlayHint": [
+            {"position": {"line": 6, "character": 10}, "label": ": u8", "kind": 2, "paddingRight": True},
+            {"position": {"line": 6, "character": 8}, "label": "a\tlong hint", "kind": 2},
+            {"position": {"line": 6, "character": 14}, "label": "   ", "kind": 1}]},
+        b"O", ESC, config="lsp.display-inlay-hints = true\nlsp.inlay-hints-length-limit = 6\n"),
 }
