@@ -1159,6 +1159,9 @@ These displays differ for the same input every time:
   the next edit. Gooselix removes them at once.
 - A click in the text below a previewed suggestion can open signature help in
   Helix. Gooselix asks for it once the suggestion is accepted.
+- After `:write` to another path, Helix asks a server that only answers
+  diagnostic requests again at the next edit, and shows none until then.
+  Gooselix asks for the new path at once.
 
 These depend on timing or on the terminal, and are not gaps in the port:
 
