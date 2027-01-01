@@ -131,27 +131,27 @@ fn set_style(theme: Theme&, key: const u8[:], style: Style) {
     theme.buckets[bucket] = theme.entries.len;
 }
 
-fn from_ansi(name: const u8[:]) -> i64 {
+fn from_ansi(name: const u8[:]) -> i32 {
     let digits = if starts_with(name,"+") { name[1..] } else { name };
     let value, ok = parse_int(digits);
-    if ok && digits[0] != '-' && digits[0] != '+' && value <= 255 { return INDEXED+value; }
+    if ok && digits[0] != '-' && digits[0] != '+' && value <= 255 { return (INDEXED+value) as i32; }
     INHERIT
 }
 
-fn named_color(name: const u8[:]) -> i64 {
+fn named_color(name: const u8[:]) -> i32 {
     if name == "default" { return RESET; }
     let names: const u8[:][16] = [
         "black", "red", "green", "yellow", "blue", "magenta", "cyan", "light-gray",
         "gray", "light-red", "light-green", "light-yellow", "light-blue", "light-magenta",
         "light-cyan", "white",
     ];
-    for n, index in names { if n == name { return INDEXED+index; } }
+    for n, index in names { if n == name { return (INDEXED+index) as i32; } }
     INHERIT
 }
 
 // ThemePalette::string_to_rgb accepts a hexadecimal color or the number of
 // a terminal color. Names are looked up in the palette before this.
-fn color_from_text(name: const u8[:], err: u8[>..]&) -> i64 {
+fn color_from_text(name: const u8[:], err: u8[>..]&) -> i32 {
     let color = if starts_with(name,"#") { from_hex(name) } else { from_ansi(name) };
     if color != INHERIT { return color; }
     if name.len == 0 || name[0] != '#' { format(err,"Malformed ANSI: ",name); return color; }
@@ -164,7 +164,7 @@ fn color_from_text(name: const u8[:], err: u8[>..]&) -> i64 {
 // A date is not a string here, although it also keeps its spelling.
 fn is_text(t: const toml::Tree&, id: i64) -> bool { t.entries[id].kind == toml::Kind.Text }
 
-fn parse_color(palette: const Theme&, t: const toml::Tree&, id: i64, err: u8[>..]&) -> i64 {
+fn parse_color(palette: const Theme&, t: const toml::Tree&, id: i64, err: u8[>..]&) -> i32 {
     if !is_text(t,id) { err.append("Unrecognized value: "); toml::display(t,id,err); return INHERIT; }
     let name = toml::text(t,id);
     let i = scope_exact(palette,name);
@@ -174,16 +174,16 @@ fn parse_color(palette: const Theme&, t: const toml::Tree&, id: i64, err: u8[>..
     color_from_text(name,err)
 }
 
-fn modifier(name: const u8[:]) -> i64 {
+fn modifier(name: const u8[:]) -> i16 {
     let names: const u8[:][8] = ["bold","dim","italic","slow_blink","rapid_blink","reversed","hidden","crossed_out"];
-    let bits: i64[8] = [BOLD,DIM,ITALIC,SLOW_BLINK,RAPID_BLINK,REVERSED,HIDDEN,CROSSED_OUT];
+    let bits: i16[8] = [BOLD,DIM,ITALIC,SLOW_BLINK,RAPID_BLINK,REVERSED,HIDDEN,CROSSED_OUT];
     for n,i in names { if n == name { return bits[i]; } }
     0
 }
 
-fn underline_style(name: const u8[:]) -> i64 {
+fn underline_style(name: const u8[:]) -> i32 {
     let names: const u8[:][5] = ["line","double_line","curl","dotted","dashed"];
-    for n,i in names { if n == name { return i+1; } }
+    for n,i in names { if n == name { return (i+1) as i32; } }
     0
 }
 
@@ -348,7 +348,7 @@ fn read_palette(palette: Theme&, t: const toml::Tree&, layers: const i64[:], war
     }
     var err: u8[>..] = [];
     for id in inherited(t,tables) {
-        var color = INHERIT;
+        var color: i32 = INHERIT;
         if is_text(t,id) { color = color_from_text(toml::text(t,id),err); }
         else { err.append("Unrecognized value: "); toml::display(t,id,err); }
         if err.len > 0 {
@@ -377,7 +377,8 @@ fn read_rainbow(theme: Theme&, palette: const Theme&, t: const toml::Tree&, id: 
     if err.len > 0 { warn(warnings,err); }
     if id < 0 || err.len > 0 {
         styles.clear();
-        for color in [1,3,2,4,6,5] { styles.push(Style { fg: INDEXED+color, .. }); }
+        let colors: i32[6] = [1,3,2,4,6,5];
+        for color in colors { styles.push(Style { fg: INDEXED+color, .. }); }
     }
     var name: u8[>..] = [];
     for style,i in styles {

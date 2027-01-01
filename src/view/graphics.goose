@@ -83,7 +83,7 @@ fn nibble(b: u8) -> i64 {
     -1
 }
 
-fn from_hex(s: const u8[:]) -> i64 {
+fn from_hex(s: const u8[:]) -> i32 {
     if (s.len != 4 && s.len != 7) || s[0] != '#' { return INHERIT; }
     var color = 0;
     for i in 1..s.len {
@@ -91,7 +91,7 @@ fn from_hex(s: const u8[:]) -> i64 {
         if n < 0 { return INHERIT; }
         color = if s.len == 4 { color * 256 + n * 17 } else { color * 16 + n };
     }
-    color
+    color as i32
 }
 
 let BOLD = 1;
@@ -106,12 +106,12 @@ let CROSSED_OUT = 256;
 // Underline style is encoded as its SGR 4:n variant. Like colors, omission
 // and explicit removal have distinct meanings.
 struct Style {
-    fg: i64 = INHERIT,
-    bg: i64 = INHERIT,
-    underline_color: i64 = INHERIT,
-    underline: i64 = -1,
-    add: i64 = 0,
-    sub: i64 = 0,
+    fg: i32 = INHERIT,
+    bg: i32 = INHERIT,
+    underline_color: i32 = INHERIT,
+    underline: i32 = -1,
+    add: i16 = 0,
+    sub: i16 = 0,
 }
 
 fn patch(base: Style, overlay: Style) -> Style {

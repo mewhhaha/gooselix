@@ -109,7 +109,7 @@ fn ansi_style(out: u8[>..]&, style: Style, previous: Style = Style {}) {
         ansi_color(out,58,style.underline_color);
         out.push('m');
     }
-    let limit = if extended { 5 } else { 1 };
+    let limit: i32 = if extended { 5 } else { 1 };
     let underline = clamp(style.underline,0,limit);
     if underline != clamp(previous.underline,0,limit) {
         if underline == 0 { out.append("\x1b[24m"); }

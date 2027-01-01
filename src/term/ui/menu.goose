@@ -130,7 +130,7 @@ fn completion_row(f: Frame&, area: Rect, value: const u8[:], widths: const i64[:
     if metadata >= 0 && kind == "color" && widths.len > 1 {
         let x = area.x+widths[0]+7;
         if x < right(area) {
-            let swatch = patch(base,Style { fg: metadata & 0xffffff, .. });
+            let swatch = patch(base,Style { fg: (metadata & 0xffffff) as i32, .. });
             put(f,x,area.y,"■",1,patch(swatch,focus));
         }
     }

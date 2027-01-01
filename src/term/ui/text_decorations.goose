@@ -289,27 +289,28 @@ fn overlay_at(state: OverlayCursor&, spans: const Highlight[:], pos: i64) -> Sty
     state.style
 }
 
+// Also returns the byte up to which the style stays the same.
 fn selection_at(text: const u8[:], ranges: const hx::Range[:], primary: i64, at: i64&,
-                pos: i64, is_insert: bool, terminal_focused: bool, paint: const Paint&) -> Style {
+                pos: i64, is_insert: bool, terminal_focused: bool, paint: const Paint&) -> Style, i64 {
     while at < ranges.len {
         let r = ranges[at];
-        if hx::lo(r) > pos { break; }
+        if hx::lo(r) > pos { return Style {}, hx::lo(r); }
         if hx::hi(r) <= pos && hx::lo(r) < pos { at += 1; continue; }
         let main = at == primary;
-        if pos == hx::cursor(text,r,true) {
-            if !main { return paint.cursor; }
+        let cursor = hx::cursor(text,r,true);
+        if pos == cursor {
+            if !main { return paint.cursor, pos+1; }
             if paint.cursor_kind == BLOCK {
-                if terminal_focused { return paint.primary_cursor; }
-                return Style {};
+                return if terminal_focused { paint.primary_cursor } else { Style {} }, pos+1;
             }
             // A terminal cursor has no selection to paint beyond EOF.
             // In insert mode its leading edge belongs to a reverse range
             // spanning more than one grapheme (e.g. after selecting a word).
             if pos == text.len || (is_insert && (r.head >= r.anchor ||
-                hx::next_grapheme(text,r.head,true) == r.anchor)) { return Style {}; }
+                hx::next_grapheme(text,r.head,true) == r.anchor)) { return Style {}, pos+1; }
         }
-        if main { return paint.primary_selection; }
-        return paint.selection;
+        let end = if cursor > pos { cursor } else { max(hx::hi(r),pos+1) };
+        return if main { paint.primary_selection } else { paint.selection }, end;
     }
-    Style {}
+    return Style {}, text.len+1;
 }

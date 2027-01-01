@@ -101,7 +101,7 @@ fn replay_pane(f: Frame&, key: const RenderKey&, state: const u8[:]) -> bool {
         f.render_clock += 1;
         f.render_hits += 1;
         entry.used = f.render_clock;
-        let delta = f.glyphs.len-entry.origin;
+        let delta = (f.glyphs.len-entry.origin) as i32;
         f.glyphs.append(f.render_bytes[entry.split..entry.end]);
         let a = key.bounds;
         var source = entry.cells;
@@ -110,7 +110,7 @@ fn replay_pane(f: Frame&, key: const RenderKey&, state: const u8[:]) -> bool {
             f.cells[at..at+a.width].move_from(f.render_cells[source..source+a.width]);
             if delta != 0 && entry.end != entry.split {
                 for &cell in f.cells[at..at+a.width] {
-                    if cell.size > 1 { cell.glyph += delta; }
+                    if cell.size > 0 { cell.glyph += delta; }
                 }
             }
             source += a.width;

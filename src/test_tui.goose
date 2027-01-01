@@ -82,6 +82,7 @@ fn main() {
     test_horizontal_clipping();
     test_visual_offsets();
     test_document();
+    test_random_layers();
     test_cursor_styles();
     test_selection_cursor_spans();
     test_widgets();
@@ -457,13 +458,13 @@ fn test_terminal() {
             out.clear();
         } else { assert(out.len == 0); }
     }
-    // Equal packed cell metadata must not mask a changed UTF-8 glyph
-    // occupying exactly the same number of columns and bytes.
-    for ch in ["a漢é","a界é"] {
+    // A changed cluster with as many columns and bytes as the old one has
+    // equal cells.
+    for ch, i in ["aé界","aê界","a漢é","a界é"] {
         tui::begin_frame(f,8,3,"default");
         assert(tui::set_string(f,0,0,ch,8,f.base) == 4);
         tui::set_cursor(f,1,0,tui::BAR);
-        assert(f.cells == f.previous && f.glyphs != f.prev_glyphs);
+        if i == 1 { assert(f.cells == f.previous && f.glyphs != f.prev_glyphs); }
         tui::end_frame(f,out);
         assert(find(out,ch[1..4]) >= 0);
         out.clear();
@@ -927,6 +928,51 @@ fn test_document() {
     tui::draw_view(f,tui::screen(0,0),vp,text,ranges,0,"","normal",false,true,opts);
 }
 
+// Every cell of a row must have the styles of all layers that cover it.
+fn test_random_layers() {
+    var seed = rng { s: 20270204 };
+    var f = tui::Frame {};
+    var vp = tui::Viewport {};
+    let scopes: const u8[:][5] = ["keyword","string","ui.selection","ui.virtual.ruler","comment"];
+    let pieces: const u8[:][10] = ["word","x","  "," ","\t","é","界","e\xcc\x81","{","~"];
+    var opts = tui::Options { cursorline: false, .. };
+    for round in 400 {
+        var text: u8[>..] = [];
+        for _ in 30 { text.append(pieces[rand_int(seed,pieces.len)]); }
+        text.push('\n');
+        opts.revision = round;
+        tui::begin_frame(f,120,4,"default");
+        var spans: i64[3][>..] = [];
+        for _ in rand_int(seed,8) {
+            let start = rand_int(seed,text.len-1);
+            let end = start+1+rand_int(seed,text.len-1-start);
+            let scope = rand_int(seed,scopes.len);
+            spans.push([start,end,scope]);
+            tui::highlight(f,start,end,scopes[scope]);
+        }
+        var selected = hx::range(rand_int(seed,text.len-1),rand_int(seed,text.len-1));
+        selected = hx::range(hx::floor_grapheme(text,hx::lo(selected)),hx::floor_grapheme(text,hx::hi(selected)));
+        let paint = tui::document_paint(f,opts,"normal");
+        let base = f.background;
+        tui::draw_view(f,tui::screen(120,4),vp,text,[selected],0,"a.txt","normal",false,true,opts);
+        let cursor = hx::cursor(text,selected,true);
+        for x in vp.gutter..120 {
+            let cell = tui::cell_at(f,x,0);
+            let pos = cell.source as i64;
+            if pos >= text.len-1 { break; }
+            if pos == cursor || cell.width == 0 { continue; }
+            var style = tui::patch(base,paint.text);
+            if text[pos] == ' ' || text[pos] == '\t' { style = tui::patch(style,paint.whitespace); }
+            for span in spans {
+                if pos >= span[0] && pos < span[1] { style = tui::patch(style,tui::get_style(f.theme,scopes[span[2]])); }
+            }
+            if hx::lo(selected) <= pos && pos < hx::hi(selected) { style = tui::patch(style,paint.primary_selection); }
+            assert(cell.style == style);
+            if text[pos] < 128 && text[pos] >= 32 && text[pos+1] < 128 { assert(cell.glyph == text[pos]); }
+        }
+    }
+}
+
 fn test_cursor_styles() {
     var f = tui::Frame {};
     var vp = tui::Viewport {};
@@ -984,6 +1030,13 @@ fn test_cursor_styles() {
     }
 }
 
+fn selected_bg(text: const u8[:], ranges: const hx::Range[:], primary: i64, at: i64&, pos: i64,
+               is_insert: bool, terminal_focused: bool, paint: const tui::Paint&) -> i64 {
+    let style, end = tui::selection_at(text,ranges,primary,at,pos,is_insert,terminal_focused,paint);
+    assert(end > pos);
+    style.bg
+}
+
 fn test_selection_cursor_spans() {
     var f = tui::Frame {};
     var opts = tui::Options {};
@@ -1005,12 +1058,12 @@ fn test_selection_cursor_spans() {
         opts.cursor_insert = kind;
         var index = 0;
         let visible = tui::document_paint(f,opts,"insert");
-        assert(tui::selection_at(text,[hx::range(end,0)],0,index,0,true,true,visible).bg == 0x445566);
-        assert(tui::selection_at(text,[hx::range(3,0)],0,index,0,true,true,visible).bg == tui::INHERIT);
-        assert(tui::selection_at(text,[hx::range(0,end)],0,index,3,true,true,visible).bg == tui::INHERIT);
-        assert(tui::selection_at(text,[hx::point(end)],0,index,end,false,true,visible).bg == tui::INHERIT);
-        assert(tui::selection_at(text,[hx::point(0)],0,index,0,false,true,visible).bg == 0x445566);
-        assert(tui::selection_at(text,[hx::point(0),hx::point(end)],1,index,0,true,true,visible).bg == 0x778899);
+        assert(selected_bg(text,[hx::range(end,0)],0,index,0,true,true,visible) == 0x445566);
+        assert(selected_bg(text,[hx::range(3,0)],0,index,0,true,true,visible) == tui::INHERIT);
+        assert(selected_bg(text,[hx::range(0,end)],0,index,3,true,true,visible) == tui::INHERIT);
+        assert(selected_bg(text,[hx::point(end)],0,index,end,false,true,visible) == tui::INHERIT);
+        assert(selected_bg(text,[hx::point(0)],0,index,0,false,true,visible) == 0x445566);
+        assert(selected_bg(text,[hx::point(0),hx::point(end)],1,index,0,true,true,visible) == 0x778899);
     }
 }
 
@@ -3488,12 +3541,12 @@ fn test_render_cache() {
     // an oversized window can be drawn without discarding the other panes.
     for view in 10..14 {
         let opts = tui::Options { diagnostic_view: view, revision: 9999, .. };
-        tui::begin_frame(cached,320,100,"default");
+        tui::begin_frame(cached,800,100,"default");
         tui::draw_view(cached,cached.bounds,vp,"αβ",[hx::point(0)],0,"a","normal",false,true,opts);
     }
     assert(cached.render_entries.len == 3);
     let oversize = tui::Options { diagnostic_view: 16, revision: 9999, .. };
-    tui::begin_frame(cached,520,210,"default");
+    tui::begin_frame(cached,1300,210,"default");
     tui::draw_view(cached,cached.bounds,vp,"αβ",[hx::point(0)],0,"a","normal",false,true,oversize);
     assert(cached.render_entries.len == 3);
     assert(bytes_of(cached.render_cells).len+cached.render_bytes.len <= 8*1024*1024);

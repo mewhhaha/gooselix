@@ -21,7 +21,7 @@ struct InlineToken {
     starts: i64 = -1,
 }
 
-struct EmphasisPair { inner: i64, modifier: i64 }
+struct EmphasisPair { inner: i64, modifier: i16 }
 struct PendingDelimiter { token: i64, count: i64, both: bool }
 
 fn md_punctuation(ch: i64) -> bool {
@@ -95,7 +95,7 @@ fn resolve_emphasis(text: const u8[:], tokens: InlineToken[>..]&, pairs: Emphasi
                 for &limit in floor { if limit > match_index { limit = match_index; } }
                 let n = min(count,matched.count);
                 let before = tokens[matched.token].starts;
-                let modifier = if c == '~' { CROSSED_OUT } else if n == 1 { ITALIC } else { BOLD };
+                let modifier: i16 = if c == '~' { CROSSED_OUT } else if n == 1 { ITALIC } else { BOLD };
                 tokens[matched.token].starts = pairs.len;
                 pairs.push(EmphasisPair { inner: before, modifier: modifier });
                 tokens[matched.token].right += n;

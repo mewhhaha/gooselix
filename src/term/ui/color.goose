@@ -37,7 +37,7 @@ fn color_preview(rgb: i64) -> Style {
                     0.7152 * linear_channels[(rgb >> 8) & 255] +
                     0.0722 * linear_channels[rgb & 255];
     let dark = (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05);
-    Style { fg: if dark { 0 } else { 0xffffff }, bg: rgb, sub: DIM | REVERSED, .. }
+    Style { fg: if dark { 0 } else { 0xffffff }, bg: rgb as i32, sub: DIM | REVERSED, .. }
 }
 
 fn color_swatch(base: Style, rgb: i64) -> Style {
@@ -45,7 +45,7 @@ fn color_swatch(base: Style, rgb: i64) -> Style {
     // Reversal can replace an explicit background with an inherited
     // foreground. patch() would leave the old background in that case.
     if (style.add & REVERSED) != 0 { style.bg = style.fg; }
-    style.fg = rgb;
+    style.fg = rgb as i32;
     style.add &= ~(DIM | REVERSED);
     style.sub |= DIM | REVERSED;
     style

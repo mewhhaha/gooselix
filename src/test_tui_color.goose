@@ -25,8 +25,8 @@ fn samples() {
                 fields[i] = n;
             }
             let base = tui::Style {
-                fg: fields[0], bg: bg, underline_color: tui::INDEXED+128, underline: 4,
-                add: fields[1], sub: fields[2],
+                fg: fields[0] as i32, bg: bg as i32, underline_color: tui::INDEXED+128, underline: 4,
+                add: fields[1] as i16, sub: fields[2] as i16,
             };
             let s = tui::color_swatch(base,0x8217ca);
             assert(s.underline == base.underline && s.underline_color == base.underline_color);

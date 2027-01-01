@@ -252,7 +252,7 @@ fn draw_completion_view(f: Frame&, pane: Rect, vp: Viewport&, text: const u8[:],
     for y in a.y..bottom(a) {
         let line = y*f.bounds.width;
         for &cell in f.cells[line+a.x..line+right(a)] {
-            if cell.source >= 0 { cell.source = preview_map(changes,cell.source,true); }
+            if cell.source >= 0 { cell.source = preview_map(changes,cell.source,true) as i32; }
             else if cell.source < -1 {
                 cell.source = virtual_source(preview_map(changes,source_offset(cell.source),true));
             }

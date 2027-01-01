@@ -316,7 +316,7 @@ fn draw_message_line(f: Frame&, x: i64, y: i64, text: const u8[:], room: i64, st
     if ended && n < room { decorate(f,x+n,y," ",patch(style,whitespace)); }
     for i in y*f.bounds.width+x..y*f.bounds.width+x+n {
         let cell .= f.cells[i];
-        let ch = if cell.size == 1 { cell.glyph } else { hx::char_at(f.glyphs,cell.glyph) };
+        let ch = if cell.size == 0 { cell.glyph } else { hx::char_at(f.glyphs,cell.glyph) };
         if cell.width > 0 && hx::char_is_whitespace(ch) { cell.style = patch(cell.style,whitespace); }
     }
 }
@@ -385,7 +385,7 @@ fn draw_diagnostics(f: Frame&, layout: const DiagnosticLayout&, line: Diagnostic
             let ended = at+1 == end || layout.parts[n.first+at-row+1].start > part.end;
             draw_message_line(f,x,at,text[part.start..part.end],right(body)-x,style,ended);
             for cell in body.x-gutter..right(body) {
-                f.cells[at*f.bounds.width+cell].source = d.start;
+                f.cells[at*f.bounds.width+cell].source = d.start as i32;
             }
         }
         row = end;

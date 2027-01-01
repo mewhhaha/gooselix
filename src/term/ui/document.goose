@@ -309,12 +309,78 @@ fn graphical_cursor(f: Frame&, opts: const Options&, v: const ViewContext&, x: i
     return result;
 }
 
+// The styles of characters and blanks from some byte to `end`, without the
+// style of the cells below them.
+struct Layers { characters: Style = Style {}, blanks: Style = Style {}, end: i64 = -1 }
+
+// Where the cursors over the layers of a pane stand while it is drawn.
+root struct LayerCursors {
+    syntax: OverlayCursor = OverlayCursor {},
+    overlay: OverlayCursor = OverlayCursor {},
+    selection: i64 = 0,
+}
+
+fn layers_at(f: const Frame&, text: const u8[:], ranges: const hx::Range[:], primary: i64,
+             v: const ViewContext&, at: LayerCursors&, pos: i64) -> Layers {
+    var end = text.len;
+    if v.focused {
+        for special in [v.cursor,v.matching] {
+            if special == pos { return Layers { end: pos, .. }; }
+            if special > pos { end = min(end,special); }
+        }
+    }
+    var style = v.paint.text;
+    if f.syntax_spans.len > 0 {
+        style = patch(style,overlay_at(at.syntax,f.syntax_spans,pos));
+        end = min(end,at.syntax.end);
+    }
+    var blank = patch(style,v.paint.whitespace);
+    if !v.preview && f.highlights.len > 0 {
+        let overlay = overlay_at(at.overlay,f.highlights,pos);
+        style = patch(style,overlay);
+        blank = patch(blank,overlay);
+        end = min(end,at.overlay.end);
+    }
+    if v.focused {
+        let selected, past = selection_at(text,ranges,primary,at.selection,pos,v.insert,f.terminal_focused,v.paint);
+        style = patch(style,selected);
+        blank = patch(blank,selected);
+        end = min(end,past);
+    }
+    Layers { characters: style, blanks: blank, end: end }
+}
+
+// Draws the printable ASCII characters of text[start..end], up to the first
+// one that needs more care, and returns where that is.
+fn draw_ascii(f: Frame&, text: const u8[:], start: i64, end: i64, x: i64, y: i64,
+              layers: const Layers&, visible_blanks: bool) -> i64 {
+    if !inside(f.bounds,x,y) { return start; }
+    let past = min(end,start+f.bounds.width-x);
+    let row = y*f.bounds.width+x-start;
+    var below = f.cells[row+start].style;
+    var character = patch(below,layers.characters);
+    var blank = patch(below,layers.blanks);
+    for p in start..past {
+        let ch = text[p];
+        if ch < ' ' || ch > '~' || (ch == ' ' && visible_blanks) || (p+1 < text.len && text[p+1] >= 128) { return p; }
+        let cell .= f.cells[row+p];
+        if cell.width == 0 { f.overlapped = true; }
+        if cell.style != below {
+            below = cell.style;
+            character = patch(below,layers.characters);
+            blank = patch(below,layers.blanks);
+        }
+        cell = Cell { style: if ch == ' ' { blank } else { character }, glyph: ch, source: p as i32, .. };
+    }
+    past
+}
+
 fn draw_document(f: Frame&, text: const u8[:], selections: const hx::Range[:],
                  rows: const VisualLine[:], v: const ViewContext&, opts: const Options&,
                  expanded: bool = true, columns: const u8[:] = "") {
-    var selection = 0;
-    var overlay = OverlayCursor {};
-    var syntax_cursor = OverlayCursor {};
+    var at = LayerCursors {};
+    var layers = Layers {};
+    let visible_blanks = show_whitespace(opts,0);
     let indent = max(1, if opts.indent_width > 0 { opts.indent_width } else { opts.tab_width });
     var indent_level = 0;
     var diagnostics = DiagnosticLayout {};
@@ -398,12 +464,13 @@ fn draw_document(f: Frame&, text: const u8[:], selections: const hx::Range[:],
                     if h.color != INHERIT {
                         // Swatches and padding inherit the style at their
                         // reference byte, including selections and overlays.
-                        hint_style = overlay_at(syntax_cursor,f.syntax_spans,p);
+                        hint_style = overlay_at(at.syntax,f.syntax_spans,p);
                         if has_label(f.inlays[hint..hint_end],p) { hint_style = patch(hint_style,v.paint.jump_label); }
-                        hint_style = patch(hint_style,overlay_at(overlay,f.highlights,p));
+                        hint_style = patch(hint_style,overlay_at(at.overlay,f.highlights,p));
                         if v.focused {
-                            hint_style = patch(hint_style,selection_at(text,ranges,primary,
-                                selection,p,v.insert,f.terminal_focused,v.paint));
+                            let selected, _ = selection_at(text,ranges,primary,at.selection,p,
+                                                           v.insert,f.terminal_focused,v.paint);
+                            hint_style = patch(hint_style,selected);
                             if p == v.matching { hint_style = patch(hint_style,v.paint.match_bracket); }
                         }
                     }
@@ -415,6 +482,29 @@ fn draw_document(f: Frame&, text: const u8[:], selections: const hx::Range[:],
             }
             if p >= row.end { break; }
             let x = v.body.x + col - v.left;
+            if replacement < 0 && col >= v.left {
+                if p >= layers.end { layers = layers_at(f,text,ranges,primary,v,at,p); }
+                var end = min(layers.end,row.line_end);
+                end = min(end,min(row.end,p+right(v.body)-x));
+                if hint < hint_end { end = min(end,f.inlays[hint].pos); }
+                if p < end {
+                    let next = draw_ascii(f,text,p,end,x,y,layers,visible_blanks);
+                    if next > p {
+                        if leading {
+                            var i = p;
+                            while i < next && text[i] == ' ' { i += 1; }
+                            if i < next {
+                                indent_level = col+i-p;
+                                leading = false;
+                            }
+                        }
+                        col += next-p;
+                        previous = next-1;
+                        p = next;
+                        continue;
+                    }
+                }
+            }
             let newline = p == row.line_end;
             if leading && !newline && !hx::char_is_whitespace(hx::char_at(text,p)) {
                 indent_level = col;
@@ -429,16 +519,17 @@ fn draw_document(f: Frame&, text: const u8[:], selections: const hx::Range[:],
                 // Syntax starts at ui.text. Line and column styles are
                 // already on the surface, and may differ across a tab.
                 var style = v.paint.text;
-                if f.syntax_spans.len != 0 { style = patch(style, overlay_at(syntax_cursor, f.syntax_spans, p)); }
+                if f.syntax_spans.len != 0 { style = patch(style, overlay_at(at.syntax,f.syntax_spans,p)); }
                 if newline || hx::char_is_whitespace(hx::char_at(text,p)) {
                     style = patch(style,v.paint.whitespace);
                 }
                 if replacement >= 0 { style = patch(style,v.paint.jump_label); }
-                if !v.preview && f.highlights.len != 0 { style = patch(style, overlay_at(overlay, f.highlights, p)); }
+                if !v.preview && f.highlights.len != 0 { style = patch(style, overlay_at(at.overlay,f.highlights,p)); }
                 if v.focused {
                     let original = style;
-                    style = patch(style, selection_at(text, ranges, primary, selection, p,
-                        v.insert, f.terminal_focused, v.paint));
+                    let selected, _ = selection_at(text,ranges,primary,at.selection,p,
+                                                   v.insert,f.terminal_focused,v.paint);
+                    style = patch(style,selected);
                     if p == v.matching { style = patch(style, v.paint.match_bracket); }
                     if p == v.cursor {
                         var kind = v.paint.cursor_kind;
@@ -514,11 +605,11 @@ fn draw_document(f: Frame&, text: const u8[:], selections: const hx::Range[:],
             }
             let trailing = if row.end > row.line_end { row.line_end }
                 else { hx::prev_grapheme(text,row.end) };
-            for x in v.body.x-v.gutter..v.body.x { f.cells[line_start+x].source = row.line_start; }
+            for x in v.body.x-v.gutter..v.body.x { f.cells[line_start+x].source = row.line_start as i32; }
             for x in v.body.x..right(v.body) {
                 let cell .= f.cells[line_start+x];
-                if cell.source < 0 { cell.source = if x < v.body.x+row.prefix-v.left { row.start }
-                    else { trailing }; }
+                if cell.source < 0 { cell.source = (if x < v.body.x+row.prefix-v.left { row.start }
+                    else { trailing }) as i32; }
             }
         }
     }
