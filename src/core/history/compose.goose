@@ -4,12 +4,18 @@
 namespace hx;
 import std;
 
+// A session with many cursors stores a lot of these. An array never takes
+// more than 4 GiB (see scripts/host.sh).
 struct Patch {
-    old_start: i64,
-    new_start: i64,
-    deleted: i64,
-    inserted: i64,
-    end: i64,
+    old_start: u32,
+    new_start: u32,
+    deleted: u32,
+    inserted: u32,
+    end: u32,
+}
+
+fn patch(old_start: i64, new_start: i64, deleted: i64, inserted: i64, end: i64) -> Patch {
+    Patch { old_start as u32, new_start as u32, deleted as u32, inserted as u32, end as u32 }
 }
 
 struct Step { first: i64, end: i64 }
@@ -26,7 +32,7 @@ fn append_patch(out: Batch&, x: i64, z: i64, old: const u8[:], fresh: const u8[:
     out.data.append(old);
     let b = out.data.len;
     out.data.append(fresh);
-    out.patches.push(Patch { old_start:x, new_start:z, deleted:a, inserted:b, end:out.data.len });
+    out.patches.push(patch(x, z, a, b, out.data.len));
 }
 
 // Scan the common intermediate text Y of A : X -> Y and B : Y -> Z.

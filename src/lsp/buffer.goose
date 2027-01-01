@@ -86,20 +86,24 @@ fn copy_snapshot() {
     buffer.copied = true;
 }
 
-inline fn live_byte(at: i64) -> u8 { hx::text_between(hx::live, at, at+1)[0] }
-
-fn live_boundary(at: i64) -> bool {
-    let first = max(0, at-1);
-    lsp::valid_boundary(hx::text_between(hx::live, first, min(hx::live.size, at+1)), at-first)
+inline fn live_byte(at: i64) -> u8 {
+    if at < hx::live.front { hx::live.bytes[hx::live.start+at] } else { hx::text_between(hx::live, at, at+1)[0] }
 }
 
-// lsp::valid_boundary in the snapshot, next to pending change I.
+// As lsp::valid_boundary.
+inline fn splits(before: u8, ch: u8) -> bool { (ch & 192) == 128 || (ch == '\n' && before == '\r') }
+
+fn live_boundary(at: i64) -> bool {
+    at == 0 || at == hx::live.size || !splits(live_byte(at-1), live_byte(at))
+}
+
+// The same in the snapshot, next to pending change I.
 fn snapshot_boundary(i: i64, at: i64) -> bool {
     if at == 0 || at == buffer.length { return true; }
     let h = pending_changes[i];
     let ch = if at < h.end { removed[removed_at[i]+at-h.start] } else { live_byte(h.b+at-h.end) };
     let before = if at > h.start { removed[removed_at[i]+at-h.start-1] } else { live_byte(h.a-1) };
-    (ch & 192) != 128 && (ch != '\n' || before != '\r')
+    !splits(before, ch)
 }
 
 fn revision() -> i64 {
@@ -178,7 +182,7 @@ fn keep_removed(changes: const diff::Change[:]) {
 
 fn record_step(length: i64, t: const hx::Transaction&) {
     if steps_lost { return; }
-    if edit_steps.len == MAX_STEPS || step_data.len+t.data.len > MAX_REMOVED {
+    if !annotated(buffer.path) || edit_steps.len == MAX_STEPS || step_data.len+t.data.len > MAX_REMOVED {
         forget_steps();
         steps_lost = true;
         return;

@@ -12,6 +12,7 @@ esac
 page=65536
 limit=$(((( size << shift) + page - 1) / page * page))
 [ "$limit" -lt $((page * 2)) ] || limit=$((limit - page))
+[ "$limit" -le 4294967295 ] || { echo "STACK_RESERVE can be at most 4G" >&2; exit 1; }
 # Some tests run make too, at the same time.
 tmp=$target.$$
 mkdir -p "$(dirname -- "$target")"

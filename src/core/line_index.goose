@@ -90,38 +90,47 @@ fn shift_line_chunks<F>(t: const Transaction&) -> bool {
 
 // Rebuild just the runs touched by a multi-edit. Edits are sorted in
 // old coordinates by prepare(). An insertion at a boundary belongs to
-// the following chunk, except for an insertion at EOF.
+// the following chunk, except for an insertion at EOF. What only got
+// insertions needs no new count.
 fn replace_line_chunks<F>(t: const Transaction&) {
     var out: LineBoundary[>..] = [];
     var edit = 0;
     var shift = 0;
     var i = 0;
+    let breaks = count_newlines(t.data) > 0;
     while i < line_boundaries.len {
         let old = line_boundary(i);
         let last = i+1 == line_boundaries.len;
         let before = before_chunk(i);
-        let fresh = previous_boundary(out,out.len);
+        let fresh = previous_boundary(out, out.len);
         if edit == t.edits.len || t.edits[edit].start > old.past ||
            (t.edits[edit].start == old.past && !last) {
-            out.push(LineBoundary { past:old.past+shift,rows:fresh.rows+old.rows-before.rows });
-            i += 1;
+            out.push(LineBoundary { past: old.past+shift, rows: fresh.rows+old.rows-before.rows });
+            i++;
             continue;
         }
         var end = before.past;
         var past = old.past;
+        var inserted = 0;
+        var removed = false;
         while i < line_boundaries.len {
             past = line_boundary(i).past;
-            i += 1;
+            i++;
             while edit < t.edits.len {
                 let op = t.edits[edit];
                 if op.start > past || (op.start == past && i < line_boundaries.len) { break; }
+                if breaks { inserted += count_newlines(t.data[op.a..op.b]); }
+                if op.end > op.start { removed = true; }
                 shift += (op.b-op.a)-(op.end-op.start);
-                end = max(end,op.end);
-                edit += 1;
+                end = max(end, op.end);
+                edit++;
             }
             if past >= end && past+shift-fresh.past >= LINE_CHUNK/2 { break; }
         }
-        append_boundaries(out, past+shift) { a, b => F(a, b) };
+        if !removed && past+shift-fresh.past <= 2*LINE_CHUNK {
+            let rows = line_boundary(i-1).rows-before.rows+inserted;
+            out.push(LineBoundary { past: past+shift, rows: fresh.rows+rows });
+        } else { append_boundaries(out, past+shift) { a, b => F(a, b) }; }
     }
     line_origin = LineBoundary {};
     line_boundaries.clear();

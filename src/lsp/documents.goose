@@ -128,13 +128,54 @@ fn track_words(index: i64, old: const u8[:], fresh: const u8[:], edits: const di
 // whatever a cut splits is either the same on both sides or longer than
 // the longest word. The texts can then be taken as wholes.
 let WORD_CONTEXT = 4096;
+// Copying this much is as fast as looking for the end of a word.
+let WORD_GAP = 256;
+
+// No word and no character crosses a place between a space and ASCII text.
+inline fn word_cut(text: const u8[:], at: i64) -> bool {
+    text[at-1] <= ' ' && text[at] < 128 && text[at-1] != '\r'
+}
+
+// A word that reaches across this many ASCII bytes is too long as well.
+let LONG_WORD = word_index::MAX_WORD_LEN+2;
+
+fn context_start(at: i64) -> i64 {
+    let first = max(0, at-WORD_CONTEXT);
+    let text = hx::text_between(hx::live, first, at);
+    var run = 0;
+    for i in 1..text.len {
+        let p = text.len-i;
+        if word_cut(text, p) { return first+p; }
+        run = if text[p] < 128 { run+1 } else { 0 };
+        if run > LONG_WORD { return first+p+1; }
+    }
+    live_floor(first)
+}
+
+fn context_end(at: i64, limit: i64) -> i64 {
+    let past = min(limit, at+WORD_CONTEXT);
+    let text = hx::text_between(hx::live, at, past);
+    var run = 0;
+    for p in 1..text.len {
+        if word_cut(text, p) { return at+p; }
+        run = if text[p-1] < 128 { run+1 } else { 0 };
+        if run > LONG_WORD { return at+p-1; }
+    }
+    live_floor(past)
+}
+
+fn live_floor(at: i64) -> i64 {
+    var p = at;
+    while p > 0 && p < hx::live.size && (live_byte(p) & 192) == 128 { p--; }
+    p
+}
 
 fn edit_context(old: u8[>..]&, fresh: u8[>..]&, edits: diff::Change[>..]&) {
     var at = 0;
     for h, i in current_changes {
-        let first = max(at, live_floor(h.a-WORD_CONTEXT));
         let next = if i+1 < current_changes.len { current_changes[i+1].a } else { hx::live.size };
-        let past = live_floor(min(next, h.b+WORD_CONTEXT));
+        let first = if h.a-at <= WORD_GAP { at } else { max(at, context_start(h.a)) };
+        let past = if next-h.b <= WORD_GAP { next } else { context_end(h.b, next) };
         let start = old.len+h.a-first;
         let a = fresh.len+h.a-first;
         hx::append_range(hx::live, first, past, fresh);
@@ -144,11 +185,6 @@ fn edit_context(old: u8[>..]&, fresh: u8[>..]&, edits: diff::Change[>..]&) {
         old.append(fresh[a+h.b-h.a..]);
         at = past;
     }
-}
-
-fn live_floor(at: i64) -> i64 {
-    let first = max(0, at-3);
-    first+hx::floor_char(hx::text_between(hx::live, first, min(hx::live.size, max(0, at)+1)), at-first)
 }
 
 fn track_edit(index: i64, text: const u8[:]) {

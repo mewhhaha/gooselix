@@ -104,10 +104,7 @@ fn record<F>(h: History&, branch: Branch&, ranges: const Range[:], primary: i64,
         F(op.start, op.end);
         let new_pos = h.data.len;
         h.data.append(t.data[op.a..op.b]);
-        h.patches.push(Patch {
-            old_start:op.start, new_start:op.start+offset,
-            deleted:old_pos, inserted:new_pos, end:h.data.len,
-        });
+        h.patches.push(patch(op.start, op.start+offset, old_pos, new_pos, h.data.len));
         offset += op.b-op.a-(op.end-op.start);
     }
     h.steps.push(Step { first:first, end:h.patches.len });
@@ -125,8 +122,7 @@ fn replace_steps(h: History&, revision: i64, batch: const Batch&) {
     h.data.pop_n(h.data.len-pos);
     h.data.append(batch.data);
     for p in batch.patches {
-        h.patches.push(Patch { old_start:p.old_start, new_start:p.new_start,
-            deleted:pos+p.deleted, inserted:pos+p.inserted, end:pos+p.end });
+        h.patches.push(patch(p.old_start, p.new_start, pos+p.deleted, pos+p.inserted, pos+p.end));
     }
     h.steps.push(Step { first:base,end:h.patches.len });
     h.revisions[revision].end = h.steps.len;
@@ -222,10 +218,11 @@ fn committed_byte(h: const History&, step: Step, text: const u8[:],
         } else {
             let p = h.patches[i];
             let start = p.deleted+c.previous-p.old_start;
-            let end = min(p.inserted,start+target-c.previous);
+            let inserted: i64 = p.inserted;
+            let end = min(inserted, start+target-c.previous);
             ordinal += utf8_length(h.data[start..end]);
             c.previous += end-start;
-            if end == p.inserted {
+            if end == inserted {
                 c.patch++;
                 c.current = p.new_start+p.end-p.inserted;
             }
