@@ -345,8 +345,8 @@ fn advance_revision(e: Editor&) { e.revision = fresh_revision(); }
 fn init(e: Editor&) {
     let _ = path::working_dir(e.cwd);
     path::workspace(e.cwd,e.root);
-    svc::detach_text(hx::live_text());
-    hx::load_window(hx::live.bytes,hx::live.window,"",unix::document_limit());
+    svc::detach_text();
+    hx::load_text(hx::live, "", unix::document_limit());
     // Match the fork's TestBackend for commands run without a terminal.
     // The first real frame replaces this rectangle with the tty dimensions.
     tui::resize(e.tree,tui::screen(120,150));
@@ -438,7 +438,7 @@ fn checkpoint(e: Editor&) {
     let id = e.docs[e.doc].branch.current;
     hx::checkpoint(e.history,e.docs[e.doc].branch,e.ranges,e.primary);
     if id == e.docs[e.doc].branch.current {
-        map_committed(e.jumps,e.doc,e.history,id,active_text(e));
+        map_committed(e.jumps, e.doc, e.history, id);
     }
 }
 
@@ -582,8 +582,8 @@ fn activate(e: Editor&, view: i64, doc: i64) {
     let old = e.doc;
     if old != doc {
         if old >= 0 && e.docs[old].active { store_text(e.docs[..],old,active_text(e)); }
-        svc::detach_text(active_text(e));
-        hx::load_window(hx::live.bytes,hx::live.window,stored_text(e.docs[doc]),unix::document_limit());
+        svc::detach_text();
+        hx::load_text(hx::live, stored_text(e.docs[doc]), unix::document_limit());
         release_text(e.docs[doc]);
         e.restore_cursor = false;
     }
@@ -747,7 +747,7 @@ fn selection_limit() -> i64 { unix::document_limit()/32 }
 
 fn edit_budget(e: const Editor&, insert_only: bool) -> hx::EditBudget {
     let limit = unix::document_limit();
-    let space = limit-e.reserved_bytes+e.docs[e.doc].reserved_bytes-active_text(e).len;
+    let space = limit-e.reserved_bytes+e.docs[e.doc].reserved_bytes-hx::live.size;
     return hx::EditBudget {
         bytes: if insert_only { max(0,space) } else { limit },
         history: max(0,limit-e.history.data.len),
@@ -778,7 +778,7 @@ fn history_fits(e: const Editor&, t: const hx::Transaction&) -> bool {
     var ranges: hx::Range[>..] = [];
     var primary = e.primary;
     if t.selection.len > 0 { ranges.append(t.selection); }
-    else { ranges.append(e.ranges); hx::map_ranges(active_text(e),t,ranges[..]); }
+    else { ranges.append(e.ranges); hx::map_ranges(active_text(e), t, ranges[..]); }
     hx::normalize(ranges,primary);
     return ranges.len <= available;
 }
@@ -786,42 +786,48 @@ fn history_fits(e: const Editor&, t: const hx::Transaction&) -> bool {
 fn apply(e: Editor&, t: hx::Transaction&) -> bool {
     if t.failure != hx::EditFailure.None { return edit_failure(e,t.failure); }
     if t.edits.len == 0 && t.selection.len == 0 { return true; }
-    if !hx::prepare(t,active_text(e).len) {
-        fail(e,"Overlapping or invalid edits");
+    if !hx::prepare(t, hx::live.size) {
+        fail(e, "Overlapping or invalid edits");
         return false;
     }
-    let growth = max(0,active_text(e).len+t.offset-e.docs[e.doc].reserved_bytes);
-    if growth > unix::document_limit()-e.reserved_bytes {
-        return edit_failure(e,hx::EditFailure.Document);
-    }
+    let doc .= e.docs[e.doc];
+    let old_size = hx::live.size;
+    let size = old_size+t.offset;
+    let growth = max(0, size-doc.reserved_bytes);
+    if growth > unix::document_limit()-e.reserved_bytes { return edit_failure(e, hx::EditFailure.Document); }
     // Every recorded patch stores both the removed and inserted bytes.
-    if e.history.data.len + 2*t.data.len - t.offset > unix::document_limit() || !history_fits(e,t) {
-        return edit_failure(e,hx::EditFailure.History);
+    if e.history.data.len+2*t.data.len-t.offset > unix::document_limit() || !history_fits(e, t) {
+        return edit_failure(e, hx::EditFailure.History);
     }
     e.reserved_bytes += growth;
-    e.docs[e.doc].reserved_bytes += growth;
-    let before = e.docs[e.doc].revision;
-    let old_size = active_text(e).len;
-    if t.edits.len > 0 {
-        hx::record(e.history,e.docs[e.doc].branch,active_text(e),e.ranges,e.primary,t);
-        hx::finish_cancelled(e.history,e.docs[e.doc].branch);
-        map_view_positions(e.tree,e.views,e.doc,active_text(e),t,before);
-        tui::map_annotations(e.doc,before,active_text(e),t);
-        map_panes(e.views,e.tree.focus,e.doc,active_text(e),t,true);
-        changed(e);
-        svc::record_change(active_text(e),t);
+    doc.reserved_bytes += growth;
+    if t.edits.len == 0 {
+        let old = hx::Replaced { "" };
+        hx::select_after(old, t, e.ranges, e.primary);
+        hx::ensure_invariants(hx::live, e.ranges, e.primary);
+        return true;
     }
-    hx::live.window.limit = unix::document_limit();
-    hx::apply_window(hx::live.bytes,hx::live.window,e.ranges,e.primary,t);
-    if t.edits.len > 0 {
-        hx::update_lines(active_text(e),t,before,e.docs[e.doc].revision);
-        ts::advance_document(before,e.docs[e.doc].revision,old_size,active_text(e).len,
-                             t.edits[0].start,old_size-t.edits[t.edits.len-1].end);
-        tui::advance_wraps(t.edits[0].start,before,e.docs[e.doc].revision);
-        tui::advance_annotations(e.doc,before,e.docs[e.doc].revision);
-        finish_view_positions(e.tree,e.views,e.doc,active_text(e),e.docs[e.doc].revision);
-        map_panes(e.views,e.tree.focus,e.doc,active_text(e),t,false);
-    }
+    let before = doc.revision;
+    let focus = e.tree.focus;
+    hx::record(e.history, doc.branch, hx::live, e.ranges, e.primary, t);
+    var starts: i64[>..] = [];
+    hx::replaced_starts(e.history, starts);
+    let old = hx::Replaced { e.history.data, starts };
+    map_view_positions(e.tree, e.views, e.doc, old, t, before);
+    tui::map_annotations(e.doc, before, old, t);
+    each_pane(e.views, focus, e.doc) { s => hx::map_ranges(old, t, stored_ranges(s)); };
+    hx::select_after(old, t, e.ranges, e.primary);
+    hx::finish_cancelled(e.history, doc.branch);
+    changed(e);
+    svc::record_change(t);
+    hx::apply_text(hx::live, t);
+    hx::ensure_invariants(hx::live, e.ranges, e.primary);
+    hx::update_lines(hx::live, t, before, e.revision);
+    ts::advance_document(before, e.revision, old_size, size, t.edits[0].start, old_size-t.edits[t.edits.len-1].end);
+    tui::advance_wraps(t.edits[0].start, before, e.revision);
+    tui::advance_annotations(e.doc, before, e.revision);
+    finish_view_positions(e.tree, e.views, e.doc, e.revision);
+    each_pane(e.views, focus, e.doc) { s => align_state(s); };
     return true;
 }
 
@@ -832,39 +838,44 @@ fn travel(e: Editor&, delta: i64, chronological: bool = false, by_time: bool = f
         return;
     }
     checkpoint(e);
-    let old = e.docs[e.doc].revision;
-    let old_size = active_text(e).len;
+    let first_revision = e.docs[e.doc].revision;
+    let old_size = hx::live.size;
     var first = old_size;
     var tail = old_size;
-    var current = old;
-    let moved,complete = hx::travel_window(e.history,e.docs[e.doc].branch,hx::live.bytes,hx::live.window,e.ranges,e.primary,delta,chronological,by_time) {
-        src,t,before =>
-            if before {
-                if t.edits.len > 0 {
-                    first = min(first,t.edits[0].start);
-                    tail = min(tail,src.len-t.edits[t.edits.len-1].end);
-                }
-                map_view_positions(e.tree,e.views,e.doc,src,t,current);
-                tui::map_annotations(e.doc,current,src,t);
-                svc::record_change(src,t);
-            } else {
-                // Keep one document event for the whole command, with the
-                // correct index and anchors at every intermediate revision.
-                let next = fresh_revision();
-                hx::update_lines(src,t,current,next);
-                tui::advance_annotations(e.doc,current,next);
-                current = next;
+    var current = first_revision;
+    let focus = e.tree.focus;
+    let moved, complete = hx::travel_steps(e.history, e.docs[e.doc].branch, hx::live, e.ranges, e.primary,
+                                           delta, chronological, by_time) { t, starts, before =>
+        if before {
+            let old = hx::Replaced { e.history.data, starts };
+            if t.edits.len > 0 {
+                first = min(first, t.edits[0].start);
+                tail = min(tail, hx::live.size-t.edits[t.edits.len-1].end);
             }
-            map_views(e.views,e.jumps,e.tree.focus,e.doc,src,t,before)
+            map_view_positions(e.tree, e.views, e.doc, old, t, current);
+            tui::map_annotations(e.doc, current, old, t);
+            svc::record_change(t);
+            each_pane(e.views, focus, e.doc) { s => hx::map_ranges(old, t, stored_ranges(s)); };
+            each_jump(e.jumps, e.doc) { s => hx::map_ranges(old, t, stored_ranges(s)); };
+        } else {
+            // Keep one document event for the whole command, with the
+            // correct index and anchors at every intermediate revision.
+            let next = fresh_revision();
+            hx::update_lines(hx::live, t, current, next);
+            tui::advance_annotations(e.doc, current, next);
+            current = next;
+            each_pane(e.views, focus, e.doc) { s => align_state(s); };
+            each_jump(e.jumps, e.doc) { s => align_state(s); };
+        }
     };
     if !moved || (require_all && !complete) {
-        message(e,if delta < 0 { "Already at oldest change" } else { "Already at newest change" });
+        message(e, if delta < 0 { "Already at oldest change" } else { "Already at newest change" });
         if !moved { return; }
     }
-    changed(e,current);
-    ts::advance_document(old,e.docs[e.doc].revision,old_size,active_text(e).len,first,tail);
-    tui::advance_wraps(first,old,e.docs[e.doc].revision);
-    finish_view_positions(e.tree,e.views,e.doc,active_text(e),e.docs[e.doc].revision);
+    changed(e, current);
+    ts::advance_document(first_revision, current, old_size, hx::live.size, first, tail);
+    tui::advance_wraps(first, first_revision, current);
+    finish_view_positions(e.tree, e.views, e.doc, current);
 }
 
 fn push_jump(e: Editor&) {

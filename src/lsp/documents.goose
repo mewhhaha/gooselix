@@ -129,23 +129,26 @@ fn track_words(index: i64, old: const u8[:], fresh: const u8[:], edits: const di
 // the longest word. The texts can then be taken as wholes.
 let WORD_CONTEXT = 4096;
 
-fn edit_context(text: const u8[:], old: u8[>..]&, fresh: u8[>..]&, edits: diff::Change[>..]&) {
+fn edit_context(old: u8[>..]&, fresh: u8[>..]&, edits: diff::Change[>..]&) {
     var at = 0;
-    for h,i in current_changes {
-        let first = max(at,hx::floor_char(text,h.a-WORD_CONTEXT));
-        let next = if i+1 < current_changes.len { current_changes[i+1].a } else { text.len };
-        let past = hx::floor_char(text,min(next,h.b+WORD_CONTEXT));
-        old.append(text[first..h.a]);
-        fresh.append(text[first..h.a]);
-        let start = old.len;
-        let a = fresh.len;
+    for h, i in current_changes {
+        let first = max(at, live_floor(h.a-WORD_CONTEXT));
+        let next = if i+1 < current_changes.len { current_changes[i+1].a } else { hx::live.size };
+        let past = live_floor(min(next, h.b+WORD_CONTEXT));
+        let start = old.len+h.a-first;
+        let a = fresh.len+h.a-first;
+        hx::append_range(hx::live, first, past, fresh);
+        old.append(fresh[a-h.a+first..a]);
         old.append(removed_bytes(i));
-        fresh.append(text[h.a..h.b]);
-        edits.push(diff::Change { start, old.len, a, fresh.len });
-        old.append(text[h.b..past]);
-        fresh.append(text[h.b..past]);
+        edits.push(diff::Change { start, old.len, a, a+h.b-h.a });
+        old.append(fresh[a+h.b-h.a..]);
         at = past;
     }
+}
+
+fn live_floor(at: i64) -> i64 {
+    let first = max(0, at-3);
+    first+hx::floor_char(hx::text_between(hx::live, first, min(hx::live.size, max(0, at)+1)), at-first)
 }
 
 fn track_edit(index: i64, text: const u8[:]) {
@@ -153,7 +156,7 @@ fn track_edit(index: i64, text: const u8[:]) {
     var old: u8[>..] = [];
     var fresh: u8[>..] = [];
     var edits: diff::Change[>..] = [];
-    edit_context(text,old,fresh,edits);
+    edit_context(old, fresh, edits);
     track_words(index,old,fresh,edits);
 }
 

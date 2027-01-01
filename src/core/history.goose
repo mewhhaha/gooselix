@@ -6,6 +6,7 @@ import os;
 import core.chars;
 import core.transaction;
 import core.history.compose;
+import core.live_text;
 import core.selection;
 
 struct State {
@@ -66,10 +67,21 @@ fn restore(h: const History&, s: State, ranges: Range[>..]&, primary: i64&) {
     primary = s.primary;
 }
 
-// Record each constituent transaction of the current edit. Finishing an
-// insert, changing views or pressing Ctrl-s commits all these steps at once.
+// Record each constituent transaction of the current edit, before it is
+// applied. Finishing an insert, changing views or pressing Ctrl-s commits all
+// these steps at once.
 fn record(h: History&, branch: Branch&, text: const u8[:], ranges: const Range[:],
           primary: i64, t: const Transaction&) {
+    record(h, branch, ranges, primary, t) { a, b => h.data.append(text[a..b]); };
+}
+
+fn record(h: History&, branch: Branch&, d: const LiveText&, ranges: const Range[:],
+          primary: i64, t: const Transaction&) {
+    record(h, branch, ranges, primary, t) { a, b => append_range(d, a, b, h.data); };
+}
+
+// F appends the bytes between two places of the text to the data.
+fn record<F>(h: History&, branch: Branch&, ranges: const Range[:], primary: i64, t: const Transaction&) {
     if t.edits.len == 0 { return; }
     if !branch.pending {
         let id = h.revisions.len;
@@ -89,7 +101,7 @@ fn record(h: History&, branch: Branch&, text: const u8[:], ranges: const Range[:
     var offset = 0;
     for op in t.edits {
         let old_pos = h.data.len;
-        h.data.append(text[op.start..op.end]);
+        F(op.start, op.end);
         let new_pos = h.data.len;
         h.data.append(t.data[op.a..op.b]);
         h.patches.push(Patch {
@@ -268,28 +280,37 @@ fn last_edit_pos(h: History&, branch: Branch, text: const u8[:]) -> i64 {
     return pos;
 }
 
-fn replay<F>(h: const History&, id: i64, reverse: bool, text: u8[>..]&, w: TextWindow&,
-          ranges: Range[>..]&, primary: i64&) {
+// Where the latest step keeps the bytes that it replaced.
+fn replaced_starts(h: const History&, starts: i64[>..]&) {
+    let step = h.steps[h.steps.len-1];
+    for patch in h.patches[step.first..step.end] { starts.push(patch.deleted); }
+}
+
+fn replay<T, F>(h: const History&, id: i64, reverse: bool, text: T&, ranges: Range[>..]&, primary: i64&) {
     let revision = h.revisions[id];
     var t = Transaction {};
+    var starts: i64[>..] = [];
     for index in revision.end-revision.first {
         let step = h.steps[if reverse { revision.end-1-index } else { revision.first+index }];
         reset(t);
+        starts.clear();
         for patch in h.patches[step.first..step.end] {
             let removed = patch.inserted-patch.deleted;
             let added = patch.end-patch.inserted;
             if reverse {
-                change(t,patch.new_start,patch.new_start+added,h.data[patch.deleted..patch.inserted]);
+                change(t, patch.new_start, patch.new_start+added, h.data[patch.deleted..patch.inserted]);
+                starts.push(patch.inserted);
             } else {
-                change(t,patch.old_start,patch.old_start+removed,h.data[patch.inserted..patch.end]);
+                change(t, patch.old_start, patch.old_start+removed, h.data[patch.inserted..patch.end]);
+                starts.push(patch.deleted);
             }
         }
-        F(text[w.start..],t,true);
-        apply_in_window(text,w,t);
-        F(text[w.start..],t,false);
+        F(t, starts, true);
+        apply_text(text, t);
+        F(t, starts, false);
     }
-    restore(h,if reverse { revision.before } else { revision.after },ranges,primary);
-    ensure_invariants(text[w.start..],ranges,primary);
+    restore(h, if reverse { revision.before } else { revision.after }, ranges, primary);
+    ensure_invariants(text, ranges, primary);
 }
 
 fn target_revision(h: const History&, b: Branch, delta: i64, chronological: bool, by_time: bool) -> i64, bool {
@@ -318,13 +339,15 @@ fn target_revision(h: const History&, b: Branch, delta: i64, chronological: bool
 // Document::undo_redo_impl applies every available revision, then
 // reports whether the requested count was met. Keep these two results
 // separate so a partial undo still refreshes the editor and its views.
-fn travel_window<F>(h: History&, b: Branch&, text: u8[>..]&, w: TextWindow&, ranges: Range[>..]&, primary: i64&,
-          delta: i64, chronological: bool = false, by_time: bool = false) -> bool, bool {
-    if delta == 0 { return false,true; }
-    if delta > 0 && b.pending { return false,false; }
-    checkpoint(h,b,ranges,primary);
-    let goal,complete = target_revision(h,b,delta,chronological,by_time);
-    if b.current == goal { return false,false; }
+// F sees each transaction before and after it is applied to TEXT, and where
+// the history has the bytes that each edit replaces.
+fn travel_steps<T, F>(h: History&, b: Branch&, text: T&, ranges: Range[>..]&, primary: i64&,
+                      delta: i64, chronological: bool = false, by_time: bool = false) -> bool, bool {
+    if delta == 0 { return false, true; }
+    if delta > 0 && b.pending { return false, false; }
+    checkpoint(h, b, ranges, primary);
+    let goal, complete = target_revision(h, b, delta, chronological, by_time);
+    if b.current == goal { return false, false; }
     // A parent is always older than its children. Step the newer side up
     // until the two walks meet, reversing only the path to the destination.
     var up = b.current;
@@ -332,7 +355,7 @@ fn travel_window<F>(h: History&, b: Branch&, text: u8[>..]&, w: TextWindow&, ran
     var path: i64[>..] = [];
     while up != down {
         if up > down {
-            replay(h,up,true,text,w,ranges,primary) { src,t,before => F(src,t,before) };
+            replay(h, up, true, text, ranges, primary) { t, starts, before => F(t, starts, before) };
             up = h.revisions[up].parent;
         } else {
             path.push(down);
@@ -340,31 +363,16 @@ fn travel_window<F>(h: History&, b: Branch&, text: u8[>..]&, w: TextWindow&, ran
         }
     }
     while path.len > 0 {
-        replay(h,path.pop(),false,text,w,ranges,primary) { src,t,before => F(src,t,before) };
+        replay(h, path.pop(), false, text, ranges, primary) { t, starts, before => F(t, starts, before) };
     }
     b.current = goal;
-    return true,complete;
-}
-
-fn travel_steps_mapped<F>(h: History&, b: Branch&, text: u8[>..]&, ranges: Range[>..]&, primary: i64&,
-          delta: i64, chronological: bool = false, by_time: bool = false) -> bool, bool {
-    var w = TextWindow {};
-    return travel_window(h,b,text,w,ranges,primary,delta,chronological,by_time) {
-        src,t,before => F(src,t,before)
-    };
-}
-
-fn travel_mapped<F>(h: History&, b: Branch&, text: u8[>..]&, ranges: Range[>..]&, primary: i64&,
-          delta: i64, chronological: bool = false, by_time: bool = false) -> bool {
-    let moved,_ = travel_steps_mapped(h,b,text,ranges,primary,delta,chronological,by_time) {
-        src,t,before => F(src,t,before)
-    };
-    return moved;
+    return true, complete;
 }
 
 fn travel(h: History&, b: Branch&, text: u8[>..]&, ranges: Range[>..]&, primary: i64&,
           delta: i64, chronological: bool = false, by_time: bool = false) -> bool {
-    return travel_mapped(h,b,text,ranges,primary,delta,chronological,by_time) { src,t,before => };
+    let moved, _ = travel_steps(h, b, text, ranges, primary, delta, chronological, by_time) { t, starts, before => };
+    moved
 }
 
 // UndoKind::from_str. Plain numbers count revisions. Validate the entire

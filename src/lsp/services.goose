@@ -142,7 +142,8 @@ fn send_edits() {
     }
 }
 
-fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const u8[:],
+// With LIVE, the text is the editor's own and TEXT is not used.
+fn sync(file: const u8[:], given: const u8[:], language: const u8[:], cwd: const u8[:],
         encoding_name: const u8[:] = "", editor_revision: i64 = -1, owner: i64 = -1, number: i64 = -1, live: bool = false) {
     if cwd != buffer.cwd {
         buffer.cwd.clear();
@@ -160,11 +161,13 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
     }
     // An edit that leaves the text alone still counts for the servers.
     let counted = !switched && foreground >= 0 && number >= 0 && number != documents[foreground].number;
-    if !switched && !counted && unchanged(text,live) {
+    if !switched && !counted && (if live { live_unchanged() } else { unchanged(given) }) {
         buffer.editor_revision = editor_revision;
-        take_text(text,live);
+        take_text(given, live);
         return;
     }
+    var text = given;
+    if live && switched { text = hx::live_text(); }
     var mapped = false;
     if switched {
         cancel_signature();
@@ -174,13 +177,16 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
             if active_scratch >= 0 { release_document(active_scratch); }
             else { closed(buffer.path); }
         }
-        begin_transaction(text, true);
+        begin_transaction(true);
         let index = document_index(file);
         let policy = policy_changed(index, trusted, servers_allowed);
         if policy { closed(file, true); } else { change_directory(index, cwd); }
     } else {
         send_edits();
-        begin_transaction(text, false);
+        begin_transaction(false);
+        // Usually the changes alone say enough.
+        if live && (current_changes.len == 0 || snippet::running(active) ||
+                    (annotated(buffer.path) && edit_steps.len == 0)) { text = hx::live_text(); }
         if tracks_words(word_document()) { track_edit(word_document(),text); }
         if annotated(buffer.path) {
             if edit_steps.len > 0 { mapped = map_steps(buffer.path); }
@@ -272,7 +278,7 @@ fn reload_git(file: const u8[:], encoding_name: const u8[:]) {
 
 fn stop() {
     cancel_completion();
-    begin_transaction("", true);
+    begin_transaction(true);
     cancel_saves();
     discard_notices();
     stop_git();

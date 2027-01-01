@@ -54,7 +54,7 @@ var changed_to: i64 = -1;
 inline fn snapshot_text() -> const u8[:] {
     if !buffer.live || buffer.copied { return buffer.copy[..]; }
     if pending_changes.len == 0 { return hx::live_text(); }
-    copy_snapshot(hx::live_text());
+    copy_snapshot();
     return buffer.copy[..];
 }
 
@@ -68,24 +68,30 @@ fn removed_bytes(i: i64) -> const u8[:] {
     removed[a..a+pending_changes[i].end-pending_changes[i].start]
 }
 
-// TEXT contains the pending changes.
-fn copy_snapshot(text: const u8[:]) {
+fn copy_snapshot() {
     var at = 0;
-    for h,i in pending_changes {
-        buffer.copy.append(text[at..h.a]);
+    for h, i in pending_changes {
+        hx::append_range(hx::live, at, h.a, buffer.copy);
         buffer.copy.append(removed_bytes(i));
         at = h.b;
     }
-    buffer.copy.append(text[at..]);
+    hx::append_range(hx::live, at, hx::live.size, buffer.copy);
     buffer.copied = true;
 }
 
+inline fn live_byte(at: i64) -> u8 { hx::text_between(hx::live, at, at+1)[0] }
+
+fn live_boundary(at: i64) -> bool {
+    let first = max(0, at-1);
+    lsp::valid_boundary(hx::text_between(hx::live, first, min(hx::live.size, at+1)), at-first)
+}
+
 // lsp::valid_boundary in the snapshot, next to pending change I.
-fn snapshot_boundary(text: const u8[:], i: i64, at: i64) -> bool {
+fn snapshot_boundary(i: i64, at: i64) -> bool {
     if at == 0 || at == buffer.length { return true; }
     let h = pending_changes[i];
-    let ch = if at < h.end { removed[removed_at[i]+at-h.start] } else { text[h.b+at-h.end] };
-    let before = if at > h.start { removed[removed_at[i]+at-h.start-1] } else { text[h.a-1] };
+    let ch = if at < h.end { removed[removed_at[i]+at-h.start] } else { live_byte(h.b+at-h.end) };
+    let before = if at > h.start { removed[removed_at[i]+at-h.start-1] } else { live_byte(h.a-1) };
     (ch & 192) != 128 && (ch != '\n' || before != '\r')
 }
 
@@ -130,9 +136,9 @@ fn compose_history(prior: const diff::Change[:], edits: const hx::Edit[:], out: 
     }
 }
 
-// Keep the bytes that CHANGES remove from the snapshot. TEXT contains
-// the pending changes, which the new ones extend.
-fn keep_removed(text: const u8[:], changes: const diff::Change[:]) {
+// Keep the bytes that CHANGES remove from the snapshot. The editor's text
+// contains the pending changes, which the new ones extend.
+fn keep_removed(changes: const diff::Change[:]) {
     var bytes: u8[>..] = [];
     var starts: i64[>..] = [];
     var j = 0;
@@ -152,7 +158,7 @@ fn keep_removed(text: const u8[:], changes: const diff::Change[:]) {
                 bytes.append(removed_bytes(j)[at-pending_changes[j].start..stop-pending_changes[j].start]);
             } else {
                 if j < pending_changes.len { stop = min(stop,pending_changes[j].start); }
-                bytes.append(text[at+shift..stop+shift]);
+                hx::append_range(hx::live, at+shift, stop+shift, bytes);
             }
             at = stop;
         }
@@ -190,44 +196,50 @@ fn forget_steps() {
 
 // The editor calls this before every change of its text. A command can
 // make many of them before the next sync.
-fn record_change(text: const u8[:], t: const hx::Transaction&) {
+fn record_change(t: const hx::Transaction&) {
     if !buffer.live || buffer.lost || t.edits.len == 0 { return; }
     var merged: diff::Change[>..] = [];
     compose_history(pending_changes,t.edits,merged);
     if merged.len > unix::document_limit()/32 || (pending_changes.len > 0 && removed.len > MAX_REMOVED) {
-        if !buffer.copied { copy_snapshot(text); }
+        if !buffer.copied { copy_snapshot(); }
         pending_changes.clear();
         forget_steps();
         buffer.lost = true;
         return;
     }
-    keep_removed(text,merged);
+    keep_removed(merged);
     pending_changes.clear();
     pending_changes.append(merged);
-    record_step(text.len,t);
+    record_step(hx::live.size, t);
 }
 
-// The editor calls this before another document takes the place of TEXT.
-fn detach_text(text: const u8[:]) {
+// The editor calls this before another document takes the place of its text.
+fn detach_text() {
     if !buffer.live { return; }
-    if !buffer.copied { copy_snapshot(text); }
+    if !buffer.copied { copy_snapshot(); }
     buffer.live = false;
 }
 
 // A protocol position cannot point into a CRLF. An edit that splits or
 // joins one is found again by comparing the texts.
-fn valid_changes(text: const u8[:]) -> bool {
+fn valid_changes() -> bool {
     if !buffer.live || buffer.lost || pending_changes.len == 0 { return false; }
     for h,i in pending_changes {
-        if !snapshot_boundary(text,i,h.start) || !snapshot_boundary(text,i,h.end) ||
-           !lsp::valid_boundary(text,h.a) || !lsp::valid_boundary(text,h.b) { return false; }
+        if !snapshot_boundary(i, h.start) || !snapshot_boundary(i, h.end) ||
+           !live_boundary(h.a) || !live_boundary(h.b) { return false; }
     }
     true
 }
 
-fn unchanged(text: const u8[:], live: bool) -> bool {
-    if buffer.length != text.len { return false; }
-    if !live || !buffer.live || buffer.lost { return hx::same_text(snapshot_text(),text); }
+fn unchanged(text: const u8[:]) -> bool {
+    buffer.length == text.len && hx::same_text(snapshot_text(), text)
+}
+
+fn live_unchanged() -> bool {
+    if buffer.length != hx::live.size { return false; }
+    if buffer.live && pending_changes.len == 0 && !buffer.lost { return true; }
+    let text = hx::live_text();
+    if !buffer.live || buffer.lost { return hx::same_text(snapshot_text(), text); }
     var at = 0;
     var shift = 0;
     for h,i in pending_changes {
@@ -277,7 +289,7 @@ fn follow_rows(changes: const diff::Change[:]) {
     buffer.rows_behind = true;
 }
 
-// The snapshot becomes TEXT, which is the editor's own if LIVE.
+// The snapshot becomes TEXT, or the editor's own text if LIVE.
 fn take_text(text: const u8[:], live: bool) {
     pending_changes.clear();
     forget_steps();
@@ -288,7 +300,7 @@ fn take_text(text: const u8[:], live: bool) {
     buffer.live = live;
     buffer.copied = false;
     buffer.lost = false;
-    buffer.length = text.len;
+    buffer.length = if live { hx::live.size } else { text.len };
 }
 
 fn refresh_snapshot(text: const u8[:], changes: const diff::Change[:], compact_at: i64 = 0, live: bool = false) {
@@ -297,11 +309,11 @@ fn refresh_snapshot(text: const u8[:], changes: const diff::Change[:], compact_a
     take_text(text,live);
 }
 
-fn begin_transaction(text: const u8[:], switched: bool) {
+fn begin_transaction(switched: bool) {
     current_changes.clear();
     changed_from = -1;
     changed_to = -1;
-    if !switched && valid_changes(text) {
+    if !switched && valid_changes() {
         changed_from = buffer.version;
         current_changes.append(pending_changes);
     }

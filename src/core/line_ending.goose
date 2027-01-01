@@ -68,6 +68,8 @@ inline fn newline_mask(word: u64) -> u64 {
     lanes::zero(word ^ 0x0a0a0a0a0a0a0a0a)
 }
 
+fn count_newlines(text: const u8[:]) -> i64 { count_newlines(text, text.len) }
+
 fn count_newlines(text: const u8[:], pos: i64) -> i64 {
     let end = clamp(pos, 0, text.len);
     var n = 0;
@@ -133,8 +135,9 @@ fn invalidate_lines() {
     line_size = 0;
 }
 
+// TEXT may also be the front of the active text (see live_text.goose).
 fn lines_indexed(size: i64, revision: i64) -> bool {
-    return revision >= 0 && revision == line_revision && size == line_size;
+    revision >= 0 && revision == line_revision && size <= line_size
 }
 
 inline fn line_boundary(i: i64) -> LineBoundary {
@@ -153,13 +156,14 @@ fn previous_boundary(boundaries: const LineBoundary[:], i: i64) -> LineBoundary 
 }
 
 // Split a changed region into nearly equal sized pieces so only the end
-// of the document may have a short final chunk.
-fn append_boundaries(out: LineBoundary[>..]&, text: const u8[:], past: i64) {
+// of the document may have a short final chunk. F counts the line breaks
+// between two bytes.
+fn append_boundaries<F>(out: LineBoundary[>..]&, past: i64) {
     var previous = previous_boundary(out,out.len);
     var parts = (past - previous.past + LINE_CHUNK - 1) / LINE_CHUNK;
     while parts > 0 {
         let n = (past - previous.past) / parts;
-        previous.rows += count_newlines(text[previous.past..previous.past+n],n);
+        previous.rows += F(previous.past, previous.past+n);
         previous.past += n;
         out.push(previous);
         parts -= 1;
@@ -167,10 +171,10 @@ fn append_boundaries(out: LineBoundary[>..]&, text: const u8[:], past: i64) {
 }
 
 fn index_lines(text: const u8[:], revision: i64) {
-    if lines_indexed(text.len,revision) { return; }
+    if lines_indexed(text.len, revision) && text.len == line_size { return; }
     invalidate_lines();
     if revision < 0 { return; }
-    append_boundaries(line_boundaries,text,text.len);
+    append_boundaries(line_boundaries, text.len) { a, b => count_newlines(text[a..b], b-a) };
     line_revision = revision;
     line_size = text.len;
 }
@@ -205,18 +209,24 @@ fn line_count(text: const u8[:], revision: i64 = -1) -> i64 {
 
 fn line_pos(text: const u8[:], row: i64, revision: i64 = -1) -> i64 {
     if row <= 0 { return 0; }
-    if !lines_indexed(text.len,revision) { return nth_newline(text,row); }
+    if !lines_indexed(text.len, revision) { return nth_newline(text, row); }
+    let i = chunk_at_row(row);
+    let b = before_chunk(i);
+    if i == line_boundaries.len || b.past >= text.len { return text.len; }
+    b.past+nth_newline(text[b.past..min(text.len, line_boundary(i).past)], row-b.rows)
+}
+
+// Index of the chunk with the line break before ROW.
+fn chunk_at_row(row: i64) -> i64 {
     var low = 0;
     var high = line_boundaries.len;
     let target = row-line_origin.rows;
     while low < high {
-        let mid = low + (high - low) / 2;
-        if line_boundaries[mid].rows < target { low = mid + 1; }
+        let mid = (low+high)/2;
+        if line_boundaries[mid].rows < target { low = mid+1; }
         else { high = mid; }
     }
-    if low == line_boundaries.len { return text.len; }
-    let b = before_chunk(low);
-    return b.past + nth_newline(text[b.past..line_boundary(low).past],row - b.rows);
+    low
 }
 
 // Keep one of these per command over an immutable document. The interval

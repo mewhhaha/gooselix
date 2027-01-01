@@ -2436,7 +2436,7 @@ fn test_diagnostic_lines() {
     for i in 60 { format(text,"line ",i,if i % 5 == 1 { "\r" } else if i % 5 == 3 { "\r\n\n" } else { "\n" }); }
     svc::set_enabled(false);
     var revision = 5000;
-    hx::load_window(hx::live.bytes, hx::live.window, text, unix::document_limit());
+    hx::load_text(hx::live, text, unix::document_limit());
     svc::sync("/rows.txt", hx::live_text(), "text", "/", "", revision, -1, -1, true);
     diagnostic::clear(svc::diagnostic_records());
     let path = diagnostic::store(svc::diagnostic_records(), "/rows.txt");
@@ -2464,9 +2464,9 @@ fn test_diagnostic_lines() {
             from = end+1;
         }
         if t.edits.len == 0 { continue; }
-        svc::record_change(hx::live_text(), t);
+        svc::record_change(t);
         hx::apply_text(text, t);
-        hx::apply_in_window(hx::live.bytes, hx::live.window, t);
+        hx::apply_text(hx::live, t);
         revision += 1;
         svc::sync("/rows.txt", hx::live_text(), "text", "/", "", revision, -1, -1, true);
         lsp::index_document(text, starts);
@@ -4192,7 +4192,7 @@ fn test_word_context() {
     var text: u8[>..] = [];
     for i in 9000 { format(text, ["alpha", "βήτα", "x", "this_is_a_name", "ábc", "👩‍💻"][rand_int(random, 6)], if i % 97 == 0 { "\n" } else { " " }); }
     for _ in 6000 { text.append("́a"); }
-    hx::load_window(hx::live.bytes, hx::live.window, text, unix::document_limit());
+    hx::load_text(hx::live, text, unix::document_limit());
     svc::refresh_snapshot(hx::live_text(), [], 0, true);
     word_index::adjust(text, 1);
     for round in 200 {
@@ -4206,10 +4206,10 @@ fn test_word_context() {
             if end == text.len { break; }
         }
         if !hx::prepare(t, text.len) { continue; }
-        svc::record_change(hx::live_text(), t);
+        svc::record_change(t);
         hx::apply_text(text, t);
-        hx::apply_in_window(hx::live.bytes, hx::live.window, t);
-        svc::begin_transaction(hx::live_text(), false);
+        hx::apply_text(hx::live, t);
+        svc::begin_transaction(false);
         if svc::current_changes.len > 0 {
             var old: u8[>..] = [];
             var fresh: u8[>..] = [];
@@ -6727,7 +6727,7 @@ fn test_incremental_stream() {
 fn test_transactions() {
     let old = "💡foo\r\nxx😃yy\nlast";
     let text = "💡fooX\nβ\r\n😃👋\nlast!";
-    hx::load_window(hx::live.bytes, hx::live.window, old, unix::document_limit());
+    hx::load_text(hx::live, old, unix::document_limit());
     svc::update_buffer("/source", hx::live_text(), "text", "/", true, [], -1, true);
     var tx = hx::Transaction {};
     hx::change(tx, 4, 7, "fooX\nβ");
@@ -6735,11 +6735,11 @@ fn test_transactions() {
     hx::change(tx, 15, 17, "👋");
     hx::change(tx, 22, 22, "!");
     assert(hx::prepare(tx, old.len));
-    svc::record_change(hx::live_text(), tx);
-    hx::apply_in_window(hx::live.bytes, hx::live.window, tx);
+    svc::record_change(tx);
+    hx::apply_text(hx::live, tx);
     assert(hx::live_text() == text);
     let before = svc::buffer.version;
-    svc::begin_transaction(text, false);
+    svc::begin_transaction(false);
     svc::update_buffer("/source", hx::live_text(), "text", "/", false, svc::current_changes, -1, true);
     svc::changed_to = svc::buffer.version;
     assert(svc::changes_since(before - 1).len == 0 && svc::changes_since(before).len == 4);
@@ -6767,13 +6767,13 @@ fn test_transactions() {
         assert(rpc::nth(root, rows.len) == null);
     }
     // A CRLF cannot be addressed as two independent protocol positions.
-    hx::load_window(hx::live.bytes, hx::live.window, "a\r\nb", unix::document_limit());
+    hx::load_text(hx::live, "a\r\nb", unix::document_limit());
     svc::update_buffer("/source", hx::live_text(), "text", "/", true, [], -1, true);
     hx::reset(tx);
     hx::delete(tx, 1, 2);
-    svc::record_change(hx::live_text(), tx);
-    hx::apply_in_window(hx::live.bytes, hx::live.window, tx);
-    svc::begin_transaction(hx::live_text(), false);
+    svc::record_change(tx);
+    hx::apply_text(hx::live, tx);
+    svc::begin_transaction(false);
     assert(svc::current_changes.len == 0);
     var fallback: u8[>..] = [];
     assert(lsp::incremental_change(fallback, "a\r\nb", "a\nb", lsp::OffsetEncoding.Utf16));

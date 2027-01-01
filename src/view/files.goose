@@ -46,7 +46,7 @@ fn read_document(e: Editor&, name: const u8[:], meta: path::Metadata, preferred:
         fail(e,"File exceeds the document size limit for this build");
         return false;
     }
-    var start = if active { hx::window_prefix(meta.size,unix::document_limit()) } else { 0 };
+    var start = if active { hx::head_room(meta.size, unix::document_limit()) } else { 0 };
     let status = disk::read_prefixed(name,meta,text,start);
     if status < 0 {
         var reason: u8[>..] = [];
@@ -61,7 +61,7 @@ fn read_document(e: Editor&, name: const u8[:], meta: path::Metadata, preferred:
                else { "Could not decode file with the requested encoding" });
         return false;
     }
-    if active { hx::live.window = hx::TextWindow { start,unix::document_limit() }; }
+    if active { hx::adopt_bytes(hx::live, start, unix::document_limit()); }
     return true;
 }
 

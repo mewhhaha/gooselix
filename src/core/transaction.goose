@@ -247,10 +247,14 @@ fn sticky_offset(source: const u8[:], inserted: const u8[:], target: i64, m: Map
     if m.old_byte == target { m.new_byte } else { 0 }
 }
 
+// The bytes that edits replace. Without STARTS, BYTES is the whole text from
+// before. Otherwise edit I replaces the bytes at STARTS[I], as in the history.
+let NO_STARTS: i64[0] = [];
+struct Replaced { bytes: const u8[:], starts: const i64[:] = NO_STARTS }
+
 // Both core transactions and service results expose the same ordered
 // edits and insertion data. Map either in place without copying payloads.
-fn map_endpoint<T>(text: const u8[:], t: const T&, m: Mapping&, pos: i64, assoc: Assoc,
-                originals: const i64[:] = []) -> i64 {
+fn map_endpoint<T>(old: const Replaced&, t: const T&, m: Mapping&, pos: i64, assoc: Assoc) -> i64 {
     // Diagnostic ends and externally supplied selections may be out of
     // order. Replay insertions at the old gap with the new association.
     while m.index > 0 {
@@ -272,10 +276,8 @@ fn map_endpoint<T>(text: const u8[:], t: const T&, m: Mapping&, pos: i64, assoc:
             }
             let inserted = t.data[op.a..op.b];
             if assoc == Assoc.AfterSticky {
-                // A committed history entry keeps the original bytes of
-                // changed spans only. Live transactions use the full text.
-                let start = if originals.len > 0 { originals[m.index] } else { op.start };
-                let source = text[start..start+op.end-op.start];
+                let start = if old.starts.len > 0 { old.starts[m.index] } else { op.start };
+                let source = old.bytes[start..start+op.end-op.start];
                 return base+sticky_offset(source,inserted,pos-op.start,m);
             }
             return base+insertion_offset(inserted,assoc,m);
@@ -286,6 +288,11 @@ fn map_endpoint<T>(text: const u8[:], t: const T&, m: Mapping&, pos: i64, assoc:
     return pos+m.offset;
 }
 
+fn map_endpoint<T>(text: const u8[:], t: const T&, m: Mapping&, pos: i64, assoc: Assoc) -> i64 {
+    let old = Replaced { text };
+    map_endpoint(old, t, m, pos, assoc)
+}
+
 fn map_pos(text: const u8[:], t: const Transaction&, pos: i64, assoc: Assoc) -> i64 {
     var m = Mapping {};
     return map_endpoint(text,t,m,pos,assoc);
@@ -293,111 +300,17 @@ fn map_pos(text: const u8[:], t: const Transaction&, pos: i64, assoc: Assoc) -> 
 
 // The two endpoints of a nonempty selection stick to the selected text.
 // Walking sorted ranges and edits together avoids a quadratic multi-edit.
-fn map_ranges<T>(text: const u8[:], t: const T&, ranges: Range[:], originals: const i64[:] = []) {
+fn map_ranges<T>(old: const Replaced&, t: const T&, ranges: Range[:]) {
     var m = Mapping {};
     for &r in ranges {
-        let left = map_endpoint(text,t,m,lo(r),Assoc.AfterSticky,originals);
-        let right = if r.anchor == r.head { left } else { map_endpoint(text,t,m,hi(r),Assoc.BeforeSticky,originals) };
+        let left = map_endpoint(old, t, m, lo(r), Assoc.AfterSticky);
+        let right = if r.anchor == r.head { left } else { map_endpoint(old, t, m, hi(r), Assoc.BeforeSticky) };
         r = if r.anchor > r.head { range(right,left) } else { range(left,right) };
     }
 }
 
-// A contiguous view of the active buffer. Small edits in the first
-// half can move the shorter prefix, keeping the large suffix in place.
-// A zero limit retains the ordinary standalone growable-array behavior.
-struct TextWindow { start: i64 = 0, limit: i64 = 0 }
-const FRONT_BYTES = 8192;
-const LARGE_DOCUMENT = 1024*1024;
-
-// Reserve room before the first byte as the file or snapshot is
-// loaded. A first insert near the start can then leave the tail in place.
-fn window_prefix(size: i64, limit: i64) -> i64 {
-    if size < LARGE_DOCUMENT { return 0; }
-    min(FRONT_BYTES,max(0,limit-size))
-}
-
-fn load_window(storage: u8[>..]&, w: TextWindow&, text: const u8[:], limit: i64) {
-    w.limit = limit;
-    w.start = window_prefix(text.len,limit);
-    storage.clear();
-    storage.resize(w.start,0);
-    storage.append(text);
-}
-
-// An unchanged run preceded by an edit of net size "shift" can stay in
-// the same storage if we move the start of the logical document by -shift.
-// Refill the prefix only when the previous reserve is exhausted.
-fn window_start(w: TextWindow, length: i64, size: i64, shift: i64) -> i64 {
-    let room = min(2*FRONT_BYTES,max(0,w.limit-size));
-    if shift != 0 && length >= LARGE_DOCUMENT && room > 0 && abs(shift) <= FRONT_BYTES {
-        let target = w.start-shift;
-        return if target >= 0 && target <= room { target } else { min(FRONT_BYTES,room) };
-    }
-    min(w.start,room)
-}
-
-fn replace_span(storage: u8[>..]&, w: TextWindow&, first: i64, last: i64, data: const u8[:]) {
-    let delta = data.len - (last-first);
-    let old = w.start;
-    let length = storage.len-old;
-    let size = length+delta;
-    let wanted = if first < length-last { delta } else { 0 };
-    let start = window_start(w,length,size,wanted);
-
-    // Move leftward gaps first, then rightward gaps in the reverse
-    // order. If the suffix stays put the only copy is the prefix.
-    let past = start+size;
-    let end = old+last;
-    let dst = start+last+delta;
-    if past > storage.len { storage.resize(past,0); }
-    if start < old && first > 0 { storage[start..start+first].move_from(storage[old..old+first]); }
-    if dst != end && last < length { storage[dst..past].move_from(storage[end..old+length]); }
-    if start > old && first > 0 { storage[start..start+first].move_from(storage[old..old+first]); }
-    if past < storage.len { storage.pop_n(storage.len-past); }
-    storage[start+first..dst].move_from(data);
-    w.start = start;
-}
-
-fn apply_in_window(storage: u8[>..]&, w: TextWindow&, t: const Transaction&) {
-    if t.edits.len == 0 { return; }
-    if t.edits.len == 1 {
-        let op = t.edits[0];
-        replace_span(storage,w,op.start,op.end,t.data[op.a..op.b]);
-        return;
-    }
-    replace_edits(storage,w,t.edits,t.data,t.offset);
-}
-
-// Keep an unchanged majority of the original file stationary. This may
-// be the tail after a block of cursors or an interior span between them.
-fn retained_shift(length: i64, edits: const Edit[:], delta: i64) -> i64 {
-    if length < LARGE_DOCUMENT || edits[0].start >= length/2 { return 0; }
-    if edits[edits.len-1].end < length/2 { return delta; }
-    var end = 0;
-    var shift = 0;
-    for op in edits {
-        if op.start-end > length/2 { return shift; }
-        shift += op.b-op.a-(op.end-op.start);
-        end = op.end;
-        if end >= length/2 { break; }
-    }
-    0
-}
-
-fn replace_edits(storage: u8[>..]&, w: TextWindow&, edits: const Edit[:], data: const u8[:], delta: i64) {
-    if edits.len == 0 { return; }
-    let old = w.start;
-    let length = storage.len-old;
-    let size = length+delta;
-    let shift = if w.limit > 0 { retained_shift(length,edits,delta) } else { 0 };
-    let start = window_start(w,length,size,shift);
-    let past = start+size;
-    if past > storage.len { storage.resize(past,0); }
-    move_gaps(storage,old,start,length,edits,data);
-    if past < storage.len { storage.pop_n(storage.len-past); }
-    w.start = start;
-}
-
+// Move the untouched gaps of a text that starts at OLD so that the result
+// starts at DEST, and fill in DATA. Nothing is copied twice.
 fn move_gaps<T>(text: T[:], old: i64, dest: i64, length: i64, edits: const Edit[:], data: const T[:]) {
     // All coordinates below are absolute positions in storage. Move gaps
     // whose destination is to the left in ascending order, and those moving
@@ -433,25 +346,32 @@ fn move_gaps<T>(text: T[:], old: i64, dest: i64, length: i64, edits: const Edit[
     if shift > 0 && old < end { text[dest..end+shift].move_from(text[old..end]); }
 }
 
+// Apply a prepared transaction to a text in an array of its own.
 fn apply_text(text: u8[>..]&, t: const Transaction&) {
-    var w = TextWindow {};
-    apply_in_window(text,w,t);
-}
-
-fn apply_window(text: u8[>..]&, w: TextWindow&, ranges: Range[>..]&, primary: i64&, t: const Transaction&) {
-    if t.selection.len == 0 { map_ranges(text[w.start..],t,ranges[..]); }
-    else {
-        ranges.clear();
-        ranges.append(t.selection);
-        if t.primary >= 0 { primary = t.primary; }
-    }
-    apply_in_window(text,w,t);
-    ensure_invariants(text[w.start..],ranges,primary);
+    let size = text.len;
+    if t.offset > 0 { text.resize(size+t.offset, 0); }
+    move_gaps(text, 0, 0, size, t.edits, t.data);
+    if t.offset < 0 { text.pop_n(-t.offset); }
 }
 
 fn apply_changes(text: u8[>..]&, ranges: Range[>..]&, primary: i64&, t: const Transaction&) {
-    var w = TextWindow {};
-    apply_window(text,w,ranges,primary,t);
+    let old = Replaced { text };
+    select_after(old, t, ranges, primary);
+    apply_text(text, t);
+    ensure_invariants(text, ranges, primary);
+}
+
+fn map_ranges<T>(text: const u8[:], t: const T&, ranges: Range[:]) {
+    let old = Replaced { text };
+    map_ranges(old, t, ranges);
+}
+
+// The selection of T, or the ranges where the edits leave them.
+fn select_after(old: const Replaced&, t: const Transaction&, ranges: Range[>..]&, primary: i64&) {
+    if t.selection.len == 0 { map_ranges(old, t, ranges[..]); return; }
+    ranges.clear();
+    ranges.append(t.selection);
+    if t.primary >= 0 { primary = t.primary; }
 }
 
 fn invert(text: const u8[:], t: const Transaction&, inverse: Transaction&) {

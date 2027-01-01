@@ -92,15 +92,15 @@ fn counted_travel() {
         hx::apply_changes(text,ranges,primary,t);
         hx::checkpoint(h,b,ranges,primary);
     }
-    let undone,full = hx::travel_steps_mapped(h,b,text,ranges,primary,-3) { src,t,before => };
+    let undone,full = hx::travel_steps(h,b,text,ranges,primary,-3) { t, starts, before => };
     assert(undone && !full && text == "x");
-    let empty,done = hx::travel_steps_mapped(h,b,text,ranges,primary,-1) { src,t,before => };
+    let empty,done = hx::travel_steps(h,b,text,ranges,primary,-1) { t, starts, before => };
     assert(!empty && !done && text == "x");
-    let redo,complete = hx::travel_steps_mapped(h,b,text,ranges,primary,2) { src,t,before => };
+    let redo,complete = hx::travel_steps(h,b,text,ranges,primary,2) { t, starts, before => };
     assert(redo && complete && text == "bax");
-    let moved,reached = hx::travel_steps_mapped(h,b,text,ranges,primary,-1,true) { src,t,before => };
+    let moved,reached = hx::travel_steps(h,b,text,ranges,primary,-1,true) { t, starts, before => };
     assert(moved && reached && text == "ax");
-    let later,all = hx::travel_steps_mapped(h,b,text,ranges,primary,100000000,true) { src,t,before => };
+    let later,all = hx::travel_steps(h,b,text,ranges,primary,100000000,true) { t, starts, before => };
     assert(later && !all && text == "bax");
     assert(hx::travel(h,b,text,ranges,primary,-1));
     var t = hx::Transaction {};
