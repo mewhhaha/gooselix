@@ -79,7 +79,7 @@ fn compare_scans(seed: rng&, pattern: const u8[:], p: const hxre::Program&, m: h
     to = max(from,if rand_int(seed,4) == 0 { to } else { hx::floor_char(text,to) });
     var it = hxre::Iter { at:from, .. };
     // Long texts choose between the needles. Here chance does.
-    if p.needles.len > 1 { it.sought = from; it.needle = rand_int(seed,p.needles.len); }
+    if p.needles.len > 1 { it.sought = from; it.measured = true; it.needle = p.needles[rand_int(seed,p.needles.len)]; }
     var reference = hxre::Iter { at:from, .. };
     let deadline = rand_int(seed,2);
     loop {

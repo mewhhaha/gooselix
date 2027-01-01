@@ -341,14 +341,22 @@ const EFFORT = 4096;
 // Literals are found much faster than other text is matched.
 const LITERAL_QUANTUM = 16384;
 
+fn needle_of(p: const Program&, it: const Iter&) -> const Needle& {
+    if it.measured { return it.needle; }
+    return p.needles[0];
+}
+
 // The next place from START where a match can begin, or -1. The second result
 // is false if the search for a literal has to go on after a look at the clock.
 fn next_start(p: const Program&, text: const u8[:], it: Iter&, start: i64, end: i64) -> i64, bool {
     var at = start;
     if p.anchored && !p.multiline && at > 0 { return -1,true; }
     if p.needles.len > 0 {
-        if it.sought < 0 { it.needle = choose_needle(p,text[at..end]); }
-        let needle .= p.needles[it.needle];
+        if it.sought < 0 && end-at >= MEASURED {
+            measure_needles(p,text[at..end],it.needle);
+            it.measured = true;
+        }
+        let needle .= needle_of(p,it);
         if it.sought < at { it.sought = at; it.sighted = false; }
         if !it.sighted {
             let past = end-(needle.past-needle.first)+1;

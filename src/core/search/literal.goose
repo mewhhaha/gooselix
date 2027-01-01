@@ -165,40 +165,71 @@ fn literal_plan(p: Program&, expression: i64) {
     }
 }
 
-// Look at some of the text to see which needle occurs the least.
-fn choose_needle(p: const Program&, text: const u8[:]) -> i64 {
-    const SAMPLES = 4;
-    const SAMPLE = 4096;
-    if p.needles.len < 2 || text.len < 4*SAMPLES*SAMPLE { return 0; }
-    var best = 0;
+const MEASURED = 1024*1024;
+const SAMPLES = 4;
+const SAMPLE = 4096;
+
+fn bytes_like(counts: const i32[256]&, byte: u8, fold: u8) -> i64 {
+    if fold == 0 { counts[byte] } else { counts[byte]+counts[byte & ~fold] }
+}
+
+// Look at some of a long text for the needle and the probes in it that
+// occur the least.
+fn measure_needles(p: const Program&, text: const u8[:], chosen: Needle&) {
+    var counts: i32[256] = [0;256];
+    for k in SAMPLES { for byte in text[k*(text.len/SAMPLES)..][..SAMPLE] { counts[byte]++; } }
     var least = 0x7fffffff;
-    for needle,i in p.needles {
-        var count = 0;
-        for k in SAMPLES {
-            var at = k*(text.len/SAMPLES);
-            let past = min(at+SAMPLE,text.len-(needle.past-needle.first)+1);
-            loop {
-                at = find_literal(p,needle,text,at,past);
-                if at >= past { break; }
-                count += 1;
-                at += 1;
-            }
-        }
+    for needle in p.needles {
+        let literal = p.literal[needle.first..needle.past];
+        let folds = p.literal_folds[needle.first..needle.past];
+        let a,b,sightings = measure_probes(literal,folds,text,counts);
         // From a needle that is far from the start the way back is longer.
-        if needle.before.bytes < 0 { count *= if needle.before.breaks { 64 } else { 2 }; }
-        if count < least { least = count; best = i; }
+        var cost = sightings;
+        if needle.before.bytes < 0 { cost *= if needle.before.breaks { 64 } else { 2 }; }
+        if cost >= least { continue; }
+        least = cost;
+        chosen = needle;
+        chosen.probe = make_probe(literal,folds,a,b);
     }
-    best
+}
+
+// The best two probes, and how often they occur together in the samples.
+// One is enough if it is rare.
+fn measure_probes(literal: const u8[:], folds: const u8[:], text: const u8[:], counts: const i32[256]&) -> i64, i64, i64 {
+    const RARE = 8;
+    var order: i64[>..] = [];
+    for i in min(literal.len,64) { order.push(i); }
+    sort(order) { a,b => bytes_like(counts,literal[a],folds[a]) < bytes_like(counts,literal[b],folds[b]) };
+    let rare = order[..min(order.len,5)];
+    let a = rare[0];
+    let alone = bytes_like(counts,literal[a],folds[a]);
+    if alone <= RARE || rare.len == 1 { return a,a,alone; }
+    var together: i64[5] = [0;5];
+    for k in SAMPLES {
+        let first = k*(text.len/SAMPLES);
+        for at in first..min(first+SAMPLE,text.len-64) {
+            if (text[at+a] | folds[a]) != literal[a] { continue; }
+            for i in 1..rare.len { if (text[at+rare[i]] | folds[rare[i]]) == literal[rare[i]] { together[i] += 1; } }
+        }
+    }
+    var best = 1;
+    for i in 2..rare.len { if together[i] < together[best] { best = i; } }
+    return a,rare[best],together[best];
 }
 
 inline fn repeated(byte: u8) -> u64 { (byte as u64) * 0x0101010101010101 }
 
+// Without a text to measure, go by how common the bytes usually are.
 fn make_probe(text: const u8[:], folds: const u8[:]) -> Probe {
     let literal = text[..min(text.len,64)];
     var a = 0;
     for byte,i in literal { if rarity(byte) > rarity(literal[a]) { a = i; } }
     var b = if a == 0 { literal.len-1 } else { 0 };
     for byte,i in literal { if i != a && rarity(byte) > rarity(literal[b]) { b = i; } }
+    make_probe(text,folds,a,b)
+}
+
+fn make_probe(literal: const u8[:], folds: const u8[:], a: i64, b: i64) -> Probe {
     var probe = Probe {
         a:a, first:repeated(literal[a]), first_fold:repeated(folds[a]),
         b:b, second:repeated(literal[b]), second_fold:repeated(folds[b]), ..
@@ -223,35 +254,62 @@ fn literal_at(p: const Program&, needle: const Needle&, text: const u8[:], at: i
     true
 }
 
-// Bytes that differ from both probes have a bit in the result.
-inline fn probe_word(text: const u8[:], at: i64, q: const Probe&) -> u64 {
-    ((binary::u64le(text,at+q.a) | q.first_fold) ^ q.first) | ((binary::u64le(text,at+q.b) | q.second_fold) ^ q.second)
+// Bytes that differ from a probe have a bit in the result.
+inline fn first_word(text: const u8[:], at: i64, q: const Probe&) -> u64 {
+    (binary::u64le(text,at+q.a) | q.first_fold) ^ q.first
+}
+
+inline fn both_words(text: const u8[:], at: i64, q: const Probe&) -> u64 {
+    first_word(text,at,q) | ((binary::u64le(text,at+q.b) | q.second_fold) ^ q.second)
+}
+
+// The start of the 32 bytes that may have a probe, or a place after LAST-24.
+fn skip_words(text: const u8[:], start: i64, last: i64, q: const Probe&) -> i64 {
+    const LOW: u64 = 0x7f7f7f7f7f7f7f7f;
+    var at = start;
+    if q.a == q.b {
+        while at+24 <= last {
+            let x = first_word(text,at,q);
+            let y = first_word(text,at+8,q);
+            let z = first_word(text,at+16,q);
+            let w = first_word(text,at+24,q);
+            // A zero byte in any word leaves a gap.
+            if ((((x & LOW)+LOW) | x) & (((y & LOW)+LOW) | y) & (((z & LOW)+LOW) | z) & (((w & LOW)+LOW) | w) | LOW) !=
+               0xffffffffffffffff { return at; }
+            at += 32;
+        }
+        return at;
+    }
+    while at+24 <= last {
+        let x = both_words(text,at,q);
+        let y = both_words(text,at+8,q);
+        let z = both_words(text,at+16,q);
+        let w = both_words(text,at+24,q);
+        if ((((x & LOW)+LOW) | x) & (((y & LOW)+LOW) | y) & (((z & LOW)+LOW) | z) & (((w & LOW)+LOW) | w) | LOW) !=
+           0xffffffffffffffff { return at; }
+        at += 32;
+    }
+    at
 }
 
 // The first place of the needle before PAST, or PAST. The text must
 // contain the whole needle at every place before that.
 fn find_literal(p: const Program&, needle: const Needle&, text: const u8[:], start: i64, past: i64) -> i64 {
-    const LOW: u64 = 0x7f7f7f7f7f7f7f7f;
     let q = needle.probe;
     let last = min(past,text.len-max(q.a,q.b))-8;
     var at = start;
     while at <= last {
-        let x = probe_word(text,at,q);
-        // A zero byte in any word leaves a gap. Most text has none.
-        if at+24 <= last {
-            let y = probe_word(text,at+8,q);
-            let z = probe_word(text,at+16,q);
-            let w = probe_word(text,at+24,q);
-            if ((((x & LOW)+LOW) | x) & (((y & LOW)+LOW) | y) & (((z & LOW)+LOW) | z) & (((w & LOW)+LOW) | w) | LOW) ==
-               0xffffffffffffffff { at += 32; continue; }
+        at = skip_words(text,at,last,q);
+        for _ in 4 {
+            if at > last { break; }
+            var hits = lanes::zero(both_words(text,at,q));
+            while hits != 0 {
+                let found = at+ctz(hits)/8;
+                if literal_at(p,needle,text,found) { return found; }
+                hits &= hits-1;
+            }
+            at += 8;
         }
-        var hits = lanes::zero(x);
-        while hits != 0 {
-            let found = at+ctz(hits)/8;
-            if literal_at(p,needle,text,found) { return found; }
-            hits &= hits-1;
-        }
-        at += 8;
     }
     while at < past && !literal_at(p,needle,text,at) { at += 1; }
     at
