@@ -3011,7 +3011,7 @@ fn test_service_responses() {
     assert(svc::document_edits(c, "file:///test", rpc::first(json::member(root, "changes"))));
     assert(svc::result.edits.len == 1 && svc::result.data == "xy");
     svc::clear_result();
-    svc::receive_diagnostics(c, "file:///test", -1, "", json::member(root, "hints"));
+    svc::receive_diagnostics(c, "file:///test", diagnostic_batch::UNVERSIONED, "", json::member(root, "hints"));
     assert(svc::diagnostic_motion("goto_next_diag", 0));
 }
 
@@ -5763,7 +5763,7 @@ fn hunk_cases(chars: bool) {
     }
 }
 
-fn publish_fixture(file: const u8[:], json_text: const u8[:], id: const u8[:] = "", version: i64 = -1) {
+fn publish_fixture(file: const u8[:], json_text: const u8[:], id: const u8[:] = "", version: i64 = diagnostic_batch::UNVERSIONED) {
     var nodes: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let items, err = json::parse(json_text, nodes, decoded);

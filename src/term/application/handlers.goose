@@ -78,7 +78,10 @@ fn service_jump(e: Editor&, file: const u8[:], row: i64, col: i64) -> bool {
 // the overlay, and keep the server selection for a later activation.
 fn show_document(e: Editor&) -> bool {
     if svc::result.external {
-        return !e.headless && shell::open_external(svc::result.url);
+        if e.headless { return false; }
+        // The server never learns whether a program could open the URL.
+        if !shell::open_external(svc::result.url) { fail(e,"Opening URL in external program failed"); }
+        return true;
     }
     let meta = path::metadata(svc::result.path);
     if meta.exists && !path::regular(meta) { return false; }
@@ -89,7 +92,8 @@ fn show_document(e: Editor&) -> bool {
     let replace = svc::result.take_focus || !overlay;
     if replace {
         close_prompt(e);
-        if id != e.doc { switch(e,id); }
+        // Showing the current document again still leaves a jump behind.
+        switch(e,id);
     }
     if svc::result.selections.len == 0 { return true; }
     let r = svc::result.selections[0];
@@ -114,17 +118,17 @@ fn show_document(e: Editor&) -> bool {
 
 fn service_result(e: Editor&, late: bool = false) {
     defer { svc::clear_result(); }
+    if svc::result.clear_status { clear_status(e); }
+    if svc::result.status.len > 0 {
+        if svc::result.error { fail(e,svc::result.status); }
+        else { message(e,svc::result.status); }
+    }
     if svc::result.show_document {
         let success = show_document(e);
         // The server learns about a newly opened file before the answer.
         sync_services(e);
         svc::document_shown(success);
         return;
-    }
-    if svc::result.clear_status { clear_status(e); }
-    if svc::result.status.len > 0 {
-        if svc::result.error { fail(e,svc::result.status); }
-        else { message(e,svc::result.status); }
     }
     if svc::result.url.len > 0 {
         open_url(e,svc::result.url,svc::result.split);

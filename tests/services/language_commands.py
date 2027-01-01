@@ -423,6 +423,12 @@ def starting(s):
     s.start(s.base / "main.probe")
     s.wait(lambda: held, "initialize")
     assert "initializationOptions" not in held[0]["params"]
+    edit = dict(edit=dict(changes={(s.base / "main.probe").as_uri(): [insert("X")]}))
+    s.peers[0].call("workspace/applyEdit", edit)
+    s.settle()
+    reason = "Server must be initialized to request workspace edits"
+    errors = [m["error"] for _, m in s.drain() if "error" in m]
+    assert errors == [dict(code=-32600, message=reason)] and "Xone" not in s.text(), (errors, s.text())
     for keys, status in (
             ("gd", "No definition found."), ("gr", "No references found."), ("gy", "No type definition found."),
             (" k", "No configured language server supports hover"),
@@ -437,7 +443,7 @@ def starting(s):
     s.peers[0].result(held[0], dict(capabilities=dict(hoverProvider=True)))
     s.take("textDocument/didOpen")
     s.settle()
-    assert s.received() == [["initialize", "initialized"]], s.received()
+    assert s.received() == [["initialized"]], s.received()
 
 
 def empty_hover(s):
@@ -500,6 +506,45 @@ def documents(s):
     sent = [m.get("method") or m["result"] for _, m in s.drain()]
     assert sent.index("textDocument/didOpen") < sent.index(dict(success=True)), sent
     d.at("b.probe", "41:2")
+
+
+def shown_documents(s):
+    """A message that came first stays, and showing the same document again leaves a jump."""
+    d = Session(s)
+    shown = dict(uri=d.location("b.probe", 0, 0, 0)["uri"])
+    d.peer.notify("window/showMessage", dict(type=3, message="look here"))
+    d.peer.call("window/showDocument", shown)
+    s.settle()
+    assert s.status == "look here", s.status
+    d.press("l")
+    d.peer.call("window/showDocument", shown)
+    s.settle()
+    d.press("l")
+    d.at("b.probe", "1:3")
+    for name, place in (("b.probe", "1:2"), ("main.probe", "1:1")):
+        d.press("\x0f")
+        d.at(name, place)
+    # No program opens a directory of this name, which the server isn't told.
+    s.drain()
+    d.peer.call("window/showDocument", dict(uri="file:///", external=True))
+    s.settle()
+    assert [m["result"] for m in d.replies()] == [dict(success=True)]
+
+
+def refreshed(s):
+    """Diagnostics are asked for again before the refresh is answered. Any other version is stale."""
+    s.auto["textDocument/diagnostic"] = result(dict(kind="full", items=[]))
+    d = Session(s, diagnosticProvider=dict(interFileDependencies=False, workspaceDiagnostics=False))
+    d.peer.call("workspace/diagnostic/refresh", None)
+    s.settle()
+    sent = [m.get("method") or m["id"] for _, m in s.drain()]
+    assert sent == ["textDocument/diagnostic", "call"], sent
+    for version, seen in ((-1, False), (1, False), (0, True), (None, True)):
+        report = dict(range=span(0, 0, 3), message=f"version {version}", severity=1)
+        d.peer.notify("textDocument/publishDiagnostics", dict(uri=d.location("main.probe", 0, 0, 0)["uri"],
+                                                              version=version, diagnostics=[report]))
+        s.settle()
+        assert (report["message"] in s.text()) == seen, (version, s.text())
 
 
 def annotations(s):
@@ -1014,7 +1059,8 @@ CASES = [locations, late, repeated, signatures, covered_signatures, spellings, s
          action_hints, highlight_events, hint_events, unmarked, shared_server,
          reconfigured, directories, relabeled, crashed, leftover_marks,
          stopped, rejected, covering_popups, launched, large_document, covering_menus, preview_marks,
-         diagnostic_lines, failed_save, slow_format, parallel_saves]
+         diagnostic_lines, failed_save, slow_format, parallel_saves,
+         shown_documents, refreshed]
 
 
 def main():

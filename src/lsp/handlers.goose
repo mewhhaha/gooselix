@@ -29,13 +29,13 @@ fn pull_diagnostics(c: Connection, r: rpc::Request, value: json::WireNode?, erro
     providers(documents[index])[slot].pull.previous = retain_bytes(id);
     providers(documents[index])[slot].pull.has_previous = exists;
     if kind == "full" {
-        receive_diagnostics(c, stored(documents[index].uri), -1, svc_pool::bytes(c.client.identifier),
+        receive_diagnostics(c, stored(documents[index].uri), diagnostic_batch::UNVERSIONED, svc_pool::bytes(c.client.identifier),
                             json::member(value, "items"));
     }
     var related .= rpc::first(json::member(value, "relatedDocuments"));
     while related {
         if rpc::string(related, "kind") == "full" {
-            receive_diagnostics(c, related.key, -1, svc_pool::bytes(c.client.identifier), json::member(related, "items"));
+            receive_diagnostics(c, related.key, diagnostic_batch::UNVERSIONED, svc_pool::bytes(c.client.identifier), json::member(related, "items"));
         }
         related .= related.next;
     }
