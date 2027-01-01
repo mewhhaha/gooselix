@@ -367,7 +367,57 @@ fn fail(e: Editor&, msg: const u8[:]) {
 }
 
 // Inactive documents are stored in a pool of their own.
-inline fn active_text(e: const Editor&) -> const u8[:] { return hx::live_text(); }
+inline fn active_text(e: const Editor&) -> const u8[:] { hx::live_text() }
+
+// The start of the text with everything up to some lines behind POS and the
+// view, and ROWS more. In a large text that an edit has divided, this leaves
+// the rest where it is.
+fn view_text(e: const Editor&, vp: const tui::Viewport&, pos: i64, rows: i64 = 0) -> const u8[:] {
+    // Parsers need all of it.
+    if hx::live.rest.len == 0 || ts::available(e.docs[e.doc].language) { return hx::live_text(); }
+    let revision = e.docs[e.doc].revision;
+    let row = max(vp.top, hx::line_number(hx::live, pos, revision));
+    let past = hx::line_pos(hx::live, row+3*vp.height+min(rows, hx::line_count("", revision)), revision);
+    hx::text_through(hx::live, max(past, pos)+hx::REACH/2)
+}
+
+fn text_through(e: const Editor&, pos: i64, rows: i64 = 0) -> const u8[:] {
+    view_text(e, e.tree.nodes[e.tree.focus].vp, pos, rows)
+}
+
+// Tell those that draw or measure TEXT what comes behind it.
+fn note_unseen(opts: tui::Options&, text: const u8[:]) {
+    opts.unseen = hx::live.size-text.len;
+    if opts.unseen > 0 { opts.last_empty = hx::text_between(hx::live, hx::live.size-1, hx::live.size) == "\n"; }
+}
+
+// The same with all cursors. The ranges are in order.
+fn near_text(e: const Editor&, rows: i64 = 0) -> const u8[:] {
+    text_through(e, hx::hi(e.ranges[e.ranges.len-1]), rows)
+}
+
+// A few lines around one of the cursors, and where they start.
+fn text_around(e: const Editor&, r: hx::Range) -> const u8[:], i64 {
+    if e.ranges.len > hx::MANY_EDITS { return hx::live_text(), 0; }
+    hx::text_around(hx::live, r)
+}
+
+// Run F on the text near the cursors, and again on all of it if it got close
+// to the end of that.
+fn move_near<F>(e: Editor&) {
+    var before: hx::Range[>..] = [];
+    before.append(e.ranges);
+    let text = near_text(e);
+    F(text);
+    if text.len == hx::live.size { return; }
+    for r in e.ranges {
+        if hx::hi(r)+2 < text.len { continue; }
+        e.ranges.clear();
+        e.ranges.append(before);
+        F(active_text(e));
+        return;
+    }
+}
 
 // A document whose selection was set in a split, even to what it was. The
 // services hear about it with the next poll, as of SelectionDidChange.
@@ -380,7 +430,7 @@ fn selection_moved(e: Editor&) {
 }
 
 fn normalize(e: Editor&) {
-    hx::ensure_invariants(active_text(e),e.ranges,e.primary);
+    hx::ensure_invariants(hx::live, e.ranges, e.primary);
     selection_moved(e);
 }
 
@@ -391,7 +441,11 @@ fn select(e: Editor&, r: hx::Range) {
     normalize(e);
 }
 
-fn cursor(e: const Editor&) -> i64 { hx::cursor(active_text(e),e.ranges[e.primary]) }
+fn cursor(e: const Editor&) -> i64 {
+    let r = e.ranges[e.primary];
+    let text, base = text_around(e, hx::point(r.head));
+    base+hx::cursor(text, hx::range(r.anchor-base, r.head-base))
+}
 fn count(e: const Editor&) -> i64 { max(1,e.count) }
 fn selected_register(e: const Editor&, fallback: i64) -> i64 {
     if e.register >= 0 { e.register } else { fallback }
@@ -401,7 +455,8 @@ fn dirty(e: const Editor&) -> bool { hx::modified(e.docs[e.doc].branch) }
 fn read_register(e: const Editor&, name: i64, out: reg::Values&, limit: i64 = -1) {
     var short: u8[>..] = [];
     let file = if name == '%' { path::display(e.docs[e.doc].path,e.cwd,short) } else { "" };
-    reg::read(e.registers,name,active_text(e),e.ranges,file,out,limit);
+    let text = if name == '.' { active_text(e) } else { "" };
+    reg::read(e.registers, name, text, e.ranges, file, out, limit);
 }
 
 fn write_register(e: Editor&, name: i64, values: const reg::Values&) -> bool {
@@ -414,15 +469,14 @@ fn refresh_pairs(e: Editor&, ch: i64 = -2) {
     e.pairs.clear();
     if !e.config.auto_pairs { return; }
     let doc = e.docs[e.doc];
+    if !ts::available(doc.language) { load_pairs(e.config.pairs, e.pairs); return; }
     let id = if ch == -2 || e.ranges.len == 0 { doc.language }
              else { hx::pair_language(active_text(e),e.ranges[e.primary],doc.language,doc.revision,ch,e.config.pairs,e.ranges.len > 1) };
     // Document::auto_pairs uses the primary syntax layer when available.
     // False and an absent language setting both fall back to the editor.
     // True selects Helix's built-in map, even with custom editor pairs.
     let pairs = if id < 0 { "inherit" } else { syntax::language(id).pairs };
-    if pairs != "inherit" && ts::available(doc.language) {
-        load_pairs(pairs,e.pairs);
-    } else { load_pairs(e.config.pairs,e.pairs); }
+    load_pairs(if pairs != "inherit" { pairs } else { e.config.pairs[..] }, e.pairs);
 }
 
 // A counted dot is a single editor event in Helix. Leave its history
@@ -513,15 +567,16 @@ fn try_restore_indent(e: Editor&) {
     let patch = e.history.patches[step.first];
     if patch.deleted != patch.inserted || patch.old_start == 0 { return; }
     let pos = cursor(e);
-    if patch.old_start+patch.end-patch.inserted != pos || pos >= active_text(e).len { return; }
-    let start = hx::line_start(active_text(e),pos);
-    if start <= patch.old_start || pos != hx::line_end(active_text(e),pos) || pos == start { return; }
-    let first = hx::next_grapheme(active_text(e),patch.old_start);
-    if !hx::str_is_line_ending(active_text(e)[patch.old_start..first]) { return; }
+    if patch.old_start+patch.end-patch.inserted != pos || pos >= hx::live.size { return; }
+    let text = near_text(e);
+    let start = hx::line_start(text,pos);
+    if start <= patch.old_start || pos != hx::line_end(text,pos) || pos == start { return; }
+    let first = hx::next_grapheme(text,patch.old_start);
+    if !hx::str_is_line_ending(text[patch.old_start..first]) { return; }
     var p = first;
     while p < pos {
-        if !hx::char_is_whitespace(hx::char_at(active_text(e),p)) { return; }
-        p = hx::next_char(active_text(e),p);
+        if !hx::char_is_whitespace(hx::char_at(text,p)) { return; }
+        p = hx::next_char(text,p);
     }
     var t = hx::Transaction {};
     hx::delete(t,start,pos);
@@ -534,7 +589,8 @@ fn normal_mode(e: Editor&, finish: bool = true) {
     try_restore_indent(e);
     if e.restore_cursor {
         for &r in e.ranges {
-            let head = if r.head > r.anchor { hx::prev_grapheme(active_text(e),r.head,true) } else { hx::hi(r) };
+            let text, base = text_around(e, hx::point(r.head));
+            let head = if r.head > r.anchor { base+hx::prev_grapheme(text, r.head-base, true) } else { hx::hi(r) };
             r = hx::range(hx::lo(r),head);
         }
         normalize(e);
@@ -564,7 +620,7 @@ fn restore_view(e: Editor&, source: i64) {
         e.ranges.clear();
         e.ranges.append(stored_ranges(s));
         e.primary = s.primary;
-        hx::ensure_invariants(active_text(e),e.ranges,e.primary);
+        hx::ensure_invariants(hx::live, e.ranges, e.primary);
     } else {
         e.tree.nodes[e.tree.focus].vp = tui::Viewport {};
         select(e,hx::point(0));

@@ -455,7 +455,7 @@ fn lexer_due(f: const Frame&, drawing: bool) -> bool {
 // draws the pane again as soon as there is a reply.
 fn pane_highlights(f: Frame&, language: i64, text: const u8[:],
                    first: i64, past: i64, opts: const Options&, remember: bool) -> bool {
-    let slot,covered = earlier_colors(f.native_cache,opts.revision,language,first,past,text.len,opts.rainbow_brackets);
+    let slot,covered = earlier_colors(f.native_cache,opts.revision,language,first,past,text.len+opts.unseen,opts.rainbow_brackets);
     let carry = covered*2 >= past-first;
     let from = f.syntax_spans.len;
     let waiting = f.plain_since > 0 && f.plain_view == opts.diagnostic_view;
@@ -477,7 +477,7 @@ fn pane_highlights(f: Frame&, language: i64, text: const u8[:],
     }
     if slot >= 0 && (carry || !ok) {
         f.syntax_spans.pop_n(f.syntax_spans.len-from);
-        carry_colors(f,slot,opts.revision,text.len);
+        carry_colors(f,slot,opts.revision,text.len+opts.unseen);
     }
     true
 }
@@ -597,8 +597,9 @@ fn highlight_document(f: Frame&, path: const u8[:], text: const u8[:], first: i6
     var state = cache.syntax_state;
     var p = cache.syntax_start;
     let history = opts.revision >= 0 && first > 16384;
-    var next = text.len+1;
-    if history && p < first { next = lexical_restore(f,text.len,lex.id,opts.revision,first,p,state); }
+    let size = text.len+opts.unseen;
+    var next = size+1;
+    if history && p < first { next = lexical_restore(f, size, lex.id,opts.revision,first,p,state); }
     let deadline = if pane && history && ts::interactive { clock_ns()+LEXER_NS } else { -1 };
     var look = p+65536;
     while p < first {

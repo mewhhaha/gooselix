@@ -324,7 +324,7 @@ fn draw_document(f: Frame&, text: const u8[:], selections: const hx::Range[:],
     var past = selections.len;
     if v.focused && selections.len > 8 && rows.len > 0 {
         first,past = visible_selection_indices(selections,rows[0].line_start,
-            min(text.len,rows[rows.len-1].line_end+1),text.len);
+            min(text.len,rows[rows.len-1].line_end+1),text.len+opts.unseen);
     }
     let ranges = selections[first..past];
     let primary = v.primary-first;

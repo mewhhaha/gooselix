@@ -156,10 +156,10 @@ fn request_words(cursor: i64, auto: bool) {
     word_options.clear();
     partial_words = false;
     have_word_options = true;
-    let edit = completion::word_edit(snapshot_text(), cursor);
+    let edit = completion::word_edit(snapshot_through(cursor), cursor);
     if !words_enabled() || edit.anchor >= cursor { return; }
-    if auto && !long_word(snapshot_text(), cursor, word_threshold()) { return; }
-    find_words(snapshot_text()[edit.anchor..cursor], 3);
+    if auto && !long_word(snapshot_through(cursor), cursor, word_threshold()) { return; }
+    find_words(snapshot_through(cursor)[edit.anchor..cursor], 3);
 }
 
 fn find_words(query: const u8[:], divisor: i64) {
@@ -183,8 +183,8 @@ fn find_words(query: const u8[:], divisor: i64) {
 }
 
 fn word_items(items: LocalItems&, cursor: i64, divisor: i64) {
-    let edit = completion::word_edit(snapshot_text(), cursor);
-    let query = snapshot_text()[edit.anchor..cursor];
+    let edit = completion::word_edit(snapshot_through(cursor), cursor);
+    let query = snapshot_through(cursor)[edit.anchor..cursor];
     // An edit discards an unanswered lookup. A full page alone cannot rule
     // out a better match, so show its matches while the worker looks again.
     let stale = if have_word_options { partial_words && query != word_pattern }

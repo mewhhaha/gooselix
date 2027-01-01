@@ -4214,7 +4214,7 @@ fn test_word_context() {
             var old: u8[>..] = [];
             var fresh: u8[>..] = [];
             var edits: diff::Change[>..] = [];
-            svc::edit_context(hx::live_text(), old, fresh, edits);
+            svc::edit_context(old, fresh, edits);
             word_index::update(old, fresh, edits);
         }
         svc::refresh_snapshot(hx::live_text(), svc::current_changes, 0, true);

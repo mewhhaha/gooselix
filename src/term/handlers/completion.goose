@@ -24,7 +24,9 @@ fn trigger_completion(e: Editor&, only_character: bool = false) {
         e.completion_fast = true;
         return;
     }
-    if only_character || !svc::typed_letters(active_text(e),at,e.config.trigger_len) { return; }
+    if only_character { return; }
+    let text, base = text_around(e, hx::point(at));
+    if !svc::typed_letters(text, at-base, e.config.trigger_len) { return; }
     if e.completion_due < 0 {
         if svc::awaiting_completion() || svc::awaiting_local_completion() { return; }
         e.completion_pos = at;

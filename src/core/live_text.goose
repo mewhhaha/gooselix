@@ -21,7 +21,9 @@ const HEAD_ROOM = 8192;
 const REACH = 64*1024;
 // Moving the bytes between two edits is cheaper than another piece.
 const CLOSE_BY = 16*1024;
-const MAX_PIECES = 32768;
+// With more edits or cursors than this, the whole text is one run.
+const MANY_EDITS = 1024;
+const MAX_PIECES = 8192;
 const MAX_SPARE = 4*1024*1024;
 
 // LEFT counts the bytes from here to the end of the text. Edits before a
@@ -205,7 +207,7 @@ fn growth(edits: const Edit[:]) -> i64 {
 fn apply_text(d: LiveText&, t: const Transaction&) {
     if t.edits.len == 0 { return; }
     let size = d.size+t.offset;
-    if max(d.size, size) < d.divide_at || t.edits.len > MAX_PIECES/2 {
+    if max(d.size, size) < d.divide_at || t.edits.len > MANY_EDITS {
         let _ = whole_text(d);
         edit_front(d, t.edits, t.data, t.offset, d.start);
         d.size = size;
@@ -362,9 +364,10 @@ fn text_between(d: LiveText&, a: i64, b: i64) -> const u8[:] {
 }
 
 // The line of POS with a line on each side, and where it starts in the text.
-// Anywhere in the front this is the whole front. Valid until the next call.
+// Not close to the end of the front this is all of the front. Valid until the
+// next call.
 fn lines_around(d: LiveText&, pos: i64) -> const u8[:], i64 {
-    if pos < d.front || d.rest.len == 0 { return front_text(d), 0; }
+    if pos+SHORT < d.front || d.rest.len == 0 { return front_text(d), 0; }
     var reach = 256;
     while true {
         let first = max(0, pos-reach);
@@ -375,6 +378,13 @@ fn lines_around(d: LiveText&, pos: i64) -> const u8[:], i64 {
         if (a > 0 || first == 0) && (b < near.len || past == d.size) { return near[a..b], first+a; }
         reach *= 4;
     }
+}
+
+// The same for all of a range. What lies far away is the whole text.
+fn text_around(d: LiveText&, r: Range) -> const u8[:], i64 {
+    let text, base = lines_around(d, hi(r));
+    if base > 0 && (lo(r) <= base || text.len > REACH) { return whole_text(d), 0; }
+    return text, base;
 }
 
 fn aligned_range(d: LiveText&, r: Range) -> Range {
@@ -393,6 +403,7 @@ fn aligned_range(d: LiveText&, r: Range) -> Range {
 fn ensure_invariants(d: LiveText&, ranges: Range[>..]&, primary: i64&) {
     var last = 0;
     for r in ranges { last = max(last, hi(r)); }
+    if ranges.len > MANY_EDITS { let _ = whole_text(d); }
     if last < d.front || d.rest.len == 0 { ensure_invariants(front_text(d), ranges, primary); return; }
     for &r in ranges {
         r.anchor = clamp(r.anchor, 0, d.size);

@@ -42,7 +42,7 @@ fn place_cursors(e: Editor&) {
         if view == e.tree.focus || !tui::is_view(e.tree,view) { continue; }
         let state = state_index(e,view,node.doc);
         if state < 0 { continue; }
-        let text = if node.doc == e.doc { active_text(e)[..] } else { stored_text(e.docs[node.doc]) };
+        let text = if node.doc == e.doc { hx::text_through(hx::live, stored_ranges(e.views[state])[e.views[state].primary].head) } else { stored_text(e.docs[node.doc]) };
         let r = stored_ranges(e.views[state])[e.views[state].primary];
         let doc = svc::document_index(e.docs[node.doc].path);
         svc::place_cursor(doc,view,hx::cursor(text,r),hx::lo(r),hx::hi(r),false,moved(e,view,node.doc));

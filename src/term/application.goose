@@ -192,9 +192,9 @@ fn route_key(e: Editor&, key: const u8[:]) {
     let filter = (waiting || (e.completion && e.completion_selected < 0)) && e.mode == Mode.Insert && filters(e,key);
     // An open menu stays as it is when text after the cursor goes.
     var ahead: u8[>..] = [];
-    let size = active_text(e).len;
+    let size = hx::live.size;
     if filter && !waiting && e.ranges.len == 1 && deletes_forward(e,key) {
-        ahead.append(active_text(e)[cursor(e)..min(size,cursor(e)+4096)]);
+        hx::append_range(hx::live, cursor(e), min(size, cursor(e)+4096), ahead);
     }
     if e.completion && !filter && completion_input(e,key) {
         if e.revision != before { sync_services(e); }
@@ -239,7 +239,7 @@ fn route_key(e: Editor&, key: const u8[:]) {
             }
             svc::selections(e.ranges,e.primary,false,e.request_count);
             if ahead.len > 0 && svc::hold_completion(cursor(e)) {
-                e.completion_ahead.append(ahead[..clamp(size-active_text(e).len,0,ahead.len)]);
+                e.completion_ahead.append(ahead[..clamp(size-hx::live.size,0,ahead.len)]);
                 return;
             }
             if svc::refilter_completion(cursor(e),waiting) {

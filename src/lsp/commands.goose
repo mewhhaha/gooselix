@@ -151,7 +151,7 @@ var signature_docs = true;
 
 fn signature_trigger(c: Connection, cursor: i64) -> const u8[:] {
     for ch in split(svc_pool::bytes(c.client.signature_triggers), '\x00') {
-        if ch.len > 0 && ends_with(snapshot_text()[..cursor], ch) { return ch; }
+        if ch.len > 0 && ends_with(snapshot_through(cursor)[..cursor], ch) { return ch; }
     }
     ""
 }
@@ -207,7 +207,7 @@ fn refresh_signature() {
 
 fn trigger_character(c: Connection, cursor: i64) -> const u8[:] {
     for ch in split(svc_pool::bytes(c.client.triggers), '\x00') {
-        if ch.len > 0 && ends_with(snapshot_text()[..cursor], ch) { return ch; }
+        if ch.len > 0 && ends_with(snapshot_through(cursor)[..cursor], ch) { return ch; }
     }
     ""
 }
@@ -219,7 +219,7 @@ fn completion_character(cursor: i64) -> bool {
         if !c.client.focused || !c.client.initialized || !lsp::has_feature(c.client, "completion") { continue; }
         if trigger_character(c, cursor).len > 0 { return true; }
     }
-    snapshot_text()[cursor - 1] == '/' && paths_enabled()
+    snapshot_through(cursor)[cursor-1] == '/' && paths_enabled()
 }
 
 fn method_for(name: const u8[:]) -> const u8[:] {
@@ -747,9 +747,9 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
             let auto = name == "auto_completion";
             let local = method == req::Completion && background_completion;
             let words = local && words_enabled() && (if auto {
-                long_word(snapshot_text(), cursor, word_threshold())
-            } else { cursor > 0 && typed_letters(snapshot_text(), cursor, 1) });
-            let paths = local && paths_enabled() && find(completion::path_prefix(snapshot_text(), cursor), "/") >= 0;
+                long_word(snapshot_through(cursor), cursor, word_threshold())
+            } else { cursor > 0 && typed_letters(snapshot_through(cursor), cursor, 1) });
+            let paths = local && paths_enabled() && find(completion::path_prefix(snapshot_through(cursor), cursor), "/") >= 0;
             var group = 0;
             if providers.len > 1 || words || paths { group = next_group; next_group++; }
             var sent = 0;

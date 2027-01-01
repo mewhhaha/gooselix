@@ -58,6 +58,13 @@ inline fn snapshot_text() -> const u8[:] {
     return buffer.copy[..];
 }
 
+// The start of the snapshot with all of the line of AT, which costs less
+// in a large text.
+inline fn snapshot_through(at: i64) -> const u8[:] {
+    if buffer.live && !buffer.copied && pending_changes.len == 0 { return hx::text_through(hx::live, at); }
+    snapshot_text()
+}
+
 inline fn snapshot_rows() -> const i64[:] {
     if buffer.rows == 0 || buffer.rows_behind { index_rows(); }
     return buffer.starts[..buffer.rows];
