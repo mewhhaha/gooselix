@@ -117,13 +117,14 @@ class Terminal(Sandbox):
         if hasattr(self, "app"):
             self.app.send_signal(signal.SIGWINCH)
 
-    def start(self, *args):
+    def start(self, *args, parent=()):
         self.master, self.slave = os.openpty()
         self.addCleanup(os.close, self.master)
         self.addCleanup(os.close, self.slave)
         self.resize(24, 96)
         self.before = termios.tcgetattr(self.slave)
-        self.app = subprocess.Popen([EXE, *args], env=self.env, cwd=self.root,
+        # Suspending stops the whole process group, which leaves this one alone.
+        self.app = subprocess.Popen([*parent, EXE, *args], env=self.env, cwd=self.root, process_group=0,
                                     stdin=self.slave, stdout=self.slave, stderr=self.slave)
         self.addCleanup(self.cleanup_process)
         self.data = b""
@@ -1174,6 +1175,18 @@ language-servers = ["log"]
         self.expect(b"resumed")
         self.send(b":q\r")
         self.finish()
+
+    def test_suspend_stops_the_program_that_waits(self):
+        parent = [sys.executable, "-c", "import subprocess, sys; sys.exit(subprocess.call(sys.argv[1:]))"]
+        self.start(parent=parent)
+        self.send(b"\x1a")
+        self.expect(LEAVE)
+        pid, status = os.waitpid(self.app.pid, os.WUNTRACED)
+        self.assertTrue(os.WIFSTOPPED(status))
+        os.killpg(self.app.pid, signal.SIGCONT)
+        self.expect(b"\x1b[?1049h")
+        self.send(b":cq 7\r")
+        self.finish(7)
 
     def test_keyboard_escape_and_splits(self):
         path = self.file("out.txt", b"abc\n")
