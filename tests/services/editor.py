@@ -895,10 +895,11 @@ templates = [{{ name = "binary", request = "launch", args = {{ program = "{{0}}"
         self.expect(b"Debugger is not running")
         self.send(b"\x1b[27u:q\r")
         self.finish()
-        for mode in ("first", "second"):
+        # The end of the editor sends nothing to the adapter that is left.
+        for mode, end in (("first", "evaluate\n"), ("second", "disconnect\n")):
             log = (self.root / f"{mode}.log").read_text()
             self.assertNotIn("Traceback", log)
-            self.assertTrue(log.endswith("disconnect\n"), log)
+            self.assertTrue(log.endswith(end), log)
         for mode in ("slow1", "slow2", "reject"):
             self.assertEqual((self.root / f"{mode}.log").read_text(), "initialize\n")
 
@@ -932,7 +933,8 @@ templates = [{{ name = "variables", request = "launch", args = {{}} }}]
         self.finish()
         log = (self.root / "variables.log").read_text()
         self.assertIn("scopes\nvariables\nvariables\nevaluate", log)
-        self.assertTrue(log.endswith("disconnect\n"))
+        # Nothing is sent to the adapter when the editor ends.
+        self.assertTrue(log.endswith("threads\n"), log)
 
     def dialog(self, scenario, key):
         self.env["REQUEST_DIALOG"] = scenario
@@ -2132,9 +2134,11 @@ enable = {str(enabled).lower()}
     def test_workspace_trust_enable(self):
         other = self.trust_workspace(enabled=False)
         self.start("--vsplit", str(other), self.source.name)
+        # Like the fork, a changed option starts no server by itself.
         self.send(b":set-option lsp.enable true\r")
+        self.send(b"\x17w:lsp-restart\r")
         self.expect(b"OPEN_OTHER")
-        self.send(b"\x17w k")
+        self.send(b" k")
         self.expect(b"HOVER_OTHER")
         self.send(b"\x1b[27u:qa!\r")
         self.finish()

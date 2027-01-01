@@ -26,6 +26,11 @@ class Adapter:
     def event(self, event, **body):
         self.send(type="event", event=event, body=body)
 
+    def expect_eof(self):
+        """The end of the editor closes the connection without a request."""
+        message = read(self.stream)
+        assert message is None, message
+
     def initialize(self):
         message = self.expect("initialize")
         assert message["arguments"]["supportsStartDebuggingRequest"]
@@ -70,4 +75,4 @@ def run(listener):
             assert evaluation["arguments"]["frameId"] == 13
             child.reply(evaluation, result="42", variablesReference=0)
             child.reply(child.expect("disconnect"))
-        parent.reply(parent.expect("disconnect"))
+        parent.expect_eof()

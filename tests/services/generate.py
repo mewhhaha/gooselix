@@ -44,7 +44,7 @@ def dap_records(root):
     source = "helix-dap-types/src/lib.rs"
     rust = re.sub(r"//[^\n]*", "", (root / source).read_text())
     scalar = {
-        "String": "Text", "PathBuf": "Text", "usize": "Unsigned", "u64": "Unsigned",
+        "String": "Text", "PathBuf": "Path", "usize": "Unsigned", "u64": "Unsigned64",
         "ThreadId": "ThreadId", "i32": "Signed32", "u32": "Unsigned32", "u8": "Byte",
         "Value": "Json", "bool": "Boolean", "ConnectionType": "ConnectionType",
         "HashMap<String, Option<String>>": "Environment", "()": "Unit",
@@ -107,6 +107,10 @@ def dap_records(root):
     for name in records:
         body.append(f"        {name} => {{ return FIELDS_{name}[..],true; }},")
     body.extend(["        _ => { return EMPTY[..],false; },", "    }", "}", ""])
+    body.extend(["fn record_name(tag: Tag) -> const u8[:] {", "    match tag {"])
+    for name in records:
+        body.append(f'        {name} => {{ return "{name}"; }},')
+    body.extend(['        _ => { return ""; },', "    }", "}", ""])
     body.append("fn lookup(name: const u8[:]) -> Tag {")
     for name in [*tags, *records]:
         body.append(f'    if name == "{name}" {{ return Tag.{name}; }}')

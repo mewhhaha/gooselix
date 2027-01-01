@@ -21,9 +21,10 @@ fn main() {
         let input: serde_json::Value = serde_json::from_str(raw).unwrap();
         let result = match kind {
             TYPED_CASES
+            "debug" => Ok(format!("{input:?}")),
             _ => panic!("missing type {kind}"),
         };
-        println!("{}", result.as_deref().unwrap_or("!"));
+        println!("{}", result.unwrap_or_else(|error| format!("!{error}")));
     }
 }
 """
@@ -53,12 +54,14 @@ def shapes():
     return records, methods, types
 
 
-SAMPLE = dict(Text="sample 🐍\n", Boolean=True, ThreadId=-1, Signed32=-10, Unsigned=2**64 - 1, Byte=255,
+SAMPLE = dict(Text="sample 🐍\n", Path="sample 🐍\n", Boolean=True, ThreadId=-1, Signed32=-10, Unsigned=2**64 - 1, Byte=255,
+              Unsigned64=2**64 - 1,
               Unsigned32=2**32 - 1, Environment={"HOME": "tmp", "DISPLAY": None}, ConnectionType="launch",
               ModuleId=-2, Json={"n": [2**64 - 1, None, "data"]}, Unit=None)
 NUMBERS = [-2**63 - 1, -2**63, -2**31 - 1, -2**31, -1, 0, 1, 255, 256, 2**31 - 1, 2**31,
            2**32 - 1, 2**32, 2**63 - 1, 2**63, 2**64 - 1, 2**64]
 EDGES = [None, False, True, "", "🦀\0", "attach", 1.0, {}, {"n": None}, {"x": 1}, [], [None], [1], [""]]
+DEBUG = [1e100, 1e-7, 0.1, 1e15, 1e16, -0.0, "a\u0301 \u200b\x7f\\'\"\t", {"\u0301\n": [[], {}]}, [None, [True, {"b": 1, "a": "x"}]]]
 
 
 def cases(records, methods):
@@ -75,6 +78,8 @@ def cases(records, methods):
             obj[key] = [value] if many == "true" else value
         return list(obj.values()) if positional else obj
 
+    for value in [*EDGES, *NUMBERS, *DEBUG, *[sample(name) for name in records]]:
+        yield "debug", value
     for kind in ["ThreadId", "ConnectionType", *records, *methods]:
         tag = methods.get(kind, kind)
         for positional in (False, True):
@@ -102,8 +107,13 @@ def cases(records, methods):
 
 def run(command, data):
     raw = subprocess.check_output(command, input=data, timeout=120)
-    return [None if row == b"!" else json.dumps(json.loads(row), separators=(",", ":"), sort_keys=True)
-            for row in raw.splitlines()]
+    return [row.decode() for row in raw.split(b"\n")[:-1]]
+
+
+def normal(row, kind):
+    if kind == "debug" or row.startswith("!"):
+        return row
+    return json.dumps(json.loads(row), separators=(",", ":"), sort_keys=True)
 
 
 def main():
@@ -114,21 +124,23 @@ def main():
     records, methods, types = shapes()
     pairs = list(cases(records, methods))
     data = "".join(name + "\t" + json.dumps(obj, ensure_ascii=False) + "\n" for name, obj in pairs).encode()
-    got = run([args.binary, "--"], data)
-    assert len(got) == len(pairs)
+    def answers(command):
+        return [normal(row, kind) for row, (kind, _) in zip(run(command, data), pairs, strict=True)]
+
+    got = answers([args.binary, "--"])
     if args.reference_dir:
-        branches = "\n".join(f'"{name}" => serde_json::from_value::<{ty}>(input).ok()'
+        branches = "\n".join(f'"{name}" => serde_json::from_value::<{ty}>(input)'
                              '.map(|t| serde_json::to_string(&t).unwrap()),' for name, ty in types.items())
         with tempfile.TemporaryDirectory() as work:
             exe = compile_adapter(args.reference_dir.resolve(), Path(work), "debug_types",
                                   REFERENCE.replace("TYPED_CASES", branches), ["helix_dap_types", "serde_json"])
-            want = run([exe], data)
+            want = answers([exe])
         errors = [i for i, (a, b) in enumerate(zip(want, got, strict=True)) if a != b]
         for i in errors[:5]:
             print(i, repr(pairs[i])[:180], "Helix", str(want[i])[:180], "Gooselix", str(got[i])[:180])
         assert not errors, f"{len(errors)} of {len(pairs)} DAP cases differ"
     digest = hashlib.sha256(json.dumps(got).encode()).hexdigest()
-    assert digest == "0c348d8bc9cc75a3f868be4240f91e22cff3ddf91b2775d7aea262c16d63cf36", f"{digest}. Verify with --reference-dir"
+    assert digest == "2a31ec7464e80e81b78904ebc0826e89777540b2bf75888777af04e992477a80", f"{digest}. Verify with --reference-dir"
     print(f"{len(got)} DAP record and method body comparisons passed")
 
 

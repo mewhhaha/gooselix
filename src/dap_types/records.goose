@@ -11,12 +11,14 @@ enum Tag {
     Environment,
     Json,
     ModuleId,
+    Path,
     Signed32,
     Text,
     ThreadId,
     Unit,
     Unsigned,
     Unsigned32,
+    Unsigned64,
     ColumnDescriptor,
     ExceptionBreakpointsFilter,
     DebuggerCapabilities,
@@ -145,7 +147,7 @@ let FIELDS_Checksum: Field[2] = [
 
 let FIELDS_Source: Field[8] = [
     Field { "name", Tag.Text, Presence.Optional, false },
-    Field { "path", Tag.Text, Presence.Optional, false },
+    Field { "path", Tag.Path, Presence.Optional, false },
     Field { "sourceReference", Tag.Unsigned, Presence.Optional, false },
     Field { "presentationHint", Tag.Text, Presence.Optional, false },
     Field { "origin", Tag.Text, Presence.Optional, false },
@@ -243,7 +245,7 @@ let FIELDS_Variable: Field[9] = [
 let FIELDS_Module: Field[10] = [
     Field { "id", Tag.ModuleId, Presence.Required, false },
     Field { "name", Tag.Text, Presence.Required, false },
-    Field { "path", Tag.Text, Presence.Optional, false },
+    Field { "path", Tag.Path, Presence.Optional, false },
     Field { "isOptimized", Tag.Boolean, Presence.Optional, false },
     Field { "isUserCode", Tag.Boolean, Presence.Optional, false },
     Field { "version", Tag.Text, Presence.Optional, false },
@@ -444,7 +446,7 @@ let FIELDS_OutputBody: Field[8] = [
 let FIELDS_ProgressStartBody: Field[6] = [
     Field { "progressId", Tag.Text, Presence.Required, false },
     Field { "title", Tag.Text, Presence.Required, false },
-    Field { "requestId", Tag.Unsigned, Presence.Optional, false },
+    Field { "requestId", Tag.Unsigned64, Presence.Optional, false },
     Field { "cancellable", Tag.Boolean, Presence.Optional, false },
     Field { "message", Tag.Text, Presence.Optional, false },
     Field { "percentage", Tag.Byte, Presence.Optional, false },
@@ -557,6 +559,69 @@ fn fields(tag: Tag) -> const Field[:],bool {
     }
 }
 
+fn record_name(tag: Tag) -> const u8[:] {
+    match tag {
+        ColumnDescriptor => { return "ColumnDescriptor"; },
+        ExceptionBreakpointsFilter => { return "ExceptionBreakpointsFilter"; },
+        DebuggerCapabilities => { return "DebuggerCapabilities"; },
+        Checksum => { return "Checksum"; },
+        Source => { return "Source"; },
+        SourceBreakpoint => { return "SourceBreakpoint"; },
+        Breakpoint => { return "Breakpoint"; },
+        StackFrameFormat => { return "StackFrameFormat"; },
+        StackFrame => { return "StackFrame"; },
+        Thread => { return "Thread"; },
+        Scope => { return "Scope"; },
+        ValueFormat => { return "ValueFormat"; },
+        VariablePresentationHint => { return "VariablePresentationHint"; },
+        Variable => { return "Variable"; },
+        Module => { return "Module"; },
+        InitializeArguments => { return "InitializeArguments"; },
+        DisconnectArguments => { return "DisconnectArguments"; },
+        TerminateArguments => { return "TerminateArguments"; },
+        ConfigurationDoneArguments => { return "ConfigurationDoneArguments"; },
+        SetBreakpointsArguments => { return "SetBreakpointsArguments"; },
+        SetBreakpointsResponse => { return "SetBreakpointsResponse"; },
+        ContinueArguments => { return "ContinueArguments"; },
+        ContinueResponse => { return "ContinueResponse"; },
+        StackTraceArguments => { return "StackTraceArguments"; },
+        StackTraceResponse => { return "StackTraceResponse"; },
+        ThreadsArguments => { return "ThreadsArguments"; },
+        ThreadsResponse => { return "ThreadsResponse"; },
+        ScopesArguments => { return "ScopesArguments"; },
+        ScopesResponse => { return "ScopesResponse"; },
+        VariablesArguments => { return "VariablesArguments"; },
+        VariablesResponse => { return "VariablesResponse"; },
+        StepInArguments => { return "StepInArguments"; },
+        StepOutArguments => { return "StepOutArguments"; },
+        NextArguments => { return "NextArguments"; },
+        PauseArguments => { return "PauseArguments"; },
+        EvaluateArguments => { return "EvaluateArguments"; },
+        EvaluateResponse => { return "EvaluateResponse"; },
+        SetExceptionBreakpointsArguments => { return "SetExceptionBreakpointsArguments"; },
+        SetExceptionBreakpointsResponse => { return "SetExceptionBreakpointsResponse"; },
+        RunInTerminalResponse => { return "RunInTerminalResponse"; },
+        RunInTerminalArguments => { return "RunInTerminalArguments"; },
+        StartDebuggingArguments => { return "StartDebuggingArguments"; },
+        StoppedBody => { return "StoppedBody"; },
+        ContinuedBody => { return "ContinuedBody"; },
+        ExitedBody => { return "ExitedBody"; },
+        TerminatedBody => { return "TerminatedBody"; },
+        ThreadBody => { return "ThreadBody"; },
+        OutputBody => { return "OutputBody"; },
+        ProgressStartBody => { return "ProgressStartBody"; },
+        ProgressUpdateBody => { return "ProgressUpdateBody"; },
+        ProgressEndBody => { return "ProgressEndBody"; },
+        BreakpointBody => { return "BreakpointBody"; },
+        ModuleBody => { return "ModuleBody"; },
+        LoadedSourceBody => { return "LoadedSourceBody"; },
+        ProcessBody => { return "ProcessBody"; },
+        CapabilitiesBody => { return "CapabilitiesBody"; },
+        MemoryBody => { return "MemoryBody"; },
+        _ => { return ""; },
+    }
+}
+
 fn lookup(name: const u8[:]) -> Tag {
     if name == "Boolean" { return Tag.Boolean; }
     if name == "Byte" { return Tag.Byte; }
@@ -564,12 +629,14 @@ fn lookup(name: const u8[:]) -> Tag {
     if name == "Environment" { return Tag.Environment; }
     if name == "Json" { return Tag.Json; }
     if name == "ModuleId" { return Tag.ModuleId; }
+    if name == "Path" { return Tag.Path; }
     if name == "Signed32" { return Tag.Signed32; }
     if name == "Text" { return Tag.Text; }
     if name == "ThreadId" { return Tag.ThreadId; }
     if name == "Unit" { return Tag.Unit; }
     if name == "Unsigned" { return Tag.Unsigned; }
     if name == "Unsigned32" { return Tag.Unsigned32; }
+    if name == "Unsigned64" { return Tag.Unsigned64; }
     if name == "ColumnDescriptor" { return Tag.ColumnDescriptor; }
     if name == "ExceptionBreakpointsFilter" { return Tag.ExceptionBreakpointsFilter; }
     if name == "DebuggerCapabilities" { return Tag.DebuggerCapabilities; }

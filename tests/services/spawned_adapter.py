@@ -36,10 +36,11 @@ def main():
             peer.event("stopped", reason="entry", threadId=11)
             peer.reply(peer.expect("stackTrace"), stackFrames=[
                 dict(id=45, name="main", source=dict(path="first.rs"), line=1, column=1)])
-            request = peer.expect("disconnect")
-            assert request["arguments"]["terminateDebuggee"]
+            peer.reply(peer.expect("disconnect"))
+            peer.expect_eof()
+            # The editor doesn't kill an adapter that it reached over TCP.
+            time.sleep(0.1)
             Path(".git/spawned.log").write_text("disconnected")
-            peer.reply(request)
 
 
 if __name__ == "__main__":

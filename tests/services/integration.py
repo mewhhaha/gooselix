@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -135,7 +136,11 @@ def main():
         assert "Traceback" not in transcript, transcript
         debug = (root / ".git" / "dap.log").read_text()
         assert "Traceback" not in debug and debug.endswith("disconnect\n"), debug
-        assert (root / ".git" / "spawned.log").read_text() == "disconnected"
+        spawned = root / ".git" / "spawned.log"
+        deadline = time.monotonic() + 5
+        while not (spawned.exists() and spawned.read_text()) and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert spawned.read_text() == "disconnected", spawned.read_text()
         argv = json.loads((root / ".git" / "terminal.json").read_text())
         assert argv == ["--test-terminal", "--", "test program", "$HOME", "literal *"], argv
 
