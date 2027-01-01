@@ -3,40 +3,22 @@
 // between terminal events, and replacing the query abandons all three.
 namespace editor;
 import os;
-import core.chars;
-import core.line_ending;
-import core.search.workspace;
-import core.search.matcher;
 import core.search.program;
+import core.search.workspace;
 import loader.walk;
 import platform.linux;
 import stdx.path;
-import view.document;
-import view.encoding;
 import view.editor;
+import view.encoding;
+import term.commands.global_search.file;
+import term.commands.global_search.worker;
 import term.ui.picker.handlers;
 
-root struct WorkspaceScan {
-    names: u8[>..] = [],
-    next: i64 = 0,
-    walking: bool = false,
-    file: u8[>..] = [],
-    name: u8[>..] = [],
-    text: u8[>..] = [],
-    fd: i64 = -1,
-    document: i64 = -1,
-    revision: i64 = -1,
-    prior_choices: i64 = 0,
-    prior_targets: i64 = 0,
-    decoder: hgrep::Decoder = hgrep::Decoder {},
-    multiline: bool = false,
-    ref_start: i64 = -1,
-    cursor: hgrep::Scan = hgrep::Scan {},
-}
-
 var scan = WorkspaceScan {};
-var workspace_regex = hxre::Program {};
-var workspace_machine = hxre::Machine {};
+// The editor searches alone for this long. Most searches end before.
+const SEARCH_ALONE_NS = 4000000;
+var scan_started: i64 = 0;
+var scan_alone = false;
 
 fn reset_published(e: Editor&) {
     e.picker_total = 0;
@@ -47,17 +29,11 @@ fn reset_published(e: Editor&) {
     e.candidates.clear();
 }
 
-fn end_search_file(s: WorkspaceScan&) {
-    if s.fd >= 0 { let _ = unix::hx_close(s.fd); s.fd = -1; }
-    s.document = -1;
-    s.file.clear();
-    s.name.clear();
-    s.text.clear();
-}
-
 fn cancel_scan() {
+    stop_search_leader();
     walk::cancel_files();
     end_search_file(scan);
+    leave_search_folder(scan);
     scan.names.clear();
     scan.next = 0;
     scan.walking = false;
@@ -78,32 +54,8 @@ fn start_scan(e: Editor&) -> bool {
     var err: u8[>..] = [];
     if !walk::begin_files(e.picker_root,e.config,err,true) { pick::query_failed(err); return false; }
     scan.walking = true;
+    scan_started = clock_ns();
     return true;
-}
-
-fn bind_search_source(e: const Editor&, s: WorkspaceScan&) {
-    s.ref_start = -1;
-    s.prior_choices = e.choices.len;
-    s.prior_targets = e.targets.len;
-    hgrep::restart(s.decoder);
-    s.cursor = hgrep::Scan {};
-    s.document = document_id(e,s.file);
-    if s.document >= 0 {
-        s.revision = e.docs[s.document].revision;
-        return;
-    }
-    // O_NONBLOCK also handles a file replaced by a FIFO after the walk.
-    s.fd = unix::hx_open(s.file,2048,0);
-    if s.fd < 0 { end_search_file(s); }
-}
-
-fn open_search_file(e: const Editor&, s: WorkspaceScan&) {
-    let a = s.next;
-    while s.next < s.names.len && s.names[s.next] != 0 { s.next += 1; }
-    s.name.append(s.names[a..s.next]);
-    s.next += 1;
-    path::join(e.picker_root,s.name,s.file);
-    bind_search_source(e,s);
 }
 
 // A workspace edit can replace an open document between picker frames.
@@ -125,22 +77,7 @@ fn refresh_search_source(e: Editor&, s: WorkspaceScan&) {
     bind_search_source(e,s);
 }
 
-// Decode at most one block between cancellation checks. NUL detection
-// occurs after UTF-16 decoding, as in grep-searcher's reader.
-fn read_search_chunk(s: WorkspaceScan&) {
-    var data: u8[65536] = [0;65536];
-    let n = unix::hx_read(data[..],s.fd);
-    if n < 0 || !hgrep::feed(s.decoder,data[..n],s.text,s.multiline,n == 0) {
-        end_search_file(s);
-        return;
-    }
-    if s.decoder.done {
-        let _ = unix::hx_close(s.fd);
-        s.fd = -1;
-    }
-}
-
-fn record_match(e: Editor&, s: WorkspaceScan&, rows: hgrep::Rows) {
+fn record_match(e: Editor&, s: WorkspaceScan&, file: const u8[:], name: const u8[:], rows: hgrep::Rows) {
     if rows.extend {
         e.targets[e.targets.len-1].last_row = rows.last;
         if e.preview_index == e.targets.len-1 { e.preview_last_line = rows.last; }
@@ -148,43 +85,88 @@ fn record_match(e: Editor&, s: WorkspaceScan&, rows: hgrep::Rows) {
     }
     if s.ref_start < 0 {
         s.ref_start = e.choice_data.len;
-        e.choice_data.append(s.file);
+        e.choice_data.append(file);
     }
     if e.choices.len > 0 { e.choices.push('\n'); }
-    let _ = encoding::path_label(s.name,e.choices);
-    format(e.choices,":",rows.first+1);
-    e.targets.push(Choice { a:s.ref_start,b:e.choice_data.len,row:rows.first,last_row:rows.last, .. });
+    let _ = encoding::path_label(name, e.choices);
+    format(e.choices, ":", rows.first+1);
+    e.targets.push(Choice { a:s.ref_start, b:e.choice_data.len, row:rows.first, last_row:rows.last, .. });
 }
 
-fn next_search_rows(e: const Editor&, s: WorkspaceScan&, deadline: i64) -> hgrep::Rows, bool {
-    if s.document >= 0 {
-        let text = if s.document == e.doc { active_text(e)[..] } else { stored_text(e.docs[s.document]) };
-        return hgrep::view_rows(workspace_regex,workspace_machine,s.decoder,text,s.cursor,s.multiline,deadline),false;
+// The names of the file that the leader's rows belong to.
+var reported_name: u8[>..] = [];
+var reported_file: u8[>..] = [];
+
+// True if the leader had something. A file that is open now is searched
+// here, since its text can differ from the one on the disk.
+fn take_reply(e: Editor&, s: WorkspaceScan&) -> bool {
+    match next_reply() {
+        Empty => { return false; },
+        File r => {
+            reported_name.clear();
+            reported_name.append(r.name);
+            reported_file.clear();
+            path::join(e.picker_root, r.name, reported_file);
+            s.ref_start = -1;
+            if document_id(e, reported_file) >= 0 { reported_file.clear(); open_search_file(e, s, r.name); }
+        },
+        Document r => { open_search_file(e, s, r.name); },
+        Rows r => {
+            if reported_file.len > 0 { record_match(e, s, reported_file, reported_name, r.rows); }
+        },
+        End => { stop_search_leader(); },
+        Lost => {
+            // Start again without help.
+            cancel_scan();
+            reset_published(e);
+            e.choices.clear();
+            e.targets.clear();
+            e.choice_data.clear();
+            scan_alone = true;
+            let _ = start_scan(e);
+        }
     }
-    return hgrep::scan_block(workspace_regex,workspace_machine,s.decoder,s.text,s.cursor,s.multiline,deadline);
+    true
+}
+
+// The picker can sleep until the leader sends more.
+fn waits_for_leader(e: const Editor&) -> bool {
+    leader.fd >= 0 && e.picker == "global_search" && e.picker_due < 0 && scan.file.len == 0 &&
+    leader.at == leader.size && !pick::filter_pending()
+}
+
+fn search_socket(e: const Editor&) -> i64 {
+    if waits_for_leader(e) { leader.fd } else { -1 }
 }
 
 // Zero deadline drains a scan for noninteractive key sequences.
 fn scan_files(e: Editor&, deadline: i64) -> bool {
-    refresh_search_source(e,scan);
-    while deadline == 0 || clock_ns() < deadline {
-        if scan.file.len == 0 {
-            if scan.next >= scan.names.len {
-                if !scan.walking { cancel_scan(); return false; }
-                scan.names.clear();
-                scan.next = 0;
-                let until = if deadline == 0 { -1 } else { min(deadline,clock_ns()+1000000) };
-                scan.walking = walk::next_files(scan.names,until);
-                continue;
-            }
-            open_search_file(e,scan);
-        } else {
-            let rows,more = next_search_rows(e,scan,deadline);
+    refresh_search_source(e, scan);
+    let late = deadline > 0 && !scan_alone && clock_ns()-scan_started >= SEARCH_ALONE_NS;
+    // Most files are small. Look at the clock after a few of them.
+    const ROUND = 16;
+    var steps = 0;
+    while deadline == 0 || steps%ROUND != 0 || clock_ns() < deadline {
+        steps += 1;
+        if scan.file.len > 0 {
+            let rows, more = next_search_rows(e, scan, deadline);
             if more { read_search_chunk(scan); }
             else if rows.first == -2 { return true; }
             else if rows.first < 0 { end_search_file(scan); }
-            else { record_match(e,scan,rows); }
-        }
+            else { record_match(e, scan, scan.file, scan.name, rows); }
+        } else if leader.fd >= 0 {
+            if take_reply(e, scan) { continue; }
+            if deadline > 0 { return true; }
+            let _ = unix::hx_poll(leader.fd, -1, 1, -1);
+        } else if scan.next < scan.names.len {
+            if late { scan_alone = !start_search_leader(e, scan); }
+            if leader.fd < 0 { open_search_file(e, scan, next_search_name(scan)); }
+        } else if scan.walking {
+            scan.names.clear();
+            scan.next = 0;
+            let until = if deadline == 0 { -1 } else { min(deadline, clock_ns()+1000000) };
+            scan.walking = walk::next_files(scan.names, until);
+        } else { cancel_scan(); return false; }
     }
     return true;
 }

@@ -13,6 +13,8 @@ import platform.linux;
 
 enum EntryKind { File, Directory, Symlink }
 
+// A directory keeps its entries sorted by name, each one as its type and its
+// name with a NUL after it.
 struct Directory {
     path_len: i64,
     meta: path::Metadata,
@@ -53,16 +55,42 @@ fn loops(stack: const Directory[:], meta: path::Metadata) -> bool {
     return false;
 }
 
+struct Entry { kind: u8, start: i64, past: i64 }
+
+// The same listing tells which files with rules the directory has.
+fn read_entries(dir: const u8[:], meta: path::Metadata, out: u8[>..]&, sources: RuleFiles&) -> bool {
+    var names: u8[>..] = [];
+    var entries: Entry[>..] = [];
+    let room = unix::document_limit()-out.len;
+    let ok = disk::every_entry_with_type(dir,meta) { name,kind =>
+        if names.len+2*entries.len+name.len+2 > room { return false; }
+        if name[0] == '.' { note_rules(sources,name); }
+        entries.push(Entry { kind:kind, start:names.len, past:names.len+name.len });
+        names.append(name);
+        true
+    };
+    if !ok { return false; }
+    let bytes = names[..];
+    sort(entries) { a,b => compare(bytes[a.start..a.past],bytes[b.start..b.past]) < 0 };
+    for entry in entries {
+        out.push(entry.kind);
+        out.append(bytes[entry.start..entry.past]);
+        out.push(0);
+    }
+    true
+}
+
 fn push_dir(r: Rules&, stack: Directory[>..]&, names: u8[>..]&, dir: const u8[:],
             meta: path::Metadata, parent_git: i64, symlink: bool = false) -> bool {
     if symlink && loops(stack,meta) { return false; }
     let start = names.len;
     var target: u8[>..] = [];
     if symlink && !path::resolve_target(dir,target) { return false; }
-    if !disk::sorted_entries(if symlink { target[..] } else { dir },meta,names) { return false; }
+    var sources = RuleFiles { git:false, jj:false, gitignore:false, ignore:false, helix:false };
+    if !read_entries(if symlink { target[..] } else { dir },meta,names,sources) { return false; }
     let rules = r.list.len;
     let patterns = glob::mark(r.patterns);
-    let git = directory_rules(r,dir,parent_git);
+    let git = directory_rules(r,dir,parent_git,false,sources);
     stack.push(Directory { path_len:dir.len,meta:meta,names:start,pos:start,end:names.len,git:git,
                            rules:rules,patterns:patterns });
     return true;
@@ -148,8 +176,15 @@ fn begin(w: Walker&, rules: Rules&, root: const u8[:], err: u8[>..]&) -> bool {
 // A negative deadline drains the walk synchronously for callers of files().
 fn advance(w: Walker&, rules: Rules&, out: u8[>..]&, deadline_ns: i64) -> bool {
     let opts = rules.options;
+    // Reading a directory takes longer than looking at one of its entries.
+    const ROUND = 64;
+    var steps = 0;
     while w.parent_pending || w.stack.len > 0 {
-        if deadline_ns >= 0 && clock_ns() >= deadline_ns { return true; }
+        if deadline_ns >= 0 && steps == 0 {
+            if clock_ns() >= deadline_ns { return true; }
+            steps = ROUND;
+        }
+        steps -= 1;
         if w.parent_pending { add(out,"..",true); w.parent_pending = false; continue; }
         if w.flattening {
             if flatten_step(w) { continue; }
@@ -166,16 +201,19 @@ fn advance(w: Walker&, rules: Rules&, out: u8[>..]&, deadline_ns: i64) -> bool {
             w.stack.pop_n(1);
             continue;
         }
-        var end = frame.pos;
-        while end < frame.end && w.names[end] != 0 { end += 1; }
+        let first = frame.pos+1;
+        var end = first;
+        while w.names[end] != 0 { end += 1; }
         w.stack[top].pos = end + 1;
-        if end == frame.pos { continue; }
-        let name = w.names[frame.pos..end];
+        let kind = w.names[frame.pos];
+        let name = w.names[first..end];
         if !opts.explorer && vcs_name(name) { continue; }
         w.full.pop_n(w.full.len - frame.path_len);
         if w.full.len > 1 { w.full.push('/'); }
         w.full.append(name);
-        var meta = path::metadata(w.full,false);
+        // The listing already tells that an entry is a regular file.
+        var meta = if kind == disk::DT_REG { path::Metadata { exists:true, mode:0x8000, .. } }
+                   else { path::metadata(w.full,false) };
         let symlink = (meta.mode & 0xF000) == 0xA000;
         if symlink {
             if opts.dedup && linked_inside(w.full,w.base) { continue; }
@@ -200,6 +238,7 @@ fn advance(w: Walker&, rules: Rules&, out: u8[>..]&, deadline_ns: i64) -> bool {
                 else { add(out,w.full[w.offset..],true); }
             } else if (!symlink || opts.follow) && (opts.depth < 0 || w.stack.len < opts.depth) {
                 let _ = push_dir(rules,w.stack,w.names,w.full,meta,frame.git,symlink);
+                steps = max(0,steps-ROUND/4);
             }
         } else if opts.explorer || path::regular(meta) {
             if opts.explorer { add(w.files_only,w.full[w.offset..],false); }

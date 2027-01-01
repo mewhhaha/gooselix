@@ -546,14 +546,15 @@ fn interactive(e: Editor&) -> bool {
         if e.preparing.len > 0 || e.writes.len > 0 || svc::git_pending() || svc::local_completion_pending() || shell::running() { timeout = min(timeout,5); }
         if ts::pending { timeout = min(timeout,if ts::postponed { 0 } else { 2 }); }
         if pending_regex(e) { timeout = 0; }
-        if e.picker_busy { timeout = clamp((e.picker_due-clock_ns()+999999)/1000000,0,timeout); }
+        timeout = picker_timeout(e,timeout);
         let preview_ms = pick::preview_timeout();
         if preview_ms >= 0 { timeout = min(timeout,preview_ms); }
         let diagnostics = tui::diagnostic_timeout(frame);
         if diagnostics >= 0 { timeout = min(timeout,diagnostics); }
         let tick = tui::animation_timeout(frame);
         if tick >= 0 { timeout = min(timeout,tick); }
-        let ready = unix::hx_poll3(tty.input,tty.signals,path_work::socket,1,
+        let worker = if path_work::socket >= 0 { path_work::socket } else { search_socket(e) };
+        let ready = unix::hx_poll3(tty.input,tty.signals,worker,1,
                                    if input.pending { 0 } else { timeout });
         if ready < 0 { fail(e,"Input polling failed"); return false; }
         if (ready & 2) != 0 && unix::hx_read(signal[..],tty.signals) == 128 {

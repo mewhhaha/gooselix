@@ -209,12 +209,31 @@ fn git_excludes(r: Rules&, dir: const u8[:], dot: const u8[:], file: bool) {
     load_rules(r,temp,dir.len,EXCLUDE);
 }
 
+// The files with rules that a directory may have. Its listing rules them out
+// without a look at each.
+struct RuleFiles {
+    git: bool = true,
+    jj: bool = true,
+    gitignore: bool = true,
+    ignore: bool = true,
+    helix: bool = true,
+}
+
+fn note_rules(r: RuleFiles&, name: const u8[:]) {
+    if name == ".git" { r.git = true; }
+    else if name == ".jj" { r.jj = true; }
+    else if name == ".gitignore" { r.gitignore = true; }
+    else if name == ".ignore" { r.ignore = true; }
+    else if name == ".helix" { r.helix = true; }
+}
+
 // Return the nearest repository base. Its rules shadow the containing
 // repository when walking into a nested worktree.
-fn directory_rules(r: Rules&, dir: const u8[:], parent_git: i64, ancestor: bool = false) -> i64 {
+fn directory_rules(r: Rules&, dir: const u8[:], parent_git: i64, ancestor: bool = false,
+                   sources: RuleFiles = RuleFiles {}) -> i64 {
     var git = parent_git;
     var pathbuf: u8[>..] = [];
-    if r.options.git_ignore || (r.options.git_exclude && !ancestor) {
+    if (sources.git || sources.jj) && (r.options.git_ignore || (r.options.git_exclude && !ancestor)) {
         path::join(dir,".git",pathbuf);
         let meta = path::metadata(pathbuf);
         if meta.exists {
@@ -231,12 +250,12 @@ fn directory_rules(r: Rules&, dir: const u8[:], parent_git: i64, ancestor: bool 
     // With parents disabled, a containing repository still enables local
     // .gitignore and global Git rules without reading ancestor patterns.
     if ancestor && !r.options.parents { return git; }
-    if r.options.git_ignore && git >= 0 {
+    if sources.gitignore && r.options.git_ignore && git >= 0 {
         pathbuf.clear();
         path::join(dir,".gitignore",pathbuf);
         load_rules(r,pathbuf,dir.len,GIT);
     }
-    if r.options.ignore {
+    if sources.ignore && r.options.ignore {
         pathbuf.clear();
         path::join(dir,".ignore",pathbuf);
         load_rules(r,pathbuf,dir.len,IGNORE);
@@ -251,6 +270,7 @@ fn directory_rules(r: Rules&, dir: const u8[:], parent_git: i64, ancestor: bool 
         r.list.push(entry);
         i += 1;
     }
+    if !sources.helix { return git; }
     pathbuf.clear();
     path::join(dir,".helix/ignore",pathbuf);
     load_rules(r,pathbuf,dir.len,CUSTOM);
