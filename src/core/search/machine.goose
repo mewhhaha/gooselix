@@ -83,8 +83,8 @@ root struct Machine {
     members: i32[>..] = [],
     index: i32[>..] = [],
     initial: i32[192] = [0;192],
-    // Goes up with successful tries and down with others, to stop trying.
-    tries: i64 = 0,
+    // Bytes that tries may still read in vain.
+    spare: i64 = 0,
     // Scratch for the next state.
     targets: i32[>..] = [],
     stack: i32[>..] = [],

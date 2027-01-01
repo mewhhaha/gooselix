@@ -201,7 +201,7 @@ fn clear_table(m: Machine&) {
     m.index.clear();
     m.index.resize(1024,-1);
     m.initial = [-1;192];
-    m.tries = 8;
+    m.spare = 1024;
     // The first two rows are the end of a scan, without and with a match.
     m.states.append([State {},State { matched:true, .. }]);
     m.table.resize(2 << m.shift,STOP);
