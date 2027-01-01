@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import select
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -153,7 +154,31 @@ def unusual_starts(root, env, rust):
         assert lines[22].startswith(" NOR   [scratch]"), (exe, lines)
         lines = first_screen(exe, root, dict(env, XDG_CONFIG_HOME=str(root / "broken")), keys=b"\r")
         assert lines[22].startswith(" NOR   [scratch]"), (exe, lines)
-    print("Unreadable input and two broken configurations passed")
+    # Local files and language files that hold no text count as absent, the global configuration stops the start.
+    project = root / "project"
+    (project / ".git").mkdir(parents=True)
+    (folder / "config.toml").write_text('[editor.workspace-trust]\nlevel = "insecure"\n')
+    (folder / "languages.toml").write_bytes(b"# \xff")
+    env = dict(env, XDG_CONFIG_HOME=str(root / "broken"))
+    for make in (lambda path: path.write_bytes(b"theme = '\xff'\n"), Path.mkdir):
+        shutil.rmtree(project / ".helix", ignore_errors=True)
+        (project / ".helix").mkdir()
+        make(project / ".helix/config.toml")
+        make(project / ".helix/languages.toml")
+        for exe in filter(None, (rust, EXE)):
+            lines = first_screen(exe, project, env)
+            assert lines[22].startswith(" NOR   [scratch]") and not lines[23], (exe, lines)
+    (folder / "config.toml").write_bytes(b"# \xff")
+    for exe in filter(None, (rust, EXE)):
+        assert error(exe, [], project, env) == b"stream did not contain valid UTF-8", exe
+        # Every start leaves the directories of the configuration and the log behind.
+        home = root / f"home-{exe == EXE}"
+        for option in ("--version", "--help"):
+            subprocess.run([exe, option, "-c", home / "a/b/config.toml", "--log", home / "c/log"], cwd=root, env=env,
+                           capture_output=True, timeout=10, check=True)
+            assert sorted(path.relative_to(home).as_posix() for path in home.rglob("*")) == ["a", "a/b", "c"], exe
+            shutil.rmtree(home)
+    print("Unreadable input and broken, missing and unreadable configurations passed")
 
 
 def tutor_paths(root, env, rust):

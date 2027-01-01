@@ -78,10 +78,10 @@ fn configure_workspaces(e: Editor&, state: trust::Status, languages: const u8[:]
 // here, since that would also undo the user's in-session changes.
 fn refresh_workspace_policy(e: Editor&) {
     var project = trust::Files { want_languages:true, .. };
-    let state = trust::snapshot_status(e.root,project);
+    let state = trust::settings_status(e.root,project);
     let local,servers = trust::allowed(e.config,e.root,state);
-    var err: u8[>..] = [];
-    e.local_trust = local && (state == trust::Status.Trusted || trust::read_implicit(e.root,project,err));
+    if local && state != trust::Status.Trusted { trust::read_implicit(e.root,project); }
+    e.local_trust = local;
     e.server_trust = servers;
     configure_workspaces(e,state,project.languages);
     e.config_changed = true;
@@ -98,13 +98,11 @@ fn workspace_entry(e: Editor&, id: i64) -> Workspace {
         var project = trust::Files { want_languages:true, .. };
         let entry = e.workspaces[id];
         let root = e.workspace_names[entry.first..entry.past];
-        let state = trust::snapshot_status(root,project);
+        let state = trust::settings_status(root,project);
         workspace_status(e,id,state);
         if e.workspaces[id].local {
-            var err: u8[>..] = [];
-            if state == trust::Status.Trusted || trust::read_implicit(root,project,err) {
-                langconfig::remember_project(root,project.languages);
-            } else { e.workspaces[id].local = false; }
+            if state != trust::Status.Trusted { trust::read_implicit(root,project); }
+            langconfig::remember_project(root,project.languages);
         }
     }
     e.workspaces[id]

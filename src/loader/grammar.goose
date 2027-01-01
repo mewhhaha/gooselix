@@ -157,7 +157,8 @@ fn settings(plan: Plan&, err: u8[>..]&) -> bool {
     for file in split(files,0) {
         if file.len == 0 { continue; }
         var text: u8[>..] = [];
-        if path::load(file,text) && !langconfig::add(tree,text,cause) { return invalid_document(cause,err); }
+        var ignored: u8[>..] = [];
+        if path::read_text(file,text,ignored) && !langconfig::add(tree,text,cause) { return invalid_document(cause,err); }
     }
     // Parse the bytes that were checked against the trust record. A
     // workspace path must not be re-opened between approval and parsing.
@@ -167,9 +168,9 @@ fn settings(plan: Plan&, err: u8[>..]&) -> bool {
     if !path::working_dir(cwd) { err.append("Cannot determine the working directory"); return false; }
     path::workspace(cwd,root);
     path::join(root,".helix/languages.toml",local);
-    if path::regular(path::metadata(local)) {
+    if path::metadata(local).exists {
         var project = trust::Files { want_languages:true, .. };
-        if trust::snapshot_status(root,project) == trust::Status.Trusted {
+        if trust::settings_status(root,project) == trust::Status.Trusted {
             if !langconfig::add(tree,project.languages,cause) { return invalid_document(cause,err); }
         } else {
             print("Note: workspace `",local,"` was skipped because the workspace is not trusted. Run ",

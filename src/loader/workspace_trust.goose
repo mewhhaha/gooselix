@@ -110,7 +110,7 @@ fn snapshot_status(root: const u8[:], files: Files&) -> Status {
     var record: u8[>..] = [];
     if !storage(root,file) || !path::load(file,record) { return Status.Untrusted; }
     var expected: u8[>..] = [];
-    var path_ok = false;
+    var path_ok = true;
     var excluded = false;
     for line in split(record,'\n') {
         let key,value,ok = split_once(line,'=');
@@ -129,23 +129,26 @@ fn snapshot_status(root: const u8[:], files: Files&) -> Status {
     return Status.Trusted;
 }
 
-// A user glob or the insecure policy can grant access without a
-// matching record. Only load these files after checking that policy.
-fn read_local(root: const u8[:], relative: const u8[:], data: u8[>..]&, err: u8[>..]&) -> bool {
-    var file: u8[>..] = [];
-    path::join(root,relative,file);
-    let meta = path::metadata(file);
-    if !meta.exists { return true; }
-    if path::regular(meta) && disk::read(file,meta,data) { return true; }
-    format(err,"Failed to read ",file);
-    false
+// The configuration reads its files as text. One that is not counts as absent.
+fn settings_status(root: const u8[:], files: Files&) -> Status {
+    let state = snapshot_status(root,files);
+    if !encoding::valid_utf8(files.config) { files.config.clear(); }
+    if !encoding::valid_utf8(files.languages) { files.languages.clear(); }
+    state
 }
 
-fn read_implicit(root: const u8[:], files: Files&, err: u8[>..]&) -> bool {
+// A user glob or the insecure policy can grant access without a
+// matching record. Only load these files after checking that policy.
+// A file that cannot be read counts as absent, as it does in Rust.
+fn read_implicit(root: const u8[:], files: Files&) {
     clear(files);
-    if files.want_config && !read_local(root,".helix/config.toml",files.config,err) { return false; }
-    if files.want_languages && !read_local(root,".helix/languages.toml",files.languages,err) { return false; }
-    true
+    var name: u8[>..] = [];
+    var ignored: u8[>..] = [];
+    path::join(root,".helix/config.toml",name);
+    if files.want_config { let _ = path::read_text(name,files.config,ignored); }
+    name.clear();
+    path::join(root,".helix/languages.toml",name);
+    if files.want_languages { let _ = path::read_text(name,files.languages,ignored); }
 }
 
 fn status(root: const u8[:]) -> Status {
@@ -173,7 +176,7 @@ fn local_config(root: const u8[:]) -> bool {
     for file in [".helix/config.toml",".helix/languages.toml"] {
         name.clear();
         path::join(root,file,name);
-        if path::regular(name) { return true; }
+        if path::metadata(name).exists { return true; }
     }
     return false;
 }

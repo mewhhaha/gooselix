@@ -2,6 +2,7 @@
 namespace path;
 import os;
 import platform.linux;
+import core.chars;
 
 // std::path::Components retains a leading dot on relative paths.
 // Repeated separators and interior dots disappear, while ".." remains
@@ -419,18 +420,31 @@ fn os_message(out: u8[>..]&, status: i64) {
 // that wtime has granted. They refuse absolute symlinks: always when they
 // rename or delete, and on AArch64 also when they read. Users keep their
 // configuration behind such links, so use the kernel's own lookup instead.
-fn load(name: const u8[:], out: u8[>..]&) -> bool {
+fn load(name: const u8[:], out: u8[>..]&) -> bool { load_result(name,out) == 0 }
+
+fn load_result(name: const u8[:], out: u8[>..]&) -> i64 {
     let fd = unix::hx_open(name,0x80000,0); // O_CLOEXEC. A pipe makes this wait.
-    if fd < 0 { return false; }
+    if fd < 0 { return fd; }
     defer { let _ = unix::hx_close(fd); }
     let start = out.len;
     var part: u8[32768] = [0;32768];
     loop {
         let n = unix::hx_read(part[..],fd);
-        if n == 0 { return true; }
-        if n < 0 { out.pop_n(out.len-start); return false; }
+        if n == 0 { return 0; }
+        if n < 0 { out.pop_n(out.len-start); return n; }
         out.append(part[..n]);
     }
+}
+
+// std::fs::read_to_string, with the text of its error.
+fn read_text(name: const u8[:], out: u8[>..]&, err: u8[>..]&) -> bool {
+    out.clear();
+    let status = load_result(name,out);
+    if status < 0 { os_error(err,status); return false; }
+    if hx::valid_utf8(out) { return true; }
+    out.clear();
+    err.append("stream did not contain valid UTF-8");
+    false
 }
 
 fn regular(name: const u8[:]) -> bool { regular(metadata(name)) }
