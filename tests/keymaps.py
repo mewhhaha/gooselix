@@ -223,3 +223,38 @@ def last_edits():
                 for cmd in ["i", "a", "o", "c"]:
                     for tail in ["Q", "Q<esc>g.", "Qx<esc>u"]:
                         yield dict(spec, keys=previous+cmd+body+tail)
+
+
+def chords(seed=5021, count=6000):
+    """Random tries in every mode, with chords that fail, nest and contain digits."""
+    from random import Random
+
+    rng = Random(seed)
+    names = {"a": "a", "b": "b", "c": "c", "j": "j", "i": "i", "<esc>": "esc", "é": "é", "<C-a>": "C-a",
+             "<A-b>": "A-b", "<S-tab>": "S-tab", "<ret>": "ret", "2": "2", "Z": "Z", "z": "z"}
+    keys = list(names) + ["l", "h", "v", "u", ".", "x"]
+    commands = """move_char_right insert_mode normal_mode select_mode append_mode select_all delete_selection
+        change_selection undo no_op open_below collapse_selection insert_newline move_next_word_start paste_after
+        yank extend_char_right commit_undo_checkpoint find_next_char replace repeat_last_motion select_register
+        goto_line keep_primary_selection rotate_selections_first exit_select_mode""".split()
+    commands += [":goto 2", ":echo 'a  b' \"c\"", ":insert-output echo hi"]
+    macros = ["@il<esc>", "@ab", "@2l", "@v"]
+
+    def action():
+        if rng.random() < .25:
+            return json.dumps(rng.choices(commands, k=rng.randint(0, 4)))
+        return json.dumps(rng.choice(commands + macros))
+
+    def table(depth):
+        rows = (f"{json.dumps(names[key], ensure_ascii=False)} = "
+                f"{table(depth - 1) if depth and rng.random() < .35 else action()}"
+                for key in rng.sample(list(names), rng.randint(1, 5)))
+        return "{ " + ", ".join(rows) + " }"
+
+    for i in range(count):
+        if i % 20 == 0:
+            keymap = "[keys]\n" + "".join(
+                f"{mode} = {table(2)}\n" for mode in ("normal", "select", "insert") if rng.random() < .8)
+        yield dict(input="one two three\nfour é\n\nabc def\n", primary=0, keymap=keymap,
+                   ranges=rng.choice([[[0, 1]], [[4, 7], [14, 18]], [[9, 2]]]),
+                   keys="".join(rng.choices(keys, k=rng.randint(1, 9))))

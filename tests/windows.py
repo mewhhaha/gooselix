@@ -23,7 +23,7 @@ from command_mix import closed_views, command_mix, remembered_columns
 from registers import register_cases
 from search_commands import search_commands, search_selections, selection_previews, motion_previews, open_regex_prompts
 from settings import setting_groups
-from keymaps import keymaps, selection_modes, switch_modes, last_edits, mapped_modes
+from keymaps import chords, keymaps, selection_modes, switch_modes, last_edits, mapped_modes
 from transforms import (
     adjacent_pairs, argument_commands, command_previews, encoding_commands, insert_edges,
     language_commands, shell_filters, transforms,
@@ -31,6 +31,7 @@ from transforms import (
 from viewport_mix import viewport_mix
 
 EXPECTED = {
+    "chords": "6f70601b58d69d235344af09579a1acf4cf52ee535a168154241975a4cec6af0",
     "viewport_mix": "415d86e3b3ce7f94438f4fe4a84182691503f637bdbf7bc6429e2408ab25f8d6",
     "clipboard_commands": "9c4560015c1c71f1776c67b698d36ab7473219de7ccac3ac1e7b84a4dd116dd1",
     "closed_views": "9ff15b807bbc88104bedb87be586fd5d8c38e22dd8caf7cd85077bb3177b839b",
@@ -282,7 +283,7 @@ def main():
         check(work, "mapped_modes", list(mapped_modes()), oracle)
         # Theme previews need the same bundled runtime on both sides.
         os.environ["HELIX_RUNTIME"] = str(ROOT / "runtime")
-        for group in [closed_views, command_mix, remembered_columns, transforms, command_previews, encoding_commands,
+        for group in [chords, closed_views, command_mix, remembered_columns, transforms, command_previews, encoding_commands,
                       shell_filters, insert_edges, adjacent_pairs, language_commands, argument_commands, search_commands, search_selections,
                       selection_previews, motion_previews, open_regex_prompts]:
             check(work, group.__name__, list(group()), oracle)
