@@ -24,6 +24,7 @@ import core.syntax.config;
 import core.auto_pairs;
 import loader.walk;
 import term.settings;
+import term.ui.annotations;
 import view.document;
 import view.workspace;
 import view.graphics;
