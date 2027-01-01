@@ -625,4 +625,7 @@ clipboard-provider.custom.paste-primary = { command = "tee", args = ["prim"] }
             {"range": {"start": {"line": 0, "character": 4}, "end": {"line": 0, "character": 4}}, "message": "", "severity": 2},
             {"range": {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 0}}, "message": "second", "severity": 2}]},
         b"x", b"d", b"u", config='inline-diagnostics.cursor-line = "hint"\ninline-diagnostics.max-diagnostics = 0\n'),
+    "write-quit-all with a scratch buffer": case(
+        b"ix\x1b", b":hnew\r", b":wqa\r", b"iy\x1b", b":wqa\r", b"\x17k", b"x", b":wqa --no-format\r",
+        files={"a.txt": b"x\n"}, size=(14, 90)),
 }

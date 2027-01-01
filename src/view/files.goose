@@ -557,15 +557,16 @@ fn save_all(e: Editor&, force: bool, format_on_save: bool = true, scratch: bool 
     var ok = true;
     var errors: u8[>..] = [];
     var untitled = 0;
+    if scratch && !force {
+        for doc in e.docs { if doc.active && doc.path.len == 0 && hx::modified(doc.branch) { untitled++; } }
+    }
     var named = false;
+    // An unsaved scratch buffer stops :wqa before it waits for the others.
+    let queue = background || untitled > 0;
     for i in e.docs.len {
-        if !e.docs[i].active || !hx::modified(e.docs[i].branch) { continue; }
-        if e.docs[i].path.len == 0 {
-            if scratch && !force { untitled++; }
-            continue;
-        }
+        if !e.docs[i].active || !hx::modified(e.docs[i].branch) || e.docs[i].path.len == 0 { continue; }
         visit_document(e,visit,i);
-        if !save(e,"",force,format_on_save,code_actions,background) {
+        if !save(e,"",force,format_on_save,code_actions,queue) {
             if errors.len > 0 { errors.append(", "); }
             errors.append(e.status);
             ok = false;
