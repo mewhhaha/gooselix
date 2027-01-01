@@ -233,7 +233,7 @@ fn build(t: Tree&, root: i64, text: const u8[:], fault: Fault) -> i64 {
     var parent = root;
     var r = Reader {};
     while next(text,r,false) {
-        if fault.start >= 0 && fault.start <= r.end { break; }
+        if fault.start >= 0 && fault.start <= (if r.header { r.key_end } else { r.end }) { break; }
         let key = text[r.key_start..r.key_end];
         if r.header {
             parent = path_entry(t,root,key,true,r.list,r.key_start);

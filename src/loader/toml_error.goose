@@ -17,6 +17,8 @@ fn explain(text: const u8[:], at: Span, message: const u8[:], out: u8[>..]&) {
     var column = at.start-target;
     var p = first;
     while p < target { p = hx::next_char(text,p); column += 1; }
+    // The crate counts bytes when the fault begins at a wide character.
+    if target < text.len && text[target] >= 128 { column = target-first; }
     let rest = find(text[first..],"\n");
     let content = if rest < 0 { text[first..] } else { text[first..first+rest] };
     var digits: u8[..24] = "";

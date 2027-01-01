@@ -5,6 +5,7 @@ namespace toml;
 import std;
 import loader.toml;
 import loader.toml_scalar;
+import loader.toml_datetime;
 import loader.toml_grammar;
 
 fn unquoted_text(raw: const u8[:], at: i64, g: Grammar&) {
@@ -64,13 +65,51 @@ fn check_separators(raw: const u8[:], at: i64, start: i64, base: i64, g: Grammar
     }
 }
 
+// Write any run of digits as a decimal number of at most 40 digits.
+fn decimal(digits: const u8[:], base: i64, out: u8[..40]&) -> bool {
+    var reversed: u8[..40] = "0";
+    for c in digits {
+        if c == '_' { continue; }
+        var carry = parse_digit(c,base);
+        for &digit in reversed {
+            let n = ((digit-'0') as i64)*base+carry;
+            digit = (n%10) as! u8+'0';
+            carry = n/10;
+        }
+        while carry > 0 {
+            if reversed.len == reversed.cap { return false; }
+            reversed.push((carry%10) as! u8+'0');
+            carry /= 10;
+        }
+    }
+    for i in reversed.len { out.push(reversed[reversed.len-1-i]); }
+    true
+}
+
+fn above(digits: const u8[:], limit: const u8[:]) -> bool {
+    digits.len > limit.len || (digits.len == limit.len && compare(digits,limit) > 0)
+}
+
+// The decoder tries u64, i128 and u128 before it gives up. A toml::Value
+// holds none of them and words each refusal differently.
 fn check_range(raw: const u8[:], at: i64, g: Grammar&) {
     let _,ok = integer(raw);
     if ok { return; }
+    let minus = raw[0] == '-';
+    let digits = raw[if minus || raw[0] == '+' { 1 } else { 0 }..];
+    let letter = if digits.len > 1 { digits[1] } else { '0' };
+    let base = if letter == 'x' { 16 } else if letter == 'o' { 8 } else if letter == 'b' { 2 } else { 10 };
+    var number: u8[..40] = "";
+    let counted = if base == 10 { digits } else { digits[2..] };
+    let fits = counted.len > 0 && decimal(counted,base,number);
+    let limit = if minus { "170141183460469231731687303715884105728" } else { "340282366920938463463374607431768211455" };
     var message: u8[..128] = "integer number overflowed";
-    if raw.len <= 38 && !contains(raw,'_') && !contains(raw,'x') {
+    if !minus && fits && !above(number,"18446744073709551615") { message = "u64 value was too large"; }
+    else if fits && !above(number,limit) {
+        let wide = !minus && above(number,"170141183460469231731687303715884105727");
         message.clear();
-        format(message,"invalid type: integer \x60",raw,"\x60 as i128, expected any valid TOML value");
+        format(message,"invalid type: integer \x60",if minus { "-" } else { "" },number,
+               if wide { "\x60 as u128" } else { "\x60 as i128" },", expected any valid TOML value");
     }
     late(g,message,"",at,at+raw.len);
 }
@@ -104,8 +143,10 @@ fn check_number(raw: const u8[:], at: i64, start: i64, g: Grammar&) {
     while p < raw.len && ascii::is_digit(raw[p]) { p += 1; }
     let rest = raw[p..];
     if starts_with(rest,"-") || starts_with(rest,":") {
-        var ignored: u8[>..] = [];
-        if !datetime(raw,ignored) { late(g,"invalid datetime","",at,at+raw.len); }
+        let moment = inspect_datetime(raw);
+        var message: u8[..32] = "invalid ";
+        message.append(moment.what);
+        if moment.invalid { late(g,message,moment.expected,at,at+raw.len); }
     } else if contains(rest,' ') { unquoted_text(raw,at,g); }
     else if contains(rest,'.') || contains(rest,'e') || contains(rest,'E') {
         check_float(raw,at,start,g);

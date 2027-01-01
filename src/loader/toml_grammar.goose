@@ -326,7 +326,7 @@ recursive fn check_array(text: const u8[:], g: Grammar&) {
             separated = true;
             let _ = take(text,g);
         } else {
-            if !separated && kind != '}' {
+            if !separated {
                 fail(g,"missing comma between array elements","\x60,\x60",g.next.start,g.next.start);
             }
             check_value(text,g);
