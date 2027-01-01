@@ -1188,6 +1188,18 @@ language-servers = ["log"]
         self.finish()
         self.assertEqual(path.read_bytes(), "αβabc\n".encode())
 
+    def test_doubled_escape(self):
+        path = self.file("out.txt", b"abc\n")
+        self.start(path.name)
+        # One read of both bytes is one Escape, which must not wait for the next key.
+        self.send(b"ix")
+        self.expect(b"INS")
+        self.send(b"\x1b\x1b")
+        self.expect(b"NOR")
+        self.send(b":wq\r")
+        self.finish()
+        self.assertEqual(path.read_bytes(), b"xabc\n")
+
     def test_statusline_absolute_path_literal_tilde(self):
         self.file("config/helix/config.toml",
                   b'[editor.statusline]\nleft=["file-name","file-absolute-path"]\nright=[]\n')

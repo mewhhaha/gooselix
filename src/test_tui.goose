@@ -304,7 +304,7 @@ fn test_input() {
     check_key("\x1b[O", "blur");
     var key: u8[>..] = [];
     assert(tui::decode("\x1b[[",false,key) == 0 && key.len == 0);
-    assert(tui::escape_timeout("\x1b") && tui::escape_timeout("\x1b_"));
+    assert(tui::escape_timeout("\x1b") && tui::escape_timeout("\x1b_") && tui::escape_timeout("\x1b\x1b"));
     for event in ["é","月","🐱","\x1bé","\x1b[97:65;2u","\x1b[D","\x1bOD",
                   "\x1b[M !!","\x1b[<65;4;3M","\x1b]11;rgb:0/a/4\x07","\x1bP0$r\x1b\\"] {
         for i in event.len {
@@ -324,6 +324,9 @@ fn test_input() {
     assert(tui::decode("\xe2\x82",false,key) == 0);
     assert(tui::decode("\xe2\x82x",false,key) == 2 && key.len == 0);
     assert(tui::decode("\x1b\x1b",true,key) == 2 && key == "esc");
+    for report in ["\x1b\x1b[O","\x1b\x1b[I","\x1b\x1b[<0;4;3M"] {
+        assert(tui::decode(report,false,key) == 1 && key == "esc");
+    }
     var decoder = tui::InputDecoder {};
     for event in [paste,"\x1b]10;rgb:0/1/aA23\x07","\x1b]4;1;rgb:0/1/2\x1b\\",
                   "\x1bP>|WezTerm 20240402\x1b\\","\x1bP1+r544e=787465726d\x1b\\",
@@ -3238,7 +3241,7 @@ fn test_modal_select() {
     assert(f.menu_source == choices && f.menu_items.len == 13 && f.menu_columns.len == 1);
     tui::begin_frame(f,96,24,"default");
     tui::set_cursor(f,15,2,tui::BLOCK);
-    tui::select_dialog(f,"","Apply changes\nExtract function",1);
+    let _ = tui::menu(f,"Apply changes\nExtract function",1);
     assert(f.list_count == 2 && f.list_area == tui::rect(15,3,18,2));
     assert(tui::item_at(f,16,4) == 1 && tui::cell_at(f,16,4).glyph == 'E');
     assert(tui::cell_at(f,16,4).style.bg == selected.style.bg);
