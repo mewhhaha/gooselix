@@ -247,7 +247,7 @@ fn preview_pointer(e: Editor&, f: tui::Frame&, kind: const u8[:], x: i64, y: i64
 // Returns false for an event that EditorView ignores. The frame then stays
 // as it is, with an old status message, until the next event draws it.
 fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) -> bool {
-    if e.ask_trust { return true; }
+    if e.ask_trust || question_on_top(e) { return true; }
     let kind,x,y = tui::parse_mouse(key);
     if kind.len == 0 { return false; }
     let clicked = kind == "left" || kind == "right" || kind == "middle" ||
@@ -256,7 +256,6 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) -> bool {
     if e.service_dialog {
         // The untitled code action menu is a popup. A click dismisses
         // it, then continues to the underlying view.
-        if e.title.len > 0 { return true; }
         if clicked { hide_picker(e); svc::dismiss(); }
         else if !starts_with(kind,"scroll-") { return true; }
     }
@@ -377,7 +376,7 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) -> bool {
 
 // Popup geometry and picker page sizes depend on the preceding render.
 fn can_batch_terminal_keys(e: const Editor&) -> bool {
-    !e.ask_trust && !e.service_dialog && !e.completion &&
+    !e.ask_trust && !e.service_dialog && !e.completion && svc::questions.len == 0 &&
     e.prompt_kind.len == 0 && e.picker.len == 0 && e.popup.len == 0
 }
 
@@ -389,6 +388,7 @@ fn process_input(e: Editor&, frame: tui::Frame&, input: TerminalEvents&, final: 
     var consumed = false;
     while !e.quit && !e.suspended && next_ready(input,final) {
         let key = input.key[..];
+        let before = e.revision;
         // DECSET 1003 reports motion without a pressed button. As in
         // EditorView, leave pending keymaps, idle work and the frame alone.
         if starts_with(key,"mouse-move:") {
@@ -412,10 +412,15 @@ fn process_input(e: Editor&, frame: tui::Frame&, input: TerminalEvents&, final: 
             frame.terminal_focused = key == "focus";
             if key == "blur" { let _ = auto_save(e,true); }
         }
-        let handled = !starts_with(key,"mouse-") || mouse_event(e,frame,key);
+        let mouse = starts_with(key,"mouse-");
+        let handled = !mouse || mouse_event(e,frame,key);
+        if mouse { uncover(e); }
         consumed = consumed || handled;
         consume_event(input);
         events += 1;
+        // Helix notifies servers of each edit. Full snapshots of a burst
+        // replace each other, but incremental changes stay apart.
+        if e.revision != before && svc::incremental() { sync_services(e); }
         if !batch || !ordinary || !input.pending || events >= KEY_BATCH_LIMIT ||
            !can_batch_terminal_keys(e) || clock_ns() >= deadline { break; }
     }
@@ -499,12 +504,10 @@ fn interactive(e: Editor&) -> bool {
             dirty = true;
         }
         if write_tick(e) { sync_services(e); dirty = true; }
-        // Keys that were typed before a server's question must not answer it.
-        svc::may_ask = e.picker.len == 0 && !input.pending;
         if service_tick(e) { dirty = true; }
         if shell_tick(e) { dirty = true; }
         if pick::preview_tick() { e.preview_index = -1; dirty = true; }
-        if picker_tick(e) { sync_services(e); dirty = true; }
+        if picker_tick(e) { uncover(e); sync_services(e); dirty = true; }
         if auto_save(e,false) { sync_services(e); dirty = true; }
         // Drain queued keys first. A newer pattern can supersede an
         // expensive preview without exposing a partial selection.
@@ -551,7 +554,13 @@ fn interactive(e: Editor&) -> bool {
                 sync_services(e);
                 dirty = true;
             }
-            else { e.quit = true; e.exit_code = (128+code) as i32; break; }
+            // SIGINT and SIGTERM end the session like :quit-all!. Rust has no
+            // handler for SIGHUP, which ends it with the signal's own status.
+            else {
+                e.quit = true;
+                if code == 1 { e.exit_code = 129; }
+                break;
+            }
             // A resize, resume, or config reload can move panes and their
             // hit targets. Present that layout before dispatching queued
             // events, then consume them in this same poll iteration even

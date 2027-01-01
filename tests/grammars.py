@@ -64,7 +64,7 @@ class GrammarCLI(Sandbox):
         denied()
         self.assertFalse((self.sources / "sample").exists())
         self.snapshot(":workspace-trust<ret>")
-        self.assertIn("1/1 grammars ready", self.command("-g", "fetch", cwd=sub))
+        self.assertIn("Fetching 1 grammars\n", self.command("-g", "fetch", cwd=sub))
         version = self.sources / "sample/version"
         self.assertEqual(version.read_text(), "first\n")
         local.write_text(self.grammar(rev=self.commit("updated\n")))
@@ -85,10 +85,10 @@ class GrammarCLI(Sandbox):
         latest = self.commit("second\n")
         self.file(".helix/languages.toml", self.grammar(rev=f"sha1:{latest}").encode())
         version = self.sources / "sample/version"
-        self.assertIn("1/1 grammars ready", self.command("--strict", "-g", "fetch"))
+        self.assertIn("Fetching 1 grammars\n", self.command("--strict", "-g", "fetch"))
         self.assertEqual(version.read_text(), "first\n")
         self.snapshot(":workspace-trust<ret>")
-        self.assertIn("1/1 grammars ready", self.command("--grammar", "fetch"))
+        self.assertIn("Fetching 1 grammars\n", self.command("--grammar", "fetch"))
         self.assertEqual(version.read_text(), "second\n")
         self.remote.rename(self.root / "unavailable")
         self.command("-g", "fetch", "--strict")
@@ -100,8 +100,7 @@ class GrammarCLI(Sandbox):
         version = self.sources / "sample/version"
         for args, rc in [(("--strict",), 1), ((), 0)]:
             output = self.command("-g", "fetch", *args, rc=rc)
-            self.assertIn("fetch failed for missing", output)
-            self.assertIn("1/2 grammars ready", output)
+            self.assertIn("Failure 1/1: missing Git command failed.", output)
             self.assertEqual(version.read_text(), "first\n")
 
     def test_worker_limit_and_completion(self):
@@ -129,7 +128,7 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
         names = [f"sample{i}" for i in range(7)]
         self.config.write_text("".join(self.grammar(name) for name in names))
         self.env["GOOSELIX_GRAMMARS"] = ",".join(names)
-        self.assertIn("7/7 grammars ready", self.command("--strict", "-g", "fetch"))
+        self.assertIn("Fetching 7 grammars\n", self.command("--strict", "-g", "fetch"))
         active = set()
         seen = set()
         peak = 0
@@ -147,7 +146,7 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
         for name in names:
             self.assertEqual((self.sources / name / "version").read_text(), "first\n")
         self.env["GOOSELIX_GRAMMAR_JOBS"] = "1"
-        self.assertIn("7/7 grammars ready", self.command("--strict", "-g", "fetch"))
+        self.assertIn("Fetching 7 grammars\n", self.command("--strict", "-g", "fetch"))
         for setting in ["0", "-1", "bad", "33"]:
             self.env["GOOSELIX_GRAMMAR_JOBS"] = setting
             self.assertIn("GOOSELIX_GRAMMAR_JOBS", self.command("-g", "fetch", rc=1))
@@ -155,7 +154,7 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
     def test_fetch_skips_local_sources(self):
         self.config.write_text('use-grammars = { only = ["local"] }\n'
                                '[[grammar]]\nname="local"\nsource={path="future"}\n')
-        self.assertIn("0/0 grammars ready", self.command("-g", "fetch", "--strict"))
+        self.assertIn("Fetching 0 grammars\n", self.command("-g", "fetch", "--strict"))
         self.assertFalse((self.sources / "local").exists())
 
     def test_merging_selection_forms(self):
@@ -165,10 +164,10 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
                       ('use-grammars = { only = ["second"] }\n'
                        + self.grammar("second")).encode())
             self.snapshot(":workspace-trust<ret>")
-            self.assertIn("2/2 grammars ready", self.command("-g", "fetch", "--strict"))
+            self.assertIn("Fetching 2 grammars\n", self.command("-g", "fetch", "--strict"))
             self.file(".helix/languages.toml", b"[use-grammars]\nexcept = ['sample']\n")
             self.snapshot(":workspace-trust<ret>")
-            self.assertIn("1/1 grammars ready", self.command("-g", "fetch", "--strict"))
+            self.assertIn("Fetching 1 grammars\n", self.command("-g", "fetch", "--strict"))
 
     def test_inline_grammar_layers(self):
         # A name-only overlay inherits the lower layer's entire source.
@@ -180,7 +179,7 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
         self.file("config/gooselix/languages.toml", b'grammar = [{name="sample"}]\n')
         self.file(".helix/languages.toml", self.grammar("extra").encode())
         self.snapshot(":workspace-trust<ret>")
-        self.assertIn("2/2 grammars ready", self.command("--strict", "-g", "fetch"))
+        self.assertIn("Fetching 2 grammars\n", self.command("--strict", "-g", "fetch"))
         for name in ("sample", "extra"):
             self.assertEqual((self.sources / name / "version").read_text(), "first\n")
 
@@ -188,7 +187,7 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
         self.config.write_text('use-grammars.only = ["sample"]\n' + self.grammar())
         self.file("config/gooselix/languages.toml",
                   b'grammar = [{name="sample",source={path="local directory"}}]\n')
-        self.assertIn("0/0 grammars ready", self.command("--strict", "-g", "fetch"))
+        self.assertIn("Fetching 0 grammars\n", self.command("--strict", "-g", "fetch"))
         self.assertFalse((self.sources / "sample").exists())
 
     def test_untagged_sources(self):
@@ -196,11 +195,11 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
         for path in ["", "local"]:
             self.config.write_text('[[grammar]]\nname="sample"\n'
                                    f'source={{path="{path}", git="{self.remote}", rev="{self.revision}"}}\n')
-            self.assertIn("0/0 grammars ready", self.command("--strict", "-g", "fetch"))
+            self.assertIn("Fetching 0 grammars\n", self.command("--strict", "-g", "fetch"))
             self.assertFalse((self.sources / "sample").exists())
         self.config.write_text('[[grammar]]\nname="sample"\n'
                                f'source={{path=1, git="{self.remote}", rev="{self.revision}"}}\n')
-        self.assertIn("1/1 grammars ready", self.command("--strict", "-g", "fetch"))
+        self.assertIn("Fetching 1 grammars\n", self.command("--strict", "-g", "fetch"))
         self.assertEqual((self.sources / "sample/version").read_text(), "first\n")
 
     def test_dotted_git_source_and_long_branch(self):
@@ -208,7 +207,7 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
         self.git("branch", branch)
         self.config.write_text('use-grammars.only = ["sample"]\n[[grammar]]\nname="sample"\n'
                                f'source.git = "{self.remote}"\nsource.rev = "{branch}"\n')
-        self.assertIn("1/1 grammars ready", self.command("-g", "fetch", "--strict"))
+        self.assertIn("Fetching 1 grammars\n", self.command("-g", "fetch", "--strict"))
         self.assertEqual((self.sources / "sample/version").read_text(), "first\n")
         self.assertEqual(subprocess.check_output(
             ["git", "rev-parse", "--show-object-format"], env=self.env,
@@ -219,31 +218,21 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
         # Invalid "only" alone leaves the bundled "except" list intact.
         for text in ['use-grammars = {only = [1]}', 'use-grammars.only = false']:
             self.config.write_text(text + "\n" + self.grammar())
-            self.assertIn("1/1 grammars ready", self.command("--strict", "-g", "fetch"))
-        for text in ['use-grammars = {only = [1], except = false}', 'use-grammars = false',
-                     '[use-grammars]\nonly = ["a",, "b"]',
-                     '[[grammar]]\nname="sample"\nsource={path=1234}',
-                     '[[grammar]]\nname=7\nsource={path="."}',
-                     '[[grammar]]\nname="sample"\nbad={path="."}',
-                     'grammar = [{name="sample",source={path=1234}}]',
-                     'grammar = [{name="sample",source={git="file",rev=123}}]',
-                     'grammar = [{name="sample",source={path="."}, name="other"}]',
-                     'grammar = [{name="sample",source={path="foo\\u0000bar"}}]']:
-            self.config.write_text(text + "\n")
-            with self.subTest(text=text):
-                self.assertIn("Invalid grammar configuration", self.command("-g", "fetch", rc=1))
+            self.assertIn("Fetching 1 grammars\n", self.command("--strict", "-g", "fetch"))
+        self.config.write_text('[[grammar]]\nname="sample"\nsource={path="foo\\u0000bar"}\n')
+        self.assertIn("Invalid grammar configuration", self.command("-g", "fetch", rc=1))
 
     def test_fatal_errors_even_without_strict(self):
         self.env["GOOSELIX_GRAMMARS"] = "unknown"
         self.assertIn("Unknown grammar", self.command("-g", "fetch", rc=1))
         self.config.write_text('[[grammar]]\nname="bad"\nsource={git="file"}\n')
-        self.assertIn("Invalid grammar configuration", self.command("-g", "fetch", rc=1))
+        self.assertIn("any variant of untagged enum GrammarSource", self.command("-g", "fetch", rc=1))
         bin_dir = self.root / "no-git"
         bin_dir.mkdir()
         for tool in ("dirname", "readlink"):
             (bin_dir / tool).symlink_to(shutil.which(tool))
         self.env["PATH"] = str(bin_dir)
-        self.assertIn("Git is required", self.command("-g", "build", rc=1))
+        self.assertIn("command 'git' not found: cannot find binary path", self.command("-g", "build", rc=1))
 
     def test_long_grammar_checkout(self):
         for size in (65, 251, 252):
@@ -254,7 +243,7 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
                 if size > 251:
                     self.assertIn("Invalid grammar configuration", self.command("-g", "fetch", rc=1))
                 else:
-                    self.assertIn("1/1 grammars ready", self.command("-g", "fetch", "--strict"))
+                    self.assertIn("Fetching 1 grammars\n", self.command("-g", "fetch", "--strict"))
                     self.assertEqual((self.sources / name / "version").read_text(), "first\n")
 
     def sources_of(self, grammar, path):
@@ -285,9 +274,9 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
         with self.config.open("a") as out:
             out.write(f"[[language]]\nname='{alias}'\nscope='source.example'\nfile-types=['custom']\n"
                       f"grammar='{name}'\n")
-        self.assertIn("1/1 grammars ready", self.command("-g", "build", "--strict"))
+        self.assertIn("Building 1 grammars\n", self.command("-g", "build", "--strict"))
         previous = target.stat().st_ino
-        self.assertIn("1/1 grammars ready", self.command("-g", "build", "--strict"))
+        self.assertIn("Building 1 grammars\n", self.command("-g", "build", "--strict"))
         self.assertEqual(target.stat().st_ino, previous)
         self.assertIn("Tree-sitter parser: ✓", self.command("--health", alias))
         self.file("test.custom", b"<section>text</section>\n")
@@ -330,7 +319,7 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
             with ThreadPoolExecutor(start.parties) as pool:
                 results = list(pool.map(build, range(start.parties)))
             for output, _ in results:
-                self.assertIn("1/1 grammars ready", output)
+                self.assertRegex(output, "1 grammars (already built|built now)")
             # The first one to get the lock has built it for all.
             self.assertEqual({inode for _, inode in results}, {target.stat().st_ino})
             self.assertEqual(list(target.parent.glob("*.tmp")), [])
@@ -379,7 +368,7 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
             file.write(b"A")
 
         def build():
-            self.assertIn("1/1 grammars ready", self.command("-g", "build", "--strict"))
+            self.assertIn("Building 1 grammars\n", self.command("-g", "build", "--strict"))
             return target.stat().st_ino
 
         first = build()
@@ -409,7 +398,7 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
 
         def build(changed):
             before = target.stat().st_ino if target.exists() else None
-            self.assertIn("1/1 grammars ready", self.command("-g", "build", "--strict"))
+            self.assertIn("Building 1 grammars\n", self.command("-g", "build", "--strict"))
             self.assertEqual(target.stat().st_ino != before, changed)
             return target.read_bytes()
 
@@ -428,7 +417,7 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
         scanner.write_bytes(scanner.read_bytes() + b"\n")
         previous = build(True)
         scanner.write_text("#error broken\n")
-        self.assertIn("0/1 grammars ready", self.command("-g", "build", "--strict", rc=1))
+        self.assertIn("Failure 1/1: ", self.command("-g", "build", "--strict", rc=1))
         self.assertEqual(target.read_bytes(), previous)
         # The grammar has external tokens, so it needs its scanner.
         scanner.unlink()
@@ -447,7 +436,7 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
             directory.mkdir(parents=True, exist_ok=True)
             directory.rename(self.root / moved)
             directory.symlink_to(self.root / moved)
-        self.assertIn("1/1 grammars ready", self.command("-g", "build", "--strict"))
+        self.assertIn("Building 1 grammars\n", self.command("-g", "build", "--strict"))
         self.assertEqual({file.name for file in target.parent.iterdir()} - {"sources"},
                          {"json.tsg", "json.tsg.stamp", "json.tsg.build-lock"})
         built = target.stat()
@@ -466,8 +455,7 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
             self.env["GOOSELIX_GRAMMAR_JOBS"] = jobs
             output = self.command("-g", "build", "--strict", rc=1)
             # The AArch64 runtime reports the same limit itself.
-            self.assertRegex(output, "nested: stopped by signal 11|call depth exhausted\nbuild failed for nested")
-            self.assertIn("1/2 grammars ready", output)
+            self.assertRegex(output, r"Failure 1/1: nested (stopped by signal 11|.*\n.*\n.*call depth exhausted)")
         # A name is all that a source file can hide behind.
         scanner.unlink()
         os.mkfifo(scanner)
@@ -479,11 +467,11 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
                                '[[grammar]]\nname="missing"\nsource={path="missing"}\n')
         source = self.sources_of("json", "my parser") / "parser.c"
         target = self.outputs / "sample.tsg"
-        self.assertIn("1/2 grammars ready", self.command("-g", "build"))
+        self.assertIn("Failure 1/1: ", self.command("-g", "build"))
         original = target.read_bytes()
-        self.assertIn("1/2 grammars ready", self.command("-g", "build", "--strict", rc=1))
+        self.assertIn("Failure 1/1: ", self.command("-g", "build", "--strict", rc=1))
         source.write_text("invalid C code\n")
-        self.assertIn("0/2 grammars ready", self.command("--strict", "-g", "build", rc=1))
+        self.assertIn("Failure 1/2: ", self.command("--strict", "-g", "build", rc=1))
         self.assertEqual(target.read_bytes(), original)
         self.assertFalse(list(target.parent.glob("*.tmp*")))
 

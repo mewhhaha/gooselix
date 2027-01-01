@@ -54,6 +54,10 @@ struct Session {
     pending_configuration: i64 = 0,
     configured_notice: bool = false, manual_termination: bool = false,
     detached: bool = false, restart_requested: bool = false,
+    // The fork waits for the answer to its disconnect request before it
+    // handles anything that follows a terminated event.
+    disconnecting: bool = false,
+    postponed: svc_pool::Span = svc_pool::Span {}, postponed_rows: svc_pool::Span = svc_pool::Span {},
 }
 
 root struct Breakpoints {
@@ -123,7 +127,7 @@ fn answer_parent(success: bool, reason: const u8[:]) {
 fn start_child(incoming: json::WireNode?) {
     let args .= json::member(incoming, "arguments");
     if !dap_wire::decode(dap_wire::Tag.StartDebuggingArguments, args) {
-        let _ = reply(wire(), incoming, false, "failed to parse: invalid startDebugging arguments");
+        refuse_arguments(wire(), incoming, dap_wire::Tag.StartDebuggingArguments);
         return;
     }
     if session().host.len == 0 || session().port <= 0 {
@@ -175,7 +179,7 @@ fn store(data: u8[>..]&, value: const u8[:]) -> Field {
 
 fn running() -> bool { session().stage != Stage.Offline }
 fn stopped() -> bool { session().stage == Stage.Paused }
-fn commandable() -> bool { ready(session().stage) && !session().detached }
+fn commandable() -> bool { ready(session().stage) && !session().detached && !session().disconnecting }
 
 fn invalidate() {
     session().generation = next_generation;
@@ -237,7 +241,7 @@ fn clear_stack() {
 }
 
 fn reset() {
-    answer_parent(false, "Child debugger disconnected");
+    answer_parent(false, STREAM_CLOSED);
     for &slot in adapters {
         if slot.state.parent != current_adapter { continue; }
         if slot.state.reverse_seq >= 0 {
@@ -258,6 +262,7 @@ fn reset() {
     session().parent = -1;
     session().reverse_seq = -1;
     rpc::disconnect(wire());
+    release_launcher();
     if session().launcher > 0 { proc::close(session().launcher); }
     session().launcher = 0;
     session().stage = Stage.Offline;
@@ -282,6 +287,9 @@ fn reset() {
     session().manual_termination = false;
     session().detached = false;
     session().restart_requested = false;
+    session().disconnecting = false;
+    svc_pool::release(svc_pool::byte_pool, session().postponed);
+    svc_pool::release(field_pool, session().postponed_rows);
     clear_stack();
     svc_pool::release(sync_pool, session().sync);
     if cleared {
@@ -289,19 +297,25 @@ fn reset() {
     }
 }
 
+// An adapter that the editor launched and reached over TCP ends by itself
+// when its client leaves. Only one that still starts is stopped.
+fn release_launcher() {
+    if session().launcher <= 0 || starting(session().stage) { return; }
+    terminals.push(session().launcher);
+    session().launcher = 0;
+}
+
+// The fork sends nothing when the editor closes. Its adapters see the end
+// of their input.
 fn begin_shutdown(batch: rpc::Closing[>..]&) {
-    release_terminals();
     for index in adapters.len {
         bind_adapter(adapters.len - index - 1);
         if !running() { continue; }
-        if wire().handle > 0 && !wire().failed && !wire().eof && ready(session().stage) {
-            let _ = request(wire(), msg::Disconnect, if svc_pool::bytes(session().request) == msg::Launch {
-                "{\"terminateDebuggee\":true}"
-            } else { "{\"terminateDebuggee\":false}" });
-        }
+        release_launcher();
         batch.push(rpc::Closing { wire:wire(), launcher:session().launcher, .. });
         session().launcher = 0;
     }
+    release_terminals();
 }
 
 fn shutdown() {
@@ -509,7 +523,7 @@ fn resume() {
 
 fn resumes(command: const u8[:]) -> bool {
     command == msg::StepIn || command == msg::StepOut || command == msg::Next ||
-    command == msg::Continue || command == msg::Restart
+    command == msg::Continue
 }
 
 fn stop_scoped(command: const u8[:]) -> bool {
@@ -578,6 +592,24 @@ fn step(command: const u8[:]) {
     if guarded(command, params) { session().stage = Stage.Resuming; }
 }
 
+// Answers about the previous run no longer matter.
+fn reset_session_requests() {
+    var i = 0;
+    while i < wire().pending.len {
+        let r = rpc::pending(wire())[i];
+        let launch = r.method == msg::Launch || r.method == msg::Attach;
+        if launch { answer_parent(false, STREAM_CLOSED); }
+        if launch || r.method == msg::SetBreakpoints || r.method == msg::ConfigurationDone {
+            let _ = rpc::cancel(wire(), r.id, false);
+        } else { i++; }
+    }
+    svc_pool::release(sync_pool, session().sync);
+    session().pending_configuration = 0;
+    session().configured_notice = false;
+    if session().stage == Stage.Configuring { session().stage = Stage.Running; }
+    invalidate_stop();
+}
+
 // helix-dap/src/client.rs restart reuses the fully resolved launch or
 // attach arguments. A prior configuration round cannot acknowledge or
 // overwrite breakpoints in the restarted target.
@@ -590,19 +622,10 @@ fn restart() {
         svc::status("No arguments found with which to restart the sessions", event::Severity.Error);
         return;
     }
-    var i = 0;
-    while i < wire().pending.len {
-        let r = rpc::pending(wire())[i];
-        if r.method == msg::SetBreakpoints || r.method == msg::ConfigurationDone {
-            let _ = rpc::cancel(wire(), r.id, false);
-        } else { i++; }
-    }
-    svc_pool::release(sync_pool, session().sync);
-    session().pending_configuration = 0;
-    invalidate_stop();
+    reset_session_requests();
     var args: u8[>..] = [];
     args.append(svc_pool::bytes(session().params));
-    if guarded(msg::Restart, args) && stopped() { session().stage = Stage.Resuming; }
+    let _ = request(wire(), msg::Restart, args);
 }
 
 fn set_exceptions(enabled: bool) {
@@ -635,12 +658,14 @@ fn terminate() {
     }
     svc::status("Terminating debug session...");
     if !commandable() { return; }
-    invalidate_stop();
+    reset_session_requests();
     if session().can_terminate {
         // The adapter reports the end of the debuggee with a terminated event.
         let _ = request(wire(), msg::Terminate, "{\"restart\":false}");
         return;
     }
+    // The fork forgets this session and leaves the program running.
+    if wire().gone { reset(); return; }
     session().manual_termination = true;
     session().stage = Stage.Ending;
     let _ = request(wire(), msg::Disconnect, if svc_pool::bytes(session().request) == msg::Launch {

@@ -23,12 +23,12 @@ var inlay_idle = event::Debounce {};
 
 fn defer_inlays(delay: i64) {
     for &win in inlay_windows { win.failed = false; }
-    if !inlay_hints || !lsp_enabled { event::dismiss(inlay_idle); return; }
+    if !inlay_hints { event::dismiss(inlay_idle); return; }
     event::schedule(inlay_idle, rpc::now(), delay);
 }
 
 fn inlay_timeout(timeout: i64) -> i64 {
-    if !inlay_hints || !lsp_enabled || inlay_idle.deadline < 0 { return timeout; }
+    if !inlay_hints || inlay_idle.deadline < 0 { return timeout; }
     clamp(inlay_idle.deadline - rpc::now(), 0, timeout)
 }
 
@@ -72,7 +72,7 @@ fn begin_views() {
 }
 
 fn track_view(view: i64, index: i64, top: i64, height: i64) {
-    if !inlay_hints || !lsp_enabled || index < 0 { return; }
+    if !inlay_hints || index < 0 { return; }
     let next = InlayWindow { view: view, document: index, top: max(0, top), height: max(1, height), .. };
     for old, i in inlay_windows {
         if old.view != view { continue; }
@@ -183,7 +183,7 @@ fn update_inlay(old: InlayWindow) -> InlayWindow {
 }
 
 fn poll_inlays() {
-    if !inlay_hints || !lsp_enabled { return; }
+    if !inlay_hints { return; }
     if inlay_idle.deadline >= 0 && !event::due(inlay_idle, rpc::now()) { return; }
     for old, i in inlay_windows {
         let next = update_inlay(old);

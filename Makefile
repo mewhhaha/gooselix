@@ -106,7 +106,7 @@ SUITES := tests/xtask.py tests/pgo.py tests/history_changes.py tests/core_walk.p
           tests/detect_encoding.py tests/paths.py tests/tui_cursor.py tests/tui_color.py \
           tests/tui_cursor_frames.py tests/tui_themes.py tests/tui_aliases.py tests/tui_formatter.py \
           tests/tui_markdown.py tests/tui_entities.py tests/helix.py tests/cli.py tests/health.py \
-          tests/grammars.py tests/startup.py tests/exit_status.py tests/shell.py tests/workspace_sessions.py \
+          tests/grammars.py tests/grammar_commands.py tests/startup.py tests/exit_status.py tests/shell.py tests/workspace_sessions.py \
           tests/picker_paths.py tests/path_completion.py tests/buffers.py tests/permissions.py \
           tests/repeat.py tests/language_editing.py tests/writes.py tests/terminal.py tests/tui_protocol.py \
           tests/frames.py tests/prompt_paths.py tests/lsp_types.py tests/dap_types.py tests/lsp_arguments.py \
@@ -117,7 +117,7 @@ SUITES := tests/xtask.py tests/pgo.py tests/history_changes.py tests/core_walk.p
           tests/services/git_store.py tests/services/git_damage.py tests/services/git_library.py \
           tests/services/git_clean.py tests/services/rename_similarity.py tests/services/snippets.py tests/services/integration.py \
           tests/services/debug_sessions.py tests/services/workspace_edits.py \
-          tests/services/language_commands.py tests/services/completion_menu.py \
+          tests/services/git_commands.py tests/services/language_commands.py tests/services/completion_menu.py \
           tests/services/initialize_roots.py tests/services/save_kinds.py tests/services/file_watchers.py \
           tests/services/diagnostic_positions.py tests/services/yank_diagnostic.py \
           tests/services/workspace_commands.py tests/services/editor.py tests/services/history_steps.py \

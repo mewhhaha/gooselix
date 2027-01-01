@@ -39,7 +39,7 @@ def server(log):
         p = request.get("params")
         print(method, file=log, flush=True)
         if method == "initialize":
-            assert p["initializationOptions"] == expected
+            assert p.get("initializationOptions") == expected
             reply(dict(capabilities=dict(positionEncoding="utf-8" if first else "utf-16",
                                          textDocumentSync=1, hoverProvider=True,
                                          definitionProvider=True, referencesProvider=True,

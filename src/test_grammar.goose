@@ -117,6 +117,7 @@ fn main() {
         arg(1,action);
         if arg_count() > 2 { arg(2,names); }
         else { names.append("rust,python,javascript,html"); }
-        assert(grammar::run(action,names));
+        var problem: u8[>..] = [];
+        if !grammar::run(action,names,true,problem) { abort(problem); }
     }
 }

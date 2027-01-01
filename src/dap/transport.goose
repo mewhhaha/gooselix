@@ -3,7 +3,33 @@
 namespace dap;
 
 import lsp.transport;
-import dap_types.lib;
+import dap_types.errors;
+
+let STREAM_CLOSED: const u8[:] = "server closed the stream";
+let CHANNEL_CLOSED: const u8[:] = "channel closed";
+
+// serde decodes the envelope of every frame, and a mismatch ends the
+// transport like the end of the stream.
+fn valid_payload(root: json::WireNode?) -> bool {
+    let kind = rpc::string(root, "type");
+    if kind == "event" { let _, named = json::as_string(json::member(root, "event")); return named; }
+    if kind != "request" && kind != "response" { return false; }
+    let _, named = json::as_string(json::member(root, "command"));
+    let _, numbered = json::as_u64(json::member(root, if kind == "request" { "seq" } else { "request_seq" }));
+    if !named || !numbered { return false; }
+    if kind == "request" { return true; }
+    let _, answered = json::as_bool(json::member(root, "success"));
+    let text .= json::member(root, "message");
+    answered && (text == null || rpc::string_field(text))
+}
+
+// The fork shows the Debug form of the body, not the message beside it.
+fn failure_text(body: json::WireNode?, out: u8[>..]&) {
+    if !rpc::nonnull(body) { out.append("None"); return; }
+    out.append("Some(");
+    dap_wire::debug_value(out, body);
+    out.push(')');
+}
 
 fn request(t: rpc::Transport&, command: const u8[:], arguments: const u8[:],
            meta: rpc::Request = rpc::Request {}) -> i64 {
@@ -29,11 +55,11 @@ fn reply_to(t: rpc::Transport&, seq: i64, command: const u8[:], success: bool, r
     json::format_string(body, command);
     body.append(",\"success\":");
     json::format_bool(body, success);
-    if success {
-        if result.len > 0 { format(body, ",\"body\":", result); }
-    } else {
-        body.append(",\"message\":");
+    body.append(",\"message\":");
+    if success { format(body, "null,\"body\":", if result.len > 0 { result } else { "null" }); }
+    else {
         json::format_string(body, result);
+        body.append(",\"body\":null");
     }
     body.push('}');
     rpc::enqueue(t, body)

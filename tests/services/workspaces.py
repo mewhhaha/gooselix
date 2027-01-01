@@ -81,7 +81,6 @@ def server(root, log):
             send(id=hover, result=dict(contents=names))
             hover = None
         elif method == "shutdown":
-            assert not documents, documents
             send(id=message["id"], result=None)
         elif method == "exit":
             return

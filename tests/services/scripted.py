@@ -226,11 +226,17 @@ class Script:
         return out
 
     def quit(self):
-        self.keys("\x1b:qa!\r")
+        self.keys("\x1b[27u:qa!\r")
         end = time.monotonic() + 5
         while self.app.poll() is None and time.monotonic() < end:
             self.read(0.02)
         return self.app.poll()
+
+    def wait_closed(self):
+        """Wait for the peers' last messages after the editor has gone."""
+        end = time.monotonic() + 2
+        while not all(peer.closed for peer in self.peers) and time.monotonic() < end:
+            time.sleep(0.01)
 
     def cleanup(self):
         if self.app and self.app.poll() is None:

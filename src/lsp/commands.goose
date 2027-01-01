@@ -9,13 +9,6 @@ import stdx.token_list;
 
 namespace req = lsp_request;
 
-root struct Deferred {
-    name: u8[>..] = [], arg: u8[>..] = [],
-    cursor: i64 = 0, start: i64 = 0, end: i64 = 0, version: i64 = -1,
-}
-
-var deferred = Deferred {};
-
 // helix-term/src/handlers/completion.rs. A request outlives the key that
 // issued it. A mode switch or motion cancels the request even if it ends
 // at the same cursor and the language server ignores cancellation.
@@ -36,7 +29,6 @@ fn cancel_completion() {
     completion_request = CompletionTrigger {};
     completion_edit.ranges.clear();
     clear_positions();
-    if deferred.name == "completion" || deferred.name == "auto_completion" { deferred.version = -1; }
     discard_group(req::Completion);
     for c in connections {
         var i = 0;
@@ -51,6 +43,13 @@ fn cancel_completion() {
 
 fn initial_request(r: rpc::Request) -> bool {
     r.method == req::Completion && r.context != 2
+}
+
+fn awaiting(method: const u8[:]) -> bool {
+    for c in connections {
+        for r in rpc::pending(c.wire) { if r.method == method { return true; } }
+    }
+    false
 }
 
 fn awaiting_completion() -> bool {
@@ -153,15 +152,8 @@ fn signature_trigger(c: Connection, cursor: i64) -> const u8[:] {
 
 fn cancel_signature() {
     if signature.provider == 0 { return; }
-    for c in connections {
-        if c.client.id != signature.provider { continue; }
-        for r in rpc::pending(c.wire) {
-            if r.method == req::SignatureHelpRequest && r.context == 1 {
-                let _ = rpc::cancel(c.wire, r.id);
-                break;
-            }
-        }
-    }
+    // A running request stays. The next one replaces it, and its answer is
+    // ignored unless Insert mode is active again.
     if signature.active { result.dismiss_signature = true; event::request_redraw(redraw); }
     signature = Signature {};
 }
@@ -299,21 +291,22 @@ fn send_request(c: Connection, method: const u8[:], arg: const u8[:],
                 cursor: i64, start: i64, end: i64, auto: bool = false, group: i64 = 0, incomplete: bool = false) -> bool {
     var params: u8[>..] = [];
     if method == req::DocumentHighlightRequest && !auto { focus(cursor, start, end, focus_view); }
-    if method == req::DocumentSymbolRequest { outlined.clear(); outlined.append(buffer.uri); }
     request_params(c, method, arg, cursor, start, end, params, auto, incomplete);
     send_changes(c);
     let formatting = method == req::Formatting || method == req::RangeFormatting;
     let target = if formatting || method == req::Rename { foreground } else { -1 };
-    // Each fresh interactive request supersedes a pending one of the same kind.
+    // As in Helix, the answers to most commands are all used, in the order
+    // in which they arrive. These three only keep their latest request.
+    let latest = method == req::Completion || method == req::SignatureHelpRequest || method == req::WorkspaceSymbolRequest;
     var i = 0;
-    while i < c.wire.pending.len {
+    while latest && i < c.wire.pending.len {
         let r = rpc::pending(c.wire)[i];
-        if r.save || r.target != target { i++; continue; }
-        if r.method == method && auto && r.context == 0 { return false; }
-        if r.method == method { let _ = rpc::cancel(c.wire, r.id); }
-        else { i++; }
+        if r.method != method || r.save { i++; continue; }
+        if method == req::Completion && auto && r.context == 0 { return false; }
+        let _ = rpc::cancel(c.wire, r.id);
     }
     let context = if method == req::WorkspaceSymbolRequest && menu.dynamic_symbols { symbol_generation }
+                  else if method == req::DocumentSymbolRequest { remember_outline(buffer.uri) }
                   else if incomplete { 2 } else if auto { 1 } else { 0 };
     let meta = rpc::Request { version: buffer.version, cursor: cursor, context: context, generation: group, target: target, .. };
     return rpc::request(c.wire, method, params, meta) > 0;
@@ -347,7 +340,7 @@ fn refilter_completion(cursor: i64, waiting: bool = false) -> bool {
 // Its rows now replace the pasted text as well, just like text typed since
 // the response.
 fn hold_completion(cursor: i64) -> bool {
-    if !filter_active() || cursor <= 0 || cursor > snapshot_text().len || !advance_shifts(cursor) { return false; }
+    if !filter_active() || cursor <= 0 || cursor > buffer.length || !advance_shifts(cursor) { return false; }
     filter_text.clear();
     filter_text.append(hx::fragment(snapshot_text(), completion::word_edit(snapshot_text(), cursor)));
     for &item in menu.items {
@@ -451,21 +444,21 @@ fn prepare_rename(cursor: i64, start: i64, end: i64) -> bool {
         if !send_request(c, req::PrepareRenameRequest, "", cursor, start, end) {
             rename_target = RenameTarget {};
             status("Language server unavailable", event::Severity.Error);
-        }
+        } else { rename_target.request = c.wire.seq; }
     } else { rename_prompt(rename_word()); }
     true
 }
 
 // At most one outstanding preparation can open a prompt.
-fn preparing_rename(c: Connection) -> bool {
-    if !rename_target.pending || rename_target.provider != c.client.id ||
+fn preparing_rename(c: Connection, r: rpc::Request) -> bool {
+    if !rename_target.pending || rename_target.provider != c.client.id || rename_target.request != r.id ||
        rename_target.version != buffer.version { return false; }
     rename_target.pending = false;
     true
 }
 
-fn prepared(c: Connection, value: json::WireNode?) {
-    if !preparing_rename(c) { return; }
+fn prepared(c: Connection, r: rpc::Request, value: json::WireNode?) {
+    if !preparing_rename(c, r) { return; }
     if !rpc::nonnull(value) {
         status("lsp did not respond to prepare rename request", event::Severity.Error);
         return;
@@ -559,7 +552,7 @@ fn prompt_names(kind: const u8[:], out: u8[>..]&) {
         return;
     }
     for c in connections {
-        if !c.client.focused || c.wire.handle <= 0 { continue; }
+        if !c.client.focused || !rpc::attached(c.wire) { continue; }
         if kind == "active_language_servers" { prompt_name(svc_pool::bytes(c.client.name), out); }
         else if kind == "lsp_workspace_command" && c.client.initialized &&
                 lsp::has_feature(c.client, "workspace-command") {
@@ -644,55 +637,49 @@ fn clear_highlights() {
     event::request_redraw(redraw);
 }
 
-fn poll_highlights() {
-    if !auto_highlight || !lsp_enabled || foreground < 0 { return; }
-    let at = clamp(focus_cursor, 0, buffer.length);
-    var index = highlight_window(foreground, focus_view);
-    let chosen = document_provider(foreground, req::DocumentHighlightRequest);
-    if chosen >= 0 {
-        let c = connections[chosen];
-        if index < 0 {
-            index = highlight_windows.len;
-            highlight_windows.push(HighlightWindow { document: foreground, view: focus_view, provider: c.client.id, .. });
-        }
-        let win .= highlight_windows[index];
-        if win.cursor == at && win.version == buffer.version && win.provider == c.client.id { return; }
-        cancel_highlight(win);
-        if win.provider != c.client.id {
-            svc_pool::release(highlight_ranges, win.ranges);
-            event::request_redraw(redraw);
-        }
-        var params: u8[>..] = [];
-        request_params(c, req::DocumentHighlightRequest, "", at, at, at, params, true);
-        send_changes(c);
-        // Zero is reserved for explicit reference selections. The default
-        // headless view has ID -1 and therefore uses context 1.
-        let meta = rpc::Request { version: buffer.version, cursor: at, context: focus_view + 2, target: foreground, .. };
-        win.pending = rpc::request(c.wire, req::DocumentHighlightRequest, params, meta);
-        win.provider = c.client.id;
-        win.version = buffer.version;
-        win.cursor = at;
-        if win.pending <= 0 {
-            svc_pool::release(highlight_ranges, win.ranges);
-            event::request_redraw(redraw);
-        }
-        return;
-    }
-    if index >= 0 {
+fn request_highlights(v: ViewCursor&) {
+    let doc = documents[v.document];
+    var index = highlight_window(v.document, v.view);
+    let chosen = document_provider(v.document, req::DocumentHighlightRequest);
+    if chosen < 0 {
+        if index < 0 { return; }
         let win .= highlight_windows[index];
         cancel_highlight(win);
         win.pending = 0;
-        win.version = -1;
         if win.ranges.len > 0 { event::request_redraw(redraw); }
         svc_pool::release(highlight_ranges, win.ranges);
+        return;
     }
+    let c = connections[chosen];
+    if index < 0 {
+        index = highlight_windows.len;
+        highlight_windows.push(HighlightWindow { document: v.document, view: v.view, provider: c.client.id, .. });
+    }
+    let win .= highlight_windows[index];
+    cancel_highlight(win);
+    var starts: i64[>..] = [];
+    let snapshot = document_snapshot(v.document, c.client.encoding, starts);
+    var params: u8[>..] = [];
+    lsp::text_document(params, stored(doc.uri));
+    params.append("},\"position\":");
+    lsp::write_position(params, lsp::pos_to_lsp_pos(snapshot, min(v.cursor, snapshot.text.len)));
+    params.push('}');
+    if v.document == foreground { send_changes(c); }
+    // Zero is reserved for explicit reference selections. The default
+    // headless view has ID -1 and therefore uses context 1.
+    let meta = rpc::Request { version: doc.version, cursor: v.cursor, context: v.view + 2, target: v.document, .. };
+    win.pending = rpc::request(c.wire, req::DocumentHighlightRequest, params, meta);
+    win.provider = c.client.id;
+    win.version = doc.version;
 }
 
-fn initializing() -> bool {
-    for c in connections {
-        if c.client.focused && c.wire.handle > 0 && !c.client.initialized && !c.client.rejected { return true; }
+fn poll_highlights() {
+    greet_servers();
+    for &v in view_cursors {
+        if !v.highlight { continue; }
+        v.highlight = false;
+        if auto_highlight { request_highlights(v); }
     }
-    false
 }
 
 fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64, end: i64) -> bool {
@@ -704,7 +691,6 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
         }
         var selected: u8[>..] = [];
         if !select_servers(arg, restart, selected) || selected.len == 0 { return true; }
-        deferred.version = -1;
         var at = 0;
         while at < selected.len {
             let id = token_list::next(selected,at);
@@ -714,8 +700,9 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
         for c in connections {
             if matches_server(selected, svc_pool::bytes(c.client.name)) { abandon_replies(c); }
         }
-        close_connections(connections, selected);
-        if restart { start_servers(selected, true, arg.len > 0); }
+        close_connections(connections, selected, if !restart { Leftover.Nothing }
+                          else if lsp_enabled { Leftover.Marks } else { Leftover.Server });
+        if restart { restart_servers(selected, arg.len > 0); }
         return true;
     }
     if name == "syntax_symbol_picker" || name == "syntax_workspace_symbol_picker" {
@@ -753,7 +740,7 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
                 start_workspace_symbols();
                 return true;
             }
-            discard_group(method);
+            if method == req::Completion || method == req::WorkspaceSymbolRequest { discard_group(method); }
             let auto = name == "auto_completion";
             let local = method == req::Completion && background_completion;
             let words = local && words_enabled() && (if auto {
@@ -771,19 +758,7 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
             return true;
         }
     }
-    // As in Helix, a server that is still starting provides no completions.
-    // Words and paths are available at once.
-    if method != req::Completion && initializing() {
-        deferred.name.clear();
-        deferred.name.append(name);
-        deferred.arg.clear();
-        deferred.arg.append(arg);
-        deferred.cursor = cursor;
-        deferred.start = start;
-        deferred.end = end;
-        deferred.version = buffer.version;
-        return true;
-    }
+    // As in Helix, a server that is still starting provides nothing.
     if method == req::ExecuteCommand { workspace_commands(arg); }
     else if method == req::Completion { complete(null, cursor, name == "auto_completion"); }
     else if method == req::HoverRequest { status("No configured language server supports hover", event::Severity.Error); }
@@ -813,15 +788,4 @@ fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64
         status(message, event::Severity.Error);
     }
     true
-}
-
-fn resume_command() {
-    if deferred.version == buffer.version && !initializing() && !busy() {
-        deferred.version = -1;
-        var name: u8[>..] = [];
-        var arg: u8[>..] = [];
-        name.append(deferred.name);
-        arg.append(deferred.arg);
-        let _ = language_command(name, arg, deferred.cursor, deferred.start, deferred.end);
-    }
 }

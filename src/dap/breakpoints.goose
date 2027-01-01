@@ -172,8 +172,6 @@ fn receive_breakpoints(meta: rpc::Request, body: json::WireNode?, error: const u
             var line: u8[>..] = [];
             format(line, "Failed to set breakpoints: ", error);
             svc::status(line, event::Severity.Error);
-        } else if !dap_wire::decode(dap_wire::Tag.SetBreakpointsResponse,body) {
-            svc::status("Failed to set breakpoints: invalid response",event::Severity.Error);
         } else {
             var item .= rpc::first(json::member(body,"breakpoints"));
             for i in points.entries.len {

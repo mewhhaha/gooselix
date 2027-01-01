@@ -199,7 +199,7 @@ fn poll_local_completions() {
         word_pattern.append(filter_text);
         var n = 0;
         for byte in word_options { if byte == 0 { n++; } }
-        partial_words = n == 512;
+        partial_words = n == word_index::PAGE;
         have_word_options = true;
     }
     if paths { path_count = path_options.len; }
@@ -215,7 +215,7 @@ fn score_paths(cursor: i64, matcher: fuzzy::Matcher&, divisor: i64, cutoff: i64,
     var dir: u8[>..] = [];
     var file: u8[>..] = [];
     let start = path_at_cursor(cursor, dir, file);
-    if start < 0 || dir != path_directory { return; }
+    if start < 0 || dir != path_source { return; }
     path_start = start;
     local_columns = path_columns;
     inline fn include(index: i64, raw: i64) {

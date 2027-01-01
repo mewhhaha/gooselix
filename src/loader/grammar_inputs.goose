@@ -46,16 +46,12 @@ fn is_source(extension: const u8[:]) -> bool {
 }
 
 // One write per message keeps those of parallel workers apart.
-fn complain(what: const u8[:], detail: const u8[:]) -> bool {
-    var line: u8[>..] = [];
-    format(line,what,detail,"\n");
-    write_stdout(line);
+fn unreadable(problem: u8[>..]&, name: const u8[:]) -> bool {
+    format(problem,"Cannot read grammar input ",name);
     false
 }
 
-fn unreadable(name: const u8[:]) -> bool { complain("Cannot read grammar input ",name) }
-
-fn collect_inputs(inputs: Inputs&) -> bool {
+fn collect_inputs(inputs: Inputs&, problem: u8[>..]&) -> bool {
     var dir: u8[>..] = [];
     var resolved: u8[>..] = [];
     var children: u8[>..] = [];
@@ -65,7 +61,7 @@ fn collect_inputs(inputs: Inputs&) -> bool {
         dir.clear();
         dir.append(inputs.names[item.start..item.end]);
         let meta = path::metadata(dir);
-        if !path::directory(meta) { return unreadable(dir); }
+        if !path::directory(meta) { return unreadable(problem,dir); }
         var seen = false;
         for &old in inputs.seen { if path::same_file(meta,old) { seen = true; break; } }
         if seen { continue; }
@@ -73,9 +69,9 @@ fn collect_inputs(inputs: Inputs&) -> bool {
         // Follow links to shared directories once. Use raw entry names,
         // including newlines, and retain the path used by the scanner.
         resolved.clear();
-        if !path::resolve_target(dir,resolved) { return false; }
+        if !path::resolve_target(dir,resolved) { return unreadable(problem,dir); }
         children.clear();
-        if !disk::sorted_entries(resolved,meta,children) { return unreadable(dir); }
+        if !disk::sorted_entries(resolved,meta,children) { return unreadable(problem,dir); }
         for child in split(children,0) {
             if child.len == 0 { continue; }
             name.clear();
@@ -84,7 +80,7 @@ fn collect_inputs(inputs: Inputs&) -> bool {
             if path::directory(info) {
                 input_name(inputs,name,true);
             } else if is_source(path::extension(child)) {
-                if !path::regular(info) { return unreadable(name); }
+                if !path::regular(info) { return unreadable(problem,name); }
                 input_name(inputs,name);
             }
         }
@@ -106,7 +102,7 @@ fn compiler_stamp(data: u8[>..]&) -> bool {
     true
 }
 
-fn stamp_inputs(names: const u8[:], files: InputPath[>..]&, data: u8[>..]&) -> bool {
+fn stamp_inputs(names: const u8[:], files: InputPath[>..]&, data: u8[>..]&, problem: u8[>..]&) -> bool {
     sort(files) { a,b => path::component_order(names[a.start..a.end],names[b.start..b.end]) < 0 };
     var unused: u8[>..] = [];
     for file,i in files {
@@ -114,7 +110,7 @@ fn stamp_inputs(names: const u8[:], files: InputPath[>..]&, data: u8[>..]&) -> b
         if i > 0 && name == names[files[i-1].start..files[i-1].end] { continue; }
         var state = wrt::Sha256 {};
         if !disk::hash_file(state,name,false,false,unused) {
-            return unreadable(name);
+            return unreadable(problem,name);
         }
         stamp_field(data,name);
         wrt::sha256_finish(state,data);
@@ -122,9 +118,10 @@ fn stamp_inputs(names: const u8[:], files: InputPath[>..]&, data: u8[>..]&) -> b
     true
 }
 
-fn build_stamp(inputs: Inputs&, out: u8[>..]&) -> bool {
+fn build_stamp(inputs: Inputs&, out: u8[>..]&, problem: u8[>..]&) -> bool {
     var data: u8[>..] = [];
-    if !compiler_stamp(data) || !collect_inputs(inputs) || !stamp_inputs(inputs.names,inputs.files,data) { return false; }
+    if !compiler_stamp(data) { return unreadable(problem,"/proc/self/exe"); }
+    if !collect_inputs(inputs,problem) || !stamp_inputs(inputs.names,inputs.files,data,problem) { return false; }
     out.append("gooselix v3\n");
     wrt::sha256_hex(data,out);
     return true;

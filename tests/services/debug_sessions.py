@@ -216,6 +216,128 @@ def child(s):
     assert s.take("continue", 1)["arguments"] == {"threadId": 7}
 
 
+def fail(body=None):
+    return lambda peer, message: peer.send(type="response", request_seq=message["seq"], command=message["command"],
+                                           success=False, message="not shown", **({} if body is None else dict(body=body)))
+
+
+DETAILS = dict(z=1, error=dict(format='a "b"\n', ids=[1.5, None, True, {}], id=-3))
+SHOWN = ('Some(Object {"error": Object {"format": String("a \\"b\\"\\n"), "id": Number(-3), "ids": '
+         'Array [Number(1.5), Null, Bool(true), Object {}]}, "z": Number(1)})')
+
+
+def failed_replies(s):
+    """A refusal shows the reply's body, not its message."""
+    d = Session(s)
+    d.launch()
+    d.stop()
+    for keys, name, prefix in (("n", "next", "Failed to resume debugger: "), ("st", "threads", ""),
+                               ("v", "scopes", "Failed to get scopes: "), ("r", "restart", ""),
+                               ("b", "setBreakpoints", "Failed to set breakpoints: ")):
+        for body, text in ((None, "None"), (DETAILS, SHOWN), ([], "Some(Array [])")):
+            s.auto[name] = fail(body)
+            d.debug(keys)
+            s.take(name)
+            s.expect_status((prefix + text)[:120])
+    s.auto["evaluate"] = fail("x")
+    s.keys(ESC + ":debug-eval 1\r")
+    s.expect_status("'debug-eval': Some(String(\"x\"))")
+    # The target is still stopped.
+    d.debug("i")
+    assert s.take("stepIn")["arguments"] == {"threadId": 1}
+
+
+def malformed_replies(s):
+    d = Session(s)
+    d.launch()
+    d.stop()
+    for body, text in ((dict(scopes=[dict(name="a")]), "missing field `variablesReference`"),
+                       (dict(scopes=3), "invalid type: integer `3`, expected a sequence"),
+                       ({}, "missing field `scopes`")):
+        s.auto["scopes"] = reply(body)
+        d.debug("v")
+        s.expect_status("Failed to get scopes: failed to parse: " + text)
+    s.auto["threads"] = reply(dict(threads=[dict(id="1", name="a")]))
+    d.debug("st")
+    s.expect_status('invalid type: string "1", expected isize')
+    # Helix reads an empty reply as null, and these two don't accept that or more.
+    for name, keys, body, text in (("setExceptionBreakpoints", "E", None, "invalid type: null, expected struct SetExceptionBreakpointsResponse"),
+                                   ("restart", "r", {}, "invalid type: map, expected unit")):
+        s.auto[name] = reply(body)
+        d.debug(keys)
+        s.expect_status(text)
+    s.auto["restart"] = reply()
+    d.debug("r")
+    s.expect_status("Debugging session restarted")
+    assert s.screen.row(2).startswith("▶"), s.text()
+
+
+def adapter_exit(s):
+    """The end of the adapter shows nothing. What follows fails, and another session can start."""
+    d = Session(s)
+    d.launch()
+    d.stop()
+    s.auto["next"] = None
+    d.debug("n")
+    s.take("next")
+    s.peers[0].close()
+    s.expect_status("Failed to resume debugger: server closed the stream")
+    assert s.screen.row(2).startswith("▶"), s.text()
+    for keys, status in (("c", "Failed to resume debugger: channel closed"), ("st", "channel closed"),
+                         ("v", "Failed to get scopes: channel closed"), ("l", "Debugger is already running")):
+        d.debug(keys)
+        s.expect_status(status)
+    s.keys(ESC + ":debug-start demo\r")
+    s.take("launch", 1)
+
+
+def adapter_garbage(s):
+    """A frame that is not a debugger message ends the connection."""
+    d = Session(s)
+    d.launch()
+    d.stop()
+    s.peers[0].send(type="event", body={})
+    s.peers[0].event("output", output="late")
+    s.settle()
+    assert s.status == "Thread 1 stopped because of pause", s.status
+    d.debug("c")
+    s.expect_status("Failed to resume debugger: channel closed")
+
+
+def failed_disconnect(s):
+    """The session goes on when the adapter refuses to disconnect."""
+    d = Session(s)
+    d.launch()
+    d.stop()
+    s.auto["disconnect"] = fail(dict(a=1))
+    s.peers[0].event("terminated")
+    s.expect_status("Cannot disconnect debugger upon terminated event receival Other(Some(Object {\"a\": Number(1)}))")
+    d.debug("n")
+    assert s.take("next")["arguments"] == {"threadId": 1}
+
+
+def restart_event(s):
+    """Helix forgets the launch arguments before it reads the restart data."""
+    d = Session(s)
+    d.launch()
+    d.stop()
+    s.peers[0].event("terminated", restart=dict(a=1))
+    assert s.take("disconnect")["arguments"] == {"restart": False}
+    s.settle()
+    d.debug("n")
+    assert s.take("next")["arguments"] == {"threadId": 1}
+
+
+def editor_exit(s):
+    """The adapter gets no request when the editor ends."""
+    d = Session(s)
+    d.launch()
+    d.stop()
+    s.quit()
+    s.wait_closed()
+    assert s.received() == [["initialize", "launch", "configurationDone"]], s.received()
+
+
 def parameters(s):
     completion = '[{ name = "bin", completion = "filename" }, { name = "second", default = "dd" }, { completion = "directory" }]'
     Session(s, completion=completion, args='{ x = "{0}", y = "{1}{2}" }')
@@ -251,12 +373,17 @@ STARTS = [
 ]
 
 
+CAPABILITIES = {terminate: dict(supportsTerminateRequest=True), failed_replies: dict(supportsRestartRequest=True),
+                malformed_replies: dict(supportsRestartRequest=True)}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference", type=Path)
     args = parser.parse_args()
-    cases = [(case, adapter(supportsTerminateRequest=case is terminate)) for case in (
-        selected_thread, empty_lists, terminate, breakpoints, reverse_requests, missing_terminal, child, parameters)]
+    cases = [(case, adapter(**CAPABILITIES.get(case, {}))) for case in (
+        selected_thread, empty_lists, terminate, breakpoints, reverse_requests, missing_terminal, child, parameters,
+        failed_replies, malformed_replies, adapter_exit, adapter_garbage, failed_disconnect, restart_event, editor_exit)]
     for exe in editors(args.reference):
         for case, auto in cases:
             with script(exe, dict(auto)) as s:

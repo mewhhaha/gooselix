@@ -289,7 +289,7 @@ fn render_preview(f: Frame&, a: Rect, path: const u8[:], text: const u8[:],
         highlight_document(f,path,text,rows[first].line_start,past,cache,opts);
         ts::impatient();
     }
-    if open && f.diagnostics.len > 0 {
+    if f.diagnostics.len > 0 {
         if f.diagnostics.len > 1 { sort(f.diagnostics) { a,b => a.start < b.start }; }
         diagnostic_overlays(f.theme,f.diagnostics,f.syntax_spans,rows[first].start,past);
         sort(f.syntax_spans) { a,b => a.start < b.start };
@@ -343,6 +343,27 @@ fn diagnostic_column_style(f: const Frame&, value: const u8[:]) -> Style {
     if value == "INFO" { return themed(f,"info"); }
     if value == "HINT" { return themed(f,"hint"); }
     f.base
+}
+
+// A picker that returns from below another one keeps its measured widths.
+struct TableWidths { picker: i64, columns: i64[pick::MAX_COLUMNS] }
+var covered_tables: TableWidths[>..] = [];
+
+fn switch_table(f: Frame&, title: const u8[:], picker: i64, covering: bool) {
+    if picker > f.picker_opened && !covering { covered_tables.clear(); }
+    else if picker > f.picker_opened && f.picker_table.len > 0 {
+        var columns: i64[pick::MAX_COLUMNS] = [0;pick::MAX_COLUMNS];
+        for w,i in f.picker_columns { columns[i] = w; }
+        covered_tables.push(TableWidths { f.picker_opened,columns });
+    }
+    f.picker_opened = picker;
+    f.picker_table.clear();
+    for table in covered_tables {
+        if table.picker != picker { continue; }
+        f.picker_table.append(title);
+        f.picker_columns.clear();
+        for _,i in pick::columns(title) { f.picker_columns.push(table.columns[i]); }
+    }
 }
 
 // Picker columns from commands.rs, commands/lsp.rs and commands/syntax.rs.

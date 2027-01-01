@@ -16,7 +16,16 @@ def read(stream=None):
             break
         name, value = line.split(b":", 1)
         headers[name.lower()] = value.strip()
-    return json.loads(stream.read(int(headers[b"content-length"])))
+    left = int(headers[b"content-length"])
+    parts = []
+    while left > 0:
+        # An unbuffered stream can return less than it was asked for.
+        part = stream.read(left)
+        if not part:
+            return None
+        parts.append(part)
+        left -= len(part)
+    return json.loads(b"".join(parts))
 
 
 def write(value, fragment=False, stream=None):

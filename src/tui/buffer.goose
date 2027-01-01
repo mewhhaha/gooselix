@@ -39,6 +39,7 @@ struct Diagnostic {
     level_present: bool = true,
     code_start: i64 = 0,
     code_end: i64 = 0,
+    in_gutter: bool = true,
 }
 
 struct Hunk { first: i64, past: i64, added: bool, removed: bool }
@@ -339,7 +340,7 @@ fn diagnostic_counts(f: Frame&, counts: i64[4]) {
 
 fn diagnostic(f: Frame&, line: i64, start: i64, end: i64, severity: i64,
               message: const u8[:] = "", unnecessary: bool = false, deprecated: bool = false,
-              level_present: bool = true, code: const u8[:] = "") {
+              level_present: bool = true, code: const u8[:] = "", in_gutter: bool = true) {
     let at = f.labels.len;
     f.labels.append(message);
     let split = f.labels.len;
@@ -348,7 +349,7 @@ fn diagnostic(f: Frame&, line: i64, start: i64, end: i64, severity: i64,
         line: line, start: start, end: max(end,start), severity: clamp(severity, 1, 4),
         message_start: at, message_end: split,
         unnecessary: unnecessary, deprecated: deprecated, level_present: level_present,
-        code_start: split, code_end: f.labels.len
+        code_start: split, code_end: f.labels.len, in_gutter: in_gutter
     });
 }
 

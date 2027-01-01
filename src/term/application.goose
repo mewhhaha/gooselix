@@ -25,6 +25,7 @@ import term.commands.typed;
 import term.configuration;
 import term.input;
 import term.keymap;
+import term.layers;
 import term.picker;
 import term.ui.preview;
 import term.prompt;
@@ -105,10 +106,32 @@ fn app_key(e: Editor&, key: const u8[:], shifted: bool = false) {
             clean.append(key[..i]);
             clean.append(key[i+2..]);
             route_key(e,clean);
+            uncover(e);
             return;
         }
     }
     route_key(e,key);
+    uncover(e);
+}
+
+// A server's question waits below anything that opened after it.
+fn question_on_top(e: const Editor&) -> bool {
+    if svc::questions.len == 0 { return false; }
+    let last = svc::questions[svc::questions.len-1];
+    (last.above_menu || (e.picker.len == 0 && e.prompt_kind.len == 0)) && (last.above_popup || e.popup.len == 0)
+}
+
+// True if a question consumed the key. Like the trust dialog, each one
+// closes on an unrelated key and passes it on.
+fn question_key(e: Editor&, key: const u8[:], supersede: bool) -> bool {
+    while question_on_top(e) {
+        if supersede && (key == "tab" || key == "S-tab") { return false; }
+        let last .= svc::questions[svc::questions.len-1];
+        if select_move(key,last.choice,last.count,e.question_page,supersede) { return true; }
+        svc::answer_question(key == "ret");
+        if key == "ret" || key == "esc" || key == "C-c" { return true; }
+    }
+    false
 }
 
 fn route_key(e: Editor&, key: const u8[:]) {
@@ -128,6 +151,7 @@ fn route_key(e: Editor&, key: const u8[:]) {
         }
         if key == "esc" || key == "C-c" { return; }
     }
+    if question_key(e,key,supersede) { return; }
     if e.service_dialog && popup_on_top(e) && popup_input(e,key) { return; }
     if e.service_dialog {
         if select_move(key,e.choice,e.candidates.len,e.picker_page,supersede) { return; }
@@ -140,6 +164,7 @@ fn route_key(e: Editor&, key: const u8[:]) {
         }
         svc::dismiss();
         if key == "esc" || key == "C-c" { return; }
+        uncover(e);
     }
     // The signature popup is a compositor layer above EditorView's
     // completion menu. A key it consumes never changes the completion.

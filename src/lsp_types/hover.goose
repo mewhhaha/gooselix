@@ -18,8 +18,10 @@ fn hover(result: json::WireNode?, out: u8[>..]&) {
     let contents .= json::member(result, "contents");
     if !rpc::array(contents) { markup(contents, out); return; }
     var item .= rpc::first(contents);
+    var first = true;
     while item {
-        if out.len > 0 { out.append("\n\n"); }
+        if !first { out.append("\n\n"); }
+        first = false;
         markup(item, out);
         item .= item.next;
     }

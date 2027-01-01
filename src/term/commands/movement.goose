@@ -535,7 +535,10 @@ fn selection_state(e: Editor&, cmd: const u8[:], n: i64) -> bool {
 
 fn selection_command(e: Editor&, cmd: const u8[:]) -> bool {
     let n = count(e);
-    if selection_state(e,cmd,n) { return true; }
+    if selection_state(e,cmd,n) {
+        if cmd != "exit_select_mode" { selection_moved(e); }
+        return true;
+    }
     if cmd == "split_selection_on_newline" {
         if !hx::split_lines_bounded(active_text(e),e.ranges,e.primary,selection_limit()) {
             let _ = edit_failure(e,hx::EditFailure.Selection);

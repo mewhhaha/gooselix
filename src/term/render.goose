@@ -24,6 +24,7 @@ import term.ui.bufferline;
 import term.ui.lsp.hover;
 import term.ui.lsp.completion;
 import lsp.hover;
+import lsp.requests;
 import term.ui.lsp.signature_help;
 import lsp.decorations;
 import lsp.inlay_hints;
@@ -50,6 +51,7 @@ import term.ui.completion;
 import term.ui.info;
 import term.ui.picker;
 import term.ui.popup;
+import term.layers;
 import term.ui.overlay;
 import term.ui.prompt;
 import term.ui.select;
@@ -150,6 +152,22 @@ fn render_info(e: const Editor&, f: tui::Frame&) {
     }
 }
 
+// Draw the questions of one level: below the picker, below the popup or
+// above both.
+fn render_questions(e: Editor&, f: tui::Frame&, level: i64) {
+    for question in svc::questions {
+        let place = if !question.above_menu && e.picker.len > 0 { 0 }
+                    else if !question.above_popup && e.popup.len > 0 { 1 } else { 2 };
+        if place != level { continue; }
+        var message: u8[>..] = [];
+        var options: u8[>..] = [];
+        var answer: u8[>..] = [];
+        svc::read_question(question,message,options,answer);
+        tui::select_dialog(f,message,options,question.choice);
+        e.question_page = max(1,f.list_area.height);
+    }
+}
+
 // Popups refer to the cursor of the focused view, also while a prompt or a
 // picker has the terminal cursor.
 fn render_popup(e: Editor&, f: tui::Frame&, anchor: tui::Cursor) {
@@ -167,6 +185,43 @@ fn render_popup(e: Editor&, f: tui::Frame&, anchor: tui::Cursor) {
     } else { tui::popup(f,e.popup_title,e.popup,e.popup_offset); }
     f.cursor = actual;
     if f.popup_pages >= 0 { e.popup_offset = f.popup_pages; }
+}
+
+fn render_picker(e: Editor&, f: tui::Frame&, covered: bool) {
+    locate_choice(e);
+    if tui::overlaid(f.bounds).width > 72 { picker_preview(e); }
+    else { pick::cancel_preview(); e.preview_index = -1; }
+    var history = reg::Values {};
+    if e.query.len == 0 && has_picker_history(e) { read_register(e,e.picker_reg,history,1); }
+    let options = picker_preview_options(e);
+    var shown: u8[>..] = [];
+    preview_path(e,shown);
+    if shown.len > 0 {
+        if picker_preview_doc(e) >= 0 { svc::decorate_diagnostics(f,shown); }
+        else { svc::decorate_preview(f,shown,e.preview,e.cwd,e.local_trust); }
+    }
+    // Column widths only grow, and a reopened picker keeps them.
+    if f.picker_opened != e.picker_opened { tui::switch_table(f,e.title,e.picker_opened,covered); }
+    tui::picker(f,e.title,e.query,e.filtered,e.choice,e.picker_total,e.picker_pos,
+                picker_preview_text(e),e.preview_name,e.preview_line,options,e.candidates.len,
+                e.picker == "global_search",e.picker_busy && e.picker_due < 0,e.picker_path,e.preview_last_line,
+                e.picker_preview && (e.picker != "service" || e.service_preview) && e.picker != "command_palette",
+                reg::get(history,0),e.picker_anchor_byte);
+}
+
+// Code actions are a Popup<Menu> at the cursor of the document with no
+// message box, over whatever was open when they arrived. The menu itself
+// manages overflow, as it does for completions.
+fn render_menu(e: Editor&, f: tui::Frame&, anchor: tui::Cursor) {
+    if lower_layer(e) {
+        render_picker(e,f,true);
+        raise_layer(e);
+    }
+    let actual = f.cursor;
+    f.cursor = anchor;
+    let _ = tui::menu(f,e.choices,e.choice);
+    f.cursor = actual;
+    e.picker_page = max(1,f.list_area.height);
 }
 
 fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
@@ -215,30 +270,18 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
         if e.status.len > 0 { tui::message(f,e.status,e.error,pending,restricted,e.recording); }
         else { tui::message(f,"",false,pending,restricted,e.recording); }
     }
-    let beneath = !e.popup_over && e.picker.len > 0;
-    if e.popup.len > 0 && beneath { render_popup(e,f,anchor); }
+    let under = !e.popup_over && e.picker.len > 0;
+    if e.popup.len > 0 && under { render_popup(e,f,anchor); }
+    render_questions(e,f,0);
     if e.service_dialog {
-        tui::select_dialog(f,e.title,e.choices,e.choice);
-        e.picker_page = max(1,f.list_area.height);
+        render_menu(e,f,anchor);
     } else if e.picker.len > 0 {
-        locate_choice(e);
-        if tui::overlaid(f.bounds).width > 72 { picker_preview(e); }
-        else { pick::cancel_preview(); e.preview_index = -1; }
-        var history = reg::Values {};
-        if e.query.len == 0 && has_picker_history(e) { read_register(e,e.picker_reg,history,1); }
-        let options = picker_preview_options(e);
-        let id = picker_preview_doc(e);
-        if id >= 0 { svc::decorate_diagnostics(f,e.docs[id].path); }
-        // Column widths only grow, and a reopened picker keeps them.
-        if f.picker_opened != e.picker_opened {
-            f.picker_opened = e.picker_opened;
-            f.picker_table.clear();
-        }
-        tui::picker(f,e.title,e.query,e.filtered,e.choice,e.picker_total,e.picker_pos,
-                    picker_preview_text(e),e.preview_name,e.preview_line,options,e.candidates.len,
-                    e.picker == "global_search",e.picker_busy && e.picker_due < 0,e.picker_path,e.preview_last_line,
-                    e.picker_preview && (e.picker != "service" || e.service_preview) && e.picker != "command_palette",
-                    reg::get(history,0),e.picker_anchor_byte);
+        render_picker(e,f,beneath.items.len > 0);
+    } else if e.prompt_kind.len > 0 && lower_layer(e) {
+        let prompt = f.cursor;
+        render_picker(e,f,true);
+        f.cursor = prompt;
+        raise_layer(e);
     } else if e.completion {
         var docs: u8[>..] = [];
         let _ = svc::completion_documentation(e.completion_selected,docs);
@@ -256,9 +299,11 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
         }
         e.completion_height = max(1,f.list_area.height);
     }
-    if e.popup.len > 0 && !beneath && (!e.completion || e.popup_title == "Signature help") {
+    render_questions(e,f,1);
+    if e.popup.len > 0 && !under && (!e.completion || e.popup_title == "Signature help") {
         render_popup(e,f,anchor);
     }
+    render_questions(e,f,2);
     if e.ask_trust { tui::workspace_trust(f,e.trust_selection); }
     tui::end_frame(f,out);
 }

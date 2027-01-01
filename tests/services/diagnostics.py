@@ -95,7 +95,7 @@ def server(log):
         elif method == "textDocument/didClose":
             del versions[uri]
         elif method == "shutdown":
-            assert not versions and counts == {"first.rs": 5, "second.rs": 4}, counts
+            assert counts == {"first.rs": 5, "second.rs": 4}, counts
             reply(None)
         elif method == "exit":
             return

@@ -227,6 +227,19 @@ class CLI(Sandbox):
         self.assertTrue(out.startswith("\x1b[0;31mConfiguration file malformed\x1b[m\nunknown field `x`,"), out)
         self.assertTrue(out.endswith("\n\n"), out)
         file.unlink()
+        # A trusted workspace is part of the configuration. The fork prints the same lines.
+        file.write_text('[editor.workspace-trust]\nlevel = "insecure"\n')
+        local = self.file(".helix/config.toml", b"editor.x = 1\n")
+        out = self.invoke("--health", "clipboard").decode()
+        self.assertTrue(out.startswith("\x1b[0;31mConfiguration file malformed\x1b[m\nunknown field `x`,"), out)
+        file.write_text("")
+        self.assertIn("System clipboard provider: ", self.invoke("--health", "clipboard").decode())
+        file.unlink()
+        file.mkdir()
+        self.assertEqual(self.invoke("--health", "clipboard").decode(),
+                         "\x1b[0;31mConfiguration file malformed\x1b[m\nIs a directory (os error 21)\n")
+        file.rmdir()
+        local.unlink()
         # The report reads the same TOML values as the editor, but its
         # message has the path within the file and not the language.
         self.file("config/helix/languages.toml", b'[[language]]\nname = "x"\n')

@@ -8,26 +8,40 @@ import stdx.uri;
 namespace req = lsp_request;
 namespace notify = lsp_notification;
 
-// Like the layers of the fork's compositor, a newer window/showMessageRequest
-// covers the older ones, which come back once it has an answer.
+// helix-term/src/ui/select.rs. Like the layers of the fork's compositor, a
+// newer window/showMessageRequest covers the older ones, which come back once
+// it has an answer. A picker, prompt or popup that opens later covers it too.
 struct Question {
     provider: i64, id: svc_pool::Span = svc_pool::Span {}, params: svc_pool::Span = svc_pool::Span {},
+    choice: i64 = 0, count: i64 = 0, above_menu: bool = true, above_popup: bool = true,
 }
 var questions: Question[>..] = [];
-var asking = false;
-// An open picker keeps its place. The question follows when it closes.
-var may_ask = true;
 
-fn drop_question() {
-    let last .= questions[questions.len - 1];
-    svc_pool::clear(last.id);
-    svc_pool::clear(last.params);
-    let _ = questions.pop();
-    asking = false;
+// The message and the first line of each title, with the action's JSON.
+fn read_question(question: Question, message: u8[>..]&, options: u8[>..]&, answer: u8[>..]&) {
+    var parsed: json::WireNode[>..] = [];
+    var decoded: u8[>..] = [];
+    let params, _ = json::parse(svc_pool::bytes(question.params), parsed, decoded);
+    message.append(rpc::text(rpc::field(params, "message", 1)));
+    var action .= rpc::first(rpc::field(params, "actions", 2));
+    var index = 0;
+    while action {
+        if index > 0 { options.push('\n'); }
+        let title, _, _ = split_once(rpc::string(action, "title"), '\n');
+        write_label(options, title);
+        if title.len == 0 { options.push(' '); }
+        if index == question.choice { rpc::value(answer, action); }
+        index++;
+        action .= action.next;
+    }
 }
 
-fn answer_question(choice: const u8[:]) {
-    let last = questions[questions.len - 1];
+fn answer_question(accept: bool) {
+    let last .= questions[questions.len - 1];
+    var message: u8[>..] = [];
+    var options: u8[>..] = [];
+    var choice: u8[>..] = [];
+    if accept { read_question(last, message, options, choice); }
     var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let id, _ = json::parse(svc_pool::bytes(last.id), parsed, decoded);
@@ -37,37 +51,24 @@ fn answer_question(choice: const u8[:]) {
             break;
         }
     }
-    drop_question();
+    svc_pool::clear(last.id);
+    svc_pool::clear(last.params);
+    let _ = questions.pop();
+    event::request_redraw(redraw);
 }
 
-fn ask_question() {
-    let last = questions[questions.len - 1];
-    var parsed: json::WireNode[>..] = [];
-    var decoded: u8[>..] = [];
-    let params, _ = json::parse(svc_pool::bytes(last.params), parsed, decoded);
-    begin_menu(rpc::text(rpc::field(params, "message", 1)));
-    result.dialog = true;
-    var action .= rpc::first(rpc::field(params, "actions", 2));
-    while action {
-        var bytes: u8[>..] = [];
-        rpc::value(bytes, action);
-        add_item(rpc::string(action, "title"), Item { kind: ItemKind.ServerMessage, provider: last.provider, .. }, bytes);
-        action .= action.next;
+fn cover_questions(menu: bool, popup: bool) {
+    for &question in questions {
+        if menu { question.above_menu = false; }
+        if popup { question.above_popup = false; }
     }
-    asking = true;
-}
-
-fn poll_questions() {
-    if asking && (menu_count() == 0 || menu_item(0).kind != ItemKind.ServerMessage) {
-        // Closing the dialog empties the menu. Another menu only covers it.
-        if menu_count() == 0 { answer_question(""); } else { asking = false; }
-    }
-    if !asking && questions.len > 0 && may_ask && !busy() { ask_question(); }
 }
 
 fn show_message(c: Connection, id: json::WireNode?, params: json::WireNode?) -> bool {
-    if id != null && rpc::first(rpc::field(params,"actions",2)) != null {
+    var action .= rpc::first(rpc::field(params,"actions",2));
+    if id != null && action != null {
         var question = Question { provider: c.client.id, .. };
+        while action { question.count++; action .= action.next; }
         var bytes: u8[>..] = [];
         rpc::value(bytes, id);
         svc_pool::set(question.id, bytes);
@@ -75,7 +76,7 @@ fn show_message(c: Connection, id: json::WireNode?, params: json::WireNode?) -> 
         rpc::value(bytes, params);
         svc_pool::set(question.params, bytes);
         questions.push(question);
-        if asking || may_ask { ask_question(); }
+        event::request_redraw(redraw);
         return true;
     }
     if !show_messages { return false; }
@@ -186,7 +187,7 @@ fn language_request(c: Connection, id: json::WireNode?, method: const u8[:], par
 }
 
 fn language_notification(c: Connection, method: const u8[:], params: json::WireNode?) {
-    if method == notify::PublishDiagnostics && lsp::has_feature(c.client, "diagnostics") {
+    if method == notify::PublishDiagnostics {
         let version, valid = diagnostic_batch::version(params);
         if !valid { return; }
         let items .= json::member(params, "diagnostics");

@@ -7,6 +7,7 @@ import stdx.path;
 import core.selection;
 import view.register;
 import event.lib;
+import lsp.last_menu;
 import lsp.lib;
 
 struct Edit { start: i64, end: i64, a: i64, b: i64 }
@@ -166,7 +167,7 @@ fn edit(start: i64, end: i64, replacement: const u8[:]) {
     event::request_redraw(redraw);
 }
 
-enum ItemKind { Jump, Completion, CodeAction, Thread, Frame, Exception, Execute, Symbol, ServerMessage, Template }
+enum ItemKind { Jump, Completion, CodeAction, Thread, Frame, Exception, Execute, Symbol, Template }
 
 struct Item {
     kind: ItemKind = ItemKind.Jump,
@@ -239,6 +240,7 @@ fn dismiss() {
 }
 
 fn begin_menu(title: const u8[:], version: i64 = -1, completion: bool = false) {
+    if picker_open && !completion { copy_menu(spare_menu,menu); }
     dismiss();
     menu.revision += 1;
     menu.version = version;
@@ -272,9 +274,8 @@ fn write_cell(dst: u8[>..]&, field: const u8[:]) {
 fn add_item(label: const u8[:], action: Item, payload: const u8[:] = "") {
     if menu.items.len != 0 { result.menu.push('\n'); }
     // The menus in helix-term/src/ui/menu.rs show the first line of a title.
-    let menu_title = action.kind == ItemKind.ServerMessage || action.kind == ItemKind.CodeAction;
     let first, _, _ = split_once(label, '\n');
-    append_label(if menu_title { first } else { label });
+    append_label(if action.kind == ItemKind.CodeAction { first } else { label });
     if label.len == 0 { result.menu.push(' '); }
     add_action(action, payload);
 }

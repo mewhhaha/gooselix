@@ -72,7 +72,9 @@ fn read(t: toml::Tree&, cwd: const u8[:], file: const u8[:], trusted: bool, err:
     for path in split(paths,0) {
         if path.len == 0 { continue; }
         var source: u8[>..] = [];
-        if path::load(path,source) && !add(t,source,err) { return false; }
+        // A file that cannot be read counts as absent, as it does in Rust.
+        var ignored: u8[>..] = [];
+        if path::read_text(path,source,ignored) && !add(t,source,err) { return false; }
     }
     true
 }

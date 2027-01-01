@@ -355,7 +355,7 @@ fn restore_diagnostics(index: i64, text: const u8[:]) {
     let path = stored(document.file);
     var starts: i64[>..] = [];
     for d in reports {
-        if report_file(d) != path { continue; }
+        if report_file(d) != path || !marks_reports(index, d.server) { continue; }
         if starts.len == 0 { lsp::index_document(text, starts); }
         var nodes: json::WireNode[>..] = [];
         var decoded: u8[>..] = [];

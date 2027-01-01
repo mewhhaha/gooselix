@@ -46,7 +46,7 @@ fn save_client() -> i64 {
 fn save_pending() -> bool { saving.active }
 
 fn eligible_save(index: i64, format: bool, actions: bool, kinds: u8[>..]&) -> bool {
-    if !lsp_enabled || index < 0 || !documents[index].servers { return false; }
+    if index < 0 || !documents[index].servers { return false; }
     if actions && document_provider(index, req::CodeActionRequest) >= 0 {
         let doc = documents[index];
         var user = toml::Tree {};
@@ -297,7 +297,7 @@ fn save_step(blocking: bool = true) -> bool {
     if !saving.active { return false; }
     let index = saving.index;
     if index < 0 || index >= documents.len ||
-       !documents[index].servers || !lsp_enabled || stored(documents[index].file) != saving.path {
+       !documents[index].servers || stored(documents[index].file) != saving.path {
         cancel_save();
         return false;
     }

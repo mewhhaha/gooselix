@@ -28,14 +28,17 @@ fn load_settings(c: Config&, src: const u8[:], err: u8[>..]&, local: const u8[:]
 }
 
 // helix-term/src/main.rs explains a bad file on the plain screen and waits
-// before the editor covers it. A piped document has to stay unread.
+// before the editor covers it. A piped document has to stay unread. Rust waits
+// with an empty read, which leaves the line for the next question as well.
+var acknowledged = false;
 fn acknowledge(problem: const u8[:], hint: const u8[:]) {
     write_stderr(problem);
     write_stderr("\nPress <ENTER> to continue with ");
     write_stderr(hint);
     write_stderr("\n");
     var line: u8[4096] = [0;4096];
-    if is_terminal(0) { let _ = unix::hx_read(line[..],0); }
+    if !acknowledged && is_terminal(0) { let _ = unix::hx_read(line[..],0); }
+    acknowledged = true;
 }
 
 fn apply_profiles(e: Editor&, profiles: const syntax::Profiles&, editor_config: bool) {
@@ -58,6 +61,7 @@ fn apply_profiles(e: Editor&, profiles: const syntax::Profiles&, editor_config: 
         refresh_pairs(e);
     }
     e.config_changed = true;
+    e.languages_changed = true;
     tui::refresh_views(e.tree);
     e.redraw = true;
 }
@@ -205,21 +209,15 @@ fn configure(e: Editor&, reload: bool = false) -> bool {
     // Config::load_default reads the global file first. A missing file
     // selects defaults even for a trusted project with a local keymap.
     // The language loader below has its own startup path.
-    let meta,status = path::metadata_result(config_file);
-    let global = meta.exists;
+    let global = path::metadata(config_file).exists;
     var project = trust::Files { want_config:global, want_languages:true, .. };
-    let state = trust::snapshot_status(e.root,project);
-    if reload {
-        // Startup can use defaults without a config. A refresh reports
-        // the missing file and leaves the working configuration intact.
-        if status < 0 || path::directory(meta) {
-            err.append("Failed to load config: ");
-            path::os_error(err,if status < 0 { status } else { -21 });
-            return invalid_config(e,err,!e.local_trust || state == trust::Status.Trusted);
-        }
-    }
-    if global && (!path::regular(meta) || !disk::read(config_file,meta,settings)) {
-        format(err,"Failed to read ",config_file);
+    let state = trust::settings_status(e.root,project);
+    // Startup can use defaults without a config. A refresh reports
+    // the missing file and leaves the working configuration intact.
+    var problem: u8[>..] = [];
+    if (global || reload) && !path::read_text(config_file,settings,problem) {
+        if reload { err.append("Failed to load config: "); }
+        err.append(problem);
         e.quit = !reload && !e.headless;
         return invalid_config(e,err,reload && (!e.local_trust || state == trust::Status.Trusted));
     }
@@ -236,10 +234,7 @@ fn configure(e: Editor&, reload: bool = false) -> bool {
     let preserve = reload && e.local_trust == local && e.server_trust == servers;
     e.local_trust = local;
     e.server_trust = servers;
-    var unread: u8[>..] = [];
-    if local && state != trust::Status.Trusted && !trust::read_implicit(e.root,project,unread) {
-        return invalid_config(e,unread,preserve);
-    }
+    if local && state != trust::Status.Trusted { trust::read_implicit(e.root,project); }
     if project.config.len > 0 && !load_settings(c,settings,err,project.config) {
         if !ask { return invalid_config(e,err,preserve); }
         use_defaults(e,c,err);

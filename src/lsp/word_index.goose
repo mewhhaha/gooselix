@@ -265,7 +265,9 @@ fn matches<F>(query: const u8[:]) {
 
 struct Candidate { slot: i64, score: i64, provider_score: i64 }
 
-let PAGE: i64 = 512;
+// Helix offers every match. Only a manual request in an enormous file can
+// have more of them than this.
+let PAGE: i64 = 65536;
 
 fn precedes(a: Candidate, b: Candidate) -> bool {
     if a.score != b.score { return a.score > b.score; }
@@ -302,7 +304,7 @@ fn offer(entries: Candidate[>..]&, item: Candidate) {
 }
 
 // Apply both scores before limiting visible entries. A strong match near
-// the end of a large dictionary can outrank the first 512 matches.
+// the end of a large dictionary can outrank the matches of the first page.
 fn ranked<F>(query: const u8[:], divisor: i64, cancel_fd: i64 = -1) {
     var entries: Candidate[>..] = [];
     var matcher = fuzzy::Matcher {};

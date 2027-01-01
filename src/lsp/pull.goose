@@ -29,7 +29,7 @@ fn schedule_pull(client: lsp::Client&, wire: rpc::Transport&, index: i64, delay:
                  changed: bool = false) {
     if !client.diagnostic || !client.initialized { return; }
     let slot = pull_slot(index, client.id);
-    if slot < 0 { return; }
+    if slot < 0 || !lsp::has_feature(providers(documents[index])[slot].features, "pull-diagnostics") { return; }
     cancel_pull(client, wire, index);
     let now = rpc::now();
     providers(documents[index])[slot].pull.deadline = now + delay;
@@ -43,7 +43,7 @@ fn issue_pulls(client: lsp::Client&, wire: rpc::Transport&, now: i64) {
     if !event::due(client.next_pull, now) && !all { return; }
     for doc, i in documents {
         let slot = pull_slot(i, client.id);
-        if slot < 0 { continue; }
+        if slot < 0 || !lsp::has_feature(providers(doc)[slot].features, "pull-diagnostics") { continue; }
         let state = providers(doc)[slot].pull;
         if !all {
             if state.deadline < 0 { continue; }

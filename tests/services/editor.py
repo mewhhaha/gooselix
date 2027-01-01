@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import select
 import shutil
 import subprocess
 import sys
@@ -683,6 +684,14 @@ display-color-swatches = {value}
 display-color-values = {value}
 """.encode())
 
+    def wait_log(self, path, text):
+        """Wait for a server to record a message, without a sign on the screen."""
+        deadline = time.monotonic() + 5
+        while not (path.exists() and text in path.read_text()):
+            self.assertLess(time.monotonic(), deadline, path)
+            if select.select([self.master], [], [], 0.01)[0]:
+                self.read()
+
     def wait_row(self, *tokens, row=0):
         deadline = time.monotonic() + 4
         while True:
@@ -815,9 +824,10 @@ display-color-values = {value}
     def test_annotation_options(self):
         self.annotation_server(enabled=False)
         self.start(self.source.name)
-        self.send(b" k")
-        self.expect(b"No")
         log = self.root / "primary.log"
+        self.wait_log(log, "open main.rs")
+        self.send(b" k")
+        self.expect(b"No hover results")
         self.assertNotIn("color", log.read_text())
         self.assertNotIn("hint", log.read_text())
         self.send(b":set-option lsp.display-color-swatches true\r")
@@ -885,10 +895,11 @@ templates = [{{ name = "binary", request = "launch", args = {{ program = "{{0}}"
         self.expect(b"Debugger is not running")
         self.send(b"\x1b[27u:q\r")
         self.finish()
-        for mode in ("first", "second"):
+        # The end of the editor sends nothing to the adapter that is left.
+        for mode, end in (("first", "evaluate\n"), ("second", "disconnect\n")):
             log = (self.root / f"{mode}.log").read_text()
             self.assertNotIn("Traceback", log)
-            self.assertTrue(log.endswith("disconnect\n"), log)
+            self.assertTrue(log.endswith(end), log)
         for mode in ("slow1", "slow2", "reject"):
             self.assertEqual((self.root / f"{mode}.log").read_text(), "initialize\n")
 
@@ -922,7 +933,8 @@ templates = [{{ name = "variables", request = "launch", args = {{}} }}]
         self.finish()
         log = (self.root / "variables.log").read_text()
         self.assertIn("scopes\nvariables\nvariables\nevaluate", log)
-        self.assertTrue(log.endswith("disconnect\n"))
+        # Nothing is sent to the adapter when the editor ends.
+        self.assertTrue(log.endswith("threads\n"), log)
 
     def dialog(self, scenario, key):
         self.env["REQUEST_DIALOG"] = scenario
@@ -1398,7 +1410,7 @@ environment = {{ HOVER_PAGE = "Primary" }}
         self.transcript("didChange more%20text.rs", "didSave more%20text.rs")
         log = (self.root / "peer.log").read_text()
         self.assertEqual(log.count("didOpen"), 2, log)
-        self.assertEqual(log.count("didClose"), 2, log)
+        self.assertNotIn("didClose", log)
         self.assertEqual(self.source.read_text(), "newName\n")
         self.assertEqual(self.other.read_text(), "newName(); // unsaved\n")
 
@@ -1978,7 +1990,6 @@ required-root-patterns = ["no-such-root"]
         self.transcript("didCreateFiles", "didDeleteFiles", "didOpen new%20file.rs",
                         "didSave new%20file.rs")
         log = (self.root / "peer.log").read_text()
-        self.assertLess(log.index("didSave new%20file.rs"), log.index("didClose more%20text.rs"), log)
         if "WILL_OPERATIONS" in self.env:
             self.assertLess(log.index("willCreateFiles"), log.index("didCreateFiles"), log)
             self.assertLess(log.index("willDeleteFiles"), log.index("didDeleteFiles"), log)
@@ -2026,7 +2037,6 @@ required-root-patterns = ["no-such-root"]
         log = (self.root / "peer.log").read_text()
         self.assertEqual(log.count("didOpen main.rs"), 1, log)
         self.assertNotIn("didCreateFiles", log)
-        self.assertLess(log.index("didSave main.rs"), log.index("didClose main.rs"), log)
 
     def test_create_and_delete(self):
         self.file_resources()
@@ -2113,7 +2123,7 @@ enable = {str(enabled).lower()}
             self.assertNotIn("Traceback", log)
             self.assertNotIn("USER", log)
             self.assertEqual(log.count("textDocument/didOpen"), 1, log)
-            self.assertEqual(log.count("textDocument/didClose"), 1, log)
+            self.assertEqual(log.count("textDocument/didClose"), int(log is denied), log)
             self.assertEqual(log.count("shutdown"), 1, log)
         self.assertNotIn("didChange", denied)
         self.assertNotIn("didSave", denied)
@@ -2124,9 +2134,11 @@ enable = {str(enabled).lower()}
     def test_workspace_trust_enable(self):
         other = self.trust_workspace(enabled=False)
         self.start("--vsplit", str(other), self.source.name)
+        # Like the fork, a changed option starts no server by itself.
         self.send(b":set-option lsp.enable true\r")
+        self.send(b"\x17w:lsp-restart\r")
         self.expect(b"OPEN_OTHER")
-        self.send(b"\x17w k")
+        self.send(b" k")
         self.expect(b"HOVER_OTHER")
         self.send(b"\x1b[27u:qa!\r")
         self.finish()
@@ -2168,6 +2180,8 @@ enable = {str(enabled).lower()}
     def test_workspace_trust_servers_only(self):
         other = self.trust_workspace(level="servers")
         self.start("--vsplit", str(other), self.source.name)
+        for root in (self.root, other.parent):
+            self.wait_log(root / "trust.log", "didOpen")
         self.send(b" k")
         self.expect(b"HOVER_USER")
         self.send(b"\x1b[27u\x17w k")
@@ -2715,6 +2729,9 @@ environment = {{ HOLD_COMPLETION = "{provider}" }}
         self.commit_completion(b"\x03", "pr\n")
 
     def test_completion_resolution_timeout(self):
+        peer = self.env.pop("GOOSELIX_LSP")
+        self.file("config/helix/languages.toml",
+                  f"[language-server.rust-analyzer]\ncommand = {peer!r}\ntimeout = 1\n".encode())
         self.commit_completion(b"value\t", "print(value)\n", no_reply=True)
 
     def resolved_preview(self, navigate):

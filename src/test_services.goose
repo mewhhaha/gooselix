@@ -711,7 +711,8 @@ fn test_full_transport(arg: const u8[:]) {
     assert(lsp::did_change(client, wire, giant, 1004));
     assert(lsp::notify_open(client, wire, b, "rust", giant, 8));
     assert(rpc::shared_texts.len == 2 && rpc::shared_texts[1].refs == 2);
-    lsp::did_close(client, wire);
+    lsp::notify_close(wire, svc_pool::bytes(client.uri));
+    lsp::detach(client);
     flush_transport(wire);
     assert(rpc::shared_texts.len == 0);
     assert_reusable(rpc::text_pool);
@@ -1070,6 +1071,15 @@ fn test_incoming() {
 
 // Feed complete frames without touching an OS descriptor. An expired
 // deadline makes one decode slice per call, even on very fast machines.
+// Marks appear only for the servers of an open document.
+fn serving_connection(id: i64) -> svc::Connection {
+    let _ = svc::allocate_connection();
+    let c = svc::connections[svc::connections.len - 1];
+    c.client.id = id;
+    svc::associate(svc::foreground, id);
+    c
+}
+
 fn finish_large(c: svc::Connection) {
     var count = 0;
     loop {
@@ -1097,11 +1107,9 @@ fn test_incoming_transport() {
     }
     items.push(']');
     svc::sync("/large.rs", text, "rust", "/");
-    var one = svc::Process {};
     var two = svc::Process {};
-    let c = svc::Connection { one.client, one.wire, one.files };
+    let c = serving_connection(601);
     let other = svc::Connection { two.client, two.wire, two.files };
-    c.client.id = 601;
     c.client.encoding = lsp::OffsetEncoding.Utf16;
     c.wire.handle = 1;
     other.wire.handle = 2;
@@ -1218,9 +1226,7 @@ fn test_ready_reports() {
     svc::clear_result();
     svc::set_enabled(false);
     svc::sync("/open", "abc", "rust", "/");
-    var one = svc::Process {};
-    let c = svc::Connection { one.client, one.wire, one.files };
-    c.client.id = 603;
+    let c = serving_connection(603);
     c.wire.handle = 1;
     var packet: u8[>..] = [];
     let request = "{\"jsonrpc\":\"2.0\",\"method\":\"fixture/check\",\"id\":77}";
@@ -1433,9 +1439,7 @@ fn test_large_diagnostic_label() {
     svc::clear_result();
     svc::set_enabled(false);
     svc::sync("/label.txt", "a\n", "text", "/");
-    var one = svc::Process {};
-    let c = svc::Connection { one.client, one.wire, one.files };
-    c.client.id = 782;
+    let c = serving_connection(782);
     c.client.encoding = lsp::OffsetEncoding.Utf16;
     c.wire.handle = 1;
 
@@ -1540,9 +1544,7 @@ fn test_large_diagnostic_metadata() {
     svc::clear_result();
     svc::set_enabled(false);
     svc::sync("/notes.txt", "abc xyz\n", "text", "/");
-    var one = svc::Process {};
-    let c = svc::Connection { one.client, one.wire, one.files };
-    c.client.id = 690;
+    let c = serving_connection(690);
     c.client.encoding = lsp::OffsetEncoding.Utf16;
     c.wire.handle = 1;
     fn queue(text: const u8[:], count: i64, bad_tag: bool, bad_note: bool) {
@@ -1613,9 +1615,7 @@ fn test_persistent_metadata_replay() {
     svc::set_enabled(false);
     let file = "/complex.rs";
     svc::sync(file, "abc xyz\n", "rust", "/");
-    var one = svc::Process {};
-    let c = svc::Connection { one.client, one.wire, one.files };
-    c.client.id = 695;
+    let c = serving_connection(695);
     c.client.encoding = lsp::OffsetEncoding.Utf16;
     c.wire.handle = 1;
     fn queue(reversed: bool, changed: bool) {
@@ -1683,9 +1683,7 @@ fn test_large_persistent_value() {
     svc::set_enabled(false);
     let file = "/long.rs";
     svc::sync(file, "abc xyz\n", "rust", "/");
-    var one = svc::Process {};
-    let c = svc::Connection { one.client, one.wire, one.files };
-    c.client.id = 683;
+    let c = serving_connection(683);
     c.client.encoding = lsp::OffsetEncoding.Utf16;
     c.wire.handle = 1;
     var message: u8[>..] = [];
@@ -1815,9 +1813,7 @@ fn test_persistent_batches() {
     let count = 1025;
     for _ in count { text.append("abc xyz\n"); }
     svc::sync(file, text, "rust", "/");
-    var one = svc::Process {};
-    let c = svc::Connection { one.client, one.wire, one.files };
-    c.client.id = 601;
+    let c = serving_connection(601);
     c.client.encoding = lsp::OffsetEncoding.Utf16;
     c.wire.handle = 1;
 
@@ -2359,6 +2355,10 @@ fn test_highlight_views() {
     reply(manual, 1, [word, end]);
     assert(svc::result.primary == 1 && svc::result.selections == [hx::range(0, 4), hx::range(16, 19)]);
     svc::clear_result();
+    // The cursor that moved in the other split gets an answer as well.
+    svc::poll_highlights();
+    assert(c.wire.pending.len == 1);
+    reply(rpc::pending(c.wire)[0].id, 1, [end]);
     let obsolete = request(11, 5);
     let active = request(11, 10);
     assert(active != obsolete && c.wire.pending.len == 1);
@@ -2433,7 +2433,7 @@ fn test_diagnostic_lines() {
     svc::set_enabled(false);
     var revision = 5000;
     hx::load_window(hx::live.bytes, hx::live.window, text, unix::document_limit());
-    svc::sync("/rows.txt", hx::live_text(), "text", "/", "", revision, -1, true);
+    svc::sync("/rows.txt", hx::live_text(), "text", "/", "", revision, -1, -1, true);
     diagnostic::clear(svc::diagnostic_records());
     let path = diagnostic::store(svc::diagnostic_records(), "/rows.txt");
     let other = diagnostic::store(svc::diagnostic_records(), "/other.txt");
@@ -2464,7 +2464,7 @@ fn test_diagnostic_lines() {
         hx::apply_text(text, t);
         hx::apply_in_window(hx::live.bytes, hx::live.window, t);
         revision += 1;
-        svc::sync("/rows.txt", hx::live_text(), "text", "/", "", revision, -1, true);
+        svc::sync("/rows.txt", hx::live_text(), "text", "/", "", revision, -1, -1, true);
         lsp::index_document(text, starts);
         let edited = lsp::Document { text, starts, lsp::OffsetEncoding.Utf8 };
         for &entry in svc::diagnostic_records().entries {
@@ -2831,7 +2831,8 @@ fn test_client() {
     assert(queued_contains(wire, "\"character\":2"));
     assert(queued_contains(wire, "\"text\":\"b\""));
     assert(lsp::did_save(client, wire, "😀b\r\n"));
-    lsp::did_close(client, wire);
+    lsp::notify_close(wire, svc_pool::bytes(client.uri));
+    lsp::detach(client);
     assert(wire.packets.len == 7 && client.uri.len == 0);
     for packet in rpc::packets(wire) {
         let data = rpc::packet_data(packet);
@@ -2977,7 +2978,6 @@ fn test_work_done() {
 fn test_connections() {
     svc::update_buffer("", "demo", "text", "/", true);
     svc::set_enabled(false);
-    svc::start_servers();
     svc::stop_servers();
     assert(svc::diagnostic_at(0) == "");
     // Unit tests can address disconnected transports without launching a peer.
@@ -3067,8 +3067,32 @@ fn wait_service(kind: const u8[:], timeout: i64 = 3000) {
     assert(false);
 }
 
+fn wait_ready(timeout: i64 = 5000) {
+    let until = rpc::now() + timeout;
+    while initializing() && rpc::now() < until {
+        // Some fixtures never answer one of the servers.
+        if until - rpc::now() < timeout - 500 {
+            for c in svc::connections { if c.client.focused && c.client.initialized { return; } }
+        }
+        let _ = svc::poll();
+        sleep_ms(1);
+    }
+    assert(!initializing());
+}
+
+// The fixture offers "No" and "Yes".
+fn answer_yes() {
+    let until = rpc::now() + 3000;
+    while svc::questions.len == 0 && rpc::now() < until { let _ = svc::poll(); sleep_ms(1); }
+    assert(svc::questions.len == 1 && svc::questions[0].count == 2);
+    svc::questions[0].choice = 1;
+    svc::answer_question(true);
+}
+
+// A command asks the servers that are ready. It does not wait for others.
 fn issue(name: const u8[:], arg: const u8[:] = "", cursor: i64 = 5, timeout: i64 = 3000) {
     svc::clear_result();
+    wait_ready();
     assert(svc::command(name, arg, cursor, 5, 7));
     wait_service("response", timeout);
 }
@@ -3082,7 +3106,6 @@ fn test_language_server(root: const u8[:]) {
     svc::begin_views();
     svc::track_view(0, svc::foreground, 0, 24);
     svc::end_views();
-    // This first command arrives while the server is initializing.
     issue("hover");
     assert(svc::result.popup == "💡 help");
     var names: u8[>..] = [];
@@ -3197,14 +3220,10 @@ fn test_language_server(root: const u8[:]) {
     assert(svc::result.menu == "fixture.apply");
     svc::clear_result();
     svc::accept(0);
-    wait_service("response");
-    assert(svc::result.menu == "No\nYes");
+    answer_yes();
     svc::clear_result();
-    svc::accept(1);
-    issue("lsp-workspace-command", "fixture.apply 10 true \"hello world\" [1, 2] {\"a\":\"x\"}");
-    assert(svc::result.menu == "No\nYes");
-    svc::clear_result();
-    svc::accept(1);
+    assert(svc::command("lsp-workspace-command", "fixture.apply 10 true \"hello world\" [1, 2] {\"a\":\"x\"}", 5, 5, 7));
+    answer_yes();
     issue("completion", "", 7);
     assert(starts_with(svc::result.menu, "print\tfunction"));
     svc::clear_result();
@@ -3236,6 +3255,8 @@ fn test_language_server(root: const u8[:]) {
     svc::clear_result();
     assert(svc::command("signature_help", "", 5, 5, 7));
     let _ = svc::poll();
+    // The next request cancels this one. The answer that still comes is ignored.
+    assert(svc::command("signature_help", "", 5, 5, 7));
     svc::sync(file, "💡 print(input)\npr\n", "rust", root);
     assert(svc::command("goto_next_tabstop", "", 11, 11, 16));
     assert(svc::result.selections[0] == hx::point(17));
@@ -3512,26 +3533,26 @@ fn test_breakpoint_revisions() {
     dap::points.entries[0].line = 2;
     dap::set_breakpoints(a);
     assert(dap::wire().seq == 2 && dap::source_sync(a).queued);
-    dap::dispatch("{\"type\":\"response\",\"request_seq\":1,\"success\":true,\"body\":{\"breakpoints\":[{\"id\":22,\"line\":1,\"verified\":true}]}}");
+    dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":1,\"success\":true,\"body\":{\"breakpoints\":[{\"id\":22,\"line\":1,\"verified\":true}]}}");
     assert(dap::points.entries[0].line == 2 && !dap::points.entries[0].has_id);
     assert(dap::wire().seq == 3 && dap::session().pending_configuration == 2);
     assert(queued_contains(dap::wire(), "\"line\":3"));
-    dap::dispatch("{\"type\":\"response\",\"request_seq\":3,\"success\":true,\"body\":{\"breakpoints\":[{\"id\":25,\"line\":4,\"column\":8,\"verified\":true}]}}");
+    dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":3,\"success\":true,\"body\":{\"breakpoints\":[{\"id\":25,\"line\":4,\"column\":8,\"verified\":true}]}}");
     assert(dap::points.entries[0].column == 8 && dap::points.entries[0].line == 3);
     assert(dap::points.entries[0].id == 25 && dap::points.entries[0].verified);
     assert(dap::wire().seq == 3 && dap::session().pending_configuration == 1);
     while event::pending(svc::messages) > 0 { svc::clear_result(); let _ = svc::present(); }
     svc::clear_result();
-    dap::dispatch("{\"type\":\"response\",\"request_seq\":2,\"success\":false,\"message\":\"Unavailable\"}");
+    dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":2,\"success\":false,\"message\":\"Unavailable\"}");
     let _ = svc::present();
-    assert(svc::result.error && svc::result.status == "Failed to set breakpoints: Unavailable");
+    assert(svc::result.error && svc::result.status == "Failed to set breakpoints: None");
     svc::clear_result();
     assert(dap::wire().seq == 4 && dap::session().pending_configuration == 0);
     assert(rpc::pending(dap::wire())[0].method == "configurationDone");
     assert(dap::session().stage == dap::Stage.Running);
-    dap::dispatch("{\"type\":\"response\",\"request_seq\":4,\"success\":false}");
+    dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":4,\"success\":false}");
     let _ = svc::present();
-    assert(svc::result.error && svc::result.status == "Debugger configuration failed: DAP request failed");
+    assert(svc::result.error && svc::result.status == "Debugger configuration failed: None");
     svc::clear_result();
     dap::dispatch("{\"type\":\"event\",\"event\":\"breakpoint\",\"body\":{\"reason\":\"changed\",\"breakpoint\":{\"id\":25,\"message\":\"Moved\",\"verified\":false}}}");
     let point = dap::points.entries[0];
@@ -3543,7 +3564,7 @@ fn test_breakpoint_revisions() {
     // valid prefix. The failed request still leaves the queue.
     dap::set_breakpoints(a);
     assert(dap::source_sync(a).pending && dap::wire().seq == 5);
-    dap::dispatch("{\"type\":\"response\",\"request_seq\":5,\"success\":true,\"body\":{\"breakpoints\":[{\"id\":11,\"line\":5,\"verified\":true},{\"id\":99}]}}");
+    dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":5,\"success\":true,\"body\":{\"breakpoints\":[{\"id\":11,\"line\":5,\"verified\":true},{\"id\":99}]}}");
     assert(!dap::source_sync(a).pending && dap::points.entries[0] == point);
     let _ = svc::present();
     assert(svc::result.error && starts_with(svc::result.status,"Failed to set breakpoints: "));
@@ -3567,10 +3588,10 @@ fn test_dap_generation() {
     dap::step(dap_types::Next);
     assert(dap::session().stage == dap::Stage.Resuming);
     dap::begin_stop(7);
-    dap::dispatch("{\"type\":\"response\",\"request_seq\":1,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":20,\"name\":\"frame\",\"line\":1,\"column\":1}]}}");
-    dap::dispatch("{\"type\":\"response\",\"request_seq\":3,\"success\":true}");
+    dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":1,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":20,\"name\":\"frame\",\"line\":1,\"column\":1}]}}");
+    dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":3,\"success\":true}");
     assert(dap::session().stage == dap::Stage.Paused && dap::session().thread == 7 && dap::session().frames.len == 0);
-    dap::dispatch("{\"type\":\"response\",\"request_seq\":4,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":21,\"name\":\"frame\",\"line\":1,\"column\":1}]}}");
+    dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":4,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":21,\"name\":\"frame\",\"line\":1,\"column\":1}]}}");
     assert(dap::session().frames.len == 1 && svc_pool::view(dap::frame_pool, dap::session().frames)[0].id == 21);
     dap::wire().handle = 0;
     dap::session().stage = dap::Stage.Initializing;
@@ -3763,8 +3784,7 @@ fn test_language_filters() {
     assert(paired.only == "hover\x00completion" && paired.excluded == "hover");
     assert(paired.environment == "EXAMPLE=two words\x00N=9\x00");
     var client = lsp::Client {};
-    svc_pool::add(client.only, paired.only);
-    svc_pool::add(client.excluded, paired.excluded);
+    client.features = lsp::plan_features(paired);
     var required = lsp::ServerConfig {};
     var root_patterns = toml::Tree {};
     service_source(root_patterns,"[language-server.gopls]\nrequired-root-patterns=['go.mod','go.*']");
@@ -3843,7 +3863,7 @@ fn test_multiple_providers(directory: const u8[:]) {
     assert(svc::command("lsp-restart", "second", 0, 0, 0));
     assert(svc::connections[0].client.id == keep);
     let until = rpc::now() + 2000;
-    while svc::initializing() && rpc::now() < until { let _ = svc::poll(); sleep_ms(1); }
+    while initializing() && rpc::now() < until { let _ = svc::poll(); sleep_ms(1); }
     issue("hover");
     check_hover_pages();
     svc::clear_result();
@@ -4539,11 +4559,10 @@ fn test_async_save(root: const u8[:]) {
     let deadline = rpc::now() + 3000;
     while rpc::now() < deadline {
         let _ = svc::poll();
-        if svc::result.dialog {
-            assert(!accepted && svc::result.menu == "Accept");
+        if svc::questions.len > 0 {
+            assert(!accepted && svc::questions[0].count == 1);
             accepted = true;
-            svc::clear_result();
-            svc::accept(0);
+            svc::answer_question(true);
         } else if svc::has_workspace_edits() {
             assert(svc::result.workspace_provider > 0);
             var updated: u8[>..] = [];
@@ -4774,6 +4793,13 @@ fn test_parameter_prompts() {
     svc::clear_result();
 }
 
+fn initializing() -> bool {
+    for c in svc::connections {
+        if c.client.focused && c.wire.handle > 0 && !c.wire.sealed && !c.client.initialized { return true; }
+    }
+    false
+}
+
 fn test_dialog_menu() {
     svc::clear_result();
     svc::workspace_commands("");
@@ -4788,13 +4814,17 @@ fn test_dialog_menu() {
     let previous = c.client.id;
     c.client.id = 42;
     assert(svc::show_message(c, json::member(root, "id"), root));
-    assert(svc::result.dialog && svc::result.title == "Pick a target" && svc::result.menu == "first\nsecond");
-    assert(svc::asking && svc::questions[0].provider == 42 && svc_pool::bytes(svc::questions[0].id) == "12");
-    svc::clear_result();
-    assert(!svc::result.dialog && !svc::busy());
-    svc::accept(1);
+    assert(svc::questions[0].provider == 42 && svc_pool::bytes(svc::questions[0].id) == "12");
+    svc::questions[0].choice = 1;
+    var message: u8[>..] = [];
+    var options: u8[>..] = [];
+    var answer: u8[>..] = [];
+    svc::read_question(svc::questions[0], message, options, answer);
+    assert(svc::questions[0].count == 2 && message == "Pick a target" && options == "first\nsecond");
+    assert(answer == "{\"title\":\"second\",\"data\":42}");
+    svc::answer_question(true);
     c.client.id = previous;
-    assert(!svc::asking && svc::questions.len == 0 && svc::menu.items.len == 0);
+    assert(svc::questions.len == 0 && !svc::busy());
 }
 
 fn test_word_preview() {
@@ -5291,7 +5321,7 @@ fn test_path_scores() {
     svc::update_buffer("", "./", "text", "/tmp", true);
     svc::cache_paths(0, false, false);
     var file: u8[>..] = [];
-    assert(svc::path_at_cursor(2, svc::path_directory, file) == 2);
+    assert(svc::path_at_cursor(2, svc::path_source, file) == 2);
     for i in 4321 {
         file.clear();
         let stem = if i % 53 == 0 { "Blueberry" }
@@ -5363,6 +5393,8 @@ fn test_path_edits() {
     let item = svc::Item { kind: svc::ItemKind.Completion, start: 6, end: 8, row: 2, col: 0x81a0, index: 8, .. };
     svc::begin_menu("Completions", svc::buffer.version, true);
     svc::add_item("foo", item, "foo");
+    svc::path_directory.clear();
+    svc::path_directory.append("/work");
     var info: u8[>..] = [];
     assert(svc::completion_documentation(0, info));
     assert(info == "type: \x60file\x60\npermissions: \x60[rw-r-----]\x60\nfull path: \x60/work/foo\x60");
@@ -5512,8 +5544,8 @@ fn test_signed_threads() {
     dap::begin_stop(-1,true,"breakpoint");
     assert(dap::selected_thread(-1) && dap::wire().pending.len == 2);
     assert(queued_contains(dap::wire(),"\"threadId\":-1"));
-    dap::dispatch("{\"type\":\"response\",\"request_seq\":1,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":11,\"name\":\"minus\",\"line\":1,\"column\":1}]}}");
-    dap::dispatch("{\"type\":\"response\",\"request_seq\":2,\"success\":true,\"body\":{\"threads\":[[-1,\"minus\"],[7,\"other\"]]}}");
+    dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":1,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":11,\"name\":\"minus\",\"line\":1,\"column\":1}]}}");
+    dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":2,\"success\":true,\"body\":{\"threads\":[[-1,\"minus\"],[7,\"other\"]]}}");
     assert(dap::thread_state(7) == "breakpoint" && dap::thread_state(-1) == "breakpoint");
     dap::select_thread(7);
     dap::select_thread(-1);
@@ -5564,11 +5596,11 @@ fn test_thread_cache() {
     assert(dap::wire().pending.len == 2);
     dap::select_thread(6);
     assert(dap::wire().pending.len == 3);
-    dap::dispatch("{\"type\":\"response\",\"request_seq\":1,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":50,\"name\":\"first\",\"line\":1,\"column\":1}]}}");
+    dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":1,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":50,\"name\":\"first\",\"line\":1,\"column\":1}]}}");
     assert(dap::session().frames.len == 0);
-    dap::dispatch("{\"type\":\"response\",\"request_seq\":3,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":60,\"name\":\"other\",\"line\":1,\"column\":1}]}}");
+    dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":3,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":60,\"name\":\"other\",\"line\":1,\"column\":1}]}}");
     assert(svc_pool::view(dap::frame_pool, dap::session().frames)[0].id == 60);
-    dap::dispatch("{\"type\":\"response\",\"request_seq\":2,\"success\":true,\"body\":{\"threads\":[{\"id\":5,\"name\":\"a\"},{\"id\":6,\"name\":\"b\"}]}}");
+    dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":2,\"success\":true,\"body\":{\"threads\":[{\"id\":5,\"name\":\"a\"},{\"id\":6,\"name\":\"b\"}]}}");
     assert(dap::thread_state(5) == "breakpoint" && dap::thread_state(6) == "breakpoint");
     dap::select_thread(5);
     assert(dap::wire().pending.len == 0 && svc_pool::view(dap::frame_pool, dap::session().frames)[0].id == 50);
@@ -5579,7 +5611,7 @@ fn test_thread_cache() {
     dap::dispatch("{\"type\":\"event\",\"event\":\"thread\",\"body\":{\"threadId\":6,\"reason\":\"exited\"}}");
     assert(!dap::stopped() && dap::wire().pending.len == 0 && dap::session().stacks.len == 0);
     dap::step(dap_types::Pause);
-    dap::dispatch("{\"type\":\"response\",\"request_seq\":5,\"success\":true,\"body\":{\"threads\":[{\"id\":10,\"name\":\"main\"}]}}");
+    dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":5,\"success\":true,\"body\":{\"threads\":[{\"id\":10,\"name\":\"main\"}]}}");
     assert(dap::wire().pending.len == 1 && rpc::pending(dap::wire())[0].method == "pause");
     dap::wire().handle = 0;
     dap::session().stage = dap::Stage.Initializing;
@@ -5722,7 +5754,13 @@ fn publish_fixture(file: const u8[:], json_text: const u8[:], id: const u8[:] = 
     var decoded: u8[>..] = [];
     let items, err = json::parse(json_text, nodes, decoded);
     assert(err.len == 0);
-    svc::receive_diagnostics(svc::connections[0], file, version, id, items);
+    let c = svc::connections[0];
+    if c.client.id == 0 { c.client.id = 9000; }
+    var path: u8[>..] = [];
+    assert(lsp::decode_uri(file, path));
+    let index = svc::document_index(path);
+    if index >= 0 { svc::associate(index, c.client.id); }
+    svc::receive_diagnostics(c, file, version, id, items);
 }
 
 fn test_diagnostic_picker_merge() {
@@ -5864,6 +5902,9 @@ fn test_persistent_diagnostics() {
     assert(svc::result.show_diagnostic);
     svc::clear_result();
     svc::sync_hidden("/src/βeta/missing.rs", "one two\n", "rust", "/");
+    let missing = svc::document_index("/src/βeta/missing.rs");
+    svc::associate(missing, svc::connections[0].client.id);
+    svc::restore_diagnostics(missing, "one two\n");
     assert(svc::diagnostic_records().entries.len == 3);
     svc::closed("/src/βeta/missing.rs");
     assert(svc::diagnostic_records().entries.len == 1 && svc::reports.len == 2);
@@ -5908,7 +5949,7 @@ fn test_dap_locations() {
     dap::wire().handle = 1;
     dap::wire().seq = 0;
     dap::begin_stop(9);
-    dap::dispatch("{\"type\":\"response\",\"request_seq\":1,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":18446744073709551615,\"name\":\"frame\",\"line\":1,\"column\":1}]}}");
+    dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":1,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":18446744073709551615,\"name\":\"frame\",\"line\":1,\"column\":1}]}}");
     dap::request_variables();
     assert(queued_contains(dap::wire(),"\"frameId\":18446744073709551615"));
     let first = dap::wire().packets.len;
@@ -5964,15 +6005,17 @@ fn test_dap_restarts() {
     assert(dap::wire().pending.len == 1 && rpc::pending(dap::wire())[0].method == "restart");
     assert(queued_contains(dap::wire(), "\"arguments\":{\"pid\":7}"));
     dap::dispatch("{\"type\":\"event\",\"event\":\"initialized\"}");
-    dap::dispatch("{\"type\":\"response\",\"success\":true,\"request_seq\":1,\"body\":{\"breakpoints\":[{\"id\":11,\"line\":5,\"verified\":true}]}}");
+    dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"success\":true,\"request_seq\":1,\"body\":{\"breakpoints\":[{\"id\":11,\"line\":5,\"verified\":true}]}}");
     assert(!dap::points.entries[0].has_id && dap::points.entries[0].line == 2);
-    dap::dispatch("{\"type\":\"response\",\"success\":true,\"request_seq\":3,\"body\":{\"breakpoints\":[{\"id\":44,\"line\":3,\"verified\":true}]}}");
+    dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"success\":true,\"request_seq\":3,\"body\":{\"breakpoints\":[{\"id\":44,\"line\":3,\"verified\":true}]}}");
     assert(dap::points.entries[0].id == 44);
-    dap::dispatch("{\"type\":\"response\",\"success\":true,\"request_seq\":2}");
+    dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"success\":true,\"request_seq\":2}");
     dap::dispatch("{\"type\":\"event\",\"event\":\"terminated\",\"body\":{\"restart\":{\"pid\":9}}}");
-    assert(dap::session().stage == dap::Stage.Ending);
-    dap::dispatch("{\"type\":\"response\",\"success\":true,\"request_seq\":4}");
-    assert(dap::session().stage == dap::Stage.Offline);
+    assert(dap::session().disconnecting && !dap::commandable());
+    dap::dispatch("{\"type\":\"event\",\"event\":\"exited\",\"body\":{\"exitCode\":0}}");
+    assert(dap::session().postponed_rows.len == 1);
+    dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"success\":true,\"request_seq\":4}");
+    assert(dap::commandable());
     dap::wire().handle = 0;
     dap::reset();
     dap::points.entries.clear();
@@ -6018,7 +6061,7 @@ fn test_large_diffs() {
     data.clear();
     data.resize(vcs::MAX_DIFF_LINES, '\n');
     vcs::update_diff_base(other, data, 3);
-    assert(!other.ready && !other.valid && vcs::hunks(other).len == 0);
+    assert(!other.ready && other.valid && vcs::hunks(other).len == 0);
     vcs::update_diff_base(other, "one\n", 4);
     assert(vcs::poll(other, "two\n", 4));
     assert(other.valid && vcs::hunks(other).len == 1);
@@ -6177,12 +6220,12 @@ fn test_sessions(root: const u8[:]) {
     format(file, root, "/fan/main.xyz");
     svc::sync(file, text, "fan", root);
     let fan_deadline = rpc::now() + 5000;
-    while svc::initializing() && rpc::now() < fan_deadline {
+    while initializing() && rpc::now() < fan_deadline {
         let _ = svc::poll();
         svc::clear_result();
         sleep_ms(1);
     }
-    assert(!svc::initializing() && svc::connections.len == 15);
+    assert(!initializing() && svc::connections.len == 15);
     saved();
     issue("hover", "", 0);
     let _, count = svc::hover_index();
@@ -6350,9 +6393,9 @@ fn test_dap_lifecycle() {
     dap::wire().handle = 1;
     dap::wire().seq = 0;
     dap::begin_stop(5);
-    dap::dispatch("{\"type\":\"response\",\"request_seq\":1,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":20,\"name\":\"frame\",\"line\":1,\"column\":1}]}}");
+    dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":1,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":20,\"name\":\"frame\",\"line\":1,\"column\":1}]}}");
     dap::request_variables();
-    dap::dispatch("{\"type\":\"response\",\"request_seq\":2,\"success\":true,\"body\":{\"scopes\":[{\"name\":\"Locals\",\"variablesReference\":3,\"expensive\":false}]}}");
+    dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":2,\"success\":true,\"body\":{\"scopes\":[{\"name\":\"Locals\",\"variablesReference\":3,\"expensive\":false}]}}");
     let selected = dap::session().generation;
     let stopped = dap::session().stop_generation;
     assert(dap::session().scope_sent == 1);
@@ -6377,15 +6420,15 @@ fn test_dap_lifecycle() {
     assert(dap::session().stop_generation == stopped && dap::session().selected == 0);
     dap::activate(0);
     svc::clear_result();
-    dap::dispatch("{\"type\":\"response\",\"request_seq\":3,\"success\":true,\"body\":{\"variables\":[{\"name\":\"old\",\"value\":\"42\"}]}}");
+    dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":3,\"success\":true,\"body\":{\"variables\":[{\"name\":\"old\",\"value\":\"42\"}]}}");
     assert(svc::result.popup.len == 0);
     dap::step(dap_types::Next);
     dap::activate(1);
-    dap::dispatch("{\"type\":\"response\",\"request_seq\":4,\"success\":true}");
+    dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":4,\"success\":true}");
     assert(dap::session().stage == dap::Stage.Running);
     dap::dispatch("{\"type\":\"event\",\"event\":\"stopped\",\"body\":{\"threadId\":7,\"reason\":\"step\"}}");
     assert(!dap::active() && dap::session().thread == 7);
-    dap::dispatch("{\"type\":\"response\",\"request_seq\":5,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":22,\"name\":\"frame\",\"line\":1,\"column\":1}]}}");
+    dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":5,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":22,\"name\":\"frame\",\"line\":1,\"column\":1}]}}");
     assert(dap::session().selected == 0 && svc::result.selections.len == 0);
     dap::activate(0);
     dap::set_exceptions(true);
@@ -6394,16 +6437,16 @@ fn test_dap_lifecycle() {
     dap::dispatch("{\"type\":\"event\",\"event\":\"capabilities\",\"body\":{\"capabilities\":{\"supportsLogPoints\":true}}}");
     dap::set_exceptions(true);
     assert(dap::wire().pending.len == 1 && dap::session().can_terminate && dap::session().can_log);
-    dap::dispatch("{\"type\":\"response\",\"request_seq\":6,\"success\":true}");
+    dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":6,\"success\":true}");
     dap::step(dap_types::Continue);
-    dap::dispatch("{\"type\":\"response\",\"request_seq\":7,\"success\":false,\"message\":\"busy\"}");
+    dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":7,\"success\":false,\"message\":\"busy\",\"body\":{\"id\":7}}");
     assert(dap::stopped());
     while event::pending(svc::messages) > 0 { svc::clear_result(); let _ = svc::present(); }
-    assert(svc::result.error && svc::result.status == "Failed to resume debugger: busy");
+    assert(svc::result.error && svc::result.status == "Failed to resume debugger: Some(Object {\"id\": Number(7)})");
     svc_pool::add(dap::session().request, "attach");
     dap::terminate();
     assert(rpc::pending(dap::wire())[0].method == "terminate");
-    dap::dispatch("{\"type\":\"response\",\"request_seq\":8,\"success\":false,\"message\":\"cannot terminate\"}");
+    dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":8,\"success\":false,\"message\":\"cannot terminate\"}");
     assert(dap::stopped() && !dap::session().manual_termination);
     dap::wire().handle = 0;
     dap::shutdown();
@@ -6628,7 +6671,7 @@ fn test_incremental_stream() {
         lsp::attach(client, "file:///test", before, 1);
         let changes = [edit];
         let edits = if explicit { changes[..] } else { changes[..0] };
-        assert(lsp::did_change(client, wire, text, 2, edits, starts, true));
+        assert(lsp::did_change(client, wire, text, 2, edits, starts, 2));
         assert(svc_pool::view(lsp::snapshot_pool, client.previous) == text);
         let packet .= rpc::packets(wire)[0];
         assert(packet.text.len == body - prefix.len && rpc::streaming(packet));
@@ -6739,16 +6782,25 @@ fn client_request_cases() {
             let split_at = find(packet,"\r\n\r\n");
             assert(split_at >= 0);
             row.append(packet[split_at+4..]);
-        } else if svc::result.dialog {
+        } else if svc::questions.len > 0 {
+            var question = svc::questions[0];
             row.push('[');
-            json::format_string(row,svc::result.title);
-            for item in svc::menu.items {
-                row.push(',');
-                row.append(svc::menu.data[item.a..item.b]);
+            for i in question.count {
+                var message: u8[>..] = [];
+                var options: u8[>..] = [];
+                question.choice = i;
+                if i > 0 { svc::read_question(question,message,options,row); }
+                else {
+                    var action: u8[>..] = [];
+                    svc::read_question(question,message,options,action);
+                    json::format_string(row,message);
+                    row.push(',');
+                    row.append(action);
+                }
+                if i+1 < question.count { row.push(','); }
             }
             row.push(']');
-            svc::drop_question();
-            svc::dismiss();
+            svc::answer_question(false);
         } else if svc::result.show_document {
             json::format_string(row,svc::result.url);
         } else { row.append("null"); }
@@ -7035,7 +7087,8 @@ fn breakpoint_cases() {
             let sync .= dap::source_sync(index);
             sync.pending = true;
             sync.requested_revision = dap::points.sources[index].revision;
-            dap::receive_breakpoints(rpc::Request { context:index, generation:sync.generation, .. },body);
+            dap::dispatch_response(rpc::Request { id:1, method:dap_types::SetBreakpoints, context:index,
+                                                  generation:sync.generation, .. },body);
         } else { dap::dispatch_event("breakpoint",body); }
         var status: u8[>..] = [];
         let _,present = event::receive(svc::messages,status);

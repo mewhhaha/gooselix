@@ -7,6 +7,23 @@ import core.transaction;
 import view.register;
 import lsp.inlay_hints;
 
+// Editor::doc_diagnostics. Every report appears in the pickers and counts,
+// but a document only marks those of the servers its language names, unless
+// it turns their diagnostics off.
+fn marks_reports(index: i64, client: const lsp::Client&) -> bool {
+    for c in connections {
+        let slot = pull_slot(index, c.client.id);
+        if slot >= 0 && svc_pool::bytes(c.client.name) == svc_pool::bytes(client.name) &&
+           lsp::has_feature(providers(documents[index])[slot].features, "diagnostics") { return true; }
+    }
+    false
+}
+
+fn marks_reports(index: i64, server: i64) -> bool {
+    for c in connections { if c.client.id == server { return marks_reports(index, c.client); } }
+    false
+}
+
 fn receive_diagnostics(c: Connection, uri: const u8[:], version: i64, namespace_id: const u8[:],
                        items: json::WireNode?) {
     if !rpc::array(items) { return; }
@@ -18,25 +35,26 @@ fn receive_diagnostics(c: Connection, uri: const u8[:], version: i64, namespace_
     if index >= 0 && !documents[index].servers { return; }
     let active = file == buffer.path;
     if version >= 0 {
-        if active && version != buffer.version { return; }
-        if index >= 0 && !active && version != documents[index].version { return; }
+        if index >= 0 && version != documents[index].number { return; }
     }
     let persistent = if index >= 0 { stored(documents[index].persistent) } else { "" };
+    report_arrived(file);
     if publish_prepared(c, file, identifier, items) { return; }
     let maximum = if index >= 0 { documents[index].severity } else { 4 };
     var unchanged: u8[>..] = [];
     if !update_report(file, c.client.id, identifier, c.client.encoding, items, persistent, unchanged) { return; }
+    event::request_redraw(redraw);
+    if index < 0 || !marks_reports(index, c.client) { return; }
     let diagnostics .= edit_diagnostics();
     if active {
         lsp::diagnostics(items, current_document(c), file, c.client.id, identifier, diagnostics, maximum, unchanged);
-    } else if index >= 0 {
+    } else {
         let text = stored(documents[index].text);
         var starts: i64[>..] = [];
         lsp::index_document(text, starts);
         lsp::diagnostics(items, lsp::Document { text, starts, c.client.encoding },
                          file, c.client.id, identifier, diagnostics, maximum, unchanged);
     }
-    event::request_redraw(redraw);
 }
 
 fn diagnostic_context(c: Connection, start: i64, end: i64, out: u8[>..]&) {

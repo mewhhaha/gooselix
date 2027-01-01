@@ -22,7 +22,8 @@ import stdx.serde;
 struct Shape { name: const u8[:], fields: const u8[:] }
 let LANGUAGE = "LanguageConfiguration";
 let SERVER = "LanguageServerConfiguration";
-let SHAPES: Shape[19] = [
+let GRAMMAR = "GrammarConfiguration";
+let SHAPES: Shape[20] = [
     Shape { name:LANGUAGE, fields:"name:string language-id:?string scope:string file-types:[file shebangs:=[string" },
     Shape { name:LANGUAGE, fields:"roots:=globs comment-tokens:=comments block-comment-tokens:=blocks text-width:?usize" },
     Shape { name:LANGUAGE, fields:"soft-wrap:?SoftWrap auto-format:=bool code-actions-on-save:=[string" },
@@ -40,6 +41,7 @@ let SHAPES: Shape[19] = [
     Shape { name:"DebugTemplate", fields:"name:string request:string completion:=[completion args:{any" },
     Shape { name:"DebuggerQuirks", fields:"absolute_paths:=bool" },
     Shape { name:"BlockCommentToken", fields:"start:string end:string" },
+    Shape { name:GRAMMAR, fields:"name:string source:source" },
     // The variants of an untagged enum have no name of their own.
     Shape { name:"Features", fields:"name:string only-features:=[feature except-features:=[feature" },
     Shape { name:"AdvancedCompletion", fields:"name:?string completion:?string default:?string" },
@@ -59,7 +61,7 @@ fn shape_field(shape: const u8[:], index: i64) -> const u8[:] {
 }
 
 fn strict(shape: const u8[:]) -> bool {
-    shape == LANGUAGE || shape == "SoftWrap" || shape == "WordCompletion" || shape == "Features"
+    shape == LANGUAGE || shape == GRAMMAR || shape == "SoftWrap" || shape == "WordCompletion" || shape == "Features"
 }
 
 fn split_field(field: const u8[:]) -> const u8[:], const u8[:], u8 {
@@ -145,10 +147,20 @@ fn valid_pairs(t: const toml::Tree&, id: i64) -> bool {
     true
 }
 
+// helix-loader/src/grammar.rs::GrammarSource
+fn valid_source(t: const toml::Tree&, id: i64) -> bool {
+    if !toml::is_table(t,id) { return false; }
+    if toml::is_string(t,toml::member(t,id,"path")) { return true; }
+    let subpath = toml::member(t,id,"subpath");
+    toml::is_string(t,toml::member(t,id,"git")) && toml::is_string(t,toml::member(t,id,"rev")) &&
+        (subpath < 0 || toml::is_string(t,subpath))
+}
+
 recursive fn matches_variant(t: const toml::Tree&, c: Check&, id: i64, kind: const u8[:]) -> bool {
     if kind == "comments" { return check(t,c,id,"[string") || check(t,c,id,"string"); }
     if kind == "blocks" { return check(t,c,id,"[BlockCommentToken") || check(t,c,id,"BlockCommentToken"); }
     if kind == "pairs" { return valid_pairs(t,id); }
+    if kind == "source" { return valid_source(t,id); }
     if toml::is_string(t,id) { return true; }
     if kind == "provider" { return toml::is_table(t,id) && check(t,c,id,"Features"); }
     check(t,c,id,"AdvancedCompletion")
@@ -164,6 +176,7 @@ recursive fn untagged(t: const toml::Tree&, c: Check&, id: i64, kind: const u8[:
                else if kind == "blocks" { "BlockCommentTokens" }
                else if kind == "pairs" { "AutoPairConfig" }
                else if kind == "provider" { "LanguageServerFeatureConfiguration" }
+               else if kind == "source" { "GrammarSource" }
                else { "DebugConfigCompletion" };
     format(c.err,"data did not match any variant of untagged enum ",name);
     false
@@ -391,5 +404,28 @@ fn validate(t: const toml::Tree&, err: u8[>..]&, context: bool = true) -> bool {
         err.append(": ");
     }
     describe(t,c,if context && i >= 0 { -1 } else { base },err);
+    false
+}
+
+fn valid_selection(t: const toml::Tree&, id: i64) -> bool {
+    for key in ["only","except"] {
+        let list = toml::member(t,id,key);
+        if !toml::is_array(t,list) { continue; }
+        var i = toml::first(t,list);
+        while i >= 0 && toml::is_string(t,i) { i = t.entries[i].next; }
+        if i < 0 { return true; }
+    }
+    false
+}
+
+// helix-loader/src/grammar.rs::Configuration
+fn validate_grammars(t: const toml::Tree&, err: u8[>..]&) -> bool {
+    var c = Check {};
+    let list = toml::member(t,0,"grammar");
+    if !check(t,c,list,"[GrammarConfiguration") { describe(t,c,list,err); return false; }
+    let selection = toml::member(t,0,"use-grammars");
+    if selection < 0 || valid_selection(t,selection) { return true; }
+    c.err.append("data did not match any variant of untagged enum GrammarSelection");
+    describe(t,c,selection,err);
     false
 }

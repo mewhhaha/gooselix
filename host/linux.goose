@@ -172,7 +172,7 @@ export fn hx_getdents(ptr: i64, len: i64, fd: i64) -> i64 {
 }
 
 export fn hx_unlink_at(ptr: i64, len: i64, parent: i64, directory: i64) -> i64 {
-    var path: u8[256] = [0;256];
+    var path: u8[4096] = [0;4096];
     if !path_string(ptr,len,path[..]) { return -22; }
     return call(sys::UNLINKAT,parent,host_address(path[..]),if directory != 0 { 512 } else { 0 });
 }

@@ -41,7 +41,7 @@ python3 -B tests/lsp_types.py --reference-dir build/reference-lsp/debug/deps
 
 The [DAP converter](../tests/services/generate.py) reads all 57 named records in `helix-dap-types/src/lib.rs`, including their 243 fields, serde renames and optional-field policies. It also maps 16 events and 21 request methods to their bodies, arguments and results. The [wire decoder](../src/dap_types/codec.goose) validates nested data and maps positional record fields to their declared names in the transport's JSON tree. Discard a message that fails decoding. The decoder may already have converted its inner records.
 
-The [DAP comparisons](../tests/dap_types.py) cover 20,234 messages, including the thread ID and connection type, nested sources, the two accepted module ID representations and integer range checks. To run them directly against the Rust library, use a checkout with the same revision as the generated tables.
+The [DAP comparisons](../tests/dap_types.py) cover 20,331 messages and the text of each decoding error, including the thread ID and connection type, nested sources, the two accepted module ID representations and integer range checks. To run them directly against the Rust library, use a checkout with the same revision as the generated tables.
 
 ```sh
 make build/test_dap_types

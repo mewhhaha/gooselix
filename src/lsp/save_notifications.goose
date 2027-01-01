@@ -16,7 +16,7 @@ var next_notice: i64 = 1;
 
 fn writing(file: const u8[:], text: const u8[:]) -> i64 {
     let index = document_index(file);
-    if !lsp_enabled || index < 0 || !documents[index].servers { return 0; }
+    if index < 0 || !documents[index].servers { return 0; }
     var notice = SaveNotice { token: next_notice, document: index, .. };
     var enabled = false;
     var include_text = false;
@@ -41,7 +41,7 @@ fn wrote(token: i64, success: bool) {
     for job, i in save_notices {
         if job.token != token { continue; }
         let doc = documents[job.document];
-        if success && lsp_enabled && doc.servers {
+        if success && doc.servers {
             for c in connections {
                 if !associated(doc, c.client.id) || !contains(svc_pool::ints(job.providers), c.client.id) { continue; }
                 if c.client.save_text && !job.has_text { continue; }

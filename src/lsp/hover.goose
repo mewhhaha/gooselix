@@ -28,7 +28,6 @@ fn append_hover(name: const u8[:], value: json::WireNode?) {
 }
 
 fn append_hover_page(name: const u8[:], body: const u8[:]) {
-    if body.len == 0 { return; }
     if hover_data.len + name.len + body.len > unix::document_limit() {
         status("Hover documentation exceeds memory limit", event::Severity.Error);
         return;
@@ -52,7 +51,8 @@ fn show_hover(index: i64) {
     if hover_pages.len == 0 { status("No hover results available."); return; }
     hover_selected = index;
     let page = hover_pages[index];
-    show("Hover", hover_data[page.body..page.end]);
+    // Helix opens a popup for an empty text as well.
+    show("Hover", if page.end > page.body { hover_data[page.body..page.end] } else { " " });
 }
 
 fn move_hover(delta: i64) -> bool {

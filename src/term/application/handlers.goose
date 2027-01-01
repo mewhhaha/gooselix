@@ -32,6 +32,7 @@ import term.commands.repeat;
 import term.commands.goto_file;
 import term.commands.movement;
 import term.handlers.shell;
+import term.layers;
 import term.picker;
 import term.prompt;
 import term.ui.line;
@@ -78,7 +79,7 @@ fn show_document(e: Editor&) -> bool {
     if meta.exists && !path::regular(meta) { return false; }
     let id = load_document(e,svc::result.path);
     if id < 0 { return false; }
-    let overlay = e.ask_trust || e.service_dialog || e.picker.len > 0 ||
+    let overlay = e.ask_trust || e.service_dialog || svc::questions.len > 0 || e.picker.len > 0 ||
                   e.popup.len > 0 || e.prompt_kind.len > 0 || e.completion;
     let replace = svc::result.take_focus || !overlay;
     if replace {
@@ -164,6 +165,8 @@ fn service_result(e: Editor&, late: bool = false) {
     }
     if svc::result.prompt_kind.len > 0 || svc::result.prompt.len > 0 {
         let kind = if svc::result.prompt_kind.len > 0 { svc::result.prompt_kind[..] } else { "command_mode" };
+        cover_picker(e);
+        cover_prompt(e);
         if !start_prompt(e,kind) { fail(e,"Invalid prompt"); return; }
         if kind == "dap_parameter" {
             e.prompt_label.clear();
@@ -208,7 +211,11 @@ fn service_result(e: Editor&, late: bool = false) {
                 e.preview.clear();
                 e.preview_name.clear();
                 e.preview_index = -1;
-            } else { picker_begin(e,"service",svc::result.title); }
+            } else {
+                // A second code action menu replaces the one that is open.
+                if !e.service_dialog || !svc::result.dialog { cover_picker(e); }
+                picker_begin(e,"service",svc::result.title);
+            }
             e.dynamic_symbols = svc::result.dynamic_symbols;
             e.service_dialog = svc::result.dialog;
             e.service_preview = svc::result.preview;
@@ -223,7 +230,7 @@ fn invoke_service(e: Editor&, cmd: const u8[:], arg: const u8[:]) -> bool {
     sync_services(e);
     svc::selections(e.ranges,e.primary,e.mode == Mode.Select,e.request_count);
     let primary = e.ranges[e.primary];
-    svc::focus(cursor(e),hx::lo(primary),hx::hi(primary),e.tree.focus);
+    place_cursors(e);
     svc::completion_context(e.mode == Mode.Insert && e.picker.len == 0 && e.prompt_kind.len == 0);
     hxlog::record(hxlog::DEBUG,"helix_term::application","Service request ",cmd);
     // A provider can reply after more typing. Keep the undo checkpoint
@@ -234,6 +241,7 @@ fn invoke_service(e: Editor&, cmd: const u8[:], arg: const u8[:]) -> bool {
     }
     let handled = svc::command(cmd,arg,cursor(e),hx::lo(primary),hx::hi(primary));
     svc::prompt_active(e.prompt_kind.len > 0);
+    svc::menu_open(e.picker == "service");
     let immediate = svc::busy();
     if svc::poll() { service_result(e,!immediate); }
     return handled;
@@ -246,8 +254,7 @@ fn completion_wait(e: const Editor&, timeout: i64) -> i64 {
 
 fn service_tick(e: Editor&) -> bool {
     if e.doc >= 0 && e.ranges.len > 0 {
-        let r = e.ranges[e.primary];
-        svc::focus(cursor(e),hx::lo(r),hx::hi(r),e.tree.focus);
+        place_cursors(e);
         svc::completion_context(e.mode == Mode.Insert && e.picker.len == 0 && e.prompt_kind.len == 0);
         let enabled = e.mode == Mode.Insert && e.config.auto_signature_help && e.prompt_kind.len == 0 &&
                        e.picker.len == 0 && (e.popup.len == 0 || e.popup_title == "Signature help");
@@ -262,6 +269,7 @@ fn service_tick(e: Editor&) -> bool {
         }
     }
     svc::prompt_active(e.prompt_kind.len > 0);
+    svc::menu_open(e.picker == "service");
     let changed = svc::poll();
     if changed { service_result(e,true); sync_services(e); }
     if save_tick(e) { sync_services(e); return true; }

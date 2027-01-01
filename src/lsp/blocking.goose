@@ -42,8 +42,7 @@ fn wait_response(c: Connection, seq: i64, deadline: i64, response: u8[>..]&) -> 
     var postponed: u8[>..] = [];
     defer { rpc::restore_input(c.wire, postponed); }
     var bytes: u8[>..] = [];
-    let expires = min(deadline, rpc::now() + c.wire.timeout_ms);
-    while rpc::now() < expires && !c.wire.failed && !c.wire.eof {
+    while rpc::now() < deadline && !c.wire.failed && !c.wire.eof && !c.wire.gone {
         let _ = rpc::flush(c.wire);
         if !rpc::receive(c.wire, bytes) { sleep_ms(1); continue; }
         if blocking_frame(c, seq, bytes, postponed, response) { return response.len > 0; }

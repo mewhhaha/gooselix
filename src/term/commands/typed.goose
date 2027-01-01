@@ -47,6 +47,7 @@ fn show_popup(e: Editor&, title: const u8[:], body: const u8[:]) {
     e.popup.append(body);
     e.popup_offset = 0;
     e.popup_over = e.picker.len > 0 || e.prompt_kind.len > 0;
+    svc::cover_questions(false,true);
 }
 
 fn set_theme(e: Editor&, name: const u8[:], specified: bool, preview: bool) {
@@ -210,7 +211,7 @@ fn shell_tick(e: Editor&) -> bool {
     if !shell::pending() { return false; }
     var output: u8[>..] = [];
     var errors: u8[>..] = [];
-    let display = !e.ask_trust && !e.service_dialog && e.picker.len == 0 && e.prompt_kind.len == 0;
+    let display = !e.ask_trust && !e.service_dialog && svc::questions.len == 0 && e.picker.len == 0 && e.prompt_kind.len == 0;
     if !shell::poll(output,errors,display) { return false; }
     shell_result(e,output,errors);
     return true;

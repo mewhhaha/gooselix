@@ -29,7 +29,7 @@ fn pull_diagnostics(c: Connection, r: rpc::Request, value: json::WireNode?, erro
     providers(documents[index])[slot].pull.previous = retain_bytes(id);
     providers(documents[index])[slot].pull.has_previous = exists;
     if kind == "full" {
-        receive_diagnostics(c, stored(documents[index].uri), r.version, svc_pool::bytes(c.client.identifier),
+        receive_diagnostics(c, stored(documents[index].uri), -1, svc_pool::bytes(c.client.identifier),
                             json::member(value, "items"));
     }
     var related .= rpc::first(json::member(value, "relatedDocuments"));
@@ -118,18 +118,19 @@ fn language_response(c: Connection, r: rpc::Request, value: json::WireNode?) {
         } else { receive_annotations(c, r, value); }
         return;
     }
-    if r.id == 0 || stale_request(r) { return; }
+    if r.id == 0 { return; }
+    if hint_request(r) { receive_action_hint(r, value); return; }
+    if stale_request(r) { return; }
     if r.generation > 0 { collect(c, r, value); return; }
     if has_rows(c, r) { display_rows(r); return; }
-    if hint_request(r) { receive_action_hint(r, value); return; }
     let method = r.method;
     if multiple(method) && method != req::Completion { present_answer(c, r, value); return; }
     if method == req::Initialize {
-        if !lsp::initialized(c.client, c.wire, value) { c.client.rejected = true; return; }
+        if !lsp::initialized(c.client, c.wire, value) { rpc::seal(c.wire); return; }
         open_associated(c);
+        ready_servers++;
     } else if method == req::SignatureHelpRequest {
-        if r.context == 1 && (signature.provider != c.client.id || signature.cursor != r.cursor ||
-                              signature.version != r.version) { return; }
+        if r.context == 1 && signature.provider != c.client.id { return; }
         var text: u8[>..] = [];
         receive_signature(value, text, signature.visible);
         signature.pending = false;
@@ -137,7 +138,7 @@ fn language_response(c: Connection, r: rpc::Request, value: json::WireNode?) {
         if text.len > 0 { show("Signature help", text); }
         else { result.dismiss_signature = true; event::request_redraw(redraw); }
     } else if method == req::PrepareRenameRequest {
-        prepared(c, value);
+        prepared(c, r, value);
     } else if method == req::Rename {
         if !rpc::nonnull(value) { return; }
         if r.target < 0 || documents[r.target].version != r.version {
@@ -205,9 +206,10 @@ fn request_failed(c: Connection, r: rpc::Request, reason: const u8[:]) {
     if multiple(r.method) && r.method != req::Completion { present_answer(c, r, null); return; }
     if r.method == req::DocumentLinkResolve { resolved_link(r, ""); return; }
     if r.method == req::ResolveCompletionItem { resolved_preview(c, r, null); return; }
-    if r.method == req::Initialize { c.client.rejected = true; return; }
+    // As in Helix, the server finds its input closed and is expected to exit.
+    if r.method == req::Initialize { rpc::seal(c.wire); return; }
     if r.method == req::Completion && r.context != 2 { complete(null, r.cursor, r.context == 1); return; }
-    if r.method == req::PrepareRenameRequest && !preparing_rename(c) { return; }
+    if r.method == req::PrepareRenameRequest && !preparing_rename(c, r) { return; }
     if explicit || r.method == req::Rename || r.method == req::PrepareRenameRequest {
         status(reason, event::Severity.Error);
     }
@@ -259,6 +261,7 @@ fn transport_timeout(timeout: i64) -> i64 {
         next = min(next, max(0, menu.resolve_due.deadline - now));
     }
     for c in connections {
+        if c.wire.gone && c.wire.pending.len > 0 { return 0; }
         if rpc::queued(c.wire) {
             if c.wire.more_output { return 0; }
             if c.wire.last_write >= 0 && now - c.wire.last_write < 80 { next = min(next, 1); }
@@ -385,7 +388,16 @@ fn abandon_replies(c: Connection) {
     }
 }
 
+fn poll_lost(c: Connection) {
+    event::dismiss(c.client.changed);
+    event::dismiss(c.client.next_pull);
+    event::dismiss(c.client.next_details);
+    event::dismiss(c.client.all_pulls);
+    abandon_replies(c);
+}
+
 fn poll_connection(c: Connection) {
+    if c.wire.gone { poll_lost(c); return; }
     if c.wire.handle <= 0 { return; }
     let now = rpc::now();
     if event::due(c.client.changed, now) { send_changes(c); }
@@ -403,18 +415,18 @@ fn poll_connection(c: Connection) {
         if busy() || !next_frame(c, deadline_ns) || clock_ns() >= deadline_ns { break; }
     }
     if c.wire.failed || (c.wire.eof && c.wire.consumed == c.wire.input.len) {
-        abandon_replies(c);
         var message: u8[>..] = [];
         format(message, "Language server exited: ", svc_pool::bytes(c.client.name));
         status(message);
-        if c.client.focused { show_action_hint(false); }
-        close_connection(c);
+        abandon_replies(c);
+        clear_action_hints(c.client.id);
+        remove_reports(c.client.id);
+        lose_connection(c);
     } else if rpc::queued(c.wire) && clock_ns() < deadline_ns { let _ = rpc::flush(c.wire, deadline_ns); }
 }
 
 fn language_item(item: Item, bytes: const u8[:], budget: hx::EditBudget) -> bool {
     if item.kind == ItemKind.Jump || item.kind == ItemKind.Symbol { open_location(item, bytes); return true; }
-    if item.kind == ItemKind.ServerMessage { answer_question(bytes); return true; }
     if item.kind == ItemKind.Completion && item.row != 0 { local_completion(item, bytes, budget); return true; }
     if item.kind != ItemKind.Completion && item.kind != ItemKind.CodeAction && item.kind != ItemKind.Execute {
         return false;
@@ -435,7 +447,7 @@ fn language_item(item: Item, bytes: const u8[:], budget: hx::EditBudget) -> bool
                 let id = if item.pending > 0 { item.pending }
                          else { rpc::request(c.wire, req::ResolveCompletionItem, bytes, meta) };
                 var answer: u8[>..] = [];
-                if wait_response(c, id, rpc::now() + 1000, answer) {
+                if wait_response(c, id, rpc::now() + c.wire.timeout_ms, answer) {
                     var nodes: json::WireNode[>..] = [];
                     var strings: u8[>..] = [];
                     let resolved, err = json::parse(answer, nodes, strings);

@@ -83,7 +83,7 @@ fn prepare_diagnostics(c: Connection, payload: const u8[:], deadline_ns: i64) ->
     var version = -1;
     if kind == rpc::Kind.Notification && rpc::string(root, "method") == lsp_notification::PublishDiagnostics {
         let params = incoming::member(0, "params");
-        if !lsp::has_feature(c.client, "diagnostics") || incoming::member(params, "diagnostics") != report ||
+        if incoming::member(params, "diagnostics") != report ||
            !lsp::decode_uri(rpc::string(incoming::node(params), "uri"), file) { return true; }
         version = rpc::integer(incoming::node(params), "version", -1);
     } else if kind == rpc::Kind.Success {
@@ -98,7 +98,7 @@ fn prepare_diagnostics(c: Connection, payload: const u8[:], deadline_ns: i64) ->
             if slot < 0 || providers(documents[target])[slot].pull.pending != id { return true; }
             file.append(stored(documents[target].file));
             identifier.append(svc_pool::bytes(c.client.identifier));
-            version = request.version;
+            if request.version != documents[target].version { return true; }
             break;
         }
         if file.len == 0 { return true; }
@@ -106,11 +106,13 @@ fn prepare_diagnostics(c: Connection, payload: const u8[:], deadline_ns: i64) ->
 
     let index = document_index(file);
     if index >= 0 && !documents[index].servers { return true; }
+    // The document's marks are prepared with the report unless it shows none.
+    let marks = index >= 0 && marks_reports(index, c.client);
     let active = file == buffer.path;
     let revision = if active { buffer.version } else if index >= 0 { documents[index].version } else { -1 };
     // Versioned reports are discarded by the normal dispatch guards.
     // Unversioned reports restart on the latest snapshot after an edit.
-    if version >= 0 && revision >= 0 && version != revision { return true; }
+    if version >= 0 && index >= 0 && version != documents[index].number { return true; }
     let persistent = if index >= 0 { stored(documents[index].persistent) } else { "" };
     let maximum = if index >= 0 { documents[index].severity } else { 4 };
     if work.ticket != c.wire.decode_ticket || revision != work.revision || active != work.active ||
@@ -148,7 +150,7 @@ fn prepare_diagnostics(c: Connection, payload: const u8[:], deadline_ns: i64) ->
                 work.compare = true;
             } else { work.only_persistent = false; }
         }
-        if active || index >= 0 {
+        if marks {
             let fields = incoming::packet.fields[work.ordinal];
             let tags = lsp::PreparedTags { true, staged_tags, work.metadata.unnecessary, work.metadata.deprecated };
             let copied = lsp::append_diagnostic(item, doc, batch, staged_cursor, staged_diagnostics,
@@ -197,7 +199,7 @@ fn prepare_diagnostics(c: Connection, payload: const u8[:], deadline_ns: i64) ->
         if !stage_report_body(file, identifier, body, deadline_ns) { return false; }
     }
     let keep_all = (work.duplicate && work.only_persistent) || (compared && !comparison.remap);
-    if !work.failed && (active || index >= 0) && !keep_all {
+    if !work.failed && marks && !keep_all {
         if !diagnostic::order_until(staged_diagnostics, staged_order, deadline_ns) { return false; }
         // Edits, closes and other providers can change the retained records
         // while this frame is being prepared. Restart only the affected merge.

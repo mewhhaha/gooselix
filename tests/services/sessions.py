@@ -46,7 +46,6 @@ def language(name, log):
         elif method == "initialized":
             continue
         elif method == "textDocument/didOpen":
-            assert text is None
             text = params["textDocument"]["text"]
         elif method == "textDocument/didChange":
             assert text is not None
@@ -70,7 +69,6 @@ def language(name, log):
                 # Simulate final work ahead of shutdown on a busy server.
                 time.sleep(0.15)
         elif method == "shutdown":
-            assert text is None
             if not name.startswith("peer"):
                 send(None)
         elif method == "exit":
@@ -103,14 +101,6 @@ def debugger(index, log):
             source = dict(path=str(Path.cwd() / "fan/main.xyz"))
             reply(message, stackFrames=[dict(id=200 + index, name=f"frame{index}", source=source,
                                              line=1, column=1)])
-        elif command == "disconnect":
-            assert message["arguments"]["terminateDebuggee"]
-            reply(message)
-            if index == 2:
-                expect_eof("adapter2")
-            if index in {1, 4}:
-                time.sleep(3)
-            return
         else:
             raise AssertionError(message)
 
@@ -154,7 +144,8 @@ args = ["-B", {json.dumps(peer)}, "{name}"]
         logs = {p.stem: p.read_text() for p in root.glob("*.log")}
         for name, text in logs.items():
             assert "Traceback" not in text, (name, text)
-            assert text.endswith("disconnect\n" if name.startswith("adapter") else "shutdown\nexit\n"), (name, text)
+            # The editor sends an adapter nothing when it ends.
+            assert text.endswith("stackTrace\n" if name.startswith("adapter") else "shutdown\nexit\n"), (name, text)
             pid = int(name.split("-")[-1])
             try:
                 os.kill(pid, 0)
@@ -162,7 +153,7 @@ args = ["-B", {json.dumps(peer)}, "{name}"]
                 continue
             raise AssertionError(f"Child {name} survived shutdown")
         result.check_returncode()
-        assert {file.stem for file in root.glob("*.eof")} == {"peer2", "adapter2"}
+        assert {file.stem for file in root.glob("*.eof")} == {"peer2"}
         assert len(logs) == 23, logs  # 8 roots + 1 reopened, 7 providers, 7 debuggers.
         assert sum("textDocument/didSave" in text for text in logs.values()) == 15, logs
 

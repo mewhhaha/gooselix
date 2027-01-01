@@ -5,11 +5,13 @@ import core.snippets;
 import lsp.buffer;
 import lsp.registry;
 import stdx.path;
+import lsp.view_events;
 
+// Only the latest request for a name can open the prompt.
 struct RenameTarget {
     provider: i64 = 0, version: i64 = -1,
     cursor: i64 = -1, start: i64 = -1, end: i64 = -1,
-    pending: bool = false,
+    pending: bool = false, request: i64 = 0,
 }
 var rename_target = RenameTarget {};
 
@@ -23,8 +25,9 @@ var focus_cursor: i64 = 0;
 var focus_start: i64 = 0;
 var focus_end: i64 = 0;
 
-fn focus(cursor: i64, start: i64, end: i64, view: i64 = -1) {
+fn focus(cursor: i64, start: i64, end: i64, view: i64 = -1, moved: bool = false) {
     focus_view = max(-1, view);
+    place_cursor(foreground, focus_view, cursor, start, end, true, moved);
     focus_cursor = cursor;
     focus_start = start;
     focus_end = end;
@@ -36,7 +39,9 @@ fn focus(cursor: i64, start: i64, end: i64, view: i64 = -1) {
 // documents retain their own workspace decisions when focus changes.
 var trusted = false;
 var servers_allowed = true;
-var server_config_changed = false;
+// Helix reads the configuration of open documents again on :config-reload
+// without starting or stopping any server.
+var reconfiguring = false;
 // The decision for the workspace of the current directory.
 var workspace_trusted = false;
 

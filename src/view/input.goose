@@ -257,11 +257,11 @@ fn control_sequence(body: const u8[:], last: u8, key: u8[>..]&, shift: bool&) {
     key.append(name);
 }
 
-// Only an isolated Escape can be either a key or the start of another
+// Only an isolated or a doubled Escape can be either a key or the start of another
 // event. Keep Alt-_ usable too, as it shares its prefix with Kitty graphics.
 // Other control sequences and UTF-8 scalars can span arbitrarily slow reads.
 fn escape_timeout(bytes: const u8[:]) -> bool {
-    bytes == "\x1b" || bytes == "\x1b_"
+    bytes == "\x1b" || bytes == "\x1b_" || bytes == "\x1b\x1b"
 }
 
 struct InputDecoder {

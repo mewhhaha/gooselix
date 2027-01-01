@@ -26,12 +26,25 @@ fn refuse_terminal(t: rpc::Transport&, message: json::WireNode?, reason: const u
     let _ = reply(t, message, false, reason);
 }
 
+fn refuse_arguments(t: rpc::Transport&, message: json::WireNode?, tag: dap_wire::Tag) {
+    var reason: u8[>..] = [];
+    reason.append("failed to parse: ");
+    let args .= json::member(message, "arguments");
+    if args { let _ = dap_wire::explain(tag, args, reason); }
+    else {
+        // Absent arguments parse like null.
+        let nothing = json::WireNode { .. };
+        let _ = dap_wire::explain(tag, nothing, reason);
+    }
+    let _ = reply(t, message, false, reason);
+}
+
 // The terminal inherits the editor's directory and environment. Like the
 // fork, ignore the directory and the variables that the adapter asks for.
 fn run_terminal(t: rpc::Transport&, message: json::WireNode?) {
     let input .= json::member(message, "arguments");
     if !dap_wire::decode(dap_wire::Tag.RunInTerminalArguments, input) {
-        let _ = reply(t, message, false, "failed to parse: invalid runInTerminal arguments");
+        refuse_arguments(t, message, dap_wire::Tag.RunInTerminalArguments);
         return;
     }
     if !terminal_available() {

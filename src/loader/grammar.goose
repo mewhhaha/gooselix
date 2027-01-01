@@ -9,6 +9,7 @@ import stdx.token_list;
 import loader.toml_tree;
 import loader.toml_value;
 import loader.language_config;
+import loader.language_schema;
 import loader.workspace_trust;
 
 let DEFAULTS: const u8[:] = embed_file("../../languages.toml");
@@ -140,33 +141,45 @@ fn configure(plan: Plan&, t: const toml::Tree&) -> bool {
     true
 }
 
-fn settings(plan: Plan&) -> bool {
+// The chain that anyhow prints for a document that is not valid TOML.
+fn invalid_document(cause: const u8[:], err: u8[>..]&) -> bool {
+    err.append("Could not parse languages.toml\n\nCaused by:");
+    for line in split(cause,'\n') { format(err,"\n    ",line); }
+    false
+}
+
+fn settings(plan: Plan&, err: u8[>..]&) -> bool {
     var tree = toml::Tree {};
-    if toml::document(tree,DEFAULTS) < 0 { return false; }
-    var err: u8[>..] = [];
+    if toml::document(tree,DEFAULTS) < 0 { err.append("Invalid built-in languages.toml"); return false; }
+    var cause: u8[>..] = [];
     var files: u8[>..] = [];
     langconfig::user_paths(files);
     for file in split(files,0) {
         if file.len == 0 { continue; }
         var text: u8[>..] = [];
-        if !path::load(file,text) || !langconfig::add(tree,text,err) { return false; }
+        var ignored: u8[>..] = [];
+        if path::read_text(file,text,ignored) && !langconfig::add(tree,text,cause) { return invalid_document(cause,err); }
     }
     // Parse the bytes that were checked against the trust record. A
     // workspace path must not be re-opened between approval and parsing.
     var cwd: u8[>..] = [];
     var root: u8[>..] = [];
     var local: u8[>..] = [];
-    if !path::working_dir(cwd) { return false; }
+    if !path::working_dir(cwd) { err.append("Cannot determine the working directory"); return false; }
     path::workspace(cwd,root);
     path::join(root,".helix/languages.toml",local);
-    if path::regular(path::metadata(local)) {
+    if path::metadata(local).exists {
         var project = trust::Files { want_languages:true, .. };
-        if trust::snapshot_status(root,project) == trust::Status.Trusted {
-            if !langconfig::add(tree,project.languages,err) { return false; }
+        if trust::settings_status(root,project) == trust::Status.Trusted {
+            if !langconfig::add(tree,project.languages,cause) { return invalid_document(cause,err); }
         } else {
             print("Note: workspace `",local,"` was skipped because the workspace is not trusted. Run ",
                   "`:workspace-trust` from an interactive helix session in this workspace to opt in.");
         }
     }
-    return configure(plan,tree);
+    if !langconfig::validate_grammars(tree,err) { return false; }
+    if configure(plan,tree) { return true; }
+    // A name, address or path that the build directory cannot hold.
+    err.append("Invalid grammar configuration");
+    false
 }

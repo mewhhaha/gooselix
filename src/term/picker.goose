@@ -17,6 +17,7 @@ import loader.walk;
 import stdx.path;
 import stdx.fs;
 import term.keymap;
+import term.layers;
 import term.keymap.default;
 import term.commands.static;
 import term.commands.registry;
@@ -40,7 +41,7 @@ fn measure_page(e: Editor&) {
 }
 
 fn picker_begin(e: Editor&, kind: const u8[:], title: const u8[:]) {
-    cancel_scan();
+    if !scan_waits() { cancel_scan(); }
     pick::cancel_preview();
     pick::cancel_filter();
     e.service_dialog = false;
@@ -59,6 +60,7 @@ fn picker_begin(e: Editor&, kind: const u8[:], title: const u8[:]) {
     e.picker.clear();
     e.picker.append(kind);
     e.popup_over = false;
+    svc::cover_questions(true,false);
     e.title.clear();
     e.title.append(title);
     measure_page(e);
@@ -334,6 +336,16 @@ fn picker_preview_text(e: const Editor&) -> const u8[:] {
     let id = picker_preview_doc(e);
     if id < 0 { return e.preview[..]; }
     return picker_document(e,id);
+}
+
+// A file that no buffer holds shows its diagnostics as well.
+fn preview_path(e: const Editor&, out: u8[>..]&) {
+    let id = picker_preview_doc(e);
+    if id >= 0 { out.append(e.docs[id].path); }
+    else if e.preview.len > 0 && e.preview_index >= 0 {
+        if e.picker == "service" { let _,_ = svc::picker_target(e.preview_index,out); }
+        else { picker_file(e,e.preview_index,out); }
+    }
 }
 
 fn picker_preview_options(e: const Editor&) -> tui::Options {
@@ -687,7 +699,7 @@ fn hide_picker(e: Editor&) {
     let dialog = e.service_dialog;
     e.service_dialog = false;
     e.last_picker.clear();
-    cancel_scan();
+    if !scan_waits() { cancel_scan(); }
     pick::cancel_preview();
     pick::cancel_filter();
     e.picker_busy = false;

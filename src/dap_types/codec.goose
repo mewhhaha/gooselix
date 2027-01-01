@@ -8,9 +8,9 @@ import lsp.jsonrpc;
 fn scalar(tag: Tag, n: json::WireNode?) -> bool {
     if tag == Tag.Json { return n != null; }
     if tag == Tag.Unit { return !rpc::nonnull(n); }
-    if tag == Tag.Text { let _,ok = json::as_string(n); return ok; }
+    if tag == Tag.Text || tag == Tag.Path { let _,ok = json::as_string(n); return ok; }
     if tag == Tag.Boolean { let _,ok = json::as_bool(n); return ok; }
-    if tag == Tag.Unsigned || tag == Tag.Unsigned32 || tag == Tag.Byte {
+    if tag == Tag.Unsigned || tag == Tag.Unsigned64 || tag == Tag.Unsigned32 || tag == Tag.Byte {
         let v,ok = json::as_u64(n);
         if !ok { return false; }
         if tag == Tag.Byte { return v <= 255; }
