@@ -323,7 +323,14 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) -> bool {
     // pane's scroll margins. Virtual-only rows have no selection target.
     // The Rust gutter fallback and right release both resolve after focus.
     let column = if right && (gutter || status) { node.area.x } else { x };
-    var pos = source_at(e,f,view,column,y,!status && !gutter);
+    // The menu belongs to the pane that the click leaves. As in Helix, the
+    // text of a previewed suggestion stays there.
+    let revision = e.revision;
+    if e.completion && view != e.tree.focus {
+        if e.completion_selected >= 0 { commit_completion(e); } else { dismiss_completion(e); }
+    }
+    let drawn = e.revision == revision || node.doc != e.doc;
+    var pos = source_at(e,f,view,column,y,drawn && !status && !gutter);
     if pos < 0 && !left && !right { return false; }
     let fallback = gutter || status || (left && pos < 0);
     let focused = e.tree.focus != view;
@@ -334,7 +341,7 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) -> bool {
         if !middle { ensure_cursor(e); }
         if right || fallback { pos = source_at(e,f,view,column,y,false); }
     }
-    if pos < 0 { return right; }
+    if pos < 0 { return right || focused; }
     if fallback {
         if left && e.docs[e.doc].path.len == 0 { return focused; }
         if left {
@@ -417,6 +424,7 @@ fn process_input(e: Editor&, frame: tui::Frame&, input: TerminalEvents&, final: 
         let mouse = starts_with(key,"mouse-");
         let handled = !mouse || mouse_event(e,frame,key);
         if mouse { uncover(e); }
+        if !handled { tui::show_when_settled(frame); }
         consumed = consumed || handled;
         consume_event(input);
         events += 1;

@@ -322,6 +322,8 @@ root struct Frame {
     diagnostic_due: i64 = -1,
     diagnostic_wake: bool = false,
     diagnostic_tick: i64 = -1,
+    // When the first of the lines that the cursors moved to settles.
+    diagnostic_settle: i64 = -1,
     hunks: Hunk[>..] = [],
     breakpoints: Breakpoint[>..] = [],
     highlights: Highlight[>..] = [],
@@ -469,6 +471,7 @@ fn configure_theme(f: Frame&, name: const u8[:], preview: bool) {
 
 fn begin_frame(f: Frame&, cols: i64, rows: i64, theme_name: const u8[:], preview: bool = false) {
     f.diagnostic_tick = -1;
+    f.diagnostic_settle = -1;
     f.popup_pages = -1;
     f.popup_scrollable = false;
     f.popup_area = Rect {};

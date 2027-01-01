@@ -633,4 +633,9 @@ clipboard-provider.custom.paste-primary = { command = "tee", args = ["prim"] }
         files={"a.txt": b"x\n"}, config='bufferline = "always"\n', size=(24, 80)),
     "global search in a narrow window": case(b" /line", *[(12, width) for width in (6, 7, 8, 9, 20)], ESC,
         files={"a.txt": b"a line\n" * 3}, size=(12, 60)),
+    "mouse events without a target": case(
+        b"jyy\x1b[<66;10;5M", b"jyy\x1b[<2;5;23M", b"kf\x1b[<67;10;5M", files={"a.txt": b"alpha beta\n" * 5}),
+    "jump labels beside color swatches": served(b"gw", ESC, b"jgw"),
+    "clicks on diagnostics": served(
+        b"5j", b"\x1b[<0;80;1M\x1b[<0;80;1m", b"\x17s", b"\x1b[<0;29;2M", b"\x17j", b"\x1b[<0;30;3M", b"\x1b[<0;30;1M"),
 }

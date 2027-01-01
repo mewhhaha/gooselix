@@ -121,7 +121,15 @@ fn cursor_diagnostics(f: Frame&, vp: Viewport&, view: i64, line: i64, now: i64,
     }
     if now >= timer.due { return true; }
     f.diagnostic_due = timer.due;
+    if f.diagnostic_settle < 0 || timer.due < f.diagnostic_settle { f.diagnostic_settle = timer.due; }
     false
+}
+
+// Helix draws a frame after each delay, with or without diagnostics. Only
+// an event that changed something without a frame makes that visible.
+fn show_when_settled(f: Frame&) {
+    if f.diagnostic_settle <= clock_ns() { return; }
+    f.diagnostic_tick = if f.diagnostic_tick < 0 { f.diagnostic_settle } else { min(f.diagnostic_tick,f.diagnostic_settle) };
 }
 
 fn show_diagnostic_now(vp: Viewport&, view: i64, line: i64, cursor: i64) {
@@ -292,7 +300,7 @@ fn draw_eol_message(f: Frame&, body: Rect, d: Diagnostic, y: i64, col: i64) {
         // the style that is already there, even if the text would just fit.
         if span_width(line) >= room {
             let n = set_string(f,x,y,line,room-1,style,true,true);
-            put(f,x+n,y,"…",1,f.cells[y*f.bounds.width+x+n].style,d.start);
+            put(f,x+n,y,"…",1,f.cells[y*f.bounds.width+x+n].style);
             break;
         }
         x += set_string(f,x,y,line,room,style,true,true)+2;

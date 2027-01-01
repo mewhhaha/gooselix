@@ -1161,6 +1161,13 @@ These displays differ for the same input every time:
   the next edit. Gooselix removes them at once.
 - A click in the text below a previewed suggestion can open signature help in
   Helix. Gooselix asks for it once the suggestion is accepted.
+- A click in another pane leaves the completion menu of the old one open in
+  Helix, which then panics on the next inserted character if an item was
+  selected. Gooselix keeps the text of that item and closes the menu.
+- While a suggestion is previewed, Helix draws the inlay hints that follow it
+  inside the inserted text. Gooselix moves them along.
+- Helix writes the control characters U+0080 to U+009F of a file to the
+  terminal. Gooselix shows each as U+FFFD.
 
 These depend on timing or on the terminal, and are not gaps in the port:
 

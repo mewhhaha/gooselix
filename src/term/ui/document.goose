@@ -194,6 +194,14 @@ fn draw_virtual(f: Frame&, text: const u8[:], x: i64, y: i64, line: Rect, source
     }
 }
 
+fn has_label(hints: const Inlay[:], p: i64) -> bool {
+    for h in hints {
+        if h.pos != p { break; }
+        if h.kind == JUMP_LABEL { return true; }
+    }
+    false
+}
+
 // Paint guides after the row. The first non-whitespace grapheme sets
 // the level, including virtual wrap indicators. A whitespace-only row
 // inherits the preceding visible row's level.
@@ -391,6 +399,7 @@ fn draw_document(f: Frame&, text: const u8[:], selections: const hx::Range[:],
                         // Swatches and padding inherit the style at their
                         // reference byte, including selections and overlays.
                         hint_style = overlay_at(syntax_cursor,f.syntax_spans,p);
+                        if has_label(f.inlays[hint..hint_end],p) { hint_style = patch(hint_style,v.paint.jump_label); }
                         hint_style = patch(hint_style,overlay_at(overlay,f.highlights,p));
                         if v.focused {
                             hint_style = patch(hint_style,selection_at(text,ranges,primary,
