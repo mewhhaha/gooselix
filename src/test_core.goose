@@ -70,6 +70,7 @@ fn main() {
     object_batch_tests();
     pattern_tests();
     literal_tests();
+    literal_probe_tests();
     branched_search_tests();
     literal_capture_tests();
     repeated_capture_tests();
@@ -659,6 +660,34 @@ fn literal_tests() {
     assert(hit.start == -2);
     while hit.start == -2 { hit = hxre::resume_match(p,m,input,it,1); }
     assert(hit.start == 25000 && hit.end == input.len);
+}
+
+// Repeating first and last letters, folded scalars of other lengths and
+// short remainders all meet the byte probes. The NFA never uses them.
+fn literal_probe_tests() {
+    let letters = ["a","a","b","B","k","s","K","ſ","ß","7"];
+    var seed = rng { s: 220617 };
+    var p = hxre::Program {};
+    var m = hxre::Machine {};
+    var err: u8[>..] = [];
+    var text: u8[>..] = [];
+    var pattern: u8[>..] = [];
+    for n in 4000 {
+        text.clear();
+        pattern.clear();
+        if n%2 == 0 { pattern.append("(?i)"); }
+        let count = if n%4 < 2 { 4 } else { letters.len };
+        for _ in rand_int(seed,200) { text.append(letters[rand_int(seed,count)]); }
+        for _ in 1+rand_int(seed,11) { pattern.append(letters[rand_int(seed,count)]); }
+        if n%3 == 0 { text.append(pattern[if n%2 == 0 { 4 } else { 0 }..]); }
+        assert(hx::compile_rope_regex(p,pattern,false,false,err) && p.literal.len+p.symbols.len > 0);
+        for at in [0,min(9,text.len)] {
+            if at < text.len && (text[at] & 192) == 128 { continue; }
+            var it = hxre::Iter { at, .. };
+            let slow = hxre::scan_nfa(p,m,text,it,text.len,false,0);
+            assert(hxre::find_match(p,m,text,at,text.len,false) == slow);
+        }
+    }
 }
 
 fn literal_capture_tests() {
