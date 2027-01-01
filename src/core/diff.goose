@@ -4,6 +4,7 @@ namespace diff;
 
 import std;
 import platform.linux;
+import core.line_ending;
 import core.diff.postprocess;
 import core.diff.myers;
 
@@ -25,11 +26,11 @@ fn index_lines(text: const u8[:], offsets: i64[>..]&, limit: i64) -> bool {
     let bound = min(limit, unix::document_limit() / 8 - 1);
     if bound <= 0 { return false; }
     offsets.push(0);
-    for c, i in text {
-        if c == '\n' {
-            if offsets.len >= bound { return false; }
-            offsets.push(i + 1);
-        }
+    var at = hx::next_lf(text,0);
+    while at < text.len {
+        if offsets.len >= bound { return false; }
+        offsets.push(at + 1);
+        at = hx::next_lf(text,at + 1);
     }
     // Like Rope::lines, include the empty line after a trailing newline.
     offsets.push(text.len);
