@@ -206,7 +206,7 @@ fn measure_diagnostic_row(layout: DiagnosticLayout&, entries: const Diagnostic[:
         col += inlay_width(hints,hint,p,col,opts.tab_width);
         let anchor = col-left;
         if p != d.start || anchor < 0 || anchor >= width { continue; }
-        if current && enabled && !expanded && d.severity > filter && d.severity <= c.cursor_line {
+        if current && enabled && !expanded && (d.severity > filter) != (d.severity > c.cursor_line) {
             // A frame only needs waking if the active line has a
             // message that changes its placement after the delay.
             wake = true;

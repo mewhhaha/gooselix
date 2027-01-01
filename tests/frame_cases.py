@@ -615,4 +615,6 @@ clipboard-provider.custom.paste-primary = { command = "tee", args = ["prim"] }
     "diagnostics through changes of several steps": served(
         b"c", b"z", ESC, b":earlier 2\r", b"4jr\r", b"xd", b":earlier 3\r", b":later 9\r", size=(18, 120),
         files={"a.fk": b"\n" + SERVED["a.fk"]}),
+    "hint that leaves the line of the cursor": served(
+        b"2j", b"j", b"k", config='inline-diagnostics.other-lines = "hint"\ninline-diagnostics.cursor-line = "error"\n', size=(18, 120)),
 }
