@@ -182,7 +182,9 @@ fn main() {
     if arg_count() > 2 { arg(2,source); }
     split_frames(source);
     picker_frames();
-    for title in ["Files","Diagnostics","Workspace diagnostics"] { picker_offsets(title); }
+    for table in [pick::Table.Files,pick::Table.Diagnostics,pick::Table.WorkspaceDiagnostics] {
+        picker_offsets(table);
+    }
     completion_frames(25000);
     completion_previews();
     popup_frames();
@@ -613,31 +615,35 @@ fn replay_frames(text: const u8[:], file: const u8[:], points: const i64[:],
     return (clock_ns()-start)/1000/frames,emitted;
 }
 
+fn table_name(table: pick::Table) -> const u8[:] {
+    match table { Files => "Files", Buffers => "Buffers", Diagnostics => "Diagnostics", _ => "Workspace diagnostics" }
+}
+
 // A query can leave enough matches that scanning from the start to the
 // selected row costs more than drawing the rest of the picker combined.
-fn picker_offsets(title: const u8[:]) {
+fn picker_offsets(table: pick::Table) {
     let count = 100000;
     let frames = 40;
     var labels: u8[>..] = [];
     for row in count {
         if row > 0 { labels.push('\n'); }
-        if title != "Files" { labels.append("WARN\trust-analyzer\tE123\t"); }
-        if title != "Diagnostics" {
+        if table != pick::Table.Files { labels.append("WARN\trust-analyzer\tE123\t"); }
+        if table != pick::Table.Diagnostics {
             format(labels,"vendor/source/examples/helix-term/src/commands/interactive/sample_document_",row,".rs");
-            if title != "Files" { labels.append(":100\t"); }
+            if table != pick::Table.Files { labels.append(":100\t"); }
         }
-        if title != "Files" { format(labels,"Unknown type declaration #",row,"\rcontinued text"); }
+        if table != pick::Table.Files { format(labels,"Unknown type declaration #",row,"\rcontinued text"); }
     }
-    let query = if title == "Files" { "samp" } else if title == "Diagnostics" { "type" }
+    let query = if table == pick::Table.Files { "samp" } else if table == pick::Table.Diagnostics { "type" }
                 else { "type %path samp %severity W" };
     var candidates: i64[>..] = [];
     var items: u8[>..] = [];
     let start = clock_ns();
-    if title == "Files" { pick::filter(labels,query,candidates,items,true,true); }
-    else { pick::filter_columns(title,labels,query,candidates,items); }
+    if table == pick::Table.Files { pick::filter(labels,query,candidates,items,true,true); }
+    else { pick::filter_columns(table,labels,query,candidates,items); }
     let filter_us = (clock_ns()-start)/1000;
     assert(candidates.len == count);
-    if title != "Files" {
+    if table != pick::Table.Files {
         var stepped: i64[>..] = [];
         var labels_out: u8[>..] = [];
         var pending = true;
@@ -645,12 +651,12 @@ fn picker_offsets(title: const u8[:]) {
         var worst = 0;
         while pending {
             let now = clock_ns();
-            pending = pick::filter_columns_step(title,labels,query,stepped,labels_out,steps == 0,now+4000000);
+            pending = pick::filter_columns_step(table,labels,query,stepped,labels_out,steps == 0,now+4000000);
             worst = max(worst,(clock_ns()-now)/1000);
             steps += 1;
         }
         assert(stepped == candidates && labels_out == items && !pick::filter_pending());
-        print("picker ",title," sliced filter ",steps," turns, slowest ",worst," us");
+        print("picker ",table_name(table)," sliced filter ",steps," turns, slowest ",worst," us");
         pick::cancel_filter();
     }
     var before = 0;
@@ -672,8 +678,8 @@ fn picker_offsets(title: const u8[:]) {
             }
             active += line::nth(items,row,previous,offset).len;
             tui::begin_frame(f,144,36,"default");
-            tui::picker(f,title,query,items,row,count,-1,"","",-1,tui::Options {},count,
-                        false,false,"",-1,false,"",offset);
+            tui::picker(f,table,query,items,row,count,-1,"","",-1,tui::Options {},count,
+                        false,"",-1,false,"",offset);
             out.clear();
             tui::end_frame(f,out);
             emitted += out.len;
@@ -681,7 +687,7 @@ fn picker_offsets(title: const u8[:]) {
         let us = (clock_ns()-begin)/1000/frames;
         if reuse {
             assert(total == emitted && selected == active);
-            print("picker ",title," ",count," rows filter ",filter_us," us  ",before," -> ",us,
+            print("picker ",table_name(table)," ",count," rows filter ",filter_us," us  ",before," -> ",us,
                   " us/frame  ",emitted/frames," bytes/frame");
         } else { before = us; total = emitted; selected = active; }
     }
@@ -692,11 +698,11 @@ fn picker_frames() {
     let frames = REPLAY_FRAMES;
     var items: u8[>..] = [];
     var out: u8[>..] = [];
-    for title in ["Files","Buffers","Diagnostics"] {
+    for table in [pick::Table.Files,pick::Table.Buffers,pick::Table.Diagnostics] {
         items.clear();
         for row in count {
-            if title == "Buffers" { format(items,row,"\t+\t"); }
-            if title == "Diagnostics" {
+            if table == pick::Table.Buffers { format(items,row,"\t+\t"); }
+            if table == pick::Table.Diagnostics {
                 format(items,"WARN\trust-analyzer\tE9876\tunknown field in sample_document_",row," (type 表)\n");
             } else {
                 format(items,"vendor/source/examples/helix-term/src/commands/interactive/表/sample_document_",row,".rs\n");
@@ -711,7 +717,7 @@ fn picker_frames() {
             for step in frames {
                 if !reuse { f.picker_rows.entries.clear(); }
                 tui::begin_frame(f,160,50,"default");
-                tui::picker(f,title,"smdoc",items,step,count,-1,"","",-1,tui::Options {},count);
+                tui::picker(f,table,"smdoc",items,step,count,-1,"","",-1,tui::Options {},count);
                 out.clear();
                 tui::end_frame(f,out);
                 emitted += out.len;
@@ -719,7 +725,7 @@ fn picker_frames() {
             let us = (clock_ns()-start)/1000/frames;
             if reuse {
                 assert(total == emitted);
-                print("picker ",title," ",before," -> ",us," us/frame  ",emitted/frames," bytes/frame");
+                print("picker ",table_name(table)," ",before," -> ",us," us/frame  ",emitted/frames," bytes/frame");
             } else { before = us; total = emitted; }
         }
     }

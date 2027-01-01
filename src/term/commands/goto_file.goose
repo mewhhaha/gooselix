@@ -42,9 +42,9 @@ fn selection_path(text: const u8[:], r: hx::Range, single: bool) -> const u8[:] 
     return text[a..b];
 }
 
-fn goto_path(e: Editor&, file: const u8[:], layout: i64, relative: bool = false) {
+fn goto_path(e: Editor&, file: const u8[:], layout: tui::Split, relative: bool = false) {
     if path::directory(file) {
-        queue_directory(e,file,0,relative);
+        queue_directory(e,file,tui::Split.Replace,relative);
     } else {
         var reason: u8[>..] = [];
         if !open_path(e,file,layout,reason) && reason.len > 0 { open_failed(e,file,reason); }
@@ -62,7 +62,7 @@ fn open_failed(e: Editor&, file: const u8[:], reason: const u8[:]) {
     fail(e,msg);
 }
 
-fn open_url(e: Editor&, url: const u8[:], layout: i64) {
+fn open_url(e: Editor&, url: const u8[:], layout: tui::Split) {
     // A server can send a target without a scheme, which goes to the opener.
     var file: u8[>..] = [];
     if uri::to_file_path(url,file) {
@@ -77,7 +77,7 @@ fn open_url(e: Editor&, url: const u8[:], layout: i64) {
     if !shell::open_external(url) { fail(e,"Opening URL in external program failed"); }
 }
 
-fn open_selection(e: Editor&, layout: i64) {
+fn open_selection(e: Editor&, layout: tui::Split) {
     var base: u8[>..] = [];
     let original = e.docs[e.doc].path;
     let relative = path::relative(original,e.cwd).len < original.len || original.len == 0;

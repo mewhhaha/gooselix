@@ -148,12 +148,12 @@ fn main() {
     assert(hx::pair_language(html,hx::range(13,12),id,-1,-2) == id);
     var content: u8[>..] = [];
     content.append("<script>\n  var x;\n</script>");
-    hx::toggle_comments(content,[hx::range(13,14)],0,"toggle_comments",id,t);
+    hx::toggle_comments(content,[hx::range(13,14)],0,hx::CommentKind.Any,id,t);
     assert(hx::prepare(t,content.len));
     hx::apply_text(content,t);
     assert(content == "<script>\n  // var x;\n</script>");
     hx::reset(t);
-    hx::toggle_comments(content,[hx::range(13,14)],0,"toggle_comments",id,t);
+    hx::toggle_comments(content,[hx::range(13,14)],0,hx::CommentKind.Any,id,t);
     assert(hx::prepare(t,content.len));
     hx::apply_text(content,t);
     assert(content == "<script>\n  var x;\n</script>");

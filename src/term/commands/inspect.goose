@@ -35,29 +35,34 @@ fn highlight_names(e: const Editor&, language: const u8[:], pos: i64, revision: 
     true
 }
 
-fn inspect_syntax(e: Editor&, command: const u8[:]) {
+fn inspect_syntax(e: Editor&, what: keys::Inspection) {
     let pos = cursor(e);
     let r = e.ranges[e.primary];
     let language = syntax::language_name(e.docs[e.doc].language);
     let revision = e.docs[e.doc].revision;
     var out: u8[>..] = [];
-    if command == "tree-sitter-layers" {
-        if !hx::syntax_languages(language,active_text(e),pos,revision,out) {
-            command_error(e,command,"Syntax information is not available");
-            return;
-        }
-    } else if command == "tree-sitter-highlight-name" {
-        if !highlight_names(e,language,pos,revision,out) { return; }
-        // The popup opens without text if nothing is highlighted here.
-        if out.len == 0 { out.push('\n'); }
-    } else if command == "tree-sitter-subtree" {
-        out.append("```tsq\n");
-        if !hx::syntax_subtree(language,active_text(e),hx::lo(r),hx::hi(r),revision,out) { return; }
-        out.append("\n```");
-    } else if command == "tree-sitter-scopes" {
-        out.append("```json\n");
-        hx::get_scopes(language,active_text(e),pos,revision,out);
-        out.append("\n````");
+    match what {
+        Layers => {
+            if !hx::syntax_languages(language,active_text(e),pos,revision,out) {
+                command_error(e,"tree-sitter-layers","Syntax information is not available");
+                return;
+            }
+        },
+        HighlightName => {
+            if !highlight_names(e,language,pos,revision,out) { return; }
+            // The popup opens without text if nothing is highlighted here.
+            if out.len == 0 { out.push('\n'); }
+        },
+        Subtree => {
+            out.append("```tsq\n");
+            if !hx::syntax_subtree(language,active_text(e),hx::lo(r),hx::hi(r),revision,out) { return; }
+            out.append("\n```");
+        },
+        Scopes => {
+            out.append("```json\n");
+            hx::get_scopes(language,active_text(e),pos,revision,out);
+            out.append("\n````");
+        },
     }
-    show_popup(e,"Hover",out);
+    show_popup(e,tui::PopupKind.Hover,out);
 }

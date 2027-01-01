@@ -2,6 +2,7 @@
 // of the visible buffer and survive navigation to a different source file.
 namespace dap;
 
+import dap.command;
 import dap.handlers;
 import dap.parameters;
 
@@ -21,11 +22,12 @@ fn launch_picker() {
     let list, _ = json::parse(config.templates, parsed, decoded);
     var item .= rpc::first(list);
     if item == null {
+        svc::result.ask = svc::Ask.CommandLine;
         svc::result.prompt.append("debug-start ");
         event::request_redraw(svc::redraw);
         return;
     }
-    svc::begin_menu("Debug configuration", svc::buffer.version);
+    svc::begin_menu(pick::Table.Templates, svc::buffer.version);
     while item {
         let label = rpc::string(item, "name");
         var encoded: u8[>..] = [];
@@ -35,40 +37,37 @@ fn launch_picker() {
     }
 }
 
-fn command(name: const u8[:], arg: const u8[:], cursor: i64) -> bool {
-    if name == "dap_parameter" { submit_parameter(arg); return true; }
-    if name == "dap_launch" && arg.len == 0 { launch_picker(); return true; }
-    if name == "debug-start" || name == "dbg" || name == "dap_launch" {
-        launch(arg, false, if name == "dap_launch" { "" } else { "debug-start" });
-        return true;
+fn command(command: Command, arg: const u8[:], cursor: i64) {
+    match command {
+        Parameter => { submit_parameter(arg); },
+        Launch => { launch_picker(); },
+        Start => { launch(arg, false, "debug-start"); },
+        Connect => { launch(arg, true, "debug-remote"); },
+        PrepareBreakpoint b => { prepare_breakpoint(b.text, cursor); },
+        ToggleBreakpoint => { toggle_breakpoint(cursor); },
+        EditBreakpoint b => { edit_breakpoint(b.text, arg, cursor); },
+        Terminate => { terminate(); },
+        _ => {
+            if commandable() { control(command, arg); }
+            else if command == Command.Restart { svc::status("Debugger is not running", event::Severity.Error); }
+        },
     }
-    if name == "debug-remote" || name == "dbg-tcp" { launch(arg, true, "debug-remote"); return true; }
-    if name == "prepare_condition" || name == "prepare_log" {
-        prepare_breakpoint(name == "prepare_condition", cursor);
-        return true;
+}
+
+// The commands that need a debugger that runs.
+fn control(command: Command, arg: const u8[:]) {
+    match command {
+        Restart => { restart(); },
+        Evaluate => { evaluate(arg); },
+        Continue => { step(msg::Continue); },
+        Pause => { step(msg::Pause); },
+        StepIn => { step(msg::StepIn); },
+        StepOut => { step(msg::StepOut); },
+        Next => { step(msg::Next); },
+        Threads => { thread_picker(); },
+        Frames => { frame_picker(); },
+        Variables => { request_variables(); },
+        Exceptions e => { set_exceptions(e.stop); },
+        _ => {},
     }
-    if name == "dap_toggle_breakpoint" || name == "dap_edit_condition" || name == "dap_edit_log" {
-        edit_breakpoint(name, arg, cursor);
-        return true;
-    }
-    if !starts_with(name, "dap_") && name != "debug-eval" { return false; }
-    if name == "dap_terminate" { terminate(); return true; }
-    if !commandable() {
-        if name == "dap_restart" { svc::status("Debugger is not running", event::Severity.Error); }
-        return true;
-    }
-    if name == "dap_restart" { restart(); return true; }
-    if name == "debug-eval" { evaluate(arg); }
-    else if name == "dap_continue" { step(msg::Continue); }
-    else if name == "dap_pause" { step(msg::Pause); }
-    else if name == "dap_step_in" { step(msg::StepIn); }
-    else if name == "dap_step_out" { step(msg::StepOut); }
-    else if name == "dap_next" { step(msg::Next); }
-    else if name == "dap_switch_thread" { thread_picker(); }
-    else if name == "dap_switch_stack_frame" { frame_picker(); }
-    else if name == "dap_variables" { request_variables(); }
-    else if name == "dap_enable_exceptions" { set_exceptions(true); }
-    else if name == "dap_disable_exceptions" { set_exceptions(false); }
-    else { return false; }
-    true
 }

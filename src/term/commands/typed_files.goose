@@ -35,7 +35,7 @@ fn open_tutor(e: Editor&, reason: u8[>..]&) -> bool {
         switch(e,id);
         return true;
     }
-    if !open_path(e,file,0,reason) { return false; }
+    if !open_path(e,file,tui::Split.Replace,reason) { return false; }
     if e.service_active { svc::closed(file); }
     let workspace = remember_workspace(e,"");
     let doc .= e.docs[e.doc];
@@ -50,21 +50,28 @@ fn open_tutor(e: Editor&, reason: u8[>..]&) -> bool {
 
 // helix-view/src/editor.rs::DIR_STACK_CAP. pushd records the old
 // directory even if the subsequent change fails. Keep the newest ten.
+fn push_directory(e: Editor&) {
+    if e.dirs.len == 10 { remove_at(e.dirs,0); }
+    let entry .= e.dirs.push(Directory {});
+    entry.name.append(e.cwd);
+}
+
+fn pop_directory(e: Editor&) {
+    if e.dirs.len == 0 { fail(e,"Stack is empty"); return; }
+    let previous = e.dirs.pop();
+    enter_directory(e,"pop-directory",previous.name);
+}
+
 fn change_directory(e: Editor&, cmd: const u8[:], dest: const u8[:]) {
-    if cmd == "push-directory" {
-        if e.dirs.len == 10 { remove_at(e.dirs,0); }
-        let entry .= e.dirs.push(Directory {});
-        entry.name.append(e.cwd);
-    }
     var supplied: u8[>..] = [];
-    if cmd == "pop-directory" {
-        if e.dirs.len == 0 { fail(e,"Stack is empty"); return; }
-        let previous = e.dirs.pop();
-        supplied.append(previous.name);
-    } else if dest == "-" {
+    if dest == "-" {
         if e.last_cwd.len == 0 { command_error(e,cmd,"No previous working directory"); return; }
         supplied.append(e.last_cwd);
     } else { path::expand_tilde(dest,supplied); }
+    enter_directory(e,cmd,supplied);
+}
+
+fn enter_directory(e: Editor&, cmd: const u8[:], supplied: const u8[:]) {
     var name: u8[>..] = [];
     var message: u8[>..] = [];
     if supplied.len == 0 { name.append(e.cwd); }
@@ -124,32 +131,31 @@ fn find_buffer(e: const Editor&, name: const u8[:]) -> i64 {
     return -1;
 }
 
-fn close_buffers(e: Editor&, name: const u8[:], args: const reg::Values&, force: bool, skip_visible: bool) {
-    let cmd = if force { name[..name.len-1] } else { name };
+fn named_buffers(e: Editor&, args: const reg::Values&, out: i64[>..]&) {
+    if args.items.len == 0 { out.push(e.doc); return; }
+    var missing: u8[>..] = [];
+    for _,i in args.items {
+        let name = reg::get(args,i);
+        let id = find_buffer(e,name);
+        if id >= 0 { out.push(id); continue; }
+        format(missing,if missing.len == 0 { "cannot close non-existent buffers: " } else { ", " },"'",name,"'");
+    }
+    if missing.len > 0 { fail(e,missing); }
+}
+
+fn is_shown(e: const Editor&, id: i64) -> bool {
+    for node in e.tree.nodes { if node.view && node.doc == id { return true; } }
+    false
+}
+
+fn close_buffers(e: Editor&, name: const u8[:], args: const reg::Values&, which: keys::Buffers, force: bool,
+                 skip_visible: bool) {
     var targets: i64[>..] = [];
-    if cmd == "buffer-close" {
-        if args.items.len == 0 { targets.push(e.doc); }
-        var missing: u8[>..] = [];
-        for _,i in args.items {
-            let name = reg::get(args,i);
-            let id = find_buffer(e,name);
-            if id >= 0 { targets.push(id); }
-            else {
-                if missing.len == 0 { missing.append("cannot close non-existent buffers: "); }
-                else { missing.append(", "); }
-                format(missing,"'",name,"'");
-            }
-        }
-        if missing.len > 0 { fail(e,missing); }
-    } else {
+    if which == keys::Buffers.Named { named_buffers(e,args,targets); }
+    else {
         for doc,i in e.docs {
-            if !doc.active || (cmd == "buffer-close-others" && i == e.doc) { continue; }
-            if skip_visible {
-                var shown = false;
-                for node in e.tree.nodes { if node.view && node.doc == i { shown = true; break; } }
-                if shown { continue; }
-            }
-            targets.push(i);
+            if !doc.active || (which == keys::Buffers.Others && i == e.doc) { continue; }
+            if !skip_visible || !is_shown(e,i) { targets.push(i); }
         }
     }
     for id in targets { if !flush_saves(e,name,id) { return; } }
@@ -190,121 +196,94 @@ fn read_into_selection(e: Editor&, file: const u8[:]) {
     let _ = apply(e,t);
 }
 
-fn typed_files(e: Editor&, name: const u8[:], args: const reg::Values&, format_on_save: bool,
-               code_actions: bool, skip_visible: bool) -> bool {
-    let force = ends_with(name,"!");
-    let cmd = if force { name[..name.len-1] } else { name };
-    let arg = reg::get(args,0);
-    if cmd == "quit" || cmd == "quit-all" || cmd == "cquit" {
-        if cmd == "cquit" {
-            // Rust parses i32 with a fallback of one. Store it before
-            // checking for unsaved buffers so a later quit retains it.
-            let n,ok = parse_int(arg);
-            e.exit_code = if ok && n >= -2147483648 && n <= 2147483647 { n as i32 } else { 1 };
-        }
-        close(e,cmd != "quit",force,name);
-    } else if cmd == "write" || cmd == "write-quit" || cmd == "write-buffer-close" ||
-              cmd == "exit" || cmd == "update" {
-        let needed = (cmd != "exit" && cmd != "update") || dirty(e);
-        let supplied = args.items.len > 0;
-        let background = cmd == "write" || cmd == "update";
-        // write_buffer_close resolves its target using the paths at
-        // submission. The new name only takes effect when the save finishes.
-        let closing = cmd == "write-buffer-close";
-        let target = if closing && arg.len > 0 { find_buffer(e,arg) } else { e.doc };
-        let success = !needed || save(e,arg,force,format_on_save,code_actions,background,name,supplied);
-        let untitled = !supplied && e.docs[e.doc].path.len == 0;
-        if !success {
-            // Commands that wait on the write report failures through
-            // the prompt. Standalone :write errors arrive asynchronously.
-            if !background && !untitled && e.error {
-                var msg: u8[>..] = [];
-                format(msg,"'",name,"': ",e.status);
-                e.status.clear();
-                e.status.append(msg);
-            }
-            // The job that formats and saves only shows that there is no path.
-            if background || !untitled || !format_on_save || !e.config.auto_format { return true; }
-        }
-        if cmd == "write-quit" || cmd == "exit" {
-            if success { clear_status(e); }
-            close(e,false,force && cmd == "write-quit",name);
-        }
-        if closing {
-            if success { clear_status(e); }
-            if target < 0 {
-                var msg: u8[>..] = [];
-                format(msg,"cannot close non-existent buffers: '",arg,"'");
-                fail(e,msg);
-            } else if !close_buffer(e,target,false) { report_unsaved(e,[target],name); }
-        }
-    } else if cmd == "write-all" || cmd == "write-quit-all" {
-        if save_all(e,force,format_on_save,true,code_actions,cmd == "write-all") && cmd == "write-quit-all" { close(e,true,force,name); }
-    } else if cmd == "new" || cmd == "hsplit-new" || cmd == "vsplit-new" {
-        let split = if cmd == "new" { 0 } else if cmd[0] == 'h' { 2 } else { 1 };
-        switch(e,new_scratch(e),split);
-    } else if cmd == "open" || cmd == "vsplit" || cmd == "hsplit" {
-        let split = if cmd == "open" { 0 } else if cmd[0] == 'h' { 2 } else { 1 };
-        if args.items.len == 0 && split != 0 { split_current(e,split); }
-        for _,i in args.items {
-            let file,pos = cli::parse_file(reg::get(args,i));
-            var path_name: u8[>..] = [];
-            if !path::canonicalize(file,path_name) {
-                command_error(e,cmd,if contains(file,0) { path::UNEXPECTED_NUL } else { IRREGULAR_FILE });
-                break;
-            }
-            if path::directory(path_name) {
-                // In Helix directory callbacks are pushed on the compositor
-                // after the other files have opened. Retain the split action.
-                var directory: u8[>..] = [];
-                path::expand_tilde(file,directory);
-                queue_directory(e,directory,split,false);
-                continue;
-            }
-            if !resolve_pending_path(e,path_name) { break; }
-            let id = load_document(e,path_name);
-            if id < 0 { explain(e,cmd); break; }
-            switch(e,id,split);
-            select(e,hx::point(hx::pos_at_coords(active_text(e),pos,true,e.docs[id].revision)));
-            center_jump(e);
-        }
-    } else if cmd == "buffer-next" || cmd == "buffer-previous" {
-        cycle_buffer(e,if cmd == "buffer-next" { 1 } else { -1 });
-    } else if cmd == "buffer-close" || cmd == "buffer-close-others" || cmd == "buffer-close-all" {
-        close_buffers(e,name,args,force,skip_visible);
-    } else if cmd == "tutor" {
-        var reason: u8[>..] = [];
-        if !open_tutor(e,reason) && reason.len > 0 { command_error(e,cmd,reason); }
+// Rust parses i32 with a fallback of one. It applies before the check for
+// unsaved buffers, so a later quit retains it.
+fn set_exit_code(e: Editor&, arg: const u8[:]) {
+    let n,ok = parse_int(arg);
+    e.exit_code = if ok && n >= -2147483648 && n <= 2147483647 { n as i32 } else { 1 };
+}
+
+// Returns true if a command that saves may go on. Those that wait for the
+// write report failures through the prompt. Standalone :write errors
+// arrive asynchronously.
+fn write(e: Editor&, name: const u8[:], args: const reg::Values&, force: bool, flags: i64, background: bool) -> bool {
+    let formats = flags&keys::NO_FORMAT == 0;
+    let supplied = args.items.len > 0;
+    if save(e,reg::get(args,0),force,formats,flags&keys::NO_CODE_ACTIONS == 0,background,name,supplied) {
+        if !background { clear_status(e); }
+        return true;
     }
-    else if cmd == "move" { let _ = move_file(e,arg,force); }
-    else if cmd == "read" { read_into_selection(e,arg); }
-    else if cmd == "reload" { if wait_for_saves(e,e.doc) && !reload(e) { explain(e,cmd); } }
-    else if cmd == "reload-all" {
-        // Each view of a reloaded buffer then follows its cursor.
-        var loaded: bool[>..] = [];
-        var visit = begin_visit(e);
-        for i in e.docs.len {
-            loaded.push(e.docs[i].path.len == 0);
-            if !e.docs[i].active || loaded[i] { continue; }
-            visit_document(e,visit,i);
-            if wait_for_saves(e,i) { loaded[i] = reload(e); }
+    if background { return false; }
+    let untitled = !supplied && e.docs[e.doc].path.len == 0;
+    if !untitled && e.error {
+        var msg: u8[>..] = [];
+        format(msg,"'",name,"': ",e.status);
+        e.status.clear();
+        e.status.append(msg);
+    }
+    // The job that formats and saves only shows that there is no path.
+    untitled && formats && e.config.auto_format
+}
+
+// write_buffer_close resolves its target using the paths at submission. The
+// new name only takes effect when the save finishes.
+fn write_and_close(e: Editor&, name: const u8[:], args: const reg::Values&, force: bool, flags: i64) {
+    let arg = reg::get(args,0);
+    let target = if arg.len > 0 { find_buffer(e,arg) } else { e.doc };
+    if !write(e,name,args,force,flags,false) { return; }
+    if target < 0 {
+        var msg: u8[>..] = [];
+        format(msg,"cannot close non-existent buffers: '",arg,"'");
+        fail(e,msg);
+    } else if !close_buffer(e,target,false) { report_unsaved(e,[target],name); }
+}
+
+fn write_all(e: Editor&, force: bool, flags: i64, background: bool) -> bool {
+    save_all(e,force,flags&keys::NO_FORMAT == 0,true,flags&keys::NO_CODE_ACTIONS == 0,background)
+}
+
+fn open_files(e: Editor&, cmd: const u8[:], args: const reg::Values&, split: tui::Split) {
+    for _,i in args.items {
+        let file,pos = cli::parse_file(reg::get(args,i));
+        var path_name: u8[>..] = [];
+        if !path::canonicalize(file,path_name) {
+            command_error(e,cmd,if contains(file,0) { path::UNEXPECTED_NUL } else { IRREGULAR_FILE });
+            break;
         }
-        finish_visit(e,visit);
-        for &node,id in e.tree.nodes {
-            if tui::is_view(e.tree,id) && loaded[node.doc] { node.vp.refresh = tui::ViewRefresh.Ensure; }
+        if path::directory(path_name) {
+            // In Helix directory callbacks are pushed on the compositor
+            // after the other files have opened. Retain the split action.
+            var directory: u8[>..] = [];
+            path::expand_tilde(file,directory);
+            queue_directory(e,directory,split,false);
+            continue;
         }
-    } else if cmd == "encoding" {
-        if !set_encoding(e,arg,args.items.len > 0) { command_error(e,cmd,"unknown encoding"); }
-    } else if cmd == "show-directory" { show_directory(e); }
-    else if cmd == "show-directory-stack" { show_directories(e); }
-    else if cmd == "change-current-directory" || cmd == "push-directory" || cmd == "pop-directory" {
-        change_directory(e,cmd,arg);
-    } else if cmd == "config-open" || cmd == "log-open" || cmd == "config-open-workspace" {
-        var file: u8[>..] = [];
-        if cmd == "config-open-workspace" { path::join(e.root,".helix/config.toml",file); }
-        else { file.append(if cmd == "config-open" { e.config.config_file[..] } else { e.config.log_file[..] }); }
-        var reason: u8[>..] = [];
-        if !open_path(e,file,0,reason) && reason.len > 0 { command_error(e,cmd,reason); }
-    } else { return false; }
-    return true;
+        if !resolve_pending_path(e,path_name) { break; }
+        let id = load_document(e,path_name);
+        if id < 0 { explain(e,cmd); break; }
+        switch(e,id,split);
+        select(e,hx::point(hx::pos_at_coords(active_text(e),pos,true,e.docs[id].revision)));
+        center_jump(e);
+    }
+}
+
+fn open_named(e: Editor&, cmd: const u8[:], file: const u8[:]) {
+    var reason: u8[>..] = [];
+    if !open_path(e,file,tui::Split.Replace,reason) && reason.len > 0 { command_error(e,cmd,reason); }
+}
+
+// Each view of a reloaded buffer then follows its cursor.
+fn reload_all(e: Editor&) {
+    var loaded: bool[>..] = [];
+    var visit = begin_visit(e);
+    for i in e.docs.len {
+        loaded.push(e.docs[i].path.len == 0);
+        if !e.docs[i].active || loaded[i] { continue; }
+        visit_document(e,visit,i);
+        if wait_for_saves(e,i) { loaded[i] = reload(e); }
+    }
+    finish_visit(e,visit);
+    for &node,id in e.tree.nodes {
+        if tui::is_view(e.tree,id) && loaded[node.doc] { node.vp.refresh = tui::ViewRefresh.Ensure; }
+    }
 }

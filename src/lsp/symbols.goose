@@ -109,7 +109,7 @@ var symbol_due = event::Debounce {};
 var symbol_pending = false;
 
 fn begin_symbols(workspace: bool, refresh: bool) {
-    begin_menu(if workspace { "Workspace symbols" } else { "Symbols" }, buffer.version);
+    begin_menu(if workspace { pick::Table.WorkspaceSymbols } else { pick::Table.Symbols }, buffer.version);
     menu.dynamic_symbols = refresh;
     result.dynamic_symbols = refresh;
     result.refresh_menu = refresh;

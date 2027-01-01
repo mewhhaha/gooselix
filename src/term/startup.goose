@@ -29,8 +29,8 @@ fn placements(text: const u8[:], revision: i64, opts: const cli::Args&, first: i
     }
 }
 
-fn place(e: Editor&, id: i64, opts: const cli::Args&, start: i64, split: i64, first: bool) {
-    if first || split != 0 { switch(e,id,split); }
+fn place(e: Editor&, id: i64, opts: const cli::Args&, start: i64, split: tui::Split, first: bool) {
+    if first || split != tui::Split.Replace { switch(e,id,split); }
     if id == e.doc {
         placements(active_text(e),e.docs[id].revision,opts,start,e.ranges);
         e.primary = 0;
@@ -73,7 +73,7 @@ fn startup(e: Editor&, opts: const cli::Args&) -> bool {
         let size = e.docs.len;
         let id = load_document(e,file.path);
         if id < 0 { return false; }
-        place(e,id,opts,file.first,if id == size { opts.split } else { 0 },n == 0);
+        place(e,id,opts,file.first,if id == size { opts.split } else { tui::Split.Replace },n == 0);
         if id == size { n += 1; }
     }
     if e.doc < 0 {
@@ -116,6 +116,6 @@ fn startup(e: Editor&, opts: const cli::Args&) -> bool {
         format(loaded,"Loaded ",n,if n == 1 { " file." } else { " files." });
         message(e,loaded);
     }
-    if directory { file_picker(e,opts.files[0].path,false); }
+    if directory { file_picker(e,opts.files[0].path); }
     return true;
 }

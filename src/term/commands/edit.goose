@@ -76,8 +76,6 @@ fn delete_selection(e: Editor&, edit: bool, save: bool) {
     else { exit_select(e); }
 }
 
-enum Paste { Before, After, Cursor, Replace }
-
 // commands.rs::LINE_ENDING_REGEX also normalizes a bare carriage
 // return. It is not a linewise marker in the default LF/CRLF mode.
 inline fn paste_ending(src: const u8[:], i: i64) -> i64 {
@@ -197,15 +195,12 @@ fn replace_char(e: Editor&, ch: i64) {
     exit_select(e);
 }
 
-fn transform_case(e: Editor&, cmd: const u8[:]) {
+fn transform_case(e: Editor&, case: hx::LetterCase) {
     var t = hx::Transaction {};
     t.budget = edit_budget(e,false);
-    let action = if cmd == "switch_case" { hx::LetterCase.Switch }
-                 else if cmd == "switch_to_uppercase" { hx::LetterCase.Upper }
-                 else { hx::LetterCase.Lower };
     for r in e.ranges {
         let a = t.data.len;
-        if !hx::case_bounded(hx::fragment(active_text(e),r),action,t.data,t.budget.bytes) {
+        if !hx::case_bounded(hx::fragment(active_text(e),r),case,t.data,t.budget.bytes) {
             t.failure = hx::EditFailure.Document;
             break;
         }
@@ -216,26 +211,33 @@ fn transform_case(e: Editor&, cmd: const u8[:]) {
     exit_select(e);
 }
 
-fn reorder(e: Editor&, cmd: const u8[:]) {
+fn rotate_contents(e: Editor&, forward: bool) {
     let len = e.ranges.len;
     let n = min(len,count(e));
-    let reverse = cmd == "reverse_selection_contents";
-    if reverse && n%2 == 0 { return; }
-    let delta = if ends_with(cmd,"forward") { n } else { -n };
+    let delta = if forward { n } else { -n };
     var t = hx::Transaction {};
     for r,i in e.ranges {
-        let index = if reverse { len-1-i } else { (i+len-delta)%len };
-        hx::change(t,hx::lo(r),hx::hi(r),hx::fragment(active_text(e),e.ranges[index]));
+        let source = e.ranges[(i+len-delta)%len];
+        hx::change(t,hx::lo(r),hx::hi(r),hx::fragment(active_text(e),source));
     }
-    let primary = if reverse { len-1-e.primary } else { (e.primary+len+delta)%len };
-    e.primary = primary;
+    e.primary = (e.primary+len+delta)%len;
     let _ = apply(e,t);
 }
 
-fn toggle_comments(e: Editor&, cmd: const u8[:]) {
+fn reverse_contents(e: Editor&) {
+    let last = e.ranges.len-1;
+    // Helix reverses once per count.
+    if min(last+1,count(e))%2 == 0 { return; }
+    var t = hx::Transaction {};
+    for r,i in e.ranges { hx::change(t,hx::lo(r),hx::hi(r),hx::fragment(active_text(e),e.ranges[last-i])); }
+    e.primary = last-e.primary;
+    let _ = apply(e,t);
+}
+
+fn toggle_comments(e: Editor&, style: hx::CommentKind) {
     var t = hx::Transaction {};
     t.budget = edit_budget(e,false);
-    hx::toggle_comments(active_text(e),e.ranges,e.primary,cmd,e.docs[e.doc].language,t,e.docs[e.doc].revision);
+    hx::toggle_comments(active_text(e),e.ranges,e.primary,style,e.docs[e.doc].language,t,e.docs[e.doc].revision);
     let _ = apply(e,t);
     exit_select(e);
 }
@@ -287,45 +289,57 @@ fn align_selections(e: Editor&) {
     if apply(e,t) { exit_select(e); }
 }
 
-fn edit_command(e: Editor&, cmd: const u8[:]) -> bool {
-    if starts_with(cmd,"delete_selection") || starts_with(cmd,"change_selection") {
-        delete_selection(e,starts_with(cmd,"change"),!ends_with(cmd,"_noyank"));
-    } else if starts_with(cmd,"yank") && cmd != "yank_diagnostic" {
-        var name = selected_register(e,e.config.yank_register);
-        if ends_with(cmd,"clipboard") { name = if find(cmd,"primary") >= 0 { '*' } else { '+' }; }
-        let single = find(cmd,"main") >= 0;
-        yank_to_register(e,name,single,find(cmd,"joined") >= 0,eol(e.docs[e.doc]));
-        exit_select(e);
-    } else if starts_with(cmd,"paste_") || cmd == "replace_with_yanked" || starts_with(cmd,"replace_selections_with_") {
-        var name = selected_register(e,e.config.yank_register);
-        if find(cmd,"clipboard") >= 0 { name = if find(cmd,"primary") >= 0 { '*' } else { '+' }; }
-        paste_register(e,name,if ends_with(cmd,"after") { Paste.After } else if ends_with(cmd,"before") { Paste.Before } else { Paste.Replace });
-        exit_select(e);
-    } else if cmd == "switch_case" || cmd == "switch_to_uppercase" || cmd == "switch_to_lowercase" { transform_case(e,cmd); }
-    else if cmd == "toggle_comments" || cmd == "toggle_line_comments" || cmd == "toggle_block_comments" { toggle_comments(e,cmd); }
-    else if cmd == "join_selections" || cmd == "join_selections_space" { join_selections(e,cmd == "join_selections_space"); }
-    else if cmd == "align_selections" { align_selections(e); }
-    else if starts_with(cmd,"rotate_selection_contents") || cmd == "reverse_selection_contents" { reorder(e,cmd); }
-    else if cmd == "undo" || cmd == "redo" {
-        travel(e,if cmd == "undo" { -count(e) } else { count(e) },false,false,true);
-    } else if cmd == "earlier" || cmd == "later" {
-        // Alt-u and Alt-U visit consecutive chronological revisions.
-        // On a branch, the last inverse transaction can restore a
-        // different selection than a direct :earlier or :later jump.
-        let delta = if cmd == "earlier" { -1 } else { 1 };
-        for _ in count(e) {
-            let revision = e.docs[e.doc].revision;
-            travel(e,delta,true);
-            if e.docs[e.doc].revision == revision { break; }
-        }
-    } else if cmd == "jump_forward" || cmd == "jump_backward" {
-        if jump(e,if cmd == "jump_forward" { count(e) } else { -count(e) }) {
-            let opts = display_options(e.config,e.docs[e.doc]);
-            var line = SearchLine {};
-            center_search_hit(e,opts,line);
-        }
+fn clip_register(e: const Editor&, clip: keys::Clip) -> i64 {
+    match clip {
+        Register => selected_register(e,e.config.yank_register),
+        Clipboard => '+',
+        Primary => '*',
     }
-    else if cmd == "save_selection" { push_jump(e); message(e,"Selection saved to jumplist"); }
-    else { return false; }
-    return true;
+}
+
+// Alt-u and Alt-U visit consecutive chronological revisions. On a branch,
+// the last inverse transaction can restore a different selection than a
+// direct :earlier or :later jump.
+fn step_history(e: Editor&, delta: i64) {
+    for _ in count(e) {
+        let revision = e.docs[e.doc].revision;
+        travel(e,delta,true);
+        if e.docs[e.doc].revision == revision { break; }
+    }
+}
+
+fn jump_centered(e: Editor&, delta: i64) {
+    if !jump(e,delta) { return; }
+    let opts = display_options(e.config,e.docs[e.doc]);
+    var line = SearchLine {};
+    center_search_hit(e,opts,line);
+}
+
+fn edit_command(e: Editor&, command: keys::Edit) {
+    match command {
+        Delete c => { delete_selection(e,false,c.yank); },
+        Change c => { delete_selection(e,true,c.yank); },
+        Yank c => {
+            let main = c.what == keys::Yanked.Main;
+            yank_to_register(e,clip_register(e,c.to),main,c.what == keys::Yanked.Joined,eol(e.docs[e.doc]));
+            exit_select(e);
+        },
+        Paste c => { paste_register(e,clip_register(e,c.from),c.place); exit_select(e); },
+        Case c => { transform_case(e,c.case); },
+        Comments c => { toggle_comments(e,c.style); },
+        Join c => { join_selections(e,c.select_space); },
+        Align => { align_selections(e); },
+        Indent => { indent_selections(e,count(e)); },
+        Unindent => { indent_selections(e,-count(e)); },
+        RotateContents c => { rotate_contents(e,c.forward); },
+        ReverseContents => { reverse_contents(e); },
+        Undo => { travel(e,-count(e),false,false,true); },
+        Redo => { travel(e,count(e),false,false,true); },
+        Earlier => { step_history(e,-1); },
+        Later => { step_history(e,1); },
+        Jump c => { jump_centered(e,if c.forward { count(e) } else { -count(e) }); },
+        SaveSelection => { push_jump(e); message(e,"Selection saved to jumplist"); },
+        Increment => { increment(e,1); },
+        Decrement => { increment(e,-1); },
+    }
 }

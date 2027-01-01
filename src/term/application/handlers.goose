@@ -41,12 +41,14 @@ import term.ui.text_decorations.diagnostics;
 // helix-term/src/handlers/prompt.rs closes a prompt when a document or a
 // split takes the focus.
 fn close_prompt(e: Editor&) {
-    if e.prompt_kind.len > 0 { finish_prompt(e,false); }
+    if prompting(e) { finish_prompt(e,false); }
 }
+
+let PARAMETER: Prompt = Prompt.Answer { svc::Command.Debug { dap::Command.Parameter } };
 
 fn service_jump(e: Editor&, file: const u8[:], row: i64, col: i64) -> bool {
     let split = e.picker_split;
-    e.picker_split = 0;
+    e.picker_split = tui::Split.Replace;
     if load_document(e,file) < 0 {
         var reason: u8[>..] = [];
         if svc::result.stack_frame {
@@ -87,8 +89,8 @@ fn show_document(e: Editor&) -> bool {
     if meta.exists && !path::regular(meta) { return false; }
     let id = load_document(e,svc::result.path);
     if id < 0 { return false; }
-    let overlay = e.ask_trust || e.service_dialog || svc::questions.len > 0 || e.picker.len > 0 ||
-                  e.popup.len > 0 || e.prompt_kind.len > 0 || e.completion;
+    let overlay = e.ask_trust || e.service_dialog || svc::questions.len > 0 || picking(e) ||
+                  e.popup.len > 0 || prompting(e) || e.completion;
     let replace = svc::result.take_focus || !overlay;
     if replace {
         close_prompt(e);
@@ -135,7 +137,7 @@ fn service_result(e: Editor&, late: bool = false) {
         if e.pending_directories.len > 0 { next_directory(e); }
     }
     if svc::result.path.len > 0 {
-        if svc::result.split > 0 { e.picker_split = svc::result.split; }
+        if svc::result.split != tui::Split.Replace { e.picker_split = svc::result.split; }
         var file: u8[>..] = [];
         file.append(svc::result.path);
         if !service_jump(e,file,svc::result.row,svc::result.col) {
@@ -172,12 +174,12 @@ fn service_result(e: Editor&, late: bool = false) {
             message(e,msg);
         } else { command_error(e,"yank-diagnostic",e.registers.error); }
     }
-    if svc::result.prompt_kind.len > 0 || svc::result.prompt.len > 0 {
-        let kind = if svc::result.prompt_kind.len > 0 { svc::result.prompt_kind[..] } else { "command_mode" };
+    if svc::result.ask != svc::Ask.Nothing {
+        let prompt = match svc::result.ask { Value q => Prompt.Answer { q.command }, _ => Prompt.Command };
         cover_picker(e);
         cover_prompt(e);
-        if !start_prompt(e,kind) { fail(e,"Invalid prompt"); return; }
-        if kind == "dap_parameter" {
+        start_prompt(e,prompt);
+        if prompt == PARAMETER {
             e.prompt_label.clear();
             e.prompt_label.append(svc::result.title);
             // Completions first appear after an edit. An empty answer
@@ -187,14 +189,14 @@ fn service_result(e: Editor&, late: bool = false) {
         e.prompt.append(svc::result.prompt);
         e.prompt_pos = e.prompt.len;
     }
-    if svc::result.dismiss_signature && e.popup_title == "Signature help" { e.popup.clear(); }
+    if svc::result.dismiss_signature && e.popup_kind == tui::PopupKind.Signature { e.popup.clear(); }
     // The output of a shell command or a debugger stays until it is closed.
-    let covered = e.popup.len > 0 && persistent_popup(e) && svc::result.popup_title == "Signature help";
-    if svc::result.popup.len > 0 && !covered { show_popup(e,svc::result.popup_title,svc::result.popup); }
+    let covered = e.popup.len > 0 && persistent_popup(e) && svc::result.popup_kind == tui::PopupKind.Signature;
+    if svc::result.popup.len > 0 && !covered { show_popup(e,svc::result.popup_kind,svc::result.popup); }
     if svc::menu_ready() || svc::result.empty_menu {
         if svc::result.completion {
             if svc::result.empty_menu { dismiss_completion(e); return; }
-            if e.mode != Mode.Insert || e.picker.len > 0 || e.prompt_kind.len > 0 { svc::dismiss(); return; }
+            if e.mode != Mode.Insert || picking(e) || prompting(e) { svc::dismiss(); return; }
             if svc::result.completion_row >= 0 {
                 if !e.completion { return; }
                 let at = hx::line_pos(e.completion_items,svc::result.completion_row);
@@ -215,7 +217,7 @@ fn service_result(e: Editor&, late: bool = false) {
             if svc::result.refresh_menu {
                 // A workspace-symbol reply replaces its rows while preserving
                 // the user's query, cursor and preview visibility.
-                if e.picker != "service" || e.title != svc::result.title { return; }
+                if e.picker != Picker.Service || e.table != svc::result.table { return; }
                 e.choices.clear();
                 e.targets.clear();
                 e.choice_data.clear();
@@ -225,7 +227,7 @@ fn service_result(e: Editor&, late: bool = false) {
             } else {
                 // A second code action menu replaces the one that is open.
                 if !e.service_dialog || !svc::result.dialog { cover_picker(e); }
-                picker_begin(e,"service",svc::result.title);
+                picker_begin(e,Picker.Service,svc::result.table);
             }
             e.dynamic_symbols = svc::result.dynamic_symbols;
             e.service_dialog = svc::result.dialog;
@@ -236,26 +238,30 @@ fn service_result(e: Editor&, late: bool = false) {
     }
 }
 
-fn invoke_service(e: Editor&, cmd: const u8[:], arg: const u8[:]) -> bool {
-    if cmd == "completion" && repeating_insert(e) { return true; }
+fn invoke_service(e: Editor&, command: svc::Command, arg: const u8[:]) {
+    let auto = command == (svc::Command.Complete { auto: true });
+    let completes = auto || command == (svc::Command.Complete { .. });
+    if completes && !auto && repeating_insert(e) { return; }
     sync_services(e);
     svc::selections(e.ranges,e.primary,e.mode == Mode.Select,e.request_count);
     let primary = e.ranges[e.primary];
     place_cursors(e);
-    svc::completion_context(e.mode == Mode.Insert && e.picker.len == 0 && e.prompt_kind.len == 0);
-    hxlog::record(hxlog::DEBUG,"helix_term::application","Service request ",cmd);
+    svc::completion_context(e.mode == Mode.Insert && !picking(e) && !prompting(e));
+    if hxlog::enabled(hxlog::DEBUG) {
+        hxlog::record(hxlog::DEBUG,"helix_term::application","Service request ",
+                      keys::command_name(keys::Command.Ask { command }));
+    }
     // A provider can reply after more typing. Keep the undo checkpoint
     // at its request, before any keys that filtered the pending results.
-    if e.mode == Mode.Insert && (cmd == "completion" || cmd == "auto_completion") {
+    if e.mode == Mode.Insert && completes {
         e.completion_due = -1;
         completion_point(e);
     }
-    let handled = svc::command(cmd,arg,cursor(e),hx::lo(primary),hx::hi(primary));
-    svc::prompt_active(e.prompt_kind.len > 0);
-    svc::menu_open(e.picker == "service");
+    svc::command(command,arg,cursor(e),hx::lo(primary),hx::hi(primary));
+    svc::prompt_active(prompting(e));
+    svc::menu_open(e.picker == Picker.Service);
     let immediate = svc::busy();
     if svc::poll() { service_result(e,!immediate); }
-    return handled;
 }
 
 fn completion_wait(e: const Editor&, timeout: i64) -> i64 {
@@ -266,21 +272,21 @@ fn completion_wait(e: const Editor&, timeout: i64) -> i64 {
 fn service_tick(e: Editor&) -> bool {
     if e.doc >= 0 && e.ranges.len > 0 {
         place_cursors(e);
-        svc::completion_context(e.mode == Mode.Insert && e.picker.len == 0 && e.prompt_kind.len == 0);
-        let enabled = e.mode == Mode.Insert && e.config.auto_signature_help && e.prompt_kind.len == 0 && e.picker.len == 0;
-        let visible = e.popup.len > 0 && e.popup_title == "Signature help";
+        svc::completion_context(e.mode == Mode.Insert && !picking(e) && !prompting(e));
+        let enabled = e.mode == Mode.Insert && e.config.auto_signature_help && !prompting(e) && !picking(e);
+        let visible = e.popup.len > 0 && e.popup_kind == tui::PopupKind.Signature;
         svc::signature_context(cursor(e),enabled,e.config.display_signature_docs,visible);
     }
     if e.completion_due >= 0 && clock_ns() >= e.completion_due {
         e.completion_due = -1;
         if trigger_ready(e) {
-            let _ = invoke_service(e,"auto_completion","");
+            invoke_service(e,svc::Command.Complete { auto: true },"");
             svc::completion_origin(e.completion_pos);
             return true;
         }
     }
-    svc::prompt_active(e.prompt_kind.len > 0);
-    svc::menu_open(e.picker == "service");
+    svc::prompt_active(prompting(e));
+    svc::menu_open(e.picker == Picker.Service);
     let changed = svc::poll();
     if changed { service_result(e,true); sync_services(e); }
     if save_tick(e) { sync_services(e); return true; }
@@ -384,8 +390,8 @@ fn commit_completion(e: Editor&) {
 }
 
 fn completion_input(e: Editor&, key: const u8[:]) -> bool {
-    var command: u8[>..] = [];
-    let bound,_ = input_binding(e,key,command);
+    var binding = keys::Bound {};
+    let bound = input_binding(e,key,binding);
     let idle = !bound && e.prefix.len == 0 && keys::printable(key) < 0;
     // A selected item is committed before the next key is processed. Escape
     // also leaves Insert mode. A preview never reaches the language server.
@@ -396,8 +402,8 @@ fn completion_input(e: Editor&, key: const u8[:]) -> bool {
     }
     // Only a command or a typed character closes the menu, except that
     // asking again keeps the one that is already open.
-    if command == "completion" || idle { return true; }
-    if bound && command.len == 0 { return false; }
+    if idle || key_command(e,key) == (keys::Command.Ask { svc::Command.Complete { .. } }) { return true; }
+    if bound && binding.action == keys::Action.Prefix { return false; }
     dismiss_completion(e);
     return false;
 }

@@ -5,50 +5,9 @@ import std;
 import os;
 import core.fuzzy;
 import core.graphemes;
+import term.ui.picker.table;
 import term.ui.picker_match;
 import term.ui.command_palette;
-
-const ID = 0;
-const FLAGS = 1;
-const PATH = 2;
-const CONTENTS = 3;
-const KIND = 4;
-const NAME = 5;
-const CONTAINER = 6;
-const SEVERITY = 7;
-const SOURCE = 8;
-const CODE = 9;
-const MESSAGE = 10;
-const STATE = 11;
-const FRAME = 12;
-const TEMPLATE = 13;
-const COMMAND = 14;
-const LOCATION = 15;
-const BINDINGS = 16;
-const DOC = 17;
-const STAGED = 18;
-const UNSTAGED = 19;
-const FIELD_COUNT = 20;
-const MAX_COLUMNS = 5;
-let COLUMN_NAMES: const u8[:][FIELD_COUNT] = ["id","flags","path","contents","kind","name","container",
-                                            "severity","source","code","message","state","frame",
-                                            "template","command","location","bindings","doc",
-                                            "staged","unstaged"];
-let BUFFER_COLUMNS: i64[3] = [ID,FLAGS,PATH];
-let JUMP_COLUMNS: i64[4] = [ID,PATH,FLAGS,CONTENTS];
-let FILE_COLUMNS: i64[1] = [PATH];
-let SEARCH_COLUMNS: i64[2] = [PATH,CONTENTS];
-let SYMBOL_COLUMNS: i64[4] = [KIND,NAME,CONTAINER,PATH];
-let PALETTE_COLUMNS: i64[3] = [NAME,BINDINGS,DOC];
-let CHANGE_COLUMNS: i64[3] = [STAGED,UNSTAGED,PATH];
-let THREAD_COLUMNS: i64[2] = [NAME,STATE];
-let FRAME_COLUMNS: i64[1] = [FRAME];
-let TEMPLATE_COLUMNS: i64[1] = [TEMPLATE];
-let COMMAND_COLUMNS: i64[1] = [COMMAND];
-let LOCATION_COLUMNS: i64[1] = [LOCATION];
-let SYNTAX_COLUMNS: i64[3] = [KIND,NAME,PATH];
-let DIAGNOSTIC_COLUMNS: i64[4] = [SEVERITY,SOURCE,CODE,MESSAGE];
-let WORKSPACE_DIAGNOSTIC_COLUMNS: i64[5] = [SEVERITY,SOURCE,CODE,PATH,MESSAGE];
 
 struct PatternPart { field: i64, start: i64, end: i64 }
 
@@ -60,35 +19,6 @@ root struct Columns {
     present: i64 = 0,
 }
 
-fn columns(title: const u8[:]) -> const i64[:] {
-    if starts_with(title,"Files") || starts_with(title,"Explorer") { return FILE_COLUMNS[..]; }
-    if title == "Buffers" { return BUFFER_COLUMNS[..]; }
-    if title == "Jumps" { return JUMP_COLUMNS[..]; }
-    if title == "Symbols" { return SYMBOL_COLUMNS[..3]; }
-    if title == "Workspace symbols" { return SYMBOL_COLUMNS[..]; }
-    if title == "Syntax symbols" { return SYNTAX_COLUMNS[..2]; }
-    if title == "Syntax workspace symbols" { return SYNTAX_COLUMNS[..]; }
-    if title == "Diagnostics" { return DIAGNOSTIC_COLUMNS[..]; }
-    if title == "Workspace diagnostics" { return WORKSPACE_DIAGNOSTIC_COLUMNS[..]; }
-    if title == "Commands" { return PALETTE_COLUMNS[..]; }
-    if title == "Changed files" { return CHANGE_COLUMNS[..]; }
-    if title == "Threads" { return THREAD_COLUMNS[..]; }
-    if title == "Stack frames" { return FRAME_COLUMNS[..]; }
-    if title == "Debug configuration" { return TEMPLATE_COLUMNS[..]; }
-    if title == "Workspace commands" { return COMMAND_COLUMNS[..]; }
-    if title == "Locations" { return LOCATION_COLUMNS[..]; }
-    SEARCH_COLUMNS[..]
-}
-
-fn service_columns(title: const u8[:]) -> bool {
-    let first = columns(title)[0];
-    first != ID && first != PATH
-}
-
-fn column_paths(title: const u8[:]) -> bool {
-    title != "Debug configuration" && title != "Workspace commands" && title != "Commands"
-}
-
 fn primary_column(fields: const i64[:]) -> i64 {
     if fields.len == 1 { return fields[0]; }
     match fields[0] { KIND => NAME, SEVERITY => MESSAGE, ID => PATH, STAGED => PATH, PATH => CONTENTS, _ => fields[0] }
@@ -98,14 +28,14 @@ fn column_pattern(c: const Columns&, field: i64) -> const u8[:] {
     c.bytes[c.offsets[field]..c.offsets[field+1]]
 }
 
-fn dynamic_name(title: const u8[:]) -> bool {
-    title == "Workspace symbols" || title == "Syntax workspace symbols"
+fn dynamic_name(table: Table) -> bool {
+    table == Table.WorkspaceSymbols || table == Table.SyntaxWorkspaceSymbols
 }
 
-fn local_pattern(c: const Columns&, title: const u8[:], field: i64) -> const u8[:] {
+fn local_pattern(c: const Columns&, table: Table, field: i64) -> const u8[:] {
     // Both the language server and the syntax regex search can return
     // names which do not contain the query as a literal subsequence.
-    if dynamic_name(title) && field == NAME { return ""; }
+    if dynamic_name(table) && field == NAME { return ""; }
     column_pattern(c,field)
 }
 
@@ -118,11 +48,11 @@ fn finish_field(parts: PatternPart[>..]&, values: u8[>..]&, text: u8[>..]&, fiel
     field = -1;
 }
 
-fn parse_columns(title: const u8[:], input: const u8[:], result: Columns&, cursor: i64 = -1) {
+fn parse_columns(table: Table, input: const u8[:], result: Columns&, cursor: i64 = -1) {
     result.bytes.clear();
     result.active = -1;
     result.present = 0;
-    let fields = columns(title);
+    let fields = columns(table);
     let primary = primary_column(fields);
     var parts: PatternPart[>..] = [];
     var ranges: PatternPart[>..] = [];
@@ -187,7 +117,7 @@ fn parse_columns(title: const u8[:], input: const u8[:], result: Columns&, curso
 fn global_query(input: const u8[:], contents: u8[>..]&, path: u8[>..]&,
                 cursor: i64 = -1) -> bool {
     var c = Columns {};
-    parse_columns("Search",input,c,cursor);
+    parse_columns(Table.Search,input,c,cursor);
     contents.clear(); contents.append(column_pattern(c,CONTENTS));
     path.clear(); path.append(column_pattern(c,PATH));
     c.active == PATH
@@ -201,21 +131,21 @@ fn file_query(input: const u8[:], out: u8[>..]&) {
         out.append(if ends_with(input," ") { input[..input.len-1] } else { input });
         return;
     }
-    service_query("Files",input,out);
+    service_query(Table.Files,input,out);
 }
 
-fn service_query(title: const u8[:], input: const u8[:], primary: u8[>..]&) {
+fn service_query(table: Table, input: const u8[:], primary: u8[>..]&) {
     var c = Columns {};
-    parse_columns(title,input,c);
+    parse_columns(table,input,c);
     primary.clear();
-    primary.append(column_pattern(c,primary_column(columns(title))));
+    primary.append(column_pattern(c,primary_column(columns(table))));
 }
 
 // Queries which differ only in separators or in an unfinished column name
 // filter the same rows. Compare their fields before starting over.
-fn query_fields(title: const u8[:], input: const u8[:], out: u8[>..]&) {
+fn query_fields(table: Table, input: const u8[:], out: u8[>..]&) {
     var c = Columns {};
-    parse_columns(title,input,c);
+    parse_columns(table,input,c);
     out.clear();
     for id in FIELD_COUNT {
         if (c.present >> id) & 1 == 0 { continue; }
@@ -250,7 +180,7 @@ struct ColumnProgress {
 var column_progress = ColumnProgress {};
 var column_patterns = Columns {};
 
-fn column_pass(title: const u8[:], choices: const u8[:], patterns: const Columns&,
+fn column_pass(table: Table, choices: const u8[:], patterns: const Columns&,
                s: ColumnProgress&, rows: RankedRows&, matcher: fuzzy::Matcher&,
                candidates: i64[>..]&, filtered: u8[>..]&, deadline_ns: i64, selected: i64) -> bool {
     if rows.publishing { return publish_step(rows,choices,candidates,filtered,deadline_ns,selected); }
@@ -261,13 +191,13 @@ fn column_pass(title: const u8[:], choices: const u8[:], patterns: const Columns
         rows.row = count;
         if at < choices.len { return true; }
     }
-    let fields = columns(title);
+    let fields = columns(table);
     while s.field < fields.len {
         let i = s.field;
         if !s.scored[i] {
-            let pattern = local_pattern(patterns,title,fields[i]);
+            let pattern = local_pattern(patterns,table,fields[i]);
             if pattern.len == 0 { s.field += 1; continue; }
-            fuzzy::parse(matcher,pattern,column_paths(title));
+            fuzzy::parse(matcher,pattern,column_paths(table));
             if matcher.atoms.len == 0 { s.field += 1; continue; }
             s.scored[i] = true;
             s.any = true;
@@ -298,7 +228,7 @@ fn column_pass(title: const u8[:], choices: const u8[:], patterns: const Columns
             var pos = m.start;
             for field,i in fields {
                 let end = column_end(choices[..m.end],pos,i == fields.len-1);
-                if !s.scored[i] && (field != NAME || !dynamic_name(title)) {
+                if !s.scored[i] && (field != NAME || !dynamic_name(table)) {
                     if fuzzy::plain_suffix(choices[..end],pos,true) { m.length += end-pos; }
                     else {
                         while pos < end {
@@ -320,33 +250,33 @@ fn column_pass(title: const u8[:], choices: const u8[:], patterns: const Columns
 // Like filter_step, the foreground picker owns the stream. Its snapshot
 // must remain immutable until completion or reset. A service reply can
 // replace all rows even if its new labels have exactly the old byte size.
-fn filter_columns_step(title: const u8[:], choices: const u8[:], query: const u8[:],
+fn filter_columns_step(table: Table, choices: const u8[:], query: const u8[:],
                        candidates: i64[>..]&, filtered: u8[>..]&, reset: bool,
                        deadline_ns: i64, selected: i64 = 0) -> bool {
     if reset || !streamed.pending || streamed.valid || streamed.size != choices.len || streamed.query != query {
         cancel_filter();
         column_progress = ColumnProgress {};
-        parse_columns(title,query,column_patterns);
+        parse_columns(table,query,column_patterns);
         streamed.query.clear();
         streamed.query.append(query);
         streamed.size = choices.len;
         candidates.clear();
         filtered.clear();
     }
-    let pending = column_pass(title,choices,column_patterns,column_progress,streamed,streamed_matcher,
+    let pending = column_pass(table,choices,column_patterns,column_progress,streamed,streamed_matcher,
                               candidates,filtered,deadline_ns,selected);
     streamed.pending = pending;
     return pending;
 }
 
-fn filter_columns(title: const u8[:], choices: const u8[:], query: const u8[:],
+fn filter_columns(table: Table, choices: const u8[:], query: const u8[:],
                   candidates: i64[>..]&, filtered: u8[>..]&) {
     var patterns = Columns {};
-    parse_columns(title,query,patterns);
+    parse_columns(table,query,patterns);
     var s = ColumnProgress {};
     var rows = RankedRows {};
     var matcher = fuzzy::Matcher {};
     candidates.clear();
     filtered.clear();
-    let _ = column_pass(title,choices,patterns,s,rows,matcher,candidates,filtered,0,0);
+    let _ = column_pass(table,choices,patterns,s,rows,matcher,candidates,filtered,0,0);
 }

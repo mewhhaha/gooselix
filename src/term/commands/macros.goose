@@ -128,23 +128,27 @@ fn replay_macro(e: Editor&) {
 enum MotionReplay { Other, Counted, UntilStable }
 
 fn motion_replay(e: const Editor&, key: const u8[:]) -> MotionReplay {
-    if e.mode != Mode.Normal || e.prefix.len != 0 || e.pending.len != 0 ||
-       e.picker.len != 0 || e.prompt_kind.len != 0 || e.count > 0 { return MotionReplay.Other; }
-    if keys::override_index(e.config,"normal","",key) >= 0 { return MotionReplay.Other; }
-    let id = keys::lookup("normal","",key);
-    if id < 0 { return MotionReplay.Other; }
-    let cmd = keys::BINDINGS[id].command;
-    if cmd == "normal_mode" || cmd == "move_char_left" || cmd == "move_char_right" ||
-       cmd == "goto_line_start" || cmd == "goto_line_end" || cmd == "extend_to_line_bounds" {
-        return MotionReplay.Counted;
+    if e.mode != Mode.Normal || e.prefix.len != 0 || e.pending != keys::Waiting.None ||
+       picking(e) || prompting(e) || e.count > 0 { return MotionReplay.Other; }
+    let command,found = keys::default_command(e.config,Mode.Normal,key);
+    if !found { return MotionReplay.Other; }
+    match command {
+        Insert c => if c.insert == keys::Insert.NormalMode { MotionReplay.Counted } else { MotionReplay.Other },
+        // The default keys of Normal mode do not extend.
+        Move c => match c.motion {
+            Char, LineStart, LineEnd => MotionReplay.Counted,
+            VisualLine => MotionReplay.UntilStable,
+            Word m => if m.words == keys::Words.Sub || (m.end && !m.forward) { MotionReplay.Other }
+                      else { MotionReplay.UntilStable },
+            _ => MotionReplay.Other,
+        },
+        Select c => match c.selection {
+            LineBounds => MotionReplay.Counted,
+            ExtendLines => MotionReplay.UntilStable,
+            _ => MotionReplay.Other,
+        },
+        _ => MotionReplay.Other,
     }
-    if cmd == "extend_line_below" || cmd == "extend_line_above" ||
-       cmd == "move_visual_line_up" || cmd == "move_visual_line_down" ||
-       cmd == "move_next_word_start" || cmd == "move_prev_word_start" || cmd == "move_next_word_end" ||
-       cmd == "move_next_long_word_start" || cmd == "move_prev_long_word_start" || cmd == "move_next_long_word_end" {
-        return MotionReplay.UntilStable;
-    }
-    MotionReplay.Other
 }
 
 fn next_replay(e: Editor&, key: u8[>..]&, check_stable: bool&) -> bool {

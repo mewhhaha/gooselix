@@ -250,13 +250,13 @@ fn refresh_config(e: Editor&) {
     if configure(e,true) && e.status.len == 0 { message(e,"Config refreshed"); }
 }
 
-fn workspace_command(e: Editor&, cmd: const u8[:], prompt: bool = false) {
+fn change_trust(e: Editor&, change: trust::Change, prompt: bool = false) {
     e.ask_trust = false;
     let root = if prompt && e.prompt_workspace >= 0 {
         let entry = e.workspaces[e.prompt_workspace];
         e.workspace_names[entry.first..entry.past]
     } else { workspace_of(e,e.doc) };
-    if !trust::change(root,cmd) { fail(e,"Could not update workspace trust"); return; }
+    if !trust::change(root,change) { fail(e,"Could not update workspace trust"); return; }
     if !configure(e,true) {
         // The trust record changed even when the configuration refresh
         // failed. Redraw all affected badges and apply revocations without

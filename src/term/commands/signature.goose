@@ -10,14 +10,9 @@ import term.keymap;
 import term.commands.flags;
 import term.commands.registry;
 
-fn accepts_flag(spec: keys::Typable, index: i64) -> bool { (spec.flags & (1<<index)) != 0 }
+fn accepts_flag(spec: const keys::Typable&, index: i64) -> bool { (spec.flags & (1<<index)) != 0 }
 
-fn has_flag(mask: i64, name: const u8[:]) -> bool {
-    for f,i in keys::FLAGS { if f.name == name { return (mask & (1<<i)) != 0; } }
-    return false;
-}
-
-fn flag_index(spec: keys::Typable, arg: const u8[:]) -> i64 {
+fn flag_index(spec: const keys::Typable&, arg: const u8[:]) -> i64 {
     for f,i in keys::FLAGS {
         if !accepts_flag(spec,i) { continue; }
         if starts_with(arg,"--") {
@@ -27,7 +22,7 @@ fn flag_index(spec: keys::Typable, arg: const u8[:]) -> i64 {
     return -1;
 }
 
-fn check_positionals(spec: keys::Typable, n: i64, err: u8[>..]&) -> bool {
+fn check_positionals(spec: const keys::Typable&, n: i64, err: u8[>..]&) -> bool {
     if n >= spec.minimum && (spec.maximum < 0 || n <= spec.maximum) { return true; }
     err.append("expected ");
     if spec.maximum == 0 { err.append("no arguments"); }
@@ -41,7 +36,7 @@ fn check_positionals(spec: keys::Typable, n: i64, err: u8[>..]&) -> bool {
     return false;
 }
 
-fn command_args(e: const Editor&, spec: keys::Typable, line: const u8[:],
+fn command_args(e: const Editor&, spec: const keys::Typable&, line: const u8[:],
                 args: reg::Values&, flags: i64&, err: u8[>..]&) -> bool {
     var pos = 0;
     var content: u8[>..] = [];
@@ -79,7 +74,7 @@ fn command_documentation(input: const u8[:], out: u8[>..]&) {
     let name,_,_ = cmdline::split_command(input);
     let id = keys::typed(name);
     if id < 0 { return; }
-    let spec = keys::TYPABLE[id];
+    let spec .= keys::TYPABLE[id];
     out.append(spec.doc);
     if spec.aliases.len > 0 {
         out.append("\nAliases: ");

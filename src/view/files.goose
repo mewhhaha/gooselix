@@ -106,7 +106,7 @@ fn load_document(e: Editor&, file: const u8[:]) -> i64 {
 
 // The caller explains why a file did not open. An empty reason means that
 // an earlier save failed, which the status already reports.
-fn open_path(e: Editor&, file: const u8[:], split: i64, reason: u8[>..]&) -> bool {
+fn open_path(e: Editor&, file: const u8[:], split: tui::Split, reason: u8[>..]&) -> bool {
     if !resolve_pending_path(e,file) { return false; }
     if open_resolved(e,file,hx::Position {},split) { return true; }
     reason.append(e.status);
@@ -115,7 +115,7 @@ fn open_path(e: Editor&, file: const u8[:], split: i64, reason: u8[>..]&) -> boo
 
 // A server callback already owns the result slot used for save actions.
 // Only user opens can drive another service request to completion.
-fn open_resolved(e: Editor&, file: const u8[:], pos: hx::Position, split: i64) -> bool {
+fn open_resolved(e: Editor&, file: const u8[:], pos: hx::Position, split: tui::Split) -> bool {
     let id = load_document(e,file);
     if id < 0 { return false; }
     switch(e,id,split);
@@ -327,14 +327,14 @@ fn apply_format(e: Editor&, id: i64, manual: bool) -> bool {
     let mode = e.mode;
     let restore = e.restore_cursor;
     let follow = e.follow;
-    if original != id { switch(e,id,0,false); }
+    if original != id { switch(e,id,tui::Split.Replace,false); }
     let ok = replace_document(e,formatter::current().output);
     if ok {
         checkpoint(e);
         detect_indent_and_line_ending(e.docs[id],active_text(e));
     }
     if original != id {
-        switch(e,original,0,false);
+        switch(e,original,tui::Split.Replace,false);
         e.mode = mode;
         e.restore_cursor = restore;
         e.follow = follow;

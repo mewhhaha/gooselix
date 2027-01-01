@@ -113,7 +113,7 @@ fn close_buffer(e: Editor&, id: i64, force: bool) -> bool {
         var next = -1;
         for doc,i in e.docs { if doc.active { next = i; break; } }
         if next < 0 { next = new_scratch(e); }
-        switch(e,next,0,false);
+        switch(e,next,tui::Split.Replace,false);
         mark_focused(e,next);
         e.mode = mode;
     } else if e.doc == id { activate_in_mode(e,mode); }
@@ -132,37 +132,37 @@ fn cycle_buffer(e: Editor&, delta: i64) {
     if ids.len > 0 { switch(e,ids[(pos+ids.len+delta%ids.len)%ids.len]); }
 }
 
-fn windows(e: Editor&, cmd: const u8[:]) -> bool {
-    if cmd == "vsplit" || cmd == "hsplit" || cmd == "vsplit_new" || cmd == "hsplit_new" {
-        let split = if cmd[0] == 'v' { 1 } else { 2 };
-        if ends_with(cmd,"_new") { switch(e,new_scratch(e),split); }
-        else { split_current(e,split); }
-    } else if cmd == "wclose" { close(e,false,false); }
-    else if cmd == "wonly" {
-        for node,i in e.tree.nodes {
-            if node.view && i != e.tree.focus { discard_view(e,i); }
-        }
-        tui::only(e.tree);
-    } else if cmd == "transpose_view" { tui::transpose(e.tree); }
-    else if cmd == "rotate_view" || cmd == "rotate_view_reverse" {
-        focus(e,tui::cycle(e.tree,cmd == "rotate_view"));
-    } else if starts_with(cmd,"jump_view_") { focus(e,tui::neighbor(e.tree,cmd[10..])); }
-    else if starts_with(cmd,"swap_view_") { tui::swap_views(e.tree,tui::neighbor(e.tree,cmd[10..])); }
-    else if cmd == "goto_last_accessed_file" || cmd == "goto_last_modified_file" {
-        let view = e.tree.focus;
-        let modified = cmd == "goto_last_modified_file";
-        var id = -1;
-        if modified {
-            for other in e.jumps[view].last_modified {
-                if other >= 0 && other != e.doc { id = other; break; }
-            }
-        } else { id = last_visit(e,view); }
-        if id >= 0 { switch(e,id); }
-        else { fail(e,if modified { "no last modified buffer" } else { "no last accessed buffer" }); }
-    } else if cmd == "goto_next_buffer" || cmd == "goto_previous_buffer" {
-        cycle_buffer(e,if cmd == "goto_next_buffer" { count(e) } else { -count(e) });
-    } else if cmd == "goto_file" || cmd == "goto_file_vsplit" || cmd == "goto_file_hsplit" {
-        open_selection(e,if ends_with(cmd,"vsplit") { 1 } else if ends_with(cmd,"hsplit") { 2 } else { 0 });
-    } else { return false; }
-    return true;
+fn close_others(e: Editor&) {
+    for node,i in e.tree.nodes {
+        if node.view && i != e.tree.focus { discard_view(e,i); }
+    }
+    tui::only(e.tree);
+}
+
+fn show_last(e: Editor&, id: i64, missing: const u8[:]) {
+    if id >= 0 { switch(e,id); } else { fail(e,missing); }
+}
+
+fn last_modified(e: const Editor&) -> i64 {
+    for id in e.jumps[e.tree.focus].last_modified { if id >= 0 && id != e.doc { return id; } }
+    -1
+}
+
+fn window_command(e: Editor&, command: keys::Window) {
+    match command {
+        Split w => { split_current(e,w.layout); },
+        SplitNew w => { switch(e,new_scratch(e),w.layout); },
+        Close => { close(e,false,false); },
+        Only => { close_others(e); },
+        Transpose => { tui::transpose(e.tree); },
+        Next => { focus(e,tui::cycle(e.tree,true)); },
+        Previous => { focus(e,tui::cycle(e.tree,false)); },
+        Jump w => { focus(e,tui::neighbor(e.tree,w.toward)); },
+        Swap w => { tui::swap_views(e.tree,tui::neighbor(e.tree,w.toward)); },
+        LastAccessedFile => { show_last(e,last_visit(e,e.tree.focus),"no last accessed buffer"); },
+        LastModifiedFile => { show_last(e,last_modified(e),"no last modified buffer"); },
+        NextBuffer => { cycle_buffer(e,count(e)); },
+        PreviousBuffer => { cycle_buffer(e,-count(e)); },
+        OpenSelection w => { open_selection(e,w.layout); },
+    }
 }

@@ -14,14 +14,15 @@ import lsp.last_menu;
 
 struct Layer {
     // What a prompt needs besides its text.
-    prompt: bool = false, primary: i64 = 0, top: i64 = 0, left: i64 = 0, wrap: i64 = 0,
+    prompt: Prompt = Prompt.None, primary: i64 = 0, top: i64 = 0, left: i64 = 0, wrap: i64 = 0,
     virtual: i64 = 0, rename: i64 = -1,
     // A picker that was open above a prompt returns to it.
     over_prompt: bool = false,
+    picker: Picker = Picker.None, table: pick::Table = pick::Table.Files,
     count: i64 = 0, register: i64 = -1, pos: i64 = 0, total: i64 = 0, due: i64 = -1, busy: bool = false,
     published: i64 = 0, anchor_row: i64 = -1, anchor_byte: i64 = -1, refresh: i64 = 0, preview: bool = false,
     preview_line: i64 = -1, preview_last_line: i64 = -1, preview_index: i64 = -1, preview_doc: i64 = -1,
-    preview_revision: i64 = -1, file_rows: i64 = 0, split: i64 = 0, fallback: i64 = 0, choice: i64 = 0,
+    preview_revision: i64 = -1, file_rows: i64 = 0, split: tui::Split = tui::Split.Replace, fallback: tui::Split = tui::Split.Replace, choice: i64 = 0,
     opened: i64 = 0, dialog: bool = false, service_preview: bool = false, dynamic_symbols: bool = false,
     // Where the layer's values end in the shared arrays.
     raw: i64 = 0, ranges: i64 = 0, targets: i64 = 0, candidates: i64 = 0, selections: i64 = 0,
@@ -56,7 +57,8 @@ fn take(layers: Layers&, out: u8[>..]&) {
 
 fn put_picker(layers: Layers&, e: const Editor&) {
     var layer = Layer {};
-    layer.over_prompt = e.prompt_kind.len > 0;
+    layer.over_prompt = prompting(e);
+    layer.picker = e.picker;
     layer.count = e.picker_count;
     layer.register = e.picker_reg;
     layer.pos = e.picker_pos;
@@ -90,8 +92,7 @@ fn put_picker(layers: Layers&, e: const Editor&) {
     layers.ranges.append(e.picker_ranges);
     layers.targets.append(e.targets);
     layers.candidates.append(e.candidates);
-    put(layers,e.picker);
-    put(layers,e.title);
+    layer.table = e.table;
     put(layers,e.choices);
     put(layers,e.filtered);
     put(layers,e.choice_data);
@@ -117,8 +118,8 @@ fn take_picker(layers: Layers&, e: Editor&) {
     take(layers,e.choice_data);
     take(layers,e.filtered);
     take(layers,e.choices);
-    take(layers,e.title);
-    take(layers,e.picker);
+    e.table = layer.table;
+    e.picker = layer.picker;
     e.picker_count = layer.count;
     e.picker_reg = layer.register;
     e.picker_pos = layer.pos;
@@ -158,7 +159,7 @@ fn take_picker(layers: Layers&, e: Editor&) {
 }
 
 fn put_prompt(layers: Layers&, e: const Editor&) {
-    var layer = Layer { prompt:true, .. };
+    var layer = Layer { prompt: e.prompt_kind, .. };
     layer.primary = e.prompt_primary;
     layer.top = e.prompt_top;
     layer.left = e.prompt_left;
@@ -169,7 +170,6 @@ fn put_prompt(layers: Layers&, e: const Editor&) {
     layer.selections = layers.selections.len;
     layers.items.push(layer);
     layers.selections.append(e.prompt_ranges);
-    put(layers,e.prompt_kind);
     put(layers,e.prompt_label);
     put(layers,e.prompt);
 }
@@ -179,11 +179,9 @@ fn take_prompt(layers: Layers&, e: Editor&) {
     layers.items.pop_n(1);
     var text: u8[>..] = [];
     var title: u8[>..] = [];
-    var kind: u8[>..] = [];
     take(layers,text);
     take(layers,title);
-    take(layers,kind);
-    let _ = start_prompt(e,kind);
+    start_prompt(e,layer.prompt);
     e.prompt_label.clear();
     e.prompt_label.append(title);
     e.prompt.append(text);
@@ -204,36 +202,36 @@ fn take_prompt(layers: Layers&, e: Editor&) {
 // goes on when it returns. By now the services have a new menu, and kept
 // the old one.
 fn cover_picker(e: Editor&) {
-    if e.picker.len == 0 { return; }
+    if !picking(e) { return; }
     put_picker(beneath,e);
     svc::put_menu(svc::beneath,svc::spare_menu);
     pick::cancel_preview();
     pick::cancel_filter();
     e.picker_busy = false;
     e.service_dialog = false;
-    e.picker.clear();
+    e.picker = Picker.None;
 }
 
 fn cover_prompt(e: Editor&) {
-    if e.prompt_kind.len == 0 { return; }
+    if !prompting(e) { return; }
     put_prompt(beneath,e);
     cancel_regex_preview(e);
-    e.prompt_kind.clear();
+    e.prompt_kind = Prompt.None;
 }
 
 // Return to the layer that the closed one had covered.
 fn uncover(e: Editor&) {
-    if beneath.items.len == 0 || e.picker.len > 0 { return; }
+    if beneath.items.len == 0 || picking(e) { return; }
     let last = beneath.items[beneath.items.len-1];
-    if e.prompt_kind.len > 0 && !last.over_prompt { return; }
-    if last.prompt { take_prompt(beneath,e); return; }
+    if prompting(e) && !last.over_prompt { return; }
+    if last.prompt != Prompt.None { take_prompt(beneath,e); return; }
     take_picker(beneath,e);
     svc::take_menu(svc::beneath);
     if e.service_dialog { return; }
     pick::cancel_filter();
     let choice = e.choice;
     let busy = e.picker_busy;
-    if e.picker == "file_picker" || e.picker == "file_explorer" { e.picker_path.clear(); }
+    if lists_files(e) { e.picker_path.clear(); }
     publish_rows(e,true);
     e.choice = choice;
     e.picker_busy = e.picker_busy || busy;
@@ -241,7 +239,7 @@ fn uncover(e: Editor&) {
 
 // A menu or a prompt is drawn over the picker beneath it.
 fn lower_layer(e: Editor&) -> bool {
-    if beneath.items.len == 0 || beneath.items[beneath.items.len-1].prompt { return false; }
+    if beneath.items.len == 0 || beneath.items[beneath.items.len-1].prompt != Prompt.None { return false; }
     lowered_prompt = beneath.items[beneath.items.len-1].over_prompt;
     put_picker(lifted,e);
     svc::put_menu(svc::lifted,svc::menu);

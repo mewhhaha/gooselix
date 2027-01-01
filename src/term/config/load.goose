@@ -78,7 +78,7 @@ fn child_key(s: Source&, id: i64, out: u8[..64]&, err: u8[>..]&) -> bool {
     true
 }
 
-recursive fn bindings(c: editor::Config&, s: Source&, id: i64, mode: const u8[:],
+recursive fn bindings(c: editor::Config&, s: Source&, id: i64, mode: editor::Mode,
                       prefix: const u8[:], key: const u8[:], err: u8[>..]&) -> bool {
     s.fault = s.tree.entries[id].source;
     if toml::is_table(s.tree,id) {
@@ -153,10 +153,10 @@ fn read_keys(c: editor::Config&, s: Source&, id: i64, err: u8[>..]&) -> bool {
     if !toml::is_table(s.tree,id) { serde::unexpected(s.nodes[id],"a map",err); return false; }
     var i = toml::first(s.tree,id);
     while i >= 0 {
-        let mode = toml::name(s.tree,i);
-        if mode != "normal" && mode != "select" && mode != "insert" {
+        let mode,valid = editor::mode_named(toml::name(s.tree,i));
+        if !valid {
             s.fault = s.tree.entries[i].name;
-            format(err,"Invalid mode '",mode,"'");
+            format(err,"Invalid mode '",toml::name(s.tree,i),"'");
             return false;
         }
         if !bindings(c,s,i,mode,"","",err) { return false; }

@@ -222,29 +222,6 @@ fn completion_character(cursor: i64) -> bool {
     snapshot_text()[cursor - 1] == '/' && paths_enabled()
 }
 
-fn method_for(name: const u8[:]) -> const u8[:] {
-    if name == "goto_definition" { return req::GotoDefinition; }
-    if name == "goto_declaration" { return req::GotoDeclaration; }
-    if name == "goto_type_definition" { return req::GotoTypeDefinition; }
-    if name == "goto_implementation" { return req::GotoImplementation; }
-    if name == "goto_reference" { return req::References; }
-    if name == "select_references_to_symbol_under_cursor" { return req::DocumentHighlightRequest; }
-    if name == "hover" { return req::HoverRequest; }
-    if name == "signature_help" { return req::SignatureHelpRequest; }
-    if name == "completion" || name == "auto_completion" { return req::Completion; }
-    if name == "symbol_picker" || name == "lsp_or_syntax_symbol_picker" { return req::DocumentSymbolRequest; }
-    if name == "workspace_symbol_picker" || name == "lsp_or_syntax_workspace_symbol_picker" {
-        return req::WorkspaceSymbolRequest;
-    }
-    if name == "code_action" { return req::CodeActionRequest; }
-    if name == "rename_symbol" { return req::Rename; }
-    if name == "prepare_rename" { return req::PrepareRenameRequest; }
-    if name == "format_selections" { return req::RangeFormatting; }
-    if name == "format" || name == "fmt" { return req::Formatting; }
-    if name == "lsp-workspace-command" { return req::ExecuteCommand; }
-    ""
-}
-
 fn request_params(c: Connection, method: const u8[:], arg: const u8[:],
                   cursor: i64, start: i64, end: i64, p: u8[>..]&, auto: bool = false, incomplete: bool = false) {
     if method == req::WorkspaceSymbolRequest {
@@ -420,7 +397,7 @@ fn poll_symbols() {
 }
 
 fn rename_prompt(text: const u8[:]) {
-    result.prompt_kind.append("rename_symbol");
+    result.ask = Ask.Value { Command.Rename };
     result.prompt.append(text);
     event::request_redraw(redraw);
 }
@@ -549,15 +526,15 @@ fn prompt_name(name: const u8[:], out: u8[>..]&) {
     if name.len > 0 { token_list::add(out,name); }
 }
 
-fn prompt_names(kind: const u8[:], out: u8[>..]&) {
-    if kind == "configured_language_servers" {
+fn prompt_names(kind: keys::Completer, out: u8[>..]&) {
+    if kind == keys::Completer.ConfiguredServers {
         configured_names(out);
         return;
     }
     for c in connections {
         if !c.client.focused || !rpc::attached(c.wire) { continue; }
-        if kind == "active_language_servers" { prompt_name(svc_pool::bytes(c.client.name), out); }
-        else if kind == "lsp_workspace_command" && c.client.initialized &&
+        if kind == keys::Completer.ActiveServers { prompt_name(svc_pool::bytes(c.client.name), out); }
+        else if kind == keys::Completer.WorkspaceCommand && c.client.initialized &&
                 lsp::has_feature(c.client, "workspace-command") {
             var parsed: json::WireNode[>..] = [];
             var decoded: u8[>..] = [];
@@ -576,7 +553,7 @@ fn workspace_commands(arg: const u8[:]) {
     let token = cmdline::next_token(arg,pos,false,true,name,problem);
     if token.kind == cmdline::TokenKind.Invalid { status(problem,event::Severity.Error); return; }
     let picker = token.kind == cmdline::TokenKind.End;
-    if picker { begin_menu("Workspace commands"); }
+    if picker { begin_menu(pick::Table.WorkspaceCommands); }
     var provider = -1;
     var duplicates = false;
     for c, i in connections {
@@ -685,110 +662,103 @@ fn poll_highlights() {
     }
 }
 
-fn language_command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64, end: i64) -> bool {
-    if name == "lsp-restart" || name == "lsp-stop" {
-        let restart = name == "lsp-restart";
-        if restart && foreground >= 0 && !documents[foreground].servers {
-            status("'lsp-restart': Workspace is not trusted. Run \x60:workspace-trust\x60 to enable language servers.", event::Severity.Error);
-            return true;
-        }
-        var selected: u8[>..] = [];
-        if !select_servers(arg, restart, selected) || selected.len == 0 { return true; }
-        var at = 0;
-        while at < selected.len {
-            let id = token_list::next(selected,at);
-            if restart { unblock_provider(id); }
-            else { block_provider(id); }
-        }
-        for c in connections {
-            if matches_server(selected, svc_pool::bytes(c.client.name)) { abandon_replies(c); }
-        }
-        close_connections(connections, selected, if !restart { Leftover.Nothing }
-                          else if lsp_enabled { Leftover.Marks } else { Leftover.Server });
-        if restart { restart_servers(selected, arg.len > 0); }
-        return true;
+fn stop_named_servers(arg: const u8[:]) {
+    var selected: u8[>..] = [];
+    if !select_servers(arg, false, selected) || selected.len == 0 { return; }
+    var at = 0;
+    while at < selected.len { block_provider(token_list::next(selected, at)); }
+    drop_servers(selected, Leftover.Nothing);
+}
+
+fn restart_named_servers(arg: const u8[:]) {
+    if foreground >= 0 && !documents[foreground].servers {
+        status("'lsp-restart': Workspace is not trusted. Run \x60:workspace-trust\x60 to enable language servers.",
+               event::Severity.Error);
+        return;
     }
-    if name == "syntax_symbol_picker" || name == "syntax_workspace_symbol_picker" {
+    var selected: u8[>..] = [];
+    if !select_servers(arg, true, selected) || selected.len == 0 { return; }
+    var at = 0;
+    while at < selected.len { unblock_provider(token_list::next(selected, at)); }
+    drop_servers(selected, if lsp_enabled { Leftover.Marks } else { Leftover.Server });
+    restart_servers(selected, arg.len > 0);
+}
+
+fn drop_servers(selected: const u8[:], left: Leftover) {
+    for c in connections {
+        if matches_server(selected, svc_pool::bytes(c.client.name)) { abandon_replies(c); }
+    }
+    close_connections(connections, selected, left);
+}
+
+fn providers_of(method: const u8[:], out: Connection[>..]&) {
+    for c in connections {
+        if !lsp::supports(c.client, method) { continue; }
+        out.push(c);
+        if !multiple(method) { break; }
+    }
+}
+
+// As in Helix, a server that is still starting provides nothing.
+fn ask_servers(method: const u8[:], missing: const u8[:], cursor: i64, start: i64, end: i64, arg: const u8[:] = "") {
+    var providers: Connection[>..] = [];
+    providers_of(method, providers);
+    if providers.len == 0 { status(missing, event::Severity.Error); return; }
+    var group = 0;
+    if providers.len > 1 { group = next_group; next_group++; }
+    var sent = 0;
+    for c in providers { if send_request(c, method, arg, cursor, start, end, false, group) { sent++; } }
+    if sent == 0 { status("Language server unavailable"); }
+}
+
+fn request_completion(cursor: i64, start: i64, end: i64, auto: bool) {
+    cancel_completion();
+    completion_request = CompletionTrigger { buffer.version, focus_view, cursor, cursor };
+    var providers: Connection[>..] = [];
+    providers_of(req::Completion, providers);
+    if providers.len == 0 { complete(null, cursor, auto); return; }
+    discard_group(req::Completion);
+    let words = background_completion && words_enabled() && (if auto {
+        long_word(snapshot_text(), cursor, word_threshold())
+    } else { cursor > 0 && typed_letters(snapshot_text(), cursor, 1) });
+    let paths = background_completion && paths_enabled() &&
+                find(completion::path_prefix(snapshot_text(), cursor), "/") >= 0;
+    var group = 0;
+    if providers.len > 1 || words || paths { group = next_group; next_group++; }
+    var sent = 0;
+    for c in providers { if send_request(c, req::Completion, "", cursor, start, end, auto, group) { sent++; } }
+    if sent == 0 { status("Language server unavailable"); }
+    else if group > 0 { start_completion_group(group, cursor, auto, words, paths); }
+}
+
+fn goto_place(place: Place, cursor: i64, start: i64, end: i64) {
+    match place {
+        Definition => { ask_servers(req::GotoDefinition, "No definition found.", cursor, start, end); },
+        Declaration => { ask_servers(req::GotoDeclaration, "No declaration found.", cursor, start, end); },
+        TypeDefinition => { ask_servers(req::GotoTypeDefinition, "No type definition found.", cursor, start, end); },
+        Implementation => { ask_servers(req::GotoImplementation, "No implementation found.", cursor, start, end); },
+    }
+}
+
+fn symbol_picker(workspace: bool, from: SymbolSource, cursor: i64, start: i64, end: i64) {
+    let method = if workspace { req::WorkspaceSymbolRequest } else { req::DocumentSymbolRequest };
+    var providers: Connection[>..] = [];
+    if from != SymbolSource.Syntax { providers_of(method, providers); }
+    if providers.len == 0 && from != SymbolSource.Server {
         cancel_symbol_query();
-        syntax_picker(name == "syntax_workspace_symbol_picker", "Syntax tree is not available on this buffer");
-        return true;
-    }
-    if name == "format_selections" && buffer.ranges.len > 1 {
-        status("format_selections only supports a single selection for now", event::Severity.Error);
-        return true;
-    }
-    let method = method_for(name);
-    if method.len == 0 { return false; }
-    if method == req::Completion {
-        cancel_completion();
-        completion_request = CompletionTrigger { buffer.version, focus_view, cursor, cursor };
-    }
-    if method == req::Rename && rename_target.provider > 0 {
-        submit_rename(arg, cursor, start, end);
-        return true;
-    }
-    if method == req::Rename && arg.len == 0 { status("Expected new symbol name"); return true; }
-    if method == req::PrepareRenameRequest {
-        if prepare_rename(cursor, start, end) { return true; }
-    } else if method != req::ExecuteCommand {
-        var providers: Connection[>..] = [];
-        for c in connections {
-            if !lsp::supports(c.client, method) { continue; }
-            providers.push(c);
-            if !multiple(method) { break; }
-        }
-        if providers.len > 0 {
-            if method == req::WorkspaceSymbolRequest && arg.len == 0 {
-                cancel_symbol_query();
-                start_workspace_symbols();
-                return true;
-            }
-            if method == req::Completion || method == req::WorkspaceSymbolRequest { discard_group(method); }
-            let auto = name == "auto_completion";
-            let local = method == req::Completion && background_completion;
-            let words = local && words_enabled() && (if auto {
-                long_word(snapshot_text(), cursor, word_threshold())
-            } else { cursor > 0 && typed_letters(snapshot_text(), cursor, 1) });
-            let paths = local && paths_enabled() && find(completion::path_prefix(snapshot_text(), cursor), "/") >= 0;
-            var group = 0;
-            if providers.len > 1 || words || paths { group = next_group; next_group++; }
-            var sent = 0;
-            for c in providers {
-                if send_request(c, method, arg, cursor, start, end, name == "auto_completion", group) { sent++; }
-            }
-            if sent == 0 { status("Language server unavailable"); }
-            else if method == req::Completion && group > 0 { start_completion_group(group, cursor, auto, words, paths); }
-            return true;
-        }
-    }
-    // As in Helix, a server that is still starting provides nothing.
-    if method == req::ExecuteCommand { workspace_commands(arg); }
-    else if method == req::Completion { complete(null, cursor, name == "auto_completion"); }
-    else if method == req::HoverRequest { status("No configured language server supports hover", event::Severity.Error); }
-    else if method == req::SignatureHelpRequest {
-        status("No configured language server supports signature-help", event::Severity.Error);
-    }
-    else if method == req::CodeActionRequest {
-        status("No configured language server supports code actions", event::Severity.Error);
-    }
-    else if method == req::PrepareRenameRequest { status("No configured language server supports symbol renaming", event::Severity.Error); }
-    else if method == req::RangeFormatting { status("No configured language server supports range formatting", event::Severity.Error); }
-    else if method == req::Formatting {
-        status("'format': A formatter isn't available, and no language server provides formatting capabilities", event::Severity.Error);
-    }
-    else if location_error(method) { return true; }
-    else if name == "lsp_or_syntax_symbol_picker" || name == "lsp_or_syntax_workspace_symbol_picker" {
+        syntax_picker(workspace, if from == SymbolSource.Syntax { "Syntax tree is not available on this buffer" }
+                                 else { "No language server supporting document symbols or syntax info available" });
+    } else if providers.len > 0 && workspace {
         cancel_symbol_query();
-        syntax_picker(name == "lsp_or_syntax_workspace_symbol_picker",
-                      "No language server supporting document symbols or syntax info available");
-    } else if method == req::DocumentSymbolRequest {
-        status("No configured language server supports document symbols", event::Severity.Error);
-    } else if method == req::WorkspaceSymbolRequest {
-        status("No configured language server supports workspace symbols", event::Severity.Error);
+        start_workspace_symbols();
     } else {
-        var message: u8[>..] = [];
-        format(message, "No configured language server supports ", lsp::feature(method));
-        status(message, event::Severity.Error);
+        ask_servers(method, if workspace { "No configured language server supports workspace symbols" }
+                            else { "No configured language server supports document symbols" }, cursor, start, end);
     }
-    true
+}
+
+fn rename(name: const u8[:], cursor: i64, start: i64, end: i64) {
+    if rename_target.provider > 0 { submit_rename(name, cursor, start, end); }
+    else if name.len == 0 { status("Expected new symbol name"); }
+    else { ask_servers(req::Rename, "No configured language server supports rename-symbol", cursor, start, end, name); }
 }

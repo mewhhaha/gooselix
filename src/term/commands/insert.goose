@@ -388,10 +388,14 @@ fn backspace(e: Editor&) {
     normalize(e);
 }
 
-fn delete_in_insert(e: Editor&, cmd: const u8[:], repeated: bool = false) {
+fn deletes_ahead(target: keys::Deletion) -> bool {
+    match target { NextChar, NextWord, LineEnd => true, PreviousWord, LineStart => false }
+}
+
+fn delete_in_insert(e: Editor&, target: keys::Deletion, repeated: bool = false) {
     var t = hx::Transaction {};
-    let forward = cmd == "delete_char_forward" || cmd == "delete_word_forward" || cmd == "kill_to_line_end";
-    let word = cmd == "delete_word_backward" || cmd == "delete_word_forward";
+    let forward = deletes_ahead(target);
+    let word = target == keys::Deletion.PreviousWord || target == keys::Deletion.NextWord;
     let count = count(e);
     // Keep an unnormalized motion for every original cursor. Adjacent
     // deletions may overlap, but each still moves its own selection.
@@ -400,7 +404,7 @@ fn delete_in_insert(e: Editor&, cmd: const u8[:], repeated: bool = false) {
         if word {
             destinations.append(e.ranges);
             hx::move_words(active_text(e),destinations,count,forward,forward,hx::WORD,false);
-        } else if cmd == "delete_char_forward" && count > 1 {
+        } else if target == keys::Deletion.NextChar && count > 1 {
             destinations.append(e.ranges);
             hx::move_ranges_horizontally(active_text(e),destinations,count,false);
         }
@@ -412,21 +416,28 @@ fn delete_in_insert(e: Editor&, cmd: const u8[:], repeated: bool = false) {
         let pos = hx::cursor(active_text(e),r,true);
         var left = pos;
         var right = pos;
-        if cmd == "kill_to_line_start" {
-            if hx::seek_line(active_text(e),line,pos,e.docs[e.doc].revision) {
-                first = hx::skip_space(active_text(e),line.start,line.end);
-            }
-            let start = line.start;
-            left = if pos == start { hx::prev_grapheme(active_text(e),start) } else if first < pos { first } else { start };
-        } else if cmd == "kill_to_line_end" {
-            let _ = hx::seek_line(active_text(e),line,pos,e.docs[e.doc].revision);
-            right = if line.end == pos { min(active_text(e).len,line.lf+1) } else { line.end };
-        } else if word {
-            let dest = if destinations.len > 0 { destinations[i] }
-                       else { hx::move_word(active_text(e),r,count,forward,forward,hx::WORD,false) };
-            if forward { right = hx::hi(dest); } else { left = min(pos,hx::lo(dest)); }
-        } else if destinations.len > 0 { right = destinations[i].head; }
-        else { right = hx::offset_graphemes(active_text(e),pos,count,true); }
+        match target {
+            LineStart => {
+                if hx::seek_line(active_text(e),line,pos,e.docs[e.doc].revision) {
+                    first = hx::skip_space(active_text(e),line.start,line.end);
+                }
+                left = if pos == line.start { hx::prev_grapheme(active_text(e),pos) }
+                       else if first < pos { first } else { line.start };
+            },
+            LineEnd => {
+                let _ = hx::seek_line(active_text(e),line,pos,e.docs[e.doc].revision);
+                right = if line.end == pos { min(active_text(e).len,line.lf+1) } else { line.end };
+            },
+            PreviousWord, NextWord => {
+                let dest = if destinations.len > 0 { destinations[i] }
+                           else { hx::move_word(active_text(e),r,count,forward,forward,hx::WORD,false) };
+                if forward { right = hx::hi(dest); } else { left = min(pos,hx::lo(dest)); }
+            },
+            NextChar => {
+                right = if destinations.len > 0 { destinations[i].head }
+                        else { hx::offset_graphemes(active_text(e),pos,count,true) };
+            },
+        }
         hx::delete(t,left,right);
         if forward && r.head > r.anchor {
             // A grouped append-mode Delete reaches the character after
@@ -459,37 +470,64 @@ fn tab_jumps(e: const Editor&) -> bool {
     return false;
 }
 
-fn insert_command(e: Editor&, cmd: const u8[:], tabs: i64 = 1) -> bool {
-    // A mapped sequence can leave and re-enter Insert on one key.
-    // The dispatcher commits history using the final mode of the event.
-    if cmd == "normal_mode" { normal_mode(e,false); }
-    else if cmd == "insert_mode" || cmd == "append_mode" { insert_mode(e,cmd == "append_mode"); }
-    else if cmd == "insert_at_line_start" || cmd == "insert_at_line_end" { insert_with_indent(e,cmd == "insert_at_line_end"); }
-    else if cmd == "open_below" || cmd == "open_above" { open_lines(e,cmd == "open_below",true); }
-    else if cmd == "add_newline_above" || cmd == "add_newline_below" { add_newline(e,cmd == "add_newline_below"); }
-    else if cmd == "commit_undo_checkpoint" { checkpoint(e); }
-    else if cmd == "delete_char_backward" { backspace(e); }
-    else if cmd == "delete_char_forward" || cmd == "delete_word_backward" || cmd == "delete_word_forward" ||
-            cmd == "kill_to_line_start" || cmd == "kill_to_line_end" { delete_in_insert(e,cmd); }
-    else if cmd == "insert_newline" || cmd == "smart_tab" || cmd == "insert_tab" || cmd == "indent" || cmd == "unindent" {
-        var t = hx::Transaction {};
-        t.budget = edit_budget(e,cmd != "insert_newline");
-        if cmd == "insert_newline" { refresh_pairs(e,-1); }
-        let doc .= e.docs[e.doc];
-        if cmd == "insert_newline" {
-            let tokens = if e.config.continue_comments { comment_tokens(doc) } else { "" };
-            hx::insert_newline(active_text(e),e.ranges,eol(doc),doc.indent,doc.tab_width,
-                            has_syntax(doc),tokens,e.pairs,t,e.config.indent_heuristic,e.config.continue_comments,doc.revision,true);
-            // Selection::new merges overlaps in the computed coordinates
-            // before ensure_invariants clips the endpoints to EOF.
-            t.primary = e.primary;
-            hx::normalize(t.selection,t.primary);
-        } else if cmd == "indent" || cmd == "unindent" {
-            hx::indent_lines(active_text(e),e.ranges,if cmd == "indent" { count(e) } else { -count(e) },
-                             doc.indent,doc.tab_width,t);
-            if e.mode == Mode.Select { e.mode = Mode.Normal; }
-        } else { hx::insert_tab(active_text(e),e.ranges,tabs,doc.indent,t,true); }
-        let _ = apply(e,t);
-    } else { return false; }
-    return true;
+fn insert_newline(e: Editor&) {
+    var t = hx::Transaction {};
+    t.budget = edit_budget(e,false);
+    refresh_pairs(e,-1);
+    let doc .= e.docs[e.doc];
+    let tokens = if e.config.continue_comments { comment_tokens(doc) } else { "" };
+    hx::insert_newline(active_text(e),e.ranges,eol(doc),doc.indent,doc.tab_width,has_syntax(doc),tokens,e.pairs,t,
+                       e.config.indent_heuristic,e.config.continue_comments,doc.revision,true);
+    // Selection::new merges overlaps in the computed coordinates
+    // before ensure_invariants clips the endpoints to EOF.
+    t.primary = e.primary;
+    hx::normalize(t.selection,t.primary);
+    let _ = apply(e,t);
+}
+
+fn insert_tab(e: Editor&, n: i64 = 1) {
+    var t = hx::Transaction {};
+    t.budget = edit_budget(e,true);
+    hx::insert_tab(active_text(e),e.ranges,n,e.docs[e.doc].indent,t,true);
+    let _ = apply(e,t);
+}
+
+fn indent_selections(e: Editor&, n: i64) {
+    var t = hx::Transaction {};
+    t.budget = edit_budget(e,true);
+    let doc .= e.docs[e.doc];
+    hx::indent_lines(active_text(e),e.ranges,n,doc.indent,doc.tab_width,t);
+    exit_select(e);
+    let _ = apply(e,t);
+}
+
+// A snippet takes the key first, then the parent syntax node. Only leading
+// whitespace gets a tab.
+fn smart_tab(e: Editor&) {
+    if !tab_jumps(e) { insert_tab(e); return; }
+    if snippet::running(svc::active) { request(e,Request.Ask { svc::Command.GotoTabstop { forward: true } }); return; }
+    let motion = keys::Syntax.ParentNode { end: true, .. };
+    syntax_command(e,motion);
+    remember(e,keys::Command.Syntax { motion },-1);
+}
+
+// A mapped sequence can leave and re-enter Insert on one key. The
+// dispatcher commits history using the final mode of the event.
+fn insert_command(e: Editor&, command: keys::Insert) {
+    match command {
+        NormalMode => { normal_mode(e,false); },
+        Before => { insert_mode(e,false); },
+        After => { insert_mode(e,true); },
+        LineStart => { insert_with_indent(e,false); },
+        LineEnd => { insert_with_indent(e,true); },
+        OpenBelow => { open_lines(e,true,true); },
+        OpenAbove => { open_lines(e,false,true); },
+        Newline c => { add_newline(e,c.below); },
+        Checkpoint => { checkpoint(e); },
+        Backspace => { backspace(e); },
+        Delete c => { delete_in_insert(e,c.target); },
+        LineBreak => { insert_newline(e); },
+        Tab => { insert_tab(e); },
+        SmartTab => { smart_tab(e); },
+    }
 }

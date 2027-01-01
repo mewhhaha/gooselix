@@ -5,6 +5,10 @@ namespace tui;
 import std;
 import view.graphics;
 
+// How a document opens, and which way a view looks for its neighbor.
+enum Split { Replace, Vertical, Horizontal }
+enum Direction { Left, Right, Up, Down }
+
 struct Node {
     view: bool = false,
     doc: i64 = 0,
@@ -149,12 +153,9 @@ fn cycle(t: const Tree&, forward: bool) -> i64 {
     id
 }
 
-fn neighbor(t: const Tree&, direction: const u8[:]) -> i64 {
-    if direction == "next" { return cycle(t, true); }
-    if direction == "prev" { return cycle(t, false); }
-    let vertical = direction == "left" || direction == "right";
-    if !vertical && direction != "up" && direction != "down" { return t.focus; }
-    let forward = direction == "right" || direction == "down";
+fn neighbor(t: const Tree&, direction: Direction) -> i64 {
+    let vertical = direction == Direction.Left || direction == Direction.Right;
+    let forward = direction == Direction.Right || direction == Direction.Down;
     var id = t.focus;
     while id != 0 {
         let parent = t.nodes[id].parent;

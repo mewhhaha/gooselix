@@ -38,7 +38,7 @@ fn comment_language(text: const u8[:], pos: i64, document: i64, revision: i64 = 
     return document;
 }
 
-fn toggle_comments(text: const u8[:], ranges: const Range[:], primary: i64, cmd: const u8[:],
+fn toggle_comments(text: const u8[:], ranges: const Range[:], primary: i64, kind: CommentKind,
                    language: i64, t: Transaction&, revision: i64 = -1) {
     let pos = cursor(text,ranges[primary]);
     let id = comment_language(text,pos,language,revision);
@@ -48,7 +48,7 @@ fn toggle_comments(text: const u8[:], ranges: const Range[:], primary: i64, cmd:
         line: if matched { found } else { lang.comment }, has_line: lang.comment_tokens.len > 0,
         blocks: lang.block_tokens, has_blocks: lang.has_blocks
     };
-    comment_command(text,ranges,cmd,style,t);
+    comment_command(text,ranges,kind,style,t);
 }
 
 // Unlike comment toggling, J resolves the layer at the first byte of

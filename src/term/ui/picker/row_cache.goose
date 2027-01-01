@@ -7,17 +7,16 @@ import core.fuzzy;
 import tui.buffer;
 import tui.text;
 
-fn prepare_rows(cache: RowCache&, title: const u8[:], pattern: const u8[:],
+fn prepare_rows(cache: RowCache&, table: pick::Table, pattern: const u8[:],
                 paths: bool, visible: i64, columns: i64 = 1) {
     // When the whole page cannot fit, a sequential repaint would evict
     // every entry just before reading it. Render that page directly.
-    cache.enabled = title.len <= cache.title.cap && pattern.len <= cache.pattern.cap &&
+    cache.enabled = pattern.len <= cache.pattern.cap &&
                     visible*columns <= MAX_ROW_ENTRIES && columns >= 1;
     if !cache.enabled { return; }
-    if title != cache.title || paths != cache.paths || columns != cache.columns {
+    if table != cache.table || paths != cache.paths || columns != cache.columns {
         cache.entries.clear();
-        cache.title.clear();
-        cache.title.append(title);
+        cache.table = table;
         cache.paths = paths;
         cache.columns = columns;
     }

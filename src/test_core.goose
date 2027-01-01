@@ -341,7 +341,7 @@ fn check_comment(original: const u8[:], token: const u8[:], expected: const u8[:
     assert(s == expected);
 }
 
-fn check_comment_command(initial: const u8[:], cmd: const u8[:], line: const u8[:],
+fn check_comment_command(initial: const u8[:], kind: hx::CommentKind, line: const u8[:],
                          left: const u8[:], right: const u8[:], expected: const u8[:]) {
     var t = hx::Transaction {};
     var text: u8[>..] = [];
@@ -353,7 +353,7 @@ fn check_comment_command(initial: const u8[:], cmd: const u8[:], line: const u8[
         if left == "/*" { blocks.append("/**\xff*/\xff"); }
     }
     let style = hx::CommentStyle { line:line,has_line:line.len > 0,blocks:blocks,has_blocks:blocks.len > 0 };
-    hx::comment_command(text,[hx::range(0,text.len)],cmd,style,t);
+    hx::comment_command(text,[hx::range(0,text.len)],kind,style,t);
     assert(hx::prepare(t,text.len));
     hx::apply_text(text,t);
     assert(text == expected);
@@ -417,13 +417,13 @@ fn comment_budget_tests() {
 fn comment_tests() {
     join_tests();
     comment_budget_tests();
-    check_comment_command("/* one */\n/** two */","toggle_comments","//","/*","*/","one\ntwo");
-    check_comment_command("/* one\n   two */","toggle_comments","//","/*","*/","one\n   two");
-    check_comment_command("one\n   two","toggle_comments","","<!--","-->","<!-- one -->\n   <!-- two -->");
-    check_comment_command("one\n   two","toggle_line_comments","","<!--","-->","<!-- one -->\n   <!-- two -->");
-    check_comment_command("one\n   two","toggle_block_comments","#","","","# one\n#    two");
-    check_comment_command("one\n   two","toggle_block_comments","//","/*","*/","/* one\n   two */");
-    check_comment_command("x","toggle_comments","","","","# x");
+    check_comment_command("/* one */\n/** two */",hx::CommentKind.Any,"//","/*","*/","one\ntwo");
+    check_comment_command("/* one\n   two */",hx::CommentKind.Any,"//","/*","*/","one\n   two");
+    check_comment_command("one\n   two",hx::CommentKind.Any,"","<!--","-->","<!-- one -->\n   <!-- two -->");
+    check_comment_command("one\n   two",hx::CommentKind.Line,"","<!--","-->","<!-- one -->\n   <!-- two -->");
+    check_comment_command("one\n   two",hx::CommentKind.Block,"#","","","# one\n#    two");
+    check_comment_command("one\n   two",hx::CommentKind.Block,"//","/*","*/","/* one\n   two */");
+    check_comment_command("x",hx::CommentKind.Any,"","","","# x");
     check_comment("  1\n\n  2\n  3", "", "  # 1\n\n  # 2\n  # 3");
     check_comment("  # 1\n\n  # 2\n  # 3", "", "  1\n\n  2\n  3");
     check_comment("// a\n  // b", "//", "a\n  b");

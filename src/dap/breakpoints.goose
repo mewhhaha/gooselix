@@ -31,20 +31,20 @@ fn ensure_source(file: const u8[:]) -> i64 {
 }
 
 struct BreakpointPrompt {
-    source: i64 = -1, line: i64 = -1, id: u64 = 0, has_id: bool = false, condition: bool = false,
+    source: i64 = -1, line: i64 = -1, id: u64 = 0, has_id: bool = false, text: BreakpointText = BreakpointText.Condition,
 }
 var editing = BreakpointPrompt {};
 
-fn prepare_breakpoint(condition: bool, cursor: i64) {
+fn prepare_breakpoint(text: BreakpointText, cursor: i64) {
     editing = BreakpointPrompt {};
     let source = find_source(svc::buffer.path);
     let line = hx::line_number(svc::snapshot_text(), cursor);
     let index = find_point(source, line);
     if index < 0 { return; }
     let point = points.entries[index];
-    editing = BreakpointPrompt { source, line, point.id, point.has_id, condition };
-    svc::result.prompt_kind.append(if condition { "dap_edit_condition" } else { "dap_edit_log" });
-    svc::result.prompt.append(field(points.data, if condition { point.condition } else { point.log }));
+    editing = BreakpointPrompt { source, line, point.id, point.has_id, text };
+    svc::result.ask = svc::Ask.Value { svc::Command.Debug { Command.EditBreakpoint { text } } };
+    svc::result.prompt.append(field(points.data, breakpoint_text(point, text)));
     event::request_redraw(svc::redraw);
 }
 
@@ -239,28 +239,52 @@ fn breakpoint_event(body: json::WireNode?) {
     }
 }
 
-fn replace_text(index: i64, condition: bool, text: Field) -> Field {
+fn breakpoint_text(point: Breakpoint, kind: BreakpointText) -> Field {
+    match kind { Condition => point.condition, LogMessage => point.log }
+}
+
+fn replace_text(index: i64, kind: BreakpointText, text: Field) -> Field {
     let entry .= points.entries[index];
-    let previous = if condition { entry.condition } else { entry.log };
-    if condition { entry.condition = text; } else { entry.log = text; }
+    let previous = breakpoint_text(entry, kind);
+    match kind {
+        Condition => { entry.condition = text; },
+        LogMessage => { entry.log = text; },
+    }
     previous
 }
 
-fn edit_breakpoint(name: const u8[:], arg: const u8[:], cursor: i64) {
-    let toggle = name == "dap_toggle_breakpoint";
-    let condition = name == "dap_edit_condition";
+fn breakpoint_changed(source: i64) {
+    points.sources[source].revision++;
+    event::request_redraw(svc::redraw);
+}
+
+fn has_path() -> bool {
+    if svc::buffer.path.len > 0 { return true; }
+    svc::status("Can't set breakpoint: document has no path", event::Severity.Error);
+    false
+}
+
+// The point stays even if the adapter cannot accept the list.
+fn toggle_breakpoint(cursor: i64) {
+    editing = BreakpointPrompt {};
+    if !has_path() { return; }
+    let line = hx::line_number(svc::snapshot_text(), cursor);
+    let source = ensure_source(svc::buffer.path);
+    let index = find_point(source, line);
+    if index < 0 { points.entries.push(Breakpoint { source: source, line: line as u64, .. }); }
+    else { remove_point(index); }
+    breakpoint_changed(source);
+    if commandable() { let _ = set_breakpoints(source); }
+}
+
+fn edit_breakpoint(kind: BreakpointText, arg: const u8[:], cursor: i64) {
     let target = editing;
     editing = BreakpointPrompt {};
-    let prepared = !toggle && target.source >= 0 && target.condition == condition;
-    if !prepared && svc::buffer.path.len == 0 {
-        svc::status("Can't set breakpoint: document has no path", event::Severity.Error);
-        return;
-    }
+    let prepared = target.source >= 0 && target.text == kind;
+    if !prepared && !has_path() { return; }
     let line = if prepared { target.line } else { hx::line_number(svc::snapshot_text(), cursor) };
     let source = if prepared { target.source } else { ensure_source(svc::buffer.path) };
-    let online = commandable();
     var index = -1;
-    var previous = Field {};
     if prepared && target.has_id {
         // The adapter may relocate or remove the breakpoint while the
         // prompt is open. Never edit a new point at the old coordinates.
@@ -268,27 +292,20 @@ fn edit_breakpoint(name: const u8[:], arg: const u8[:], cursor: i64) {
             if point.source == source && point.has_id && point.id == target.id { index = i; break; }
         }
     } else { index = find_point(source, line); }
-    if toggle {
-        if index < 0 { points.entries.push(Breakpoint { source: source, line: line as u64, .. }); }
-        else { remove_point(index); }
-    } else {
-        if index < 0 {
-            if prepared { svc::status("Breakpoint was removed while editing", event::Severity.Error); }
-            return;
-        }
-        previous = replace_text(index, condition, store(points.data, arg));
+    if index < 0 {
+        if prepared { svc::status("Breakpoint was removed while editing", event::Severity.Error); }
+        return;
     }
-    points.sources[source].revision++;
-    event::request_redraw(svc::redraw);
-    // Toggling a point survives a list that the adapter cannot accept.
-    if online && !set_breakpoints(source) && !toggle { let _ = replace_text(index, condition, previous); }
+    let previous = replace_text(index, kind, store(points.data, arg));
+    breakpoint_changed(source);
+    if commandable() && !set_breakpoints(source) { let _ = replace_text(index, kind, previous); }
 }
 
-fn breakpoint_value(condition: bool, cursor: i64) -> const u8[:] {
+fn breakpoint_value(text: BreakpointText, cursor: i64) -> const u8[:] {
     let source = find_source(svc::buffer.path);
     let line = hx::line_number(svc::snapshot_text(), cursor);
     let index = find_point(source, line);
     if index < 0 { return ""; }
     let entry = points.entries[index];
-    return field(points.data, if condition { entry.condition } else { entry.log });
+    return field(points.data, if text == BreakpointText.Condition { entry.condition } else { entry.log });
 }

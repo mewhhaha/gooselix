@@ -378,6 +378,7 @@ fn copy_settings(c: editor::Config&, src: const editor::Config&) {
     c.theme.clear(); c.theme.append(src.theme);
     copy_paths(c,src);
     c.bindings.clear(); c.bindings.append(src.bindings);
+    c.steps.clear(); c.steps.append(src.steps);
     c.commands.clear(); c.commands.append(src.commands);
     c.pairs.clear(); c.pairs.append(src.pairs);
     c.auto_pairs = src.auto_pairs;

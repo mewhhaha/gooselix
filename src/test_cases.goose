@@ -47,7 +47,7 @@ fn fixture(s: const u8[:]) {
     }
     var binding .= rpc::first(json::member(root,"bindings"));
     while binding {
-        assert(keys::bind(cfg,"insert","",binding.key,rpc::text(binding)));
+        assert(keys::bind(cfg,editor::Mode.Insert,"",binding.key,rpc::text(binding)));
         binding .= binding.next;
     }
     var e = editor::Editor { config:cfg, history:history, registers:registers, headless:true, .. };

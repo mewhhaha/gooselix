@@ -9,6 +9,7 @@ import lsp.file_requests;
 import lsp.save_notifications;
 import vcs.service;
 import dap.lib;
+import term.commands.command;
 
 fn lsp_options(snippets: bool = true, include_declaration: bool = true, highlight: bool = false,
                display_messages: bool = true, display_progress: bool = false, hint_limit: i64 = 0) {
@@ -310,22 +311,63 @@ fn stop() {
     dismiss();
 }
 
-fn command(name: const u8[:], arg: const u8[:], cursor: i64, start: i64, end: i64) -> bool {
-    if name == "goto_next_tabstop" || name == "goto_prev_tabstop" {
-        if !tabstop(name == "goto_next_tabstop", cursor) {
-            status("no snippet is currently active", event::Severity.Error);
-        }
-        return true;
+fn command(command: Command, arg: const u8[:], cursor: i64, start: i64, end: i64) {
+    let at = clamp(cursor, 0, buffer.length);
+    let from = clamp(start, 0, buffer.length);
+    let to = clamp(end, 0, buffer.length);
+    match command {
+        Goto g => { goto_place(g.place, at, from, to); },
+        References => { ask_servers(lsp_request::References, "No references found.", at, from, to); },
+        SelectReferences => {
+            ask_servers(lsp_request::DocumentHighlightRequest,
+                        "No configured language server supports document-highlight", at, from, to);
+        },
+        Hover => { ask_servers(lsp_request::HoverRequest, "No configured language server supports hover", at, from, to); },
+        SignatureHelp => {
+            ask_servers(lsp_request::SignatureHelpRequest,
+                        "No configured language server supports signature-help", at, from, to);
+        },
+        Complete c => { request_completion(at, from, to, c.auto); },
+        CodeAction => {
+            ask_servers(lsp_request::CodeActionRequest,
+                        "No configured language server supports code actions", at, from, to);
+        },
+        Format => {
+            ask_servers(lsp_request::Formatting,
+                "'format': A formatter isn't available, and no language server provides formatting capabilities",
+                at, from, to);
+        },
+        FormatSelection => {
+            if buffer.ranges.len > 1 {
+                status("format_selections only supports a single selection for now", event::Severity.Error);
+            } else {
+                ask_servers(lsp_request::RangeFormatting,
+                            "No configured language server supports range formatting", at, from, to);
+            }
+        },
+        PrepareRename => {
+            if !prepare_rename(at, from, to) {
+                status("No configured language server supports symbol renaming", event::Severity.Error);
+            }
+        },
+        Rename => { rename(arg, at, from, to); },
+        Symbols s => { symbol_picker(s.workspace, s.from, at, from, to); },
+        // A scratch buffer has no URI to look up.
+        Diagnostics d => { if d.workspace || buffer.path.len > 0 { diagnostic_picker(d.workspace); } },
+        GotoDiagnostic g => { goto_diagnostic(g.step, cursor); },
+        YankDiagnostic => { yank_diagnostic(arg, start, end); },
+        GotoChange g => { goto_change(g.step, cursor); },
+        SelectChange => { select_changes(start, end); },
+        ResetChange => { reset_change(start, end); },
+        ChangedFiles => { changed_file_picker(); },
+        GotoTabstop t => {
+            if !tabstop(t.forward, cursor) { status("no snippet is currently active", event::Severity.Error); }
+        },
+        WorkspaceCommand => { workspace_commands(arg); },
+        RestartServers => { restart_named_servers(arg); },
+        StopServers => { stop_named_servers(arg); },
+        Debug d => { dap::command(d.command, arg, cursor); },
     }
-    if name == "yank-diagnostic" { yank_diagnostic(arg, start, end); return true; }
-    if dap::command(name, arg, cursor) { return true; }
-    if git_command(name, cursor, start, end) || diagnostic_motion(name, cursor) { return true; }
-    var method: u8[>..] = [];
-    method.append(name);
-    var value: u8[>..] = [];
-    value.append(arg);
-    language_command(method, value, clamp(cursor, 0, buffer.length),
-                     clamp(start, 0, buffer.length), clamp(end, 0, buffer.length))
 }
 
 fn accept(index: i64, budget: hx::EditBudget = hx::EditBudget {}) {

@@ -29,6 +29,11 @@ fn mode_name(mode: Mode) -> const u8[:] {
     }
 }
 
+fn mode_named(name: const u8[:]) -> Mode, bool {
+    for mode in [Mode.Normal,Mode.Select,Mode.Insert] { if mode_name(mode) == name { return mode, true; } }
+    return Mode.Normal, false;
+}
+
 var text_pool = slice_pool<u8> {};
 var range_pool = slice_pool<hx::Range> {};
 

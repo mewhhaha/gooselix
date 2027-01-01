@@ -7,7 +7,7 @@ import view.encoding;
 import term.ui.picker.handlers;
 
 fn tag_menu(workspace: bool, refresh: bool) {
-    begin_menu(if workspace { "Syntax workspace symbols" } else { "Syntax symbols" }, buffer.version);
+    begin_menu(if workspace { pick::Table.SyntaxWorkspaceSymbols } else { pick::Table.SyntaxSymbols }, buffer.version);
     result.dynamic_symbols = workspace;
     result.refresh_menu = refresh;
     result.preview = true;

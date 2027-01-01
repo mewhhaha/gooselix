@@ -142,31 +142,31 @@ fn test_tree() {
     // Reproduce helix-view/src/tree.rs's directional navigation examples.
     // | L0 | L2 |    |
     // |    L1   | R0 |
-    assert(tui::neighbor(t, "left") == l0);
-    assert(tui::neighbor(t, "right") == r0);
-    assert(tui::neighbor(t, "down") == l1);
-    assert(tui::neighbor(t, "up") == l2);
-    assert(tui::neighbor(t, "next") == l1);
-    assert(tui::neighbor(t, "prev") == l0);
+    assert(tui::neighbor(t, tui::Direction.Left) == l0);
+    assert(tui::neighbor(t, tui::Direction.Right) == r0);
+    assert(tui::neighbor(t, tui::Direction.Down) == l1);
+    assert(tui::neighbor(t, tui::Direction.Up) == l2);
+    assert(tui::cycle(t, true) == l1);
+    assert(tui::cycle(t, false) == l0);
     t.focus = r0;
-    assert(tui::neighbor(t, "left") == l2);
-    assert(tui::neighbor(t, "next") == l0);
+    assert(tui::neighbor(t, tui::Direction.Left) == l2);
+    assert(tui::cycle(t, true) == l0);
     t.focus = l0;
-    assert(tui::neighbor(t, "prev") == r0);
+    assert(tui::cycle(t, false) == r0);
     tui::swap_views(t, l1);
     assert(t.focus == l0 && t.nodes[l0].doc == 11);
     assert(t.nodes[l1].vp.refresh == tui::ViewRefresh.Preserve);
-    assert(tui::neighbor(t, "up") == l1);
-    assert(tui::neighbor(t, "right") == r0);
+    assert(tui::neighbor(t, tui::Direction.Up) == l1);
+    assert(tui::neighbor(t, tui::Direction.Right) == r0);
     tui::swap_views(t, r0);
-    assert(tui::neighbor(t, "right") == l0);
-    assert(tui::neighbor(t, "down") == l0);
+    assert(tui::neighbor(t, tui::Direction.Right) == l0);
+    assert(tui::neighbor(t, tui::Direction.Down) == l0);
     assert(tui::view_at(t, 172, 20) == l0);
     t.focus = l2;
     tui::swap_views(t, l1);
-    assert(tui::neighbor(t, "right") == l1);
+    assert(tui::neighbor(t, tui::Direction.Right) == l1);
     tui::swap_views(t, l1);
-    assert(tui::neighbor(t, "left") == l1);
+    assert(tui::neighbor(t, tui::Direction.Left) == l1);
     tui::remove(t, l1);
     assert(t.nodes[r0].vp.refresh == tui::ViewRefresh.Ensure);
     tui::remove(t, l2);
@@ -305,8 +305,8 @@ fn test_input() {
     check_key("\x1b[<98;4;3M", "");
     check_key("\x1b[<128;4;3M", "");
     check_key("\x1b[<65;4;3M", "mouse-scroll-down:3:2");
-    let kind, x, y = tui::parse_mouse("mouse-drag:14:451");
-    assert(kind == "drag" && x == 14 && y == 451);
+    let event, ok = tui::parse_mouse("mouse-drag:14:451");
+    assert(ok && event.mouse == (tui::Mouse.Drag { tui::Button.Left }) && event.x == 14 && event.y == 451);
     check_key("🥭", "🥭");
     check_key("\x1b界", "A-界");
     check_key("\x1b[I", "focus");
@@ -519,12 +519,12 @@ fn test_help() {
     var f = tui::Frame {};
     var out: u8[>..] = [];
     tui::begin_frame(f,96,16,"default");
-    tui::key_info(f,"normal","z");
+    tui::key_info(f,editor::Mode.Normal,"z");
     tui::snapshot(f,f.bounds,out);
     assert(find(out,"┌View─") >= 0 && find(out,"up, k") >= 0 && find(out,"c, z") >= 0);
 
     tui::begin_frame(f,96,16,"default");
-    tui::key_info(f,"select","g");
+    tui::key_info(f,editor::Mode.Select,"g");
     out.clear();
     tui::snapshot(f,f.bounds,out);
     assert(find(out,"Extend to column") > 0 && find(out,"Extend to column") < find(out,"Goto files/URLs"));
@@ -535,17 +535,17 @@ fn test_help() {
     assert(out == "s");
 
     var config = editor::Config {};
-    assert(keys::bind(config,"normal","m","A--","@abc"));
-    assert(keys::bind(config,"normal","m","s","no_op"));
-    assert(keys::bind(config,"normal","m","f","move_char_left"));
-    assert(keys::bind(config,"normal","m","left","move_char_left"));
-    assert(keys::bind(config,"normal","m","h","move_char_right"));
-    assert(keys::bind(config,"normal","m","h","move_char_left"));
-    assert(keys::bind(config,"normal","m","g",":q"));
-    assert(keys::bind(config,"normal","m","j","move_line_down\0move_char_left"));
-    assert(keys::bind(config,"normal","m","q",":e test.md"));
+    assert(keys::bind(config,editor::Mode.Normal,"m","A--","@abc"));
+    assert(keys::bind(config,editor::Mode.Normal,"m","s","no_op"));
+    assert(keys::bind(config,editor::Mode.Normal,"m","f","move_char_left"));
+    assert(keys::bind(config,editor::Mode.Normal,"m","left","move_char_left"));
+    assert(keys::bind(config,editor::Mode.Normal,"m","h","move_char_right"));
+    assert(keys::bind(config,editor::Mode.Normal,"m","h","move_char_left"));
+    assert(keys::bind(config,editor::Mode.Normal,"m","g",":q"));
+    assert(keys::bind(config,editor::Mode.Normal,"m","j","move_line_down\0move_char_left"));
+    assert(keys::bind(config,editor::Mode.Normal,"m","q",":e test.md"));
     tui::begin_frame(f,96,20,"default");
-    tui::key_info(f,"normal","m",config);
+    tui::key_info(f,editor::Mode.Normal,"m",config);
     out.clear();
     tui::snapshot(f,f.bounds,out);
     assert(find(out,"Surround add") < 0 && find(out,"Move right") < 0);
@@ -554,15 +554,15 @@ fn test_help() {
     assert(find(out,"A-minus") >= 0 && find(out,"@abc") >= 0 && find(out,"[Multiple commands]") >= 0);
     assert(find(out,"A-minus") < find(out,"left, f, h") && find(out,"[Multiple commands]") < find(out,":open"));
 
-    assert(keys::bind(config,"normal","j","界","move_char_left"));
+    assert(keys::bind(config,editor::Mode.Normal,"j","界","move_char_left"));
     tui::begin_frame(f,35,10,"default");
-    tui::key_info(f,"normal","j",config);
+    tui::key_info(f,editor::Mode.Normal,"j",config);
     out.clear();
     tui::snapshot(f,tui::rect(17,6,18,1),out);
     assert(out == "│ 界   Move left │");
-    assert(keys::bind(config,"normal","j","界","no_op"));
+    assert(keys::bind(config,editor::Mode.Normal,"j","界","no_op"));
     tui::begin_frame(f,35,10,"default");
-    tui::key_info(f,"normal","j",config);
+    tui::key_info(f,editor::Mode.Normal,"j",config);
     out.clear();
     tui::snapshot(f,tui::rect(31,5,4,3),out);
     assert(out == "┌──┐\n│  │\n└──┘");
@@ -574,14 +574,14 @@ fn test_help() {
     assert(reg::write(registers,'a',values));
     assert(reg::set(registers,'b',""));
     tui::begin_frame(f,96,16,"default");
-    tui::pending_info(f,"select_register",-1,registers);
+    tui::pending_info(f,keys::Waiting.SelectRegister,-1,registers);
     out.clear();
     tui::snapshot(f,f.bounds,out);
     assert(find(out,"a  value") >= 0 && find(out,"b  <empty>") >= 0);
     assert(find(out,"next") < 0 && find(out,"second") < 0 && find(out,"<selection contents>") >= 0);
     assert(reg::set(registers,0x6f22,"wide"));
     tui::begin_frame(f,96,16,"default");
-    tui::pending_info(f,"select_register",-1,registers);
+    tui::pending_info(f,keys::Waiting.SelectRegister,-1,registers);
     out.clear();
     tui::snapshot(f,f.bounds,out);
     assert(find(out,"漢   wide") >= 0 && find(out,"a   value") >= 0);
@@ -589,13 +589,13 @@ fn test_help() {
     reg::clear(registers,-1);
 
     tui::begin_frame(f,96,16,"default");
-    tui::pending_info(f,"select_textobject_around",-1,registers);
+    tui::pending_info(f,keys::Waiting.Textobject { around: true },-1,registers);
     out.clear();
     tui::snapshot(f,f.bounds,out);
     assert(find(out,"┌Match around") >= 0 && find(out,"Closest surrounding pair") >= 0);
     for pass in 2 {
         tui::begin_frame(f,96,16,"default");
-        tui::pending_info(f,"surround_replace",pass-1,registers);
+        tui::pending_info(f,keys::Waiting.ReplaceSurround,pass-1,registers);
         out.clear();
         tui::snapshot(f,f.bounds,out);
         assert((find(out,"Nearest matching pair") >= 0) == (pass == 0));
@@ -1186,7 +1186,7 @@ fn test_picker() {
     var f = tui::Frame {};
     var out: u8[>..] = [];
     tui::begin_frame(f,92,16,"default");
-    tui::picker(f,"Files","src","src/main.goose\nsrc/lib.goose",1,12,-1,"fn main() {}", "main.goose");
+    tui::picker(f,pick::Table.Files,"src","src/main.goose\nsrc/lib.goose",1,12,-1,"fn main() {}", "main.goose");
     tui::snapshot(f,f.bounds,out);
     assert(find(out,"2/12") >= 0);
     assert(find(out," > src/lib.goose") >= 0);
@@ -1195,7 +1195,7 @@ fn test_picker() {
     assert(f.cursor.x == 5 && f.cursor.y == 1);
     out.clear();
     tui::begin_frame(f,80,40,"default");
-    tui::key_info(f,"select","g");
+    tui::key_info(f,editor::Mode.Select,"g");
     tui::snapshot(f,f.bounds,out);
     assert(find(out,"Goto") >= 0 && find(out,"Extend to") >= 0);
     assert(tui::spinner(80) == "⣽" && tui::spinner(-1) == " ");
@@ -1231,9 +1231,9 @@ fn test_popup() {
     tui::set_cursor(f,70,21,tui::BAR);
     let a = tui::popup_area(f,100,10,false);
     assert(tui::bottom(a) == 21 && tui::right(a) <= 80);
-    tui::popup(f,"Documentation","cat\n- one\n- two\n[link](https://example.com)\n***\n```goose\nfn main()\n```");
+    tui::hover(f,"cat\n- one\n- two\n[link](https://example.com)\n***\n```goose\nfn main()\n```");
     tui::snapshot(f,f.bounds,out);
-    assert(find(out,"Documentation") >= 0 && find(out,"• one") >= 0);
+    assert(find(out,"• one") >= 0);
     assert(find(out,"link") >= 0 && find(out,"example.com") < 0);
     assert(find(out,"fn main()") >= 0);
     tui::begin_frame(f,40,14,"default");
@@ -1256,7 +1256,7 @@ fn test_popup() {
     tui::protocol.popup_border = previous;
     tui::begin_frame(f,70,14,"default");
     tui::set_cursor(f,52,10,tui::BAR);
-    tui::popup(f,"shell","  a\tb\n**literal**\n$HOME");
+    tui::shell_popup(f,"  a\tb\n**literal**\n$HOME",0);
     out.clear();
     tui::snapshot(f,f.popup_area,out);
     assert(f.popup_area.x == 2 && tui::bottom(f.popup_area) == 10);
@@ -1266,12 +1266,12 @@ fn test_popup() {
     for y,i in [10,9,9] {
         tui::begin_frame(f,70,14,"default");
         tui::set_cursor(f,15+i,y,tui::BAR);
-        tui::popup(f,"shell","  a\tb\n**literal**\n$HOME");
+        tui::shell_popup(f,"  a\tb\n**literal**\n$HOME",0);
         assert(f.popup_area.x == (if i == 0 { 2 } else { 16 }));
     }
     tui::begin_frame(f,30,9,"default");
     tui::set_cursor(f,15,0,tui::BAR);
-    tui::popup(f,"shell","one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine",3);
+    tui::shell_popup(f,"one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine",3);
     out.clear();
     tui::snapshot(f,f.popup_area,out);
     assert(f.popup_scrollable && f.popup_pages == 1 && f.popup_area.y == 1);
@@ -1279,9 +1279,9 @@ fn test_popup() {
     for width in 0..15 {
         for height in 0..10 {
             tui::begin_frame(f,width,height,"default");
-            tui::popup(f,"tiny","A long message\nwith lots of lines\nand words.");
-            tui::popup(f,"shell","raw\tspaces\nand words.");
-            tui::picker(f,"Pick","ab","a\nb\nc",0);
+            tui::hover(f,"A long message\nwith lots of lines\nand words.");
+            tui::shell_popup(f,"raw\tspaces\nand words.",0);
+            tui::picker(f,pick::Table.Menu,"ab","a\nb\nc",0);
             tui::completion(f,"abc\nxyz",1,"docs");
             tui::hover(f,"hi");
             tui::signature_help(f,"f()\n\nmore","","".len,1,1,3);
@@ -2899,7 +2899,7 @@ fn test_lsp_popups() {
         out.clear();
         tui::begin_frame(f,90,25,"default");
         tui::set_cursor(f,3,2,tui::BAR);
-        tui::popup(f,"Variables","▸ Locals\nfoo: text = **literal**\nbar = 42");
+        tui::text_popup(f,"▸ Locals\nfoo: text = **literal**\nbar = 42",tui::PopupKind.Variables);
         tui::snapshot(f,f.bounds,out);
         assert(find(out,"▸ Locals") >= 0 && find(out,"foo: text = **literal**") >= 0);
         assert(find(out,"bar = 42") >= 0 && find(out,"Variables") < 0);
@@ -2910,7 +2910,7 @@ fn test_lsp_popups() {
         out.clear();
         tui::begin_frame(f,90,25,"default");
         tui::set_cursor(f,5,3,tui::BAR);
-        tui::popup(f,"Invalid regex","error parsing pattern 0");
+        tui::text_popup(f,"error parsing pattern 0",tui::PopupKind.InvalidRegex);
         tui::snapshot(f,f.bounds,out);
         assert(find(out,"error parsing pattern 0") >= 0 && find(out,"Invalid regex") < 0);
         assert(f.popup_area.x == 5 && f.popup_area.y == 4 && f.popup_area.height == (if popup { 3 } else { 1 }));

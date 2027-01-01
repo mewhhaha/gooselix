@@ -50,6 +50,7 @@ fn snapshot_json(e: const Editor&, out: u8[>..]&, stream: bool = false) {
     }
     format(out,",\"buffers\":",buffers,",\"buffer_index\":",active);
     format(out,",\"views\":",e.tree.count,",\"register\":",e.register,",\"pending\":");
-    json::format_string(out,e.pending);
+    json::format_string(out,if e.pending == keys::Waiting.None { "" }
+                            else { keys::command_name(keys::Command.Wait { e.pending }) });
     out.append("}\n");
 }

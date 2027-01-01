@@ -427,7 +427,7 @@ fn completion_page(first: i64, end: i64, rows: u8[>..]&, styles: i64[>..]&) {
 }
 
 fn render_completions(cursor: i64, incremental: bool) {
-    begin_menu("Completions", buffer.version, true);
+    begin_menu(pick::Table.Menu, buffer.version, true);
     local_columns = [0;2];
     filter_version = buffer.version;
     filter_cursor = cursor;

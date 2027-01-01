@@ -10,6 +10,7 @@ import tui.backend.protocol;
 import term.ui.cursor_graphics;
 import view.theme;
 import tui.queries;
+import term.ui.picker.table;
 
 struct TextLine { start: i64, end: i64, width: i64 = 0 }
 
@@ -179,7 +180,7 @@ struct RowCell {
 
 struct RowCache {
     enabled: bool = false,
-    title: u8[..128] = "",
+    table: pick::Table = pick::Table.Files,
     pattern: u8[..4096] = "",
     paths: bool = false,
     generation: i64 = 0,
@@ -257,8 +258,7 @@ root struct Frame {
     menu_first: i64 = 0, menu_total: i64 = 0,
     menu_items: TextLine[>..] = [],
     menu_columns: i64[>..] = [],
-    picker_table: u8[..64] = "",
-    picker_columns: i64[>..] = [], picker_opened: i64 = 0,
+    picker_table: pick::Table = pick::Table.Files, picker_columns: i64[>..] = [], picker_opened: i64 = 0,
     picker_visible: bool = false,
     picker_rows: RowCache = RowCache {},
     theme: Theme = Theme {},

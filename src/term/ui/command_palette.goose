@@ -30,32 +30,25 @@ fn typed_action(index: i64) -> i64 {
     keys::COMMANDS.len+index
 }
 
-fn palette_binding(map: ReverseKeymap&, prefix: const u8[:], key: const u8[:], command: const u8[:]) {
-    if command.len == 0 || command == "no_op" || command[0] == '@' || find(command,"\0") >= 0 {
-        return;
+fn palette_action(config: const editor::Config&, step: keys::Step) -> i64 {
+    match step {
+        Command s => if s.command == keys::Command.NoOp { -1 } else { keys::static_id(keys::command_name(s.command)) },
+        Typed => {
+            let name,_,_ = cmdline::split_command(keys::step_text(config,step));
+            typed_action(keys::typed(name))
+        },
+        Macro => -1,
     }
-    var action = -1;
-    if command[0] == ':' {
-        let name,_,_ = cmdline::split_command(command[1..]);
-        let id = keys::typed(name);
-        if id >= 0 { action = typed_action(id); }
-    } else { action = keys::static_id(command); }
-    if action < 0 { return; }
+}
+
+fn palette_binding(map: ReverseKeymap&, prefix: const u8[:], key: const u8[:], action: i64) {
     let start = map.labels.len;
-    if prefix.len > 0 {
-        var p = 0;
-        for i in prefix.len+1 {
-            if i < prefix.len && prefix[i] != ' ' { continue; }
-            let part = prefix[p..i];
-            command_key(map.labels,part);
-            p = i+1;
-        }
-    }
+    for part in split(prefix,' ') { command_key(map.labels,part); }
     command_key(map.labels,key);
     map.bindings.push(PaletteBinding { action: action, start: start, end: map.labels.len });
 }
 
-fn palette_keys(mode: const u8[:], config: const editor::Config&, map: ReverseKeymap&) {
+fn palette_keys(mode: editor::Mode, config: const editor::Config&, map: ReverseKeymap&) {
     var pending: tui::MergedBinding[>..] = [];
     var children: tui::MergedBinding[>..] = [];
     var path: u8[>..] = [];
@@ -65,8 +58,12 @@ fn palette_keys(mode: const u8[:], config: const editor::Config&, map: ReverseKe
         let entry = pending.pop();
         let prefix = tui::binding_prefix(entry,config);
         let key = tui::binding_key(entry,config);
-        let action = tui::binding_action(entry,config);
-        if action.len > 0 { palette_binding(map,prefix,key,action); continue; }
+        let action,step = tui::binding_action(entry,config);
+        if action != keys::Action.Prefix {
+            let id = if action == keys::Action.Single { palette_action(config,step) } else { -1 };
+            if id >= 0 { palette_binding(map,prefix,key,id); }
+            continue;
+        }
         path.clear();
         if prefix.len > 0 { format(path,prefix," "); }
         path.append(key);
@@ -94,7 +91,7 @@ fn command_row(out: u8[>..]&, map: const ReverseKeymap&, id: i64, name: const u8
     for ch in doc { out.push(if ch == '\n' { '\r' } else { ch }); }
 }
 
-fn command_rows(mode: const u8[:], config: const editor::Config&, out: u8[>..]&) {
+fn command_rows(mode: editor::Mode, config: const editor::Config&, out: u8[>..]&) {
     var map = ReverseKeymap {};
     palette_keys(mode,config,map);
     out.clear();

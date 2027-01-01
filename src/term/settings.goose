@@ -2,11 +2,14 @@
 namespace editor;
 import view.graphics;
 import view.clipboard;
+import term.commands.command;
 
 struct Mapping {
-    mode: u8[..16] = "",
+    mode: Mode,
     prefix: u8[..192] = "",
     key: u8[..64] = "",
+    action: keys::Action,
+    // In Config.steps.
     first: i64,
     end: i64,
     replaces: bool = false,
@@ -23,7 +26,8 @@ root struct Config {
     config_file: u8[>..] = [],
     log_file: u8[>..] = [],
     bindings: Mapping[>..] = [],
-    commands: u8[>..] = [],
+    steps: keys::Step[>..] = [],
+    commands: u8[>..] = [], // the text of typed commands and macros
     pairs: u8[>..] = "default",
     auto_pairs: bool = true,
     has_smart_tab: bool = true,

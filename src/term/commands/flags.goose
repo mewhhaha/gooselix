@@ -14,3 +14,9 @@ let FLAGS: Flag[5] = [
     Flag { name: "insensitive", alias: "i", doc: "sort the ranges case-insensitively" },
     Flag { name: "reverse", alias: "r", doc: "sort ranges in reverse order" },
 ];
+
+const NO_FORMAT = 1;
+const NO_CODE_ACTIONS = 2;
+const SKIP_VISIBLE = 4;
+const INSENSITIVE = 8;
+const REVERSE = 16;

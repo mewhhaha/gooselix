@@ -19,7 +19,7 @@ root struct Args {
     tutor: bool = false,
     grammar: u8[>..] = [],
     strict: bool = false,
-    split: i64 = 0,
+    split: tui::Split = tui::Split.Replace,
     verbose: i64 = 0,
     config_given: bool = false, log_given: bool = false,
     config_file: u8[>..] = [],
@@ -112,8 +112,8 @@ fn parse(a: Args&, argv: u8[:][:]) -> bool {
                 continue;
             }
             if item == "--vsplit" || item == "--hsplit" {
-                if a.split != 0 { a.error.append("can only set a split once of a specific type"); return false; }
-                a.split = if item == "--vsplit" { 1 } else { 2 };
+                if a.split != tui::Split.Replace { a.error.append("can only set a split once of a specific type"); return false; }
+                a.split = if item == "--vsplit" { tui::Split.Vertical } else { tui::Split.Horizontal };
                 continue;
             }
             if item == "-g" || item == "--grammar" || item == "-w" || item == "--working-dir" ||

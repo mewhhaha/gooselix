@@ -24,6 +24,8 @@ import core.syntax.config;
 import core.auto_pairs;
 import loader.walk;
 import term.settings;
+import term.commands.command;
+import loader.workspace_trust;
 import term.ui.annotations;
 import view.document;
 import view.workspace;
@@ -36,6 +38,40 @@ import view.tree;
 import stdx.path;
 import stdx.write_job;
 import platform.linux;
+import lsp.command;
+import term.ui.picker.table;
+import tui.buffer;
+
+enum Paste { Before, After, Cursor, Replace }
+
+// What a shell command gets and where its output goes.
+enum ShellAction { Pipe, PipeTo, Insert, Append, Keep }
+
+enum Prompt {
+    None,
+    Command,
+    Search { forward: bool },
+    Filter { action: hx::RegexAction },
+    Shell { action: ShellAction },
+    Answer { command: svc::Command },
+}
+
+enum Picker { None, Files, Explorer, Search, Buffers, Jumps, Commands, Service }
+
+// How a picker opens the selected row.
+enum Accept { Wait, Here, Split { split: tui::Split }, Background }
+
+// Work for the services, done after the key that asked for it.
+enum Request {
+    None,
+    Accept { item: i64 },
+    Dismiss,
+    ReloadConfig,
+    Trust { change: trust::Change },
+    Inspect { what: keys::Inspection },
+    Ask { command: svc::Command },
+    Repeat { command: svc::Command },
+}
 
 struct RegexPreview {
     doc: i64 = -1,
@@ -193,7 +229,7 @@ root struct Editor {
     follow: bool = true,
     count: i64 = 0,
     register: i64 = -1,
-    pending: u8[>..] = [],
+    pending: keys::Waiting = keys::Waiting.None,
     pending_keys: u8[>..] = [],
     pending_ch: i64 = -1,
     pending_mode: Mode = Mode.Normal,
@@ -208,10 +244,10 @@ root struct Editor {
     sticky_mode: Mode = Mode.Normal,
     sticky_help_hidden: bool = false,
     callback_help_hidden: bool = false,
-    last_motion: u8[>..] = [],
+    last_motion: keys::Command = keys::Command.NoOp,
     last_char: i64 = -1,
     last_count: i64 = 1,
-    insert_command: u8[>..] = "normal_mode",
+    insert_command: keys::Command = keys::Command.Insert { keys::Insert.NormalMode },
     last_insert: u8[>..] = [],
     insert_changes: CompletionChange[>..] = [],
     insert_text: u8[>..] = [],
@@ -223,7 +259,7 @@ root struct Editor {
     queued: u8[>..] = [],
     prompt: u8[>..] = [],
     prompt_pos: i64 = 0,
-    prompt_kind: u8[>..] = [],
+    prompt_kind: Prompt = Prompt.None,
     prompt_label: u8[>..] = [],
     prompt_ranges: hx::Range[>..] = [],
     regex: RegexPreview = RegexPreview {},
@@ -250,7 +286,7 @@ root struct Editor {
     prompt_options: u8[>..] = [],
     prompt_complete: i64 = -1,
     search_reverse: bool = false,
-    picker: u8[>..] = [],
+    picker: Picker = Picker.None,
     picker_root: u8[>..] = [],
     picker_pos: i64 = 0,
     picker_count: i64 = 0,
@@ -259,7 +295,7 @@ root struct Editor {
     picker_page: i64 = 10,
     picker_due: i64 = -1,
     picker_busy: bool = false,
-    picker_accept: i64 = -1,
+    picker_accept: Accept = Accept.Wait,
     picker_register: bool = false,
     picker_pattern: u8[>..] = [],
     picker_fields: u8[>..] = [],
@@ -281,29 +317,29 @@ root struct Editor {
     file_rows: i64 = 0,
     picker_ranges: PickerRange[>..] = [],
     targets: Choice[>..] = [],
-    picker_split: i64 = 0,
-    picker_default: i64 = 0,
+    picker_split: tui::Split = tui::Split.Replace,
+    picker_default: tui::Split = tui::Split.Replace,
     pending_directories: u8[>..] = [],
-    directory_split: i64 = 0,
+    directory_split: tui::Split = tui::Split.Replace,
     // The open file picker lists names that no open document has.
     picker_unmatched: bool = false,
-    title: u8[>..] = [],
+    table: pick::Table = pick::Table.Files,
     choices: u8[>..] = [],
     filtered: u8[>..] = [],
     candidates: i64[>..] = [],
     choice: i64 = 0,
     query: u8[>..] = [],
-    popup_title: u8[>..] = [],
+    popup_kind: tui::PopupKind = tui::PopupKind.Hover,
     popup: u8[>..] = [],
     popup_offset: i64 = 0,
     popup_over: bool = false,
     popup_fresh: bool = false,
     question_page: i64 = 10,
-    request: u8[>..] = [],
+    request: Request = Request.None,
     request_arg: u8[>..] = [],
     picker_opened: i64 = 0,
-    last_picker: u8[>..] = [],
-    last_title: u8[>..] = [],
+    last_picker: Picker = Picker.None,
+    last_table: pick::Table = pick::Table.Files,
     completion: bool = false,
     completion_start: i64 = 0,
     completion_doc: i64 = -1,
@@ -351,6 +387,9 @@ fn init(e: Editor&) {
     // The first real frame replaces this rectangle with the tty dimensions.
     tui::resize(e.tree,tui::screen(120,150));
 }
+
+inline fn picking(e: const Editor&) -> bool { e.picker != Picker.None }
+inline fn prompting(e: const Editor&) -> bool { e.prompt_kind != Prompt.None }
 
 fn clear_status(e: Editor&) { e.status.clear(); e.error = false; }
 
@@ -660,15 +699,15 @@ fn leave_document(e: Editor&, target: i64) {
 
 // Temporary activations for applying hidden edits, writes and history
 // traversal do not push jumps or change the pane's buffer history.
-fn switch(e: Editor&, doc: i64, split: i64 = 0, record: bool = true) {
+fn switch(e: Editor&, doc: i64, split: tui::Split = tui::Split.Replace, record: bool = true) {
     if doc < 0 || doc >= e.docs.len || !e.docs[doc].active { return; }
     if record && e.doc >= 0 && e.docs[e.doc].active { normal_mode(e,false); }
     save_view(e);
     let source = e.tree.focus;
-    if split == 0 && record { leave_document(e,doc); }
+    if split == tui::Split.Replace && record { leave_document(e,doc); }
     var view = source;
-    if split != 0 || view == 0 {
-        view = tui::split(e.tree,doc,split == 1);
+    if split != tui::Split.Replace || view == 0 {
+        view = tui::split(e.tree,doc,split == tui::Split.Vertical);
         if e.jumps.len <= view { e.jumps.resize(view+1,JumpList {}); }
         let list .= e.jumps[view];
         clear_jumps(list);
@@ -691,7 +730,7 @@ fn switch(e: Editor&, doc: i64, split: i64 = 0, record: bool = true) {
 // commands.rs::split copies the selection and scroll offset after switching.
 // Explicit file and picker targets keep the new pane's initial position,
 // even when they name the same document. Both paths clone the view history.
-fn split_current(e: Editor&, split: i64) {
+fn split_current(e: Editor&, split: tui::Split) {
     let source = e.tree.focus;
     // The new pane takes the pre-switch selection, while the old pane
     // returns to Normal mode and restores its own append cursor.
@@ -875,7 +914,7 @@ fn push_jump(e: Editor&) {
 
 fn jump_to(e: Editor&, state: ViewState) {
     if !e.docs[state.doc].active { return; }
-    if state.doc != e.doc { switch(e,state.doc,0,false); }
+    if state.doc != e.doc { switch(e,state.doc,tui::Split.Replace,false); }
     e.ranges.clear();
     e.ranges.append(stored_ranges(state));
     e.primary = state.primary;

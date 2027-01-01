@@ -9,30 +9,30 @@ import term.keymap.codes;
 import term.commands.static;
 import term.commands.registry;
 import term.settings;
+import term.commands.command;
 
-fn lookup(mode: const u8[:], prefix: const u8[:], key: const u8[:]) -> i64 {
+fn lookup(mode: editor::Mode, prefix: const u8[:], key: const u8[:]) -> i64 {
     var fallback = -1;
-    for b,i in BINDINGS {
+    for &b,i in BINDINGS {
         if b.key != key || b.prefix != prefix { continue; }
         if b.mode == mode { return i; }
-        if mode == "select" && b.mode == "normal" { fallback = i; }
+        if mode == editor::Mode.Select && b.mode == editor::Mode.Normal { fallback = i; }
     }
-    return fallback;
+    fallback
 }
 
-fn override_index(config: const editor::Config&, mode: const u8[:],
-                  prefix: const u8[:], key: const u8[:]) -> i64 {
+fn override_index(config: const editor::Config&, mode: editor::Mode, prefix: const u8[:], key: const u8[:]) -> i64 {
     for back in config.bindings.len {
         let i = config.bindings.len-1-back;
         let b .= config.bindings[i];
         if b.mode == mode && b.key == key && b.prefix == prefix { return i; }
     }
-    return -1;
+    -1
 }
 
 // A table in the workspace configuration takes the place of a command that
 // the user bound to its key. The default table for that key is gone by then.
-fn replaced(config: const editor::Config&, mode: const u8[:], path: const u8[:]) -> bool {
+fn replaced(config: const editor::Config&, mode: editor::Mode, path: const u8[:]) -> bool {
     for &b in config.bindings {
         if !b.replaces || b.mode != mode { continue; }
         var rest = path;
@@ -45,24 +45,105 @@ fn replaced(config: const editor::Config&, mode: const u8[:], path: const u8[:])
     false
 }
 
-fn lookup(config: const editor::Config&, mode: const u8[:], prefix: const u8[:], key: const u8[:]) -> i64 {
+fn lookup(config: const editor::Config&, mode: editor::Mode, prefix: const u8[:], key: const u8[:]) -> i64 {
     if replaced(config,mode,prefix) { return -1; }
     lookup(mode,prefix,key)
 }
 
-fn bind(config: editor::Config&, mode: const u8[:], prefix: const u8[:], key: const u8[:],
+// True if the key does something after the prefix, or begins a longer one.
+fn bound(config: const editor::Config&, mode: editor::Mode, prefix: const u8[:], key: const u8[:]) -> bool {
+    override_index(config,mode,prefix,key) >= 0 || lookup(config,mode,prefix,key) >= 0
+}
+
+// The command that a default binding runs, unless the user bound the key.
+fn default_command(config: const editor::Config&, mode: editor::Mode, key: const u8[:]) -> Command, bool {
+    if override_index(config,mode,"",key) >= 0 { return Command.NoOp, false; }
+    let index = lookup(mode,"",key);
+    if index < 0 { return Command.NoOp, false; }
+    return BINDINGS[index].command, true;
+}
+
+fn default_action(index: i64) -> Action {
+    if BINDINGS[index].title.len > 0 { Action.Prefix } else { Action.Single }
+}
+
+// What a key does. This is a copy, as a command can load another keymap.
+root struct Bound {
+    action: Action = Action.Prefix,
+    sticky: bool = false,
+    steps: Step[>..] = [],
+    text: u8[>..] = [],
+}
+
+fn find_binding(config: const editor::Config&, mode: editor::Mode, prefix: const u8[:], key: const u8[:],
+                out: Bound&) -> bool {
+    let custom = override_index(config,mode,prefix,key);
+    if custom < 0 {
+        let index = lookup(config,mode,prefix,key);
+        if index < 0 { return false; }
+        out.action = default_action(index);
+        out.sticky = BINDINGS[index].sticky;
+        if out.action == Action.Single { out.steps.push(Step.Command { BINDINGS[index].command }); }
+        return true;
+    }
+    let item .= config.bindings[custom];
+    out.action = item.action;
+    for step in config.steps[item.first..item.end] {
+        let text = step_text(config,step);
+        let first = out.text.len;
+        out.text.append(text);
+        out.steps.push(match step {
+            Command => step,
+            Typed => Step.Typed { first, out.text.len },
+            Macro => Step.Macro { first, out.text.len },
+        });
+    }
+    // Merging two trie nodes preserves the default node's sticky flag.
+    if item.action == Action.Prefix && !item.replaces {
+        let parent = lookup(config,mode,prefix,key);
+        out.sticky = parent >= 0 && BINDINGS[parent].sticky;
+    }
+    true
+}
+
+fn step_text(config: const editor::Config&, step: Step) -> const u8[:] {
+    match step {
+        Command => "",
+        Typed s => config.commands[s.first..s.end],
+        Macro s => config.commands[s.first..s.end],
+    }
+}
+
+fn add_step(config: editor::Config&, text: const u8[:]) -> bool {
+    if starts_with(text,":") || starts_with(text,"@") {
+        let first = config.commands.len;
+        config.commands.append(text[1..]);
+        let end = config.commands.len;
+        config.steps.push(if text[0] == ':' { Step.Typed { first, end } } else { Step.Macro { first, end } });
+        return true;
+    }
+    let id = static_id(text);
+    if id >= 0 { config.steps.push(Step.Command { COMMANDS[id].command }); }
+    id >= 0
+}
+
+// Every command of a sequence ends in a null byte. An empty action opens a
+// prefix.
+fn bind(config: editor::Config&, mode: editor::Mode, prefix: const u8[:], key: const u8[:],
         action: const u8[:]) -> bool {
-    if mode.len > 16 || prefix.len > 192 || key.len > 64 || key.len == 0 { return false; }
+    if prefix.len > 192 || key.len > 64 || key.len == 0 { return false; }
     let previous = override_index(config,mode,prefix,key);
     let replaces = action.len == 0 && previous >= 0 &&
-                   (config.bindings[previous].replaces || config.bindings[previous].end > config.bindings[previous].first);
-    let a = config.commands.len;
-    config.commands.append(action);
-    let b .= config.bindings.push(editor::Mapping { first:a,end:config.commands.len,replaces:replaces, .. });
-    b.mode.append(mode);
+                   (config.bindings[previous].replaces || config.bindings[previous].action != Action.Prefix);
+    let first = config.steps.len;
+    for text in split(action,0) { if text.len > 0 && !add_step(config,text) { return false; } }
+    let kind = if action.len == 0 { Action.Prefix } else if contains(action,0) { Action.Sequence } else { Action.Single };
+    let b .= config.bindings.push(editor::Mapping {
+        mode: mode, action: kind, first: first, end: config.steps.len, replaces: replaces, ..
+    });
     b.prefix.append(prefix);
     b.key.append(key);
-    return true;
+    true
 }
 
 fn typed(name: const u8[:]) -> i64 {

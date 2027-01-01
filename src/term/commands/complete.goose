@@ -33,16 +33,6 @@ import term.ui.line;
 
 struct Suggestion { a: i64, b: i64, score: i64, style: walk::EntryKind }
 
-fn argument_completer(spec: keys::Typable, index: i64) -> const u8[:] {
-    if spec.variadic { return spec.completer; }
-    var n = 0;
-    for name in split(spec.completer,' ') {
-        if n == index { return name; }
-        n += 1;
-    }
-    return "";
-}
-
 fn register_options(e: const Editor&, out: u8[>..]&, preview: bool, writable: bool = false) {
     for entry in e.registers.list {
         if entry.items.start == entry.items.end || entry.name == '*' || entry.name == '+' { continue; }
@@ -228,52 +218,69 @@ fn complete_expansion(e: Editor&, kind: cmdline::TokenKind, content: const u8[:]
     return false;
 }
 
-fn suggest_argument(e: Editor&, name: const u8[:], kind: cmdline::TokenKind, content: const u8[:], offset: i64) {
+// Blanks behind the last name belong to it.
+fn last_name(content: const u8[:]) -> i64 {
+    var from = 0;
+    var pos = 0;
+    var arg: u8[>..] = [];
+    var err: u8[>..] = [];
+    while pos < content.len {
+        let t = cmdline::next_token(content,pos,false,false,arg,err);
+        if t.kind != cmdline::TokenKind.End { from = t.content_start; }
+    }
+    from
+}
+
+fn buffer_names(e: const Editor&, out: u8[>..]&) {
+    for &doc in e.docs {
+        if !doc.active { continue; }
+        var short: u8[>..] = [];
+        if out.len > 0 { out.push(0); }
+        encoding::append_lossy(if doc.path.len == 0 { "[scratch]" } else { path::display(doc.path,e.cwd,short) },out);
+    }
+}
+
+fn suggest_argument(e: Editor&, completer: keys::Completer, kind: cmdline::TokenKind, content: const u8[:],
+                    offset: i64) {
+    var names: u8[>..] = [];
+    match completer {
+        None => { return; },
+        Filename, Directory, RepeatingFilenames => {
+            suggest_files(e,completer,kind,content,offset);
+            return;
+        },
+        Theme => { tui::theme_names(names); },
+        Language => {
+            for i in syntax::language_count() {
+                token_list::add(names,syntax::language_name(syntax::configured_id(i)));
+            }
+            token_list::add(names,"text");
+        },
+        Setting => { for key in keys::SETTINGS { line::add(names,key); } },
+        Buffer => { buffer_names(e,names); },
+        Register => { register_options(e,names,false,true); },
+        Program => { program_names(names); },
+        WorkspaceCommand, ConfiguredServers, ActiveServers => { svc::prompt_names(completer,names); },
+    }
+    let separator: u8 = match completer {
+        Language, WorkspaceCommand, ConfiguredServers, ActiveServers => token_list::END,
+        Theme, Buffer, Program => 0,
+        _ => '\n',
+    };
+    offer_names(e,names,content,offset,0,kind,completer == keys::Completer.Buffer,false,[],"",separator);
+}
+
+fn suggest_files(e: Editor&, completer: keys::Completer, kind: cmdline::TokenKind, content: const u8[:],
+                 offset: i64) {
     var names: u8[>..] = [];
     var styles: walk::EntryKind[>..] = [];
     var home_name: u8[>..] = [];
-    var from = 0;
-    var paths = false;
-    var separator: u8 = '\n';
-    if name == "theme" { tui::theme_names(names); }
-    else if name == "language" {
-        separator = token_list::END;
-        for i in syntax::language_count() { token_list::add(names,syntax::language_name(syntax::configured_id(i))); }
-        token_list::add(names,"text");
-    } else if name == "setting" {
-        for key in keys::SETTINGS { line::add(names,key); }
-    } else if name == "buffer" {
-        paths = true;
-        for &doc in e.docs {
-            if !doc.active { continue; }
-            var short: u8[>..] = [];
-            if names.len > 0 { names.push(0); }
-            encoding::append_lossy(if doc.path.len == 0 { "[scratch]" } else { path::display(doc.path,e.cwd,short) },names);
-        }
-    } else if name == "register" { register_options(e,names,false,true); }
-    else if name == "program" { program_names(names); }
-    else if name == "filename" || name == "directory" || name == "repeating_filenames" {
-        paths = true;
-        if name == "repeating_filenames" {
-            var pos = 0;
-            var arg: u8[>..] = [];
-            var err: u8[>..] = [];
-            // Blanks behind the last name belong to it.
-            while pos < content.len {
-                let t = cmdline::next_token(content,pos,false,false,arg,err);
-                if t.kind != cmdline::TokenKind.End { from = t.content_start; }
-            }
-        }
-        from += file_names(e,content[from..],name == "directory",names,styles,home_name);
-    } else if name == "lsp_workspace_command" || ends_with(name,"language_servers") {
-        separator = token_list::END;
-        svc::prompt_names(name,names);
-    } else { return; }
-    if paths || name == "theme" || name == "program" { separator = 0; }
-    offer_names(e,names,content,offset,from,kind,paths,false,styles,home_name,separator);
+    let first = if completer == keys::Completer.RepeatingFilenames { last_name(content) } else { 0 };
+    let from = first+file_names(e,content[first..],completer == keys::Completer.Directory,names,styles,home_name);
+    offer_names(e,names,content,offset,from,kind,true,false,styles,home_name,0);
 }
 
-fn argument_labels(e: Editor&, spec: keys::Typable, input: const u8[:], offset: i64) {
+fn argument_labels(e: Editor&, spec: const keys::Typable&, input: const u8[:], offset: i64) {
     var pos = 0;
     var n = 0;
     var flags = true;
@@ -295,8 +302,7 @@ fn argument_labels(e: Editor&, spec: keys::Typable, input: const u8[:], offset: 
                 while from < content.len && content[from]=='-' { from += 1; }
                 offer_names(e,names,content,at,from,kind,false,true);
             } else {
-                let completer = argument_completer(spec,n);
-                suggest_argument(e,completer,kind,content,at);
+                suggest_argument(e,if n == 0 { spec.first } else { spec.rest },kind,content,at);
             }
             return;
         }
@@ -356,24 +362,25 @@ fn option_labels(e: Editor&) {
     e.prompt_ends.clear();
     e.prompt_width = 0;
     e.prompt_styles.clear();
-    if e.prompt_kind == "search" || e.prompt_kind == "rsearch" { search_options(e); return; }
+    if searching(e) { search_options(e); return; }
     e.prompt_original.clear();
     e.prompt_original.append(e.prompt);
-    let shell = starts_with(e.prompt_kind,"shell_");
-    if e.prompt_kind == "dap_parameter" {
-        var input: u8[>..] = [];
-        input.append(e.prompt);
-        // DAP parameters are literal text, including embedded whitespace.
-        suggest_argument(e,dap::parameter_completion(),cmdline::TokenKind.End,input,0);
-        return;
-    }
-    if e.prompt_kind != "command_mode" && !shell { return; }
     var input: u8[>..] = [];
     input.append(e.prompt);
-    if shell {
-        argument_labels(e,keys::TYPABLE[keys::typed("sh")],input,0);
-        return;
+    match e.prompt_kind {
+        Command => { command_labels(e,input); },
+        Shell => { argument_labels(e,keys::TYPABLE[keys::typed("sh")],input,0); },
+        // DAP parameters are literal text, including embedded whitespace.
+        Answer => {
+            if e.prompt_kind == PARAMETER {
+                suggest_argument(e,dap::parameter_completer(),cmdline::TokenKind.End,input,0);
+            }
+        },
+        None, Filter, Search => {},
     }
+}
+
+fn command_labels(e: Editor&, input: const u8[:]) {
     let command,tail,complete = cmdline::split_command(input);
     if complete {
         var names: u8[>..] = [];
@@ -385,6 +392,10 @@ fn option_labels(e: Editor&) {
     if id >= 0 { argument_labels(e,keys::TYPABLE[id],tail,command.len+1); }
 }
 
+fn searching(e: const Editor&) -> bool {
+    match e.prompt_kind { Search => true, _ => false }
+}
+
 fn complete_prompt(e: Editor&, direction: i64) {
     option_labels(e);
     let n = e.prompt_offsets.len;
@@ -394,7 +405,7 @@ fn complete_prompt(e: Editor&, direction: i64) {
     let offset = e.prompt_offsets[e.prompt_complete];
     e.prompt.clear();
     if offset < 0 { e.prompt.append(line::indexed(e.prompt_options,e.prompt_ends,e.prompt_complete)); }
-    else if e.prompt_kind == "search" || e.prompt_kind == "rsearch" {
+    else if searching(e) {
         let span = e.prompt_matches[offset];
         e.prompt.append(e.prompt_original[span.start..span.end]);
     } else {

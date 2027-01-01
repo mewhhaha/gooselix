@@ -42,8 +42,8 @@ fn typable_commands(out: u8[>..]&) {
 
 struct Sequence { text: u8[..512] = "" }
 
-fn reverse_map(command: const u8[:], mode: const u8[:], out: Sequence[>..]&) {
-    if command == "no_op" { return; }
+fn reverse_map(command: keys::Command, mode: editor::Mode, out: Sequence[>..]&) {
+    if command == keys::Command.NoOp { return; }
     for &binding,index in keys::BINDINGS {
         if binding.command != command || keys::lookup(mode,binding.prefix,binding.key) != index { continue; }
         var name: u8[>..] = [];
@@ -59,16 +59,16 @@ fn reverse_map(command: const u8[:], mode: const u8[:], out: Sequence[>..]&) {
 
 fn static_commands(out: u8[>..]&) {
     out.append("| Name | Description | Default keybinds |\n| --- | --- | --- |\n");
-    for command in keys::COMMANDS {
+    for &command in keys::COMMANDS {
         format(out,"| `",command.name,"` | ",command.doc," | ");
         var first = true;
-        for mode in ["normal","select","insert"] {
+        for mode in [editor::Mode.Normal,editor::Mode.Select,editor::Mode.Insert] {
             var entries: Sequence[>..] = [];
-            reverse_map(command.name,mode,entries);
+            reverse_map(command.command,mode,entries);
             if entries.len == 0 { continue; }
             if !first { out.append(", "); }
             first = false;
-            format(out,mode,": ");
+            format(out,editor::mode_name(mode),": ");
             for &seq,i in entries {
                 if i > 0 { out.append(", "); }
                 format(out,"`` ",seq.text," ``");

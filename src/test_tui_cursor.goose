@@ -148,7 +148,7 @@ fn scrolling() {
         tui::draw_view(f,tui::rect(0,0,120,9),vp,text,[hx::point(pos)],0,"a","normal",false,true,opts);
         assert(f.cursor_target.source == pos);
         if i == 1 {
-            tui::key_info(f,"normal","g");
+            tui::key_info(f,editor::Mode.Normal,"g");
             assert(f.cursor_target.paused && f.render_hits > 0);
             assert(tui::cell_at(f,f.cursor.x,f.cursor.y).style == f.cursor_target.ordinary);
         }

@@ -156,11 +156,13 @@ fn status(root: const u8[:]) -> Status {
     return snapshot_status(root,unused);
 }
 
-fn change(root: const u8[:], command: const u8[:]) -> bool {
+enum Change { Trust, Forget, Exclude }
+
+fn change(root: const u8[:], to: Change) -> bool {
     var file: u8[>..] = [];
     if !storage(root,file) || find(root,"\n") >= 0 { return false; }
-    if command == "workspace-untrust" { return !path::regular(file) || unix::hx_unlink(file) == 0; }
-    let excluded = command == "workspace-exclude";
+    if to == Change.Forget { return !path::regular(file) || unix::hx_unlink(file) == 0; }
+    let excluded = to == Change.Exclude;
     var digest: u8[>..] = [];
     var unused = Files {};
     if !excluded && !hash(root,digest,unused) { return false; }

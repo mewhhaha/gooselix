@@ -52,7 +52,7 @@ fn show_hover(index: i64) {
     hover_selected = index;
     let page = hover_pages[index];
     // Helix opens a popup for an empty text as well.
-    show("Hover", if page.end > page.body { hover_data[page.body..page.end] } else { " " });
+    show(tui::PopupKind.Hover, if page.end > page.body { hover_data[page.body..page.end] } else { " " });
 }
 
 fn move_hover(delta: i64) -> bool {

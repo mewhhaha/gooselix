@@ -40,9 +40,9 @@ fn plain_insert(e: const Editor&, out: u8[>..]&) -> bool {
     var pair = false;
     while p < e.last_insert.len {
         p = keys::parse_macro(e.last_insert,p,key);
-        if p < 0 || keys::override_index(e.config,"insert","",key) >= 0 { return false; }
+        if p < 0 || keys::override_index(e.config,Mode.Insert,"",key) >= 0 { return false; }
         if key == "esc" { return p == e.last_insert.len; }
-        if keys::lookup("insert","",key) >= 0 { return false; }
+        if keys::lookup(Mode.Insert,"",key) >= 0 { return false; }
         let ch = keys::printable(key);
         if ch < 0 || (hx::grapheme_attrs(ch)&15) != ucd::GCB_OTHER || pair { return false; }
         pair = e.config.auto_pairs && hx::pair_key(ch,e.config.pairs);
@@ -75,18 +75,18 @@ fn repeat_delimiter(e: Editor&, append: bool, ch: i64, n: i64) {
 // For a single cursor inside ordinary text, repeated Delete and
 // Backspace remove a contiguous run. Leave indentation, automatic pair
 // removal, grapheme joins, and the final character to the ordinary key.
-fn delete_run(e: const Editor&, cmd: const u8[:], remaining: i64) -> i64 {
+fn delete_run(e: const Editor&, command: keys::Insert, remaining: i64) -> i64 {
     if remaining < 2 || e.ranges.len != 1 { return 1; }
     let r = e.ranges[0];
     let pos = hx::cursor(active_text(e),r,true);
-    if cmd == "delete_char_forward" {
+    if command == (keys::Insert.Delete { keys::Deletion.NextChar }) {
         var end = pos;
         while end+1 < active_text(e).len && end-pos < remaining &&
               active_text(e)[end] >= 32 && active_text(e)[end] < 127 &&
               active_text(e)[end+1] >= 32 && active_text(e)[end+1] < 127 { end += 1; }
         return max(1,end-pos);
     }
-    if cmd != "delete_char_backward" || (pos < active_text(e).len && active_text(e)[pos] >= 128) { return 1; }
+    if command != keys::Insert.Backspace || (pos < active_text(e).len && active_text(e)[pos] >= 128) { return 1; }
     let last = if e.restore_cursor { max(r.anchor,pos-remaining) } else { max(0,pos-remaining) };
     let pairs = e.config.auto_pairs && hx::pair_key(hx::char_at(active_text(e),pos),e.config.pairs);
     var start = pos;
@@ -141,7 +141,7 @@ fn repeat_split(e: Editor&, append: bool, n: i64) {
         insert_mode(e,append);
         if e.error { normal_mode(e); return; }
         if n-i > 1 && split_run(e,n-i) { normal_mode(e); return; }
-        let _ = insert_command(e,"insert_newline");
+        insert_newline(e);
         normal_mode(e,e.error || i+1 == n);
         if e.error { return; }
     }
@@ -290,30 +290,34 @@ fn repeat_tab(e: Editor&, append: bool, n: i64, smart: bool) -> bool {
     // same normalized targets the actual smart_tab command would see.
     if !e.error && (!smart || !tab_jumps(e)) {
         if same_line { repeat_spaced_tabs(e,n,hx::indent_unit(doc.indent).len); }
-        else { let _ = insert_command(e,"insert_tab",n); }
+        else { insert_tab(e,n); }
     }
     normal_mode(e);
     return true;
 }
 
 fn repeat_bound_insert(e: Editor&, append: bool, n: i64) -> bool {
-    if !starts_with(e.last_insert,"<") || keys::override_index(e.config,"insert","","esc") >= 0 {
+    if !starts_with(e.last_insert,"<") || keys::override_index(e.config,Mode.Insert,"","esc") >= 0 {
         return false;
     }
     var key: u8[>..] = [];
     let p = keys::parse_macro(e.last_insert,0,key);
-    if p < 0 || e.last_insert[p..] != "<esc>" || keys::override_index(e.config,"insert","",key) >= 0 {
-        return false;
+    if p < 0 || e.last_insert[p..] != "<esc>" { return false; }
+    let command,found = keys::default_command(e.config,Mode.Insert,key);
+    if !found { return false; }
+    match command {
+        Insert c => match c.insert {
+            LineBreak => { repeat_split(e,append,n); return true; },
+            Tab, SmartTab => { return repeat_tab(e,append,n,c.insert == keys::Insert.SmartTab); },
+            Backspace, Delete => { repeat_delete(e,c.insert,append,n); return true; },
+            _ => { return false; },
+        },
+        _ => { return false; },
     }
-    let id = keys::lookup("insert","",key);
-    if id < 0 { return false; }
-    let cmd = keys::BINDINGS[id].command;
-    if cmd == "insert_newline" { repeat_split(e,append,n); return true; }
-    if cmd == "insert_tab" || cmd == "smart_tab" { return repeat_tab(e,append,n,cmd == "smart_tab"); }
-    let forward = cmd == "delete_char_forward" || cmd == "delete_word_forward" || cmd == "kill_to_line_end";
-    if !forward && cmd != "delete_char_backward" && cmd != "delete_word_backward" && cmd != "kill_to_line_start" {
-        return false;
-    }
+}
+
+fn repeat_delete(e: Editor&, command: keys::Insert, append: bool, n: i64) {
+    let forward = match command { Delete d => deletes_ahead(d.target), _ => false };
     var before: hx::Range[>..] = [];
     var remaining = n;
     while remaining > 0 {
@@ -326,11 +330,13 @@ fn repeat_bound_insert(e: Editor&, append: bool, n: i64) -> bool {
         before.clear();
         before.append(e.ranges);
         insert_mode(e,append);
-        if e.error { normal_mode(e); return true; }
-        let run = delete_run(e,cmd,remaining);
+        if e.error { normal_mode(e); return; }
+        let run = delete_run(e,command,remaining);
         e.count = run;
-        if run > 1 && append && forward { delete_in_insert(e,cmd,true); }
-        else { let _ = insert_command(e,cmd); }
+        match command {
+            Delete d => { delete_in_insert(e,d.target,run > 1 && append); },
+            _ => { backspace(e); },
+        }
         e.count = 0;
         normal_mode(e,false);
         remaining -= run;
@@ -340,20 +346,23 @@ fn repeat_bound_insert(e: Editor&, append: bool, n: i64) -> bool {
                        (revision == e.docs[e.doc].revision || final_line)) { break; }
     }
     checkpoint(e);
-    return true;
 }
 
 fn repeat_plain(e: Editor&, n: i64) -> bool {
     if n <= 1 || e.sticky.len > 0 || e.insert_changes.len > 0 || repeating_insert(e) { return false; }
-    if e.insert_command == "normal_mode" && e.last_insert.len == 0 {
-        normal_mode(e);
-        return true;
+    let entry = match e.insert_command { Insert c => c.insert, _ => keys::Insert.Checkpoint };
+    match entry {
+        NormalMode => {
+            if e.last_insert.len > 0 { return false; }
+            normal_mode(e);
+            return true;
+        },
+        OpenBelow => { return repeat_open(e,true,n); },
+        OpenAbove => { return repeat_open(e,false,n); },
+        Before, After => {},
+        _ => { return false; },
     }
-    if e.insert_command == "open_below" || e.insert_command == "open_above" {
-        return repeat_open(e,e.insert_command == "open_below",n);
-    }
-    let append = e.insert_command == "append_mode";
-    if !append && e.insert_command != "insert_mode" { return false; }
+    let append = entry == keys::Insert.After;
     if !append && e.restore_cursor { return false; }
     if repeat_bound_insert(e,append,n) { return true; }
     var unit: u8[>..] = [];

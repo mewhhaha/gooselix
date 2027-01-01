@@ -34,9 +34,8 @@ fn set_pattern(e: Editor&, name: i64, pattern: const u8[:]) {
     message(e,msg);
 }
 
-fn is_regex_prompt(kind: const u8[:]) -> bool {
-    return kind == "search" || kind == "rsearch" || kind == "select_regex" ||
-        kind == "split_selection" || kind == "keep_selections" || kind == "remove_selections";
+fn is_regex_prompt(prompt: Prompt) -> bool {
+    match prompt { Search, Filter => true, _ => false }
 }
 
 fn restore_prompt_ranges(e: Editor&) {
@@ -230,7 +229,7 @@ fn advance_regex_preview(e: Editor&, deadline: i64, commit: bool) -> bool {
 
 fn regex_preview_tick(e: Editor&, deadline: i64) -> bool {
     if !pending_regex(e) { return false; }
-    if !current_regex(e) || e.prompt_kind.len == 0 {
+    if !current_regex(e) || !prompting(e) {
         cancel_regex_preview(e);
         return false;
     }
@@ -249,13 +248,15 @@ fn matches_preview(e: const Editor&, pattern: const u8[:], direction: i64, actio
 
 // A prompt update always begins at the saved selection. Validate the
 // expression before recording a jump so invalid input never adds one.
-fn query_regex(e: Editor&, kind: const u8[:], pattern: const u8[:], commit: bool) {
+fn query_regex(e: Editor&, prompt: Prompt, pattern: const u8[:], commit: bool) {
     if pattern.len == 0 { return; }
-    let direction = if kind == "search" { 1 } else if kind == "rsearch" { -1 } else { 0 };
-    let action = if kind == "select_regex" { hx::RegexAction.Select }
-                 else if kind == "split_selection" { hx::RegexAction.Split }
-                 else if kind == "remove_selections" { hx::RegexAction.Remove }
-                 else { hx::RegexAction.Keep };
+    var direction = 0;
+    var action = hx::RegexAction.Keep;
+    match prompt {
+        Search p => { direction = if p.forward { 1 } else { -1 }; },
+        Filter p => { action = p.action; },
+        _ => { return; },
+    }
     if !commit || !matches_preview(e,pattern,direction,action) {
         cancel_regex_preview(e);
         var err: u8[>..] = [];
@@ -263,7 +264,7 @@ fn query_regex(e: Editor&, kind: const u8[:], pattern: const u8[:], commit: bool
         if !hx::prepare_query(active_text(e),pattern,e.config.smart_case,err,eol(doc),doc.revision) {
             restore_prompt_ranges(e);
             restore_prompt_view(e);
-            if commit && !e.headless { show_popup(e,"Invalid regex",err); }
+            if commit && !e.headless { show_popup(e,tui::PopupKind.InvalidRegex,err); }
             return;
         }
         e.regex = RegexPreview { doc:e.doc, revision:doc.revision, generation:hx::search_generation, .. };
@@ -278,51 +279,52 @@ fn query_regex(e: Editor&, kind: const u8[:], pattern: const u8[:], commit: bool
     let _ = advance_regex_preview(e,deadline,commit);
 }
 
-fn search_command(e: Editor&, cmd: const u8[:]) -> bool {
-    if cmd == "search_selection" || cmd == "search_selection_detect_word_boundaries" {
-        var pattern: u8[>..] = [];
-        if !hx::selection_pattern_bounded(active_text(e),e.ranges,ends_with(cmd,"boundaries"),pattern,unix::document_limit()) {
-            fail(e,"Search pattern exceeds the size limit for this build");
-            return true;
-        }
+fn search_selection(e: Editor&, word_boundaries: bool) {
+    var pattern: u8[>..] = [];
+    if hx::selection_pattern_bounded(active_text(e),e.ranges,word_boundaries,pattern,unix::document_limit()) {
         set_pattern(e,selected_register(e,'/'),pattern);
-        return true;
+    } else { fail(e,"Search pattern exceeds the size limit for this build"); }
+}
+
+fn bound_search(e: Editor&, name: i64, query: const u8[:]) {
+    let before = if starts_with(query,"\\b") { "" } else { "\\b" };
+    let after = if ends_with(query,"\\b") { "" } else { "\\b" };
+    if before.len+query.len+after.len > unix::document_limit() {
+        fail(e,"Search pattern exceeds the size limit for this build");
+        return;
     }
-    if cmd != "search_next" && cmd != "search_prev" && cmd != "extend_search_next" &&
-        cmd != "extend_search_prev" && cmd != "make_search_word_bounded" { return false; }
+    if before.len+after.len == 0 { return; }
+    var pattern: u8[>..] = [];
+    format(pattern,before,query,after);
+    set_pattern(e,name,pattern);
+}
+
+fn search_next(e: Editor&, query: const u8[:], forward: bool, extend: bool) {
+    var err: u8[>..] = [];
+    let doc .= e.docs[e.doc];
+    if hx::prepare_query(active_text(e),query,e.config.smart_case,err,eol(doc),doc.revision) &&
+       !move_search(e,if forward { 1 } else { -1 },extend,count(e)) { return; }
+    if err.len > 0 {
+        var msg: u8[>..] = [];
+        format(msg,"Invalid regex: ",query);
+        fail(e,msg);
+    } else if hx::search_exhausted { fail(e,"No more matches"); }
+    else if hx::search_wrapped { message(e,"Wrapped around document"); }
+    normalize(e);
+}
+
+fn search_command(e: Editor&, command: keys::Search) {
     let name = selected_register(e,e.registers.last_search);
     var values = reg::Values {};
-    read_register(e,name,values,1);
-    if values.items.len == 0 { return true; }
-    let query = reg::get(values,0);
-    if cmd == "make_search_word_bounded" {
-        var pattern: u8[>..] = [];
-        let prefix = !starts_with(query,"\\b");
-        let suffix = !ends_with(query,"\\b");
-        var size = query.len;
-        if prefix { size += 2; }
-        if suffix { size += 2; }
-        if size > unix::document_limit() {
-            fail(e,"Search pattern exceeds the size limit for this build");
-            return true;
-        }
-        if prefix { pattern.append("\\b"); }
-        pattern.append(query);
-        if suffix { pattern.append("\\b"); }
-        if pattern != query { set_pattern(e,name,pattern); }
-    } else {
-        var err: u8[>..] = [];
-        let direction = if ends_with(cmd,"next") { 1 } else { -1 };
-        if hx::prepare_query(active_text(e),query,e.config.smart_case,err,eol(e.docs[e.doc]),e.docs[e.doc].revision) {
-            if !move_search(e,direction,starts_with(cmd,"extend"),count(e)) { return true; }
-        }
-        if err.len > 0 {
-            var msg: u8[>..] = [];
-            format(msg,"Invalid regex: ",query);
-            fail(e,msg);
-        } else if hx::search_exhausted { fail(e,"No more matches"); }
-        else if hx::search_wrapped { message(e,"Wrapped around document"); }
-        normalize(e);
+    match command {
+        Selection s => { search_selection(e,s.word_boundaries); return; },
+        _ => { read_register(e,name,values,1); },
     }
-    return true;
+    if values.items.len == 0 { return; }
+    let query = reg::get(values,0);
+    match command {
+        Next s => { search_next(e,query,s.forward,s.extend); },
+        WordBounded => { bound_search(e,name,query); },
+        Selection => {},
+    }
 }

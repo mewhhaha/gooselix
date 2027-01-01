@@ -106,26 +106,26 @@ fn help_add(h: KeyHelp&, key: const u8[:], label: const u8[:]) {
     h.events.push(HelpKey { group: group, start: start, end: h.text.len, order: order });
 }
 
-fn help_action(h: KeyHelp&, key: const u8[:], action: const u8[:], title: const u8[:]) {
-    if action == "no_op" { return; }
-    if action.len == 0 { help_add(h,key,title); return; }
-    if find(action,"\0") >= 0 { help_add(h,key,"[Multiple commands]"); return; }
-    if action[0] == ':' {
-        let name,arguments,_ = cmdline::split_command(action[1..]);
-        let id = keys::typed(name);
-        if id >= 0 {
-            let item = keys::TYPABLE[id];
+fn help_step(h: KeyHelp&, key: const u8[:], config: const editor::Config&, step: keys::Step) {
+    match step {
+        Command s => {
+            if s.command != keys::Command.NoOp { help_add(h,key,keys::command_doc(s.command)); }
+        },
+        Typed => {
+            let name,arguments,_ = cmdline::split_command(keys::step_text(config,step));
+            let item .= keys::TYPABLE[keys::typed(name)];
             if arguments.len == 0 { help_add(h,key,item.doc); return; }
             var label: u8[>..] = [];
             format(label,":",item.name," ");
             debug::quoted(label,arguments);
             help_add(h,key,label);
-            return;
-        }
+        },
+        Macro => {
+            var label: u8[>..] = [];
+            format(label,"@",keys::step_text(config,step));
+            help_add(h,key,label);
+        },
     }
-    let id = keys::static_id(action);
-    if id >= 0 { help_add(h,key,keys::COMMANDS[id].doc); }
-    else { help_add(h,key,action); }
 }
 
 // Both prefix help and the command palette traverse the same merged
@@ -144,10 +144,14 @@ fn binding_prefix(entry: MergedBinding, config: const editor::Config&) -> const 
     config.bindings[entry.custom].prefix[..]
 }
 
-fn binding_action(entry: MergedBinding, config: const editor::Config&) -> const u8[:] {
-    if entry.custom < 0 { return keys::BINDINGS[entry.base].command; }
+// The step matters only for a single command.
+fn binding_action(entry: MergedBinding, config: const editor::Config&) -> keys::Action, keys::Step {
+    if entry.custom < 0 {
+        return keys::default_action(entry.base), keys::Step.Command { keys::BINDINGS[entry.base].command };
+    }
     let item .= config.bindings[entry.custom];
-    config.commands[item.first..item.end]
+    if item.action != keys::Action.Single { return item.action, keys::Step.Command { keys::Command.NoOp }; }
+    return item.action, config.steps[item.first];
 }
 
 // Two names of a key or two files can bind it twice. The first one decides
@@ -160,21 +164,20 @@ fn earlier_binding(config: const editor::Config&, index: i64) -> bool {
     false
 }
 
-fn merged_bindings(mode: const u8[:], prefix: const u8[:], config: const editor::Config&,
+fn merged_bindings(mode: editor::Mode, prefix: const u8[:], config: const editor::Config&,
                    out: MergedBinding[>..]&) {
     out.clear();
     let hidden = keys::replaced(config,mode,prefix);
-    for original,i in keys::BINDINGS {
+    for &original,i in keys::BINDINGS {
         if hidden || original.prefix != prefix { continue; }
         var index = i;
-        if mode == "select" {
+        if mode == editor::Mode.Select {
             // The fork creates Select by merging the extended commands
             // into Normal. An overridden key retains its original row.
-            if original.mode == "normal" { index = keys::lookup(mode,prefix,original.key); }
-            else if original.mode != "select" || keys::lookup("normal",prefix,original.key) >= 0 { continue; }
+            if original.mode == editor::Mode.Normal { index = keys::lookup(mode,prefix,original.key); }
+            else if original.mode != mode || keys::lookup(editor::Mode.Normal,prefix,original.key) >= 0 { continue; }
         } else if original.mode != mode { continue; }
-        let b = keys::BINDINGS[index];
-        let custom = keys::override_index(config,mode,prefix,b.key);
+        let custom = keys::override_index(config,mode,prefix,original.key);
         out.push(MergedBinding { base: index, custom: custom });
     }
     for &mapping,i in config.bindings {
@@ -184,12 +187,12 @@ fn merged_bindings(mode: const u8[:], prefix: const u8[:], config: const editor:
     }
 }
 
-fn key_info(f: Frame&, mode: const u8[:], prefix: const u8[:]) {
+fn key_info(f: Frame&, mode: editor::Mode, prefix: const u8[:]) {
     var config = editor::Config {};
     key_info(f,mode,prefix,config);
 }
 
-fn key_info(f: Frame&, mode: const u8[:], prefix: const u8[:], config: const editor::Config&) {
+fn key_info(f: Frame&, mode: editor::Mode, prefix: const u8[:], config: const editor::Config&) {
     if prefix.len == 0 { return; }
     let split_at = rfind(prefix," ");
     let parent: const u8[:] = if split_at < 0 { "" } else { prefix[..split_at] };
@@ -202,7 +205,13 @@ fn key_info(f: Frame&, mode: const u8[:], prefix: const u8[:], config: const edi
     merged_bindings(mode,prefix,config,bindings);
     for entry in bindings {
         let group = if entry.base < 0 { "" } else { keys::BINDINGS[entry.base].title };
-        help_action(h,binding_key(entry,config),binding_action(entry,config),group);
+        let key = binding_key(entry,config);
+        let action,step = binding_action(entry,config);
+        match action {
+            Prefix => { help_add(h,key,group); },
+            Sequence => { help_add(h,key,"[Multiple commands]"); },
+            Single => { help_step(h,key,config,step); },
+        }
     }
     if h.events.len == 0 { info(f,title,""); return; }
     sort(h.events) { a,b => a.group < b.group || (a.group == b.group && a.order < b.order) };
@@ -232,57 +241,60 @@ let OBJECT_HELP: const u8[:] = "w  Word\nW  WORD\np  Paragraph\nt  Type definiti
 let PAIR_HELP: const u8[:] = "( or )  Parentheses\n{ or }  Curly braces\n< or >  Angled brackets\n[ or ]  Square brackets\n        ... or any character";
 let REGISTER_HELP: const u8[:] = "_  <empty>\n#  <selection indices>\n.  <selection contents>\n%  <document path>\n+  <system clipboard>\n*  <primary clipboard>";
 
-fn has_callback_info(command: const u8[:]) -> bool {
-    starts_with(command,"select_textobject_") || command == "surround_add" ||
-    command == "surround_replace" || command == "surround_delete" ||
-    command == "insert_register" || command == "select_register" || command == "copy_between_registers"
+fn has_callback_info(waiting: keys::Waiting) -> bool {
+    match waiting { None, Find, Replace, InsertChar => false, _ => true }
 }
 
-fn pending_info(f: Frame&, command: const u8[:], pending_char: i64, registers: const reg::Registers&) {
-    if starts_with(command,"select_textobject_") {
-        info(f,if ends_with(command,"around") { "Match around" } else { "Match inside" },OBJECT_HELP);
-    } else if command == "surround_add" {
-        info(f,"Surround selections with",PAIR_HELP);
-    } else if command == "surround_replace" && pending_char >= 0 {
-        info(f,"Replace with a pair of",PAIR_HELP);
-    } else if command == "surround_replace" || command == "surround_delete" {
-        var pairs: u8[>..] = [];
-        format(pairs,"m       Nearest matching pair\n",PAIR_HELP);
-        info(f,if command == "surround_replace" { "Replace surrounding pair of" }
-               else { "Delete surrounding pair of" },pairs);
-    } else if command == "insert_register" || command == "select_register" || command == "copy_between_registers" {
-        let title = if command == "insert_register" { "Insert register" }
-                    else if command == "select_register" { "Select register" }
-                    else if pending_char < 0 { "Copy from register" } else { "Copy into register" };
-        var body: u8[>..] = [];
-        var wide = false;
-        for entry in registers.list {
-            if entry.name < 128 || entry.items.start == entry.items.end { continue; }
-            push_utf8(body,entry.name);
-            wide = text_width(body) > 1;
-            body.clear();
-            if wide { break; }
-        }
-        for entry in registers.list {
-            if entry.items.start == entry.items.end || entry.name == '*' || entry.name == '+' { continue; }
-            // Rust reverses values on write and previews the last entry.
-            // Goose keeps them in selection order, so preview the first.
-            let span = reg::spans.items[entry.items.start];
-            let data = reg::bytes.items[entry.data.start+span.start..entry.data.start+span.end];
-            let limit = min(data.len,128);
-            let stop = hx::floor_grapheme(data,hx::line_end(data[..limit],0));
-            push_utf8(body,entry.name);
-            body.append(if wide { "   " } else { "  " });
-            if data.len == 0 { body.append("<empty>"); }
-            else { body.append(data[..stop]); }
-            body.push('\n');
-        }
-        if wide {
-            for ch,i in REGISTER_HELP {
-                body.push(ch);
-                if i == 0 || REGISTER_HELP[i-1] == '\n' { body.push(' '); }
-            }
-        } else { body.append(REGISTER_HELP); }
-        info(f,title,body,30);
+fn pending_info(f: Frame&, waiting: keys::Waiting, first: i64, registers: const reg::Registers&) {
+    match waiting {
+        Textobject w => { info(f,if w.around { "Match around" } else { "Match inside" },OBJECT_HELP); },
+        Surround => { info(f,"Surround selections with",PAIR_HELP); },
+        ReplaceSurround => {
+            if first >= 0 { info(f,"Replace with a pair of",PAIR_HELP); }
+            else { found_pair_info(f,"Replace surrounding pair of"); }
+        },
+        DeleteSurround => { found_pair_info(f,"Delete surrounding pair of"); },
+        InsertRegister => { register_info(f,"Insert register",registers); },
+        SelectRegister => { register_info(f,"Select register",registers); },
+        CopyRegister => {
+            register_info(f,if first < 0 { "Copy from register" } else { "Copy into register" },registers);
+        },
+        None, Find, Replace, InsertChar => {},
     }
+}
+
+fn found_pair_info(f: Frame&, title: const u8[:]) {
+    var pairs: u8[>..] = [];
+    format(pairs,"m       Nearest matching pair\n",PAIR_HELP);
+    info(f,title,pairs);
+}
+
+fn register_info(f: Frame&, title: const u8[:], registers: const reg::Registers&) {
+    var body: u8[>..] = [];
+    var wide = false;
+    for entry in registers.list {
+        if entry.name < 128 || entry.items.start == entry.items.end { continue; }
+        push_utf8(body,entry.name);
+        wide = text_width(body) > 1;
+        body.clear();
+        if wide { break; }
+    }
+    for entry in registers.list {
+        if entry.items.start == entry.items.end || entry.name == '*' || entry.name == '+' { continue; }
+        // Rust reverses values on write and previews the last entry.
+        // Goose keeps them in selection order, so preview the first.
+        let span = reg::spans.items[entry.items.start];
+        let data = reg::bytes.items[entry.data.start+span.start..entry.data.start+span.end];
+        let limit = min(data.len,128);
+        let stop = hx::floor_grapheme(data,hx::line_end(data[..limit],0));
+        push_utf8(body,entry.name);
+        format(body,if wide { "   " } else { "  " },if data.len == 0 { "<empty>" } else { data[..stop] },"\n");
+    }
+    if wide {
+        for ch,i in REGISTER_HELP {
+            body.push(ch);
+            if i == 0 || REGISTER_HELP[i-1] == '\n' { body.push(' '); }
+        }
+    } else { body.append(REGISTER_HELP); }
+    info(f,title,body,30);
 }

@@ -182,47 +182,82 @@ fn toggle_value(name: const u8[:], current: const u8[:], input: const u8[:],
     return true;
 }
 
-fn command_option(e: Editor&, cmd: const u8[:], name: const u8[:], value: const u8[:]) {
+// A setting as it is named on the command line, or one element of it.
+struct OptionName {
+    key: u8[..512] = "",
+    at: i64 = -1, // where the index begins, and its value
+    index: i64 = -1,
+}
+
+fn find_option(e: Editor&, cmd: const u8[:], name: const u8[:], option: OptionName&, current: u8[>..]&) -> bool {
     var key: u8[>..] = [];
     hx::to_lower_case(name,key);
-    let offset,index = array_key(key);
-    let at = if starts_with(key,"auto-pairs.") { -1 } else { offset };
-    var current: u8[>..] = [];
+    let at,index = array_key(key);
+    if key.len < option.key.cap {
+        option.key.append(key);
+        if at >= 0 && !starts_with(key,"auto-pairs.") {
+            option.at = at;
+            option.index = index;
+            if indexed_option(e.config,key,at,index,"",current) { return true; }
+        } else if option_json(e.config,key,current) { return true; }
+    }
     var err: u8[>..] = [];
-    let ok = if at >= 0 { indexed_option(e.config,key,at,index,"",current) }
-             else { option_json(e.config,key,current) };
-    if !ok {
-        format(err,"Unknown key \x60",key,"\x60");
-        command_error(e,cmd,err);
-        return;
-    }
-    if cmd == "get-option" { message(e,current); return; }
-    let arg = if cmd == "toggle-option" { value } else { trim(value) };
+    format(err,"Unknown key \x60",key,"\x60");
+    command_error(e,cmd,err);
+    false
+}
+
+fn get_option(e: Editor&, name: const u8[:]) {
+    var option = OptionName {};
+    var current: u8[>..] = [];
+    if find_option(e,"get-option",name,option,current) { message(e,current); }
+}
+
+fn set_option(e: Editor&, name: const u8[:], value: const u8[:]) {
+    var option = OptionName {};
+    var current: u8[>..] = [];
+    if !find_option(e,"set-option",name,option,current) { return; }
+    let arg = trim(value);
     var updated: u8[>..] = [];
-    if cmd == "toggle-option" {
-        if !toggle_value(key,current,arg,updated,err) { command_error(e,cmd,err); return; }
-    } else if starts_with(current,"\"") { json::format_string(updated,arg); }
-    else { updated.append(arg); }
-    var array: u8[>..] = [];
-    if at >= 0 && !indexed_option(e.config,key,at,index,updated,array) { return; }
+    if starts_with(current,"\"") { json::format_string(updated,arg); } else { updated.append(arg); }
     var details: u8[>..] = [];
-    let applied = if at >= 0 { apply_setting(e.config,key[..at],array,details) }
-                  else { apply_setting(e.config,key,updated,details) };
-    if !applied {
-        if cmd == "toggle-option" && details.len > 0 {
-            format(err,"Failed to parse config: ",details);
-        } else { format(err,"Could not parse field \x60",arg,"\x60"); }
-        command_error(e,cmd,err);
+    if write_option(e,option,updated,details) { return; }
+    var err: u8[>..] = [];
+    format(err,"Could not parse field \x60",arg,"\x60");
+    command_error(e,"set-option",err);
+}
+
+fn toggle_option(e: Editor&, name: const u8[:], values: const u8[:]) {
+    var option = OptionName {};
+    var current: u8[>..] = [];
+    if !find_option(e,"toggle-option",name,option,current) { return; }
+    var updated: u8[>..] = [];
+    var err: u8[>..] = [];
+    if !toggle_value(option.key,current,values,updated,err) { command_error(e,"toggle-option",err); return; }
+    var details: u8[>..] = [];
+    if !write_option(e,option,updated,details) {
+        if details.len > 0 { format(err,"Failed to parse config: ",details); }
+        else { format(err,"Could not parse field \x60",values,"\x60"); }
+        command_error(e,"toggle-option",err);
         return;
     }
-    if cmd == "toggle-option" {
-        var status: u8[>..] = [];
-        format(status,"'",key,"' is now set to ",updated);
-        message(e,status);
-    }
+    var status: u8[>..] = [];
+    format(status,"'",option.key,"' is now set to ",updated);
+    message(e,status);
+}
+
+fn write_option(e: Editor&, option: const OptionName&, value: const u8[:], details: u8[>..]&) -> bool {
+    let key = option.key[..];
+    if option.at >= 0 {
+        var array: u8[>..] = [];
+        // find_option has read this element.
+        let _ = indexed_option(e.config,key,option.at,option.index,value,array);
+        if !apply_setting(e.config,key[..option.at],array,details) { return false; }
+    } else if !apply_setting(e.config,key,value,details) { return false; }
     if key == "auto-pairs" || starts_with(key,"auto-pairs.") { refresh_pairs(e); }
     if starts_with(key,"workspace-trust") { refresh_workspace_policy(e); }
     e.config_changed = true;
     tui::refresh_views(e.tree);
     e.redraw = true;
+    true
 }

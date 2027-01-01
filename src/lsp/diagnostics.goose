@@ -124,7 +124,7 @@ fn sink_run(heap: DiagnosticRun[:], start: i64) {
 }
 
 fn diagnostic_picker(workspace: bool) {
-    begin_menu(if workspace { "Workspace diagnostics" } else { "Diagnostics" }, buffer.version);
+    begin_menu(if workspace { pick::Table.WorkspaceDiagnostics } else { pick::Table.Diagnostics }, buffer.version);
     result.preview = true;
     var heap: DiagnosticRun[>..] = [];
     var labels: u8[>..] = [];
@@ -207,33 +207,23 @@ fn yank_diagnostic(name: const u8[:], start: i64, end: i64) {
     event::request_redraw(redraw);
 }
 
-fn diagnostic_motion(name: const u8[:], cursor: i64) -> bool {
+fn goto_diagnostic(step: Step, cursor: i64) {
     let diagnostics .= diagnostic_records();
-    if name == "diagnostics_picker" || name == "workspace_diagnostics_picker" {
-        // A scratch buffer has no URI to look up.
-        let workspace = name == "workspace_diagnostics_picker";
-        if workspace || buffer.path.len > 0 { diagnostic_picker(workspace); }
-        return true;
-    }
-    let first = name == "goto_first_diag";
-    let last = name == "goto_last_diag";
-    if !first && !last && name != "goto_next_diag" && name != "goto_prev_diag" { return false; }
-    let forward = first || name == "goto_next_diag";
-    var position = if first { -1 } else if last { buffer.length + 1 } else { cursor };
+    let single = step == Step.First || step == Step.Last;
+    let forward = step == Step.First || step == Step.Next;
+    var position = if step == Step.First { -1 } else if step == Step.Last { buffer.length + 1 } else { cursor };
     var index = -1;
-    for _ in (if first || last { 1 } else { min(buffer.count, diagnostics.entries.len) }) {
+    for _ in (if single { 1 } else { min(buffer.count, diagnostics.entries.len) }) {
         let hit = diagnostic::nearest(diagnostics, buffer.path, position, forward);
         if hit < 0 { break; }
         index = hit;
         position = diagnostics.entries[hit].start;
     }
-    if index >= 0 {
-        let entry = diagnostics.entries[index];
-        result.push_jump = true;
-        select(hx::with_direction(hx::range(entry.start, entry.end), name != "goto_prev_diag"));
-        result.show_diagnostic = true;
-    }
-    true
+    if index < 0 { return; }
+    let entry = diagnostics.entries[index];
+    result.push_jump = true;
+    select(hx::with_direction(hx::range(entry.start, entry.end), step != Step.Previous));
+    result.show_diagnostic = true;
 }
 
 // Keep diagnostic boundaries attached to words between server updates.

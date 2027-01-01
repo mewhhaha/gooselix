@@ -45,7 +45,9 @@ fn trust_records(command: const u8[:], out: u8[>..]&) {
             out.append(files.languages);
             continue;
         }
-        if command != "status" && !trust::change(root,command) {
+        let change = if command == "workspace-trust" { trust::Change.Trust }
+                     else if command == "workspace-untrust" { trust::Change.Forget } else { trust::Change.Exclude };
+        if command != "status" && !trust::change(root,change) {
             out.append("Error\n");
             continue;
         }

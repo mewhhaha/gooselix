@@ -2544,7 +2544,7 @@ fn test_diagnostics() {
     lsp::diagnostic_to_lsp_diagnostic(out, text, records, records.entries[at]);
     assert(find(out, "\"tags\":[2,1,2]") > 0 && find(out, "\"source\":\"\"") > 0);
     assert(find(out, "\"severity\"") < 0);
-    svc::begin_menu("Symbols");
+    svc::begin_menu(pick::Table.Symbols);
     svc::add_item("a\nb", svc::Item { start: 1, end: 2, .. });
     svc::add_item("c", svc::Item {});
     assert(svc::present() && svc::result.menu == "ab\nc");
@@ -2713,13 +2713,13 @@ fn test_git_commands() {
     assert(svc::document().text == text && svc::head().len == 0);
     vcs::update_diff_base(svc::git_diff, "a\nb\nc\nd\ne\n", 0);
     svc::selections([hx::range(0, 1), hx::range(5, 6)], 0, false, 1);
-    assert(svc::git_command("goto_next_change", 0, 0, 1));
+    svc::goto_change(svc::Step.Next, 0);
     assert(svc::result.selections.len == 2);
     assert(svc::result.selections[0] == hx::range(2, 4));
     assert(svc::result.selections[1] == hx::range(6, 7));
     svc::clear_result();
     svc::selections([hx::range(2, 4)], 0, false, 1);
-    assert(svc::git_command("diffget", 2, 2, 4));
+    svc::reset_change(2, 4);
     assert(svc::result.edits.len == 1 && svc::result.data == "b\n");
     svc::clear_result();
     svc::update_buffer("", "demo", "text", "/", true);
@@ -3014,7 +3014,7 @@ fn test_service_responses() {
     assert(svc::result.edits.len == 1 && svc::result.data == "xy");
     svc::clear_result();
     svc::receive_diagnostics(c, "file:///test", diagnostic_batch::UNVERSIONED, "", json::member(root, "hints"));
-    assert(svc::diagnostic_motion("goto_next_diag", 0));
+    svc::goto_diagnostic(svc::Step.Next, 0);
 }
 
 fn test_symbols() {
@@ -3094,10 +3094,10 @@ fn answer_yes() {
 }
 
 // A command asks the servers that are ready. It does not wait for others.
-fn issue(name: const u8[:], arg: const u8[:] = "", cursor: i64 = 5, timeout: i64 = 3000) {
+fn issue(command: svc::Command, arg: const u8[:] = "", cursor: i64 = 5, timeout: i64 = 3000) {
     svc::clear_result();
     wait_ready();
-    assert(svc::command(name, arg, cursor, 5, 7));
+    svc::command(command, arg, cursor, 5, 7);
     wait_service("response", timeout);
 }
 
@@ -3110,13 +3110,13 @@ fn test_language_server(root: const u8[:]) {
     svc::begin_views();
     svc::track_view(0, svc::foreground, 0, 24);
     svc::end_views();
-    issue("hover");
+    issue(svc::Command.Hover);
     assert(svc::result.popup == "💡 help");
     var names: u8[>..] = [];
-    svc::prompt_names("lsp_workspace_command", names);
+    svc::prompt_names(keys::Completer.WorkspaceCommand, names);
     assert(names == "fixture.apply\xff");
     names.clear();
-    svc::prompt_names("active_language_servers", names);
+    svc::prompt_names(keys::Completer.ActiveServers, names);
     assert(names == "rust\xff");
     svc::clear_result();
     wait_service("diagnostics");
@@ -3139,29 +3139,29 @@ fn test_language_server(root: const u8[:]) {
     var urls: u8[>..] = [];
     var matched: bool[>..] = [];
     svc::document_links([hx::range(0, 5), hx::range(7, 5), hx::point(7), hx::point(8), hx::range(9, 10)],
-                        2, matched, urls);
+                        tui::Split.Horizontal, matched, urls);
     assert(matched.len == 5 && !matched[0] && matched[1] && !matched[2] && matched[3] && matched[4]);
     assert(ends_with(urls, "/second.rs\x00https://example.invalid/\x00"));
     assert(svc::link_requests.len == 3);
     wait_service("response");
-    assert(svc::result.url == svc::buffer.uri && svc::result.split == 2);
+    assert(svc::result.url == svc::buffer.uri && svc::result.split == tui::Split.Horizontal);
     svc::clear_result();
     wait_service("response");
-    assert(ends_with(svc::result.url, "/second.rs") && svc::result.split == 2);
+    assert(ends_with(svc::result.url, "/second.rs") && svc::result.split == tui::Split.Horizontal);
     assert(svc::link_requests.len == 0);
-    issue("signature_help");
+    issue(svc::Command.SignatureHelp);
     assert(svc::result.popup == "pr(input)\n\nShow input");
-    issue("goto_definition");
+    issue(svc::Command.Goto { svc::Place.Definition });
     assert(svc::result.selections[0] == hx::range(7, 5));
-    issue("goto_declaration");
+    issue(svc::Command.Goto { svc::Place.Declaration });
     assert(ends_with(svc::result.path, "second.rs") && svc::result.row == -1);
     assert(svc::result.selections[0] == hx::range(7, 5));
-    issue("goto_reference");
+    issue(svc::Command.References);
     assert(svc::menu.items.len == 2);
     svc::clear_result();
     svc::accept(1);
     assert(svc::result.selections[0] == hx::range(10, 8));
-    issue("select_references_to_symbol_under_cursor", "", 8);
+    issue(svc::Command.SelectReferences, "", 8);
     assert(svc::result.selections.len == 2 && svc::result.primary == 1);
     svc::clear_result();
     svc::lsp_options(true, false, true);
@@ -3173,7 +3173,7 @@ fn test_language_server(root: const u8[:]) {
     }
     assert(svc::result.selections.len == 0);
     assert(svc::document_highlights(svc::foreground, -1) == [hx::range(5, 7), hx::range(8, 10)]);
-    issue("goto_reference");
+    issue(svc::Command.References);
     assert(svc::result.selections.len == 1 && svc::result.selections[0] == hx::range(10, 8));
     svc::lsp_options();
     assert(svc::document_highlights(svc::foreground, -1).len == 0);
@@ -3183,9 +3183,9 @@ fn test_language_server(root: const u8[:]) {
     svc::did_create("/unrelated.py");
     svc::did_move(file, renamed, false, true);
     svc::did_delete(renamed);
-    issue("prepare_rename");
-    assert(svc::result.prompt_kind == "rename_symbol" && svc::result.prompt == "original");
-    issue("rename_symbol", "print");
+    issue(svc::Command.PrepareRename);
+    assert(svc::result.ask == (svc::Ask.Value { svc::Command.Rename }) && svc::result.prompt == "original");
+    issue(svc::Command.Rename, "print");
     assert(svc::has_workspace_edits() && svc::result.renaming);
     var staged: u8[>..] = [];
     let _ = svc::take_workspace_edit(staged);
@@ -3199,36 +3199,39 @@ fn test_language_server(root: const u8[:]) {
     updated.append("💡 pr\n");
     staged_text(staged, second, updated);
     assert(updated == "💡 print\n");
-    issue("format");
+    issue(svc::Command.Format);
     assert(svc::result.data == "PR");
-    issue("format_selections");
+    issue(svc::Command.FormatSelection);
     assert(svc::result.data == "PR");
-    issue("symbol_picker");
+    issue(svc::Command.Symbols { workspace: false, from: svc::SymbolSource.Server });
     assert(svc::result.menu == "function\tpr\t");
-    issue("workspace_symbol_picker", "p");
+    svc::command(svc::Command.Symbols { workspace: true, from: svc::SymbolSource.Server }, "", 5, 5, 7);
+    svc::clear_result();
+    svc::workspace_query("p");
+    wait_service("response");
     assert(svc::result.menu == "function\tpr\t\tsecond.rs");
-    issue("code_action");
+    issue(svc::Command.CodeAction);
     assert(svc::result.menu == "Fix pr\nPrefer\nExtract\nFirst\nSecond\nFallback\nOrganize");
-    assert(svc::result.dialog && svc::result.title.len == 0);
+    assert(svc::result.dialog && svc::result.table == pick::Table.Menu);
     svc::clear_result();
     svc::accept(0);
     wait_service("response");
     take_staged(file, svc::snapshot_text(), updated);
     assert(starts_with(updated, "💡 print"));
-    issue("code_action");
+    issue(svc::Command.CodeAction);
     svc::clear_result();
     svc::accept(5);
     take_staged(file, svc::snapshot_text(), updated);
     assert(starts_with(updated, "💡 original"));
-    issue("lsp-workspace-command");
+    issue(svc::Command.WorkspaceCommand);
     assert(svc::result.menu == "fixture.apply");
     svc::clear_result();
     svc::accept(0);
     answer_yes();
     svc::clear_result();
-    assert(svc::command("lsp-workspace-command", "fixture.apply 10 true \"hello world\" [1, 2] {\"a\":\"x\"}", 5, 5, 7));
+    svc::command(svc::Command.WorkspaceCommand, "fixture.apply 10 true \"hello world\" [1, 2] {\"a\":\"x\"}", 5, 5, 7);
     answer_yes();
-    issue("completion", "", 7);
+    issue(svc::Command.Complete { .. }, "", 7);
     assert(starts_with(svc::result.menu, "print\tfunction"));
     svc::clear_result();
     var docs: u8[>..] = [];
@@ -3242,7 +3245,7 @@ fn test_language_server(root: const u8[:]) {
     svc::accept(1);
     wait_service("response");
     assert(svc::result.data == "println()");
-    issue("completion", "", 7);
+    issue(svc::Command.Complete { .. }, "", 7);
     svc::clear_result();
     assert(!svc::completion_documentation(0, docs));
     let preview_end = rpc::now() + 1000;
@@ -3257,12 +3260,12 @@ fn test_language_server(root: const u8[:]) {
     assert(svc::result.edits[0].start == 5 && svc::result.edits[0].end == 7);
     assert(svc::result.data == "print(input)" && svc::result.selections[0] == hx::range(11, 16));
     svc::clear_result();
-    assert(svc::command("signature_help", "", 5, 5, 7));
+    svc::command(svc::Command.SignatureHelp, "", 5, 5, 7);
     let _ = svc::poll();
     // The next request cancels this one. The answer that still comes is ignored.
-    assert(svc::command("signature_help", "", 5, 5, 7));
+    svc::command(svc::Command.SignatureHelp, "", 5, 5, 7);
     svc::sync(file, "💡 print(input)\npr\n", "rust", root);
-    assert(svc::command("goto_next_tabstop", "", 11, 11, 16));
+    svc::command(svc::Command.GotoTabstop { forward: true }, "", 11, 11, 16);
     assert(svc::result.selections[0] == hx::point(17));
     assert(svc::diagnostic_at(9) == "Check pr");
     svc::clear_result();
@@ -3384,7 +3387,7 @@ fn test_adapter_config() {
 
 fn check_evaluation(expression: const u8[:], expected: const u8[:]) {
     svc::clear_result();
-    assert(svc::command("debug-eval", expression, 0, 0, 0));
+    svc::command(svc::Command.Debug { dap::Command.Evaluate }, expression, 0, 0, 0);
     let deadline = rpc::now() + 3000;
     while rpc::now() < deadline {
         let _ = svc::poll();
@@ -3407,40 +3410,40 @@ fn test_adapter(root: const u8[:]) {
     format(file, root, "/💡 test.rs");
     svc::sync(file, "💡 pr\npr\n", "rust", root);
     svc::clear_result();
-    issue("dap_launch");
+    issue(svc::Command.Debug { dap::Command.Launch });
     assert(starts_with(svc::result.menu, "binary"));
     svc::clear_result();
     svc::accept(0);
-    assert(svc::result.prompt_kind == "dap_parameter" && svc::result.title == "binary: ");
-    assert(dap::parameter_completion() == "filename");
+    assert(svc::result.ask == (svc::Ask.Value { svc::Command.Debug { dap::Command.Parameter } }) && svc::result.title == "binary: ");
+    assert(dap::parameter_completer() == keys::Completer.Filename);
     svc::clear_result();
-    assert(svc::command("dap_toggle_breakpoint", "", 8, 8, 9));
-    assert(svc::command("dap_edit_condition", "x > 0", 8, 8, 9));
-    assert(svc::command("dap_edit_log", "x={x}", 8, 8, 9));
-    assert(dap::points.entries.len == 1 && dap::breakpoint_value(false, 8) == "x={x}");
-    issue("prepare_log", "", 8);
-    assert(svc::result.prompt_kind == "dap_edit_log" && svc::result.prompt == "x={x}");
-    issue("prepare_condition", "", 8);
-    assert(svc::result.prompt_kind == "dap_edit_condition" && svc::result.prompt == "x > 0");
-    issue("dap_parameter", file);
+    svc::command(svc::Command.Debug { dap::Command.ToggleBreakpoint }, "", 8, 8, 9);
+    svc::command(svc::Command.Debug { dap::Command.EditBreakpoint { dap::BreakpointText.Condition } }, "x > 0", 8, 8, 9);
+    svc::command(svc::Command.Debug { dap::Command.EditBreakpoint { dap::BreakpointText.LogMessage } }, "x={x}", 8, 8, 9);
+    assert(dap::points.entries.len == 1 && dap::breakpoint_value(dap::BreakpointText.LogMessage, 8) == "x={x}");
+    issue(svc::Command.Debug { dap::Command.PrepareBreakpoint { dap::BreakpointText.LogMessage } }, "", 8);
+    assert(svc::result.ask == (svc::Ask.Value { svc::Command.Debug { dap::Command.EditBreakpoint { dap::BreakpointText.LogMessage } } }) && svc::result.prompt == "x={x}");
+    issue(svc::Command.Debug { dap::Command.PrepareBreakpoint { dap::BreakpointText.Condition } }, "", 8);
+    assert(svc::result.ask == (svc::Ask.Value { svc::Command.Debug { dap::Command.EditBreakpoint { dap::BreakpointText.Condition } } }) && svc::result.prompt == "x > 0");
+    issue(svc::Command.Debug { dap::Command.Parameter }, file);
     assert(dap::stopped() && dap::session().thread == 11 && dap::session().frames.len == 2);
     assert(svc::result.selections[0] == hx::range(8, 9) && dap::current_line(file) == 1);
     assert(dap::points.entries[0].verified && dap::points.entries[0].id == 99);
     assert(dap::session().progress.len == 0);
-    issue("dap_switch_stack_frame");
+    issue(svc::Command.Debug { dap::Command.Frames });
     assert(svc::result.preview && svc::menu.items.len == 2 && find(svc::result.menu, "inner") >= 0);
     svc::clear_result();
     svc::accept(1);
     assert(svc::result.selections[0] == hx::range(6, 7) && dap::current_line(file) == 0);
-    issue("dap_switch_thread");
+    issue(svc::Command.Debug { dap::Command.Threads });
     assert(svc::result.preview && svc::menu.items.len == 2 && svc::result.menu == "main\tbreakpoint\nsecond\tunknown");
     svc::clear_result();
     svc::accept(1);
     wait_service("response");
     assert(dap::session().thread == 12 && dap::session().selected == 0);
-    issue("dap_variables");
-    assert(svc::result.popup_title == "Variables" && svc::result.popup == "▸ Locals\nvalues: list = [42]");
-    issue("dap_variables");
+    issue(svc::Command.Debug { dap::Command.Variables });
+    assert(svc::result.popup_kind == tui::PopupKind.Variables && svc::result.popup == "▸ Locals\nvalues: list = [42]");
+    issue(svc::Command.Debug { dap::Command.Variables });
     var expected: u8[>..] = [];
     for i in 20..29 {
         if i > 20 { expected.push('\n'); }
@@ -3450,31 +3453,31 @@ fn test_adapter(root: const u8[:]) {
     assert(svc::result.popup == expected);
     check_evaluation("x * 2", "84");
     svc::clear_result();
-    assert(svc::command("dap_enable_exceptions", "", 8, 8, 9));
-    assert(svc::command("dap_disable_exceptions", "", 8, 8, 9));
-    assert(svc::command("debug-eval", "stale", 8, 8, 9));
-    for cmd in ["dap_next", "dap_step_in", "dap_step_out", "dap_restart"] {
-        issue(cmd);
+    svc::command(svc::Command.Debug { dap::Command.Exceptions { stop: true } }, "", 8, 8, 9);
+    svc::command(svc::Command.Debug { dap::Command.Exceptions { stop: false } }, "", 8, 8, 9);
+    svc::command(svc::Command.Debug { dap::Command.Evaluate }, "stale", 8, 8, 9);
+    for cmd in [dap::Command.Next, dap::Command.StepIn, dap::Command.StepOut, dap::Command.Restart] {
+        issue(svc::Command.Debug { cmd });
         assert(svc::result.popup.len == 0 && svc::result.selections.len == 1);
     }
     svc::clear_result();
-    assert(svc::command("dap_continue", "", 8, 8, 9));
+    svc::command(svc::Command.Debug { dap::Command.Continue }, "", 8, 8, 9);
     let until = rpc::now() + 3000;
     while rpc::now() < until && dap::session().stage != dap::Stage.Running {
         let _ = svc::poll();
         sleep_ms(1);
     }
     assert(dap::session().stage == dap::Stage.Running);
-    issue("dap_pause");
+    issue(svc::Command.Debug { dap::Command.Pause });
     assert(svc::menu.items.len == 2 && svc::menu.items[0].col == 2);
     svc::clear_result();
     svc::accept(0);
     wait_service("response");
     assert(dap::stopped() && dap::session().thread == 11);
     svc::clear_result();
-    assert(svc::command("dap_toggle_breakpoint", "", 8, 8, 9));
+    svc::command(svc::Command.Debug { dap::Command.ToggleBreakpoint }, "", 8, 8, 9);
     assert(dap::points.entries.len == 0);
-    assert(svc::command("dap_terminate", "", 8, 8, 9));
+    svc::command(svc::Command.Debug { dap::Command.Terminate }, "", 8, 8, 9);
     let timeout = rpc::now() + 3000;
     while rpc::now() < timeout && dap::running() {
         let _ = svc::poll();
@@ -3498,13 +3501,13 @@ fn test_debugpy(arg: const u8[:]) {
     svc::sync(file, text, "python", cwd);
     let at = hx::line_pos(text, 1);
     svc::clear_result();
-    assert(svc::command("dap_toggle_breakpoint", "", at, at, at + 1));
-    issue("debug-remote", arg, 5, 10000);
+    svc::command(svc::Command.Debug { dap::Command.ToggleBreakpoint }, "", at, at, at + 1);
+    issue(svc::Command.Debug { dap::Command.Connect }, arg, 5, 10000);
     assert(dap::stopped() && dap::current_line(file) == 1);
     assert(dap::points.entries[0].verified);
     check_evaluation("x + 1", "42");
     svc::clear_result();
-    assert(svc::command("dap_continue", "", at, at, at + 1));
+    svc::command(svc::Command.Debug { dap::Command.Continue }, "", at, at, at + 1);
     let until = rpc::now() + 5000;
     while rpc::now() < until && dap::running() {
         let _ = svc::poll();
@@ -3754,7 +3757,7 @@ fn test_background_dap(address: const u8[:], refused: const u8[:], busy: const u
 fn test_reverse_dap(arg: const u8[:]) {
     svc::set_enabled(false);
     svc::clear_result();
-    assert(svc::command("debug-remote", arg, 0, 0, 0));
+    svc::command(svc::Command.Debug { dap::Command.Connect }, arg, 0, 0, 0);
     let until = rpc::now() + 4000;
     while rpc::now() < until && dap::session().selected < 0 {
         let _ = svc::poll();
@@ -3764,7 +3767,7 @@ fn test_reverse_dap(arg: const u8[:]) {
     assert(dap::stopped() && dap::active_adapter == 1 && dap::session().thread == 11);
     check_evaluation("counter", "42");
     svc::clear_result();
-    assert(svc::command("dap_terminate", "", 0, 0, 0));
+    svc::command(svc::Command.Debug { dap::Command.Terminate }, "", 0, 0, 0);
     while rpc::now() < until && dap::active_adapter == 1 {
         let _ = svc::poll();
         svc::clear_result();
@@ -3819,30 +3822,30 @@ fn test_multiple_providers(directory: const u8[:]) {
     var file: u8[>..] = [];
     format(file, directory, "/main.test");
     svc::sync(file, "💡 pr\npr\n", "paired", directory);
-    issue("hover");
+    issue(svc::Command.Hover);
     check_hover_pages();
     assert(svc::diagnostic_records().entries.len == 1 && svc::diagnostic_at(6) == "Second");
     var names: u8[>..] = [];
-    svc::prompt_names("configured_language_servers", names);
+    svc::prompt_names(keys::Completer.ConfiguredServers, names);
     assert(names == "first\xffsecond\xff");
     names.clear();
-    svc::prompt_names("active_language_servers", names);
+    svc::prompt_names(keys::Completer.ActiveServers, names);
     assert(names == "first\xffsecond\xff");
-    issue("goto_definition");
+    issue(svc::Command.Goto { svc::Place.Definition });
     assert(svc::menu.items.len == 2);
     svc::clear_result();
     svc::accept(1);
     assert(svc::result.selections[0] == hx::range(10, 8));
-    issue("goto_reference");
+    issue(svc::Command.References);
     assert(svc::result.selections[0] == hx::range(7, 5));
-    issue("code_action");
+    issue(svc::Command.CodeAction);
     assert(svc::result.menu == "First\nSecond");
     svc::clear_result();
     svc::accept(1);
     var fixed: u8[>..] = [];
     take_staged(file, svc::snapshot_text(), fixed);
     assert(fixed == "💡 Second\npr\n");
-    issue("completion", "", 7);
+    issue(svc::Command.Complete { .. }, "", 7);
     assert(svc::menu.items.len == 2);
     assert(svc::menu.items[0].provider != svc::menu.items[1].provider);
     // helix-term request.rs assigns -(priority as i8) to completion providers.
@@ -3850,43 +3853,43 @@ fn test_multiple_providers(directory: const u8[:]) {
     svc::clear_result();
     svc::accept(0);
     assert(svc::result.edits[0].start == 5 && svc::result.edits[0].end == 7 && svc::result.data == "prSecond");
-    issue("symbol_picker");
+    issue(svc::Command.Symbols { workspace: false, from: svc::SymbolSource.Server });
     assert(svc::result.menu == "function\tFirst\t\nfunction\tSecond\t");
-    issue("format");
+    issue(svc::Command.Format);
     assert(svc::result.data == "Second");
     let keep = svc::connections[0].client.id;
     var reversed: u8[>..] = [];
     format(reversed, directory, "/other.test");
     svc::sync(reversed, "💡 pr\npr\n", "reversed", directory);
-    issue("hover");
+    issue(svc::Command.Hover);
     check_hover_pages();
     svc::sync(file, "💡 pr\npr\n", "paired", directory);
-    issue("hover");
+    issue(svc::Command.Hover);
     check_hover_pages();
     svc::clear_result();
-    assert(svc::command("lsp-restart", "second", 0, 0, 0));
+    svc::command(svc::Command.RestartServers, "second", 0, 0, 0);
     assert(svc::connections[0].client.id == keep);
     let until = rpc::now() + 2000;
     while initializing() && rpc::now() < until { let _ = svc::poll(); sleep_ms(1); }
-    issue("hover");
+    issue(svc::Command.Hover);
     check_hover_pages();
     svc::clear_result();
-    assert(svc::command("lsp-stop", "second", 0, 0, 0));
-    issue("hover");
+    svc::command(svc::Command.StopServers, "second", 0, 0, 0);
+    issue(svc::Command.Hover);
     assert(svc::result.popup == "First");
     let index, count = svc::hover_index();
     assert(index == 0 && count == 1 && svc::hover_server() == "first");
     svc::sync(reversed, "💡 pr\npr\n", "reversed", directory);
-    issue("hover");
+    issue(svc::Command.Hover);
     assert(svc::result.popup == "First");
     svc::sync(file, "💡 pr\npr\n", "paired", directory);
-    issue("hover");
+    issue(svc::Command.Hover);
     assert(svc::result.popup == "First");
     // A name stopped before a new document is opened stays stopped.
     var fresh: u8[>..] = [];
     format(fresh, directory, "/third.test");
     svc::sync(fresh, "💡 pr\npr\n", "paired", directory);
-    issue("hover");
+    issue(svc::Command.Hover);
     assert(svc::result.popup == "First");
     assert(svc::blocked("second"));
     svc::stop();
@@ -3955,13 +3958,13 @@ fn test_pylsp(file: const u8[:]) {
     let offset = find(text, "identity(42)");
     assert(offset > 0);
     svc::sync(file, text, "python", path::parent(file));
-    issue("hover", "", offset + 2, 10000);
+    issue(svc::Command.Hover, "", offset + 2, 10000);
     assert(find(svc::result.popup, "Return argument unchanged") >= 0);
-    issue("goto_definition", "", offset + 2, 10000);
+    issue(svc::Command.Goto { svc::Place.Definition }, "", offset + 2, 10000);
     assert(svc::result.selections.len == 1 && svc::result.selections[0] == hx::range(12, 4));
-    issue("symbol_picker", "", 0, 10000);
+    issue(svc::Command.Symbols { workspace: false, from: svc::SymbolSource.Server }, "", 0, 10000);
     assert(find(svc::result.menu, "identity") >= 0);
-    issue("completion", "", offset + 4, 10000);
+    issue(svc::Command.Complete { .. }, "", offset + 4, 10000);
     assert(find(svc::result.menu, "identity") >= 0 && svc::menu.items[0].provider > 0);
     svc::stop();
     print("Python language server integration passed");
@@ -4035,7 +4038,7 @@ fn test_open_documents(root: const u8[:]) {
     let server = svc::connections[0].client.id;
     svc::sync(second, "use a\n", "rust", root);
     let second_version = svc::buffer.version;
-    issue("hover");
+    issue(svc::Command.Hover);
     assert(svc::result.popup == "first.rs, second.rs");
     assert(svc::connections[0].client.id == server);
     wait_cached_link(first, hx::range(2, 3));
@@ -4049,7 +4052,7 @@ fn test_open_documents(root: const u8[:]) {
     // Focus changes flush a debounced edit without closing either document.
     svc::sync(second, "use a\n", "rust", root);
     assert(svc::buffer.version == second_version);
-    issue("rename_symbol", "other");
+    issue(svc::Command.Rename, "other");
     var changed: u8[>..] = [];
     take_staged(first, "💡 unsaved\n", changed);
     assert(changed == "💡 other\n");
@@ -4059,13 +4062,13 @@ fn test_open_documents(root: const u8[:]) {
     svc::sync_hidden(extra, "hidden\n", "rust", root);
     wait_cached_link(first, hx::range(5, 10));
     wait_cached_link(extra, hx::range(0, 1));
-    issue("hover");
+    issue(svc::Command.Hover);
     assert(svc::result.popup == "extra.rs, first.rs, second.rs");
     svc::sync(other, "x = 0\n", "python", root);
-    issue("hover");
+    issue(svc::Command.Hover);
     assert(svc::result.popup == "other.py");
     svc::sync(first, "💡 other\n", "rust", root);
-    issue("hover");
+    issue(svc::Command.Hover);
     assert(svc::result.popup == "extra.rs, first.rs, second.rs");
     assert(svc::diagnostic_at(6) == "current");
     assert(svc::connections[0].client.id == server);
@@ -4073,14 +4076,14 @@ fn test_open_documents(root: const u8[:]) {
     svc::closed(extra);
     svc::document_link_ranges(previous, ranges);
     assert(ranges.len == 0);
-    issue("hover");
+    issue(svc::Command.Hover);
     assert(svc::result.popup == "first.rs, second.rs");
     svc::clear_result();
-    assert(svc::command("lsp-restart", "", 0, 0, 0));
-    issue("hover");
+    svc::command(svc::Command.RestartServers, "", 0, 0, 0);
+    issue(svc::Command.Hover);
     assert(svc::result.popup == "first.rs, second.rs");
     svc::sync(other, "x = 0\n", "python", root);
-    issue("hover");
+    issue(svc::Command.Hover);
     assert(svc::result.popup == "other.py");
     svc::stop();
     print("Multiple open document integration passed");
@@ -4114,7 +4117,7 @@ fn test_pull(root: const u8[:]) {
     svc::sync(first, "one\n", "rust", root);
     svc::sync_hidden(second, "two\n", "rust", root);
     wait_pull("first", "second");
-    issue("hover", "", 0);
+    issue(svc::Command.Hover, "", 0);
     assert(svc::result.popup == "Refreshing");
     wait_pull("first", "refreshed");
     svc::sync(first, "edited\n", "rust", root);
@@ -4373,7 +4376,7 @@ fn test_spawned_adapter(root: const u8[:], program: const u8[:]) {
     assert(dap::connect(config, root));
     assert(dap::session().stage == dap::Stage.Connecting);
     // Launching a TCP subprocess must not block local editor commands.
-    issue("completion", "", 9);
+    issue(svc::Command.Complete { .. }, "", 9);
     assert(svc::result.menu == "prefix\tword" && dap::session().stage == dap::Stage.Connecting);
     svc::clear_result();
     wait_service("response");
@@ -4483,7 +4486,7 @@ fn test_save_chain(root: const u8[:]) {
     format(helper, root, "/helper.rs");
     svc::sync(file, "value\n", "rust", root);
     svc::sync_hidden(helper, "helper\n", "rust", root);
-    issue("hover", "", 0);
+    issue(svc::Command.Hover, "", 0);
     assert(svc::result.popup == "ready");
     svc::clear_result();
     let _ = svc::begin_save(true, true, 4, true);
@@ -4547,7 +4550,7 @@ fn test_async_save(root: const u8[:]) {
     format(helper, root, "/helper.rs");
     svc::sync(file, "value\n", "rust", root);
     svc::sync_hidden(helper, "helper\n", "rust", root);
-    issue("hover", "", 0);
+    issue(svc::Command.Hover, "", 0);
     assert(svc::result.popup == "editing");
     svc::clear_result();
     assert(svc::save_available(true, false) && svc::save_available(false, true, file));
@@ -4606,7 +4609,7 @@ fn test_async_save(root: const u8[:]) {
     let _ = svc::begin_save(true, false, 6, false, file);
     assert(svc::save_step(false));
     wait_save_status("FORMATWAIT");
-    issue("format", "", 0);
+    issue(svc::Command.Format, "", 0);
     assert(svc::result.edits.len == 1);
     let manual = svc::result.edits[0];
     assert(svc::result.data[manual.a..manual.b] == "manual");
@@ -4624,7 +4627,7 @@ fn test_async_save(root: const u8[:]) {
     assert(!svc::busy());
     svc::release_save();
     // No delayed reply may surface in the editor. Drain the next save synchronously, as :write-quit does.
-    issue("hover", "", 0);
+    issue(svc::Command.Hover, "", 0);
     assert(svc::result.popup == "editing");
     svc::clear_result();
     let _ = svc::begin_save(true, false, 6, false, file);
@@ -4801,10 +4804,10 @@ fn test_parameter_prompts() {
     assert(svc::result.title == "server: " && svc::result.prompt.len == 0);
     svc::clear_result();
     dap::submit_parameter("");
-    assert(svc::result.title == "program: " && dap::parameter_completion() == "filename");
+    assert(svc::result.title == "program: " && dap::parameter_completer() == keys::Completer.Filename);
     svc::clear_result();
     dap::submit_parameter("bin/O'Reilly file");
-    assert(svc::result.title == "pid: " && dap::parameter_completion() == "");
+    assert(svc::result.title == "pid: " && dap::parameter_completer() == keys::Completer.None);
     assert(dap::parameters.words == "'target name' 'localhost:1234' 'bin/O''Reilly file'");
     dap::cancel_parameters();
     svc::clear_result();
@@ -4820,7 +4823,7 @@ fn initializing() -> bool {
 fn test_dialog_menu() {
     svc::clear_result();
     svc::workspace_commands("");
-    assert(svc::result.empty_menu && svc::busy() && svc::result.title == "Workspace commands");
+    assert(svc::result.empty_menu && svc::busy() && svc::result.table == pick::Table.WorkspaceCommands);
     svc::clear_result();
     assert(!svc::result.empty_menu && !svc::busy());
     var nodes: json::WireNode[>..] = [];
@@ -5419,7 +5422,7 @@ fn test_path_edits() {
     svc::update_buffer("/work/main.rs", "./f\n./fo\n", "rust", "/", true);
     svc::selections([hx::point(3), hx::point(8)], 1, false, 1);
     let item = svc::Item { kind: svc::ItemKind.Completion, start: 6, end: 8, row: 2, col: 0x81a0, index: 8, .. };
-    svc::begin_menu("Completions", svc::buffer.version, true);
+    svc::begin_menu(pick::Table.Menu, svc::buffer.version, true);
     svc::add_item("foo", item, "foo");
     svc::path_directory.clear();
     svc::path_directory.append("/work");
@@ -5908,7 +5911,7 @@ fn test_persistent_diagnostics() {
     format(items, "[", hint, ",", again, "]");
     publish_fixture(file, items);
     assert(svc::diagnostic_at(4) == "old" && svc::diagnostic_at(0) == "");
-    assert(svc::diagnostic_motion("goto_next_diag", 0));
+    svc::goto_diagnostic(svc::Step.Next, 0);
     assert(svc::result.show_diagnostic && svc::result.status.len == 0);
     svc::clear_result();
     assert(!svc::result.show_diagnostic);
@@ -5996,18 +5999,18 @@ fn test_breakpoint_prompts() {
     let source = dap::ensure_source("/source.rs");
     dap::points.entries.push(dap::Breakpoint { source: source, line: 0, id: 5, has_id: true, .. });
     svc::clear_result();
-    dap::prepare_breakpoint(true, 0);
-    assert(svc::result.prompt_kind == "dap_edit_condition");
+    dap::prepare_breakpoint(dap::BreakpointText.Condition, 0);
+    assert(svc::result.ask == (svc::Ask.Value { svc::Command.Debug { dap::Command.EditBreakpoint { dap::BreakpointText.Condition } } }));
     svc::clear_result();
     dap::dispatch("{\"type\":\"event\",\"event\":\"breakpoint\",\"body\":{\"reason\":\"changed\",\"breakpoint\":{\"id\":5,\"line\":2,\"verified\":true}}}");
-    dap::edit_breakpoint("dap_edit_condition", "counter > 0", 0);
-    assert(dap::breakpoint_value(true, 4) == "counter > 0");
-    dap::prepare_breakpoint(false, 4);
+    dap::edit_breakpoint(dap::BreakpointText.Condition, "counter > 0", 0);
+    assert(dap::breakpoint_value(dap::BreakpointText.Condition, 4) == "counter > 0");
+    dap::prepare_breakpoint(dap::BreakpointText.LogMessage, 4);
     svc::clear_result();
     dap::dispatch("{\"type\":\"event\",\"event\":\"breakpoint\",\"body\":{\"reason\":\"removed\",\"breakpoint\":{\"id\":5,\"verified\":false}}}");
     dap::points.entries.push(dap::Breakpoint { source: source, line: 1, id: 6, has_id: true, .. });
-    dap::edit_breakpoint("dap_edit_log", "wrong", 4);
-    assert(dap::breakpoint_value(false, 4) == "");
+    dap::edit_breakpoint(dap::BreakpointText.LogMessage, "wrong", 4);
+    assert(dap::breakpoint_value(dap::BreakpointText.LogMessage, 4) == "");
     dap::points.entries.clear();
     dap::points.sources.clear();
     dap::points.data.clear();
@@ -6229,7 +6232,7 @@ fn test_sessions(root: const u8[:]) {
         text.append("💡\n");
         svc::sync(file, text, "roots", root);
         saved();
-        issue("hover", "", 0);
+        issue(svc::Command.Hover, "", 0);
         expected.clear();
         format(expected, "project", i, "/isolated/", text.len);
         assert(svc::result.popup == expected);
@@ -6239,7 +6242,7 @@ fn test_sessions(root: const u8[:]) {
     format(file, root, "/project3/main.xyz");
     svc::closed(file, true);
     svc::sync(file, "two\n", "roots", root);
-    issue("hover", "", 0);
+    issue(svc::Command.Hover, "", 0);
     assert(svc::result.popup == "project3/isolated/4");
     assert(svc::connections.len == 8);
 
@@ -6255,7 +6258,7 @@ fn test_sessions(root: const u8[:]) {
     }
     assert(!initializing() && svc::connections.len == 15);
     saved();
-    issue("hover", "", 0);
+    issue(svc::Command.Hover, "", 0);
     let _, count = svc::hover_index();
     assert(count == 7);
     var names: u8[>..] = [];
@@ -6272,7 +6275,7 @@ fn test_sessions(root: const u8[:]) {
 
     // The completion cache has to keep all seven responses, in priority
     // order, with independent cursor offsets and color/deprecation styles.
-    issue("completion", "", 0);
+    issue(svc::Command.Complete { .. }, "", 0);
     assert(svc::menu.items.len == 7 && svc::completion_styles().len == 7);
     for item, i in svc::menu.items {
         let n = 6 - i;
@@ -6362,13 +6365,13 @@ fn test_workspaces(root: const u8[:]) {
     // Open two workspaces before the first server has sent capabilities.
     svc::sync(a, "one\n", "roots", root);
     svc::sync(b, "one\n", "roots", root);
-    issue("hover", "", 0);
+    issue(svc::Command.Hover, "", 0);
     assert(svc::result.popup == (if solo { "b.ws" } else { "a.ws,b.ws" }));
     svc::sync(c, "one\n", "roots", root);
-    issue("hover", "", 0);
+    issue(svc::Command.Hover, "", 0);
     assert(svc::result.popup == (if solo { "c.ws" } else { "a.ws,b.ws,c.ws" }));
     svc::sync(a, "one\n", "roots", root);
-    issue("hover", "", 0);
+    issue(svc::Command.Hover, "", 0);
     assert(svc::result.popup == (if solo { "a.ws" } else { "a.ws,b.ws,c.ws" }));
     if !solo {
         // Revoke the initial workspace while an edit is still debounced.
@@ -6380,36 +6383,36 @@ fn test_workspaces(root: const u8[:]) {
         assert(!svc::file_permitted(a));
         svc::trust(false, true);
         svc::sync(b, "one\n", "roots", root);
-        issue("hover", "", 0);
+        issue(svc::Command.Hover, "", 0);
         assert(svc::result.popup == "b.ws,c.ws");
         svc::sync_hidden(a, "one\n", "roots", root, "", false, true);
-        issue("hover", "", 0);
+        issue(svc::Command.Hover, "", 0);
         assert(svc::result.popup == "a.ws,b.ws,c.ws");
     }
     svc::clear_result();
-    assert(svc::command("lsp-stop", "session", 0, 0, 0));
+    svc::command(svc::Command.StopServers, "session", 0, 0, 0);
     for connection in svc::connections { assert(connection.wire.handle <= 0); }
     // A fourth file with no root markers must respect the stop tombstone.
     svc::sync(d, "one\n", "roots", root);
     for connection in svc::connections { assert(connection.wire.handle <= 0); }
-    assert(svc::command("lsp-restart", "session", 0, 0, 0));
-    issue("hover", "", 0);
+    svc::command(svc::Command.RestartServers, "session", 0, 0, 0);
+    issue(svc::Command.Hover, "", 0);
     assert(svc::result.popup == (if solo { "d.ws" } else { "a.ws,b.ws,c.ws,d.ws" }));
     svc::sync(b, "one\n", "roots", root);
-    issue("hover", "", 0);
+    issue(svc::Command.Hover, "", 0);
     assert(svc::result.popup == (if solo { "b.ws" } else { "a.ws,b.ws,c.ws,d.ws" }));
     svc::sync(a, "one\n", "roots", root);
-    issue("hover", "", 0);
+    issue(svc::Command.Hover, "", 0);
     svc::sync(c, "one\n", "roots", root);
-    issue("hover", "", 0);
+    issue(svc::Command.Hover, "", 0);
     assert(svc::result.popup == (if solo { "c.ws" } else { "a.ws,b.ws,c.ws,d.ws" }));
     if !solo {
         svc::sync_hidden(b, "private\n", "roots", root, "", false, false);
         saved_hidden(b, "private\n", "roots", root, "", false, false);
-        issue("hover", "", 0);
+        issue(svc::Command.Hover, "", 0);
         assert(svc::result.popup == "a.ws,c.ws,d.ws");
         svc::sync_hidden(b, "one\n", "roots", root, "", false, true);
-        issue("hover", "", 0);
+        issue(svc::Command.Hover, "", 0);
         assert(svc::result.popup == "a.ws,b.ws,c.ws,d.ws");
     }
     svc::stop();

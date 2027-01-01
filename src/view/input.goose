@@ -180,14 +180,50 @@ fn mouse_event(key: u8[>..]&, code: i64, x: i64, y: i64, released: bool) {
     format(key, ":", x - 1, ":", y - 1);
 }
 
-fn parse_mouse(key: const u8[:]) -> const u8[:], i64, i64 {
-    if !starts_with(key, "mouse-") { return "", -1, -1; }
-    let name, xy, ok = split_once(key[6..], ':');
-    let xs, ys, ok2 = split_once(xy, ':');
+enum Button { Left, Middle, Right }
+
+enum Mouse {
+    Down { button: Button },
+    Up { button: Button },
+    Drag { button: Button },
+    Scroll { toward: Direction },
+    Move,
+}
+
+struct MouseEvent { mouse: Mouse = Mouse.Move, alt: bool = false, x: i64 = 0, y: i64 = 0 }
+
+struct MouseName { name: const u8[:], mouse: Mouse }
+
+let MOUSE_NAMES: MouseName[14] = [
+    MouseName { "left", Mouse.Down { Button.Left } },
+    MouseName { "middle", Mouse.Down { Button.Middle } },
+    MouseName { "right", Mouse.Down { Button.Right } },
+    MouseName { "release", Mouse.Up { Button.Left } },
+    MouseName { "release-middle", Mouse.Up { Button.Middle } },
+    MouseName { "release-right", Mouse.Up { Button.Right } },
+    MouseName { "drag", Mouse.Drag { Button.Left } },
+    MouseName { "drag-middle", Mouse.Drag { Button.Middle } },
+    MouseName { "drag-right", Mouse.Drag { Button.Right } },
+    MouseName { "scroll-up", Mouse.Scroll { Direction.Up } },
+    MouseName { "scroll-down", Mouse.Scroll { Direction.Down } },
+    MouseName { "scroll-left", Mouse.Scroll { Direction.Left } },
+    MouseName { "scroll-right", Mouse.Scroll { Direction.Right } },
+    MouseName { "move", Mouse.Move },
+];
+
+fn parse_mouse(key: const u8[:]) -> MouseEvent, bool {
+    if !starts_with(key, "mouse-") { return MouseEvent {}, false; }
+    let text, xy, _ = split_once(key[6..], ':');
+    let xs, ys, _ = split_once(xy, ':');
     let x, valid_x = parse_int(xs);
     let y, valid_y = parse_int(ys);
-    if ok && ok2 && valid_x && valid_y && x >= 0 && y >= 0 { return name, x, y; }
-    return "", -1, -1;
+    let alt = starts_with(text, "alt-");
+    let name = if alt { text[4..] } else { text };
+    for known in MOUSE_NAMES {
+        if known.name != name { continue; }
+        return MouseEvent { mouse: known.mouse, alt: alt, x: x, y: y }, valid_x && valid_y && x >= 0 && y >= 0;
+    }
+    return MouseEvent {}, false;
 }
 
 // The keys that SS3 and CSI share. SS3 R is F3, and CSI R the cursor position.

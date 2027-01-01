@@ -86,13 +86,13 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
     opts.cursor_identity = (view << 32) | id;
     if e.mode == Mode.Insert { opts.cursor_identity = opts.cursor_identity ^ (1 << 60); }
     if e.mode == Mode.Select { opts.cursor_identity = opts.cursor_identity ^ (1 << 61); }
-    if !focused || e.ask_trust || e.completion || e.picker.len > 0 || e.popup.len > 0 || e.prompt_kind.len > 0 {
+    if !focused || e.ask_trust || e.completion || picking(e) || e.popup.len > 0 || prompting(e) {
         opts.cursor_smear = false;
     }
     let branch = svc::head(doc.path);
     if branch.len <= opts.branch.cap { opts.branch.append(branch); }
     // An open prompt keeps the register that its command took.
-    opts.register = if e.register >= 0 && e.prompt_kind.len == 0 { e.register } else { 0 };
+    opts.register = if e.register >= 0 && !prompting(e) { e.register } else { 0 };
     var short: u8[>..] = [];
     let file = path::display(doc.path,e.cwd,short);
     let modified = hx::modified(doc.branch);
@@ -145,11 +145,11 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
 
 fn render_info(e: const Editor&, f: tui::Frame&) {
     if !e.config.auto_info { return; }
-    if e.pending.len > 0 && !e.callback_help_hidden && tui::has_callback_info(e.pending) {
+    if !e.callback_help_hidden && tui::has_callback_info(e.pending) {
         tui::pending_info(f,e.pending,e.pending_ch,e.registers);
     } else if e.prefix.len != 0 && !e.sticky_help_hidden {
         let mode = if e.sticky.len > 0 { e.sticky_mode } else { e.mode };
-        tui::key_info(f,mode_name(mode),e.prefix,e.config);
+        tui::key_info(f,mode,e.prefix,e.config);
     }
 }
 
@@ -157,7 +157,7 @@ fn render_info(e: const Editor&, f: tui::Frame&) {
 // above both.
 fn render_questions(e: Editor&, f: tui::Frame&, level: i64) {
     for question in svc::questions {
-        let place = if !question.above_menu && e.picker.len > 0 { 0 }
+        let place = if !question.above_menu && picking(e) { 0 }
                     else if !question.above_popup && e.popup.len > 0 { 1 } else { 2 };
         if place != level { continue; }
         var message: u8[>..] = [];
@@ -176,16 +176,21 @@ fn render_popup(e: Editor&, f: tui::Frame&, anchor: tui::Cursor) {
     f.cursor = anchor;
     // A new popup takes the place of an open one at its own position.
     if e.popup_fresh { f.popup_anchor = tui::Cursor {}; e.popup_fresh = false; }
-    if e.popup_title == "Signature help" {
-        let a,b = svc::signature_parameter();
-        let index,count = svc::signature_index();
-        tui::signature_help(f,e.popup,syntax::language_name(e.docs[e.doc].language),
-                            a,b,index,count,e.popup_offset,svc::signature_label);
-        if e.completion && !f.popup_attached { e.popup.clear(); }
-    } else if e.popup_title == "Hover" {
-        let index,count = svc::hover_index();
-        tui::hover(f,e.popup,e.popup_offset,svc::hover_server(),index,count);
-    } else { tui::popup(f,e.popup_title,e.popup,e.popup_offset); }
+    match e.popup_kind {
+        Signature => {
+            let a,b = svc::signature_parameter();
+            let index,count = svc::signature_index();
+            tui::signature_help(f,e.popup,syntax::language_name(e.docs[e.doc].language),
+                                a,b,index,count,e.popup_offset,svc::signature_label);
+            if e.completion && !f.popup_attached { e.popup.clear(); }
+        },
+        Hover => {
+            let index,count = svc::hover_index();
+            tui::hover(f,e.popup,e.popup_offset,svc::hover_server(),index,count);
+        },
+        Shell => { tui::shell_popup(f,e.popup,e.popup_offset); },
+        Variables, InvalidRegex => { tui::text_popup(f,e.popup,e.popup_kind); },
+    }
     f.cursor = actual;
     if f.popup_pages >= 0 { e.popup_offset = f.popup_pages; }
 }
@@ -204,11 +209,11 @@ fn render_picker(e: Editor&, f: tui::Frame&, covered: bool) {
         else { svc::decorate_preview(f,shown,e.preview,e.cwd,e.local_trust); }
     }
     // Column widths only grow, and a reopened picker keeps them.
-    if f.picker_opened != e.picker_opened { tui::switch_table(f,e.title,e.picker_opened,covered); }
-    tui::picker(f,e.title,e.query,e.filtered,e.choice,e.picker_total,e.picker_pos,
+    if f.picker_opened != e.picker_opened { tui::switch_table(f,e.table,e.picker_opened,covered); }
+    tui::picker(f,e.table,e.query,e.filtered,e.choice,e.picker_total,e.picker_pos,
                 picker_preview_text(e),e.preview_name,e.preview_line,options,e.candidates.len,
-                e.picker == "global_search",e.picker_busy && e.picker_due < 0,e.picker_path,e.preview_last_line,
-                e.picker_preview && (e.picker != "service" || e.service_preview) && e.picker != "command_palette",
+                e.picker_busy && e.picker_due < 0,e.picker_path,e.preview_last_line,
+                e.picker_preview && (e.picker != Picker.Service || e.service_preview) && e.picker != Picker.Commands,
                 reg::get(history,0),e.picker_anchor_byte);
 }
 
@@ -255,7 +260,7 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
     let anchor = f.cursor;
     svc::end_views();
     render_info(e,f);
-    if e.prompt_kind.len > 0 {
+    if prompting(e) {
         option_labels(e);
         var history = reg::Values {};
         if e.prompt.len == 0 {
@@ -263,27 +268,27 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
             if name >= 0 { read_register(e,name,history,1); }
         }
         var docs: u8[>..] = [];
-        if e.prompt_kind == "command_mode" { command_documentation(e.prompt,docs); }
+        if e.prompt_kind == Prompt.Command { command_documentation(e.prompt,docs); }
         tui::prompt_suggestions(f,e.prompt_options,e.prompt_complete,docs,e.prompt_styles,e.prompt_ends,e.prompt_width);
         tui::prompt(f,e.prompt_label,e.prompt,e.prompt_pos,reg::get(history,0),
                     is_regex_prompt(e.prompt_kind),e.config.view.cursor_insert);
     } else {
         var pending: u8[>..] = [];
-        let callback = e.pending.len > 0 || e.labels.len > 0;
+        let callback = e.pending != keys::Waiting.None || e.labels.len > 0;
         if e.count > 0 && !callback { format(pending,e.count); }
         tui::pending_keys(pending,if callback { e.pending_keys[..] } else { e.prefix[..] },e.sticky);
         let restricted = restricted_for_doc(e,e.doc);
         if e.status.len > 0 { tui::message(f,e.status,e.error,pending,restricted,e.recording); }
         else { tui::message(f,"",false,pending,restricted,e.recording); }
     }
-    let under = !e.popup_over && e.picker.len > 0;
+    let under = !e.popup_over && picking(e);
     if e.popup.len > 0 && under { render_popup(e,f,anchor); }
     render_questions(e,f,0);
     if e.service_dialog {
         render_menu(e,f,anchor);
-    } else if e.picker.len > 0 {
+    } else if picking(e) {
         render_picker(e,f,beneath.items.len > 0);
-    } else if e.prompt_kind.len > 0 && lower_layer(e) {
+    } else if prompting(e) && lower_layer(e) {
         let prompt = f.cursor;
         render_picker(e,f,true);
         f.cursor = prompt;
@@ -306,7 +311,7 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
         e.completion_height = max(1,f.list_area.height);
     }
     render_questions(e,f,1);
-    if e.popup.len > 0 && !under && (!e.completion || e.popup_title == "Signature help") {
+    if e.popup.len > 0 && !under && (!e.completion || e.popup_kind == tui::PopupKind.Signature) {
         render_popup(e,f,anchor);
     }
     render_questions(e,f,2);

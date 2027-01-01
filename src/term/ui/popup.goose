@@ -30,36 +30,6 @@ fn popup_area(f: const Frame&, width: i64, height: i64, prefer_above: bool,
     rect(min(rel_x,max(0,a.width - w - 2)),if up { rel_y - h } else { rel_y + 1 },w,h)
 }
 
-fn markdown_box(f: Frame&, a: Rect, title: const u8[:], doc: const Markdown&, half_pages: i64) {
-    f.popup_area = a;
-    if area(a) == 0 { return; }
-    let style = popup_style(f);
-    erase_edges(f,a);
-    var content = a;
-    if title.len != 0 && a.height >= 4 && a.width >= 5 {
-        content = bordered(f,a,title,style,patch(style,get_style(f.theme,"ui.text.focus")));
-    } else { fill(f,a,style); }
-    let inner = clip_right(clip_left(content,1),1);
-    var rows: TextLine[>..] = [];
-    let _ = wrap_text(doc.text,inner.width,false,rows);
-    let offset = popup_scroll(f,rows.len,inner.height,half_pages);
-    paragraph(f,inner,doc.text,rows,offset,style,doc.spans);
-    scrollbar(f,content,rows.len,offset,style);
-}
-
-fn popup(f: Frame&, title: const u8[:], body: const u8[:], half_pages: i64 = 0) {
-    if title == "Variables" { text_popup(f,body,PopupKind.Variables); return; }
-    if title == "Invalid regex" { text_popup(f,body,PopupKind.InvalidRegex); return; }
-    if title == "shell" { shell_popup(f,body,half_pages); return; }
-    var doc = Markdown {};
-    var rows: TextLine[>..] = [];
-    let margin = if title.len == 0 { 2 } else { 4 };
-    let max_width = min(f.bounds.width - 2,120) - margin;
-    let width = layout_markdown(f,doc,body,max_width,rows);
-    let a = popup_area(f,max(width,text_width(title)) + margin,rows.len + margin - 2,false);
-    markdown_box(f,a,title,doc,half_pages);
-}
-
 // Popup borders are additional to the child's own padding. Suppress
 // them on a narrow terminal to keep at least two rows for the content.
 fn popup_limits(f: const Frame&, prefer_above: bool, border: bool) -> Rect,bool {

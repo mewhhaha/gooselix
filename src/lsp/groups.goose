@@ -200,7 +200,7 @@ fn display_group(r: rpc::Request) {
         return;
     }
     if symbols { begin_symbols(workspace, workspace && r.context != 0); }
-    else { begin_menu("Locations", buffer.version); }
+    else { begin_menu(pick::Table.Locations, buffer.version); }
     for c in connections {
         for answer in answers {
             if answer.meta.generation != r.generation || c.client.id != answer.provider ||

@@ -100,7 +100,7 @@ fn move_signature(delta: i64) -> bool {
     var content: u8[>..] = [];
     render_signature(value, content);
     if content.len == 0 { return false; }
-    show("Signature help", content);
+    show(tui::PopupKind.Signature, content);
     true
 }
 
@@ -142,7 +142,7 @@ fn language_response(c: Connection, r: rpc::Request, value: json::WireNode?) {
         receive_signature(value, text, signature.visible);
         signature.pending = false;
         if signature.provider == c.client.id { signature.active = text.len > 0; }
-        if text.len > 0 { show("Signature help", text); }
+        if text.len > 0 { show(tui::PopupKind.Signature, text); }
         else { result.dismiss_signature = true; event::request_redraw(redraw); }
     } else if method == req::PrepareRenameRequest {
         prepared(c, r, value);

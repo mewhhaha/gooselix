@@ -55,10 +55,10 @@ fn run_shell(e: const Editor&, cmd: const u8[:], input: const u8[:],
     return shell_output(status,stdout,stderr,out,err);
 }
 
-fn shell_selections(e: Editor&, cmd: const u8[:], kind: const u8[:]) {
-    let append = kind == "shell_append_output";
-    let filter = kind == "shell_keep_pipe";
-    let pipe = kind == "shell_pipe" || kind == "shell_pipe_to" || filter;
+fn shell_selections(e: Editor&, cmd: const u8[:], action: ShellAction) {
+    let filter = action == ShellAction.Keep;
+    let replace = action == ShellAction.Pipe;
+    let pipe = match action { Pipe, PipeTo, Keep => true, Insert, Append => false };
     var out: u8[>..] = [];
     var err: u8[>..] = [];
     var t = hx::Transaction {};
@@ -76,7 +76,7 @@ fn shell_selections(e: Editor&, cmd: const u8[:], kind: const u8[:]) {
                 continue;
             }
             if !ok { fail(e,err); return; }
-            if kind == "shell_pipe_to" { continue; }
+            if action == ShellAction.PipeTo { continue; }
             if !ends_with(input,"\n") && ends_with(out,"\n") {
                 let _ = out.pop();
                 if ends_with(out,"\r") { let _ = out.pop(); }
@@ -86,13 +86,13 @@ fn shell_selections(e: Editor&, cmd: const u8[:], kind: const u8[:]) {
             fail(e,"Shell output exceeds size limit");
             return;
         }
-        let a = if append { hx::hi(r) } else { hx::lo(r) };
-        let b = if pipe { hx::hi(r) } else { a };
+        let a = if action == ShellAction.Append { hx::hi(r) } else { hx::lo(r) };
+        let b = if replace { hx::hi(r) } else { a };
         let pos = a+t.offset;
         t.selection.push(hx::with_direction(hx::range(pos,pos+out.len),r.anchor <= r.head));
         hx::change(t,a,b,out);
     }
-    if kind == "shell_pipe_to" { return; }
+    if action == ShellAction.PipeTo { return; }
     if filter {
         if t.selection.len == 0 { fail(e,"No selections remaining"); return; }
         if t.primary < 0 { t.primary = t.selection.len-1; }
