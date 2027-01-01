@@ -80,8 +80,15 @@ fn stream_decimal(token: const u8[:], nearest: f64) -> f64 {
 // how many it has, and whether it is an object.
 struct WireOpen { node: WireNode?, last: WireNode?, count: i64, is_obj: bool }
 
-// parse's result for text that stops being JSON at byte pos.
-fn wire_error(what: const u8[:], pos: i64) -> WireNode?, u8[>..] { return null, str("json: ", what, " at byte ", pos); }
+// parse's result for text that stops being JSON at byte pos. The message has
+// a fixed capacity because a new T[>..] in this place would slow down the
+// whole program, see docs/porting.md.
+type WireError = u8[..96];
+fn wire_error(what: const u8[:], pos: i64) -> WireNode?, WireError {
+    var message: WireError = [];
+    format(message,"json: ",what," at byte ",pos);
+    return null,message;
+}
 
 // An escaped surrogate pair decodes to one scalar. Goose also retains
 // lone halves for round-tripping protocol strings, but serde_json::Value
@@ -138,7 +145,7 @@ fn stream_boundary(c: u8) -> bool {
 // order, with the innermost container in locals and the ones around it on
 // a stack. Each node is linked from its previous sibling, or its parent,
 // as it is pushed.
-fn parse(text: u8[:], doc: WireNode[>..]&, decoded: u8[>..]&, strict: bool = false) -> WireNode?, u8[>..] {
+fn parse(text: u8[:], doc: WireNode[>..]&, decoded: u8[>..]&, strict: bool = false) -> WireNode?, WireError {
     var pos = 0;
     return parse_wire(text,doc,decoded,pos,false,strict);
 }
@@ -147,7 +154,7 @@ fn parse(text: u8[:], doc: WireNode[>..]&, decoded: u8[>..]&, strict: bool = fal
 // relative to the entire input so errors in later values point at the
 // original command, including the spaces between values.
 fn parse_wire(text: u8[:], doc: WireNode[>..]&, decoded: u8[>..]&, pos: i64&,
-              stream: bool, strict: bool) -> WireNode?, u8[>..] {
+              stream: bool, strict: bool) -> WireNode?, WireError {
     var root:   WireNode? = null;
     var parent: WireNode? = null;       // the innermost container,
     var last:   WireNode? = null;       // its last child so far,
@@ -252,7 +259,7 @@ fn parse_wire(text: u8[:], doc: WireNode[>..]&, decoded: u8[>..]&, pos: i64&,
                 if c != '"' && pos < text.len && !stream_boundary(text[pos]) {
                     return wire_error("trailing input",pos);
                 }
-                return root,str("");
+                return root, "";
             }
             pos = skip_space(text, pos);
         }
@@ -273,13 +280,13 @@ fn parse_wire(text: u8[:], doc: WireNode[>..]&, decoded: u8[>..]&, pos: i64&,
             last .= o.last;
             count = o.count;
             is_obj = o.is_obj;
-            if stream && outer.len == 0 { return root,str(""); }
+            if stream && outer.len == 0 { return root, ""; }
             pos = skip_space(text, pos);
         }
         if more { member = is_obj; continue; }
         guard outer.len == 0 else { return wire_error(if is_obj { "unclosed object" } else { "unclosed array" }, pos); }
         guard pos == text.len else { return wire_error("trailing input", pos); }
-        return root, str("");
+        return root, "";
     }
 }
 
