@@ -93,7 +93,8 @@ struct SavePreparation {
     external: bool,
     manual: bool = false,
     background: bool,
-    started: bool = false,
+    chain: i64 = -1,
+    formatter: i64 = -1,
 }
 
 // The destination may be renamed again before the next service tick.

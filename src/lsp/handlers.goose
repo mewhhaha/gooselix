@@ -235,7 +235,7 @@ fn dispatch_parsed(c: Connection, root: json::WireNode?) {
         else if r.save {
             var reason: u8[>..] = [];
             protocol_error(json::member(root, "error"), reason);
-            save_error(r.id, reason);
+            save_error(c, r.id, reason);
         }
         else if kind == rpc::Kind.Success { language_response(c, r, json::member(root, "result")); }
         else { language_error(c, r, json::member(root, "error")); }
@@ -375,7 +375,7 @@ fn next_frame(c: Connection, deadline_ns: i64) -> bool {
 }
 
 fn abandon_reply(c: Connection, r: rpc::Request, reason: const u8[:]) {
-    if r.save { save_error(r.id, reason); }
+    if r.save { save_error(c, r.id, reason); }
     else if r.method == req::DocumentDiagnosticRequest { pull_diagnostics(c, r, null, null); }
     else { request_failed(c, r, reason); }
 }

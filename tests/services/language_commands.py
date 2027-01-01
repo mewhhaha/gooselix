@@ -837,6 +837,36 @@ def slow_format(s):
     s.wait(lambda: (d.root / "main.probe").read_text().startswith("formatted one"), "save")
 
 
+def parallel_saves(s):
+    """Saves ask their servers at once. One that waits stops neither typing nor the next save."""
+    d = Session(s, languages=LANGUAGES.replace("[[language]]", '[[language]]\ncode-actions-on-save = ["source.x"]'))
+    d.hold("codeAction")
+    fix = dict(title="x", kind="source.x")
+    read = lambda name: (d.root / name).read_text()
+    d.press("ia" + ESC)
+    d.press(":w\r")
+    d.press("ib" + ESC)
+    assert len(d.held) == 1 and "$/cancelRequest" not in methods(s)
+    assert read("main.probe") == FILES["main.probe"], s.text()
+    # The edit belongs to an older text. The document is still saved.
+    d.peer.result(d.held.pop(), [dict(fix, edit=d.edit("stale "))])
+    s.wait(lambda: read("main.probe") == "ab" + FILES["main.probe"], "save")
+    s.settle()
+    d.press("ic" + ESC)
+    d.press(":w\r")
+    d.press(":w\r")
+    assert len(d.held) == 2, d.held
+    d.held.clear()
+    d.press(":o w/b.probe\r")
+    d.press("ic" + ESC)
+    d.press(":wa\r")
+    assert len(d.held) == 2, d.held
+    for message in d.held:
+        d.peer.result(message, [dict(fix, edit=dict(changes={message["params"]["textDocument"]["uri"]: [insert("x")]}))])
+    for name, text in ("b.probe", "xcline"), ("main.probe", "xabcone"):
+        s.wait(lambda: read(name).startswith(text), name)
+
+
 def methods(s):
     return [m["method"] for _, m in s.drain() if "method" in m]
 
@@ -984,7 +1014,7 @@ CASES = [locations, late, repeated, signatures, covered_signatures, spellings, s
          action_hints, highlight_events, hint_events, unmarked, shared_server,
          reconfigured, directories, relabeled, crashed, leftover_marks,
          stopped, rejected, covering_popups, launched, large_document, covering_menus, preview_marks,
-         diagnostic_lines, failed_save, slow_format]
+         diagnostic_lines, failed_save, slow_format, parallel_saves]
 
 
 def main():

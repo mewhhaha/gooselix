@@ -47,7 +47,7 @@ fn set_enabled(enable: bool, display_hints: bool = false) {
 }
 
 fn closed(file: const u8[:], revoke: bool = false) {
-    if saving.active && saving.path == file { cancel_save(); }
+    cancel_saves(file);
     let index = document_index(file);
     if index < 0 { return; }
     discard_notices(index);
@@ -270,7 +270,7 @@ fn reload_git(file: const u8[:], encoding_name: const u8[:]) {
 fn stop() {
     cancel_completion();
     begin_transaction("", true);
-    cancel_save();
+    cancel_saves();
     discard_notices();
     stop_git();
     view_cursors.clear();

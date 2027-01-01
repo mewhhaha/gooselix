@@ -315,19 +315,19 @@ fn hidden_edits(e: Editor&) -> bool {
 // Each action operates on the result of the previous action. Use the
 // document ID throughout so focus changes cannot redirect the write.
 fn apply_format(e: Editor&, id: i64, manual: bool) -> bool {
-    if formatter::current.message.len > 0 {
-        if manual { fail(e,formatter::current.message); return false; }
-        hxlog::record(hxlog::WARN,"helix_view::document","Formatter failed: ",formatter::current.message);
+    if formatter::current().message.len > 0 {
+        if manual { fail(e,formatter::current().message); return false; }
+        hxlog::record(hxlog::WARN,"helix_view::document","Formatter failed: ",formatter::current().message);
         return true;
     }
     // A delayed formatter must never discard intervening input.
-    if e.docs[id].revision != formatter::current.revision { return true; }
+    if e.docs[id].revision != formatter::current().revision { return true; }
     let original = e.doc;
     let mode = e.mode;
     let restore = e.restore_cursor;
     let follow = e.follow;
     if original != id { switch(e,id,0,false); }
-    let ok = replace_document(e,formatter::current.output);
+    let ok = replace_document(e,formatter::current().output);
     if ok {
         checkpoint(e);
         detect_indent_and_line_ending(e.docs[id],active_text(e));
@@ -352,75 +352,102 @@ fn finish_preparation(e: Editor&, request: SavePreparation) -> bool {
     else { name.append(e.docs[id].path); }
     let existing = document_id(e,name);
     if existing >= 0 && existing != id { fail(e,"A buffer for this file is already open"); return false; }
+    let _ = collect_writes(e,true,id);
     return write_snapshot(e,id,name,request.force,request.background);
 }
 
-// A nonblocking pass either applies an available edit, completes a
-// request or yields to normal terminal input. On exit or a dependent
-// command, finish the outstanding request on the same connection.
+fn release_preparation(request: SavePreparation) {
+    if request.chain >= 0 { svc::select_save(request.chain); svc::release_save(); }
+    if request.formatter >= 0 { formatter::select(request.formatter); formatter::release(); }
+}
+
+fn remove_preparation(e: Editor&, index: i64) {
+    release_preparation(e.preparing[index]);
+    for i in index+1..e.preparing.len { e.preparing[i-1] = e.preparing[i]; }
+    e.preparing.pop_n(1);
+}
+
+enum Progress { Waiting, Ready, Failed }
+
+// Apply the edits of one save as they arrive. It is ready for the formatter
+// once the servers have nothing left to answer.
+fn advance_server(e: Editor&, wait: bool, changed: bool&) -> Progress {
+    while svc::save_step(wait) {
+        if !svc::has_workspace_edits() {
+            if !wait { return Progress.Waiting; }
+            if svc::busy() {
+                fail(e,"Could not finish saving while a server response is pending");
+                return Progress.Failed;
+            }
+            continue;
+        }
+        // A failed code action does not stop the remaining steps.
+        let action = svc::result.workspace.len > 0;
+        let ok = service_edits(e) || action;
+        svc::edits_applied(ok);
+        svc::clear_result();
+        changed = true;
+        if !ok { return Progress.Failed; }
+        sync_services(e);
+    }
+    return Progress.Ready;
+}
+
+fn advance_formatter(e: Editor&, index: i64, wait: bool) -> bool {
+    if e.preparing[index].formatter < 0 {
+        e.preparing[index].formatter = formatter::take();
+        if e.preparing[index].formatter < 0 { return false; }
+        formatter::start(e,e.preparing[index].doc);
+    }
+    formatter::select(e.preparing[index].formatter);
+    return formatter::poll(wait);
+}
+
+fn advance_save(e: Editor&, index: i64, wait: bool, changed: bool&) -> Progress {
+    let id = e.preparing[index].doc;
+    if !e.docs[id].active { return Progress.Ready; }
+    let server = e.preparing[index].format || e.preparing[index].actions;
+    if server {
+        if e.preparing[index].chain < 0 {
+            let doc = e.docs[id];
+            e.preparing[index].chain = svc::begin_save(e.preparing[index].format,e.preparing[index].actions,
+                                                       doc.tab_width,doc.indent > 0,doc.path);
+            if e.preparing[index].chain < 0 { return Progress.Waiting; }
+        }
+        svc::select_save(e.preparing[index].chain);
+        let progress = advance_server(e,wait,changed);
+        if progress != Progress.Ready { return progress; }
+        if svc::save_failure().len > 0 {
+            // The status already names a server that has exited. A command
+            // that waits for the save reports the bare error.
+            if !wait && svc::save_failure() == svc::STREAM_CLOSED { return Progress.Ready; }
+            var reason: u8[>..] = [];
+            format(reason,if wait { "" } else { "Async job failed: " },svc::save_failure());
+            fail(e,reason);
+            return Progress.Failed;
+        }
+    }
+    if e.preparing[index].external && !advance_formatter(e,index,wait) { return Progress.Waiting; }
+    return if finish_preparation(e,e.preparing[index]) { Progress.Ready } else { Progress.Failed };
+}
+
+// A nonblocking pass applies the edits that are available and then yields
+// to normal terminal input. On exit or a dependent command, finish the
+// outstanding requests on the same connections, in order.
 fn advance_saves(e: Editor&, wait: bool, changed: bool&, limit: i64 = -1) -> bool {
     var remaining = limit;
     var success = true;
     var errors: u8[>..] = [];
-    while e.preparing.len > 0 && remaining != 0 {
-        let request = e.preparing[0];
-        let id = request.doc;
-        var ok = true;
-        var stopped = false;
-        if !e.docs[id].active {
-            if request.started { svc::cancel_save(); }
-        } else {
-            if !request.started {
-                if request.format || request.actions {
-                    let doc = e.docs[id];
-                    svc::begin_save(request.format,request.actions,doc.tab_width,doc.indent > 0,doc.path);
-                }
-                e.preparing[0].started = true;
-            }
-            while svc::save_step(wait) {
-                if !svc::has_workspace_edits() {
-                    if !wait { return success; }
-                    if svc::busy() {
-                        fail(e,"Could not finish saving while a server response is pending");
-                        svc::cancel_save();
-                        ok = false;
-                        break;
-                    }
-                    continue;
-                }
-                // A failed code action does not stop the remaining steps.
-                let action = svc::result.workspace.len > 0;
-                ok = service_edits(e) || action;
-                svc::edits_applied(ok);
-                svc::clear_result();
-                changed = true;
-                if !ok { svc::cancel_save(); break; }
-                sync_services(e);
-            }
-            if svc::save_failure().len > 0 {
-                // The status already names a server that has exited. A command
-                // that waits for the save reports the bare error.
-                ok = !wait && svc::save_failure() == svc::STREAM_CLOSED;
-                stopped = ok;
-                if !ok {
-                    var reason: u8[>..] = [];
-                    format(reason,if wait { "" } else { "Async job failed: " },svc::save_failure());
-                    fail(e,reason);
-                }
-                svc::cancel_save();
-            }
-            if ok && !stopped && request.external {
-                if formatter::current.revision < 0 { formatter::start(e,id); }
-                if !formatter::poll(wait) { return success; }
-            }
-            if ok && !stopped { ok = finish_preparation(e,request); }
-        }
-        if request.external { formatter::cancel(); }
+    var i = 0;
+    while i < e.preparing.len && remaining != 0 {
+        let progress = advance_save(e,i,wait,changed);
+        if progress == Progress.Waiting { i++; continue; }
+        remove_preparation(e,i);
         changed = true;
-        for i in 1..e.preparing.len { e.preparing[i-1] = e.preparing[i]; }
-        e.preparing.pop_n(1);
-        if remaining > 0 { remaining -= 1; }
-        if !ok {
+        if i < remaining { remaining -= 1; }
+        // An earlier save may have waited for what this one held.
+        if wait { i = 0; }
+        if progress == Progress.Failed {
             if errors.len > 0 { errors.append(", "); }
             errors.append(e.status);
             success = false;
@@ -438,8 +465,8 @@ fn save_tick(e: Editor&) -> bool {
 }
 
 fn wait_for_saves(e: Editor&, id: i64 = -1, name: const u8[:] = "", renames: bool = false) -> bool {
-    // The formatting and code-action queue is ordered. Drain through
-    // the last matching job, leaving unrelated later requests queued.
+    // Saves are finished in order. Drain through the last matching job,
+    // leaving unrelated later requests queued.
     var limit = 0;
     for request,i in e.preparing {
         if request.manual { continue; }
@@ -469,7 +496,7 @@ fn discard_formats(e: Editor&, id: i64 = -1) {
     var keep = 0;
     for request,i in e.preparing {
         if request.manual && (id < 0 || request.doc == id) {
-            if i == 0 { formatter::cancel(); }
+            release_preparation(request);
         } else {
             e.preparing[keep] = request;
             keep += 1;
@@ -495,7 +522,8 @@ fn save(e: Editor&, file: const u8[:], force: bool, format_on_save: bool = true,
     // An earlier save that fails does not stop this one. A command that waits
     // for both reports the first failure.
     var earlier: u8[>..] = [];
-    if !wait_for_saves(e,if async { e.doc } else { -1 }) && !async { earlier.append(e.status); }
+    if async { let _ = collect_writes(e,true,e.doc); }
+    else if !wait_for_saves(e) { earlier.append(e.status); }
     let ok = start_save(e,file,force,format_on_save,code_actions,async,command,supplied);
     if earlier.len == 0 { return ok; }
     fail(e,earlier);
@@ -536,7 +564,8 @@ fn start_save(e: Editor&, file: const u8[:], force: bool, format_on_save: bool, 
         else { fail(e,"Path is read only"); }
         return false;
     }
-    let _ = wait_for_saves(e,-1,name);
+    // Helix prepares two saves of one document side by side.
+    if !async || document_id(e,name) != e.doc { let _ = wait_for_saves(e,-1,name); }
     let id = document_id(e,name);
     if id >= 0 && id != e.doc { fail(e,"A buffer for this file is already open"); return false; }
     let doc = e.docs[e.doc];
