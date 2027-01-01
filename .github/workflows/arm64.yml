@@ -45,11 +45,12 @@ jobs:
       - name: Trace
         working-directory: work
         run: |
+          set +e
           sudo apt-get install -y -q strace > /dev/null
           for t in test_tui_preview test_cases; do
             strace -f -o $t.st build/$t --allow-files / --allow-env '*' -- < /dev/null; echo "$t $?"; tail -40 $t.st
           done
-          GOOSELIX_X=1 python3 -B tests/services/editor.py Session.test_git_bad_submodule_policy Session.test_git_without_command || true
+          GOOSELIX_X=1 python3 -B tests/services/editor.py Session.test_git_bad_submodule_policy Session.test_git_without_command ; true
       - name: Test
         working-directory: work
         # Everything is built. A rebuild would be a mistake and fails to link.
