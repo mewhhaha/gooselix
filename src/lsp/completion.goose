@@ -343,6 +343,7 @@ fn show_completions(cursor: i64, auto: bool, prepared: bool = false) {
     cancel_word_request();
     request_words(cursor, auto);
     if !prepared { cache_paths(cursor, paths_enabled(), background_completion); }
+    filter_word(cursor);
     render_completions(cursor, false);
     if !background_completion && menu_count() == 0 && !auto { status("No completions available"); }
 }
@@ -428,15 +429,12 @@ fn completion_page(first: i64, end: i64, rows: u8[>..]&, styles: i64[>..]&) {
 fn render_completions(cursor: i64, incremental: bool) {
     begin_menu("Completions", buffer.version, true);
     local_columns = [0;2];
-    let prefix = hx::fragment(snapshot_text(), completion::word_edit(snapshot_text(), cursor));
-    filter_text.clear();
-    filter_text.append(prefix);
     filter_version = buffer.version;
     filter_cursor = cursor;
     filter_incremental = incremental;
     let divisor = if incremental { 2 } else { 3 };
     var matcher = fuzzy::Matcher {};
-    completion::prepare_filter(matcher, prefix);
+    completion::prepare_filter(matcher, filter_text);
     let cutoff = (7 + matcher.needle.len * 14) / 3;
     let candidates .= menu.ranked;
     // Start in provider priority order. A common prefix produces

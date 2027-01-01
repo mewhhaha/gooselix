@@ -193,6 +193,7 @@ fn display_group(r: rpc::Request) {
         clear_completion_cache();
         completion_queues.append(queues);
         if append {
+            if filter_version != buffer.version || filter_cursor != r.cursor { filter_word(r.cursor); }
             render_completions(r.cursor, false);
             result.refresh_menu = true;
         } else { show_completions(r.cursor, r.context == 1, completion_window.paths); }

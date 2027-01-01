@@ -1171,6 +1171,9 @@ These displays differ for the same input every time:
   inside the inserted text. Gooselix moves them along.
 - Helix writes the control characters U+0080 to U+009F of a file to the
   terminal. Gooselix shows each as U+FFFD.
+- After `:write` to another path, Helix asks a server that only answers
+  diagnostic requests again at the next edit, and shows none until then.
+  Gooselix asks for the new path at once.
 
 These depend on timing or on the terminal, and are not gaps in the port:
 

@@ -51,9 +51,10 @@ BASE = '[editor]\nlsp.enable = false\nclipboard-provider = "none"\n'
 UP, DOWN, LEFT, RIGHT = (b"\x1b[" + key for key in (b"A", b"B", b"D", b"C"))
 SERVED = {"a.fk": b"alpha beta gamma\n  let foo = 1;\n    nested(line)\nmulti\nline range\nabc def\n"
           b"same line deprecated\ntail\n" + b"filler text here\n" * 25}
+SERVER_FILE = Path(__file__).with_name("frame_server.py")
 SERVER = f"""[language-server.frames]
 command = "python3"
-args = ["{Path(__file__).with_name("frame_server.py")}"]
+args = ["{SERVER_FILE}"]
 [[language]]
 name = "fk"
 scope = "source.fk"
@@ -111,6 +112,25 @@ def signatures(*labels, documentation=None, **answer):
 
 def hover(markdown):
     return {"textDocument/hover": {"contents": {"kind": "markdown", "value": markdown}}}
+def scripted(*steps, servers, config="", **options):
+    """A buffer with a language server for each script."""
+    names = [f"s{i}" for i, _ in enumerate(servers)]
+    languages = "".join(
+        f'[language-server.{name}]\ncommand = "python3"\nargs = ["{SERVER_FILE}", "--script", "$ROOT/server{i}.json"]\n'
+        for i, name in enumerate(names))
+    languages += f'[[language]]\nname = "fk"\nscope = "source.fk"\nfile-types = ["fk"]\nlanguage-servers = {names}\n'
+    for script in servers:
+        script["initialize"] = {"capabilities": {"textDocumentSync": 2, **script.pop("capabilities", {})}}
+    return {"files": SERVED, "config": BASE.replace("lsp.enable = false\n", "") + config, "steps": list(steps),
+            "languages": languages, "servers": servers, "args": ["a.fk"], **options}
+
+
+def span(line, start, last, end):
+    return {"start": {"line": line, "character": start}, "end": {"line": last, "character": end}}
+
+
+def link(*area, **fields):
+    return {"range": span(*area), **fields}
 
 
 def click(x, y, button=0):
@@ -126,6 +146,44 @@ def release(x, y, button=0):
 
 
 DOWNWARD, UPWARD, DRAG = 65, 64, 32
+F1, F2, F3 = b"\x1bOP", b"\x1bOQ", b"\x1bOR"
+DIRECTORY_KEYS = """[keys.normal]
+F1 = "file_picker_in_current_buffer_directory"
+F2 = "file_explorer_in_current_buffer_directory"
+F3 = "copy_between_registers"
+"""
+UNUSUAL_KEYS = r'''[keys.normal.q]
+a = ":echo a\tb"
+b = ":echo \"x\\y\""
+c = ":echo caf\u00e9 \u200b\u0301"
+d = ":w  foo   bar "
+e = [":w", "no_op"]
+f = []
+g = "@ab<lt>c"
+h = "no_op"
+i = ":echo 'it''s'"
+j = ":wq! "
+k = ":w"
+C-x = ":write"
+A-C-S-F5 = ":w"
+"Meta-b" = ":w"
+minus = ":w"
+del = "delete_char_backward"
+"漢" = "delete_char_backward"
+"é" = "@漢字"
+space = { a = "@b", b = {} }
+l = ":echo \u001b"
+"lt" = "@x"
+"gt" = "@y"
+[keys.normal]
+Q = {}
+g = { g = { a = "no_op" }, h = "@zz", Z = ":w" }
+X = { y = "no_op" }
+Z = { j = "@1", q = "move_char_left", y = {} }
+z = "no_op"
+"[" = [":w"]
+space = { f = "no_op" }
+'''
 SMEAR = "[editor.cursor-smear]\nenabled = true\nduration = 60\n"
 TINY = [(1, 80), (3, 80), (4, 80), (6, 80), (7, 80), (3, 4), (6, 3), (12, 5), (2, 3)]
 TINY_KEYS = [b":w", ESC, b" ", ESC, b" e", ESC, b" b", ESC, b"/al", ESC, b"z", ESC, b":echo hi\r"]
@@ -516,7 +574,8 @@ clipboard-provider.custom.paste-primary = { command = "tee", args = ["prim"] }
     "deletion under a menu": served(
         b"oal beta gamma", b"\x1b[D" * 11, b"\x18", b"\x1bd", b"\x1b[3~", b"\x0e", b"\x0e", b" ", ESC,
         config="[editor.lsp]\ndisplay-color-swatches = false\n"),
-    "documentation with a color": served(b"ofoo(", b"\x10", b"\x10", ESC),
+    "documentation with a color": served(
+        b"ofoo(", b"\x10", b"\x10", ESC, config="[editor.lsp]\ndisplay-color-swatches = false\n"),
     "signature after a movement": served(b"ofoo(x", b"\x03", b"\x1b[F", b"\x1b[H", ESC),
     "theme without a selection": parsed(
         b"vj", ESC, b":theme\r", b"/a(b|c)", ESC, b":theme good", ESC, b":theme bad", ESC, b":config-reload\r",
@@ -648,4 +707,70 @@ clipboard-provider.custom.paste-primary = { command = "tee", args = ["prim"] }
         b"oal\x18", b"\x1b[<0;45;7M\x1b[<0;45;7m", b"\x1b[<0;50;4M\x1b[<0;50;4m", b"\x03", b"Z"),
     "click beside text that a long diagnostic ran into": served(
         b"\x1b[<0;60;4M", b"gg", b"\x1b[<0;60;5M", size=(30, 100)),
+    "pickers in a missing directory": case(
+        F1, b"abc", ESC, F2, ESC, F2, b"\r", b"a.t", b"\r", F2, args=["nope/x.txt"], config=DIRECTORY_KEYS),
+    "parent of a linked directory": case(
+        F2, b"\r", b"a.t", b"\r", args=["link/f.txt"], links={"link": "x/real"}, config=DIRECTORY_KEYS,
+        files={"a.txt": b"a\n", "x/real/f.txt": b"f\n", "x/other.txt": b"o\n"}),
+    "invalid search patterns": case(b" /", b"foo(", b"bar", ESC, b" S", b"foo(", b"bar", b"\r", b" S", b"[z-", ESC),
+    "copied special registers": case(
+        b"v3l", ESC, F3 + b"_a", b":clear-register a\r", b":clear-register a\r", F3 + b"ab", F3 + b".c", b'"cp', F3 + b"c.",
+        F3 + b"#d", F3 + b"%d", F3 + b"_b", F3 + b"bd", b'"dp', config=DIRECTORY_KEYS),
+    "help for unusual bindings": case(
+        b"q", b" ", b"b", ESC, b"qg", b"Q", b"x", b"X", b"Z", b"y", ESC, ESC, b"[", b"g", b"g", ESC, b" ", b"f",
+        b" ?", b"%bindings q", ESC, size=(50, 110), config=UNUSUAL_KEYS),
+    "modes entered from a sticky key": case(
+        b"Z", b"i", b"j", b"x", b"zj", b"jk", ESC, b"j", b"Zv", b"j", b"2", b"j", ESC, b"x", b"Zd", b"3", b"3", ESC, ESC,
+        b"vg", b"1", ESC, b"ij", b"1", b"j2", ESC, ESC, config="""[keys.insert]
+j = { k = "normal_mode", "1" = ":w" }
+[keys.select]
+g = { g = ["no_op"], 1 = "@x" }
+[keys.normal.Z]
+i = "insert_mode"
+v = "select_mode"
+2 = "@x"
+d = { 3 = "move_char_right" }
+"""),
+    "keys of a workspace": case(
+        b":workspace-trust\r", b":config-reload\r", b"X", b"c", ESC, b"g", b"g", b"g", b"1", b"q", ESC, b"z", b"z",
+        b" ?", ESC, size=(50, 110), config="""[keys.normal]
+X = { a = ":w", b = "no_op", c = {d = "@x"} }
+g = "move_char_right"
+q = "move_char_left"
+z = { z = "@a" }
+""", files={"a.txt": b"abc def\nghi\n", ".git/HEAD": b"", ".helix/config.toml": b"""[keys.normal]
+X = { c = { a = "@y" }, A = ":w", b = ":q" }
+g = { 1 = ":w" }
+q = { 1 = "@1" }
+z = "no_op"
+"""}),
+    "document links from two servers": scripted(
+        b"gf", b"w", b"gf", b"ga", b"2w", b"gf", b"2j", b"gf", b"ga", b"ggd", b"gf", b"%", b"gf",
+        files={**SERVED, "b.fk": b"other\n"}, servers=[
+            {"capabilities": {"documentLinkProvider": {}}, "textDocument/documentLink": [
+                link(0, 0, 0, 5, target="/etc/passwd#3"), link(0, 9, 0, 3, target="/nothing")]},
+            {"capabilities": {"documentLinkProvider": {"resolveProvider": True}},
+             "textDocument/documentLink": [
+                 link(0, 9, 0, 3, target="file:///dev"), link(0, 5, 0, 8, target="file://$ROOT/work/b.fk?1#2"),
+                 link(0, 11, 0, 16, data=1), link(2, 2, 2, 10, data=2)],
+             "documentLink/resolve": {"$turns": [link(0, 0, 0, 1), link(0, 0, 0, 1, target="nothing")]}}]),
+    "deletions before the completions arrive": scripted(
+        b"oalph", *[b""] * 4, b"\x7f\x7f", b"", b"", b"\x0e", b"\r", ESC, servers=[
+            {"capabilities": {"completionProvider": {}}, "textDocument/completion": {
+                "$after": 2500, "$value": [{"label": "alpha"}, {"label": "alto"}]}}]),
+    "filters of a completion menu": scripted(
+        b"oal.", b"\x7f", b"t", b"\x7f", b"\x7f", b"\x7f", b" \x18", b"g", b"\x7f", b"ga", b"\x0e", ESC,
+        b"oal", b"\x1b[200~ph\x1b[201~", b"a", b"\x7f", b"\x7f", b"\x7f", ESC, servers=[
+            {"capabilities": {"completionProvider": {"triggerCharacters": ["."]}},
+             "textDocument/completion": [{"label": "alpha"}, {"label": "alto"}, {"label": "gala"}]}]),
+    "stops of a snippet": scripted(
+        b"oal", b"\x0e", b"\r", b"xy", b"\t", b"\t", b"\x1b[Z", ESC, b":vs\r", b"i", b"\t", ESC,
+        b"\x17qggOal", b"\x0e\x0e", b"\r", b"\t", ESC, b"oal", b"\x0e\x0e\x0e", b"\r", b"x", ESC, servers=[
+            {"capabilities": {"completionProvider": {}}, "textDocument/completion": [
+                {"label": "al1", "insertTextFormat": 2, "insertText": "for ${1:i} in ${2:list} {\n\t${3:body $1}\n}$0"},
+                {"label": "al2", "insertTextFormat": 2, "insertText": "${2:one} ${1:two $2 x} ${3:a ${4:b} c} $2$4"},
+                {"label": "al3", "insertTextFormat": 2, "insertText": ""}]}]),
+    "files named by unset variables": case(
+        b"xgf", b"jxgf", ESC, b":o docs/a.txt\r", b"xgf", ESC,
+        files={"a.txt": b"$UNSET_NAME\n.\n", "docs/a.txt": b"$UNSET_NAME\n"}),
 }

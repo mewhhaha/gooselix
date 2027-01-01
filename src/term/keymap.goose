@@ -30,12 +30,35 @@ fn override_index(config: const editor::Config&, mode: const u8[:],
     return -1;
 }
 
+// A table in the workspace configuration takes the place of a command that
+// the user bound to its key. The default table for that key is gone by then.
+fn replaced(config: const editor::Config&, mode: const u8[:], path: const u8[:]) -> bool {
+    for &b in config.bindings {
+        if !b.replaces || b.mode != mode { continue; }
+        var rest = path;
+        if b.prefix.len > 0 {
+            if !starts_with(rest,b.prefix) || rest.len == b.prefix.len { continue; }
+            rest = rest[b.prefix.len+1..];
+        }
+        if starts_with(rest,b.key) && (rest.len == b.key.len || rest[b.key.len] == ' ') { return true; }
+    }
+    false
+}
+
+fn lookup(config: const editor::Config&, mode: const u8[:], prefix: const u8[:], key: const u8[:]) -> i64 {
+    if replaced(config,mode,prefix) { return -1; }
+    lookup(mode,prefix,key)
+}
+
 fn bind(config: editor::Config&, mode: const u8[:], prefix: const u8[:], key: const u8[:],
         action: const u8[:]) -> bool {
     if mode.len > 16 || prefix.len > 192 || key.len > 64 || key.len == 0 { return false; }
+    let previous = override_index(config,mode,prefix,key);
+    let replaces = action.len == 0 && previous >= 0 &&
+                   (config.bindings[previous].replaces || config.bindings[previous].end > config.bindings[previous].first);
     let a = config.commands.len;
     config.commands.append(action);
-    let b .= config.bindings.push(editor::Mapping { first:a,end:config.commands.len, .. });
+    let b .= config.bindings.push(editor::Mapping { first:a,end:config.commands.len,replaces:replaces, .. });
     b.mode.append(mode);
     b.prefix.append(prefix);
     b.key.append(key);

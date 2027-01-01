@@ -143,8 +143,8 @@ fn decorate(frame: tui::Frame&, file: const u8[:], view: i64 = 0, top: i64 = 0, 
     }
     if file != buffer.path { return; }
     if snippet::running(active) {
-        for stop in active.stops {
-            if stop.end > stop.start { tui::highlight(frame, stop.start, stop.end, "tabstop"); }
-        }
+        var stops: hx::Range[>..] = [];
+        snippet::highlighted(active, stops);
+        for r in stops { tui::highlight(frame, r.anchor, r.head, "tabstop"); }
     }
 }

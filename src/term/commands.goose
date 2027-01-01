@@ -147,9 +147,7 @@ fn character_callback(e: Editor&, key: const u8[:]) -> bool {
         if e.pending_ch < 0 {
             if cmd == "surround_replace" && !prepare_surround(e,ch,true) { return false; }
             if cmd == "copy_between_registers" {
-                var values = reg::Values {};
-                read_register(e,ch,values);
-                if values.items.len == 0 {
+                if !reg::exists(e.registers,ch) {
                     var msg: u8[>..] = [];
                     msg.append("register ");
                     push_utf8(msg,ch);
@@ -157,6 +155,8 @@ fn character_callback(e: Editor&, key: const u8[:]) -> bool {
                     fail(e,msg);
                     return false;
                 }
+                var values = reg::Values {};
+                read_register(e,ch,values);
                 // Clipboard contents can change before the destination key.
                 e.copy_data.clear();
                 e.copy_data.append(values.data);
@@ -223,9 +223,11 @@ fn execute(e: Editor&, cmd: const u8[:]) {
     if cmd == "replay_macro" { replay_macro(e); return; }
     if cmd == "repeat_last_motion" { repeat_motion(e); return; }
     if cmd == "increment" || cmd == "decrement" { increment(e,if cmd == "increment" { 1 } else { -1 }); return; }
+    // No shell could resume the leader of a session.
     if cmd == "suspend" {
-        // No shell is left to resume the leader of a session.
-        if unix::hx_session_leader() == 0 { let _ = collect_writes(e,true); e.suspended = true; }
+        if unix::hx_session_leader() != 0 { return; }
+        let _ = wait_for_saves(e);
+        e.suspended = true;
         return;
     }
     if cmd == "rename_symbol" { e.rename_register = e.register; request(e,"prepare_rename",""); return; }

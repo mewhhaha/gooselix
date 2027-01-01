@@ -63,7 +63,7 @@ fn open_failed(e: Editor&, file: const u8[:], reason: const u8[:]) {
 }
 
 fn open_url(e: Editor&, url: const u8[:], layout: i64) {
-    if uri::scheme(url).len == 0 || contains(url,0) { fail(e,"Invalid URL"); return; }
+    // A server can send a target without a scheme, which goes to the opener.
     var file: u8[>..] = [];
     if uri::to_file_path(url,file) {
         var prefix: u8[>..] = [];
@@ -106,6 +106,8 @@ fn open_selection(e: Editor&, layout: i64) {
         file.clear();
         path::expand(src,expanded);
         path::join(base,expanded,file);
+        // Helix asks the relative path, and an empty one is no directory.
+        if expanded.len == 0 && base == e.cwd { fail(e,"Open file failed: IrregularFile"); continue; }
         goto_path(e,file,layout,relative && !starts_with(expanded,"/"));
     }
 }

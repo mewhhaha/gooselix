@@ -751,7 +751,7 @@ fn accept_choice(e: Editor&, split: i64, action: u8[>..]&) {
     var file: u8[>..] = [];
     var reason: u8[>..] = [];
     picker_file(e,index,file);
-    if e.picker == "file_explorer" && path::directory(file) { file_picker(e,file,true); return; }
+    if e.picker == "file_explorer" && ends_with(file,"/") { file_picker(e,file,true); return; }
     if e.picker == "command_palette" {
         e.count = e.picker_count;
         e.register = e.picker_reg;

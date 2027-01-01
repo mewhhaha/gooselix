@@ -224,6 +224,5 @@ fn command_option(e: Editor&, cmd: const u8[:], name: const u8[:], value: const 
     if starts_with(key,"workspace-trust") { refresh_workspace_policy(e); }
     e.config_changed = true;
     tui::refresh_views(e.tree);
-    if !e.config.save_after_delay { e.save_due = -1; }
     e.redraw = true;
 }

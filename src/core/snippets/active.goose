@@ -56,6 +56,22 @@ fn valid(active: const Active&, pos: i64) -> bool {
     false
 }
 
+// Helix hands the stops to a highlighter that reads ranges in text order. A
+// stop that starts before an earlier stop therefore only counts from the point
+// that the highlighter has reached, and it cuts that earlier stop short.
+fn highlighted(active: const Active&, out: hx::Range[>..]&) {
+    var at = 0;
+    var end = -1;
+    for stop in active.stops {
+        if end >= 0 && end <= max(stop.start, at) {
+            if end > at { out.push(hx::range(at, end)); at = end; }
+        } else if end >= 0 && stop.start > at { out.push(hx::range(at, stop.start)); }
+        at = max(at, stop.start);
+        end = stop.end;
+    }
+    if end > at { out.push(hx::range(at, end)); }
+}
+
 // The editor keeps ranges sorted and disjoint. A selection crossing a
 // snippet boundary ends the session even if another cursor stays inside.
 fn valid_selection(active: const Active&, ranges: const hx::Range[:]) -> bool {

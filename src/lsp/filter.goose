@@ -448,13 +448,35 @@ fn filter_active() -> bool {
         (menu.items.len > 0 && menu.items[0].kind == ItemKind.Completion && menu.items[0].row != 3))
 }
 
+// The filter is the word that the list opened on with the letters typed since.
+// Pasted text and deletions ahead leave it alone, and one character leaves it
+// for each deletion, also if the word at the cursor is a different one by now.
 fn change_filter(cursor: i64, waiting: bool = false) -> bool {
     if !filter_active() && !(waiting && menu.version == filter_version) { return false; }
     if cursor <= 0 || cursor > buffer.length || filter_version == buffer.version { return false; }
-    let prefix = hx::fragment(snapshot_text(), completion::word_edit(snapshot_text(), cursor));
-    if prefix.len == 0 ||
-        (!starts_with(prefix, filter_text) && !starts_with(filter_text, prefix)) { return false; }
-    advance_shifts(cursor)
+    let word = completion::word_edit(snapshot_text(), cursor);
+    if waiting {
+        let prefix = hx::fragment(snapshot_text(), word);
+        if prefix.len == 0 ||
+            (!starts_with(prefix, filter_text) && !starts_with(filter_text, prefix)) { return false; }
+        if !advance_shifts(cursor) { return false; }
+        filter_word(cursor);
+        return true;
+    }
+    if cursor > filter_cursor {
+        if word.anchor == cursor || !advance_shifts(cursor) { return false; }
+        filter_text.append(snapshot_text()[hx::prev_char(snapshot_text(), cursor)..cursor]);
+        return true;
+    }
+    let kept = if filter_text.len == 0 { 0 } else { hx::prev_char(filter_text, filter_text.len) };
+    if kept == 0 || !advance_shifts(cursor) { return false; }
+    filter_text.resize(kept, 0);
+    true
+}
+
+fn filter_word(cursor: i64) {
+    filter_text.clear();
+    filter_text.append(hx::fragment(snapshot_text(), completion::word_edit(snapshot_text(), cursor)));
 }
 
 fn advance_shifts(cursor: i64) -> bool {

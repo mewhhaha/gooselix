@@ -538,7 +538,8 @@ fn picker_start_tests() {
     e.query.append("abc");
     editor::refilter(e,true);
     assert(editor::advance_picker(e,true));
-    assert(e.error && e.status == "Current working directory does not exist" && !e.picker_busy);
+    // The dynamic query only logs that the directory is missing.
+    assert(!e.error && e.status.len == 0 && !e.picker_busy && e.candidates.len == 0);
     editor::hide_picker(e);
     editor::release(e);
 }

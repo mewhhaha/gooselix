@@ -325,6 +325,7 @@ root struct Editor {
     alphabet: i64[>..] = [],
     label_first: i64 = -1,
     label_extend: bool = false,
+    label_origin: hx::Range = hx::Range { 0, 0 },
     syntax_stack: Expansion[>..] = [],
     syntax_ranges: hx::Range[>..] = [],
 }
@@ -882,9 +883,6 @@ fn jump_to(e: Editor&, state: ViewState) {
 }
 
 fn jump(e: Editor&, delta: i64) -> bool {
-    // Backward may save the current selection. Forward only reads an
-    // existing entry, even when invoked by a custom Insert binding.
-    if delta < 0 { checkpoint(e); }
     let view = e.tree.focus;
     let index = next_jump(e.jumps[view],delta,view,e.doc,e.ranges,e.primary);
     if index < 0 { return false; }

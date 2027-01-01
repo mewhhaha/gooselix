@@ -161,13 +161,8 @@ fn typed_register(e: Editor&, cmd: const u8[:], arg: const u8[:], value: const u
         return;
     }
     if cmd == "clear-register" {
-        var found = ch == '*' || ch == '+';
-        if found { clipboard::clear(ch == '*'); }
-        else {
-            for entry in e.registers.list {
-                if entry.name == ch && entry.items.end > entry.items.start { found = true; break; }
-            }
-        }
+        let found = reg::stores(e.registers,ch) || ch == '*' || ch == '+';
+        if ch == '*' || ch == '+' { clipboard::clear(ch == '*'); }
         reg::clear(e.registers,ch);
         format(msg,"Register ",arg,if found { " cleared" } else { " not found" });
         if found { message(e,msg); } else { fail(e,msg); }

@@ -4,6 +4,7 @@ namespace svc;
 
 import lsp.tags.worker;
 import view.encoding;
+import term.ui.picker.handlers;
 
 fn tag_menu(workspace: bool, refresh: bool) {
     begin_menu(if workspace { "Syntax workspace symbols" } else { "Syntax symbols" }, buffer.version);
@@ -52,12 +53,13 @@ fn start_tags(pattern: const u8[:]) {
     // A process limit may prevent a fork. Keep the same definitions and
     // file filtering in a resumable local walk.
     if !compile_tags(pattern) {
+        pick::query_failed("Failed to compile regex");
         tag_menu(true, true);
         return;
     }
     var err: u8[>..] = [];
     begin_tag_walk(err);
-    if err.len > 0 { status(err, event::Severity.Error); }
+    if err.len > 0 { pick::query_failed(err); }
 }
 
 fn advance_tags() {

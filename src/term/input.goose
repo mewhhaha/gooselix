@@ -34,14 +34,23 @@ fn input_binding(e: Editor&, key: const u8[:], out: u8[>..]&) -> bool, bool {
         let binding = e.config.bindings[custom];
         out.append(e.config.commands[binding.first..binding.end]);
         // Merging two trie nodes preserves the default node's sticky flag.
-        let parent = if out.len == 0 { keys::lookup(mode,e.prefix,key) } else { -1 };
+        let parent = if out.len == 0 && !binding.replaces { keys::lookup(e.config,mode,e.prefix,key) } else { -1 };
         return true,parent >= 0 && keys::BINDINGS[parent].sticky;
     }
-    let index = keys::lookup(mode,e.prefix,key);
+    let index = keys::lookup(e.config,mode,e.prefix,key);
     if index < 0 { return false,false; }
     let binding = keys::BINDINGS[index];
     out.append(binding.command);
     return true,binding.sticky;
+}
+
+// Keymaps::contains_key looks up the pending keys from the root of the
+// keymap. A digit bound only in a sticky node such as Z starts a count.
+fn root_binding(e: const Editor&, key: const u8[:]) -> bool {
+    let mode = mode_name(e.mode);
+    let start = if e.sticky.len == 0 { 0 } else { min(e.sticky.len+1,e.prefix.len) };
+    let pending = e.prefix[start..];
+    keys::override_index(e.config,mode,pending,key) >= 0 || keys::lookup(e.config,mode,pending,key) >= 0
 }
 
 fn repeat_entry(e: Editor&) {
@@ -62,17 +71,38 @@ fn cancelled_insert(e: Editor&, key: const u8[:]) {
     let start = if e.sticky.len == 0 { 0 } else { e.sticky.len+1 };
     pending.append(e.prefix[start..]);
     if key != "esc" { pending.push(' '); pending.append(key); }
-    e.prefix.clear();
+    reset_prefix(e);
     for part in split(pending,' ') {
         let c = keys::printable(part);
-        if c >= 0 { insert_char(e,c); }
-        else {
-            var action: u8[>..] = [];
-            let found,_ = input_binding(e,part,action);
-            if found && action.len > 0 && !contains(action,0) { execute(e,action); }
-            if e.quit { break; }
-        }
+        if c >= 0 { insert_char(e,c); } else { replay_binding(e,part); }
+        if e.quit { break; }
     }
+}
+
+// A replayed key goes through Keymaps::get again, so a key that starts a
+// chord leaves it pending. Only a single command runs, never a sequence.
+fn replay_binding(e: Editor&, key: const u8[:]) {
+    if key == "esc" {
+        if e.prefix.len > e.sticky.len { reset_prefix(e); return; }
+        e.sticky.clear();
+        e.prefix.clear();
+    }
+    var action: u8[>..] = [];
+    let found,_ = input_binding(e,key,action);
+    if found && action.len == 0 { extend_prefix(e,key); return; }
+    reset_prefix(e);
+    if found && !contains(action,0) { execute(e,action); }
+}
+
+// A sticky node stays active after the keys that followed it.
+fn reset_prefix(e: Editor&) {
+    e.prefix.clear();
+    e.prefix.append(e.sticky);
+}
+
+fn extend_prefix(e: Editor&, key: const u8[:]) {
+    if e.prefix.len > 0 { e.prefix.push(' '); }
+    e.prefix.append(key);
 }
 
 // EditorView::handle_non_key_input sends a null key. It cancels a partial
@@ -87,8 +117,7 @@ fn cancel_pending(e: Editor&) {
         register = -1;
         let _ = character_callback(e,"esc");
     }
-    e.prefix.clear();
-    e.prefix.append(e.sticky);
+    reset_prefix(e);
     e.pending_keys.clear();
     clear_labels(e);
     e.count = count;
@@ -121,27 +150,29 @@ fn popup_input(e: Editor&, key: const u8[:]) -> bool {
 fn handle_key(e: Editor&, key: const u8[:]) {
     if key.len == 0 || e.quit || e.doc < 0 { return; }
     ts::activate(syntax::language_name(e.docs[e.doc].language));
-    if popup_on_top(e) && popup_input(e,key) { return; }
+    // Dot hands its events straight to Insert, below any prompt they open.
+    let layers = !repeating_insert(e);
+    if layers && popup_on_top(e) && popup_input(e,key) { return; }
     e.follow = true;
-    if e.picker.len > 0 {
+    if layers && e.picker.len > 0 {
         var selected: u8[>..] = [];
         picker_key(e,key,selected);
         if selected.len > 0 { execute(e,selected); finish_action(e); }
         return;
     }
-    if e.prompt_kind.len > 0 {
+    if layers && e.prompt_kind.len > 0 {
         prompt_key(e,key);
         finish_action(e);
         return;
     }
     // The whole of dot is one key press, so a message from an event that
     // it replays stays visible.
-    if !repeating_insert(e) { clear_status(e); }
+    if layers { clear_status(e); }
     let mode = e.mode;
     // EditorView takes the selected register only for ordinary Normal
     // and Select commands. Insert events, next-key callbacks and dot
     // run with a fresh command context, leaving it for the next command.
-    let preserve = mode == Mode.Insert || e.pending.len > 0 || repeating_insert(e);
+    let preserve = mode == Mode.Insert || e.pending.len > 0 || !layers;
     let selected = e.register;
     if preserve { e.register = -1; }
     defer {
@@ -153,7 +184,7 @@ fn handle_key(e: Editor&, key: const u8[:]) {
     // A next-key callback consumes an event before Insert sees it.
     // Dot replays only the recorded Insert events, leaving callbacks
     // created during replay for the next externally dispatched key.
-    if e.labels.len > 0 || (e.pending.len > 0 && !repeating_insert(e)) {
+    if layers && (e.labels.len > 0 || e.pending.len > 0) {
         // Register, surround, and text-object callbacks drop their help
         // on completion. The next keymap lookup restores a sticky panel.
         if e.sticky.len > 0 && tui::has_callback_info(e.pending) { e.sticky_help_hidden = true; }
@@ -169,9 +200,7 @@ fn handle_key(e: Editor&, key: const u8[:]) {
     if mode == Mode.Insert && !repeating_insert(e) { keys::encode(key,e.last_insert); }
     if key == "esc" && e.prefix.len > 0 {
         if e.prefix.len > e.sticky.len {
-            if mode == Mode.Insert { cancelled_insert(e,key); }
-            e.prefix.clear();
-            e.prefix.append(e.sticky);
+            if mode == Mode.Insert { cancelled_insert(e,key); } else { reset_prefix(e); }
             finish_action(e);
             return;
         }
@@ -183,7 +212,7 @@ fn handle_key(e: Editor&, key: const u8[:]) {
     let found,sticky = input_binding(e,key,action);
     let ch = keys::character(key);
     if mode != Mode.Insert {
-        if ch >= '0' && ch <= '9' && (e.count > 0 || (ch != '0' && !found)) {
+        if ch >= '0' && ch <= '9' && (e.count > 0 || (ch != '0' && !root_binding(e,key))) {
             let n = 10*e.count+ch-'0';
             if n <= 100000000 { e.count = n; }
             return;
@@ -200,8 +229,7 @@ fn handle_key(e: Editor&, key: const u8[:]) {
     }
     e.sticky_help_hidden = false;
     if found && action.len == 0 {
-        if e.prefix.len > 0 { e.prefix.push(' '); }
-        e.prefix.append(key);
+        extend_prefix(e,key);
         if sticky {
             e.sticky_mode = mode;
             e.sticky.clear();
@@ -212,8 +240,14 @@ fn handle_key(e: Editor&, key: const u8[:]) {
     }
     if found {
         for cmd in split(action,0) {
+            if cmd.len == 0 { continue; }
             let previous = e.mode;
+            let labeled = e.labels.len > 0;
             execute(e,cmd);
+            // Only the last callback waits for the next key.
+            if e.pending.len > 0 && e.labels.len > 0 {
+                if labeled { clear_labels(e); } else { e.pending.clear(); }
+            }
             if e.quit { break; }
             if e.mode == Mode.Insert && previous != Mode.Insert {
                 e.insert_command.clear();
@@ -227,8 +261,11 @@ fn handle_key(e: Editor&, key: const u8[:]) {
             }
         }
     } else if mode == Mode.Insert {
-        if e.prefix.len > e.sticky.len { cancelled_insert(e,key); }
-        else {
+        if e.prefix.len > e.sticky.len {
+            cancelled_insert(e,key);
+            finish_action(e);
+            return;
+        } else {
             let code = keys::printable(key);
             if code >= 0 { insert_char(e,code); }
         }
@@ -238,7 +275,6 @@ fn handle_key(e: Editor&, key: const u8[:]) {
         if e.prefix.len > 0 { e.pending_keys.append(e.prefix); e.pending_keys.push(' '); }
         e.pending_keys.append(if repeating_insert(e) { "." } else { key });
     }
-    e.prefix.clear();
-    e.prefix.append(e.sticky);
+    reset_prefix(e);
     finish_action(e);
 }

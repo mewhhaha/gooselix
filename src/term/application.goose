@@ -204,7 +204,7 @@ fn route_key(e: Editor&, key: const u8[:]) {
         // The snippet callback is a fallback. Bound commands run without
         // replacing a placeholder, unbound modified characters still can.
         let replace = keys::printable(key) >= 0 && keys::override_index(e.config,"insert",e.prefix,key) < 0 &&
-                      keys::lookup("insert",e.prefix,key) < 0;
+                      keys::lookup(e.config,"insert",e.prefix,key) < 0;
         if svc::before_insert(e.ranges,e.primary,replace) {
             service_result(e);
             sync_services(e);
@@ -212,7 +212,7 @@ fn route_key(e: Editor&, key: const u8[:]) {
     }
     if key.len == 0 && repeating_insert(e) { repeat_entry(e); }
     else { handle_key(e,key); }
-    ensure_cursor(e);
+    if !repeating_insert(e) { ensure_cursor(e); }
     refresh_panes(e);
     if e.root_changed {
         e.root_changed = false;
@@ -265,7 +265,11 @@ fn dispatch(e: Editor&, key: const u8[:], shifted: bool = false) {
     var replay: u8[>..] = [];
     var before: hx::Range[>..] = [];
     var check_stable = false;
+    // The whole of dot is one key press. The view only follows its result.
+    var dot = false;
     while !e.quit && next_replay(e,replay,check_stable) {
+        if dot && !repeating_insert(e) { ensure_cursor(e); }
+        dot = repeating_insert(e);
         let i = e.replaying.len-1;
         let frame = e.replaying[i];
         let primary = e.primary;
@@ -276,6 +280,7 @@ fn dispatch(e: Editor&, key: const u8[:], shifted: bool = false) {
         }
         if frame.name == -3 { repeat_completion(e,frame.pos-frame.first); }
     }
+    if dot { ensure_cursor(e); }
 }
 
 fn run_keys(e: Editor&, keys: const u8[:]) -> bool {
