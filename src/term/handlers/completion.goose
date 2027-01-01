@@ -56,5 +56,15 @@ fn filters(e: Editor&, key: const u8[:]) -> bool {
     var command: u8[>..] = [];
     let bound,_ = input_binding(e,key,command);
     if !bound { return keys::printable(key) >= 0; }
-    command == "delete_char_backward" || command == "delete_char_forward" || command == "delete_word_forward"
+    command == "delete_char_backward" || deletes_forward(command)
+}
+
+fn deletes_forward(command: const u8[:]) -> bool {
+    command == "delete_char_forward" || command == "delete_word_forward"
+}
+
+fn deletes_forward(e: Editor&, key: const u8[:]) -> bool {
+    var command: u8[>..] = [];
+    let _ = input_binding(e,key,command);
+    deletes_forward(command)
 }

@@ -167,10 +167,13 @@ fn paste_text(e: Editor&, text: const u8[:]) {
 }
 
 // Select mode survives a paste by mouse, insert_register or a typed command.
-fn paste_register(e: Editor&, name: i64, action: Paste) {
+fn paste_register(e: Editor&, name: i64, action: Paste) { paste_register(e,name,action,count(e)); }
+
+// A typed count waits for the next key and does not repeat a paste by mouse.
+fn paste_register(e: Editor&, name: i64, action: Paste, repeat: i64) {
     var v = reg::Values {};
     read_register(e,name,v);
-    paste(e,v,action,count(e));
+    paste(e,v,action,repeat);
 }
 
 fn replace_char(e: Editor&, ch: i64) {

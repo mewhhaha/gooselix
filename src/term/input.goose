@@ -75,15 +75,24 @@ fn cancelled_insert(e: Editor&, key: const u8[:]) {
     }
 }
 
+// EditorView::handle_non_key_input sends a null key. It cancels a partial
+// binding but leaves a sticky parent such as Z, the count and the register.
 fn cancel_pending(e: Editor&) {
     clear_status(e);
-    if e.pending.len > 0 { let _ = character_callback(e,"esc"); }
+    var count = e.count;
+    var register = e.register;
+    if e.pending.len > 0 {
+        // The command that waits for a character already took both.
+        count = 0;
+        register = -1;
+        let _ = character_callback(e,"esc");
+    }
     e.prefix.clear();
-    e.sticky.clear();
+    e.prefix.append(e.sticky);
     e.pending_keys.clear();
     clear_labels(e);
-    e.count = 0;
-    e.register = -1;
+    e.count = count;
+    e.register = register;
 }
 
 // helix-term/src/ui/popup.rs forwards normal keys to the editor. Only

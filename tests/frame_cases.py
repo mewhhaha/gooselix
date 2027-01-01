@@ -472,6 +472,21 @@ clipboard-provider.custom.paste-primary = { command = "tee", args = ["prim"] }
         b" f", b"\x04", (12, 80), b"\x04", b"\x15", b"\x1b[6~", b"\x1b[F", (30, 100), b"\x15", ESC, b" '", b"\x04",
         ESC, b" ?", b"\x04", b"\x04", (12, 80), b"\x15", ESC,
         files={"a.txt": PROSE, **{f"d{i % 3}/file_{i:02}.txt": b"x\n" * i for i in range(40)}}),
+    "crlf in a small window": case(b"O\r", ESC, b":line-ending crlf\r", b"j", size=(6, 30)),
+    "panes sharing a row": case(
+        b"\x17s", b"\x17s", b"\x17v", b"j", b"\x17k", b"5j", b"\x17w", b"x", size=(5, 20)),
+    "unknown flags": case(b":w -x ", ESC, b":w -x a", b"\t", ESC, b":sort -q -", b"\t", ESC),
+    "counts across the mouse": case(
+        b"3\x1b[200~ab\x1b[201~", b"l", b"3", press(20, 9), b"l", release(20, 9),
+        b'"a', click(9, 3), b"y", b"Z", b"\x1b[200~c\x1b[201~", b"j", click(9, 4), b"k", ESC,
+        config="mouse = true\n"),
+    "paste under a menu": served(
+        b"oal", b"\x1b[200~ph\x1b[201~", ESC, b"oal", b"\x1bOP", b"\x1b[2~", b"\x0e", b"x", ESC),
+    "deletion under a menu": served(
+        b"oal beta gamma", b"\x1b[D" * 11, b"\x18", b"\x1bd", b"\x1b[3~", b"\x0e", b"\x0e", b" ", ESC,
+        config="[editor.lsp]\ndisplay-color-swatches = false\n"),
+    "documentation with a color": served(b"ofoo(", b"\x10", b"\x10", ESC),
+    "signature after a movement": served(b"ofoo(x", b"\x03", b"\x1b[F", b"\x1b[H", ESC),
     "theme without a selection": parsed(
         b"vj", ESC, b":theme\r", b"/a(b|c)", ESC, b":theme good", ESC, b":theme bad", ESC, b":config-reload\r",
         b":theme good\r", b"j", b":theme bad\r", b":config-reload\r",

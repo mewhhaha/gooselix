@@ -293,28 +293,47 @@ fn record_cancelled_preview(e: Editor&) {
     if hx::prepare(t,text.len) { hx::record(e.history,e.docs[e.doc].branch,text,e.ranges,e.primary,t); }
 }
 
+// Helix previews an item on the text from when the menu opened, so text
+// deleted ahead of the cursor since then comes back.
+fn restore_ahead(e: Editor&) {
+    if e.completion_ahead.len == 0 { return; }
+    let at = cursor(e);
+    var t = hx::Transaction {};
+    hx::change(t,at,at,e.completion_ahead);
+    e.completion_ahead.clear();
+    let range = e.ranges[e.primary];
+    if !apply(e,t) { return; }
+    e.ranges.clear();
+    e.ranges.push(range);
+    sync_services(e);
+    svc::selections(e.ranges,e.primary,false,1);
+    let _ = svc::hold_completion(at);
+}
+
+fn select_item(e: Editor&, item: i64) {
+    restore_ahead(e);
+    e.completion_selected = item;
+    svc::select_completion(item);
+}
+
 // Keys that the open menu consumes before the editor sees them.
 fn completion_move(e: Editor&, key: const u8[:]) -> bool {
     // Navigation uses the full set of actions, including off-screen rows.
     let n = svc::menu_count();
     if n < 1 { dismiss_completion(e); return false; }
     if key == "C-n" || key == "down" || (key == "tab" && !(e.config.tab_smart && e.config.tab_supersede)) {
-        e.completion_selected = (e.completion_selected+1)%n;
-        svc::select_completion(e.completion_selected);
+        select_item(e,(e.completion_selected+1)%n);
         return true;
     }
     if key == "C-p" || key == "up" || key == "S-tab" {
-        e.completion_selected = if e.completion_selected <= 0 { n-1 } else { e.completion_selected-1 };
-        svc::select_completion(e.completion_selected);
+        select_item(e,if e.completion_selected <= 0 { n-1 } else { e.completion_selected-1 });
         return true;
     }
     if key == "pageup" || key == "C-u" || key == "pagedown" || key == "C-d" {
         let half = max(1,min(n,e.completion_height)/2);
         let prev = key == "pageup" || key == "C-u";
         let base = max(0,e.completion_selected);
-        e.completion_selected = if prev { (base+n-half)%n } else if e.completion_selected < 0 { 0 }
-                                else { (base+half)%n };
-        svc::select_completion(e.completion_selected);
+        select_item(e,if prev { (base+n-half)%n } else if e.completion_selected < 0 { 0 } else { (base+half)%n });
         return true;
     }
     if key == "C-c" {
@@ -330,6 +349,9 @@ fn completion_move(e: Editor&, key: const u8[:]) -> bool {
 
 // Any other key accepts the selected item or closes the menu.
 fn completion_input(e: Editor&, key: const u8[:]) -> bool {
+    var command: u8[>..] = [];
+    let bound,_ = input_binding(e,key,command);
+    let idle = !bound && e.prefix.len == 0 && keys::printable(key) < 0;
     // A selected item is committed before the next key is processed. Escape
     // also leaves Insert mode. A preview never reaches the language server.
     if e.completion_selected >= 0 {
@@ -340,12 +362,12 @@ fn completion_input(e: Editor&, key: const u8[:]) -> bool {
         e.completion_items.clear();
         service_result(e);
         sync_services(e);
-        return key == "ret";
+        return key == "ret" || idle;
     }
-    // Asking again keeps the menu that is already open.
-    var command: u8[>..] = [];
-    let _ = input_binding(e,key,command);
-    if command == "completion" { return true; }
+    // Only a command or a typed character closes the menu, except that
+    // asking again keeps the one that is already open.
+    if command == "completion" || idle { return true; }
+    if bound && command.len == 0 { return false; }
     dismiss_completion(e);
     return false;
 }

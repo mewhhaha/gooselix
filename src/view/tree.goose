@@ -149,17 +149,6 @@ fn cycle(t: const Tree&, forward: bool) -> i64 {
     id
 }
 
-// Tree::views. Panes without any height share a row, and the last one wins.
-fn views(t: const Tree&, out: i64[>..]&) {
-    var id = if t.count == 0 { 0 } else { t.nodes[0].first };
-    while id != 0 {
-        while !t.nodes[id].view { id = t.nodes[id].first; }
-        out.push(id);
-        while id != 0 && t.nodes[id].next == 0 { id = t.nodes[id].parent; }
-        if id != 0 { id = t.nodes[id].next; }
-    }
-}
-
 fn neighbor(t: const Tree&, direction: const u8[:]) -> i64 {
     if direction == "next" { return cycle(t, true); }
     if direction == "prev" { return cycle(t, false); }

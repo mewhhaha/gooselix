@@ -44,6 +44,15 @@ fn preview_row_source(changes: const PreviewEdit[:], row: i64) -> i64 {
     source
 }
 
+fn color_touched(changes: const PreviewEdit[:], color: ColorSample) -> bool {
+    for c in changes {
+        if c.start == c.end {
+            if color.start <= c.start && c.start <= color.end { return true; }
+        } else if c.start < color.end && color.start < c.end { return true; }
+    }
+    false
+}
+
 fn preview_decorations(f: Frame&, changes: const PreviewEdit[:]) {
     for &d in f.diagnostics {
         d.line = preview_map(changes,d.line,false,true);
@@ -54,10 +63,16 @@ fn preview_decorations(f: Frame&, changes: const PreviewEdit[:]) {
         h.start = preview_map(changes,h.start,false);
         h.end = preview_map(changes,h.end,false,false,true);
     }
+    // update_color_annotations drops the swatches that an edit touches.
+    var kept = 0;
     for &c in f.colors {
+        if color_touched(changes,c) { continue; }
         c.start = preview_map(changes,c.start,false);
         c.end = preview_map(changes,c.end,false,false,true);
+        f.colors[kept] = c;
+        kept += 1;
     }
+    f.colors.pop_n(f.colors.len-kept);
     for &h in f.hunks {
         h.first = preview_map(changes,h.first,false,true);
         h.past = preview_map(changes,h.past,false,true);

@@ -310,6 +310,7 @@ root struct Editor {
     completion_primary: i64 = 0,
     completion_items: u8[>..] = [],
     completion_selected: i64 = -1,
+    completion_ahead: u8[>..] = [], // text deleted after the cursor while the menu was open
     mouse_down: hx::Range = hx::Range { anchor:-1, head:-1, .. },
     completion_height: i64 = 10,
     // Selections from before the mouse moved them below an open menu.

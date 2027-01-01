@@ -300,7 +300,8 @@ fn argument_labels(e: Editor&, spec: keys::Typable, input: const u8[:], offset: 
             return;
         }
         if content == "--" && flags { flags = false; }
-        else if !flag { n += 1; }
+        // Args::push keeps a flag that it does not know as a positional.
+        else if !flag || flag_index(spec,content) < 0 { n += 1; }
     }
 }
 

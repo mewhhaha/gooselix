@@ -3177,11 +3177,14 @@ fn test_markdown_layout() {
     f.color_swatches = false;
     f.color_values = false;
     let color = "`#abc`";
-    let _ = tui::layout_markdown(f,doc,color,30,rows);
+    let _ = tui::layout_markdown(f,doc,color,30,rows,true);
     assert(doc.text == "#abc");
     f.color_swatches = true;
-    let _ = tui::layout_markdown(f,doc,color,30,rows);
+    let _ = tui::layout_markdown(f,doc,color,30,rows,true);
     assert(doc.text == "■ #abc");
+    // Only a hover shows the colors that its text names.
+    let _ = tui::layout_markdown(f,doc,color,30,rows);
+    assert(doc.text == "#abc");
     tui::begin_frame(f,80,24,"base16_default");
     assert(f.popup_source.len == 0);
     tui::parse_markdown(doc,f.theme,"\\* literal \\* x_y_z ` code ` <code>A_B</code> <https://helix-editor.com>");
@@ -3222,7 +3225,7 @@ fn test_markdown_layout() {
     tui::parse_markdown(doc,f.theme,unmatched);
     assert(doc.text == unmatched);
     f.color_values = true;
-    tui::render_markdown(f,doc,"~~~css\n.foo {\tcolor: red;\tbackground: #00f; }\n~~~");
+    tui::render_markdown(f,doc,"~~~css\n.foo {\tcolor: red;\tbackground: #00f; }\n~~~",true);
     assert(doc.text == ".foo {    color: ■ red;    background: ■ #00f; }");
     assert(doc.offsets.len == 2 && doc.code.len == 1);
     assert(doc.tabs.len == 2 && doc.raw == ".foo {\tcolor: red;\tbackground: #00f; }");

@@ -14,7 +14,7 @@ fn hover(f: Frame&, body: const u8[:], half_pages: i64 = 0, server: const u8[:] 
     // Hover::required_size measures at least ten columns. A very narrow
     // compositor then clips that rectangle and reflows the visible text.
     let maximum = clamp(limit.width-2,10,120);
-    let width = layout_markdown(f,doc,body,maximum,rows);
+    let width = layout_markdown(f,doc,body,maximum,rows,true);
     var heading: u8[>..] = [];
     if count > 1 { format(heading,"[",clamp(index+1,1,count),"/",count,"] ",server); }
     let extra = if count > 1 { 2 } else { 0 };

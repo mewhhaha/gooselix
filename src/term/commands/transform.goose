@@ -123,6 +123,8 @@ fn line_ending(e: Editor&, arg: const u8[:], specified: bool) {
     }
     convert_endings(t,first,past,count,newline);
     if apply(e,t) { e.docs[e.doc].crlf = crlf; }
+    // Unlike other edits this one leaves the scroll position alone.
+    e.follow = false;
 }
 
 fn character_info(e: Editor&) {

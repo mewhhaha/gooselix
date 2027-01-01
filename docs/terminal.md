@@ -442,9 +442,12 @@ A line ending in CRLF adds a blank row to a code block, and a line break
 inside inline code shows as two spaces. Helix displays both this way
 because the Markdown parser reports the line feed separately.
 
-Pasted text goes to a prompt or picker. The workspace trust and language
-server action dialogs ignore it. Helix passes it to the editor underneath,
-where it would change the document while the question is open.
+Pasted text goes to an open prompt or picker, otherwise to the editor, also
+under the workspace trust and language server action dialogs. An open
+completion menu stays. Text pasted over a previewed suggestion accepts the
+suggestion first, and letters typed after a paste filter on the whole word.
+Helix loses the pasted text in the first case and filters without it in the
+second.
 
 ## Opening files and links
 
@@ -880,9 +883,9 @@ their predicates.
 
 ## Verification and limits
 
-- `python3 -B tests/frames.py` replays 79 sessions in a pseudo-terminal and
+- `python3 -B tests/frames.py` replays 87 sessions in a pseudo-terminal and
   compares every cell, color, cursor shape and Kitty image on the screen
-  with 1,952 frames recorded from Helix. The sessions in
+  with 2,022 frames recorded from Helix. The sessions in
   `tests/frame_cases.py` cover splits, scrolling, resizing, soft wrap,
   gutters, the status line, pickers, prompts, completion and Markdown
   popups, inline diagnostics, the file explorer, mouse input, themes,

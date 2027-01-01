@@ -189,9 +189,8 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
     let viewport = tui::bufferline(f,e.docs,e.doc,e.config.view.bufferline);
     tui::resize(e.tree,viewport);
     svc::begin_views();
-    var panes: i64[>..] = [];
-    tui::views(e.tree,panes);
-    for id in panes { render_pane(e,f,id); }
+    // Panes without any height share a row, and the last one drawn wins.
+    for id in 1..e.tree.nodes.len { if tui::is_view(e.tree,id) { render_pane(e,f,id); } }
     let anchor = f.cursor;
     svc::end_views();
     render_info(e,f);

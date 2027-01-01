@@ -457,6 +457,10 @@ fn change_filter(cursor: i64, waiting: bool = false) -> bool {
     let prefix = hx::fragment(snapshot_text(), completion::word_edit(snapshot_text(), cursor));
     if prefix.len == 0 ||
         (!starts_with(prefix, filter_text) && !starts_with(filter_text, prefix)) { return false; }
+    advance_shifts(cursor)
+}
+
+fn advance_shifts(cursor: i64) -> bool {
     // A provider with an incomplete list may have a newer base revision.
     // Validate every provider before advancing any of them.
     var fresh: lsp::CompletionShift[>..] = [];

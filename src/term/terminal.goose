@@ -273,13 +273,7 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) -> bool {
     if (e.picker.len != 0 && !e.service_dialog) || e.prompt_kind.len > 0 { return true; }
     if kind != "move" {
         svc::defer_inlays(e.config.idle_timeout);
-        // The null-key dismissal in handle_non_key_input cancels a
-        // partial binding while retaining a sticky parent such as Z.
-        var sticky: u8[>..] = [];
-        sticky.append(e.sticky);
         cancel_pending(e);
-        e.prefix.append(sticky);
-        e.sticky.append(sticky);
     }
     if preview_pointer(e,f,kind,x,y) { return true; }
     if e.completion && e.menu_ranges.len == 0 {
@@ -291,7 +285,7 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) -> bool {
     }
     if kind == "alt-release-middle" {
         if e.config.middle_click_paste {
-            paste_register(e,e.config.mouse_yank,Paste.Replace);
+            paste_register(e,e.config.mouse_yank,Paste.Replace,1);
             e.follow = true;
         }
         return e.config.middle_click_paste;
@@ -372,7 +366,7 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) -> bool {
         select(e,hx::point(pos));
         if focused { ensure_cursor(e); }
         // A paste with the mouse does not scroll to its cursor. The next key does.
-        paste_register(e,e.config.mouse_yank,Paste.Before);
+        paste_register(e,e.config.mouse_yank,Paste.Before,1);
         e.follow = false;
         return true;
     }

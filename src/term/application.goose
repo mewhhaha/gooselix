@@ -155,7 +155,7 @@ fn route_key(e: Editor&, key: const u8[:]) {
             return;
         }
     }
-    if !e.completion { e.menu_ranges.clear(); }
+    if !e.completion { e.menu_ranges.clear(); e.completion_ahead.clear(); }
     let before = e.revision;
     let inserting = e.mode == Mode.Insert;
     let commands = e.insert_commands;
@@ -165,6 +165,12 @@ fn route_key(e: Editor&, key: const u8[:]) {
         if completion_move(e,key) { return; }
     }
     let filter = (waiting || (e.completion && e.completion_selected < 0)) && e.mode == Mode.Insert && filters(e,key);
+    // An open menu stays as it is when text after the cursor goes.
+    var ahead: u8[>..] = [];
+    let size = active_text(e).len;
+    if filter && !waiting && e.ranges.len == 1 && deletes_forward(e,key) {
+        ahead.append(active_text(e)[cursor(e)..min(size,cursor(e)+4096)]);
+    }
     if e.completion && !filter && completion_input(e,key) {
         if e.revision != before { sync_services(e); }
         return;
@@ -203,6 +209,10 @@ fn route_key(e: Editor&, key: const u8[:]) {
         if e.mode == Mode.Insert {
             if before == e.revision { return; }
             svc::selections(e.ranges,e.primary,false,e.request_count);
+            if ahead.len > 0 && svc::hold_completion(cursor(e)) {
+                e.completion_ahead.append(ahead[..clamp(size-active_text(e).len,0,ahead.len)]);
+                return;
+            }
             if svc::refilter_completion(cursor(e),waiting) {
                 if !svc::menu_ready() && e.completion {
                     e.completion = false;
@@ -251,19 +261,25 @@ fn run_keys(e: Editor&, keys: const u8[:]) -> bool {
 }
 
 fn pasted(e: Editor&, data: const u8[:]) {
-    if e.ask_trust || e.service_dialog { return; }
     svc::cancel_local_completion();
     if !encoding::valid_utf8(data) { fail(e,"Pasted text is not UTF-8"); return; }
-    if e.picker.len > 0 {
+    if e.picker.len > 0 && !e.service_dialog {
         line::replace(e.query,e.picker_pos,e.picker_pos,e.picker_pos,data);
         query_edited(e,true);
     } else if e.prompt_kind.len > 0 {
         line::replace(e.prompt,e.prompt_pos,e.prompt_pos,e.prompt_pos,data);
         update_prompt(e);
     } else {
-        if e.completion { dismiss_completion(e); }
+        // An open menu stays. Text pasted over a preview follows the item.
+        if e.completion && e.completion_selected >= 0 { let _ = completion_input(e,"paste"); }
         cancel_pending(e);
         paste_text(e,data);
+        e.count = 0;
+        if e.completion {
+            sync_services(e);
+            svc::selections(e.ranges,e.primary,false,1);
+            if !svc::hold_completion(cursor(e)) { dismiss_completion(e); }
+        }
         if e.mode != Mode.Insert { checkpoint(e); }
     }
 }
