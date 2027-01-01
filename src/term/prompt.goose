@@ -76,6 +76,7 @@ fn start_prompt(e: Editor&, kind: const u8[:]) -> bool {
     e.prompt_top = vp.top;
     e.prompt_left = vp.left;
     e.prompt_wrap = vp.wrap_offset;
+    e.prompt_virtual = vp.virtual_offset;
     return true;
 }
 

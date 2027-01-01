@@ -14,7 +14,8 @@ import lsp.last_menu;
 
 struct Layer {
     // What a prompt needs besides its text.
-    prompt: bool = false, primary: i64 = 0, top: i64 = 0, left: i64 = 0, wrap: i64 = 0, rename: i64 = -1,
+    prompt: bool = false, primary: i64 = 0, top: i64 = 0, left: i64 = 0, wrap: i64 = 0,
+    virtual: i64 = 0, rename: i64 = -1,
     // A picker that was open above a prompt returns to it.
     over_prompt: bool = false,
     count: i64 = 0, register: i64 = -1, pos: i64 = 0, total: i64 = 0, due: i64 = -1, busy: bool = false,
@@ -162,6 +163,7 @@ fn put_prompt(layers: Layers&, e: const Editor&) {
     layer.top = e.prompt_top;
     layer.left = e.prompt_left;
     layer.wrap = e.prompt_wrap;
+    layer.virtual = e.prompt_virtual;
     layer.rename = e.rename_register;
     layer.pos = e.prompt_pos;
     layer.selections = layers.selections.len;
@@ -194,6 +196,7 @@ fn take_prompt(layers: Layers&, e: Editor&) {
     e.prompt_top = layer.top;
     e.prompt_left = layer.left;
     e.prompt_wrap = layer.wrap;
+    e.prompt_virtual = layer.virtual;
     if text.len > 0 { update_prompt(e); }
 }
 

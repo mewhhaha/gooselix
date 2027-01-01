@@ -231,6 +231,7 @@ root struct Editor {
     prompt_top: i64 = 0,
     prompt_left: i64 = 0,
     prompt_wrap: i64 = 0,
+    prompt_virtual: i64 = 0,
     prompt_history: i64 = -1,
     prompt_register: bool = false, rename_register: i64 = -1,
     prompt_original: u8[>..] = [],

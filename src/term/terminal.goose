@@ -286,8 +286,9 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) -> bool {
     }
     if kind == "alt-release-middle" {
         if e.config.middle_click_paste {
+            let revision = e.revision;
             paste_register(e,e.config.mouse_yank,Paste.Replace,1);
-            e.follow = true;
+            e.follow = e.revision != revision;
         }
         return e.config.middle_click_paste;
     }

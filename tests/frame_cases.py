@@ -638,4 +638,12 @@ clipboard-provider.custom.paste-primary = { command = "tee", args = ["prim"] }
     "jump labels beside color swatches": served(b"gw", ESC, b"jgw"),
     "clicks on diagnostics": served(
         b"5j", b"\x1b[<0;80;1M\x1b[<0;80;1m", b"\x17s", b"\x1b[<0;29;2M", b"\x17j", b"\x1b[<0;30;3M", b"\x1b[<0;30;1M"),
+    "leaving a search in a view that starts between diagnostics": served(
+        b"\x1b[<4;62;23M\x1b[<36;76;18M\x1b[<4;76;18m", b"/al", ESC, b"/fo", ESC,
+        config='inline-diagnostics.other-lines = "warning"\n'),
+    "replacing with the middle button": case(
+        b"7j", b"\x04", b"\x1b[<9;5;2M\x1b[<9;5;2m", b"\x1b[<0;9;3M\x1b[<32;14;3M\x1b[<0;14;3m", b"gg", b"\x1b[<9;5;5M\x1b[<9;5;5m",
+        files={"a.txt": b"alpha beta\n" * 40}, config='default-yank-register = "a"\n', size=(14, 60)),
+    "signature help that a click moves over the menu": served(
+        b"oal\x18", b"\x1b[<0;45;7M\x1b[<0;45;7m", b"\x1b[<0;50;4M\x1b[<0;50;4m", b"\x03", b"Z"),
 }

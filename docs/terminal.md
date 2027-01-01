@@ -1164,6 +1164,9 @@ These displays differ for the same input every time:
 - A click in another pane leaves the completion menu of the old one open in
   Helix, which then panics on the next inserted character if an item was
   selected. Gooselix keeps the text of that item and closes the menu.
+- After a click elsewhere in the same pane, Helix keeps filtering that menu
+  with what is typed there, and accepting an item drops the typed text.
+  Gooselix closes the menu with the first character.
 - While a suggestion is previewed, Helix draws the inlay hints that follow it
   inside the inserted text. Gooselix moves them along.
 - Helix writes the control characters U+0080 to U+009F of a file to the

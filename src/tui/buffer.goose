@@ -230,6 +230,8 @@ root struct Frame {
     presented: Cursor = Cursor {},
     completion_anchor: Cursor = Cursor {},
     completion_visible: bool = false,
+    // The last frame had both a popup and a completion menu.
+    popup_beside_menu: bool = false,
     completion_area: Rect = Rect {},
     completion_index: i64 = -1,
     provisional: bool = false,
@@ -475,6 +477,7 @@ fn begin_frame(f: Frame&, cols: i64, rows: i64, theme_name: const u8[:], preview
     f.popup_pages = -1;
     f.popup_scrollable = false;
     f.popup_area = Rect {};
+    f.popup_beside_menu = f.popup_attached && f.completion_visible;
     if !f.popup_attached { f.popup_anchor = Cursor {}; }
     f.popup_attached = false;
     // Limit memory even if a terminal reports a bogus 65535x65535 geometry.
