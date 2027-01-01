@@ -171,19 +171,36 @@ fn live_floor(at: i64) -> i64 {
 }
 
 fn edit_context(old: u8[>..]&, fresh: u8[>..]&, edits: diff::Change[>..]&) {
+    let size = hx::live.size;
     var at = 0;
-    for h, i in current_changes {
-        let next = if i+1 < current_changes.len { current_changes[i+1].a } else { hx::live.size };
-        let first = if h.a-at <= WORD_GAP { at } else { max(at, context_start(h.a)) };
-        let past = if next-h.b <= WORD_GAP { next } else { context_end(h.b, next) };
-        let start = old.len+h.a-first;
-        let a = fresh.len+h.a-first;
+    var i = 0;
+    while i < current_changes.len {
+        // Changes with little text between them share one copy of it.
+        var last = i;
+        var next = size;
+        while last+1 < current_changes.len {
+            next = current_changes[last+1].a;
+            if next-current_changes[last].b > WORD_GAP { break; }
+            last++;
+            next = size;
+        }
+        let start = current_changes[i].a;
+        let end = current_changes[last].b;
+        let first = if start-at <= WORD_GAP { at } else { max(at, context_start(start)) };
+        let past = if next-end <= WORD_GAP { next } else { context_end(end, next) };
+        let shift = fresh.len-first;
         hx::append_range(hx::live, first, past, fresh);
-        old.append(fresh[a-h.a+first..a]);
-        old.append(removed_bytes(i));
-        edits.push(diff::Change { start, old.len, a, a+h.b-h.a });
-        old.append(fresh[a+h.b-h.a..]);
+        at = first;
+        for h, k in current_changes[i..last+1] {
+            old.append(fresh[at+shift..h.a+shift]);
+            let from = old.len;
+            old.append(removed_bytes(i+k));
+            edits.push(diff::Change { from, old.len, h.a+shift, h.b+shift });
+            at = h.b;
+        }
+        old.append(fresh[at+shift..]);
         at = past;
+        i = last+1;
     }
 }
 
