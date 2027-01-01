@@ -180,13 +180,14 @@ fn draw_virtual(f: Frame&, text: const u8[:], x: i64, y: i64, line: Rect, source
         let blank = text[p] == '\t' || text[p] == '\n' || text[p..end] == "\r\n";
         // A wide grapheme cut at the left edge leaves only its style.
         if first < past && (at+width <= right(line) || blank) {
-            let base = patch(cell_at(f,first,y).style,style);
-            let paint = if color != INHERIT { color_swatch(base,color) }
-                        else if hx::char_is_whitespace(hx::char_at(text,p)) { patch(base,whitespace) }
-                        else { base };
+            let patched = if color == INHERIT && hx::char_is_whitespace(hx::char_at(text,p)) { patch(style,whitespace) }
+                          else { style };
             if blank || first > at {
-                for j in first..past { put(f,j,y," ",1,paint,source); }
-            } else { put(f,at,y,text[p..end],width,paint,source); }
+                for j in first..past { put(f,j,y," ",1,patch(cell_at(f,j,y).style,patched),source); }
+            } else {
+                let base = patch(cell_at(f,at,y).style,patched);
+                put(f,at,y,text[p..end],width,if color == INHERIT { base } else { color_swatch(base,color) },source);
+            }
         }
         at += width;
         p = end;

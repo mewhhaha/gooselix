@@ -518,4 +518,8 @@ clipboard-provider.custom.paste-primary = { command = "tee", args = ["prim"] }
     "clipboard programs that stop reading": case(
         b'%"+y', files={"a.txt": b"x\n" * 100000}, size=(10, 60), config=CLIPBOARD % (
             '"false"', '"sh", args = ["-c", "exec <&-; exit 4"]')),
+    "suspending a session leader": case(b"\x1a", b"j", b"x"),
+    "tabs as wrap indicators": case(
+        b"4l", b"l", b"10l", files={"a.txt": "漢字 ab\tcd ".encode() * 12 + b"\n"}, size=(12, 30),
+        config='cursorcolumn = true\nsoft-wrap.enable = true\nsoft-wrap.wrap-indicator = "\\t"\n'),
 }
