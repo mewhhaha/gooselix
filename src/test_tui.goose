@@ -535,6 +535,7 @@ fn test_help() {
     assert(out == "s");
 
     var config = editor::Config {};
+    assert(keys::bind(config,"normal","m","A--","@abc"));
     assert(keys::bind(config,"normal","m","s","no_op"));
     assert(keys::bind(config,"normal","m","f","move_char_left"));
     assert(keys::bind(config,"normal","m","left","move_char_left"));
@@ -542,7 +543,6 @@ fn test_help() {
     assert(keys::bind(config,"normal","m","h","move_char_left"));
     assert(keys::bind(config,"normal","m","g",":q"));
     assert(keys::bind(config,"normal","m","q",":e test.md"));
-    assert(keys::bind(config,"normal","m","A--","@abc"));
     assert(keys::bind(config,"normal","m","j","move_line_down\0move_char_left"));
     tui::begin_frame(f,96,20,"default");
     tui::key_info(f,"normal","m",config);

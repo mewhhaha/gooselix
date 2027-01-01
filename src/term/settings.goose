@@ -9,6 +9,7 @@ struct Mapping {
     key: u8[..64] = "",
     first: i64,
     end: i64,
+    replaces: bool = false,
 }
 
 // Exact setting values beyond the range used for document coordinates

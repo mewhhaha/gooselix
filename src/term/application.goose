@@ -204,7 +204,7 @@ fn route_key(e: Editor&, key: const u8[:]) {
         // The snippet callback is a fallback. Bound commands run without
         // replacing a placeholder, unbound modified characters still can.
         let replace = keys::printable(key) >= 0 && keys::override_index(e.config,"insert",e.prefix,key) < 0 &&
-                      keys::lookup("insert",e.prefix,key) < 0;
+                      keys::lookup(e.config,"insert",e.prefix,key) < 0;
         if svc::before_insert(e.ranges,e.primary,replace) {
             service_result(e);
             sync_services(e);

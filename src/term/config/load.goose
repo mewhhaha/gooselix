@@ -48,9 +48,6 @@ struct Source {
 fn sequence(s: Source&, id: i64, action: u8[>..]&, err: u8[>..]&) -> bool {
     var macro = false;
     var i = toml::first(s.tree,id);
-    // An empty sequence consumes this binding. An empty table still
-    // denotes a prefix and merges with existing subkeys.
-    if i < 0 { action.append("no_op"); }
     while i >= 0 {
         let entry = s.tree.entries[i];
         if !toml::is_string(s.tree,i) {
@@ -61,10 +58,13 @@ fn sequence(s: Source&, id: i64, action: u8[>..]&, err: u8[>..]&) -> bool {
         let command = toml::text(s.tree,i);
         if !check_action(command,err) { return false; }
         if command[0] == '@' { macro = true; }
-        if action.len > 0 { action.push(0); }
         action.append(command);
+        action.push(0);
         i = entry.next;
     }
+    // The terminators tell a sequence of one or no commands from a single
+    // command and from an empty table, which denotes a prefix.
+    if action.len == 0 { action.push(0); }
     if macro { err.append("macro keybindings may not be used in command sequences"); }
     !macro
 }

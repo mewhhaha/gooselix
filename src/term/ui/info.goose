@@ -1,6 +1,8 @@
 // Port of helix-view/src/info.rs and helix-term/src/ui/info.rs.
 namespace tui;
 import std;
+import core.command_line;
+import stdx.debug;
 import view.register;
 import term.keymap;
 import tui.widgets.borders;
@@ -78,7 +80,6 @@ fn help_key(text: u8[>..]&, key: const u8[:]) -> i64 {
 }
 
 struct HelpKey { group: i64, start: i64, end: i64, order: i64 }
-struct HelpMapping { key: u8[..64], index: i64 }
 struct HelpGroup { start: i64, end: i64, width: i64 = 0 }
 root struct KeyHelp {
     events: HelpKey[>..] = [],
@@ -110,23 +111,15 @@ fn help_action(h: KeyHelp&, key: const u8[:], action: const u8[:], title: const 
     if action.len == 0 { help_add(h,key,title); return; }
     if find(action,"\0") >= 0 { help_add(h,key,"[Multiple commands]"); return; }
     if action[0] == ':' {
-        let command = trim(action[1..]);
-        var end = 0;
-        while end < command.len && !hx::char_is_space(command[end]) { end += 1; }
-        let id = keys::typed(command[..end]);
+        let name,arguments,_ = cmdline::split_command(action[1..]);
+        let id = keys::typed(name);
         if id >= 0 {
             let item = keys::TYPABLE[id];
-            if end == command.len { help_add(h,key,item.doc); }
-            else {
-                var label: u8[>..] = [];
-                format(label,":",item.name," \"");
-                for ch in trim(command[end..]) {
-                    if ch == '"' || ch == '\\' { label.push('\\'); }
-                    label.push(ch);
-                }
-                label.push('"');
-                help_add(h,key,label);
-            }
+            if arguments.len == 0 { help_add(h,key,item.doc); return; }
+            var label: u8[>..] = [];
+            format(label,":",item.name," ");
+            debug::quoted(label,arguments);
+            help_add(h,key,label);
             return;
         }
     }
@@ -137,7 +130,8 @@ fn help_action(h: KeyHelp&, key: const u8[:], action: const u8[:], title: const 
 
 // Both prefix help and the command palette traverse the same merged
 // trie. A custom binding retains its original position, while additional
-// keys follow the existing children in lexical order.
+// keys follow the existing children in the order of the config, which the
+// TOML reader has sorted by the names written there.
 struct MergedBinding { base: i64, custom: i64 }
 
 fn binding_key(entry: MergedBinding, config: const editor::Config&) -> const u8[:] {
@@ -156,11 +150,22 @@ fn binding_action(entry: MergedBinding, config: const editor::Config&) -> const 
     config.commands[item.first..item.end]
 }
 
+// Two names of a key or two files can bind it twice. The first one decides
+// its row and the last one its action.
+fn earlier_binding(config: const editor::Config&, index: i64) -> bool {
+    let b .= config.bindings[index];
+    for &other in config.bindings[..index] {
+        if other.mode == b.mode && other.prefix == b.prefix && other.key == b.key { return true; }
+    }
+    false
+}
+
 fn merged_bindings(mode: const u8[:], prefix: const u8[:], config: const editor::Config&,
                    out: MergedBinding[>..]&) {
     out.clear();
+    let hidden = keys::replaced(config,mode,prefix);
     for original,i in keys::BINDINGS {
-        if original.prefix != prefix { continue; }
+        if hidden || original.prefix != prefix { continue; }
         var index = i;
         if mode == "select" {
             // The fork creates Select by merging the extended commands
@@ -172,16 +177,10 @@ fn merged_bindings(mode: const u8[:], prefix: const u8[:], config: const editor:
         let custom = keys::override_index(config,mode,prefix,b.key);
         out.push(MergedBinding { base: index, custom: custom });
     }
-    var additions: HelpMapping[>..] = [];
     for &mapping,i in config.bindings {
         if mapping.mode != mode || mapping.prefix != prefix { continue; }
-        if keys::lookup(mode,prefix,mapping.key) >= 0 { continue; }
-        additions.push(HelpMapping { key: mapping.key, index: i });
-    }
-    sort(additions) { a,b => compare(a.key,b.key) < 0 || (a.key == b.key && a.index < b.index) };
-    for entry,i in additions {
-        if i+1 < additions.len && entry.key == additions[i+1].key { continue; }
-        out.push(MergedBinding { base: -1, custom: entry.index });
+        if keys::lookup(config,mode,prefix,mapping.key) >= 0 || earlier_binding(config,i) { continue; }
+        out.push(MergedBinding { base: -1, custom: keys::override_index(config,mode,prefix,mapping.key) });
     }
 }
 
@@ -197,7 +196,7 @@ fn key_info(f: Frame&, mode: const u8[:], prefix: const u8[:], config: const edi
     let name = prefix[split_at+1..];
     var title: u8[>..] = [];
     var h = KeyHelp {};
-    let parent_index = keys::lookup(mode,parent,name);
+    let parent_index = if keys::replaced(config,mode,prefix) { -1 } else { keys::lookup(mode,parent,name) };
     if parent_index >= 0 { title.append(keys::BINDINGS[parent_index].title); }
     var bindings: MergedBinding[>..] = [];
     merged_bindings(mode,prefix,config,bindings);

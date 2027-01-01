@@ -36,10 +36,8 @@ fn palette_binding(map: ReverseKeymap&, prefix: const u8[:], key: const u8[:], c
     }
     var action = -1;
     if command[0] == ':' {
-        let line = trim(command[1..]);
-        var end = 0;
-        while end < line.len && line[end] > ' ' { end += 1; }
-        let id = keys::typed(line[..end]);
+        let name,_,_ = cmdline::split_command(command[1..]);
+        let id = keys::typed(name);
         if id >= 0 { action = typed_action(id); }
     } else { action = keys::static_id(command); }
     if action < 0 { return; }

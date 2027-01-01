@@ -116,6 +116,38 @@ F1 = "file_picker_in_current_buffer_directory"
 F2 = "file_explorer_in_current_buffer_directory"
 F3 = "copy_between_registers"
 """
+UNUSUAL_KEYS = r'''[keys.normal.q]
+a = ":echo a\tb"
+b = ":echo \"x\\y\""
+c = ":echo caf\u00e9 \u200b\u0301"
+d = ":w  foo   bar "
+e = [":w", "no_op"]
+f = []
+g = "@ab<lt>c"
+h = "no_op"
+i = ":echo 'it''s'"
+j = ":wq! "
+k = ":w"
+C-x = ":write"
+A-C-S-F5 = ":w"
+"Meta-b" = ":w"
+minus = ":w"
+del = "delete_char_backward"
+"漢" = "delete_char_backward"
+"é" = "@漢字"
+space = { a = "@b", b = {} }
+l = ":echo \u001b"
+"lt" = "@x"
+"gt" = "@y"
+[keys.normal]
+Q = {}
+g = { g = { a = "no_op" }, h = "@zz", Z = ":w" }
+X = { y = "no_op" }
+Z = { j = "@1", q = "move_char_left", y = {} }
+z = "no_op"
+"[" = [":w"]
+space = { f = "no_op" }
+'''
 SMEAR = "[editor.cursor-smear]\nenabled = true\nduration = 60\n"
 TINY = [(1, 80), (3, 80), (4, 80), (6, 80), (7, 80), (3, 4), (6, 3), (12, 5), (2, 3)]
 TINY_KEYS = [b":w", ESC, b" ", ESC, b" e", ESC, b" b", ESC, b"/al", ESC, b"z", ESC, b":echo hi\r"]
@@ -516,4 +548,32 @@ clipboard-provider.custom.paste-primary = { command = "tee", args = ["prim"] }
     "copied special registers": case(
         b"v3l", ESC, F3 + b"_a", b":clear-register a\r", b":clear-register a\r", F3 + b"ab", F3 + b".c", b'"cp', F3 + b"c.",
         F3 + b"#d", F3 + b"%d", F3 + b"_b", F3 + b"bd", b'"dp', config=DIRECTORY_KEYS),
+    "help for unusual bindings": case(
+        b"q", b" ", b"b", ESC, b"qg", b"Q", b"x", b"X", b"Z", b"y", ESC, ESC, b"[", b"g", b"g", ESC, b" ", b"f",
+        b" ?", b"%bindings q", ESC, size=(50, 110), config=UNUSUAL_KEYS),
+    "modes entered from a sticky key": case(
+        b"Z", b"i", b"j", b"x", b"zj", b"jk", ESC, b"j", b"Zv", b"j", b"2", b"j", ESC, b"x", b"Zd", b"3", b"3", ESC, ESC,
+        b"vg", b"1", ESC, b"ij", b"1", b"j2", ESC, ESC, config="""[keys.insert]
+j = { k = "normal_mode", "1" = ":w" }
+[keys.select]
+g = { g = ["no_op"], 1 = "@x" }
+[keys.normal.Z]
+i = "insert_mode"
+v = "select_mode"
+2 = "@x"
+d = { 3 = "move_char_right" }
+"""),
+    "keys of a workspace": case(
+        b":workspace-trust\r", b":config-reload\r", b"X", b"c", ESC, b"g", b"g", b"g", b"1", b"q", ESC, b"z", b"z",
+        b" ?", ESC, size=(50, 110), config="""[keys.normal]
+X = { a = ":w", b = "no_op", c = {d = "@x"} }
+g = "move_char_right"
+q = "move_char_left"
+z = { z = "@a" }
+""", files={"a.txt": b"abc def\nghi\n", ".git/HEAD": b"", ".helix/config.toml": b"""[keys.normal]
+X = { c = { a = "@y" }, A = ":w", b = ":q" }
+g = { 1 = ":w" }
+q = { 1 = "@1" }
+z = "no_op"
+"""}),
 }

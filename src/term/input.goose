@@ -34,10 +34,10 @@ fn input_binding(e: Editor&, key: const u8[:], out: u8[>..]&) -> bool, bool {
         let binding = e.config.bindings[custom];
         out.append(e.config.commands[binding.first..binding.end]);
         // Merging two trie nodes preserves the default node's sticky flag.
-        let parent = if out.len == 0 { keys::lookup(mode,e.prefix,key) } else { -1 };
+        let parent = if out.len == 0 && !binding.replaces { keys::lookup(e.config,mode,e.prefix,key) } else { -1 };
         return true,parent >= 0 && keys::BINDINGS[parent].sticky;
     }
-    let index = keys::lookup(mode,e.prefix,key);
+    let index = keys::lookup(e.config,mode,e.prefix,key);
     if index < 0 { return false,false; }
     let binding = keys::BINDINGS[index];
     out.append(binding.command);
@@ -50,7 +50,7 @@ fn root_binding(e: const Editor&, key: const u8[:]) -> bool {
     let mode = mode_name(e.mode);
     let start = if e.sticky.len == 0 { 0 } else { min(e.sticky.len+1,e.prefix.len) };
     let pending = e.prefix[start..];
-    keys::override_index(e.config,mode,pending,key) >= 0 || keys::lookup(mode,pending,key) >= 0
+    keys::override_index(e.config,mode,pending,key) >= 0 || keys::lookup(e.config,mode,pending,key) >= 0
 }
 
 fn repeat_entry(e: Editor&) {
@@ -240,6 +240,7 @@ fn handle_key(e: Editor&, key: const u8[:]) {
     }
     if found {
         for cmd in split(action,0) {
+            if cmd.len == 0 { continue; }
             let previous = e.mode;
             execute(e,cmd);
             if e.quit { break; }
