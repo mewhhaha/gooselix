@@ -209,7 +209,8 @@ fn languages(tree: const toml::Tree&, all: bool, out: u8[>..]&) {
     for name in TITLES { column(table,out,name,"1"); }
     out.push('\n');
     var plan = grammar::Plan {};
-    let filtered = !all && grammar::settings(plan) && (plan.only || plan.selection.len > 0);
+    var ignored: u8[>..] = [];
+    let filtered = !all && grammar::settings(plan,ignored) && (plan.only || plan.selection.len > 0);
     var ids: i64[>..] = [];
     for i in syntax::language_count() {
         if !filtered || included(plan,syntax::language_name(i)) { ids.push(i); }
@@ -255,19 +256,36 @@ fn runtime_health(root: const u8[:], color: bool, out: u8[>..]&) {
     }
 }
 
-fn check_clipboard(cfg: const editor::Config&, out: u8[>..]&) {
+// Config::load_default. Without a global file the workspace's own is ignored.
+fn load_default(file: const u8[:], config: editor::Config&, err: u8[>..]&) -> bool {
+    let meta,status = path::metadata_result(file);
+    if status == -2 { return true; }
+    let code = if status < 0 { status } else if path::directory(meta) { -21 } else { disk::open_error(file) };
+    if code < 0 { path::os_error(err,code); return false; }
     var src: u8[>..] = [];
+    if !path::regular(meta) || !disk::read(file,meta,src) { format(err,"Failed to read ",file); return false; }
+    if !config::load(config,src,err) { return false; }
+    var cwd: u8[>..] = [];
+    var root: u8[>..] = [];
+    if !path::working_dir(cwd) { return true; }
+    path::workspace(cwd,root);
+    var project = trust::Files { want_config:true, .. };
+    let state = trust::snapshot_status(root,project);
+    let local,_ = trust::allowed(config,root,state);
+    if local && state != trust::Status.Trusted && !trust::read_implicit(root,project,err) { return false; }
+    if !local || project.config.len == 0 { return true; }
+    config::load_workspace(config,src,project.config,err)
+}
+
+fn check_clipboard(cfg: const editor::Config&, out: u8[>..]&) {
     var err: u8[>..] = [];
     var config = editor::Config {};
-    let meta = path::metadata(cfg.config_file);
-    if meta.exists {
-        if !path::regular(meta) || !disk::read(cfg.config_file,meta,src) || !config::load(config,src,err) {
-            health_item(out,health_colors(),"31","Configuration file malformed");
-            format(out,"\n",err,"\n");
-            return;
-        }
-        clipboard::install(config.clipboard,config.clipboard_data);
+    if !load_default(cfg.config_file,config,err) {
+        health_item(out,health_colors(),"31","Configuration file malformed");
+        format(out,"\n",err,"\n");
+        return;
     }
+    clipboard::install(config.clipboard,config.clipboard_data);
     if clipboard::provider() == "none" {
         let color = health_colors();
         health_item(out,color,"31","System clipboard provider: Not installed");

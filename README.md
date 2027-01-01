@@ -63,7 +63,7 @@ build/hx -g fetch
 build/hx -g build
 ```
 
-Use `--strict` with either grammar command to fail the command if any grammar fails. These commands skip a project's `.helix/languages.toml` unless its current contents have been approved with `:workspace-trust`.
+Use `--strict` with either grammar command to fail the command if any grammar fails. A checkout of another revision is removed and fetched again, including your own changes to it. These commands skip a project's `.helix/languages.toml` unless its current contents have been approved with `:workspace-trust`.
 
 The default grammar directory is under `$XDG_CONFIG_HOME/gooselix/runtime` (normally `~/.config/gooselix/runtime`). Set `GOOSELIX_RUNTIME` to choose another location. `HELIX_RUNTIME` is the secondary installation override. The editor can [combine runtime files](docs/terminal.md#optional-grammars) from multiple locations, including your Helix configuration directory. Omitting the filter selects the grammar set in `languages.toml`. The Tree-sitter parser and query engine are ported to Goose and run in separate worker processes. Without the grammar of a file the editor colors it with a simple lexer, and commands for syntax nodes, symbols and text objects have nothing to work on, as in Helix.
 
