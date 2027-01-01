@@ -646,4 +646,6 @@ clipboard-provider.custom.paste-primary = { command = "tee", args = ["prim"] }
         files={"a.txt": b"alpha beta\n" * 40}, config='default-yank-register = "a"\n', size=(14, 60)),
     "signature help that a click moves over the menu": served(
         b"oal\x18", b"\x1b[<0;45;7M\x1b[<0;45;7m", b"\x1b[<0;50;4M\x1b[<0;50;4m", b"\x03", b"Z"),
+    "click beside text that a long diagnostic ran into": served(
+        b"\x1b[<0;60;4M", b"gg", b"\x1b[<0;60;5M", size=(30, 100)),
 }
