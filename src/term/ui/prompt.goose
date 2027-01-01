@@ -101,7 +101,7 @@ fn prompt_line(f: Frame&, line: Rect, prefix: const u8[:], text: const u8[:],
     var spans: Highlight[>..] = [];
     var colors = OverlayCursor {};
     let plain = if regex && !prompt_highlights(f,text,window,spans) {
-        themed(f,"markup.raw.inline")
+        patch(f.background,get_style(f.theme,"markup.raw.inline"))
     } else { style };
     var x = input.x;
     if window.elide_left { put(f,x,input.y,"…",1,style); x += 1; }

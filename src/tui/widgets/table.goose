@@ -70,7 +70,8 @@ fn table_row(f: Frame&, a: Rect, item: const u8[:], widths: const i64[:], style:
                 width -= hx::unicode_span_width(item,p,after);
                 p = after;
             }
-            put(f,x,a.y,"…",1,style);
+            // Only the spans carry their own style.
+            put(f,x,a.y,"…",1,cell_at(f,x,a.y).style);
             // The suffix is right-aligned, even if a wide cluster
             // could not fit next to the leading ellipsis.
             x = max(x+1,right(a)-width);

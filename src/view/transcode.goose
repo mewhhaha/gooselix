@@ -65,37 +65,24 @@ fn encode_single(src: const u8[:], index: i64, out: u8[>..]&, document: bool, un
     return out.len <= limit;
 }
 
-fn unicode_units(name: const u8[:]) -> i64 {
-    if name == "utf-16le" || name == "UTF-16LE" { return 2; }
-    if name == "utf-16be" || name == "UTF-16BE" { return -2; }
-    if name == "utf-32le" || name == "UTF-32LE" { return 4; }
-    if name == "utf-32be" || name == "UTF-32BE" { return -4; }
+// The sign of the byte order of UTF-16, or zero for other encodings.
+fn utf16_order(name: const u8[:]) -> i64 {
+    if name == "utf-16le" || name == "UTF-16LE" { return 1; }
+    if name == "utf-16be" || name == "UTF-16BE" { return -1; }
     return 0;
 }
 
-fn decode_units(src: const u8[:], units: i64, out: u8[>..]&, replace: bool = false) -> bool {
+fn decode_utf16(src: const u8[:], little: bool, out: u8[>..]&, replace: bool = false) -> bool {
     let limit = unix::document_limit();
-    let n = abs(units);
-    if src.len%n != 0 && !replace { return false; }
+    if src.len%2 != 0 && !replace { return false; }
+    let low = if little { 0 } else { 1 };
     var p = 0;
     var lead = -1;
-    while p+n <= src.len {
+    while p+2 <= src.len {
         if out.len > limit { return false; }
-        var ch = 0;
-        for i in n {
-            let at = if units > 0 { p+n-1-i } else { p+i };
-            ch = (ch << 8) | src[at];
-        }
-        if n == 2 {
-            if !hx::utf16_unit(lead,ch,out) && !replace { return false; }
-        } else {
-            if ch > 0x10ffff || (ch >= 0xd800 && ch <= 0xdfff) {
-                if !replace { return false; }
-                ch = 0xfffd;
-            }
-            push_utf8(out,ch);
-        }
-        p += n;
+        let unit = (src[p+1-low] as i64 << 8) | src[p+low];
+        if !hx::utf16_unit(lead,unit,out) && !replace { return false; }
+        p += 2;
     }
     // A final high surrogate and any following odd byte form one
     // incomplete sequence, even when the last unit is truncated.
@@ -106,25 +93,22 @@ fn decode_units(src: const u8[:], units: i64, out: u8[>..]&, replace: bool = fal
     return out.len <= limit;
 }
 
-fn emit_unit(out: u8[>..]&, units: i64, value: i64) {
-    let n = abs(units);
-    for i in n {
-        let offset = if units > 0 { i } else { n-1-i };
-        out.push(((value >> (offset*8)) & 255) as u8);
-    }
+fn push_unit(out: u8[>..]&, little: bool, unit: i64) {
+    out.push((if little { unit & 255 } else { unit >> 8 }) as u8);
+    out.push((if little { unit >> 8 } else { unit & 255 }) as u8);
 }
 
-fn encode_units(src: const u8[:], units: i64, out: u8[>..]&) -> bool {
+fn encode_utf16(src: const u8[:], little: bool, out: u8[>..]&) -> bool {
     let limit = unix::document_limit();
     var p = 0;
     while p < src.len {
         if out.len > limit { return false; }
         let ch,q = hx::decode_char(src,p);
         if src[p] >= 128 && q == p+1 { return false; }
-        if abs(units) == 2 && ch >= 0x10000 {
-            emit_unit(out,units,0xd800 + ((ch-0x10000) >> 10));
-            emit_unit(out,units,0xdc00 + (ch&1023));
-        } else { emit_unit(out,units,ch); }
+        if ch >= 0x10000 {
+            push_unit(out,little,0xd800 + ((ch-0x10000) >> 10));
+            push_unit(out,little,0xdc00 + (ch&1023));
+        } else { push_unit(out,little,ch); }
         p = q;
     }
     return out.len <= limit;

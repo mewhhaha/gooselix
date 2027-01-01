@@ -180,17 +180,26 @@ fn draw_virtual(f: Frame&, text: const u8[:], x: i64, y: i64, line: Rect, source
         let blank = text[p] == '\t' || text[p] == '\n' || text[p..end] == "\r\n";
         // A wide grapheme cut at the left edge leaves only its style.
         if first < past && (at+width <= right(line) || blank) {
-            let base = patch(cell_at(f,first,y).style,style);
-            let paint = if color != INHERIT { color_swatch(base,color) }
-                        else if hx::char_is_whitespace(hx::char_at(text,p)) { patch(base,whitespace) }
-                        else { base };
+            let patched = if color == INHERIT && hx::char_is_whitespace(hx::char_at(text,p)) { patch(style,whitespace) }
+                          else { style };
             if blank || first > at {
-                for j in first..past { put(f,j,y," ",1,paint,source); }
-            } else { put(f,at,y,text[p..end],width,paint,source); }
+                for j in first..past { put(f,j,y," ",1,patch(cell_at(f,j,y).style,patched),source); }
+            } else {
+                let base = patch(cell_at(f,at,y).style,patched);
+                put(f,at,y,text[p..end],width,if color == INHERIT { base } else { color_swatch(base,color) },source);
+            }
         }
         at += width;
         p = end;
     }
+}
+
+fn has_label(hints: const Inlay[:], p: i64) -> bool {
+    for h in hints {
+        if h.pos != p { break; }
+        if h.kind == JUMP_LABEL { return true; }
+    }
+    false
 }
 
 // Paint guides after the row. The first non-whitespace grapheme sets
@@ -310,6 +319,7 @@ fn draw_document(f: Frame&, text: const u8[:], selections: const hx::Range[:],
     var indent_level = 0;
     var diagnostics = DiagnosticLayout {};
     if v.focused && opts.cursorcolumn { draw_cursor_columns(f,v,text,selections,opts,columns); }
+    if !v.preview { draw_rulers(f,v.body,v.left,opts); }
     var first = 0;
     var past = selections.len;
     if v.focused && selections.len > 8 && rows.len > 0 {
@@ -389,6 +399,7 @@ fn draw_document(f: Frame&, text: const u8[:], selections: const hx::Range[:],
                         // Swatches and padding inherit the style at their
                         // reference byte, including selections and overlays.
                         hint_style = overlay_at(syntax_cursor,f.syntax_spans,p);
+                        if has_label(f.inlays[hint..hint_end],p) { hint_style = patch(hint_style,v.paint.jump_label); }
                         hint_style = patch(hint_style,overlay_at(overlay,f.highlights,p));
                         if v.focused {
                             hint_style = patch(hint_style,selection_at(text,ranges,primary,

@@ -223,6 +223,19 @@ fn stored(regs: const Registers&, name: i64) -> Register {
     return Register { name:name, .. };
 }
 
+// A register written with an empty list of values is stored too.
+fn stores(regs: const Registers&, name: i64) -> bool {
+    for entry in regs.list { if entry.name == name { return true; } }
+    false
+}
+
+// Registers::read returns None only for an ordinary register that was never
+// written. Special registers always have a value, even if it is empty.
+fn exists(regs: const Registers&, name: i64) -> bool {
+    name == '_' || name == '#' || name == '.' || name == '%' || name == '*' || name == '+' ||
+        stores(regs,name)
+}
+
 fn stored_value(entry: Register, index: i64) -> const u8[:] {
     if index < 0 || index >= entry.items.end-entry.items.start { return ""; }
     let item = spans.items[entry.items.start+index];

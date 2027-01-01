@@ -21,6 +21,10 @@ ROOT = Path(__file__).resolve().parents[1]
 MATCHER_MAPPINGS = "4d0590cfb484e67f26bf7088a3b566b856abf71ad5fa95435cf31cc587597bc2"
 COMPLETION_DEBUG = "7d789bddcba8733ad471d9f50abbf8b9c7d4fa9aa50eeb1cd0bfd46388816697"
 EXPECTED = {
+    "sessions": "2f39e9185d23e383347922938821aa2992a68fc09cd91d2dacc9dbd4e3f46269",
+    "edits": "af63638307dbefe4405a4609dd7e663e62a631f4264691f86bef3a6ffe83f58b",
+    "positions": "9779db59a1e1686af8e1954d35333a79597c9310c429ea54cf0d8f758ce4a14c",
+    "batches": "6fa8aef95956eaccb062d9330fe5067d459adba9b84fd27126b03d646532a6e4",
     "completion": "5bc13a885120556c665fe09587b52d912aeee638088546ff5ab39785c33f547e",
     "wrap_trace": "2e344ca39a45c71d05e469c00c803566141b34f6f18da12f054615d5990cb724",
     "class_boundaries": "7c99d8688b73c2ad7c44a4e8186f96515ada2bfddaf95408a0b26e772abdf379",
@@ -538,6 +542,119 @@ def selections():
         params = str(rng.randrange(len(fields))) + "," + ";".join(fields)
         for op in range(5):
             cases.append(f"S\t{op}\t{params}\t{text}")
+    return cases
+
+
+# Lone regional indicators, prepended marks, joiners and control characters
+# make graphemes of uneven size, and CR, NEL and U+2028 end no line here.
+UNEVEN = [
+    "a", "b", "Z", "1", "_", "α", "Σ", "ǅ", "好", "ｱ", "e\u0301", "\u0301", "\u200b", "\u200d",
+    "\ufe0f", "♥️", "👨🏽‍🚒", "🇫🇷", "🇫", "\u1100", "\u1161", "각", "\u0600", "क्षि", "\u00ad",
+    "\ufeff", " ", "  ", "\t", "\u00a0", "\u3000", "\u2028", "\v", "\f", "\x85", "\r", "\n",
+    "\n", "\r\n", "!", "-", "(", ")", "\x01", "\U000e0001", "ำ",
+]
+
+
+def positions():
+    rng = random.Random(5108)
+    planes = [(32, 0x3000), (0x300, 0x370), (0x3000, 0xD800), (0xE000, 0x10000), (0x10000, 0x20000),
+              (0x1F000, 0x1FB00), (0x1F3FB, 0x1F400), (0x200D, 0x200E), (0xFE0E, 0xFE10), (0xE0000, 0xE0200)]
+    cases = []
+    for i in range(4000):
+        text = "".join(rng.choices(UNEVEN, k=rng.randint(0, 25)))
+        if i % 2:
+            text = "".join(chr(rng.randrange(*rng.choice(planes))) for _ in range(rng.randint(1, 10)))
+        at = len(text[: rng.randint(0, len(text))].encode())
+        rows = text.count("\n") + 1
+        row = rng.randrange(rows)
+        past = rng.choice([row, row, rows, rows + 4])
+        for op, a, b in [(0, 0, 0), (1, at, 0), (2, row, rng.randrange(12)), (3, past, rng.randrange(12)),
+                         (4, past, rng.randrange(20)), (5, rng.randrange(3), rng.randrange(3))]:
+            cases.append(f"Q\t{op}\t{a},{b}\t{text}")
+    return cases
+
+
+def edits():
+    # Adjacent edits form one replacement, whether they arrive in order or
+    # not. That decides which cursors stay inside the inserted text.
+    rng = random.Random(5109)
+    words = ["a", "b", "ab", "α", "好", "é", ".", "-", "\n", "\r\n", "\r", "e\u0301", "\u0301", " "]
+    uneven = [c for c in UNEVEN if c != "\x01"]
+    cases = []
+    for i in range(20000):
+        alphabet = rng.choice([uneven, uneven, words, ["a"], ["a", "b", "好"], ["a", "."]])
+        text = "".join(rng.choices(alphabet, k=rng.randint(0, 16)))
+        places = [len(text[:k].encode()) for k in range(len(text) + 1)]
+        last = len(text)
+        changes = {}
+        at = 0
+        for _ in range(rng.randint(1, 5)):
+            start = min(last, at + rng.choice([0, 0, 0, 1, 2, 5]))
+            at = min(last, start + rng.choice([0, 0, 1, 2, 3, 5]))
+            insert = "".join(rng.choices(words, k=rng.choice([0, 1, at - start, at - start, 2, 3])))
+            changes.setdefault(start, []).append((f"{places[start]}:{places[at]}", insert))
+        order = list(changes)
+        if i % 3 == 0:
+            rng.shuffle(order)
+        batch = [change for start in order for change in changes[start]]
+        points = ",".join(str(rng.choice(places)) for _ in range(6))
+        ranges = []
+        for _ in range(rng.randint(1, 4)):
+            a = rng.randint(0, last)
+            b = min(last, a + rng.choice([0, 1, 1, 2, 4]))
+            a, b = rng.choice([(a, b), (b, a)])
+            ranges.append(f"{places[a]},{places[b]}")
+        code = ";".join(place for place, _ in batch) + f"|{points}|0,{';'.join(ranges)}"
+        cases.append(f"T\t0\t{code}\t" + "\x01".join([text, *(insert for _, insert in batch)]))
+    return cases
+
+
+def sessions():
+    # Type into, delete and leave the placeholders of a snippet, also while
+    # unrelated edits move it and another snippet expands inside. Only the
+    # first tabstop of each list contains others. The fork can lose track of
+    # parents otherwise, and a definition it discards has no selection.
+    rng = random.Random(5110)
+    nested = ["", "", "${1:f ${4:ch}}", "${2:${5:x} y}", "${3:$1}", "${2:a${1:b}}"]
+    flat = ["a", "foo", " ", "\n", "\n  ", "$0", "$1", "$2", "$3", "${1:foo}", "${2:b}", "${3:}", "${1|x,y|}", "(", ")"]
+    cases = []
+    for i in range(20000):
+        text = "".join(rng.choices(["a", "b", " ", "\n", "  ", "(", ")"], k=rng.randint(0, 10)))
+        starts = sorted({rng.randint(0, len(text)) for _ in range(rng.choice([1, 1, 2, 3]))})
+        inner = i % 3 == 0
+        first = "" if inner else rng.choice(nested)
+        ops = ["I" + first + "".join(rng.choices(flat, k=rng.randint(1, 6)))]
+        for _ in range(rng.randint(1, 7)):
+            edit = f"R{rng.randrange(200)}," + rng.choice(["0,q", "0,zz", "1,", "2,", "4,"])
+            ops.append(rng.choice(["N", "N", "N", "P", "D", "Tx", "Tyz", "T(", edit]))
+            if inner and rng.randrange(4) == 0:
+                ops.append("I" + "".join(rng.choices(flat, k=rng.randint(1, 5))))
+                inner = False
+        cases.append(f"N\t0\t{','.join(map(str, starts))}\t" + "\x01".join([text, *ops]))
+    return cases
+
+
+def batches():
+    # Many cursors share one scan. Each must end up where it would alone.
+    rng = random.Random(5107)
+    brackets = ["(", ")", "[", "]", "{", "}", "<", ">", "«", "»", '"', "'", "|", "a", "好", " ", "\n"]
+    alphabets = [UNEVEN, UNEVEN, brackets, ["(", ")", "a"], ["a", " ", "\n"], ["\n", "\r\n", "a"]]
+    cases = []
+    for _ in range(20000):
+        text = "".join(rng.choices(rng.choice(alphabets), k=rng.randint(0, 40)))
+        positions = [0]
+        for c in text:
+            positions.append(positions[-1] + len(c.encode()))
+        fields = []
+        for _ in range(rng.randint(1, 10)):
+            lo = rng.randrange(len(positions))
+            hi = min(lo + rng.choice([0, 0, 1, 1, 1, 2, 5]), len(positions) - 1)
+            if rng.randrange(2):
+                lo, hi = hi, lo
+            fields.append(f"{positions[lo]},{positions[hi]}")
+        # A closer at the start can pair with itself, which docs/core.md covers.
+        op = rng.randrange(66 if text[:1] in (")", "]", "}", ">", "»") else 67)
+        cases.append(f"B\t{op}\t{rng.choice([1, 1, 1, 2, 3, 7])},0,{';'.join(fields)}\t{text}")
     return cases
 
 
@@ -1205,6 +1322,10 @@ def main():
             ("movement", movement),
             ("selections", selections),
             ("objects", objects),
+            ("batches", batches),
+            ("positions", positions),
+            ("edits", edits),
+            ("sessions", sessions),
             ("closest", closest_pairs),
             ("comments", comments),
             ("pairs", pairs),

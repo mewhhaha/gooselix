@@ -44,7 +44,7 @@ fn path_header(f: Frame&, a: Rect, query: const u8[:], cursor: i64) {
     let style = themed(f,"ui.picker.header");
     fill(f,row,style);
     let column = if active { "ui.picker.header.column.active" } else { "ui.picker.header.column" };
-    let _ = set_string(f,row.x+3,row.y,"path",row.width-3,patch(style,get_style(f.theme,column)));
+    table_row(f,clip_left(row,3),"path",[4],patch(style,get_style(f.theme,column)),[],true);
 }
 
 fn render_picker(f: Frame&, a: Rect, title: const u8[:], query: const u8[:],

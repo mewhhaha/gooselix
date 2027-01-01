@@ -37,6 +37,15 @@ var pending_changes: diff::Change[>..] = [];
 var removed: u8[>..] = [];
 var removed_at: i64[>..] = [];
 var current_changes: diff::Change[>..] = [];
+
+// The same changes as separate transactions. Annotations move through each
+// of them, which can end elsewhere than moving through their sum.
+struct EditStep { first: i64, past: i64, length: i64 }
+let MAX_STEPS = 64;
+var edit_steps: EditStep[>..] = [];
+var step_edits: hx::Edit[>..] = [];
+var step_data: u8[>..] = [];
+var steps_lost = false;
 var changed_from: i64 = -1;
 var changed_to: i64 = -1;
 
@@ -154,6 +163,31 @@ fn keep_removed(text: const u8[:], changes: const diff::Change[:]) {
     removed_at.append(starts);
 }
 
+fn record_step(length: i64, t: const hx::Transaction&) {
+    if steps_lost { return; }
+    if edit_steps.len == MAX_STEPS || step_data.len+t.data.len > MAX_REMOVED {
+        forget_steps();
+        steps_lost = true;
+        return;
+    }
+    let first = step_edits.len;
+    let data = step_data.len;
+    step_data.append(t.data);
+    var size = length;
+    for e in t.edits {
+        step_edits.push(hx::Edit { start:e.start, end:e.end, a:e.a+data, b:e.b+data });
+        size += e.b-e.a-(e.end-e.start);
+    }
+    edit_steps.push(EditStep { first, step_edits.len, size });
+}
+
+fn forget_steps() {
+    edit_steps.clear();
+    step_edits.clear();
+    step_data.clear();
+    steps_lost = false;
+}
+
 // The editor calls this before every change of its text. A command can
 // make many of them before the next sync.
 fn record_change(text: const u8[:], t: const hx::Transaction&) {
@@ -163,12 +197,14 @@ fn record_change(text: const u8[:], t: const hx::Transaction&) {
     if merged.len > unix::document_limit()/32 || (pending_changes.len > 0 && removed.len > MAX_REMOVED) {
         if !buffer.copied { copy_snapshot(text); }
         pending_changes.clear();
+        forget_steps();
         buffer.lost = true;
         return;
     }
     keep_removed(text,merged);
     pending_changes.clear();
     pending_changes.append(merged);
+    record_step(text.len,t);
 }
 
 // The editor calls this before another document takes the place of TEXT.
@@ -244,6 +280,7 @@ fn follow_rows(changes: const diff::Change[:]) {
 // The snapshot becomes TEXT, which is the editor's own if LIVE.
 fn take_text(text: const u8[:], live: bool) {
     pending_changes.clear();
+    forget_steps();
     removed.clear();
     removed_at.clear();
     buffer.copy.clear();

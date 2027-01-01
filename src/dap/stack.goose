@@ -91,7 +91,14 @@ fn select_frame(index: i64) {
     if path.len == 0 { return; }
     var text: u8[>..] = [];
     svc::jump(path, frame.line, 0);
-    if svc::read_target(path, text) { svc::reveal(frame_range(frame,text)); }
+    svc::result.stack_frame = true;
+    var readable = svc::read_target(path, text);
+    if !readable && !path::metadata(path).exists {
+        // The editor opens a missing file with a single line break.
+        text.push('\n');
+        readable = true;
+    }
+    if readable { svc::reveal(frame_range(frame,text)); }
 }
 
 fn show_stack(stack: ThreadStack) {
@@ -201,8 +208,8 @@ fn variable_popup() {
             text.append(field(svc_pool::bytes(session().vars), svc_pool::view(field_pool, session().var_rows)[j]));
         }
     }
-    if text.len == 0 { svc::status("No variables available"); return; }
-    svc::show("Variables", text);
+    // Helix opens a popup for a frame without scopes as well.
+    svc::show("Variables", if text.len > 0 { text[..] } else { " " });
 }
 
 fn fetch_variables(reference: u64, scope: i64) -> bool {
@@ -232,7 +239,9 @@ fn receive_scopes(body: json::WireNode?) {
     var item .= rpc::first(json::member(body, "scopes"));
     while item {
         let reference,_ = json::as_u64(json::member(item,"variablesReference"));
-        let key = store(session().vars, rpc::string(item, "name"));
+        var label: u8[>..] = [];
+        svc::write_label(label, rpc::string(item, "name"));
+        let key = store(session().vars, label);
         svc_pool::push(scope_pool, session().scopes, reference);
         svc_pool::push(field_pool, session().scope_names, key);
         svc_pool::push(field_pool, session().scope_rows, Field { -1, 0 });
@@ -247,10 +256,11 @@ fn receive_variables(body: json::WireNode?, scope: i64) {
     var item .= rpc::first(json::member(body, "variables"));
     while item {
         var label: u8[>..] = [];
-        label.append(rpc::string(item, "name"));
+        svc::write_label(label, rpc::string(item, "name"));
         let typ,typed = json::as_string(json::member(item,"type"));
-        if typed { format(label, ": ", typ); }
-        format(label, " = ", rpc::string(item, "value"));
+        if typed { label.append(": "); svc::write_label(label, typ); }
+        label.append(" = ");
+        svc::write_label(label, rpc::string(item, "value"));
         let row = store(session().vars, label);
         svc_pool::push(field_pool, session().var_rows, row);
         item .= item.next;

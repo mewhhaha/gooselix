@@ -48,10 +48,6 @@ root struct HighlightQuery {
 
 fn event_before(a: const Mark&, b: const Mark&) -> bool {
     if a.start != b.start { return a.start < b.start; }
-    if a.end != b.end { return a.end > b.end; }
-    let local_a = a.pattern == LOCAL_REFERENCE;
-    let local_b = b.pattern == LOCAL_REFERENCE;
-    if local_a != local_b { return local_b; }
     a.index < b.index
 }
 

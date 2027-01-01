@@ -76,9 +76,10 @@ fn setting_error(name: const u8[:], node: json::WireNode?, err: u8[>..]&, from_t
         return;
     }
     if name == "gutters" && rpc::array(node) {
-        err.append("Gutter type can only be \x60diagnostics\x60, \x60spacer\x60, \x60line-numbers\x60 or \x60diff\x60.");
+        err.append(GUTTER_NAME);
         return;
     }
+    if name == "gutters" && !rpc::object(node) { serde::unexpected(node,GUTTER_CONFIG,err); return; }
     let ty = field_type(name);
     let list = variants(name);
     if list.len > 0 {
@@ -108,7 +109,13 @@ fn setting_error(name: const u8[:], node: json::WireNode?, err: u8[>..]&, from_t
     }
 }
 
+const GUTTER_NAME = "Gutter type can only be \x60diagnostics\x60, \x60spacer\x60, \x60line-numbers\x60 or \x60diff\x60.";
 const GUTTER_CONFIG = "an array of gutter names or a detailed gutter configuration";
+
+fn gutter_name(name: const u8[:]) -> bool {
+    for known in tui::GUTTER_NAMES { if name == known { return true; } }
+    false
+}
 
 // Decode JSON list elements before converting to the config reader's
 // array form. The detailed gutters.layout field is Vec<GutterType>,
@@ -153,6 +160,7 @@ fn setting_array(name: const u8[:], node: json::WireNode?, raw: u8[>..]&, err: u
             if name == "gutters" {
                 var lower: u8[>..] = [];
                 hx::to_lower_case(text,lower);
+                if !gutter_name(lower) { err.append(GUTTER_NAME); return false; }
                 json::format_string(raw,lower);
             } else { json::format_string(raw,text); }
         }

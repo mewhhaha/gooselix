@@ -8,12 +8,11 @@ import core.syntax.languages;
 import loader.glob;
 import loader.glob_error;
 import loader.language_fields;
+import loader.toml_display;
 import loader.toml_tree;
 import loader.toml_value;
-import lsp.jsonrpc;
 import lsp.registry;
 import core.search.program;
-import stdx.debug;
 import stdx.serde;
 
 // A field is written as name:type and a long structure takes several rows.
@@ -130,7 +129,11 @@ fn check_file(t: const toml::Tree&, c: Check&, id: i64) -> bool {
     var full: u8[>..] = [];
     if !starts_with(pattern,"/") && !starts_with(pattern,"*/") { full.append("*/"); }
     full.append(pattern);
-    compile_glob(c,full,"invalid \x60glob\x60 pattern: ")
+    if !compile_glob(c,full,"invalid \x60glob\x60 pattern: ") { return false; }
+    let size = t.entries[id].count;
+    if size == 1 { return true; }
+    format(c.err,"invalid length ",size,", expected fewer elements in map");
+    false
 }
 
 fn valid_pairs(t: const toml::Tree&, id: i64) -> bool {
@@ -286,6 +289,7 @@ fn check_regex(t: const toml::Tree&, c: Check&, id: i64) -> bool {
 }
 
 fn check_severity(t: const toml::Tree&, c: Check&, id: i64) -> bool {
+    if t.entries[id].kind == toml::Kind.Datetime { c.err.append(serde::NOT_A_VARIANT); return false; }
     var nodes: json::WireNode[>..] = [];
     toml::values(t,nodes);
     let _,ok = serde::unit_variant(nodes[id],"hint info warning error",c.err,true);
@@ -368,10 +372,7 @@ fn name_language(t: const toml::Tree&, id: i64, err: u8[>..]&) {
     if name < 0 { err.append("unknown language"); }
     else {
         err.append("language ");
-        if toml::is_string(t,name) { debug::quoted(err,toml::text(t,name)); } else {
-            var node = scalar(t,name);
-            rpc::value(err,node);
-        }
+        toml::display(t,name,err);
     }
 }
 

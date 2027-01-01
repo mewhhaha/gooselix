@@ -94,8 +94,8 @@ fn decode_text(src: const u8[:], name: const u8[:], out: u8[>..]&, replace: bool
         out.append(src);
         return true;
     }
-    let units = unicode_units(name);
-    if units != 0 { return decode_units(src,units,out,replace); }
+    let order = utf16_order(name);
+    if order != 0 { return decode_utf16(src,order > 0,out,replace); }
     let index = single_byte_index(name);
     if index >= 0 { return decode_single(src,index,out,replace); }
     if name == "replacement" {
@@ -120,8 +120,8 @@ fn from_utf8(src: const u8[:], to: const u8[:], out: u8[>..]&, document: bool) -
 fn encode_checked(src: const u8[:], to: const u8[:], out: u8[>..]&, document: bool, unmapped: i64&) -> bool {
     unmapped = -1;
     if utf8(to) { return decode_text(src,to,out,false); }
-    let units = unicode_units(to);
-    if units != 0 { return encode_units(src,units,out); }
+    let order = utf16_order(to);
+    if order != 0 { return encode_utf16(src,order > 0,out); }
     let index = single_byte_index(to);
     if index >= 0 { return encode_single(src,index,out,document,unmapped); }
     if to == "replacement" {
@@ -135,9 +135,6 @@ fn encode_checked(src: const u8[:], to: const u8[:], out: u8[>..]&, document: bo
 fn identify(data: const u8[:], preferred: const u8[:], name: u8[>..]&) -> i64 {
     var offset = 0;
     if starts_with(data,"\xef\xbb\xbf") { name.append("utf-8"); offset = 3; }
-    // The UTF-32LE prefix overlaps UTF-16LE.
-    else if starts_with(data,"\xff\xfe\x00\x00") { name.append("utf-32le"); offset = 4; }
-    else if starts_with(data,"\x00\x00\xfe\xff") { name.append("utf-32be"); offset = 4; }
     else if starts_with(data,"\xff\xfe") { name.append("utf-16le"); offset = 2; }
     else if starts_with(data,"\xfe\xff") { name.append("utf-16be"); offset = 2; }
     else if preferred.len > 0 { name.append(preferred); }
@@ -179,8 +176,6 @@ fn decode_window(data: u8[>..]&, preferred: const u8[:], name: u8[>..]&, bom: bo
 fn encode(text: const u8[:], name: const u8[:], bom: bool, out: u8[>..]&, document: bool = false) -> bool {
     if bom {
         if utf8(name) { out.append("\xef\xbb\xbf"); }
-        if name == "utf-32le" || name == "UTF-32LE" { out.append("\xff\xfe\x00\x00"); }
-        if name == "utf-32be" || name == "UTF-32BE" { out.append("\x00\x00\xfe\xff"); }
         if name == "utf-16le" || name == "UTF-16LE" { out.append("\xff\xfe"); }
         if name == "utf-16be" || name == "UTF-16BE" { out.append("\xfe\xff"); }
     }

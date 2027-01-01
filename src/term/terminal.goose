@@ -101,7 +101,9 @@ fn raw(tty: Terminal&, keyboard: i64) -> bool {
     term[13] = term[13] & 0x7f;
     term[22] = 0;
     term[23] = 1;
-    if unix::hx_tty(term[..],tty.input,0x5402) < 0 { return false; }
+    // Keys typed before this point went through the cooked line discipline, which
+    // changes some of them. Drop them (TCSETSF) like termina.
+    if unix::hx_tty(term[..],tty.input,0x5404) < 0 { return false; }
     tty.active = true;
     var seq: u8[>..] = [];
     tui::enter(seq,tty.mouse,keyboard);
@@ -284,8 +286,9 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) -> bool {
     }
     if kind == "alt-release-middle" {
         if e.config.middle_click_paste {
+            let revision = e.revision;
             paste_register(e,e.config.mouse_yank,Paste.Replace,1);
-            e.follow = true;
+            e.follow = e.revision != revision;
         }
         return e.config.middle_click_paste;
     }
@@ -321,7 +324,14 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) -> bool {
     // pane's scroll margins. Virtual-only rows have no selection target.
     // The Rust gutter fallback and right release both resolve after focus.
     let column = if right && (gutter || status) { node.area.x } else { x };
-    var pos = source_at(e,f,view,column,y,!status && !gutter);
+    // The menu belongs to the pane that the click leaves. As in Helix, the
+    // text of a previewed suggestion stays there.
+    let revision = e.revision;
+    if e.completion && view != e.tree.focus {
+        if e.completion_selected >= 0 { commit_completion(e); } else { dismiss_completion(e); }
+    }
+    let drawn = e.revision == revision || node.doc != e.doc;
+    var pos = source_at(e,f,view,column,y,drawn && !status && !gutter);
     if pos < 0 && !left && !right { return false; }
     let fallback = gutter || status || (left && pos < 0);
     let focused = e.tree.focus != view;
@@ -332,7 +342,7 @@ fn mouse_event(e: Editor&, f: tui::Frame&, key: const u8[:]) -> bool {
         if !middle { ensure_cursor(e); }
         if right || fallback { pos = source_at(e,f,view,column,y,false); }
     }
-    if pos < 0 { return right; }
+    if pos < 0 { return right || focused; }
     if fallback {
         if left && e.docs[e.doc].path.len == 0 { return focused; }
         if left {
@@ -415,6 +425,7 @@ fn process_input(e: Editor&, frame: tui::Frame&, input: TerminalEvents&, final: 
         let mouse = starts_with(key,"mouse-");
         let handled = !mouse || mouse_event(e,frame,key);
         if mouse { uncover(e); }
+        if !handled { tui::show_when_settled(frame); }
         consumed = consumed || handled;
         consume_event(input);
         events += 1;
@@ -514,7 +525,7 @@ fn interactive(e: Editor&) -> bool {
         if !dirty && !input.pending && pending_regex(e) {
             dirty = regex_preview_tick(e,clock_ns()+REGEX_SLICE_NS);
         }
-        if tui::diagnostic_timeout(frame) == 0 { dirty = true; }
+        if tui::diagnostic_timeout(frame) == 0 || tui::probes_expired() { dirty = true; }
         if ts::replies_arrived() || (ts::pending && tui::lexer_due(frame,false)) { dirty = true; }
         if dirty || e.redraw {
             if !present_frame(e,tty,frame,out) { return false; }

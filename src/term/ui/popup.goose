@@ -86,8 +86,10 @@ fn popup_panel(f: Frame&, width: i64, height: i64, prefer_above: bool,
     }
     let a = popup_area(f,width+extra,height+extra,prefer_above,f.popup_anchor.x);
     // Both handlers/signature_help.rs and handlers/completion.rs give
-    // priority to the completion menu when the two popups overlap.
-    if kind == PopupKind.Signature && f.completion_visible && intersects(a,f.completion_area) {
+    // priority to the completion menu when the two popups overlap. They
+    // look only as one of them opens, not when the cursor moves later.
+    if kind == PopupKind.Signature && f.completion_visible && !(f.popup_beside_menu && !initial) &&
+       intersects(a,f.completion_area) {
         return Rect {};
     }
     f.popup_kind = kind;
@@ -136,7 +138,8 @@ fn text_popup(f: Frame&, body: const u8[:], panel: PopupKind) {
     let limit,draw = popup_limits(f,false,popup_border());
     if area(limit) == 0 { return; }
     var lines: TextLine[>..] = [];
-    item_lines(body,lines);
+    // A lone space stands for variables of a frame without scopes.
+    if panel != PopupKind.Variables || body != " " { item_lines(body,lines); }
     var spans: Highlight[>..] = [];
     let heading = get_style(f.theme,"ui.linenr.selected");
     let text = get_style(f.theme,"ui.text.focus");

@@ -32,6 +32,9 @@ def start(command, case, root, grammars):
         file = work / name
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(data)
+    for name, target in case.get("links", {}).items():
+        (work / name).parent.mkdir(parents=True, exist_ok=True)
+        (work / name).symlink_to(target)
     config = root / "home/.config/helix"
     config.mkdir(parents=True)
     (config / "config.toml").write_text(case.get("config", ""))
@@ -41,8 +44,10 @@ def start(command, case, root, grammars):
         file = config / "themes" / f"{name}.toml"
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text(text)
+    for i, script in enumerate(case.get("servers", [])):
+        (root / f"server{i}.json").write_text(json.dumps(script).replace("$ROOT", str(root)))
     if "languages" in case:
-        (config / "languages.toml").write_text(case["languages"])
+        (config / "languages.toml").write_text(case["languages"].replace("$ROOT", str(root)))
     # A command prompt completes the names of all programs on PATH.
     programs = root / "bin"
     programs.mkdir()

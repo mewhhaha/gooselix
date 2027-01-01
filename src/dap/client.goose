@@ -638,7 +638,6 @@ fn set_exceptions(enabled: bool) {
 }
 
 fn evaluate(expression: const u8[:]) {
-    if expression.len == 0 { svc::status("Expected an expression", event::Severity.Error); return; }
     if !session().has_thread || session().selected < 0 {
         svc::status("'debug-eval': Cannot find current stack frame to access variables", event::Severity.Error);
         return;

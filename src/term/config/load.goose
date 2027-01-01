@@ -48,9 +48,6 @@ struct Source {
 fn sequence(s: Source&, id: i64, action: u8[>..]&, err: u8[>..]&) -> bool {
     var macro = false;
     var i = toml::first(s.tree,id);
-    // An empty sequence consumes this binding. An empty table still
-    // denotes a prefix and merges with existing subkeys.
-    if i < 0 { action.append("no_op"); }
     while i >= 0 {
         let entry = s.tree.entries[i];
         if !toml::is_string(s.tree,i) {
@@ -61,10 +58,13 @@ fn sequence(s: Source&, id: i64, action: u8[>..]&, err: u8[>..]&) -> bool {
         let command = toml::text(s.tree,i);
         if !check_action(command,err) { return false; }
         if command[0] == '@' { macro = true; }
-        if action.len > 0 { action.push(0); }
         action.append(command);
+        action.push(0);
         i = entry.next;
     }
+    // The terminators tell a sequence of one or no commands from a single
+    // command and from an empty table, which denotes a prefix.
+    if action.len == 0 { action.push(0); }
     if macro { err.append("macro keybindings may not be used in command sequences"); }
     !macro
 }
@@ -124,8 +124,13 @@ fn theme_name(name: const u8[:]) -> const u8[:] {
     "default"
 }
 
+// A date is a string for every other setting, but not in an untagged enum.
+fn theme_text(t: const toml::Tree&, id: i64) -> bool {
+    id >= 0 && t.entries[id].kind == toml::Kind.Text
+}
+
 fn read_theme(c: editor::Config&, t: const toml::Tree&, id: i64) -> bool {
-    if toml::is_string(t,id) {
+    if theme_text(t,id) {
         tui::constant_theme(c.view);
         c.theme.clear();
         c.theme.append(theme_name(toml::text(t,id)));
@@ -136,7 +141,7 @@ fn read_theme(c: editor::Config&, t: const toml::Tree&, id: i64) -> bool {
     for field in ["light","dark","fallback"] {
         let value = toml::member(t,id,field);
         if value < 0 && field == "fallback" { continue; }
-        if !toml::is_string(t,value) { return false; }
+        if !theme_text(t,value) { return false; }
         if !tui::adaptive_name(adaptive,field,theme_name(toml::text(t,value))) { return false; }
     }
     tui::use_adaptive(c.view,adaptive,c.theme);

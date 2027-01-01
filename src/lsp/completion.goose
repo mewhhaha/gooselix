@@ -150,39 +150,49 @@ fn prepare_word_index() -> bool {
     false
 }
 
-fn word_items(items: LocalItems&, cursor: i64, auto: bool, divisor: i64) {
-    let source = word_document();
-    if !words_enabled() { return; }
+// Helix asks for words once, when it opens the menu. Later letters only
+// filter that list, so a request without a word never offers any.
+fn request_words(cursor: i64, auto: bool) {
+    word_options.clear();
+    partial_words = false;
+    have_word_options = true;
     let edit = completion::word_edit(snapshot_text(), cursor);
-    if edit.anchor >= cursor { return; }
-    // Complete word responses are filtered locally as additional characters
-    // are typed, just like complete lists returned by a language server.
-    let query = snapshot_text()[edit.anchor..cursor];
-    if have_word_options {
-        for label in split(word_options,0) {
-            if label.len > 0 { local_item(items,label,edit.anchor,cursor); }
-        }
-        if !partial_words || query == word_pattern { return; }
-        // The visible page alone cannot rule out a better match. Show
-        // its matches while the worker ranks the full dictionary again.
-        if word_work::active() {
-            if word_work::request(query,divisor) { return; }
-        }
-        have_word_options = false;
-        items.items.clear();
-        items.labels.clear();
-    }
+    if !words_enabled() || edit.anchor >= cursor { return; }
     if auto && !long_word(snapshot_text(), cursor, word_threshold()) { return; }
+    find_words(snapshot_text()[edit.anchor..cursor], 3);
+}
+
+fn find_words(query: const u8[:], divisor: i64) {
+    word_pattern.clear();
+    word_pattern.append(query);
+    have_word_options = false;
     if prepare_word_index() {
         if word_work::request(query,divisor) || !word_work::invalid { return; }
         stop_word_index();
         for doc, i in documents { index_document_words(i, index_enabled(doc)); }
     }
-    if source < 0 { word_index::adjust(snapshot_text(),1); word_delay::rewind(-1); }
-    word_index::suggestions(query,divisor) { word =>
-        local_item(items, word, edit.anchor, cursor);
+    let untracked = word_document() < 0;
+    if untracked { word_index::adjust(snapshot_text(),1); word_delay::rewind(-1); }
+    word_options.clear();
+    word_index::matches(query) { word =>
+        if word != query { word_options.append(word); word_options.push(0); }
     };
-    if source < 0 { word_delay::replay(-1); word_index::adjust(snapshot_text(),-1); }
+    partial_words = false;
+    have_word_options = true;
+    if untracked { word_delay::replay(-1); word_index::adjust(snapshot_text(),-1); }
+}
+
+fn word_items(items: LocalItems&, cursor: i64, divisor: i64) {
+    let edit = completion::word_edit(snapshot_text(), cursor);
+    let query = snapshot_text()[edit.anchor..cursor];
+    // An edit discards an unanswered lookup. A full page alone cannot rule
+    // out a better match, so show its matches while the worker looks again.
+    let stale = if have_word_options { partial_words && query != word_pattern }
+                else { word_work::pending == 0 || query != word_pattern };
+    if stale && query.len > 0 { find_words(query,divisor); }
+    for label in split(word_options,0) {
+        if label.len > 0 { local_item(items,label,edit.anchor,cursor); }
+    }
 }
 
 fn poll_local_completions() {
@@ -194,12 +204,8 @@ fn poll_local_completions() {
     let visible = menu_count() > 0;
     if words {
         word_options.clear();
-        word_options.append(word_work::answer);
-        word_pattern.clear();
-        word_pattern.append(filter_text);
-        var n = 0;
-        for byte in word_options { if byte == 0 { n++; } }
-        partial_words = n == word_index::PAGE;
+        partial_words = word_work::found.len == word_index::PAGE;
+        word_work::provider_order(word_options);
         have_word_options = true;
     }
     if paths { path_count = path_options.len; }
@@ -329,15 +335,15 @@ fn order_matches(candidates: Ranked[>..]&, output: u32[>..]&) {
 }
 
 fn completions(sources: const Response[:], cursor: i64, auto: bool) {
-    cache_completions(sources, cursor, auto);
+    cache_completions(sources, cursor);
     show_completions(cursor, auto);
 }
 
 fn show_completions(cursor: i64, auto: bool, prepared: bool = false) {
     cancel_word_request();
-    have_word_options = false;
-    word_options.clear();
+    request_words(cursor, auto);
     if !prepared { cache_paths(cursor, paths_enabled(), background_completion); }
+    filter_word(cursor);
     render_completions(cursor, false);
     if !background_completion && menu_count() == 0 && !auto { status("No completions available"); }
 }
@@ -423,15 +429,12 @@ fn completion_page(first: i64, end: i64, rows: u8[>..]&, styles: i64[>..]&) {
 fn render_completions(cursor: i64, incremental: bool) {
     begin_menu("Completions", buffer.version, true);
     local_columns = [0;2];
-    let prefix = hx::fragment(snapshot_text(), completion::word_edit(snapshot_text(), cursor));
-    filter_text.clear();
-    filter_text.append(prefix);
     filter_version = buffer.version;
     filter_cursor = cursor;
     filter_incremental = incremental;
     let divisor = if incremental { 2 } else { 3 };
     var matcher = fuzzy::Matcher {};
-    completion::prepare_filter(matcher, prefix);
+    completion::prepare_filter(matcher, filter_text);
     let cutoff = (7 + matcher.needle.len * 14) / 3;
     let candidates .= menu.ranked;
     // Start in provider priority order. A common prefix produces
@@ -443,7 +446,7 @@ fn render_completions(cursor: i64, incremental: bool) {
     }
     score_paths(cursor, matcher, divisor, cutoff, incremental, candidates);
     var local = LocalItems {};
-    word_items(local, cursor, filter_auto, divisor);
+    word_items(local, cursor, divisor);
     var label: u8[>..] = [];
     for entry, i in local.items {
         let text = local.labels[entry.a..entry.b];
@@ -497,8 +500,8 @@ fn render_at(source: const u8[:], at: i64, pos: SnippetPosition&, dst: snippet::
         pos.start = hx::line_start(snapshot_text(), at);
         pos.end = hx::line_end(snapshot_text(), at);
         pos.content = pos.start;
-        while pos.content < pos.end && (snapshot_text()[pos.content] == ' ' || snapshot_text()[pos.content] == '\t') {
-            pos.content++;
+        while pos.content < pos.end && hx::char_is_space(hx::char_at(snapshot_text(), pos.content)) {
+            pos.content = hx::next_char(snapshot_text(), pos.content);
         }
     }
     let indent = snapshot_text()[pos.start..min(at, pos.content)];

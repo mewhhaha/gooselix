@@ -9,12 +9,14 @@ import view.graphics;
 struct TerminalProtocol {
     active: bool = false,
     rgb: bool = false,
+    reported_rgb: bool = false,
     force_rgb: bool = false,
     underlines: bool = false,
     force_underlines: bool = false,
     synchronized_output: bool = false,
     sync_reported: bool = false,
     device_reported: bool = false,
+    reply_deadline: i64 = 0,
     mouse_active: bool = false,
     mode: i64 = 0,
     mode_updates: bool = false,
@@ -31,9 +33,12 @@ struct TerminalProtocol {
     epoch: i64 = 0,
     adaptive: AdaptiveTheme = AdaptiveTheme {},
     theme: u8[..256] = "",
-    // :theme and :config-reload read the file again under the same name.
+    // :theme, :config-reload and a new preference for light or dark read the
+    // file again, even under the same name.
     reread: bool = false,
     uncolored: bool = false,
+    // :theme replaces an adaptive theme until the terminal's preference changes.
+    chosen: bool = false,
 }
 
 // One terminal spans all panes, popups and prompt overlays.
@@ -61,7 +66,8 @@ fn active_theme(name: const u8[:]) -> const u8[:] {
     name
 }
 
-fn requested_theme(name: const u8[:]) -> const u8[:] {
+fn requested_theme(name: const u8[:], preview: bool = false) -> const u8[:] {
+    if preview || protocol.chosen { return name; }
     if protocol.adaptive.dark.len != 0 && protocol.adaptive.light.len != 0 {
         if protocol.mode == 2 { return protocol.adaptive.light[..]; }
         if protocol.mode == 1 || protocol.adaptive.fallback.len == 0 { return protocol.adaptive.dark[..]; }
@@ -72,7 +78,7 @@ fn requested_theme(name: const u8[:]) -> const u8[:] {
 
 fn popup_border() -> bool { protocol.popup_border == 1 || protocol.popup_border == 2 }
 fn menu_border() -> bool { protocol.popup_border == 1 || protocol.popup_border == 3 }
-fn true_color() -> bool { !protocol.active || protocol.rgb || protocol.force_rgb }
+fn true_color() -> bool { !protocol.active || protocol.rgb || protocol.reported_rgb || protocol.force_rgb }
 fn extended_underlines() -> bool { !protocol.active || protocol.underlines || protocol.force_underlines }
 
 // ncurses stores extension names as NUL-terminated strings. Only presence
@@ -101,9 +107,8 @@ fn terminfo_data(out: u8[>..]&) -> bool {
     if !env("TERM",term) || term.len == 0 || term.len > 255 || term[0] == '.' { return false; }
     for c in term { if c < 33 || c > 126 || c == '/' { return false; } }
     var dir: u8[>..] = [];
-    if env("TERMINFO",dir) && terminfo_file(dir,term,out) { return true; }
-    dir.clear();
-    if env("HOME",dir) {
+    if env("TERMINFO",dir) { if terminfo_file(dir,term,out) { return true; } }
+    else if env("HOME",dir) {
         dir.append("/.terminfo");
         if terminfo_file(dir,term,out) { return true; }
     }
@@ -117,7 +122,15 @@ fn terminfo_data(out: u8[>..]&) -> bool {
             }
         }
     }
-    for root in ["/etc/terminfo","/lib/terminfo","/usr/share/terminfo","/usr/local/share/terminfo"] {
+    dir.clear();
+    if env("PREFIX",dir) {
+        for root in ["/etc/terminfo","/lib/terminfo","/share/terminfo"] {
+            var inside: u8[>..] = [];
+            format(inside,dir,root);
+            if terminfo_file(inside,term,out) { return true; }
+        }
+    }
+    for root in ["/etc/terminfo","/lib/terminfo","/usr/share/terminfo"] {
         if terminfo_file(root,term,out) { return true; }
     }
     false
@@ -146,6 +159,7 @@ fn detect_capabilities() {
 
 fn probe_terminal(out: u8[>..]&, keyboard: i64) {
     protocol = TerminalProtocol { active: true, synchronized_output: true,
+                                  reply_deadline: clock_ns()+100000000,
                                   keyboard: keyboard, epoch: protocol.epoch + 1, .. };
     detect_capabilities();
     if keyboard == 0 { out.append("\x1b[?u"); }
@@ -153,6 +167,20 @@ fn probe_terminal(out: u8[>..]&, keyboard: i64) {
     out.append("\x1b[48;2;59;34;76m\x1b[58;2;59;34;76m\x1bP$qm\x1b\\\x1b[0m");
     if protocol.dynamic_background { out.append("\x1b]11;?\x1b\\"); }
     out.append("\x1b[c");
+}
+
+// Helix waits 100 ms for the device attributes. A terminal that stays
+// silent has none of the extensions, but still gets the background.
+fn probes_expired() -> bool {
+    if !protocol.active || protocol.device_reported || clock_ns() < protocol.reply_deadline { return false; }
+    finish_probes();
+    true
+}
+
+// A terminal that answered only the last probe lacks synchronized output.
+fn finish_probes() {
+    protocol.device_reported = true;
+    if !protocol.sync_reported { protocol.synchronized_output = false; }
 }
 
 // A private CSI response is never a user key, even when unexpected.
@@ -167,16 +195,19 @@ fn private_report(body: const u8[:], last: u8) {
             protocol.flags_pending = false;
         }
     } else if last == 'n' && (body == "997;1" || body == "997;2") {
-        protocol.mode = if body == "997;2" { 2 } else { 1 };
+        let mode = if body == "997;2" { 2 } else { 1 };
+        if mode != protocol.mode && protocol.adaptive.dark.len != 0 {
+            protocol.chosen = false;
+            protocol.reread = true;
+        }
+        protocol.mode = mode;
     } else if last == 'y' && starts_with(body,"2026;") {
         protocol.sync_reported = true;
         protocol.synchronized_output = body == "2026;1$" || body == "2026;2$";
     } else if last == 'c' && body.len > 0 {
-        // Primary device attributes complete the startup probes. A
-        // terminal that answered only this one lacks synchronized output.
+        // Primary device attributes complete the startup probes.
         for ch in body { if ch != ';' && !ascii::is_digit(ch) { return; } }
-        protocol.device_reported = true;
-        if !protocol.sync_reported { protocol.synchronized_output = false; }
+        finish_probes();
     }
 }
 
@@ -205,7 +236,7 @@ fn graphic_report(s: const u8[:]) {
     let before = true_color();
     let before_ul = extended_underlines();
     if find(s,"48;2;59;34;76") >= 0 || find(s,"48:2:59:34:76") >= 0 ||
-       find(s,"48:2::59:34:76") >= 0 { protocol.rgb = true; }
+       find(s,"48:2::59:34:76") >= 0 { protocol.reported_rgb = true; }
     if find(s,"58;2;59;34;76") >= 0 || find(s,"58:2:59:34:76") >= 0 ||
        find(s,"58:2::59:34:76") >= 0 { protocol.underlines = true; }
     if before != true_color() || before_ul != extended_underlines() { protocol.epoch += 1; }

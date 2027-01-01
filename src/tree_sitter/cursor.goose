@@ -217,6 +217,26 @@ fn cursor_first_child_for(f: const Forest&, lang: const language::Language&, c: 
     -1
 }
 
+// Move to a visible child by its index. Steps back to it would lose track of
+// the aliases after an extra node, as in C.
+fn cursor_child(f: const Forest&, lang: const language::Language&, c: TreeCursor&, index: i64) -> bool {
+    let depth = c.stack.len;
+    var left = index;
+    var it = cursor_children(f,lang,c);
+    var entry = CursorEntry {};
+    loop {
+        let found, visible = cursor_next_child(f,lang,it,entry);
+        if !found { break; }
+        let count = if visible { 1 } else { subtree_visible_child_count(f,entry.subtree) };
+        if left >= count { left -= count; continue; }
+        c.stack.push(entry);
+        if visible { return true; }
+        it = cursor_children(f,lang,c);
+    }
+    c.stack.resize(depth,CursorEntry {});
+    false
+}
+
 // Move to the next or the previous sibling. Hidden parents are transparent.
 fn sibling_step(f: const Forest&, lang: const language::Language&, c: TreeCursor&, forward: bool) -> i64 {
     let depth = c.stack.len;

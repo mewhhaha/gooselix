@@ -284,11 +284,15 @@ fn preview_files() {
     let dir = "build/tui_preview_cache";
     assert(path::mkdir_all(dir));
     let file = "build/tui_preview_cache/source";
-    for sample in ["\xef\xbb\xbfabc", "\xff\xfea\0b\0c\0", "\xfe\xff\0a\0b\0c",
-                   "\xff\xfe\0\0a\0\0\0b\0\0\0c\0\0\0","\0\0\xfe\xff\0\0\0a\0\0\0b\0\0\0c"] {
+    for sample in ["\xef\xbb\xbfabc", "\xff\xfea\0b\0c\0", "\xfe\xff\0a\0b\0c"] {
         assert(write_file_atomic(file,sample));
         assert(pick::load_preview(file,data) == pick::PREVIEW_FILE && data == "abc");
     }
+    // Helix does not know the UTF-32 marks. One reads as UTF-16, the other as Windows-1252.
+    assert(write_file_atomic(file,"\xff\xfe\0\0a\0\0\0b\0\0\0"));
+    assert(pick::load_preview(file,data) == pick::PREVIEW_FILE && data == "\0a\0b\0");
+    assert(write_file_atomic(file,"\0\0\xfe\xff\0\0\0a"));
+    assert(pick::load_preview(file,data) == pick::PREVIEW_FILE && data == "\0\0þÿ\0\0\0a");
     assert(write_file_atomic(file,"changed"));
     assert(pick::load_preview(file,data) == pick::PREVIEW_FILE && data == "changed");
     var name: u8[>..] = [];

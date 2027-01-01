@@ -76,6 +76,7 @@ fn start_prompt(e: Editor&, kind: const u8[:]) -> bool {
     e.prompt_top = vp.top;
     e.prompt_left = vp.left;
     e.prompt_wrap = vp.wrap_offset;
+    e.prompt_virtual = vp.virtual_offset;
     return true;
 }
 
@@ -186,7 +187,8 @@ fn keeps_view(input: const u8[:]) -> bool {
     if id < 0 { return false; }
     let name = keys::TYPABLE[id].name;
     if name == "vsplit" || name == "hsplit" { return trim(tail).len == 0; }
-    name == "earlier" || name == "later" ||
+    // A save can trim the text or end its last line.
+    name == "earlier" || name == "later" || starts_with(name,"write") || name == "update" || starts_with(name,"exit") ||
         ((starts_with(name,"clipboard-paste-") || starts_with(name,"primary-clipboard-paste-")) &&
          !ends_with(name,"-replace"))
 }

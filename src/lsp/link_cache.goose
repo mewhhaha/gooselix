@@ -94,14 +94,17 @@ fn map_links(index: i64, old: const u8[:], transaction: const hx::Transaction&) 
 
 fn append_link(doc: lsp::Document, link: json::WireNode?, server: i64, index: i64, cursor: lsp::PositionCursor&,
                out: DocumentLink[>..]&, data: u8[>..]&, raw: const u8[:] = "") {
-    let span = lsp::cached_range(doc, lsp::read_range(json::member(link, "range")), cursor);
+    // Unlike other ranges, one that ends before its start is ignored.
+    let range = lsp::read_range(json::member(link, "range"));
+    let start = lsp::cached_position(doc, range.start, cursor);
+    let end = lsp::cached_position(doc, range.end, cursor);
     let target = rpc::string(link, "target");
-    if span.anchor < 0 || span.head < span.anchor || find(target, "\x00") >= 0 { return; }
+    if start < 0 || end < start || find(target, "\x00") >= 0 { return; }
     let at = data.len;
     if target.len > 0 { data.append(target); }
     else if raw.len > 0 { data.append(raw); }
     else { rpc::value(data, link); }
-    out.push(DocumentLink { server, index, span.anchor, span.head, at, data.len, target.len > 0 });
+    out.push(DocumentLink { server, index, start, end, at, data.len, target.len > 0 });
 }
 
 fn cache_links(index: i64, server: i64, fresh: const DocumentLink[:], data: const u8[:]) {

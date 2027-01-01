@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-DIGEST = "3b83ecaa81fc4cd8dd89f5b335dbd97fb6b743c8b4c2ba9f571d3ee550534d2d"
+DIGEST = "c7626fcffa95e4fd982e9f55e10cd3c45cc56d5cb703628ff2c72ee0622ecf63"
 HOMES = {
     "/home/person": "67e06a541e5e0619bed6e9e16fd73d89f08004cb3630bc1f7527ed71af46d1cd",
     "/home/person//": "67e06a541e5e0619bed6e9e16fd73d89f08004cb3630bc1f7527ed71af46d1cd",
@@ -18,7 +18,7 @@ HOMES = {
     "rel": "af642ac106441266906ee7ddd0664ccf88a99753ca2c93fb789acc49bbd69fcd",
 }
 ENV = {"HOME": "/home/person", "FOO": "foo", "EMPTY": "", "DATA": "path/to/数据",
-       "TEXT": "$FOO", "école": "school", "LANG": "C.UTF-8"}
+       "TEXT": "$FOO", "école": "school", "FOÓ": "accent", "LANG": "C.UTF-8"}
 ADAPTER = r"""
 use helix_stdx::{env, path, uri::Url};
 use std::io::{self, Read, Write};
@@ -72,7 +72,7 @@ def cases():
     for _ in range(5000):
         yield "p" + "".join(rng.choices(fragments, k=rng.randrange(1, 21)))
     for prefix in ("", "bar/", "~", "~/", "~//", "~/./", "X:", "/tmp/"):
-        for var in ["FOO", "EMPTY", "ABSENT", "DATA", "école", "TEXT", "F-O", "F=O", "1"]:
+        for var in ["FOO", "EMPTY", "ABSENT", "DATA", "école", "FOÓ", "FO\u200d", "TEXT", "F-O", "F=O", "1"]:
             for form in ["$" + var, "${" + var + "}", "${" + var]:
                 yield "e" + prefix + form
                 yield "t" + prefix + form

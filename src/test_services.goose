@@ -804,6 +804,8 @@ fn test_positions() {
     lsp::encode_uri("/a b/🐈#?.rs", url);
     assert(url == "file:///a%20b/%F0%9F%90%88%23%3F.rs");
     assert(lsp::decode_uri(url, file) && file == "/a b/🐈#?.rs");
+    file.clear();
+    assert(lsp::decode_uri("file:///a//b/%2E/c/../d/", file) && file == "/a/b/d");
     assert(!lsp::decode_uri("file:///bad%00name", file));
     assert(!lsp::decode_uri("https://example.com", file));
     assert(lsp::find_completion_range("hello 🐈alphabet", true, 12) == hx::range(10, 18));
@@ -2043,10 +2045,12 @@ fn test_large_provider_lists() {
     }
     svc::clear_result();
     svc::update_buffer("/work/item.rs", "abé7\n", "rust", "/work", false);
+    svc::filter_word(5);
     svc::render_completions(5,true);
     assert(svc::menu.items.len > 0 && svc::menu.items.len < count * 2);
     svc::clear_result();
     svc::update_buffer("/work/item.rs", "ab\n", "rust", "/work", false);
+    svc::filter_word(2);
     svc::render_completions(2,false);
     assert(svc::menu.items.len == count * 2);
     svc::dismiss();
@@ -2584,7 +2588,7 @@ fn test_snippet_parser() {
     var nodes: snippet::Element[>..] = [];
     let src = "$1 ${1:foo ${2:bar}}$0";
     assert(snippet::parse(src, nodes));
-    snippet::elaborate(nodes);
+    snippet::elaborate(src, nodes);
     assert(nodes[0].definition == 0 && nodes[2].definition == 0);
     assert(nodes[2].past == nodes.len - 1);
     nodes.clear();
@@ -3009,7 +3013,7 @@ fn test_service_responses() {
     assert(svc::document_edits(c, "file:///test", rpc::first(json::member(root, "changes"))));
     assert(svc::result.edits.len == 1 && svc::result.data == "xy");
     svc::clear_result();
-    svc::receive_diagnostics(c, "file:///test", -1, "", json::member(root, "hints"));
+    svc::receive_diagnostics(c, "file:///test", diagnostic_batch::UNVERSIONED, "", json::member(root, "hints"));
     assert(svc::diagnostic_motion("goto_next_diag", 0));
 }
 
@@ -4451,7 +4455,7 @@ fn staged_text(staged: const u8[:], file: const u8[:], out: u8[>..]&) {
     while change {
         var name: u8[>..] = [];
         let target = if ordered { rpc::string(json::member(change, "textDocument"), "uri") } else { change.key };
-        if svc::file_name(target, name) && name == file {
+        if lsp::decode_uri(target, name) && name == file {
             var edits: lsp::TextEdit[>..] = [];
             var updated: u8[>..] = [];
             assert(lsp::read_edits(if ordered { json::member(change, "edits") } else { change }, edits));
@@ -4482,7 +4486,7 @@ fn test_save_chain(root: const u8[:]) {
     issue("hover", "", 0);
     assert(svc::result.popup == "ready");
     svc::clear_result();
-    svc::begin_save(true, true, 4, true);
+    let _ = svc::begin_save(true, true, 4, true);
     var edits = 0;
     while svc::save_step() {
         if !svc::has_workspace_edits() { continue; }
@@ -4514,8 +4518,10 @@ fn test_save_chain(root: const u8[:]) {
         edits++;
     }
     assert(edits == 4 && svc::snapshot_text() == "ORDERED\n");
-    svc::begin_save(false, false, 4, true);
+    svc::release_save();
+    let _ = svc::begin_save(false, false, 4, true);
     assert(!svc::save_step());
+    svc::release_save();
     saved();
     svc::stop();
     print("Pre-save language server integration passed");
@@ -4546,7 +4552,7 @@ fn test_async_save(root: const u8[:]) {
     svc::clear_result();
     assert(svc::save_available(true, false) && svc::save_available(false, true, file));
     assert(!svc::save_available(false, false) && !svc::save_available(true, true, "/missing"));
-    svc::begin_save(true, true, 6, false);
+    let _ = svc::begin_save(true, true, 6, false);
     assert(svc::save_pending() && svc::save_step(false) && !svc::busy());
     // Switch before the first action reply. Both action resolution and
     // formatting must target the now-hidden buffer and its own indentation.
@@ -4591,12 +4597,13 @@ fn test_async_save(root: const u8[:]) {
         sleep_ms(1);
     }
     assert(accepted && applied && done && !svc::save_pending());
+    svc::release_save();
     assert(edits == 3 && svc::snapshot_text() == "updated\n");
     saved_hidden(file, "ORDERED\n", "rust", root);
     wait_save_status("SAVEDMAIN");
     // A user formatting the active document must not cancel a save's
     // request of the same method to the same process on a different file.
-    svc::begin_save(true, false, 6, false, file);
+    let _ = svc::begin_save(true, false, 6, false, file);
     assert(svc::save_step(false));
     wait_save_status("FORMATWAIT");
     issue("format", "", 0);
@@ -4607,13 +4614,20 @@ fn test_async_save(root: const u8[:]) {
     svc::sync(helper, "manual\n", "rust", root);
     assert(svc::save_step(false) && !svc::busy());
     svc::sync_hidden(file, "changed\n", "rust", root);
-    assert(!svc::save_step(false) && !svc::busy());
-    // A delayed reply that was already canceled must not surface in the
-    // editor. Drain the next save synchronously, as :write-quit does.
+    // The answer for the older text ends the wait without an edit.
+    let limit = rpc::now() + 2000;
+    while svc::save_step(false) {
+        assert(rpc::now() < limit && !svc::has_workspace_edits());
+        let _ = svc::poll();
+        sleep_ms(1);
+    }
+    assert(!svc::busy());
+    svc::release_save();
+    // No delayed reply may surface in the editor. Drain the next save synchronously, as :write-quit does.
     issue("hover", "", 0);
     assert(svc::result.popup == "editing");
     svc::clear_result();
-    svc::begin_save(true, false, 6, false, file);
+    let _ = svc::begin_save(true, false, 6, false, file);
     assert(svc::save_step(false));
     var count = 0;
     while svc::save_step() {
@@ -4624,6 +4638,7 @@ fn test_async_save(root: const u8[:]) {
         svc::sync_hidden(file, "NEW\n", "rust", root);
     }
     assert(count == 1 && !svc::save_pending());
+    svc::release_save();
     let saved = svc::writing(file, "NEW\n");
     let failed = svc::writing(helper, "manual\n");
     assert(saved > 0 && failed > 0 && saved != failed);
@@ -4658,8 +4673,9 @@ fn test_save_options() {
     assert(kinds.len == 0);
     assert(svc::action_matches("source.fixAll.test", "source.fixAll"));
     assert(!svc::action_matches("source.fixAllExtra", "source.fixAll"));
-    svc::begin_save(true, true, 4, true);
+    let _ = svc::begin_save(true, true, 4, true);
     assert(!svc::save_step());
+    svc::release_save();
 }
 
 fn test_apply_results() {
@@ -4674,6 +4690,7 @@ fn test_apply_results() {
     assert(c.wire.handle == 0);
     c.wire.handle = 100;
     c.client.id = 101;
+    c.client.initialized = true;
     svc_pool::set(c.client.capabilities, "{\"executeCommandProvider\":{\"commands\":[]}}");
     for ok in [false, true] {
         let start = c.wire.packets.len;
@@ -4713,7 +4730,7 @@ fn test_language_previews() {
     var out: u8[>..] = [];
     assert(!svc::completion_documentation(-1, out));
     assert(svc::completion_documentation(0, out));
-    assert(out == "\x60\x60\x60rust\nfn print()\n\x60\x60\x60\n\nA **line**");
+    assert(out == "\x60\x60\x60rust\nfn print()\n\x60\x60\x60\nA **line**");
     svc::dismiss();
     svc::clear_result();
     out.clear();
@@ -4959,6 +4976,7 @@ fn test_resolved_completion() {
     let _ = svc::completion_preview(0,preview);
     assert(preview == "pr1");
     svc::clear_result();
+    svc::filter_word(2);
     svc::render_completions(2,true);
     // The resolved response removed preselect. Tied scores now follow
     // the initial sort keys ("pr2", "pr_longest"), even after renaming.
@@ -5043,14 +5061,16 @@ fn test_completion_widths() {
     var decoded: u8[>..] = [];
     let root, err = json::parse("[{\"label\":\"pr1\",\"kind\":16,\"documentation\":\"#112233\"}]", nodes, decoded);
     assert(err.len == 0);
-    svc::cache_completions([svc::Response { 1,root }], 2, false);
+    svc::cache_completions([svc::Response { 1,root }], 2);
     svc::have_word_options = true;
     svc::partial_words = false;
     svc::word_options.clear();
     svc::word_options.append("pr候選列表\x00");
+    svc::filter_word(2);
     svc::render_completions(2, false);
     assert(svc::menu.items.len == 2 && tui::completion_columns() == [10,7]);
     svc::word_options.clear();
+    svc::filter_word(2);
     svc::render_completions(2, false);
     assert(svc::menu.items.len == 1 && tui::completion_columns() == [3,7]);
     svc::have_word_options = false;
@@ -5098,6 +5118,7 @@ fn test_completion_pages() {
     assert(svc::completion_documentation(2048, docs) && docs == "help 12048");
     // Filtering below the threshold publishes the whole list again.
     svc::update_buffer("", "pr14095", "text", "/", false);
+    svc::filter_word(7);
     svc::render_completions(7, true);
     assert(!svc::menu.paged && svc::menu_count() == 1 && svc::result.menu == "pr14095\tmethod");
     svc::update_buffer("", "pr", "text", "/", false);
@@ -5106,6 +5127,7 @@ fn test_completion_pages() {
     svc::have_word_options = true;
     svc::partial_words = false;
     svc::word_options.append("prlocal\x00");
+    svc::filter_word(2);
     svc::render_completions(2, false);
     assert(svc::menu.paged && svc::menu_count() == 4097 && svc::menu.items.len == 1);
     page.clear();
@@ -5171,6 +5193,7 @@ fn test_large_completion_menu() {
     let first,last = svc::completion_preview(2499,preview);
     assert(first == 0 && last == 2 && preview == "pr12499");
     let old = svc::menu.revision;
+    svc::filter_word(2);
     svc::render_completions(2,true);
     assert(svc::menu.revision > old && tui::completion_columns() == [13,10]);
     assert(svc::menu.items.len == 2500 && svc::menu.data.len == 0);
@@ -5178,6 +5201,7 @@ fn test_large_completion_menu() {
     // retained indices with a fresh scan using the same incremental divisor.
     for prefix in ["pr119", "pr1194", "pr11941"] {
         svc::update_buffer("", prefix, "text", "/", false);
+        svc::filter_word(prefix.len);
         svc::render_completions(prefix.len, true);
         let queue .= svc::completion_queues[0];
         assert(queue.sparse && queue.matched.len == svc::menu.items.len && queue.matched.len > 0);
@@ -5187,11 +5211,13 @@ fn test_large_completion_menu() {
         previous.append(svc::result.menu);
         queue.sparse = false;
         for &option in svc_pool::view(svc::completion_items, queue.items) { option.score = -2; }
+        svc::filter_word(prefix.len);
         svc::render_completions(prefix.len, true);
         assert(previous == svc::result.menu && queue.sparse);
     }
     assert(svc::menu.items.len == 1 && starts_with(svc::result.menu, "pr11941"));
     svc::update_buffer("", "pr", "text", "/", false);
+    svc::filter_word(2);
     svc::render_completions(2, false);
     assert(svc::menu.items.len == 2500 && !svc::completion_queues[0].sparse);
     svc::clear_completion_cache();
@@ -5227,6 +5253,7 @@ fn test_path_worker(directory: const u8[:]) {
     svc::have_word_options = true;
     svc::partial_words = false;
     for i in 4096 { format(svc::word_options, "bluWord", 10000+i, "\x00"); }
+    svc::filter_word(at);
     svc::render_completions(at, false);
     assert(svc::menu.paged && svc::menu_count() == 4096);
     svc::clear_result();
@@ -5345,6 +5372,7 @@ fn test_path_scores() {
         text.clear();
         format(text, "./", query);
         svc::update_buffer("", text, "text", "/tmp", false);
+        svc::filter_word(text.len);
         svc::render_completions(text.len, incremental);
         completion::prepare_filter(matcher, query);
         let divisor = if incremental { 2 } else { 3 };
@@ -5749,7 +5777,7 @@ fn hunk_cases(chars: bool) {
     }
 }
 
-fn publish_fixture(file: const u8[:], json_text: const u8[:], id: const u8[:] = "", version: i64 = -1) {
+fn publish_fixture(file: const u8[:], json_text: const u8[:], id: const u8[:] = "", version: i64 = diagnostic_batch::UNVERSIONED) {
     var nodes: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let items, err = json::parse(json_text, nodes, decoded);

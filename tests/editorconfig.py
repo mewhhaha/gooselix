@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-EXPECTED = "a70b4e5e89f90e08980505699799aa3af2bce9c2bd47ae44b49fbf2dab852c7c"
+EXPECTED = "68c6a8398e149cf135a9271b76a13087c25814661bafd10d59534efc7b996579"
 REFERENCE = r"""
 use helix_core::{editor_config::EditorConfig, indent::IndentStyle, LineEnding};
 use std::io::{self, Read, Write};
@@ -83,6 +83,7 @@ def profiles():
     yield "root=true\n[*]\nindent_size=8\n[[a]\n"
     yield "root=true\n[not-matching]\nindent_size=8\n"
     yield "[*]\nindent_size=4\n[*.{nix,yml}{,.foo}]\nindent_size=2\n"
+    yield "[[/]ain.r[s]]\nindent_size=6\n[[m/]ain.rs]\nindent_size=7\n[[r/]eadme.m[d]]\nindent_size=2\n"
     yield "root=TRUE\nroot=False\n[*]\nroot=true\nindent_size=8\n"
     for (key, values), root in itertools.product(OPTIONS.items(), ("", "ROOT = TRUE\r\n")):
         for value in values:
@@ -90,7 +91,7 @@ def profiles():
     for style, size, tabs in itertools.product(("space", "tab", "unset"), NUMBERS, ("2", "unset", "7")):
         yield f"[*]\nindent_style={style}\nindent_size={size}\ntab_width={tabs}\n"
     rng = random.Random(118592)
-    sections = ["*", "**.txt", "docs/**.txt", "*.rs", "*.md", "*file", "*.{txt,h}",
+    sections = ["*", "[r/]eadme.m[d]", "[/M]akefile", "**.txt", "docs/**.txt", "*.rs", "*.md", "*file", "*.{txt,h}",
                 "{Makefile,*.rs}", "docs/*", "dir/*", ".*", "*.nix{,.foo}"]
     for _ in range(512):
         lines = [rng.choice(["root = true", ";comment", "Root=FaLse", " # root=true", ""])]

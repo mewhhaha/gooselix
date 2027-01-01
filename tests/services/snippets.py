@@ -12,7 +12,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 SERVICES = Path(os.environ.get("GOOSELIX_TEST_SERVICES", ROOT / "build/test_services")).resolve()
-EXPECTED = "3bce84d590d2c4bd23bc708a95f77eb3db059ac956ed57b9a4d62bf596483e2f"
+EXPECTED = "554f0aad130cc8a76d52bd3344237be02e6d0308302cb293fb5282799c6fa9f3"
 
 # Each case specifies tabs or spaces, CRLF or LF, whether insertion starts
 # a new line, and the original indentation. Rust uses character positions,
@@ -118,6 +118,19 @@ def cases():
     for _ in range(6000):
         style = rng.choice(["sln", "sly  ", "tcy   ", "tln\t", "scn\t ", "sly \t  "])
         yield style, "".join(rng.choices(fragments, k=rng.randrange(1, 10)))
+
+    # Wide and non-ASCII whitespace before the cursor, numbers that overflow
+    # and transforms whose pattern does not compile.
+    spaces = ["", "", " ", "  ", "\t", "\u3000", "\u00a0", "\u3000 ", "\t\u3000", "\f", "\u2028", "\x85"]
+    parts = ["$", "}", "\\", "\t", "\n ", "\n", "\r\n", "🌲", "é", "e\u0301", "\u0301", "\u3000", "${",
+             "foo", "${x:", "${0:ignored}", "$0", "$1", "$2", "${1:foo}", "${2:a}", "${2:b $3}", "${v}",
+             "|", ":", r"\|", r"\,", "${1|a\\,b,c|}", "${1/(/x/}", "${2/[/$1/g}", "${1/a/b/q}", "${1:?a:b}",
+             "${1:-y}", "${01}", "$01", "$99999999999999999999", "${99999999999999999999:a}", "$_a1",
+             "${a-b}", "$é", r"${1/a\/b/${2:/upcase}$3\//gi}", r"${1/a/${1:?x\}:y}/}", "${1/a/${1:/foo}/}",
+             "${1/a/$/}", "${1/a/}/}", "${1//x/}", "${1||}", "${1|,|}", "${1|a|b|}", "${x/(a)/$1$/m}"]
+    for _ in range(12000):
+        style = rng.choice("st") + rng.choice("lc") + rng.choice("yn") + "".join(rng.choices(spaces, k=2))
+        yield style, "".join(rng.choices(parts, k=rng.randrange(1, 8)))
 
 
 

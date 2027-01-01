@@ -47,7 +47,7 @@ fn set_enabled(enable: bool, display_hints: bool = false) {
 }
 
 fn closed(file: const u8[:], revoke: bool = false) {
-    if saving.active && saving.path == file { cancel_save(); }
+    cancel_saves(file);
     let index = document_index(file);
     if index < 0 { return; }
     discard_notices(index);
@@ -183,9 +183,12 @@ fn sync(file: const u8[:], text: const u8[:], language: const u8[:], cwd: const 
         begin_transaction(text, false);
         if tracks_words(word_document()) { track_edit(word_document(),text); }
         if annotated(buffer.path) {
-            // Only comparing the texts needs the old one.
-            let old = if current_changes.len > 0 { "" } else { snapshot_text() };
-            mapped = map_diagnostic_bytes(buffer.path,old,text,current_changes);
+            if edit_steps.len > 0 { mapped = map_steps(buffer.path); }
+            else {
+                // Only comparing the texts needs the old one.
+                let old = if current_changes.len > 0 { "" } else { snapshot_text() };
+                mapped = map_diagnostic_bytes(buffer.path,old,text,current_changes);
+            }
         }
     }
     let keep = !switched && completion_edit.ranges.len > 0 && completion_request.version == buffer.version;
@@ -270,7 +273,7 @@ fn reload_git(file: const u8[:], encoding_name: const u8[:]) {
 fn stop() {
     cancel_completion();
     begin_transaction("", true);
-    cancel_save();
+    cancel_saves();
     discard_notices();
     stop_git();
     view_cursors.clear();

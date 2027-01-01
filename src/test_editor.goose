@@ -467,7 +467,7 @@ fn picker_jump_tests() {
     editor::push_jump(e);
     editor::picker_jumps(e);
     assert(e.candidates.len == 3 && e.targets[0].row == 2 && e.targets[1].row == 0 && e.targets[2].row == 1);
-    assert(e.choices == "1\t[scratch]:3\t (*)\t文字\n1\t[scratch]:1\t (*)\ta\x01\r\n1\t[scratch]:2\t (*)\té β");
+    assert(e.choices == "1\t[scratch]:3\t (*)\t文字\n1\t[scratch]:1\t (*)\ta\n1\t[scratch]:2\t (*)\té β");
     editor::hide_picker(e);
 
     // The label is a snapshot, but the live preview and action resolve
@@ -538,7 +538,8 @@ fn picker_start_tests() {
     e.query.append("abc");
     editor::refilter(e,true);
     assert(editor::advance_picker(e,true));
-    assert(e.error && e.status == "Current working directory does not exist" && !e.picker_busy);
+    // The dynamic query only logs that the directory is missing.
+    assert(!e.error && e.status.len == 0 && !e.picker_busy && e.candidates.len == 0);
     editor::hide_picker(e);
     editor::release(e);
 }

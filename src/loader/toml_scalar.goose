@@ -48,15 +48,18 @@ fn two_digits(s: const u8[:], at: i64, maximum: i64) -> i64 {
     return if n <= maximum { n } else { -1 };
 }
 
-fn date_valid(raw: const u8[:]) -> bool {
-    if raw.len < 10 || raw[4] != '-' || raw[7] != '-' { return false; }
-    let high = two_digits(raw,0,99);
-    let low = two_digits(raw,2,99);
-    let month = two_digits(raw,5,12);
-    if high < 0 || low < 0 || month < 1 { return false; }
+fn month_days(year: const u8[:], month: const u8[:]) -> i64 {
+    let high = two_digits(year,0,99);
+    let low = two_digits(year,2,99);
     let leap = low%4 == 0 && (low != 0 || high%4 == 0);
     let days = [31,if leap { 29 } else { 28 },31,30,31,30,31,31,30,31,30,31];
-    two_digits(raw,8,days[month-1]) > 0
+    days[two_digits(month,0,12)-1]
+}
+
+fn date_valid(raw: const u8[:]) -> bool {
+    if raw.len < 10 || raw[4] != '-' || raw[7] != '-' { return false; }
+    if two_digits(raw,0,99) < 0 || two_digits(raw,2,99) < 0 || two_digits(raw,5,12) < 1 { return false; }
+    two_digits(raw,8,month_days(raw[..4],raw[5..7])) > 0
 }
 
 // Conversion from toml::Value into a String uses the canonical datetime

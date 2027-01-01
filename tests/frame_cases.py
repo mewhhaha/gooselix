@@ -5,6 +5,7 @@ tuple to resize. No step shows the temporary directory. The files have no
 language, except in cases with grammars.
 """
 
+import json
 from pathlib import Path
 
 PROSE = (
@@ -50,9 +51,10 @@ BASE = '[editor]\nlsp.enable = false\nclipboard-provider = "none"\n'
 UP, DOWN, LEFT, RIGHT = (b"\x1b[" + key for key in (b"A", b"B", b"D", b"C"))
 SERVED = {"a.fk": b"alpha beta gamma\n  let foo = 1;\n    nested(line)\nmulti\nline range\nabc def\n"
           b"same line deprecated\ntail\n" + b"filler text here\n" * 25}
+SERVER_FILE = Path(__file__).with_name("frame_server.py")
 SERVER = f"""[language-server.frames]
 command = "python3"
-args = ["{Path(__file__).with_name("frame_server.py")}"]
+args = ["{SERVER_FILE}"]
 [[language]]
 name = "fk"
 scope = "source.fk"
@@ -97,6 +99,40 @@ def served(*steps, config="", **options):
             "languages": SERVER, "args": ["a.fk"], **options}
 
 
+def answered(answers, *steps, config="", **options):
+    """A buffer whose language server gives answers of the scenario itself."""
+    return served(*steps, config=config, languages=SERVER.replace('.py"', '.py", "answers.json"'),
+                  files={**SERVED, "answers.json": json.dumps(answers).encode()}, **options)
+
+
+def signatures(*labels, documentation=None, **answer):
+    extra = {} if documentation is None else {"documentation": documentation}
+    return {"textDocument/signatureHelp": {"signatures": [{"label": label, **extra} for label in labels], **answer}}
+
+
+def hover(markdown):
+    return {"textDocument/hover": {"contents": {"kind": "markdown", "value": markdown}}}
+def scripted(*steps, servers, config="", **options):
+    """A buffer with a language server for each script."""
+    names = [f"s{i}" for i, _ in enumerate(servers)]
+    languages = "".join(
+        f'[language-server.{name}]\ncommand = "python3"\nargs = ["{SERVER_FILE}", "--script", "$ROOT/server{i}.json"]\n'
+        for i, name in enumerate(names))
+    languages += f'[[language]]\nname = "fk"\nscope = "source.fk"\nfile-types = ["fk"]\nlanguage-servers = {names}\n'
+    for script in servers:
+        script["initialize"] = {"capabilities": {"textDocumentSync": 2, **script.pop("capabilities", {})}}
+    return {"files": SERVED, "config": BASE.replace("lsp.enable = false\n", "") + config, "steps": list(steps),
+            "languages": languages, "servers": servers, "args": ["a.fk"], **options}
+
+
+def span(line, start, last, end):
+    return {"start": {"line": line, "character": start}, "end": {"line": last, "character": end}}
+
+
+def link(*area, **fields):
+    return {"range": span(*area), **fields}
+
+
 def click(x, y, button=0):
     return b"\x1b[<%d;%d;%dM\x1b[<%d;%d;%dm" % (button, x, y, button, x, y)
 
@@ -110,6 +146,44 @@ def release(x, y, button=0):
 
 
 DOWNWARD, UPWARD, DRAG = 65, 64, 32
+F1, F2, F3 = b"\x1bOP", b"\x1bOQ", b"\x1bOR"
+DIRECTORY_KEYS = """[keys.normal]
+F1 = "file_picker_in_current_buffer_directory"
+F2 = "file_explorer_in_current_buffer_directory"
+F3 = "copy_between_registers"
+"""
+UNUSUAL_KEYS = r'''[keys.normal.q]
+a = ":echo a\tb"
+b = ":echo \"x\\y\""
+c = ":echo caf\u00e9 \u200b\u0301"
+d = ":w  foo   bar "
+e = [":w", "no_op"]
+f = []
+g = "@ab<lt>c"
+h = "no_op"
+i = ":echo 'it''s'"
+j = ":wq! "
+k = ":w"
+C-x = ":write"
+A-C-S-F5 = ":w"
+"Meta-b" = ":w"
+minus = ":w"
+del = "delete_char_backward"
+"漢" = "delete_char_backward"
+"é" = "@漢字"
+space = { a = "@b", b = {} }
+l = ":echo \u001b"
+"lt" = "@x"
+"gt" = "@y"
+[keys.normal]
+Q = {}
+g = { g = { a = "no_op" }, h = "@zz", Z = ":w" }
+X = { y = "no_op" }
+Z = { j = "@1", q = "move_char_left", y = {} }
+z = "no_op"
+"[" = [":w"]
+space = { f = "no_op" }
+'''
 SMEAR = "[editor.cursor-smear]\nenabled = true\nduration = 60\n"
 TINY = [(1, 80), (3, 80), (4, 80), (6, 80), (7, 80), (3, 4), (6, 3), (12, 5), (2, 3)]
 TINY_KEYS = [b":w", ESC, b" ", ESC, b" e", ESC, b" b", ESC, b"/al", ESC, b"z", ESC, b":echo hi\r"]
@@ -195,6 +269,12 @@ UNBOUND = {
 UNBOUND_KEYS = "".join(
     f'[keys.{mode}.{key}]\n' + "".join(f'{chr(97 + i)} = "{name}"\n' for i, name in enumerate(names))
     for mode in ("normal", "select") for key, names in UNBOUND.items())
+
+# The value is the rest of a TOML table that starts with the command.
+CLIPBOARD = """
+clipboard-provider.custom.yank = { command = %s }
+clipboard-provider.custom.paste = { command = %s }
+"""
 
 
 CASES = {
@@ -494,11 +574,221 @@ clipboard-provider.custom.paste-primary = { command = "tee", args = ["prim"] }
     "deletion under a menu": served(
         b"oal beta gamma", b"\x1b[D" * 11, b"\x18", b"\x1bd", b"\x1b[3~", b"\x0e", b"\x0e", b" ", ESC,
         config="[editor.lsp]\ndisplay-color-swatches = false\n"),
-    "documentation with a color": served(b"ofoo(", b"\x10", b"\x10", ESC),
+    "documentation with a color": served(
+        b"ofoo(", b"\x10", b"\x10", ESC, config="[editor.lsp]\ndisplay-color-swatches = false\n"),
     "signature after a movement": served(b"ofoo(x", b"\x03", b"\x1b[F", b"\x1b[H", ESC),
     "theme without a selection": parsed(
         b"vj", ESC, b":theme\r", b"/a(b|c)", ESC, b":theme good", ESC, b":theme bad", ESC, b":config-reload\r",
         b":theme good\r", b"j", b":theme bad\r", b":config-reload\r",
         b":theme\r", b" f", b"a.json", ESC, themes={"bad": '"ui.text" = "white"\n', "good": GOOD_THEME},
         theme="bad"),
+    "names of unfocused modes": case(
+        b"v", b"\x17v", b"i", ESC, files={"t\tb\x01\u200b漢.txt": b"a\n"}, args=["t\tb\x01\u200b漢.txt"],
+        config='statusline.mode = { normal = "N\\tO\\u0001漢", insert = "", select = "é\\nS" }\n'
+               'statusline.right = ["file-name", "mode", "position"]\n'),
+    "clipboard programs that stay": case(
+        b'"+y', b'"+p', b'"*y', files={"a.txt": b"one two\n", "clip": b"CLIP"}, size=(10, 60), config=CLIPBOARD % (
+            '"sh", args = ["-c", "cat clip; sleep 7 >/dev/null &"]', '"sh", args = ["-c", "sleep 7 &"]')),
+    "clipboard programs without a name": case(b'"+y', b'"+p', size=(10, 60), config=CLIPBOARD % ('""', '""')),
+    "clipboard programs that stop reading": case(
+        b'%"+y', files={"a.txt": b"x\n" * 100000}, size=(10, 60), config=CLIPBOARD % (
+            '"false"', '"sh", args = ["-c", "exec <&-; exit 4"]')),
+    "suspending a session leader": case(b"\x1a", b"j", b"x"),
+    "tabs as wrap indicators": case(
+        b"4l", b"l", b"10l", files={"a.txt": "漢字 ab\tcd ".encode() * 12 + b"\n"}, size=(12, 30),
+        config='cursorcolumn = true\nsoft-wrap.enable = true\nsoft-wrap.wrap-indicator = "\\t"\n'),
+    "rulers over cursor columns": case(
+        b"gl", b"C", b"C", files={"a.txt": b"one two\nthree four\nfive\n"}, theme="t",
+        themes={"t": '"ui.cursorcolumn" = { bg = "blue", fg = "red" }\n"ui.virtual.ruler" = { bg = "yellow" }\n'},
+        config="cursorcolumn = true\nrulers = [7, 10]\n"),
+    "patterns without a grammar": case(
+        b"/o", b"\x1b[D", ESC, b"sx", ESC, theme="t", themes={"t": '"ui.text" = { bg = "blue", modifiers = ["italic"] }\n'}),
+    "fields without a name": case(
+        b":o b.txt\r", b" b", b"%f ", b"%", b" ", b"*", b"\x1b[D" * 4, b"\x05", b"%%", b" 2", b"\x1b[D" * 3, ESC,
+        theme="t", themes={"t": '"ui.picker.header.column" = "red"\n"ui.picker.header.column.active" = "blue"\n'}),
+    "files in the root directory": case(b":o /nothing:here\r", b" b", ESC, b" j", ESC),
+    "register names for a hidden picker": case(
+        b"w", b"y", b" f", b"\x12", b"\x06", ESC, b" '", b'"', b"b", ESC, b" /", b"\x12\x17", b"\x13", b" '", b"ab", ESC),
+    "patterns that are not finished": case(b" /", b"(", b"a", b"\x0e", b"*)", ESC),
+    "headings in a narrow picker": case(
+        b" ?", b"w", ESC, size=(12, 40), theme="t", themes={"t": '"ui.picker.header.column" = { bg = "red" }\n'}),
+    "line breaks in the jump list": case(
+        b":o d/ddd.zzz\r", b":o a.txt\r", b" j", b".", ESC, b"x", b"\x13", b"2x", b"\x13", b" j", b"%c b", ESC, b" j", b"%c d g",
+        ESC, files={"a.txt": b"\nab\r\ncd\r\nef gh\r\n", "d/ddd.zzz": b"beta\n\n"}, size=(20, 100)),
+    "register names while a prompt is open": case(
+        b'"a', b"/", b"o", ESC, b'"b', b":", ESC, b'"c', b"|", ESC, b'"d', b" f", ESC, b'"e', b"s", b"o\r",
+        config='statusline.right = ["register", "position"]\n'),
+    "popup over a restored view": case(
+        b"%", b"s", b"[", (8, 60), b"\r", ESC, b"j", files={"a.txt": b"line\n" * 20}, size=(24, 60)),
+    "fields that are empty or left out": served(
+        b"o", b"al", b"\x18", b"\x0e", b"\x0e", b"\x0e", b"\x0e", ESC, b"u", b"gg", b" d", ESC,
+        languages=SERVER.replace('.py"', '.py", "bare"'), config='end-of-line-diagnostics = "hint"\n'),
+    "words after an empty request": served(
+        b"o", b"\x18", b"a", b"l", b"p", ESC, languages=SERVER.replace('.py"', '.py", "bare"')),
+    "words that the menu keeps": case(
+        b"o", b"Al", b"\x18", b"P", b"s", ESC, b"o", b"'bet", b"\x18", b"a", b"\x7f", b"a", b"\x0e", ESC,
+        files={"a.txt": b"Alps beta gamma\n"}),
+    "signature past the end of the list": answered(
+        signatures("f(a)", "g(b)", activeSignature=5), b"a", b"\x1bp", b"\x1bp", b"\x1bn", b"\x1bn", b"(", ESC),
+    "signatures without text": answered(signatures("", "f(\n  a,\n\n  b)", documentation=""), b"a", b"\x1bn", ESC),
+    "counter in a narrow signature popup": answered(
+        signatures(*["f(a)"] * 12, documentation="x " * 30), b"a", b"\x1bp", (12, 9), (12, 7), (12, 5), (5, 30),
+        size=(12, 14)),
+    "signature with an empty code block": answered(signatures("f(a)", documentation="```\n\n```"), b"a", ESC),
+    "blanks at the edge of a popup": answered(
+        {**hover("```\n" + "x" * 30 + " " * 12 + "def\n" + "x" * 36 + " \n" + "x" * 30 + "\u00a0" * 12 + "y\n"
+                 + "x" * 20 + " " * 50 + "z\n```"),
+         **signatures("f(a)", documentation="```\n" + "x" * 36 + " \n" + "ab" + " " * 60 + "\nz\n```")},
+        b" k", ESC, b"a", ESC, size=(18, 40)),
+    "hints past the end of a line": answered(
+        {"textDocument/inlayHint": [
+            {"position": {"line": 6, "character": 10}, "label": ": u8", "kind": 2, "paddingRight": True},
+            {"position": {"line": 6, "character": 8}, "label": "a\tlong hint", "kind": 2},
+            {"position": {"line": 6, "character": 14}, "label": "   ", "kind": 1}]},
+        b"O", ESC, config="lsp.display-inlay-hints = true\nlsp.inlay-hints-length-limit = 6\n"),
+    "scrolling to new lines below a diagnostic": served(
+        b"5j", b"2jO", ESC, b"\x04", b"O", b"x", ESC, b"P", b"uu", config='inline-diagnostics.other-lines = "hint"\n', size=(18, 120)),
+    "deletion at the start of the text": answered(
+        {"textDocument/completion": [{"label": "gamut"}, {"label": "Aphid"}], **signatures("f(a)")},
+        b"O", b"\x7f", b"\x04", b"\x18", b"\x0e", ESC, config='completion-timeout = 5\nbufferline = "always"\n'),
+    "completion without room for its border": answered(
+        {"textDocument/completion": [{"label": f"item{i}"} for i in range(9)]}, b"i", b"\x0e", b"\x0e", ESC, size=(7, 40),
+        config='popup-border = "menu"\nbufferline = "always"\ncompletion-timeout = 5\nword-completion.enable = false\nlsp.auto-signature-help = false\n'),
+    "accepted item that ends in a trigger character": answered(
+        {"textDocument/completion": [{"label": "al."}], **signatures("f(a)", "g", "hhhhhhh", activeSignature=5)},
+        b"o", b"\x18", b"\x0e", b"\x0e", b"\r", b"\x0e", b"x", ESC,
+        config='completion-timeout = 5\nword-completion.enable = false\n'),
+    "explorer with links to directories above": case(
+        b" e", b"\x0e", ESC, b" e", b"s/", b"\r", b"back", b"\r", b"\r", ESC,
+        b":toggle file-explorer.follow-symlinks\r", b" e", b"\x0e", ESC,
+        files={"a.txt": b"x\n", "d/e/f/x": b"1", "s/q": b"", "s/r/t/y": b""},
+        links={"here": ".", "up": "..", "d2": "d", "only/me": ".", "s/back": "../s"}, size=(20, 200)),
+    "files with a UTF-32 mark": case(
+        b"x", b":w\r", b":o b.txt\r", b"gex",
+        files={"a.txt": b"\xff\xfe\0\0h\0\0\0\xe9\0\0\0\n\0\0\0", "b.txt": b"\0\0\xfe\xff\0\0\0h\0\0\0\xe9\0\0\0\n"},
+        size=(10, 70), config='statusline.left = ["file-encoding", "position"]\n'),
+    "link into a directory that is missing": case(
+        b":o gone\r", b"ix\x1b", b":w\r", b":w! \r", b":o d\r", b":o b.txt\r",
+        b":sh python3 -c \"import os;os.remove('b.txt');os.mkdir('b.txt')\"\r", b":reload\r", b":w\r",
+        files={"a.txt": b"x\n", "b.txt": b"y\n", "d/c.txt": b"z\n"}, links={"gone": "no/where"}, size=(10, 90)),
+    "diagnostics through changes of several steps": served(
+        b"c", b"z", ESC, b":earlier 2\r", b"4jr\r", b"xd", b":earlier 3\r", b":later 9\r", size=(18, 120),
+        files={"a.fk": b"\n" + SERVED["a.fk"]}),
+    "hint that leaves the line of the cursor": served(
+        b"2j", b"j", b"k", config='inline-diagnostics.other-lines = "hint"\ninline-diagnostics.cursor-line = "error"\n', size=(18, 120)),
+    "closing a scratch buffer whose save fails": case(
+        b":hnew\r", b":wq\r", b":vnew\r", b"ix\x1b", b":x\r", b":wq!\r", b":hnew\r", b":wq --no-format\r",
+        files={"a.txt": b"x\n"}, size=(14, 90)),
+    "diagnostics that an edit brings to the same place": answered(
+        {"diagnostics": [
+            {"range": {"start": {"line": 0, "character": 4}, "end": {"line": 0, "character": 4}}, "message": "", "severity": 2},
+            {"range": {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 0}}, "message": "second", "severity": 2}]},
+        b"x", b"d", b"u", config='inline-diagnostics.cursor-line = "hint"\ninline-diagnostics.max-diagnostics = 0\n'),
+    "write-quit-all with a scratch buffer": case(
+        b"ix\x1b", b":hnew\r", b":wqa\r", b"iy\x1b", b":wqa\r", b"\x17k", b"x", b":wqa --no-format\r",
+        files={"a.txt": b"x\n"}, size=(14, 90)),
+    "save that adds a line without scrolling to it": case(
+        b"\x17s", b"o\x1b", b"onew\r\x1b", b"5j", b"c", b"zz", ESC, b":w\r", b":echo a\r", b"h",
+        files={"a.txt": b"x\n"}, config='bufferline = "always"\n', size=(24, 80)),
+    "global search in a narrow window": case(b" /line", *[(12, width) for width in (6, 7, 8, 9, 20)], ESC,
+        files={"a.txt": b"a line\n" * 3}, size=(12, 60)),
+    "mouse events without a target": case(
+        b"jyy\x1b[<66;10;5M", b"jyy\x1b[<2;5;23M", b"kf\x1b[<67;10;5M", files={"a.txt": b"alpha beta\n" * 5}),
+    "jump labels beside color swatches": served(b"gw", ESC, b"jgw"),
+    "clicks on diagnostics": served(
+        b"5j", b"\x1b[<0;80;1M\x1b[<0;80;1m", b"\x17s", b"\x1b[<0;29;2M", b"\x17j", b"\x1b[<0;30;3M", b"\x1b[<0;30;1M"),
+    "leaving a search in a view that starts between diagnostics": served(
+        b"\x1b[<4;62;23M\x1b[<36;76;18M\x1b[<4;76;18m", b"/al", ESC, b"/fo", ESC,
+        config='inline-diagnostics.other-lines = "warning"\n'),
+    "replacing with the middle button": case(
+        b"7j", b"\x04", b"\x1b[<9;5;2M\x1b[<9;5;2m", b"\x1b[<0;9;3M\x1b[<32;14;3M\x1b[<0;14;3m", b"gg", b"\x1b[<9;5;5M\x1b[<9;5;5m",
+        files={"a.txt": b"alpha beta\n" * 40}, config='default-yank-register = "a"\n', size=(14, 60)),
+    "signature help that a click moves over the menu": served(
+        b"oal\x18", b"\x1b[<0;45;7M\x1b[<0;45;7m", b"\x1b[<0;50;4M\x1b[<0;50;4m", b"\x03", b"Z"),
+    "click beside text that a long diagnostic ran into": served(
+        b"\x1b[<0;60;4M", b"gg", b"\x1b[<0;60;5M", size=(30, 100)),
+    "pickers in a missing directory": case(
+        F1, b"abc", ESC, F2, ESC, F2, b"\r", b"a.t", b"\r", F2, args=["nope/x.txt"], config=DIRECTORY_KEYS),
+    "parent of a linked directory": case(
+        F2, b"\r", b"a.t", b"\r", args=["link/f.txt"], links={"link": "x/real"}, config=DIRECTORY_KEYS,
+        files={"a.txt": b"a\n", "x/real/f.txt": b"f\n", "x/other.txt": b"o\n"}),
+    "invalid search patterns": case(b" /", b"foo(", b"bar", ESC, b" S", b"foo(", b"bar", b"\r", b" S", b"[z-", ESC),
+    "copied special registers": case(
+        b"v3l", ESC, F3 + b"_a", b":clear-register a\r", b":clear-register a\r", F3 + b"ab", F3 + b".c", b'"cp', F3 + b"c.",
+        F3 + b"#d", F3 + b"%d", F3 + b"_b", F3 + b"bd", b'"dp', config=DIRECTORY_KEYS),
+    "help for unusual bindings": case(
+        b"q", b" ", b"b", ESC, b"qg", b"Q", b"x", b"X", b"Z", b"y", ESC, ESC, b"[", b"g", b"g", ESC, b" ", b"f",
+        b" ?", b"%bindings q", ESC, size=(50, 110), config=UNUSUAL_KEYS),
+    "modes entered from a sticky key": case(
+        b"Z", b"i", b"j", b"x", b"zj", b"jk", ESC, b"j", b"Zv", b"j", b"2", b"j", ESC, b"x", b"Zd", b"3", b"3", ESC, ESC,
+        b"vg", b"1", ESC, b"ij", b"1", b"j2", ESC, ESC, config="""[keys.insert]
+j = { k = "normal_mode", "1" = ":w" }
+[keys.select]
+g = { g = ["no_op"], 1 = "@x" }
+[keys.normal.Z]
+i = "insert_mode"
+v = "select_mode"
+2 = "@x"
+d = { 3 = "move_char_right" }
+"""),
+    "keys of a workspace": case(
+        b":workspace-trust\r", b":config-reload\r", b"X", b"c", ESC, b"g", b"g", b"g", b"1", b"q", ESC, b"z", b"z",
+        b" ?", ESC, size=(50, 110), config="""[keys.normal]
+X = { a = ":w", b = "no_op", c = {d = "@x"} }
+g = "move_char_right"
+q = "move_char_left"
+z = { z = "@a" }
+""", files={"a.txt": b"abc def\nghi\n", ".git/HEAD": b"", ".helix/config.toml": b"""[keys.normal]
+X = { c = { a = "@y" }, A = ":w", b = ":q" }
+g = { 1 = ":w" }
+q = { 1 = "@1" }
+z = "no_op"
+"""}),
+    "document links from two servers": scripted(
+        b"gf", b"w", b"gf", b"ga", b"2w", b"gf", b"2j", b"gf", b"ga", b"ggd", b"gf", b"%", b"gf",
+        files={**SERVED, "b.fk": b"other\n"}, servers=[
+            {"capabilities": {"documentLinkProvider": {}}, "textDocument/documentLink": [
+                link(0, 0, 0, 5, target="/etc/passwd#3"), link(0, 9, 0, 3, target="/nothing")]},
+            {"capabilities": {"documentLinkProvider": {"resolveProvider": True}},
+             "textDocument/documentLink": [
+                 link(0, 9, 0, 3, target="file:///dev"), link(0, 5, 0, 8, target="file://$ROOT/work/b.fk?1#2"),
+                 link(0, 11, 0, 16, data=1), link(2, 2, 2, 10, data=2)],
+             "documentLink/resolve": {"$turns": [link(0, 0, 0, 1), link(0, 0, 0, 1, target="nothing")]}}]),
+    "deletions before the completions arrive": scripted(
+        b"oalph", *[b""] * 4, b"\x7f\x7f", b"", b"", b"\x0e", b"\r", ESC, servers=[
+            {"capabilities": {"completionProvider": {}}, "textDocument/completion": {
+                "$after": 2500, "$value": [{"label": "alpha"}, {"label": "alto"}]}}]),
+    "filters of a completion menu": scripted(
+        b"oal.", b"\x7f", b"t", b"\x7f", b"\x7f", b"\x7f", b" \x18", b"g", b"\x7f", b"ga", b"\x0e", ESC,
+        b"oal", b"\x1b[200~ph\x1b[201~", b"a", b"\x7f", b"\x7f", b"\x7f", ESC, servers=[
+            {"capabilities": {"completionProvider": {"triggerCharacters": ["."]}},
+             "textDocument/completion": [{"label": "alpha"}, {"label": "alto"}, {"label": "gala"}]}]),
+    "stops of a snippet": scripted(
+        b"oal", b"\x0e", b"\r", b"xy", b"\t", b"\t", b"\x1b[Z", ESC, b":vs\r", b"i", b"\t", ESC,
+        b"\x17qggOal", b"\x0e\x0e", b"\r", b"\t", ESC, b"oal", b"\x0e\x0e\x0e", b"\r", b"x", ESC, servers=[
+            {"capabilities": {"completionProvider": {}}, "textDocument/completion": [
+                {"label": "al1", "insertTextFormat": 2, "insertText": "for ${1:i} in ${2:list} {\n\t${3:body $1}\n}$0"},
+                {"label": "al2", "insertTextFormat": 2, "insertText": "${2:one} ${1:two $2 x} ${3:a ${4:b} c} $2$4"},
+                {"label": "al3", "insertTextFormat": 2, "insertText": ""}]}]),
+    "files named by unset variables": case(
+        b"xgf", b"jxgf", ESC, b":o docs/a.txt\r", b"xgf", ESC,
+        files={"a.txt": b"$UNSET_NAME\n.\n", "docs/a.txt": b"$UNSET_NAME\n"}),
+    "closing after a failed save": case(
+        b":vnew\rihey" + ESC, b":wq\r", b":bn\r", b"ix" + ESC, b":x\r", b":vs\r", b":wq!\r", b":o b.txt\r",
+        b":bc docs//readme.txt b.txt/\r", b":o docs/readme.txt\r", b":bc docs/./readme.txt\r", b":bn\r", b"ix" + ESC,
+        b":x!\r"),
+    "closing during a slow save": case(
+        b"ihey" + ESC, b":w\r", b":q\r", b":x\r", size=(12, 80), args=["a.slow"], files={"a.slow": b"text\n"},
+        languages="""[[language]]
+name = "slow"
+scope = "source.slow"
+file-types = ["slow"]
+auto-format = true
+formatter = { command = "sh", args = ["-c", "sleep 2; tr a-z A-Z"] }
+"""),
+    "a second shell popup": case(
+        b":sh printf ':'\r", b"2j2l", b":sh printf ': :'\r", b"l", b":sh printf ': : :'\r", b"k", ESC),
+    "moves and reloads": case(
+        b":mv b.txt/\r", b":mv ./docs/.\r", b":mv! z/.\r", b":sh python3 -c \"import os; os.remove('z'); os.mkdir('z')\"\r",
+        b":rl\r", b":rla\r"),
 }

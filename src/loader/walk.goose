@@ -15,7 +15,7 @@ enum EntryKind { File, Directory, Symlink }
 
 struct Directory {
     path_len: i64,
-    inode: i64,
+    meta: path::Metadata,
     names: i64,
     pos: i64,
     end: i64,
@@ -47,9 +47,15 @@ fn add(out: u8[>..]&, path: const u8[:], directory: bool) {
     if directory { out.push('/'); }
 }
 
+// WalkDir reports a followed link to a directory above it as an error.
+fn loops(stack: const Directory[:], meta: path::Metadata) -> bool {
+    for frame in stack { if path::same_file(frame.meta,meta) { return true; } }
+    return false;
+}
+
 fn push_dir(r: Rules&, stack: Directory[>..]&, names: u8[>..]&, dir: const u8[:],
             meta: path::Metadata, parent_git: i64, symlink: bool = false) -> bool {
-    if symlink { for frame in stack { if frame.inode == meta.inode { return false; } } }
+    if symlink && loops(stack,meta) { return false; }
     let start = names.len;
     var target: u8[>..] = [];
     if symlink && !path::resolve_target(dir,target) { return false; }
@@ -57,7 +63,7 @@ fn push_dir(r: Rules&, stack: Directory[>..]&, names: u8[>..]&, dir: const u8[:]
     let rules = r.list.len;
     let patterns = glob::mark(r.patterns);
     let git = directory_rules(r,dir,parent_git);
-    stack.push(Directory { path_len:dir.len,inode:meta.inode,names:start,pos:start,end:names.len,git:git,
+    stack.push(Directory { path_len:dir.len,meta:meta,names:start,pos:start,end:names.len,git:git,
                            rules:rules,patterns:patterns });
     return true;
 }
@@ -81,7 +87,6 @@ root struct Walker {
     stack: Directory[>..] = [],
     files_only: u8[>..] = [],
     listing: u8[>..] = [],
-    seen: i64[>..] = [],
     flattening: bool = false,
     parent_pending: bool = false,
     offset: i64 = 0,
@@ -90,10 +95,10 @@ root struct Walker {
 
 // An explorer row can span a deep chain of single-directory children.
 // Check the deadline between children and publish only completed rows.
+// The kernel's limit on links ends a chain through a link to itself.
 fn flatten_step(w: Walker&) -> bool {
     let meta = path::metadata(w.full);
-    if !meta.exists || contains(w.seen,meta.inode) { return false; }
-    w.seen.push(meta.inode);
+    if !meta.exists { return false; }
     w.listing.clear();
     var target: u8[>..] = [];
     if !path::resolve_target(w.full,target) { return false; }
@@ -113,8 +118,8 @@ fn flatten_step(w: Walker&) -> bool {
 }
 
 fn resolve_root(w: Walker&, root: const u8[:], err: u8[>..]&) -> bool {
-    if !path::canonicalize(root,w.original) || !path::directory(w.original) {
-        format(err,"Not a directory: ",root);
+    if !path::canonicalize(root,w.original) {
+        format(err,"Invalid directory: ",root);
         return false;
     }
     if !physical(w.original,w.base) {
@@ -132,6 +137,7 @@ fn begin(w: Walker&, rules: Rules&, root: const u8[:], err: u8[>..]&) -> bool {
     if rules.options.depth == 0 { return true; }
     let parent_git = initial_rules(rules,w.base,w.original);
     // The ignore walker skips a directory that it cannot read, even the root.
+    // A picker beside a file in a missing directory opens without any files.
     let _ = push_dir(rules,w.stack,w.names,w.base,path::metadata(w.base),parent_git);
     w.parent_pending = rules.options.explorer && w.original.len > 1;
     return true;
@@ -189,7 +195,8 @@ fn advance(w: Walker&, rules: Rules&, out: u8[>..]&, deadline_ns: i64) -> bool {
         if ignored(rules,w.full,name,entry_dir,frame.git,w.logical) { continue; }
         if dir {
             if opts.explorer {
-                if opts.flatten { w.seen.clear(); w.flattening = true; }
+                if symlink && opts.follow && loops(w.stack,meta) { continue; }
+                if opts.flatten { w.flattening = true; }
                 else { add(out,w.full[w.offset..],true); }
             } else if (!symlink || opts.follow) && (opts.depth < 0 || w.stack.len < opts.depth) {
                 let _ = push_dir(rules,w.stack,w.names,w.full,meta,frame.git,symlink);
@@ -218,7 +225,6 @@ fn cancel_files() {
     pending_walk.logical.clear();
     pending_walk.files_only.clear();
     pending_walk.listing.clear();
-    pending_walk.seen.clear();
     pending_walk.flattening = false;
     pending_walk.parent_pending = false;
     pending_rules.clear();
@@ -300,7 +306,7 @@ fn completion_names(root: const u8[:], directory: bool, out: u8[>..]&, kinds: En
     var list: Rule[>..] = [];
     var rules = Rules { patterns:patterns,list:list,options:opts };
     var err: u8[>..] = [];
-    if !resolve_root(w,root,err) { return; }
+    if !resolve_root(w,root,err) || !path::directory(w.original) { return; }
     // For a bare tilde the root itself also has a nonempty absolute
     // label. A normal relative walk filters this empty first result.
     if absolute {

@@ -80,12 +80,13 @@ fn prepare_diagnostics(c: Connection, payload: const u8[:], deadline_ns: i64) ->
     let kind = rpc::classify(root);
     var file: u8[>..] = [];
     var identifier: u8[>..] = [];
-    var version = -1;
+    var version = diagnostic_batch::UNVERSIONED;
     if kind == rpc::Kind.Notification && rpc::string(root, "method") == lsp_notification::PublishDiagnostics {
         let params = incoming::member(0, "params");
         if incoming::member(params, "diagnostics") != report ||
            !lsp::decode_uri(rpc::string(incoming::node(params), "uri"), file) { return true; }
-        version = rpc::integer(incoming::node(params), "version", -1);
+        let stated, _ = diagnostic_batch::version(incoming::node(params));
+        version = stated;
     } else if kind == rpc::Kind.Success {
         let result_index = incoming::member(0, "result");
         if incoming::member(result_index, "items") != report ||
@@ -112,7 +113,7 @@ fn prepare_diagnostics(c: Connection, payload: const u8[:], deadline_ns: i64) ->
     let revision = if active { buffer.version } else if index >= 0 { documents[index].version } else { -1 };
     // Versioned reports are discarded by the normal dispatch guards.
     // Unversioned reports restart on the latest snapshot after an edit.
-    if version >= 0 && index >= 0 && version != documents[index].number { return true; }
+    if version != diagnostic_batch::UNVERSIONED && index >= 0 && version != documents[index].number { return true; }
     let persistent = if index >= 0 { stored(documents[index].persistent) } else { "" };
     let maximum = if index >= 0 { documents[index].severity } else { 4 };
     if work.ticket != c.wire.decode_ticket || revision != work.revision || active != work.active ||

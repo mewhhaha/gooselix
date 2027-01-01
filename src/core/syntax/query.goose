@@ -147,5 +147,6 @@ fn read_query(language: const u8[:], kind: const u8[:], out: u8[>..]&) -> bool {
         }
         if !cycle { tasks.push(pending_query(name)); }
     }
-    out.len-start <= QUERY_LIMIT && trim(out[start..]).len > 0
+    // Directives that lead to no source still leave a valid, empty query.
+    out.len-start <= QUERY_LIMIT && out.len > start
 }

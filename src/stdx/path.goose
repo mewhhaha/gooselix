@@ -30,6 +30,14 @@ fn same_components(a: const u8[:], b: const u8[:]) -> bool {
     }
 }
 
+// Path::parent is empty for a name like "file" or "file/.".
+fn single_component(name: const u8[:]) -> bool {
+    var at = 0;
+    let first = next_component(name,at);
+    let second = next_component(name,at);
+    return first == 0 && second == at && name.len > 0 && name[0] != '/';
+}
+
 // PathBuf's BTreeMap order compares path components. A separator ends
 // the component before any extension or suffix (a/b precedes a-z).
 fn component_order(a: const u8[:], b: const u8[:]) -> i64 {

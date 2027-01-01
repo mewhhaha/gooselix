@@ -20,6 +20,7 @@ EXPECTED = {
     "opaque": "f451b866d288bb722a06b7f10317c3e173c201bb744ce7973db558332948cbeb",
     "multilingual": "f2f4d6429ef0737d7f845baa3976dde52af035014f6bdb62c527caba3c7c73e4",
     "rust": "889301a7584e77f5ed93245d1327c47fc5185340a9fd77e98c414fb5586d2b16",
+    "shared": "cec233cd29e80cc052e57e2ea3c3795b3ba938cc98bdc3157f6b50ca19abd359",
 }
 
 EXAMPLES = {
@@ -73,6 +74,20 @@ EXAMPLES = {
 }
 
 
+# A statement with the range of its expression, tokens that the parser adds
+# at the split and a language that inherits an absent query.
+SHARED = {
+    "javascript": [
+        "if (x) y()\n",
+        "while (x)   y = 2\n",
+        "if (x = 3\n  y = 2;\n",
+        "if (a) b(\n",
+    ],
+    "typescript": ["for (;;) f()\n", "if ((a)\n  if (b)\n    c()\n"],
+    "quarto": ["   text\n\n   - a\n", "\tcode\n"],
+}
+
+
 def split_points(data):
     # Every scalar boundary, except the middle of a CRLF.
     return [
@@ -81,12 +96,12 @@ def split_points(data):
     ] + [len(data)]
 
 
-def multilingual():
-    for lang, texts in EXAMPLES.items():
+def multilingual(examples=EXAMPLES):
+    for lang, texts in examples.items():
         width = 4
         if lang == "go":
             width = 0
-        elif lang in {"html", "javascript", "json", "tsx", "typescript", "yaml"}:
+        elif lang in {"html", "javascript", "json", "quarto", "tsx", "typescript", "yaml"}:
             width = 2
         for n, text in enumerate(texts):
             data = text.encode()
@@ -216,6 +231,7 @@ def main():
             )
         check("multilingual", multilingual(), env, reference)
         check("opaque", opaque(), env, reference)
+        check("shared", multilingual(SHARED), env, reference)
         if args.repo:
             check("rust", rust(corpus(args.repo.resolve(), work)), env, reference)
 

@@ -27,8 +27,25 @@ SLOTS = {"highlights": 1, "textobjects": 2, "indents": 3, "injections": 4, "rain
 
 
 # The helper gave the positions of ranges in the document, where Helix gives
-# zeros, and sent the rows of captures. It read rainbows match by match.
+# zeros, and sent the rows of captures. It read rainbows match by match, and
+# sent the size of a subtree only with these and highlights. Steps back over
+# an extra node cost its cursor track of the aliases.
+STEPS_BACK = """                for (uint32_t i = pivot; i > first; --i) {
+                    if (!ts_tree_cursor_goto_previous_sibling(&cursor)) { full = true; break; }
+                }
+"""
 HELPER_CHANGES = [
+    (STEPS_BACK, "                if (pivot > first) move_to_child(&cursor, first);\n"),
+    ("static void branch(", """static void move_to_child(TSTreeCursor *cursor, int64_t index) {
+    ts_tree_cursor_goto_parent(cursor);
+    ts_tree_cursor_goto_first_child(cursor);
+    while (index-- > 0) ts_tree_cursor_goto_next_sibling(cursor);
+}
+
+static void branch("""),
+    ("    if (ts_tree_cursor_goto_first_child_for_byte(cursor, first - 1) < 0) {",
+     "    int64_t found = ts_tree_cursor_goto_first_child_for_byte(cursor, first - 1);\n    if (found < 0) {"),
+    ("    ts_tree_cursor_goto_previous_sibling(cursor);\n", "    if (found > 0) move_to_child(cursor, found - 1);\n"),
     ("uint32_t start[3];", "uint32_t start[1];"),
     (" ||\n            start[1] > start[0] || start[2] > start[0]) exit(4);", ") exit(4);"),
     ("        p = (TSPoint){start[1], start[2]};\n", ""),
@@ -36,6 +53,8 @@ HELPER_CHANGES = [
     ("        ranges[i].end_point = p;\n", ""),
     ("            number(ts_node_start_point(node).row);\n", ""),
     ("            number(ts_node_end_point(node).row);\n", ""),
+    ("    number(flags);\n", "    number(flags);\n    number(ts_node_descendant_count(node));\n"),
+    ("            if (slot == 1 || slot == 7) number(", "            number("),
     ("(slot == 1 ? ts_query", "(slot == 1 || slot == 7 ? ts_query"),
     ("if (slot == 1 && literal", "if ((slot == 1 || slot == 7) && literal"),
     ("if (slot == 1 && count", "if ((slot == 1 || slot == 7) && count"),

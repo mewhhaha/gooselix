@@ -56,6 +56,22 @@ fn valid(active: const Active&, pos: i64) -> bool {
     false
 }
 
+// Helix hands the stops to a highlighter that reads ranges in text order. A
+// stop that starts before an earlier stop therefore only counts from the point
+// that the highlighter has reached, and it cuts that earlier stop short.
+fn highlighted(active: const Active&, out: hx::Range[>..]&) {
+    var at = 0;
+    var end = -1;
+    for stop in active.stops {
+        if end >= 0 && end <= max(stop.start, at) {
+            if end > at { out.push(hx::range(at, end)); at = end; }
+        } else if end >= 0 && stop.start > at { out.push(hx::range(at, stop.start)); }
+        at = max(at, stop.start);
+        end = stop.end;
+    }
+    if end > at { out.push(hx::range(at, end)); }
+}
+
 // The editor keeps ranges sorted and disjoint. A selection crossing a
 // snippet boundary ends the session even if another cursor stays inside.
 fn valid_selection(active: const Active&, ranges: const hx::Range[:]) -> bool {
@@ -105,14 +121,22 @@ fn primary(active: const Active&, pos: i64) -> i64 {
     0
 }
 
+// helix_stdx::range::is_exact_subset. An empty span after the text of its
+// parent is outside, unless the next insertion starts at the same place.
 fn nested_in(outer: const Active&, inner: const Active&) -> bool {
-    if !running(outer) || outer.spans.len == 0 || inner.spans.len == 0 || inner.spans.len % outer.spans.len != 0 { return false; }
-    let per_cursor = inner.spans.len / outer.spans.len;
-    for span, i in inner.spans {
-        let parent = outer.spans[i / per_cursor];
-        if span.anchor < parent.anchor || span.head > parent.head { return false; }
+    if !running(outer) || outer.spans.len == 0 || inner.spans.len % outer.spans.len != 0 { return false; }
+    var i = 0;
+    var matched = true;
+    for span in inner.spans {
+        while i < outer.spans.len && outer.spans[i].head <= span.anchor && outer.spans[i].anchor < span.anchor {
+            if !matched { return false; }
+            matched = false;
+            i++;
+        }
+        if i == outer.spans.len || span.anchor < outer.spans[i].anchor || span.head > outer.spans[i].head { return false; }
+        matched = true;
     }
-    true
+    i+1 == outer.spans.len
 }
 
 // Splice a completed snippet into the current tabstop while keeping earlier

@@ -23,7 +23,7 @@ from command_mix import closed_views, command_mix, remembered_columns
 from registers import register_cases
 from search_commands import search_commands, search_selections, selection_previews, motion_previews, open_regex_prompts
 from settings import setting_groups
-from keymaps import keymaps, selection_modes, switch_modes, last_edits, mapped_modes
+from keymaps import chords, insert_commands, keymaps, selection_modes, switch_modes, last_edits, mapped_modes
 from transforms import (
     adjacent_pairs, argument_commands, command_previews, encoding_commands, insert_edges,
     language_commands, shell_filters, transforms,
@@ -31,6 +31,7 @@ from transforms import (
 from viewport_mix import viewport_mix
 
 EXPECTED = {
+    "chords": "6f70601b58d69d235344af09579a1acf4cf52ee535a168154241975a4cec6af0",
     "viewport_mix": "415d86e3b3ce7f94438f4fe4a84182691503f637bdbf7bc6429e2408ab25f8d6",
     "clipboard_commands": "9c4560015c1c71f1776c67b698d36ab7473219de7ccac3ac1e7b84a4dd116dd1",
     "closed_views": "9ff15b807bbc88104bedb87be586fd5d8c38e22dd8caf7cd85077bb3177b839b",
@@ -54,6 +55,7 @@ EXPECTED = {
     "option_syntax": "7184edc8e028ebacc15755512563307f3df92b631233f33f56fbd1d3fb2bd8e5",
     "option_numbers": "9f5626ed3a0a7b2db3373ce4a3de265c8155744e8d16db6b24409708ff595280",
     "adjacent_pairs": "6ecabcce7739cf6d07bb4623791916aac5df978615358f0168e342b32e42e0ab",
+    "insert_commands": "7c67fa89828dfdc47e91c95f0d2b31cf57c312acff945509b123f1f613ae0bc4",
     "keymaps": "864c2fa1590da2f2bfdd9bfc5e6895af795903aecb4785d1879248de2a34ad89",
     "insert_edges": "d784e76f4ff21b3a7689b64e11c9a6553531d79a5652719d2f56d121c62cca48",
     "encoding_commands": "e48153a2d59c09549183c5d3383f77d6dda8bac96e156415eb626f9369a6dfc3",
@@ -282,11 +284,12 @@ def main():
         check(work, "mapped_modes", list(mapped_modes()), oracle)
         # Theme previews need the same bundled runtime on both sides.
         os.environ["HELIX_RUNTIME"] = str(ROOT / "runtime")
-        for group in [closed_views, command_mix, remembered_columns, transforms, command_previews, encoding_commands,
+        for group in [chords, closed_views, command_mix, remembered_columns, transforms, command_previews, encoding_commands,
                       shell_filters, insert_edges, adjacent_pairs, language_commands, argument_commands, search_commands, search_selections,
                       selection_previews, motion_previews, open_regex_prompts]:
             check(work, group.__name__, list(group()), oracle)
-        check(work, "viewport_mix", list(viewport_mix()), oracle, fields=(*d.EDITOR_FIELDS, "scroll"))
+        for group in [viewport_mix, insert_commands]:
+            check(work, group.__name__, list(group()), oracle, fields=(*d.EDITOR_FIELDS, "scroll"))
         os.environ["PATH"] = install_clipboard(work) + ":" + os.environ["PATH"]
         check(work, "clipboard_commands", list(clipboard_commands()), oracle)
 

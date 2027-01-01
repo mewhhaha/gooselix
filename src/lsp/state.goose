@@ -26,6 +26,8 @@ var focus_start: i64 = 0;
 var focus_end: i64 = 0;
 
 fn focus(cursor: i64, start: i64, end: i64, view: i64 = -1, moved: bool = false) {
+    // Another view of the same document ends a snippet as well.
+    if view >= 0 && focus_view >= 0 && view != focus_view { leave_snippet(); }
     focus_view = max(-1, view);
     place_cursor(foreground, focus_view, cursor, start, end, true, moved);
     focus_cursor = cursor;
@@ -76,10 +78,14 @@ fn snippet_selection(ranges: const hx::Range[:]) {
             if same { return; }
         }
     }
+    leave_snippet();
+}
+
+fn leave_snippet() {
+    if snippet::running(active) { event::request_redraw(redraw); }
     snippet::clear(active);
     placeholder_pending = false;
     snippet_boundary = false;
-    event::request_redraw(redraw);
 }
 
 // Only the first literal key after entering a placeholder replaces its

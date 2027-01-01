@@ -76,6 +76,191 @@ fn selection(op: usize, code: &str, text: &str) -> Selection {
     }
 }
 
+fn edit_list(doc: &Rope, changes: &helix_core::ChangeSet, out: &mut impl Write) -> io::Result<()> {
+    for (from,to,insert) in changes.changes_iter() {
+        write!(out,"{}:{}:{};",doc.char_to_byte(from),doc.char_to_byte(to),insert.as_deref().unwrap_or(""))?;
+    }
+    Ok(())
+}
+
+fn edits(code: &str, text: &str, out: &mut impl Write) -> io::Result<()> {
+    use helix_core::{Assoc::*, Tendril, Transaction};
+    let mut parts = text.split('\x01');
+    let original = parts.next().unwrap();
+    let doc = Rope::from_str(original);
+    let at = |s: &str| doc.byte_to_char(s.parse().unwrap());
+    let mut fields = code.split('|');
+    let mut list: Vec<_> = fields.next().unwrap().split(';').map(|edit| {
+        let (a,b) = edit.split_once(':').unwrap();
+        let insert = parts.next().unwrap();
+        (at(a),at(b),(!insert.is_empty()).then(|| Tendril::from(insert)))
+    }).collect();
+    // helix-lsp sorts the edits of a server in the same way.
+    list.sort_by_key(|edit| edit.0);
+    let tx = Transaction::change(&doc,list.into_iter());
+    let mut buffer = doc.clone();
+    assert!(tx.apply(&mut buffer));
+    edit_list(&doc,tx.changes(),out)?;
+    let places: Vec<_> = fields.next().unwrap().split(',').map(at).collect();
+    for assoc in [Before,After,AfterSticky,BeforeSticky,BeforeWord,AfterWord] {
+        let mut mapped = places.clone();
+        tx.changes().update_positions(mapped.iter_mut().map(|pos| (pos,assoc)));
+        write!(out,"/")?;
+        for pos in mapped { write!(out,"{},",buffer.char_to_byte(pos))?; }
+    }
+    let ranges = selection(3,fields.next().unwrap(),original);
+    let ranges = ranges.map(tx.changes()).ensure_invariants(buffer.slice(..));
+    write!(out,"/{}",ranges.primary_index())?;
+    for r in &ranges { write!(out,";{},{}",buffer.char_to_byte(r.anchor),buffer.char_to_byte(r.head))?; }
+    write!(out,"/{buffer}/")?;
+    edit_list(&buffer,tx.invert(&doc).changes(),out)
+}
+
+// An operation applies to the document and the selections left by the
+// previous one, as SelectionDidChange and DocumentDidChange see them.
+fn sessions(starts: &str, text: &str, out: &mut impl Write) -> io::Result<()> {
+    use helix_core::{movement::Direction, snippets::*, Transaction};
+    let mut ops = text.split('\x01');
+    let mut doc = Rope::from_str(ops.next().unwrap());
+    let starts = starts.split(',').map(|start| Range::point(start.parse().unwrap()));
+    let mut sel = Selection::new(starts.collect(),0);
+    let mut active: Option<ActiveSnippet> = None;
+    for op in ops {
+        let (kind,arg) = op.split_at(1);
+        let mut inserted = None;
+        let mut tx = Transaction::new(&doc);
+        match kind {
+            "I" => {
+                let mut ctx = SnippetRenderCtx {
+                    resolve_var: Box::new(|_| None), tab_width: 4,
+                    indent_style: IndentStyle::Spaces(4), line_ending: "\n",
+                };
+                let parsed = Snippet::parse(arg).unwrap();
+                let result = parsed.render(&doc,&sel,|r| (r.from(),r.to()),&mut ctx);
+                tx = result.0;
+                inserted = Some((result.2.first_selection(Direction::Forward,sel.primary_index()),result.2));
+            }
+            _ if active.is_none() => break,
+            "N" => {
+                let (ranges,last) = active.as_mut().unwrap().next_tabstop(&sel);
+                sel = ranges;
+                if last { active = None; }
+            }
+            "P" => match active.as_mut().unwrap().prev_tabstop(&sel) {
+                Some(ranges) => sel = ranges,
+                None => active = None,
+            },
+            "T" => tx = Transaction::insert(&doc,&sel,arg.into()),
+            "D" => tx = active.as_ref().unwrap().delete_placeholder(&doc),
+            _ => {
+                let mut fields = arg.splitn(3,',');
+                let start = fields.next().unwrap().parse::<usize>().unwrap() % (doc.len_chars()+1);
+                let size: usize = fields.next().unwrap().parse().unwrap();
+                let insert = fields.next().unwrap();
+                let insert = (!insert.is_empty()).then(|| insert.into());
+                tx = Transaction::change(&doc,std::iter::once((start,doc.len_chars().min(start+size),insert)));
+            }
+        }
+        if !tx.changes().is_empty() {
+            if active.as_mut().is_some_and(|snippet| snippet.map(tx.changes())) { active = None; }
+            sel = sel.map(tx.changes());
+            assert!(tx.apply(&mut doc));
+        }
+        if let Some((ranges,snippet)) = inserted {
+            sel = ranges;
+            active = match active.take() {
+                Some(outer) => outer.insert_subsnippet(snippet),
+                None => ActiveSnippet::new(snippet),
+            };
+        }
+        write!(out,"{}",sel.primary_index())?;
+        for r in &sel { write!(out,";{},{}",r.from(),r.to())?; }
+        write!(out,"/")?;
+        if active.as_ref().is_some_and(|snippet| !snippet.is_valid(&sel)) { active = None; }
+        if active.is_none() { write!(out,"!")?; }
+    }
+    write!(out,"{doc}")
+}
+
+#[allow(deprecated)]
+fn positions(op: usize, code: &str, text: &str, out: &mut impl Write) -> io::Result<()> {
+    use helix_core::{coords_at_pos, graphemes::*, line_ending::*, pos_at_coords, pos_at_visual_coords};
+    use helix_core::{visual_coords_at_pos, GraphemePositionCache, Position};
+    use helix_stdx::rope::RopeSliceExt;
+    let doc = Rope::from_str(text);
+    let input = doc.slice(..);
+    let (a,b) = code.split_once(',').unwrap();
+    let (a,b): (usize,usize) = (a.parse().unwrap(),b.parse().unwrap());
+    let pos = Position::new(a,b);
+    match op {
+        0 => {
+            let (mut p, mut col) = (0,0);
+            for g in input.graphemes() {
+                let g = g.to_string();
+                let width = Grapheme::new(g.as_str().into(),col,4).width();
+                write!(out,"{p}:{width},")?;
+                p += g.len();
+                col += width;
+            }
+        }
+        1 => {
+            let at = input.byte_to_char(a);
+            let pos = coords_at_pos(input,at);
+            let visual = visual_coords_at_pos(input,at,4);
+            assert_eq!(pos,GraphemePositionCache::default().coords_at_pos(input,at));
+            write!(out,"{},{},{},{}",pos.row,pos.col,visual.row,visual.col)?;
+        }
+        2 | 3 => write!(out,"{}",input.char_to_byte(pos_at_coords(input,pos,op == 3)))?,
+        4 => write!(out,"{}",input.char_to_byte(pos_at_visual_coords(input,pos,4)))?,
+        _ => {
+            let pos = pos.traverse(&text.into());
+            let end = input.char_to_byte(rope_end_without_line_ending(&input));
+            let eol = auto_detect_line_ending(&doc).unwrap_or(NATIVE_LINE_ENDING);
+            write!(out,"{},{},{end},{}",pos.row,pos.col,eol.as_str().len())?;
+        }
+    }
+    Ok(())
+}
+
+fn batches(op: usize, code: &str, text: &str, out: &mut impl Write) -> io::Result<()> {
+    let input = RopeSlice::from(text);
+    let (count,rest) = code.split_once(',').unwrap();
+    let n: usize = count.parse().unwrap();
+    let sel = selection(3,rest,text);
+    let chars = ['(','[','{','<','«','"','\'','|'];
+    let params = |r: &Range| format!("{},{},{n}",input.char_to_byte(r.anchor),input.char_to_byte(r.head));
+    let show = |r: Range| (input.char_to_byte(r.anchor),input.char_to_byte(r.head));
+    if op >= 40 && (op-40) % 3 == 2 {
+        let ch = chars.get((op-40)/3).copied();
+        match helix_core::surround::get_surround_pos(None,input,&sel,ch,n) {
+            Ok(list) => for pos in list { write!(out,";{}",input.char_to_byte(pos))?; },
+            Err(e) => write!(out,"{e}")?,
+        }
+        return Ok(());
+    }
+    for r in &sel {
+        let (anchor,head) = match op {
+            0..=11 => movement(op,&params(r),text),
+            12..=23 => {
+                let word = movement(op-12,&params(r),text);
+                let word = Range::new(input.byte_to_char(word.0),input.byte_to_char(word.1));
+                show(r.put_cursor(input,word.cursor(input),true))
+            }
+            24..=27 => movement(op-12,&params(r),text),
+            28..=31 => movement(op-8,&params(r),text),
+            32..=35 => object(op-32,&params(r),text),
+            36..=37 => object(op-32,&params(r),text),
+            38..=39 => {
+                let pos = helix_core::match_brackets::find_matching_bracket_plaintext(input,r.cursor(input));
+                show(pos.map_or(*r,|at| r.put_cursor(input,at,op == 39)))
+            }
+            _ => object(6+(op-40)/3*2+(op-40)%3,&params(r),text),
+        };
+        write!(out,";{anchor},{head}")?;
+    }
+    Ok(())
+}
+
 fn comments(op: usize, code: &str, text: &str, out: &mut impl Write) -> io::Result<()> {
     let mut doc = Rope::from_str(text);
     let sel = selection(3,code,text);
@@ -143,6 +328,18 @@ fn main() -> io::Result<()> {
         } else if kind == "C" {
             let (params,text) = rest.split_once('\t').unwrap();
             comments(n,params,text,&mut out)?;
+        } else if kind == "Q" {
+            let (params,text) = rest.split_once('\t').unwrap();
+            positions(n,params,text,&mut out)?;
+        } else if kind == "T" {
+            let (params,text) = rest.split_once('\t').unwrap();
+            edits(params,text,&mut out)?;
+        } else if kind == "N" {
+            let (params,text) = rest.split_once('\t').unwrap();
+            sessions(params,text,&mut out)?;
+        } else if kind == "B" {
+            let (params,text) = rest.split_once('\t').unwrap();
+            batches(n,params,text,&mut out)?;
         } else if kind == "P" {
             let (params,text) = rest.split_once('\t').unwrap();
             pairs(n,params,text,&mut out)?;
@@ -498,7 +695,7 @@ def compile_adapter(deps, tmp, name, source, libraries):
 
 def compile_adapters(deps, tmp):
     return (
-        compile_adapter(deps, tmp, "core_cases", CORE, ["helix_core"]),
+        compile_adapter(deps, tmp, "core_cases", CORE, ["helix_core", "helix_stdx"]),
         compile_adapter(
             deps, tmp, "fuzzy_cases", FUZZY, ["nucleo", "nucleo_matcher", "unicode_segmentation"]
         ),

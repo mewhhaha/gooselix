@@ -91,7 +91,8 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
     }
     let branch = svc::head(doc.path);
     if branch.len <= opts.branch.cap { opts.branch.append(branch); }
-    opts.register = if e.register >= 0 { e.register } else { 0 };
+    // An open prompt keeps the register that its command took.
+    opts.register = if e.register >= 0 && e.prompt_kind.len == 0 { e.register } else { 0 };
     var short: u8[>..] = [];
     let file = path::display(doc.path,e.cwd,short);
     let modified = hx::modified(doc.branch);
@@ -173,11 +174,13 @@ fn render_questions(e: Editor&, f: tui::Frame&, level: i64) {
 fn render_popup(e: Editor&, f: tui::Frame&, anchor: tui::Cursor) {
     let actual = f.cursor;
     f.cursor = anchor;
+    // A new popup takes the place of an open one at its own position.
+    if e.popup_fresh { f.popup_anchor = tui::Cursor {}; e.popup_fresh = false; }
     if e.popup_title == "Signature help" {
         let a,b = svc::signature_parameter();
         let index,count = svc::signature_index();
         tui::signature_help(f,e.popup,syntax::language_name(e.docs[e.doc].language),
-                            a,b,index,count,e.popup_offset);
+                            a,b,index,count,e.popup_offset,svc::signature_label);
         if e.completion && !f.popup_attached { e.popup.clear(); }
     } else if e.popup_title == "Hover" {
         let index,count = svc::hover_index();
@@ -231,6 +234,8 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
         tui::invalidate(f);
         e.redraw = false;
     }
+    // Choosing or loading a theme ends the preview of another one.
+    if tui::protocol.reread { e.prompt_theme.clear(); }
     let preview = e.prompt_theme.len > 0;
     tui::begin_frame(f,cols,rows,if preview { e.prompt_theme[..] } else { e.config.theme[..] },preview);
     // Application::new aligns the focused view with the real terminal
@@ -241,7 +246,8 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
         center_jump(e);
         e.tree.nodes[e.tree.focus].vp.refresh = tui::ViewRefresh.Preserve;
     }
-    let viewport = tui::bufferline(f,e.docs,e.doc,e.config.view.bufferline);
+    let previewing = e.completion && e.completion_selected >= 0 && e.config.preview_completion;
+    let viewport = tui::bufferline(f,e.docs,e.doc,e.config.view.bufferline,previewing);
     tui::resize(e.tree,viewport);
     svc::begin_views();
     // Panes without any height share a row, and the last one drawn wins.
@@ -284,7 +290,7 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
         raise_layer(e);
     } else if e.completion {
         var docs: u8[>..] = [];
-        let _ = svc::completion_documentation(e.completion_selected,docs);
+        let documented = svc::completion_documentation(e.completion_selected,docs);
         let columns = tui::completion_columns();
         if svc::menu.paged {
             let count = svc::menu_count();
@@ -292,10 +298,10 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
             var page: u8[>..] = [];
             var styles: i64[>..] = [];
             svc::completion_page(first,end,page,styles);
-            tui::completion(f,page,e.completion_selected,docs,styles,columns,svc::menu.revision,first,count);
+            tui::completion(f,page,e.completion_selected,docs,styles,columns,svc::menu.revision,first,count,documented);
         } else {
             tui::completion(f,e.completion_items,e.completion_selected,docs,svc::completion_styles(),
-                            columns,svc::menu.revision);
+                            columns,svc::menu.revision,0,-1,documented);
         }
         e.completion_height = max(1,f.list_area.height);
     }

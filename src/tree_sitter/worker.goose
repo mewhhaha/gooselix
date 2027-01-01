@@ -288,9 +288,9 @@ fn follows_empty(c: const sitter::TreeCursor&) -> bool {
     false
 }
 
-// A record has start, end, one-based parent, flags, type and field. The
-// flags stand for: named, has a child at the requested byte, an empty node
-// that a lookup finds, a node after an empty hidden one, has children.
+// A record has start, end, one-based parent, flags, subtree size, type and
+// field. The flags stand for: named, has a child at the requested byte, an
+// empty node that a lookup finds, a node after an empty hidden one, has children.
 fn put_node(root: sitter::Node, node: sitter::Node, parent: i64, field: i64, child_for_byte: bool, follows: bool) {
     let start = sitter::node_start(node);
     let end = sitter::node_end(forest, node);
@@ -305,6 +305,7 @@ fn put_node(root: sitter::Node, node: sitter::Node, parent: i64, field: i64, chi
     number(end - origin);
     number(parent);
     number(flags);
+    number(sitter::node_descendant_count(forest, node));
     string(sitter::node_type(forest, lang, node));
     string(language::field_name_for_id(lang, field));
 }
@@ -371,7 +372,9 @@ fn open_window(root: sitter::Node, node: sitter::Node, at: i64, limit: i64, pare
         first = pivot - limit;
     }
     let last = if pivot + limit + 2 < count { pivot + limit } else { count - 1 };
-    for _ in first..pivot { if !sitter::cursor_previous_sibling(forest, lang, walker) { full = true; break; } }
+    if first < pivot && !(sitter::cursor_parent(forest, lang, walker) && sitter::cursor_child(forest, lang, walker, first)) {
+        full = true;
+    }
     return Window { parent: parent, left: last - first, tail: last + 1 < count }, extra;
 }
 
@@ -397,9 +400,9 @@ fn enter_range(node: sitter::Node, first: i64, past: i64) -> bool {
     if start > past { return false; }
     if sitter::node_end(forest, node) < first { return sitter::cursor_last_child(forest, lang, walker); }
     if start >= first { return sitter::cursor_first_child(forest, lang, walker); }
-    if sitter::cursor_first_child_for(forest, lang, walker, first - 1) >= 0 {
-        let _ = sitter::cursor_previous_sibling(forest, lang, walker);
-        return true;
+    let found = sitter::cursor_first_child_for(forest, lang, walker, first - 1);
+    if found >= 0 {
+        return found == 0 || (sitter::cursor_parent(forest, lang, walker) && sitter::cursor_child(forest, lang, walker, found - 1));
     }
     if !sitter::cursor_last_child(forest, lang, walker) { return false; }
     if sitter::node_end(forest, sitter::cursor_node(forest, lang, walker)) < first { return true; }
@@ -460,25 +463,33 @@ fn text_equals(start: i64, end: i64, value: const u8[:]) -> bool {
     text[start..start + split] == value[..split] && text[start + split + gap..end + gap] == value[split..]
 }
 
+fn literal_matches(q: const query::Query&, node: sitter::Node, values: const query::PredicateStep[:]) -> bool {
+    let start = sitter::node_start(node) - origin;
+    let end = sitter::node_end(forest, node) - origin;
+    for value in values {
+        if text_equals(start, end, query::string_value(q, value.value)) { return true; }
+    }
+    false
+}
+
 // The cursor can keep a match alive after it returned the first operand. A
 // literal that is known to be wrong must release its slot before the next
 // capture, or a later match is lost at the cursor's limit. The editor
 // evaluates all other predicates.
 fn literal_rejected(q: const query::Query&, match_: const query::Match&, captures: const query::Capture[:]) -> bool {
     let steps = query::predicates_for(q, match_.pattern);
-    let capture = captures[match_.selected];
-    if steps.len < 4 || steps[0].kind != query::PREDICATE_STRING ||
-       steps[1].kind != query::PREDICATE_CAPTURE || steps[1].value != capture.index { return false; }
+    if steps.len < 4 || steps[0].kind != query::PREDICATE_STRING || steps[1].kind != query::PREDICATE_CAPTURE { return false; }
     let name = query::string_value(q, steps[0].value);
-    if name != "eq?" && name != "any-of?" { return false; }
-    let start = sitter::node_start(capture.node) - origin;
-    let end = sitter::node_end(forest, capture.node) - origin;
-    for step, i in steps[2..] {
-        if step.kind == query::PREDICATE_DONE { return i > 0; }
-        if step.kind != query::PREDICATE_STRING { return false; }
-        if text_equals(start, end, query::string_value(q, step.value)) { return false; }
+    let any = name == "any-of?";
+    if name != "eq?" && !any { return false; }
+    var end = 2;
+    while end < steps.len && steps[end].kind == query::PREDICATE_STRING { end += 1; }
+    if end == 2 || end == steps.len || steps[end].kind != query::PREDICATE_DONE { return false; }
+    for &capture in captures {
+        if capture.index != steps[1].value { continue; }
+        if literal_matches(q, capture.node, steps[2..end]) == any { return !any; }
     }
-    false
+    any
 }
 
 struct Group { id: i64 = 0, count: i64 = 0 }
@@ -542,7 +553,7 @@ fn put_capture(capture: const query::Capture&, slot: i64) {
     number(node.position.bytes - origin);
     number(sitter::node_end(forest, node) - origin);
     string(sitter::node_type(forest, lang, node));
-    if by_capture(slot) { number(sitter::node_descendant_count(forest, node)); }
+    number(sitter::node_descendant_count(forest, node));
     if slot == RAINBOWS {
         let parent = sitter::node_parent(forest, lang, node);
         let missing = sitter::is_null(parent);

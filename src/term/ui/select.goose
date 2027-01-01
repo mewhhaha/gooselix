@@ -28,7 +28,7 @@ fn select_dialog(f: Frame&, message: const u8[:], options: const u8[:], selected
         plain_text(f,text,message,rows,f.base);
     }
     let menu_area = rect(x,bottom(box),width,menu_height);
-    menu_rows(f,menu_area,options,f.menu_columns,clamp(selected,0,f.menu_items.len-1),menu_border());
+    menu_rows(f,menu_area,options,f.menu_columns,clamp(selected,0,f.menu_items.len-1));
 }
 
 fn workspace_trust(f: Frame&, selected: i64) {

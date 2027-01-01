@@ -178,7 +178,19 @@ def cursors(s):
     accept(dict(label="foo", insertText="f($1)", insertTextFormat=2), "3/3 sels 3:4", "f(Z) a", "f(Z) b", "f(Z) c")
 
 
-CASES = (triggers, deletions, keys, preview, lists, inserted, cursors)
+def indented(s):
+    """Any white space before the word indents the lines after it. Tabs align to its width."""
+    d = Completions(s, "\n")
+    d.offer(dict(label="foo", insertText="a\nb\n\tc", insertTextFormat=2))
+    for space, tab in (("  ", "  "), ("\u3000", "  "), ("\u00a0 ", "  "), ("\f", "   ")):
+        d.write(f"{space}fo\n")
+        d.press("A" + C_X)
+        d.press(C_N + "\r" + ESC + ":w\r")
+        saved = (d.root / "main.probe").read_text()
+        assert saved == f"{space}a\n{space}b\n{space}{tab}c\n", ascii(saved)
+
+
+CASES = (triggers, deletions, keys, preview, lists, inserted, cursors, indented)
 
 
 def main():

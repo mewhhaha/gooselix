@@ -827,7 +827,7 @@ def main():
                         "serde_json",
                     ],
                 ),
-                compile_adapter(deps, tmp, "core_cases", CORE, ["helix_core"]),
+                compile_adapter(deps, tmp, "core_cases", CORE, ["helix_core", "helix_stdx"]),
             )
         for name, source in [
             ("workspace", cases()),

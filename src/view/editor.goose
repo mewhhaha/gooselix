@@ -24,6 +24,7 @@ import core.syntax.config;
 import core.auto_pairs;
 import loader.walk;
 import term.settings;
+import term.ui.annotations;
 import view.document;
 import view.workspace;
 import view.graphics;
@@ -93,7 +94,8 @@ struct SavePreparation {
     external: bool,
     manual: bool = false,
     background: bool,
-    started: bool = false,
+    chain: i64 = -1,
+    formatter: i64 = -1,
 }
 
 // The destination may be renamed again before the next service tick.
@@ -230,6 +232,7 @@ root struct Editor {
     prompt_top: i64 = 0,
     prompt_left: i64 = 0,
     prompt_wrap: i64 = 0,
+    prompt_virtual: i64 = 0,
     prompt_history: i64 = -1,
     prompt_register: bool = false, rename_register: i64 = -1,
     prompt_original: u8[>..] = [],
@@ -294,6 +297,7 @@ root struct Editor {
     popup: u8[>..] = [],
     popup_offset: i64 = 0,
     popup_over: bool = false,
+    popup_fresh: bool = false,
     question_page: i64 = 10,
     request: u8[>..] = [],
     request_arg: u8[>..] = [],
@@ -323,6 +327,7 @@ root struct Editor {
     alphabet: i64[>..] = [],
     label_first: i64 = -1,
     label_extend: bool = false,
+    label_origin: hx::Range = hx::Range { 0, 0 },
     syntax_stack: Expansion[>..] = [],
     syntax_ranges: hx::Range[>..] = [],
 }
@@ -477,7 +482,8 @@ fn new_buffer(e: Editor&, name: const u8[:], text: const u8[:], in_editor: bool 
         assert(id == 0 && e.doc < 0);
         e.doc = id;
     } else { store_text(e.docs[..],id,text); }
-    workspace_opened(e,id);
+    // Only Editor::open tells the hooks about a document.
+    if name.len > 0 { workspace_opened(e,id); }
     return id;
 }
 
@@ -800,6 +806,7 @@ fn apply(e: Editor&, t: hx::Transaction&) -> bool {
         hx::record(e.history,e.docs[e.doc].branch,active_text(e),e.ranges,e.primary,t);
         hx::finish_cancelled(e.history,e.docs[e.doc].branch);
         map_view_positions(e.tree,e.views,e.doc,active_text(e),t,before);
+        tui::map_annotations(e.doc,before,active_text(e),t);
         map_panes(e.views,e.tree.focus,e.doc,active_text(e),t,true);
         changed(e);
         svc::record_change(active_text(e),t);
@@ -811,6 +818,7 @@ fn apply(e: Editor&, t: hx::Transaction&) -> bool {
         ts::advance_document(before,e.docs[e.doc].revision,old_size,active_text(e).len,
                              t.edits[0].start,old_size-t.edits[t.edits.len-1].end);
         tui::advance_wraps(t.edits[0].start,before,e.docs[e.doc].revision);
+        tui::advance_annotations(e.doc,before,e.docs[e.doc].revision);
         finish_view_positions(e.tree,e.views,e.doc,active_text(e),e.docs[e.doc].revision);
         map_panes(e.views,e.tree.focus,e.doc,active_text(e),t,false);
     }
@@ -837,12 +845,14 @@ fn travel(e: Editor&, delta: i64, chronological: bool = false, by_time: bool = f
                     tail = min(tail,src.len-t.edits[t.edits.len-1].end);
                 }
                 map_view_positions(e.tree,e.views,e.doc,src,t,current);
+                tui::map_annotations(e.doc,current,src,t);
                 svc::record_change(src,t);
             } else {
                 // Keep one document event for the whole command, with the
                 // correct index and anchors at every intermediate revision.
                 let next = fresh_revision();
                 hx::update_lines(src,t,current,next);
+                tui::advance_annotations(e.doc,current,next);
                 current = next;
             }
             map_views(e.views,e.jumps,e.tree.focus,e.doc,src,t,before)
@@ -876,9 +886,6 @@ fn jump_to(e: Editor&, state: ViewState) {
 }
 
 fn jump(e: Editor&, delta: i64) -> bool {
-    // Backward may save the current selection. Forward only reads an
-    // existing entry, even when invoked by a custom Insert binding.
-    if delta < 0 { checkpoint(e); }
     let view = e.tree.focus;
     let index = next_jump(e.jumps[view],delta,view,e.doc,e.ranges,e.primary);
     if index < 0 { return false; }

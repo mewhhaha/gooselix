@@ -17,6 +17,7 @@ extern fn hx_tty(data: u8[:], fd: i64, request: i64) -> i64;
 extern fn hx_tty_open() -> i64;
 extern fn hx_signals(on: i64) -> i64;
 extern fn hx_suspend() -> i64;
+extern fn hx_session_leader() -> i64;
 extern fn hx_affinity() -> i64;
 extern fn hx_pid() -> i64;
 extern fn hx_euid() -> i64;

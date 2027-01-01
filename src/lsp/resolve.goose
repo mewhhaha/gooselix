@@ -105,7 +105,7 @@ fn resolved_preview(c: Connection, r: rpc::Request, value: json::WireNode?) {
 // again. Resolution can change the documentation without touching the
 // label, so both the menu revision and the resolved flag identify it.
 root struct CompletionDocumentation {
-    revision: i64 = -1, index: i64 = -1, resolved: bool = false,
+    revision: i64 = -1, index: i64 = -1, resolved: bool = false, shown: bool = false,
     text: u8[>..] = [],
 }
 var option_docs = CompletionDocumentation {};
@@ -120,7 +120,7 @@ fn completion_documentation(index: i64, out: u8[>..]&) -> bool {
     if option_docs.revision == menu.revision && option_docs.index == index && option_docs.resolved == item.resolved {
         preview_resolution(index, item);
         out.append(option_docs.text);
-        return option_docs.text.len > 0;
+        return option_docs.shown;
     }
     var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
@@ -128,22 +128,26 @@ fn completion_documentation(index: i64, out: u8[>..]&) -> bool {
     if err.len > 0 { return false; }
     if resolved_contents(value) { mark_resolved(index); }
     preview_resolution(index, menu_item(index));
-    let detail = rpc::string(value, "detail");
+    // An empty answer still opens the panel.
+    let detailed = rpc::nonnull(json::member(value, "detail"));
     let start = out.len;
-    if detail.len > 0 {
+    if detailed {
+        let detail = rpc::string(value, "detail");
         format(out, "\x60\x60\x60", buffer.language, "\n", detail, "\n\x60\x60\x60");
     }
     let doc .= json::member(value, "documentation");
+    let shown = detailed || rpc::nonnull(doc);
     if rpc::nonnull(doc) {
-        if out.len > start { out.append("\n\n"); }
+        if detailed { out.push('\n'); }
         lsp::markup(doc, out);
     }
     if out.len - start <= 262144 {
         option_docs.revision = menu.revision;
         option_docs.index = index;
         option_docs.resolved = menu_item(index).resolved;
+        option_docs.shown = shown;
         option_docs.text.clear();
         option_docs.text.append(out[start..]);
     }
-    out.len > start
+    shown
 }

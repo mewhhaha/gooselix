@@ -1,7 +1,11 @@
-"""A language server with fixed answers for the scenarios of frames.py."""
+"""A language server for the scenarios of frames.py.
+
+It gives the fixed answers below, or those of a JSON file named with --script.
+"""
 
 import json
 import sys
+import threading
 
 WARNING = "an error message that is long enough to go past the edge of the screen for sure, yes it does"
 DIAGNOSTICS = [
@@ -75,6 +79,13 @@ CONTROL = {
         symbol("al\tpha\nx", 12, 0, 0, 2, 0, children=[symbol("be\x01ta", 13, 1, 0, 1, 3)]), symbol("", 13, 3, 0, 3, 3)],
 }
 
+# Fields that are empty or left out, which is not the same.
+BARE = {
+    "textDocument/completion": [
+        {"label": "alone", "kind": 3, "documentation": ""}, {"label": "also", "kind": 6, "detail": ""},
+        {"label": "alas", "kind": 5}],
+}
+
 
 def send(message):
     body = json.dumps({"jsonrpc": "2.0", **message}).encode()
@@ -82,8 +93,13 @@ def send(message):
     sys.stdout.buffer.flush()
 
 
-def diagnostics(control):
-    if control:
+def diagnostics(mode):
+    if mode == "bare":
+        yield {"range": span(0, 0, 0, 5), "message": "no severity"}
+        yield {"range": span(0, 6, 0, 10), "severity": 4, "message": "a hint"}
+        yield {"range": span(2, 2, 2, 8), "message": "alone"}
+        return
+    if mode == "control":
         yield {"range": span(0, 0, 0, 5), "severity": 1, "message": "an\terror x\r\nsecond\tline\n\nthird",
                "source": "fra\tmes\nx", "code": "a\x01b\nc"}
         return
@@ -92,18 +108,57 @@ def diagnostics(control):
         yield {"range": span(*area), "severity": severity, "message": message, "source": "frames", "tags": tags}
 
 
+def scripted(source, script):
+    """Give the scripted answers, some of them late, and messages after a request.
+
+    An answer {"$turns": [...]} gives a different value each time, and
+    {"$after": ms, "$value": ...} waits.
+    """
+    turns = {}
+    while message := receive(source):
+        method = message.get("method")
+        uri = (message.get("params") or {}).get("textDocument", {}).get("uri", "")
+        turn = turns[method] = turns.get(method, -1) + 1
+        answer = script.get(method)
+        if isinstance(answer, dict) and "$turns" in answer:
+            answer = answer["$turns"][min(turn, len(answer["$turns"]) - 1)]
+        wait, value = 0, answer
+        if isinstance(answer, dict) and "$after" in answer:
+            wait, value = answer["$after"] / 1000, answer["$value"]
+        if method == "exit":
+            return
+        if method and "id" in message:
+            reply = value if isinstance(value, dict) and "error" in value else {"result": value}
+            threading.Timer(wait, send, [{"id": message["id"], **reply}]).start()
+        for push in script.get("then", {}).get(method, []):
+            send(json.loads(json.dumps(push).replace("$URI", uri)))
+
+
+def receive(source):
+    size = 0
+    while (line := source.readline()) != b"\r\n":
+        if not line:
+            return None
+        if line.lower().startswith(b"content-length"):
+            size = int(line.split(b":")[1])
+    return json.loads(source.read(size))
+
+
 def main():
     source = sys.stdin.buffer
-    control = "control" in sys.argv
-    answers = CONTROL if control else WIDE if "wide" in sys.argv else {}
-    while header := source.readline():
-        while (line := source.readline()) != b"\r\n":
-            header = line if line.lower().startswith(b"content-length") else header
-        message = json.loads(source.read(int(header.split(b":")[1])))
+    if "--script" in sys.argv:
+        scripted(source, json.load(open(sys.argv[2])))
+        return
+    # A scenario can also bring its answers in a file of its workspace.
+    mode = sys.argv[1] if len(sys.argv) > 1 else ""
+    answers = json.load(open(mode)) if mode.endswith(".json") else \
+        {"control": CONTROL, "wide": WIDE, "bare": BARE}.get(mode, {})
+    while message := receive(source):
         method = message.get("method")
         if method == "textDocument/didOpen":
             send({"method": "textDocument/publishDiagnostics", "params": {
-                "uri": message["params"]["textDocument"]["uri"], "diagnostics": list(diagnostics(control))}})
+                "uri": message["params"]["textDocument"]["uri"],
+                "diagnostics": answers.get("diagnostics", list(diagnostics(mode)))}})
         elif method in ANSWERS:
             send({"id": message["id"], "result": answers.get(method, ANSWERS[method])})
         elif method == "exit":

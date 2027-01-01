@@ -455,6 +455,8 @@ fn md_render_blocks(doc: Markdown&, theme: const Theme&, plan: const MarkdownBlo
     }
     if md_pending(doc,pending,false) { blank = false; }
     if blank && doc.text.len > 0 { doc.text.pop_n(1); }
+    // A block of code may consist of a single empty row.
+    if doc.text == "\n" { doc.measured_rows = 1; }
     if doc.text.len > 0 { doc.text.pop_n(1); }
 }
 
@@ -559,16 +561,17 @@ fn layout_markdown(f: Frame&, doc: Markdown&, body: const u8[:], width: i64,
         doc.spans.clear();
         doc.text.append(f.popup_text);
         doc.spans.append(f.popup_spans);
+        doc.measured_rows = f.popup_measured_rows;
         if width == f.popup_width {
             rows.clear();
             rows.append(f.popup_rows);
-            doc.measured_rows = f.popup_measured_rows;
             return f.popup_measure;
         }
     } else { render_markdown(f,doc,body,colors); }
     let _ = markdown_rows(doc.text,width,rows);
     let measure,estimated = text_required_size(doc.text,max(0,width));
-    let height = if ends_with(doc.text,"\n") { estimated+1 } else { estimated };
+    let height = if doc.text.len == 0 { doc.measured_rows }
+                 else if ends_with(doc.text,"\n") { estimated+1 } else { estimated };
     doc.measured_rows = height;
     if !doc.unfinished && body.len + doc.text.len + bytes_of(doc.spans).len + bytes_of(rows).len <= MAX_PAGE_BYTES {
         if !hit {

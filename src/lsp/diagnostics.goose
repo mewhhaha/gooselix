@@ -34,9 +34,7 @@ fn receive_diagnostics(c: Connection, uri: const u8[:], version: i64, namespace_
     let index = document_index(file);
     if index >= 0 && !documents[index].servers { return; }
     let active = file == buffer.path;
-    if version >= 0 {
-        if index >= 0 && version != documents[index].number { return; }
-    }
+    if version != diagnostic_batch::UNVERSIONED && index >= 0 && version != documents[index].number { return; }
     let persistent = if index >= 0 { stored(documents[index].persistent) } else { "" };
     report_arrived(file);
     if publish_prepared(c, file, identifier, items) { return; }
@@ -283,21 +281,14 @@ fn annotated(file: const u8[:]) -> bool {
     has.links || has.colors || has.inlays || has.highlights || has.diagnostics
 }
 
-fn map_diagnostic_bytes(file: const u8[:], old: const u8[:], text: const u8[:],
-                        edits: const diff::Change[:]) -> bool {
+fn move_annotations(file: const u8[:], old: const u8[:], t: const hx::Transaction&, length: i64) -> bool {
     let diagnostics .= diagnostic_records();
     let index = document_index(file);
     let has = annotations_of(file);
-    var changes: diff::Change[>..] = [];
-    if edits.len == 0 { diff::compare_ropes(old, text, changes); }
-    var t = hx::Transaction {};
-    for h in (if edits.len > 0 { edits } else { changes[..] }) {
-        hx::change(t, h.start, h.end, text[h.a..h.b]);
-    }
     if has.links { map_links(index, old, t); }
     if has.colors { map_colors(index, old, t); }
     if has.inlays { map_inlays(index, old, t); }
-    if has.highlights { map_highlights(index, old, t, text.len); }
+    if has.highlights { map_highlights(index, old, t, length); }
     if !has.diagnostics { return false; }
     mapped_revision++;
     var count = 0;
@@ -320,4 +311,25 @@ fn map_diagnostic_bytes(file: const u8[:], old: const u8[:], text: const u8[:],
     }
     diagnostics.entries.pop_n(diagnostics.entries.len - count);
     true
+}
+
+fn map_steps(file: const u8[:]) -> bool {
+    var mapped = false;
+    for step in edit_steps {
+        var t = hx::Transaction {};
+        for e in step_edits[step.first..step.past] { hx::change(t, e.start, e.end, step_data[e.a..e.b]); }
+        mapped = move_annotations(file, "", t, step.length);
+    }
+    mapped
+}
+
+fn map_diagnostic_bytes(file: const u8[:], old: const u8[:], text: const u8[:],
+                        edits: const diff::Change[:]) -> bool {
+    var changes: diff::Change[>..] = [];
+    if edits.len == 0 { diff::compare_ropes(old, text, changes); }
+    var t = hx::Transaction {};
+    for h in (if edits.len > 0 { edits } else { changes[..] }) {
+        hx::change(t, h.start, h.end, text[h.a..h.b]);
+    }
+    move_annotations(file, old, t, text.len)
 }

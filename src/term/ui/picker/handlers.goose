@@ -16,6 +16,7 @@ import core.syntax.query;
 import core.syntax.transport;
 import core.line_ending;
 import core.chars;
+import term.logging;
 
 const PREVIEW_HEADER = 64;
 const PREVIEW_DELAY = 75000000;
@@ -230,4 +231,10 @@ fn worker_highlights(request: const PreviewRequest&, text: const u8[:], name: co
     // steps through neighboring search results in the same file.
     return PreviewSyntax { parsed: true, first: first, past: past,
                            from_line: max(0,line-64), through_line: line+64, .. };
+}
+
+// DynamicQueryHandler::finish_debounce. An invalid pattern or a missing
+// directory leaves the list empty, and only the log tells why.
+fn query_failed(err: const u8[:]) {
+    hxlog::record(hxlog::INFO,"helix_term::ui::picker::handlers","Dynamic request failed: ",err);
 }

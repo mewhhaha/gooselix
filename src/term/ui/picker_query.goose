@@ -109,6 +109,15 @@ fn local_pattern(c: const Columns&, title: const u8[:], field: i64) -> const u8[
     column_pattern(c,field)
 }
 
+// Consume one space before the next field, preserving extra spaces.
+fn finish_field(parts: PatternPart[>..]&, values: u8[>..]&, text: u8[>..]&, field: i64&, primary: i64) {
+    let begin = values.len;
+    values.append(if ends_with(text," ") { text[..text.len-1] } else { text[..] });
+    parts.push(PatternPart { field: if field < 0 { primary } else { field }, start: begin, end: values.len });
+    text.clear();
+    field = -1;
+}
+
 fn parse_columns(title: const u8[:], input: const u8[:], result: Columns&, cursor: i64 = -1) {
     result.bytes.clear();
     result.active = -1;
@@ -116,46 +125,48 @@ fn parse_columns(title: const u8[:], input: const u8[:], result: Columns&, curso
     let fields = columns(title);
     let primary = primary_column(fields);
     var parts: PatternPart[>..] = [];
+    var ranges: PatternPart[>..] = [];
+    ranges.push(PatternPart { field: primary, start: 0, end: input.len });
+    var open = true;
     var values: u8[>..] = [];
-    var field = primary;
+    // A field without any text keeps its name for a later nameless one.
+    var field = -1;
     var escaped = false;
     var reading_field = false;
-    var first = 0;
-    let caret = if cursor < 0 { input.len } else { min(cursor,input.len) };
     var text: u8[>..] = [];
-    for i in input.len+1 {
-        let c = if i < input.len { input[i] } else { 0 };
-        if i < input.len && escaped {
+    for c,i in input {
+        if escaped {
             if c != '%' { text.push('\\'); }
             text.push(c);
             escaped = false;
         } else if c == '\\' { escaped = true; }
-        else if i == input.len || c == '%' {
-            if caret >= first && caret <= i { result.active = field; }
-            if text.len > 0 && (i < input.len || !reading_field) {
-                let column = if field < 0 { primary } else { field };
-                let begin = values.len;
-                // Consume one space before the next field, preserving extra spaces.
-                values.append(if ends_with(text," ") { text[..text.len-1] } else { text[..] });
-                parts.push(PatternPart { field: column, start: begin, end: values.len });
-                text.clear();
-            }
-            first = i+1;
-            field = -1;
+        else if c == '%' {
+            if text.len > 0 { finish_field(parts,values,text,field,primary); }
+            ranges[ranges.len-1].end = i;
+            open = false;
             reading_field = true;
         } else if reading_field && c == ' ' {
             text.clear();
             reading_field = false;
         } else {
             text.push(c);
-            if reading_field {
-                field = -1;
-                for id in fields {
-                    if starts_with(COLUMN_NAMES[id],text) &&
-                        (field < 0 || COLUMN_NAMES[field].len > COLUMN_NAMES[id].len) { field = id; }
-                }
+            if !reading_field { continue; }
+            field = -1;
+            for id in fields {
+                if starts_with(COLUMN_NAMES[id],text) &&
+                    (field < 0 || COLUMN_NAMES[field].len > COLUMN_NAMES[id].len) { field = id; }
             }
+            if open { ranges[ranges.len-1].field = field; }
+            else { ranges.push(PatternPart { field: field, start: i, end: input.len }); }
+            open = true;
         }
+    }
+    if text.len > 0 && !reading_field { finish_field(parts,values,text,field,primary); }
+    let caret = if cursor < 0 { input.len } else { min(cursor,input.len) };
+    for r in ranges {
+        if caret > r.end { continue; }
+        if caret >= r.start { result.active = r.field; }
+        break;
     }
     // Group repeated filters in encounter order and retain byte ranges for
     // every column, including fields that were absent from the query.

@@ -33,7 +33,6 @@ fn reset_tag_scan() {
     tag_walk.logical.clear();
     tag_walk.files_only.clear();
     tag_walk.listing.clear();
-    tag_walk.seen.clear();
     tag_walk.flattening = false;
     tag_walk.parent_pending = false;
     tag_rules.clear();
@@ -81,8 +80,7 @@ fn worker_query(pattern: const u8[:]) {
     // Retry that parser immediately for the next immutable snapshot.
     ts::parser_failures.clear();
     if !compile_tags(pattern) {
-        start_tag_packet('E');
-        tag_channel.packet.append("Failed to compile regex");
+        start_tag_packet('D');
         let _ = flush_tag_packet();
         return;
     }
@@ -210,7 +208,7 @@ fn poll_tag_worker() -> bool {
         if n == -11 { return false; }
         if n < 5 { failed = true; break; }
         if path::number(bytes[..], 0, 4) != tag_channel.token { continue; }
-        if bytes[4] == 'E' { status(bytes[5..n], event::Severity.Error); return true; }
+        if bytes[4] == 'E' { pick::query_failed(bytes[5..n]); return true; }
         if bytes[4] == 'D' && tag_channel.partial.len == 0 { return true; }
         if bytes[4] != 'R' || !receive_tag_rows(bytes[5..n]) { failed = true; break; }
     }

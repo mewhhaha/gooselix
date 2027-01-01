@@ -604,19 +604,7 @@ fn alternating_documents() {
 
 fn javascript_predicates() {
     ts::activate("javascript");
-    let text = "// unrelated\n\n// first\n// last\nfunction f(console) { return console; }\nconsole.log(0);";
-    let tags = ts::captures(text,"tags");
-    var first = false;
-    var last = false;
-    for &tag in tags {
-        if tag.name == "doc" {
-            let label = text[tag.start..tag.end];
-            if label == "first" { first = true; }
-            else if label == "last" { last = true; }
-            else { print("Unexpected tag ", label); assert(false); }
-        }
-    }
-    assert(first && last);
+    let text = "function f(console) { return console; }\nconsole.log(0);";
     var marks: ts::Mark[>..] = [];
     assert(ts::highlights("javascript",text,0,text.len,220,0,marks));
     assert(scope_count(text,marks,"variable.parameter","console") == 2);

@@ -6,6 +6,7 @@ import os;
 import core.syntax;
 import core.line_ending;
 import core.syntax.query;
+import core.syntax.query_check;
 import platform.process;
 import platform.worker;
 import platform.linux;
@@ -424,9 +425,14 @@ fn finish(p: Parser&, arrival: Arrival) -> bool {
     assemble(p.handle);
     let status = path::number(reply,0,4);
     if status == 0 {
+        let known = (p.loaded & flag) != 0;
         p.loaded |= flag;
         forget_failure(p,asked.source);
-        return true;
+        var error: u8[>..] = [];
+        if known || asked.slot == 0 || check_query(QUERIES[asked.slot],error) { return true; }
+        p.unavailable |= flag;
+        format(last_error,syntax::language_name(p.language),"/",QUERIES[asked.slot],".scm: ",error);
+        return false;
     }
     if status == 1 {
         // A timed-out tree would have to be reparsed for every query
