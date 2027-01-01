@@ -38,6 +38,7 @@ struct Diagnostic {
     unnecessary: bool = false, deprecated: bool = false, source_present: bool = false,
     path: Field = Field {}, message: Field = Field {}, source: Field = Field {},
     code: Field = Field {}, data: Field = Field {}, tags: Field = Field {},
+    column: i64 = 0, // as sent, even past the end of the line
 }
 
 root struct Diagnostics {
@@ -95,9 +96,12 @@ fn precedes(a: Diagnostic, b: Diagnostic, first: const u8[:], second: const u8[:
     left.len < right.len
 }
 
+// Helix first sorts a report by the position that the server sent.
 fn order_until(d: Diagnostics&, state: ordering::Order&, deadline_ns: i64) -> bool {
     let labels = d.data[..];
-    return ordering::stable_until(d.entries, state, deadline_ns) { a, b => precedes(a, b, labels, labels) };
+    return ordering::stable_until(d.entries, state, deadline_ns) { a, b =>
+        precedes(a, b, labels, labels) || (a.column < b.column && !precedes(b, a, labels, labels))
+    };
 }
 
 fn order(d: Diagnostics&) {

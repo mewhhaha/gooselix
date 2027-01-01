@@ -147,7 +147,9 @@ fn diagnostic_width(anchor: i64, width: i64, max_start: i64, c: InlineDiagnostic
 fn diagnostic_lines(parts: TextLine[>..]&, message: const u8[:], room: i64,
                     max_wrap: i64, measure: bool = false) -> i64 {
     let maximum = min(max_wrap,room/4);
-    var lines = 0;
+    // An empty message still takes a row.
+    if message.len == 0 && !measure { parts.push(TextLine { .. }); }
+    var lines = if message.len == 0 { 1 } else { 0 };
     var first = 0;
     while first < message.len {
         let end = hx::line_end(message,first);
@@ -192,7 +194,7 @@ fn measure_diagnostic_row(layout: DiagnosticLayout&, entries: const Diagnostic[:
         let id = index;
         index += 1;
         let d = entries[id];
-        if d.start < row.start || d.message_start == d.message_end { continue; }
+        if d.start < row.start { continue; }
         // Count real and virtual columns separately. An inlay (including
         // a color swatch) at the same byte precedes the source anchor.
         while p < d.start && p < row.line_end && col < left+width {
@@ -217,7 +219,6 @@ fn measure_diagnostic_row(layout: DiagnosticLayout&, entries: const Diagnostic[:
         }
         if count >= c.max_diagnostics { continue; }
         let message = trim(labels[d.message_start..d.message_end]);
-        if message.len == 0 { continue; }
         let at = min(anchor,layout.max_start)+c.prefix_len+1;
         let first = layout.parts.len;
         let room = diagnostic_width(at,width,layout.max_start,c);

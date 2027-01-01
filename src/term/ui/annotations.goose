@@ -89,6 +89,9 @@ fn touch_annotations(vp: const Viewport&, cursor: i64, expanded: bool) {
     entry.expanded = expanded;
 }
 
+// Past every filter, so a diagnostic with this severity shows no message.
+const REMOVED = 5;
+
 // Document::apply moves diagnostics and hints with the text, and the view
 // follows the cursor before the services send them for the next frame.
 fn map_annotations(doc: i64, revision: i64, text: const u8[:], t: const hx::Transaction&) {
@@ -106,7 +109,7 @@ fn map_annotations(doc: i64, revision: i64, text: const u8[:], t: const hx::Tran
             note.end = hx::map_endpoint(text,t,right,note.end,hx::Assoc.Before);
             // Deleting the whole range also removes its message.
             if empty { note.end = note.start; }
-            else if note.start >= note.end { note.message_end = note.message_start; }
+            else if note.start >= note.end { note.severity = REMOVED; }
         }
         if entry.hints > 0 {
             pane_notes.clock += 1;

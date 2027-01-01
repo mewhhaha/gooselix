@@ -612,4 +612,7 @@ clipboard-provider.custom.paste-primary = { command = "tee", args = ["prim"] }
         b":o gone\r", b"ix\x1b", b":w\r", b":w! \r", b":o d\r", b":o b.txt\r",
         b":sh python3 -c \"import os;os.remove('b.txt');os.mkdir('b.txt')\"\r", b":reload\r", b":w\r",
         files={"a.txt": b"x\n", "b.txt": b"y\n", "d/c.txt": b"z\n"}, links={"gone": "no/where"}, size=(10, 90)),
+    "diagnostics through changes of several steps": served(
+        b"c", b"z", ESC, b":earlier 2\r", b"4jr\r", b"xd", b":earlier 3\r", b":later 9\r", size=(18, 120),
+        files={"a.fk": b"\n" + SERVED["a.fk"]}),
 }

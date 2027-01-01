@@ -53,7 +53,7 @@ fn append_diagnostic(item: json::WireNode?, doc: Document, batch: DiagnosticBatc
         start: a, end: b, line: range.start.line, last_line: range.end.line,
         starts_at_word: a != b && hx::char_is_word(hx::char_at(doc.text, a)),
         ends_at_word: a != b && hx::char_is_word(hx::char_before(doc.text, b)),
-        zero_width: a == b,
+        zero_width: a == b, column: range.start.character,
         level: if level >= 1 && level <= 4 { level } else { 2 },
         level_present: level >= 1 && level <= 4,
         server: batch.server, identifier: batch.identifier, source_present: present, path: batch.path,
