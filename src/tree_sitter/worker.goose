@@ -372,7 +372,9 @@ fn open_window(root: sitter::Node, node: sitter::Node, at: i64, limit: i64, pare
         first = pivot - limit;
     }
     let last = if pivot + limit + 2 < count { pivot + limit } else { count - 1 };
-    for _ in first..pivot { if !sitter::cursor_previous_sibling(forest, lang, walker) { full = true; break; } }
+    if first < pivot && !(sitter::cursor_parent(forest, lang, walker) && sitter::cursor_child(forest, lang, walker, first)) {
+        full = true;
+    }
     return Window { parent: parent, left: last - first, tail: last + 1 < count }, extra;
 }
 
@@ -398,9 +400,9 @@ fn enter_range(node: sitter::Node, first: i64, past: i64) -> bool {
     if start > past { return false; }
     if sitter::node_end(forest, node) < first { return sitter::cursor_last_child(forest, lang, walker); }
     if start >= first { return sitter::cursor_first_child(forest, lang, walker); }
-    if sitter::cursor_first_child_for(forest, lang, walker, first - 1) >= 0 {
-        let _ = sitter::cursor_previous_sibling(forest, lang, walker);
-        return true;
+    let found = sitter::cursor_first_child_for(forest, lang, walker, first - 1);
+    if found >= 0 {
+        return found == 0 || (sitter::cursor_parent(forest, lang, walker) && sitter::cursor_child(forest, lang, walker, found - 1));
     }
     if !sitter::cursor_last_child(forest, lang, walker) { return false; }
     if sitter::node_end(forest, sitter::cursor_node(forest, lang, walker)) < first { return true; }
