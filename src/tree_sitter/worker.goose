@@ -772,13 +772,17 @@ fn receive_query(slot: i64, size: i64) -> i64, bool {
     if size > MAX_REPLY { return 0, false; }
     var source: u8[>..] = [];
     if !receive_bytes(source, size) { return 0, false; }
-    let key = query::cache_key(grammar_file, source);
+    // Queries that only inherit others differ in the empty lines before them.
+    var blank = 0;
+    while blank < source.len && source[blank] == '\n' { blank += 1; }
+    let text = source[blank..];
+    let key = query::cache_key(grammar_file, text);
     if grammar_file.len == 0 || !query::restore(builder, key) {
-        let error, offset = query::compile(builder, lang, source);
+        let error, offset = query::compile(builder, lang, text);
         if error != 0 {
             queries.present[slot] = false;
             number(error);
-            number(offset);
+            number(offset + blank);
             return BAD_QUERY, true;
         }
         if grammar_file.len > 0 { unsaved = key; }
