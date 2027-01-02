@@ -5,7 +5,7 @@ import tempfile
 import subprocess
 import sys
 
-EXE = Path(os.environ["GOOSELIX_TEST_BIN"]).resolve()
+EXE = Path(os.environ["GOOSE_HELIX_TEST_BIN"]).resolve()
 MIB = 1024 * 1024
 
 
@@ -493,7 +493,7 @@ def run(root):
 
 
 if __name__ == "__main__":
-    with tempfile.TemporaryDirectory(prefix="gooselix-limits-") as work:
+    with tempfile.TemporaryDirectory(prefix="goose-helix-limits-") as work:
         run(Path(work))
         counted_edits(Path(work))
         interactive_edits(Path(work))

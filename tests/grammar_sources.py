@@ -79,7 +79,7 @@ def compare(case, goose, rust, env):
         return expected.count(b"\n"), "exact"
 
     delta = list(difflib.unified_diff(expected.decode().splitlines(), actual.decode().splitlines(),
-                                      "Helix", "Gooselix", lineterm="", n=1))
+                                      "Helix", "goose-helix", lineterm="", n=1))
     # A predicate in the pinned Tree-house bindings can give a different
     # result when a token straddles a Ropey chunk. Report this separately
     # only if Goose is unchanged and Rust reproduces it with added blank lines.
@@ -124,7 +124,7 @@ def main():
     with tempfile.TemporaryDirectory() as temp:
         (Path(temp) / "grammars").symlink_to(runtime / "grammars", target_is_directory=True)
         (Path(temp) / "queries").symlink_to(ROOT / "runtime/queries", target_is_directory=True)
-        env = dict(PATH=os.environ["PATH"], HOME=temp, HELIX_RUNTIME=temp, GOOSELIX_RUNTIME=temp)
+        env = dict(PATH=os.environ["PATH"], HOME=temp, HELIX_RUNTIME=temp, GOOSE_HELIX_RUNTIME=temp)
         with ThreadPoolExecutor(args.jobs) as pool:
             for i, (n, status) in enumerate(pool.map(lambda case: compare(case, goose, rust, env), cases), 1):
                 spans += n

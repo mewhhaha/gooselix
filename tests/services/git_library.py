@@ -149,7 +149,7 @@ fn filters(dir: &str, input: &str, out: &mut Vec<u8>) -> Result<(), Failure> {
             }
             Err(e) => {
                 write!(out, "error {e}")?;
-                // hx review shows the cause as well.
+                // gx review shows the cause as well.
                 if let Some(cause) = e.source().filter(|_| e.to_string().starts_with("Input was not")) {
                     write!(out, ": {cause}")?;
                 }

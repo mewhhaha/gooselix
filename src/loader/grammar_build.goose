@@ -93,7 +93,7 @@ fn fetch(source: const Source&, dir: const u8[:], problem: u8[>..]&) -> u8 {
 
 fn temporary(name: const u8[:]) -> u8[>..] {
     var tmp: u8[>..] = [];
-    format(tmp, path::parent(name), "/.gooselix-", unix::hx_pid(), ".", clock_ns(), ".tmp");
+    format(tmp, path::parent(name), "/.goose-helix-", unix::hx_pid(), ".", clock_ns(), ".tmp");
     tmp
 }
 
@@ -151,7 +151,7 @@ fn usable(name: const u8[:], dir: u8[>..]&, problem: u8[>..]&) -> bool {
     else { return true; }
     debug::quoted(problem, name);
     if starts_with(problem, "Directory") { problem.append(" is empty"); }
-    problem.append(". Did you use 'hx --grammar fetch'?");
+    problem.append(". Did you use 'gx --grammar fetch'?");
     false
 }
 
@@ -170,7 +170,7 @@ fn build(source: const Source&, dir: const u8[:], dest: const u8[:], problem: u8
     // A valid filename may leave no room for a lock suffix or the temporary
     // filename used for atomic stamp replacement.
     if source.name.len > 192 {
-        format(base, dest, "/.gooselix-");
+        format(base, dest, "/.goose-helix-");
         wrt::sha256_hex(source.name, base);
     } else { base.append(output); }
     var inputs = Inputs {};
@@ -338,7 +338,7 @@ fn describe_failures(plan: const Plan&, results: const Outcomes&) -> i64 {
 fn choose(action: const u8[:], plan: const Plan&, languages: const u8[:], chosen: i64[>..]&, err: u8[>..]&) -> bool {
     var filter: u8[>..] = [];
     if languages.len > 0 { filter.append(languages); }
-    else { let _ = env("GOOSELIX_GRAMMARS", filter); }
+    else { let _ = env("GOOSE_HELIX_GRAMMARS", filter); }
     for item in split(filter, ',') {
         if trim(item).len == 0 { continue; }
         var found = false;
@@ -356,9 +356,9 @@ fn run(action: const u8[:], languages: const u8[:], strict: bool, err: u8[>..]&)
     var dir: u8[>..] = [];
     var jobs = 4;
     var setting: u8[>..] = [];
-    if env("GOOSELIX_GRAMMAR_JOBS", setting) && setting.len > 0 {
+    if env("GOOSE_HELIX_GRAMMAR_JOBS", setting) && setting.len > 0 {
         let n, ok = parse_int(setting, 10);
-        if !ok || n < 1 || n > 32 { err.append("Expected GOOSELIX_GRAMMAR_JOBS between 1 and 32"); return false; }
+        if !ok || n < 1 || n > 32 { err.append("Expected GOOSE_HELIX_GRAMMAR_JOBS between 1 and 32"); return false; }
         jobs = n;
     }
     var git: u8[>..] = [];

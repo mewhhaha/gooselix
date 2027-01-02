@@ -269,7 +269,7 @@ def check(name, binary, reference):
             want = canonical(refprofile(expected[i]))
             if value != want:
                 raise AssertionError(
-                    f"{name} case {i} {tag} {case!r}\nHelix {want.decode()}\nGooselix {value.decode()}"
+                    f"{name} case {i} {tag} {case!r}\nHelix {want.decode()}\ngoose-helix {value.decode()}"
                 )
         digest.update(request)
         digest.update(value + b"\n")

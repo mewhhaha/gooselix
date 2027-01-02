@@ -336,7 +336,7 @@ fn finish_shutdown() {
 fn initialize() -> bool {
     session().stage = Stage.Initializing;
     var params: u8[>..] = [];
-    params.append("{\"clientID\":\"hx\",\"clientName\":\"gooselix\",\"adapterID\":");
+    params.append("{\"clientID\":\"hx\",\"clientName\":\"goose-helix\",\"adapterID\":");
     json::format_string(params, svc_pool::bytes(session().name));
     params.append(",\"locale\":\"en-us\",\"linesStartAt1\":true,\"columnsStartAt1\":true,");
     params.append("\"pathFormat\":\"path\",\"supportsVariableType\":true,\"supportsVariablePaging\":false,");

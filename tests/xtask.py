@@ -5,8 +5,8 @@ import subprocess
 import tempfile
 import unittest
 
-BINARY = Path(os.environ.get("GOOSELIX_XTASK", "build/xtask")).absolute()
-RUNTIME = os.environ.get("GOOSELIX_TEST_GRAMMAR_RUNTIME")
+BINARY = Path(os.environ.get("GOOSE_HELIX_XTASK", "build/xtask")).absolute()
+RUNTIME = os.environ.get("GOOSE_HELIX_TEST_GRAMMAR_RUNTIME")
 
 
 class Maintenance(unittest.TestCase):
@@ -22,7 +22,7 @@ class Maintenance(unittest.TestCase):
     def invoke(self, *args, rc=0, native=False):
         env = dict(PATH=os.environ["PATH"], HOME=str(self.root))
         if native:
-            env["GOOSELIX_RUNTIME"] = RUNTIME
+            env["GOOSE_HELIX_RUNTIME"] = RUNTIME
         p = subprocess.run([BINARY, "--allow-files", "/", "--allow-env", "*", "--", *args],
                            env=env, cwd=self.root, timeout=20, text=True, capture_output=True)
         self.assertEqual(p.returncode, rc, (args, p.stderr, p.stdout[:300]))

@@ -11,7 +11,7 @@ import traceback
 from peer import read, write
 
 ROOT = Path(__file__).resolve().parents[2]
-SERVICES = Path(os.environ.get("GOOSELIX_TEST_SERVICES", ROOT / "build/test_services")).absolute()
+SERVICES = Path(os.environ.get("GOOSE_HELIX_TEST_SERVICES", ROOT / "build/test_services")).absolute()
 
 
 def server(log):
@@ -21,8 +21,8 @@ def server(log):
     expected = None
     if not first:
         assert sys.argv[1:] == ["--server", "", "two words", ""]
-        assert os.environ["GOOSELIX_TEST.SCOPE"] == "new"
-        assert "GOOSELIX_TEST_OLD" not in os.environ
+        assert os.environ["GOOSE_HELIX_TEST.SCOPE"] == "new"
+        assert "GOOSE_HELIX_TEST_OLD" not in os.environ
         expected = {"a.b": 64, "a": {"b": "new"}, "flags": [False, 1.5, None, "1979-05-27"],
                     "plugins": [{"name": "alpha"}, {"name": "beta"}]}
 
@@ -123,11 +123,11 @@ environment = {{TEST_NAME = 'First'}}
 command = {json.dumps(sys.executable)}
 args = ["-B", {json.dumps(str(Path(__file__).resolve()))}, "--server"]
 [language-server.second.environment]
-GOOSELIX_TEST_OLD = 'old'
+GOOSE_HELIX_TEST_OLD = 'old'
 [language-server.second.config]
 old = true
 """)
-        other = root / "gooselix" / "languages.toml"
+        other = root / "goose-helix" / "languages.toml"
         other.parent.mkdir()
         # The command is inherited, while environment, args and config
         # are each replaced in full by the second layer.
@@ -136,7 +136,7 @@ old = true
 args = ["-B", {json.dumps(str(Path(__file__).resolve()))}, "--server", "", "two words", ""]
 [language-server.second.environment]
 TEST_NAME = "Second"
-"GOOSELIX_TEST.SCOPE" = "new"
+"GOOSE_HELIX_TEST.SCOPE" = "new"
 [language-server.second.config]
 "a.b" = 0x40
 a.b = "new"
@@ -146,8 +146,8 @@ name = "alpha"
 [[language-server.second.config.plugins]]
 name = "beta"
 """)
-        env = dict(os.environ, XDG_CONFIG_HOME=directory, GOOSELIX_TEST_PAIR=directory)
-        env.pop("GOOSELIX_LSP", None)
+        env = dict(os.environ, XDG_CONFIG_HOME=directory, GOOSE_HELIX_TEST_PAIR=directory)
+        env.pop("GOOSE_HELIX_LSP", None)
         result = subprocess.run([SERVICES, "--allow-files", "/",
                                  "--allow-env", "*", "--"], cwd=ROOT, env=env, timeout=15)
         for name, count in (("First", 1), ("Second", 2)):

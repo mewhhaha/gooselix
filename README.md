@@ -1,6 +1,6 @@
-# Gooselix
+# goose-helix
 
-Gooselix is a Linux terminal editor written in [Goose](https://github.com/mewhhaha/goose-to-wasm). It ports [mewhhaha/helix at a4148d28](https://github.com/mewhhaha/helix/tree/a4148d280a6f63b36356db23088f70e09a43a406), including selection-first editing, split views, the fork’s local review threads, CSS color swatches, and cursor animation.
+goose-helix is a Linux terminal editor written in [Goose](https://github.com/mewhhaha/goose-to-wasm). It ports [mewhhaha/helix at a4148d28](https://github.com/mewhhaha/helix/tree/a4148d280a6f63b36356db23088f70e09a43a406), including selection-first editing, split views, the fork’s local review threads, CSS color swatches, and cursor animation.
 
 ## Get started
 
@@ -9,18 +9,18 @@ On Linux x86-64, install GNU Make, curl and tar. From the repository root, run
 ```sh
 make bootstrap
 make -j2
-build/hx --tutor
+build/gx --tutor
 ```
 
 `make bootstrap` downloads checksum-pinned releases of `goosew` and [`wtime-aot`](https://github.com/mewhhaha/wtime) into `.tools/`. Skip it if both tools are already on your PATH. Normal builds and tests use the checked-in Goose sources and runtime data. Cargo is only needed for optional comparisons against the original editor.
 
-The build compiles the editor and its Linux host to memory64 WebAssembly, then uses wtime to link a standalone ELF. `build/gooselix` is the whole editor, and `build/hx` links to it. It has the caller’s permissions. Shell commands, formatters, language servers and debug adapters run as the current user.
+The build compiles the editor and its Linux host to memory64 WebAssembly, then uses wtime to link a standalone ELF. `build/gx` is the whole editor. It has the caller’s permissions. Shell commands, formatters, language servers and debug adapters run as the current user.
 
 ```sh
-build/gooselix src/main.goose:20:3
-build/hx --vsplit src/view/editor.goose src/core/history.goose
-build/hx --health rust
-build/hx review --help
+build/gx src/main.goose:20:3
+build/gx --vsplit src/view/editor.goose src/core/history.goose
+build/gx --health rust
+build/gx review --help
 ```
 
 Press `i` to insert text, `Esc` to return to normal mode, and `:wq` followed by Enter to save and exit. `Space` then `f` opens the file picker. `Space` then `?` opens the command palette.
@@ -29,11 +29,11 @@ Use `Space` then `/` to search the current working directory, including unsaved 
 
 Give `:open`, `:vsplit` or `:hsplit` a directory to open its file picker. Press Enter to open the result using the requested layout. For a file, append a line and column as in `:open src/main.goose:20:3`.
 
-Run `make install` for `~/.local/bin/gooselix`. Override `PREFIX` or `DESTDIR` to stage it elsewhere. The install leaves an existing `hx` command alone. On x86-64, `make ARCH=aarch64` cross-compiles into `build/aarch64/`.
+Run `make install` for `~/.local/bin/gx`. Override `PREFIX` or `DESTDIR` to stage it elsewhere. The install leaves an existing `hx` command alone. On x86-64, `make ARCH=aarch64` cross-compiles into `build/aarch64/`.
 
 ### Optimized builds
 
-Run `make native` to build `build/native/hx` with wtime's native CPU setting. Use `make pgo` to train the editor on editing, search, completion and picker workloads in three terminal configurations. The [profile-guided build](docs/porting.md#profile-guided-builds) produces `build/pgo/hx`. Run `make test-pgo` to test that binary and `make install-pgo` to install it as `gooselix`.
+Run `make native` to build `build/native/gx` with wtime's native CPU setting. Use `make pgo` to train the editor on editing, search, completion and picker workloads in three terminal configurations. The [profile-guided build](docs/porting.md#profile-guided-builds) produces `build/pgo/gx`. Run `make test-pgo` to test that binary and `make install-pgo` to install it as `gx`.
 
 ### Reference tables
 
@@ -51,30 +51,30 @@ Press Tab in the command prompt to complete a command, flag, option, language or
 
 Use `:show-clipboard-provider` to check clipboard support. Configure `editor.clipboard-provider` to use a platform tool, a custom copy/paste command, `"termcode"` for OSC 52 copying or `"none"` for internal registers. Terminal control sequences are disabled in headless mode.
 
-To override the built-in languages, add a `languages.toml` file under `$XDG_CONFIG_HOME/helix/` or `~/.config/helix/`. Gooselix merges entries by name, then applies `gooselix/languages.toml` under the same configuration root and the trusted project's `.helix/languages.toml`. Use `:config-reload` to apply changes to open buffers. Overrides include extensions, path globs, shebangs, indentation, comment tokens, auto-pairs, text width, soft wrapping, rulers, word completion, external formatters, grammar aliases and language servers.
+To override the built-in languages, add a `languages.toml` file under `$XDG_CONFIG_HOME/helix/` or `~/.config/helix/`. goose-helix merges entries by name, then applies `goose-helix/languages.toml` under the same configuration root and the trusted project's `.helix/languages.toml`. Use `:config-reload` to apply changes to open buffers. Overrides include extensions, path globs, shebangs, indentation, comment tokens, auto-pairs, text width, soft wrapping, rulers, word completion, external formatters, grammar aliases and language servers.
 
-The distribution includes the fork’s language definitions, themes, Tree-sitter queries and tutor. Both `hx --tutor` and `:tutor` look for a file named `tutor` in the runtime directories before using the bundled copy. The lesson opens in a scratch buffer. Use `:write my-lesson.txt` to keep your edits.
+The distribution includes the fork’s language definitions, themes, Tree-sitter queries and tutor. Both `gx --tutor` and `:tutor` look for a file named `tutor` in the runtime directories before using the bundled copy. The lesson opens in a scratch buffer. Use `:write my-lesson.txt` to keep your edits.
 
 For structural syntax features, fetch and compile the grammars you use. Fetching requires Git. The editor compiles grammars itself, without a C toolchain.
 
 ```sh
-export GOOSELIX_GRAMMARS=rust,python,html,javascript
-build/hx -g fetch
-build/hx -g build
+export GOOSE_HELIX_GRAMMARS=rust,python,html,javascript
+build/gx -g fetch
+build/gx -g build
 ```
 
 Use `--strict` with either grammar command to fail the command if any grammar fails. A checkout of another revision is removed and fetched again, including your own changes to it. These commands skip a project's `.helix/languages.toml` unless its current contents have been approved with `:workspace-trust`.
 
-The default grammar directory is under `$XDG_CONFIG_HOME/gooselix/runtime` (normally `~/.config/gooselix/runtime`). Set `GOOSELIX_RUNTIME` to choose another location. `HELIX_RUNTIME` is the secondary installation override. The editor can [combine runtime files](docs/terminal.md#optional-grammars) from multiple locations, including your Helix configuration directory. Omitting the filter selects the grammar set in `languages.toml`. The Tree-sitter parser and query engine are ported to Goose and run in separate worker processes. Without the grammar of a file the editor colors it with a simple lexer, and commands for syntax nodes, symbols and text objects have nothing to work on, as in Helix.
+The default grammar directory is under `$XDG_CONFIG_HOME/goose-helix/runtime` (normally `~/.config/goose-helix/runtime`). Set `GOOSE_HELIX_RUNTIME` to choose another location. `HELIX_RUNTIME` is the secondary installation override. A `gooselix` configuration directory or `GOOSELIX_RUNTIME` from before the editor was renamed still works as long as there is no `goose-helix` directory. The editor can [combine runtime files](docs/terminal.md#optional-grammars) from multiple locations, including your Helix configuration directory. Omitting the filter selects the grammar set in `languages.toml`. The Tree-sitter parser and query engine are ported to Goose and run in separate worker processes. Without the grammar of a file the editor colors it with a simple lexer, and commands for syntax nodes, symbols and text objects have nothing to work on, as in Helix.
 
 ## Noninteractive editing
 
 `--keys` runs the same command dispatcher as the terminal. The default output is the final buffer. `--json` also reports directed selections as zero-based UTF-8 byte gaps, the primary index, mode, path, status, and modification state.
 
 ```sh
-printf 'red red\n' | build/hx --keys '%sred<ret>cblue<esc>'
-build/hx --json --keys 'ggw' src/main.goose
-build/hx --strict --keys 'iHello<esc>:wq<ret>' greeting.txt
+printf 'red red\n' | build/gx --keys '%sred<ret>cblue<esc>'
+build/gx --json --keys 'ggw' src/main.goose
+build/gx --strict --keys 'iHello<esc>:wq<ret>' greeting.txt
 ```
 
 Use `:w --no-format` or `:w --no-code-actions` to skip that part of saving. For a rename in the current directory, use `:mv ./new-name`. The fork checks the supplied parent directory, so a bare filename has an empty parent. `:mv!` also creates missing parent directories. Both commands can replace a destination file.

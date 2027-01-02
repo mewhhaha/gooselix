@@ -3,7 +3,7 @@
 
 Ropey keeps a text of 1,088 bytes in two chunks of 544. The predicates
 `#eq?` and `#any-of?` of tree-house-bindings compare a wrong part of a token
-that lies in both chunks. Gooselix always compares the whole token.
+that lies in both chunks. goose-helix always compares the whole token.
 reference_spans.txt has the cases known from tests/grammar_sources.py, with
 the spans that Helix gives if the token is in one chunk. Further cases there
 do not depend on chunks and mark no token.
@@ -140,7 +140,7 @@ def main():
         (Path(root) / "grammars").symlink_to(grammars, target_is_directory=True)
         (Path(root) / "queries").symlink_to(ROOT / "runtime/queries", target_is_directory=True)
         env = dict(PATH=os.environ["PATH"], HOME=root, LANG="C.UTF-8", TERM="xterm-256color",
-                   HELIX_RUNTIME=root, GOOSELIX_RUNTIME=root)
+                   HELIX_RUNTIME=root, GOOSE_HELIX_RUNTIME=root)
         with ThreadPoolExecutor(2) as pool:
             list(pool.map(lambda case: check_files(case, goose, rust, env), chosen))
         moved = [case for case in chosen if case.size > 0]

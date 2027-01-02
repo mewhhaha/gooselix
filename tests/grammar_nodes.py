@@ -82,7 +82,7 @@ def main():
         ["make", "build/test_core_indent", "build/test_core_syntax", "build/test_core_inspect"],
         cwd=ROOT, check=True,
     )
-    env = dict(os.environ, GOOSELIX_RUNTIME=str(runtime))
+    env = dict(os.environ, GOOSE_HELIX_RUNTIME=str(runtime))
     sources = INJECTED + JSDOC + HCL
     batch = fixtures(sources)
     count = core_syntax.check(

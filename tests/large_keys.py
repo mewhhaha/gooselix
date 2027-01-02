@@ -1,4 +1,4 @@
-"""Time single keys in very large files, in Gooselix and in Helix.
+"""Time single keys in very large files, in goose-helix and in Helix.
 
 Both editors get the same keys on the same file. A time ends with the frame
 that shows the result in the status line, so it includes everything that the
@@ -156,7 +156,7 @@ def session(binary, root, name, size, lines, env, count):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--editor", type=Path, nargs="+", default=[ROOT / "build/hx"])
+    parser.add_argument("--editor", type=Path, nargs="+", default=[ROOT / "build/gx"])
     parser.add_argument("--size-mib", nargs="+", type=int, default=[8, 32])
     parser.add_argument("--keys", type=int, default=12)
     parser.add_argument("--rounds", type=int, default=1)
@@ -166,8 +166,8 @@ def main():
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
         env = dict(PATH="/usr/bin:/bin", TERM="xterm-256color", COLORTERM="truecolor", LANG="C.UTF-8", HOME=work,
-                   XDG_CONFIG_HOME=work, XDG_CACHE_HOME=work, XDG_DATA_HOME=work, GOOSELIX_LSP="", COLORS="0",
-                   GOOSELIX_RUNTIME=str(root / "runtime"), HELIX_RUNTIME=str(root / "runtime"))
+                   XDG_CONFIG_HOME=work, XDG_CACHE_HOME=work, XDG_DATA_HOME=work, GOOSE_HELIX_LSP="", COLORS="0",
+                   GOOSE_HELIX_RUNTIME=str(root / "runtime"), HELIX_RUNTIME=str(root / "runtime"))
         (root / "config.toml").write_text(CONFIG % ("" if args.words else QUIET))
         for size in args.size_mib:
             table = {}

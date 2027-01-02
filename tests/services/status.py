@@ -15,7 +15,7 @@ import tempfile
 from review import Repo
 
 ROOT = Path(__file__).resolve().parents[2]
-SERVICES = Path(os.environ.get("GOOSELIX_TEST_SERVICES", ROOT / "build/test_services")).resolve()
+SERVICES = Path(os.environ.get("GOOSE_HELIX_TEST_SERVICES", ROOT / "build/test_services")).resolve()
 REFERENCE = r"""
 use helix_event::TaskController;
 use helix_vcs::DiffProviderRegistry;

@@ -163,7 +163,7 @@ def bench(editor, root, size, place, count, runtime=None, lexical=False, length=
     filename = "large.py" if python else "large.txt"
     env = dict(PATH="/usr/bin:/bin", TERM="xterm-256color", LANG="C.UTF-8", HOME=str(root),
                XDG_CONFIG_HOME=str(root), XDG_CACHE_HOME=str(root), XDG_DATA_HOME=str(root),
-               GOOSELIX_LSP="", GOOSELIX_RUNTIME=str(runtime or root / "runtime"))
+               GOOSE_HELIX_LSP="", GOOSE_HELIX_RUNTIME=str(runtime or root / "runtime"))
     master, slave = pty.openpty()
     process = None
     try:
@@ -297,7 +297,7 @@ def main():
     parser.add_argument("--size-mib", nargs="+", type=int)
     parser.add_argument("--samples", type=int, default=13)
     parser.add_argument("--editor", type=Path, default=Path(os.environ.get(
-        "GOOSELIX_TEST_BIN", ROOT / "build/hx")))
+        "GOOSE_HELIX_TEST_BIN", ROOT / "build/gx")))
     syntax = parser.add_mutually_exclusive_group()
     syntax.add_argument("--grammar-runtime", type=Path,
                         help="Measure incremental parsing with an installed Python grammar")

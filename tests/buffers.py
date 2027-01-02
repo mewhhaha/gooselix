@@ -12,7 +12,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-EXE = Path(os.environ.get("GOOSELIX_TEST_BIN", ROOT / "build/hx")).absolute()
+EXE = Path(os.environ.get("GOOSE_HELIX_TEST_BIN", ROOT / "build/gx")).absolute()
 sys.path.insert(0, str(ROOT / "scripts"))
 import differential
 
@@ -31,8 +31,8 @@ use termina::event::{Event, KeyEvent};
 async fn buffers() -> anyhow::Result<()> {
     helix_loader::initialize_config_file(None);
     helix_loader::initialize_log_file(None);
-    let source = std::fs::File::open(std::env::var("GOOSELIX_INPUT")?)?;
-    let mut output = std::fs::File::create(std::env::var("GOOSELIX_OUTPUT")?)?;
+    let source = std::fs::File::open(std::env::var("GOOSE_HELIX_INPUT")?)?;
+    let mut output = std::fs::File::create(std::env::var("GOOSE_HELIX_OUTPUT")?)?;
     for line in std::io::BufReader::new(source).lines() {
         let spec: serde_json::Value = serde_json::from_str(&line?)?;
         let root = std::path::Path::new(spec["root"].as_str().unwrap());
@@ -201,7 +201,7 @@ def reference(oracle, cases, root):
     output = root / "out"
     source.write_bytes(differential.wire(requests))
     home = str(root / "home")
-    env = dict(os.environ, GOOSELIX_INPUT=str(source), GOOSELIX_OUTPUT=str(output),
+    env = dict(os.environ, GOOSE_HELIX_INPUT=str(source), GOOSE_HELIX_OUTPUT=str(output),
                HOME=home, XDG_CONFIG_HOME=home, XDG_CACHE_HOME=home, XDG_DATA_HOME=home,
                HELIX_RUNTIME=str(ROOT / "runtime"), HELIX_LOG_LEVEL="off")
     subprocess.run([oracle, "--nocapture"], env=env, cwd=root,
@@ -219,7 +219,7 @@ def goose(case, root):
         [EXE, "--json", "--keys", case["keys"], *flags, *case["files"]],
         cwd=root, env=dict(HOME=home, XDG_CONFIG_HOME=home, XDG_DATA_HOME=home,
                            XDG_CACHE_HOME=home, LANG="C.UTF-8", PATH="/usr/bin:/bin",
-                           GOOSELIX_LSP="", GOOSELIX_RUNTIME=str(root.parent / "runtime")),
+                           GOOSE_HELIX_LSP="", GOOSE_HELIX_RUNTIME=str(root.parent / "runtime")),
         stdin=subprocess.DEVNULL, capture_output=True, timeout=20,
     )
     if proc.returncode:

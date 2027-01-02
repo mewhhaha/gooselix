@@ -38,7 +38,7 @@ def launches():
             ("no-header", "Exec format error (os error 8)"),
             ("./first/loop", "Too many levels of symbolic links (os error 40)"),
             ("first/unrunnable/sub", "Not a directory (os error 20)"),
-            ("gooselix-nonexistent-program", "No such file or directory (os error 2)")]:
+            ("goose-helix-nonexistent-program", "No such file or directory (os error 2)")]:
         for command in [":sh ignored", "|ignored"]:
             yield [program], command, reason
         yield [program], ":echo %sh{ignored}", f"'echo': Failed to start shell: {reason}"

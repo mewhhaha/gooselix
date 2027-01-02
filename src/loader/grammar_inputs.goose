@@ -122,7 +122,7 @@ fn build_stamp(inputs: Inputs&, out: u8[>..]&, problem: u8[>..]&) -> bool {
     var data: u8[>..] = [];
     if !compiler_stamp(data) { return unreadable(problem, "/proc/self/exe"); }
     if !collect_inputs(inputs, problem) || !stamp_inputs(inputs.names, inputs.files, data, problem) { return false; }
-    out.append("gooselix v3\n");
+    out.append("goose-helix v3\n");
     wrt::sha256_hex(data, out);
     true
 }

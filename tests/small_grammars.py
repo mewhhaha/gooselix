@@ -38,10 +38,10 @@ def build(editor, runtime, shared=False):
         config.parent.mkdir(parents=True)
         config.write_text(f"use-grammars = {{ only = {NAMES} }}\n" + "".join(
             f'[[grammar]]\nname = "{name}"\nsource = {{ path = "{FIXTURES / name}" }}\n' for name in NAMES))
-        env = {"PATH": os.environ["PATH"], "HOME": home, "GOOSELIX_RUNTIME": str(runtime)}
+        env = {"PATH": os.environ["PATH"], "HOME": home, "GOOSE_HELIX_RUNTIME": str(runtime)}
         subprocess.run([editor, "-g", "build", "--strict"], env=env, stdin=subprocess.DEVNULL,
                        stdout=subprocess.DEVNULL, check=True, timeout=30)
 
 
 if __name__ == "__main__":
-    build(ROOT / "build/hx", Path(sys.argv[1]), "--shared" in sys.argv)
+    build(ROOT / "build/gx", Path(sys.argv[1]), "--shared" in sys.argv)

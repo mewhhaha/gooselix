@@ -88,7 +88,7 @@ fn add_finding(args: const Arguments&, s: Store&, input: const u8[:], encoding_n
     if side == "base" {
         if !base_text(args, s, entry, encoding_name, base, err) { return false; }
         if snapshot.base_content_hash.a >= 0 && !hash_matches(base, text(s, snapshot.base_content_hash)) {
-            return fail(err, "Base content changed; re-run hx review start before adding findings");
+            return fail(err, "Base content changed; re-run gx review start before adding findings");
         }
     } else if side != "current" { return fail(err, "--side must be current or base"); }
     let selection = if side == "base" { base[..] } else { input };

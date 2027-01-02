@@ -1,4 +1,4 @@
-// The same non-interactive entry point used by hx review.
+// The same non-interactive entry point used by gx review.
 import term.review;
 
 fn main() {

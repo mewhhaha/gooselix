@@ -25,8 +25,8 @@ use std::io::{BufRead, Write};
 
 #[tokio::test(flavor = "multi_thread",worker_threads = 1)]
 async fn resources() -> anyhow::Result<()> {
-    let source = std::fs::File::open(std::env::var("GOOSELIX_INPUT")?)?;
-    let mut output = std::fs::File::create(std::env::var("GOOSELIX_OUTPUT")?)?;
+    let source = std::fs::File::open(std::env::var("GOOSE_HELIX_INPUT")?)?;
+    let mut output = std::fs::File::create(std::env::var("GOOSE_HELIX_OUTPUT")?)?;
     for line in std::io::BufReader::new(source).lines() {
         let spec: serde_json::Value = serde_json::from_str(&line?)?;
         let root = std::path::Path::new(spec["root"].as_str().unwrap());

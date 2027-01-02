@@ -53,7 +53,7 @@ def extra_queries():
 
 def invoke(command, cases, root, runtime, override=None):
     env = dict(os.environ, HOME=str(root), XDG_CONFIG_HOME=str(root / "config"),
-               GOOSELIX_RUNTIME=str(override or runtime), HELIX_RUNTIME=str(runtime))
+               GOOSE_HELIX_RUNTIME=str(override or runtime), HELIX_RUNTIME=str(runtime))
     data = "".join(f"{lang}\t{kind}\n" for lang, kind in cases).encode()
     raw = subprocess.check_output(command, input=data, env=env, cwd=root, timeout=60)
     outputs = []
@@ -119,7 +119,7 @@ def layered_queries(command, reference, root, runtime):
     assert linked == initial, linked
     if reference:
         compare(case, linked, invoke([reference], case, root, runtime, overrides))
-    write(config / "gooselix/runtime", "from_base", b"CUSTOM")
+    write(config / "goose-helix/runtime", "from_base", b"CUSTOM")
     assert invoke(command, case, root, runtime, overrides) == [b"chain\nUSER\nCUSTOM\n\n\n\n"]
     write(overrides, "from_user", b"EXPLICIT")
     assert invoke(command, case, root, runtime, overrides) == [b"chain\nEXPLICIT\n\n\n"]

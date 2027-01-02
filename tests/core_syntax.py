@@ -187,7 +187,7 @@ def main():
     args = parser.parse_args()
     subprocess.run(["make", "build/test_core_syntax"], cwd=ROOT, check=True)
     env = dict(os.environ)
-    env.setdefault("GOOSELIX_RUNTIME", str(ROOT / "build/ts_check/runtime"))
+    env.setdefault("GOOSE_HELIX_RUNTIME", str(ROOT / "build/ts_check/runtime"))
     labels, data = batch()
     count = check(labels, data, env, args.reference_dir, EXPECTED)
     print(f"{count} structural editing cases passed in {len(EXAMPLES)} languages")

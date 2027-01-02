@@ -41,9 +41,9 @@ def main():
     args = parser.parse_args()
     env = os.environ.copy()
     runtime = None
-    if "GOOSELIX_RUNTIME" in env:
-        runtime = Path(env["GOOSELIX_RUNTIME"]).resolve()
-        env["GOOSELIX_RUNTIME"] = str(runtime)
+    if "GOOSE_HELIX_RUNTIME" in env:
+        runtime = Path(env["GOOSE_HELIX_RUNTIME"]).resolve()
+        env["GOOSE_HELIX_RUNTIME"] = str(runtime)
     cases = list(inputs(args.select, runtime))
     if not cases:
         parser.error("no matching tests")

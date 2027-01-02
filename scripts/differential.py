@@ -101,9 +101,9 @@ fn main_case(spec: &serde_json::Value) -> anyhow::Result<serde_json::Value> {
 }
 
 #[tokio::test(flavor = "multi_thread",worker_threads = 1)]
-async fn gooselix() -> anyhow::Result<()> {
-    let input = std::fs::File::open(std::env::var("GOOSELIX_INPUT")?)?;
-    let mut output = std::fs::File::create(std::env::var("GOOSELIX_OUTPUT")?)?;
+async fn goose_helix() -> anyhow::Result<()> {
+    let input = std::fs::File::open(std::env::var("GOOSE_HELIX_INPUT")?)?;
+    let mut output = std::fs::File::create(std::env::var("GOOSE_HELIX_OUTPUT")?)?;
     for line in std::io::BufReader::new(input).lines() {
         let spec = serde_json::from_str(&line?)?;
         let state = main_case(&spec).map_err(|e| anyhow::anyhow!("{spec}: {e}"))?;
@@ -312,17 +312,17 @@ def build(source, work, oracle=ORACLE, expose=()):
             raise RuntimeError(f"Unexpected {item}. Check the pinned Helix revision.")
         text = text.replace(private, "    pub " + item)
     app.write_text(text)
-    (tree / "helix-term/tests/gooselix.rs").write_text(oracle)
+    (tree / "helix-term/tests/goose_helix.rs").write_text(oracle)
     env = dict(os.environ, HELIX_DISABLE_AUTO_GRAMMAR_BUILD="1")
     env.setdefault("CARGO_TARGET_DIR", str(ROOT / "build/reference"))
     proc = subprocess.run(
         ["cargo", "test", "--locked", "--features", "integration", "--test",
-         "gooselix", "--no-run", "--message-format=json-render-diagnostics"],
+         "goose_helix", "--no-run", "--message-format=json-render-diagnostics"],
         env=env, cwd=tree, stdout=subprocess.PIPE, check=True,
     )
     for line in proc.stdout.splitlines():
         item = json.loads(line)
-        if item.get("target", {}).get("name") == "gooselix" and item.get("executable"):
+        if item.get("target", {}).get("name") == "goose_helix" and item.get("executable"):
             return Path(item["executable"]).resolve()
     raise RuntimeError("Cargo did not report the reference test executable")
 
@@ -337,8 +337,8 @@ def reference(oracle, cases, work):
     with tempfile.TemporaryDirectory(dir=work) as directory:
         path = Path(directory)
         (path / "in").write_bytes(wire(cases))
-        env = dict(os.environ, GOOSELIX_INPUT=str(path / "in"),
-                   GOOSELIX_OUTPUT=str(path / "out"), HELIX_LOG_LEVEL="off")
+        env = dict(os.environ, GOOSE_HELIX_INPUT=str(path / "in"),
+                   GOOSE_HELIX_OUTPUT=str(path / "out"), HELIX_LOG_LEVEL="off")
         try:
             subprocess.run([oracle, "--nocapture"], env=env, cwd=path, check=True,
                            timeout=30, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)

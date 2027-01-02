@@ -12,7 +12,7 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
-SERVICES = Path(os.environ.get("GOOSELIX_TEST_SERVICES", ROOT / "build/test_services")).absolute()
+SERVICES = Path(os.environ.get("GOOSE_HELIX_TEST_SERVICES", ROOT / "build/test_services")).absolute()
 
 
 def main():
@@ -24,7 +24,7 @@ def main():
         params = dict(name="Test debugpy", type="python", request="launch",
                       console="internalConsole", program=str(path),
                       python=[sys.executable], justMyCode=True)
-        env = dict(os.environ, GOOSELIX_TEST_DAP_PATH=str(path),
+        env = dict(os.environ, GOOSE_HELIX_TEST_DAP_PATH=str(path),
                    PYTHONDONTWRITEBYTECODE="1")
         server = subprocess.Popen([sys.executable, "-B", "-m", "debugpy.adapter", "--host", host,
                                    "--port", "0"], cwd=directory,
@@ -42,7 +42,7 @@ def main():
             else:
                 raise RuntimeError("debugpy failed to publish its listener address")
             assert client["host"] == host
-            env["GOOSELIX_TEST_DAP_ADDR"] = f"{host}:{client['port']} {json.dumps(params)}"
+            env["GOOSE_HELIX_TEST_DAP_ADDR"] = f"{host}:{client['port']} {json.dumps(params)}"
             subprocess.run([SERVICES, "--allow-files", "/",
                             "--allow-env", "*", "--"], cwd=ROOT, env=env,
                            check=True, timeout=30)

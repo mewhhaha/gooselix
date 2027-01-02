@@ -142,7 +142,7 @@ def cases():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", default=os.environ.get("GOOSELIX_TEST_SERVICES", "build/test_services"))
+    parser.add_argument("--binary", default=os.environ.get("GOOSE_HELIX_TEST_SERVICES", "build/test_services"))
     parser.add_argument("--reference-dir", type=Path)
     parser.add_argument("--helix", type=Path, default=Path("../helix"))
     args = parser.parse_args()

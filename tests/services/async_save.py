@@ -10,7 +10,7 @@ from peer import read, write
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SERVICES = Path(os.environ.get("GOOSELIX_TEST_SERVICES", ROOT / "build/test_services")).absolute()
+SERVICES = Path(os.environ.get("GOOSE_HELIX_TEST_SERVICES", ROOT / "build/test_services")).absolute()
 
 
 def languages():
@@ -103,7 +103,7 @@ def server(root, log):
                 send(id=seq, result=[edit(helper, "manual")])
                 continue
             assert uri == current
-            if os.environ.get("GOOSELIX_TEST_ASYNC_SAVE"):
+            if os.environ.get("GOOSE_HELIX_TEST_ASYNC_SAVE"):
                 assert params["options"] == dict(tabSize=6, insertSpaces=False), params
             pending = seq
             if documents[current] == "ordered\n":
@@ -148,8 +148,8 @@ def main():
         (path / "Cargo.toml").write_text("")
         (path / "helix").mkdir()
         (path / "helix" / "languages.toml").write_text(languages())
-        env = dict(os.environ, XDG_CONFIG_HOME=directory, GOOSELIX_TEST_ASYNC_SAVE=directory)
-        env.pop("GOOSELIX_LSP", None)
+        env = dict(os.environ, XDG_CONFIG_HOME=directory, GOOSE_HELIX_TEST_ASYNC_SAVE=directory)
+        env.pop("GOOSE_HELIX_LSP", None)
         result = subprocess.run([SERVICES, "--allow-files", "/", "--allow-env", "*", "--"],
                                 env=env, cwd=ROOT, timeout=15)
         log = (path / "async-save.log").read_text()

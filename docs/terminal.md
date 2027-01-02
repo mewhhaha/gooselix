@@ -1,6 +1,6 @@
 # Terminal, themes, and syntax
 
-Run `make` and open a file with `build/hx path/to/file`. The terminal UI, bundled
+Run `make` and open a file with `build/gx path/to/file`. The terminal UI, bundled
 themes, language detection, and lexical coloring work offline. The optional
 Tree-sitter setup below enables query-based coloring and syntax-aware motions.
 
@@ -151,7 +151,7 @@ Text from files and popups passes through the cell renderer, which displays
 control characters as glyphs. Single-line status messages, menu and picker
 rows skip tabs, line breaks and other zero-width graphemes. Helix writes
 control characters in an inline diagnostic to the terminal as they are,
-where Gooselix shows their glyphs. The backend repositions the cursor
+where goose-helix shows their glyphs. The backend repositions the cursor
 after wide characters so later text stays aligned across different terminal
 width tables. As in Helix, a grapheme longer than 28 UTF-8 bytes displays
 as `�`. The document keeps its original bytes.
@@ -211,7 +211,7 @@ attributes reply without mode 2026 support disables synchronization.
 ### Waiting for colors
 
 Helix parses a document before it shows it, and again before it shows an edit.
-In the terminal, Gooselix [draws the text first](../src/core/syntax/patience.goose)
+In the terminal, goose-helix [draws the text first](../src/core/syntax/patience.goose)
 if the parser needs more time. A frame waits 100 ms for the first colors of a
 document, which is enough for most files, 10 ms after a jump, and 4 ms when it
 already has colors to show. Later frames don't wait for the same reply again.
@@ -247,29 +247,29 @@ the visible lines are lexed as if none of them started inside a comment or strin
 
 These are medians in milliseconds from `tests/stalls.py` with three
 rounds of 15 keys, on an Intel Xeon at 2.30 GHz with four cores and 15 GiB of
-memory. Gooselix is the `-O2` x86-64 build and Helix a release build with thin LTO.
+memory. goose-helix is the `-O2` x86-64 build and Helix a release build with thin LTO.
 “Before” is commit `e916a94`. Every time ends with the frame that shows the result.
 A dash means that Helix gave up parsing and showed no colors.
 
 | File | Editor | First text | First color | First jump | Edit at the end |
 | --- | --- | ---: | ---: | ---: | ---: |
 | Rust, 0.05 MiB | Before | 233 | 237 | 30 | 45 |
-| | Gooselix | 115 | 128 | 6.9 | 5.2 |
+| | goose-helix | 115 | 128 | 6.9 | 5.2 |
 | | Helix | 135 | 141 | 1.9 | 11 |
 | Rust, 1 MiB | Before | 595 | 604 | 13 | 0.8 |
-| | Gooselix | 65 | 467 | 6.3 | 5.3 |
+| | goose-helix | 65 | 467 | 6.3 | 5.3 |
 | | Helix | 458 | 462 | 1.7 | 241 |
 | Rust, 8 MiB | Before | 629 | 642 | 86 | 1.8 |
-| | Gooselix | 73 | 474 | 6.5 | 1.1 |
+| | goose-helix | 73 | 474 | 6.5 | 1.1 |
 | | Helix | 600 | – | 1.5 | 0.4 |
 | Rust, 32 MiB | Before | 723 | 733 | 326 | 4.1 |
-| | Gooselix | 100 | 500 | 6.6 | 1.9 |
+| | goose-helix | 100 | 500 | 6.6 | 1.9 |
 | | Helix | 619 | – | 1.4 | 0.4 |
 | Python, 1 MiB | Before | 560 | 566 | 7.7 | 0.7 |
-| | Gooselix | 67 | 343 | 5.4 | 5.1 |
+| | goose-helix | 67 | 343 | 5.4 | 5.1 |
 | | Helix | 285 | 288 | 1.3 | 117 |
 | Python, 32 MiB | Before | 687 | 694 | 215 | 5.6 |
-| | Gooselix | 100 | 105 | 1.3 | 11 |
+| | goose-helix | 100 | 105 | 1.3 | 11 |
 | | Helix | 598 | 601 | 1.0 | 0.4 |
 
 Before, a Rust file of 1 MiB missed the 500 ms deadline and kept its lexical
@@ -279,7 +279,7 @@ MiB Python file fall into the time in which the lexer still reads the file.
 This is the peak memory in MiB of the editor and its parsers during the same
 session. A page that several processes share counts once:
 
-| File | Gooselix, 1 MiB | Helix | Gooselix, 8 MiB | Helix | Gooselix, 32 MiB | Helix |
+| File | goose-helix, 1 MiB | Helix | goose-helix, 8 MiB | Helix | goose-helix, 32 MiB | Helix |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Rust | 96 | 100 | 194 | 197 | 162 | 214 |
 | C | 72 | 75 | 176 | 166 | 203 | 195 |
@@ -287,7 +287,7 @@ session. A page that several processes share counts once:
 | Markdown | 89 | 262 | 93 | 210 | 224 | 237 |
 
 A syntax tree takes about 36 bytes per byte of source. Helix has none for most of
-the files of 8 and 32 MiB. If Gooselix can finish one, it uses more: up to 350 MiB
+the files of 8 and 32 MiB. If goose-helix can finish one, it uses more: up to 350 MiB
 for the C file of 8 MiB, and 540 MiB for the Rust file of 8 MiB during edits. Two trees exist while a parser applies an edit. After
 200 edits in the middle, the Rust file of 1 MiB takes up to 120 MiB and the
 Markdown file up to 175 MiB. Another 2,800 edits add nothing.
@@ -295,7 +295,7 @@ Markdown file up to 175 MiB. Another 2,800 edits add nothing.
 With `--busy`, the editors took this long to show a key typed at the top, in the
 middle and at the end of a Rust file:
 
-| Size | Before | Gooselix | Slowest | Helix | Slowest |
+| Size | Before | goose-helix | Slowest | Helix | Slowest |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | 0.05 MiB | 83, 65, 62 | 9.1, 7.6, 7.7 | 14 | 14, 13, 14 | 19 |
 | 1 MiB | 9.5, 9.6, 8.7 | 6.9, 6.8, 6.3 | 17 | 256, 253, 255 | 283 |
@@ -336,7 +336,7 @@ milliseconds on a machine with 4 cores, with completion and the word index off. 
 have lines of 64 bytes. “All markers” has one cursor in every 32 KiB, which is 8,192
 cursors in 256 MiB.
 
-| Step | 32 MiB: Gooselix | Helix | 128 MiB: Gooselix | Helix | 256 MiB: Gooselix | Helix |
+| Step | 32 MiB: goose-helix | Helix | 128 MiB: goose-helix | Helix | 256 MiB: goose-helix | Helix |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Open | 68 | 101 | 122 | 157 | 233 | 294 |
 | Type at the start | 1.4 | 1.1 | 1.1 | 1.1 | 1.1 | 0.8 |
@@ -393,10 +393,10 @@ Editing a query reads the directory again. Tab and Shift-Tab reuse the
 matching labels and their byte offsets, including when a name needs quotes.
 A newline inside a UTF-8 filename stays part of that entry when opening a
 file, choosing a directory or closing a buffer.
-Gooselix keeps the typed directory when a suggestion needs no quotes.
+goose-helix keeps the typed directory when a suggestion needs no quotes.
 Helix counts its length without backslashes and doubled quotes, so after
 `:open my\ dir/` and Shift-Tab it writes `'my dirtwo.txt`, and
-`'it''s/` completes to `'it''sb.txt`. Neither names a file. Gooselix
+`'it''s/` completes to `'it''sb.txt`. Neither names a file. goose-helix
 writes `my\ dir/two.txt` and `'it''s/b.txt`. It also quotes a suggestion
 that starts with a quote character. As in Helix, these prompts respect
 `.ignore` and Git ignore rules. Helix-specific ignore files apply to file
@@ -511,7 +511,7 @@ second.
 ## Opening files and links
 
 Use `gf` on a path or selection, `Ctrl-w f` for a horizontal split or
-`Ctrl-w F` for a vertical split. With one character selected, Gooselix
+`Ctrl-w F` for a vertical split. With one character selected, goose-helix
 checks for a path within 1,000 bytes of the cursor on the same line.
 With several selections, it opens each trimmed path relative to the
 source document. Directories open a file picker. Paths support `~`,
@@ -522,7 +522,7 @@ a selection. The editor resolves missing targets asynchronously. Select
 a complete `file:///` URL to decode its local path, including percent
 escapes. In the terminal, external URLs and URLs for binary files go
 to the first successful desktop opener, starting with `xdg-open` and
-`gio open`. Gooselix passes the URL as one argument. An opener that has
+`gio open`. goose-helix passes the URL as one argument. An opener that has
 already started can finish after the editor exits. Headless sessions
 report the URL as a status message and leave desktop applications alone.
 
@@ -629,7 +629,7 @@ that it cannot represent is written as a decimal character reference.
 Helix's `CommandProvider` reads `yank-primary` and `paste-primary` from
 `[editor.clipboard-provider.custom]`. The example in the pinned fork's
 book reverses these names. Its deserializer ignores `primary-yank` and
-`primary-paste`, as does Gooselix.
+`primary-paste`, as does goose-helix.
 
 As in the fork, pasting from `*` runs `yank` even if `yank-primary` is set.
 Yanking to `*` does run `paste-primary`.
@@ -661,13 +661,13 @@ Use `:theme` to see the current name and `:theme NAME` to switch. Theme
 sources include `theme.toml`, `base16_theme.toml`, and `runtime/themes/`.
 Custom files are searched in the following order.
 
-1. `$XDG_CONFIG_HOME/helix/themes` and `$XDG_CONFIG_HOME/gooselix/themes`
-2. `$GOOSELIX_RUNTIME/themes`
-3. The `runtime/themes` directories under the Gooselix and Helix config directories
+1. `$XDG_CONFIG_HOME/helix/themes` and `$XDG_CONFIG_HOME/goose-helix/themes`
+2. `$GOOSE_HELIX_RUNTIME/themes`
+3. The `runtime/themes` directories under the goose-helix and Helix config directories
 4. `$HELIX_RUNTIME/themes` and `runtime/themes` alongside the executable
 5. The bundled themes
 
-`hx --health` lists the runtime directories in order and identifies each
+`gx --health` lists the runtime directories in order and identifies each
 missing, empty or symlinked directory.
 
 `XDG_CONFIG_HOME` defaults to `$HOME/.config`. The two default themes are
@@ -772,14 +772,14 @@ animation. So do focus, view and mode changes.
 ## Optional grammars
 
 The following example fetches and builds four grammars for the current
-user. Omit `GOOSELIX_GRAMMARS` to honor the `use-grammars` setting and
+user. Omit `GOOSE_HELIX_GRAMMARS` to honor the `use-grammars` setting and
 build the full configured set. The full set requires many Git downloads.
 
 ```sh
-export GOOSELIX_GRAMMARS=rust,python,javascript,html
-build/hx -g fetch
-build/hx -g build
-build/hx example.py
+export GOOSE_HELIX_GRAMMARS=rust,python,javascript,html
+build/gx -g fetch
+build/gx -g build
+build/gx example.py
 ```
 
 Fetching uses Git. The build needs no other program. It reads the
@@ -787,7 +787,7 @@ generated `src/parser.c` of each grammar and its external scanner, and
 compiles both to a `.tsg` file with the parse tables, lexer automata and
 scanner bytecode. Grammar source settings come from the embedded
 `languages.toml`, then user `helix/languages.toml` and
-`gooselix/languages.toml`. Grammar definitions and language settings use
+`goose-helix/languages.toml`. Grammar definitions and language settings use
 the same typed TOML parser and three-level merge. An entry with just a
 grammar name inherits its source. Specifying a source replaces the entire
 previous source, so a local path can override a Git checkout. Both inline
@@ -809,7 +809,7 @@ setting `grammar`.
 The builder checks the parser, selected scanner, C and C++ files under `src`
 and ancestor `common` directories, including shared headers beside a local
 dialect. A build stamp records content digests and the size and time of the
-Gooselix executable, so another version builds the grammars anew. If a build
+goose-helix executable, so another version builds the grammars anew. If a build
 fails, the previous grammar stays in place. Concurrent builds use a separate
 lock for each grammar. A waiting builder checks the stamp again before starting.
 The builder also checks every index in the tables of a grammar. The editor
@@ -843,19 +843,24 @@ to return a nonzero exit status for any failed grammar. Errors that stop
 the whole job, including an invalid configuration or a missing Git
 installation, always return a nonzero status.
 Independent grammar jobs run in parallel, with four workers by default.
-Set `GOOSELIX_GRAMMAR_JOBS` to a number from 1 through 32 to change
+Set `GOOSE_HELIX_GRAMMAR_JOBS` to a number from 1 through 32 to change
 that limit. Use 1 for a serial build on machines with limited memory.
 
-The grammar commands install into `GOOSELIX_RUNTIME`, then `HELIX_RUNTIME`
-if the first variable is unset, or `$XDG_CONFIG_HOME/gooselix/runtime`
+The grammar commands install into `GOOSE_HELIX_RUNTIME`, then `HELIX_RUNTIME`
+if the first variable is unset, or `$XDG_CONFIG_HOME/goose-helix/runtime`
 by default. Sources go under `grammars/sources`, and `.tsg` files under
 `grammars`. The editor does not use the `.so` files that Helix or older
-versions of Gooselix have built.
+versions of goose-helix have built.
+
+Before it was renamed, the editor read `$XDG_CONFIG_HOME/gooselix` and
+`GOOSELIX_RUNTIME`. It still uses that directory for languages, themes and
+grammars if there is no `goose-helix` directory. `GOOSELIX_RUNTIME` comes
+directly after `GOOSE_HELIX_RUNTIME`.
 
 The editor checks each runtime file independently in the following order.
 
-1. `GOOSELIX_RUNTIME`
-2. `$XDG_CONFIG_HOME/gooselix/runtime`
+1. `GOOSE_HELIX_RUNTIME`
+2. `$XDG_CONFIG_HOME/goose-helix/runtime`
 3. `$XDG_CONFIG_HOME/helix/runtime`
 4. `HELIX_RUNTIME`
 5. The `runtime` directory beside the installed ELF
@@ -903,7 +908,7 @@ the whole document before the first of them gets colors. The worker
 as soon as the editor has asked for nothing for 20 ms. After an edit
 only new parts need this.
 
-Workers store compiled queries in `gooselix-queries` in Helix's cache directory,
+Workers store compiled queries in `goose-helix-queries` in Helix's cache directory,
 because compiling one takes up to 25 ms. [A file](../src/tree_sitter/query_cache.goose)
 serves only the same query, grammar file and executable.
 
@@ -979,7 +984,7 @@ their predicates.
   of `tests/small_grammars.py` for syntax colors, injections and movements. After
   adding a session, record it from a debug build of the fork with
   `--record ../helix/target/debug/hx NAME`. `tests/frames.json` never holds
-  Gooselix output.
+  goose-helix output.
 - `python3 -B tests/prompt_paths.py` completes nested, quoted, escaped and
   Unicode paths with Tab and Shift-Tab. It cancels or accepts each one and
   checks the prompt, its cursor and the name of the opened file.
@@ -1043,7 +1048,7 @@ their predicates.
   indicators with tabs and wide characters. The `--reference-dir` option compares
   each document grapheme with the fork's formatter. In 109 cases with
   `max-wrap` set to 0 or 1, the reference stops when a two-cell word
-  grapheme crosses the right edge. Gooselix matches the emitted prefix
+  grapheme crosses the right edge. goose-helix matches the emitted prefix
   and continues rendering the remaining text on the next row.
 - `python3 -B tests/tui_markdown.py` compares displayed text and emphasis
   for 3,251 nested list, quote and code block examples, 1,168 cases
@@ -1106,7 +1111,7 @@ their predicates.
   those timings as fallback and returns a nonzero exit status.
   Use `--lexical` in place of `--grammar-runtime DIR` to benchmark the
   same edits with no installed grammar.
-- `python3 -B tests/large_keys.py --editor build/hx HELIX --size-mib 32 256`
+- `python3 -B tests/large_keys.py --editor build/gx HELIX --size-mib 32 256`
   times single keys at the start, in the middle and at the end of a large file,
   with one cursor, two and thousands. Each time ends when the status line shows
   the result. `--memory` adds the peak memory and `--words` leaves the
@@ -1124,7 +1129,7 @@ their predicates.
   those of an undisturbed session.
 - `make build/test_tui_bench` builds a rendering benchmark. Run
   `build/test_tui_bench --allow-files / --allow-env '*' -- 10000` from the
-  repository root. Set `GOOSELIX_RUNTIME="$PWD/build/ts_check/runtime"`
+  repository root. Set `GOOSE_HELIX_RUNTIME="$PWD/build/ts_check/runtime"`
   to repeat with the Rust grammar after the integration tests.
   Both runs measure cursor motion with inlays and diagnostics, including a
   single 65,000-byte wrapped line with 64 hints. Both runs also measure
@@ -1175,43 +1180,43 @@ These displays differ for the same input every time:
 
 - Helix does not repaint the second half of a two-cell character that a box
   or a later cell has covered, so the terminal keeps whatever an earlier
-  frame left there. Gooselix leaves a blank cell.
+  frame left there. goose-helix leaves a blank cell.
 - A built-in language without an installed grammar gets the lexical colors
   described above. Helix shows plain text. Everything else that needs a
   grammar behaves as in Helix without one.
 - With `max-wrap` set to 0 or 1, Helix stops at a wide word character in the
   last column of a row and leaves the rest of the pane or message blank.
-  Gooselix shows the text.
+  goose-helix shows the text.
 - Clearing a `:theme NAME` prompt with `Ctrl-u` and then leaving it keeps the
-  previewed theme in Helix. Gooselix returns to the theme in use.
+  previewed theme in Helix. goose-helix returns to the theme in use.
 - Path completion keeps the typed directory after quotes and backslashes,
   as described under [Prompts and popups](#prompts-and-popups).
-- Helix panics in windows of about three by five cells. Gooselix draws
+- Helix panics in windows of about three by five cells. goose-helix draws
   what fits.
 - In a pane too small for a row of text, each Helix frame can move the hidden
   scroll position, which page keys then start from. Helix panics on `Ctrl-b`
-  there. Gooselix keeps the position.
+  there. goose-helix keeps the position.
 - `:lsp-stop` leaves the color swatches of the stopped server in Helix until
-  the next edit. Gooselix removes them at once.
+  the next edit. goose-helix removes them at once.
 - A click in the text below a previewed suggestion can open signature help in
-  Helix. Gooselix asks for it once the suggestion is accepted.
+  Helix. goose-helix asks for it once the suggestion is accepted.
 - A click in another pane leaves the completion menu of the old one open in
   Helix, which then panics on the next inserted character if an item was
-  selected. Gooselix keeps the text of that item and closes the menu.
+  selected. goose-helix keeps the text of that item and closes the menu.
 - After a click elsewhere in the same pane, Helix keeps filtering that menu
   with what is typed there, and accepting an item drops the typed text.
-  Gooselix closes the menu with the first character.
+  goose-helix closes the menu with the first character.
 - While a suggestion is previewed, Helix draws the inlay hints that follow it
-  inside the inserted text. Gooselix moves them along.
+  inside the inserted text. goose-helix moves them along.
 - Helix writes the control characters U+0080 to U+009F of a file to the
-  terminal. Gooselix shows each as U+FFFD.
+  terminal. goose-helix shows each as U+FFFD.
 - After `:write` to another path, Helix asks a server that only answers
   diagnostic requests again at the next edit, and shows none until then.
-  Gooselix asks for the new path at once.
+  goose-helix asks for the new path at once.
 - `Alt-Enter` on a directory in the file explorer opens a second explorer over
-  the first in Helix, and `Escape` returns to the first. Gooselix replaces it.
+  the first in Helix, and `Escape` returns to the first. goose-helix replaces it.
 - Undo after a click away from a previewed suggestion takes one step in Helix
-  and two in Gooselix.
+  and two in goose-helix.
 - A signature with an empty label opens a blank popup in Helix.
 - Clicks and wheel events one column past the edge of the window, which
   terminals only send during a resize, go to different panes.

@@ -1,4 +1,4 @@
-"""Time the same tasks in Gooselix and a release build of Helix.
+"""Time the same tasks in goose-helix and a release build of Helix.
 
 Each task opens a file in a terminal of 120 x 40, types keys and ends when
 the editor has drawn the result. The table has the median of the rounds in
@@ -227,7 +227,7 @@ def prepare(path, runtime):
     (config / "config.toml").write_text(CONFIG)
     return {**os.environ, "HOME": str(path), "XDG_CONFIG_HOME": str(path / "config"),
             "XDG_CACHE_HOME": str(path / "cache"), "TERM": "xterm-256color", "COLORTERM": "truecolor",
-            **({"HELIX_RUNTIME": str(runtime), "GOOSELIX_RUNTIME": str(runtime)} if runtime else {})}
+            **({"HELIX_RUNTIME": str(runtime), "GOOSE_HELIX_RUNTIME": str(runtime)} if runtime else {})}
 
 
 def run(editor, task, root, env, limit):
@@ -271,7 +271,7 @@ def main():
     parser.add_argument("--limit", type=float, default=20, help="seconds for one task")
     parser.add_argument("--only", default="", help="tasks whose name has this regular expression")
     args = parser.parse_args()
-    editors = [path.resolve() for path in args.editor or [ROOT / "build/hx"]]
+    editors = [path.resolve() for path in args.editor or [ROOT / "build/gx"]]
     if args.reference:
         editors.append(args.reference.resolve())
     with tempfile.TemporaryDirectory(dir="/dev/shm") as folder:

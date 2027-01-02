@@ -14,7 +14,7 @@ from cli import EXE
 from interactive_reference import terminal_exit
 from workspace_sessions import environment
 
-SERVICES = Path(os.environ.get("GOOSELIX_TEST_SERVICES", EXE.parent / "test_services")).absolute()
+SERVICES = Path(os.environ.get("GOOSE_HELIX_TEST_SERVICES", EXE.parent / "test_services")).absolute()
 EXPECTED = "2c8b5d8f0e88bb1f1b1641e68f7b198f00d23f6a4bc65c7ab1e21387b40bb2d7"
 REFERENCE = r"""
 use std::{io::{self, Read, Write}, net::SocketAddr};

@@ -1,5 +1,5 @@
 // NFA size accounting for helix-stdx/src/rope.rs. The editor uses
-// regex-automata's forward and reverse Thompson compilers. Gooselix
+// regex-automata's forward and reverse Thompson compilers. goose-helix
 // evaluates Unicode code points directly, so derive the equivalent
 // byte-state costs separately. See LICENSE.regex.
 namespace hxre;

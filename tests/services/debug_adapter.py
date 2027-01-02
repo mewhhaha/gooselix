@@ -8,7 +8,7 @@ import traceback
 from peer import read, write
 
 seq = itertools.count(1)
-root = Path(os.environ["GOOSELIX_TEST_REPOSITORY"])
+root = Path(os.environ["GOOSE_HELIX_TEST_REPOSITORY"])
 source = str(root / "💡 test.rs")
 logs = root / ".git" / "dap.log"
 
@@ -43,7 +43,7 @@ def server():
         if command == "initialize":
             assert p["linesStartAt1"] and p["columnsStartAt1"]
             assert p["adapterID"] == "lldb-dap"
-            assert p["supportsRunInTerminalRequest"] == ("GOOSELIX_TEST_TERMINAL" in os.environ)
+            assert p["supportsRunInTerminalRequest"] == ("GOOSE_HELIX_TEST_TERMINAL" in os.environ)
             reply(message, supportsTerminateRequest=True, supportsRestartRequest=True,
                   supportsConfigurationDoneRequest=True, supportsLogPoints=True,
                   supportsConditionalBreakpoints=True,
@@ -51,7 +51,7 @@ def server():
         elif command == "launch":
             assert p["program"] == source and p["cwd"] == str(root), p
             launch = message
-            if "GOOSELIX_TEST_TERMINAL" in os.environ:
+            if "GOOSE_HELIX_TEST_TERMINAL" in os.environ:
                 send(type="request", command="runInTerminal",
                      arguments=dict(kind="external", cwd=str(root),
                                     args=["test program", "$HOME", "literal *"]))

@@ -10,7 +10,7 @@ from peer import read, write
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SERVICES = Path(os.environ.get("GOOSELIX_TEST_SERVICES", ROOT / "build/test_services")).absolute()
+SERVICES = Path(os.environ.get("GOOSE_HELIX_TEST_SERVICES", ROOT / "build/test_services")).absolute()
 
 
 def server(directory, log):
@@ -91,8 +91,8 @@ def main():
         path = Path(root)
         for file in ("first.rs", "second.rs", "extra.rs", "other.py"):
             (path / file).write_text("disk\n")
-        env = dict(os.environ, GOOSELIX_LSP=str(Path(__file__).resolve()), XDG_CONFIG_HOME=root,
-                   GOOSELIX_TEST_DOCUMENTS=root, PYTHONDONTWRITEBYTECODE="1")
+        env = dict(os.environ, GOOSE_HELIX_LSP=str(Path(__file__).resolve()), XDG_CONFIG_HOME=root,
+                   GOOSE_HELIX_TEST_DOCUMENTS=root, PYTHONDONTWRITEBYTECODE="1")
         result = subprocess.run([SERVICES, "--allow-files", "/", "--allow-env", "*", "--"],
                                 env=env, cwd=ROOT, timeout=15)
         logs = [file.read_text() for file in path.glob("*.log")]
@@ -109,8 +109,8 @@ def main():
 
 
 if __name__ == "__main__":
-    if "GOOSELIX_TEST_DOCUMENTS" in os.environ:
-        root = Path(os.environ["GOOSELIX_TEST_DOCUMENTS"])
+    if "GOOSE_HELIX_TEST_DOCUMENTS" in os.environ:
+        root = Path(os.environ["GOOSE_HELIX_TEST_DOCUMENTS"])
         with open(root / f"{os.getpid()}.log", "a") as out:
             try:
                 server(root, out)

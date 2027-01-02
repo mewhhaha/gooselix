@@ -8,7 +8,7 @@ from pathlib import Path
 
 from peer import read, write
 
-root = Path(os.environ["GOOSELIX_TEST_REPOSITORY"])
+root = Path(os.environ["GOOSE_HELIX_TEST_REPOSITORY"])
 source = (root / "💡 test.rs").as_uri()
 other = (root / "second.rs").as_uri()
 logs = root / ".git" / "lsp.log"
@@ -75,7 +75,7 @@ def server():
             continue
         if method == "initialize":
             assert p["rootUri"] == root.as_uri(), p
-            assert p["clientInfo"]["name"] == "gooselix" and p["clientInfo"]["version"]
+            assert p["clientInfo"]["name"] == "goose-helix" and p["clientInfo"]["version"]
             workspace = p["capabilities"]["workspace"]
             assert workspace["diagnostic"]["refreshSupport"]
             assert workspace["didChangeWatchedFiles"]["relativePatternSupport"]

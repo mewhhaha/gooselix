@@ -3458,7 +3458,7 @@ fn check_evaluation(expression: const u8[:], expected: const u8[:]) {
 
 fn test_adapter(root: const u8[:]) {
     var terminal: u8[>..] = [];
-    if env("GOOSELIX_TEST_TERMINAL", terminal) {
+    if env("GOOSE_HELIX_TEST_TERMINAL", terminal) {
         dap::terminal(terminal, "--test-terminal\x00--");
         assert(dap::terminal_available());
     }
@@ -3550,7 +3550,7 @@ fn test_adapter(root: const u8[:]) {
 fn test_debugpy(arg: const u8[:]) {
     var file: u8[>..] = [];
     var cwd: u8[>..] = [];
-    assert(env("GOOSELIX_TEST_DAP_PATH", file));
+    assert(env("GOOSE_HELIX_TEST_DAP_PATH", file));
     var text: u8[>..] = [];
     assert(read_file(file, text));
     cwd.append(path::parent(file));
@@ -5506,7 +5506,7 @@ fn test_path_edits() {
     assert(svc::path_at_cursor(source.len, parent, name) == source.len - 4);
     assert(parent == "/work" && name == "fo");
     var expanded: u8[>..] = [];
-    svc::expand_path_variables("${GOOSELIX_ABSENT_VAR:-/docs}/file", expanded);
+    svc::expand_path_variables("${GOOSE_HELIX_ABSENT_VAR:-/docs}/file", expanded);
     assert(expanded == "/docs/file");
 }
 
@@ -6348,7 +6348,7 @@ fn test_sessions(root: const u8[:]) {
     // Each adapter owns its stop generation, selected frame and transport.
     var python: u8[>..] = [];
     var peer: u8[>..] = [];
-    assert(env("GOOSELIX_TEST_PYTHON", python) && env("GOOSELIX_TEST_PEER", peer));
+    assert(env("GOOSE_HELIX_TEST_PYTHON", python) && env("GOOSE_HELIX_TEST_PEER", peer));
     for i in 7 {
         var config = dap::Config {};
         config.name.append("mock");
@@ -6406,7 +6406,7 @@ fn test_sessions(root: const u8[:]) {
 
 fn test_workspaces(root: const u8[:]) {
     var mode: u8[>..] = [];
-    assert(env("GOOSELIX_TEST_WORKSPACE_MODE", mode));
+    assert(env("GOOSE_HELIX_TEST_WORKSPACE_MODE", mode));
     let solo = mode == "solo";
     var a: u8[>..] = [];
     var b: u8[>..] = [];
@@ -7396,28 +7396,28 @@ fn main() {
         if av[1] == "--hunks" || av[1] == "--changes" { hunk_cases(av[1] == "--changes"); return; }
     }
     var sessions: u8[>..] = [];
-    if env("GOOSELIX_TEST_SESSIONS", sessions) { test_sessions(sessions); return; }
+    if env("GOOSE_HELIX_TEST_SESSIONS", sessions) { test_sessions(sessions); return; }
     var workspaces: u8[>..] = [];
-    if env("GOOSELIX_TEST_WORKSPACES", workspaces) { test_workspaces(workspaces); return; }
+    if env("GOOSE_HELIX_TEST_WORKSPACES", workspaces) { test_workspaces(workspaces); return; }
     var pull: u8[>..] = [];
-    if env("GOOSELIX_TEST_PULL", pull) { test_pull(pull); return; }
+    if env("GOOSE_HELIX_TEST_PULL", pull) { test_pull(pull); return; }
     var interleaved: u8[>..] = [];
-    if env("GOOSELIX_TEST_ASYNC_SAVE", interleaved) { test_async_save(interleaved); return; }
+    if env("GOOSE_HELIX_TEST_ASYNC_SAVE", interleaved) { test_async_save(interleaved); return; }
     var save: u8[>..] = [];
-    if env("GOOSELIX_TEST_SAVE", save) { test_save_chain(save); return; }
+    if env("GOOSE_HELIX_TEST_SAVE", save) { test_save_chain(save); return; }
     var directory: u8[>..] = [];
-    if env("GOOSELIX_TEST_DOCUMENTS", directory) { test_open_documents(directory); return; }
+    if env("GOOSE_HELIX_TEST_DOCUMENTS", directory) { test_open_documents(directory); return; }
     var python_file: u8[>..] = [];
-    if env("GOOSELIX_TEST_PYLSP", python_file) { test_pylsp(python_file); return; }
+    if env("GOOSE_HELIX_TEST_PYLSP", python_file) { test_pylsp(python_file); return; }
     var pair: u8[>..] = [];
-    if env("GOOSELIX_TEST_PAIR", pair) { test_multiple_providers(pair); return; }
+    if env("GOOSE_HELIX_TEST_PAIR", pair) { test_multiple_providers(pair); return; }
     test_registry();
     test_events();
     test_diff();
     test_random_diff();
     test_hunks();
     var repository: u8[>..] = [];
-    if env("GOOSELIX_TEST_REPOSITORY", repository) { test_repository(repository); }
+    if env("GOOSE_HELIX_TEST_REPOSITORY", repository) { test_repository(repository); }
     test_framing();
     test_jsonrpc();
     test_transport();
@@ -7448,12 +7448,12 @@ fn main() {
     test_adapter_config();
     if repository.len > 0 { test_adapter(repository); }
     var remote: u8[>..] = [];
-    if env("GOOSELIX_TEST_DAP_ADDR", remote) { test_debugpy(remote); }
+    if env("GOOSE_HELIX_TEST_DAP_ADDR", remote) { test_debugpy(remote); }
     test_breakpoint_revisions();
     test_dap_generation();
     test_dap_wire_response();
     var child: u8[>..] = [];
-    if env("GOOSELIX_TEST_DAP_CHILD", child) { test_reverse_dap(child); }
+    if env("GOOSE_HELIX_TEST_DAP_CHILD", child) { test_reverse_dap(child); }
     test_language_filters();
     test_nested_completions();
     test_saved_documents();
@@ -7465,7 +7465,7 @@ fn main() {
     test_document_words();
     test_scratch_words();
     var launcher: u8[>..] = [];
-    if env("GOOSELIX_TEST_DAP_SPAWN", launcher) { test_spawned_adapter(repository, launcher); }
+    if env("GOOSE_HELIX_TEST_DAP_SPAWN", launcher) { test_spawned_adapter(repository, launcher); }
     test_save_options();
     test_apply_results();
     test_language_previews();

@@ -706,7 +706,7 @@ def native_adapter(deps, tmp, env, name, source, extras=()):
     from pathlib import Path
 
     reference = compile_adapter(deps, tmp, name, source, ["helix_core", *extras])
-    (tmp / "grammars").symlink_to(Path(env["GOOSELIX_RUNTIME"]).resolve() / "grammars")
+    (tmp / "grammars").symlink_to(Path(env["GOOSE_HELIX_RUNTIME"]).resolve() / "grammars")
     (tmp / "queries").symlink_to(
         Path(__file__).resolve().parents[1] / "runtime/queries"
     )

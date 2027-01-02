@@ -134,7 +134,7 @@ EDITS = [("", 0), ("i__<esc>", 2), ("i__<esc>u", 0), ("i__<esc>uU", 2), ("i<ret>
 
 
 def boundary_sessions():
-    """Yield each session with its selections in Gooselix and in the reference."""
+    """Yield each session with its selections in goose-helix and in the reference."""
     for pattern, text, spans, lost in LOSSY:
         crossing = pattern.startswith("HTTP")
         for edit, added in EDITS:

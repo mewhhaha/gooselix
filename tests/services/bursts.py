@@ -307,7 +307,7 @@ args = ["-B", {json.dumps(str(Path(__file__).resolve()))}, "--peer", "{mode}"]
             self.expect(label)
             delays.append(time.monotonic() - before)
         self.assertTrue((self.root / "last-byte").exists())
-        if os.environ.get("GOOSELIX_BURST_REPORT"):
+        if os.environ.get("GOOSE_HELIX_BURST_REPORT"):
             print(f"{COUNT} diagnostics, {len(delays)} commands, "
                   f"total {1000 * (time.monotonic() - start):.1f} ms, "
                   f"slowest command {1000 * max(delays, default=0):.1f} ms")

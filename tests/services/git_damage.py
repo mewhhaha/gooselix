@@ -377,7 +377,7 @@ def main():
     parser.add_argument("--cases", type=int, default=150)
     options = parser.parse_args()
     git_store.BINARY = options.binary.resolve()
-    with tempfile.TemporaryDirectory(prefix="gooselix-damage-") as root:
+    with tempfile.TemporaryDirectory(prefix="goose-helix-damage-") as root:
         fx = Damage(Path(root))
         for check in (check_index, check_packs, check_trees, check_configuration, check_special_files):
             check(fx)

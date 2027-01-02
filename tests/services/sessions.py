@@ -14,13 +14,13 @@ from variables import event, reply
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SERVICES = Path(os.environ.get("GOOSELIX_TEST_SERVICES", ROOT / "build/test_services")).resolve()
+SERVICES = Path(os.environ.get("GOOSE_HELIX_TEST_SERVICES", ROOT / "build/test_services")).resolve()
 
 
 def expect_eof(name):
     # The server may wait for its input stream to close before exiting.
     assert sys.stdin.buffer.read(1) == b""
-    (Path(os.environ["GOOSELIX_TEST_SESSIONS"]) / (name + ".eof")).touch()
+    (Path(os.environ["GOOSE_HELIX_TEST_SESSIONS"]) / (name + ".eof")).touch()
 
 
 def language(name, log):
@@ -136,9 +136,9 @@ language-servers = {json.dumps(providers)}
 command = {json.dumps(sys.executable)}
 args = ["-B", {json.dumps(peer)}, "{name}"]
 """ for name in ["isolated", *providers]))
-        env = dict(os.environ, XDG_CONFIG_HOME=directory, GOOSELIX_TEST_SESSIONS=directory,
-                   GOOSELIX_TEST_PEER=peer, GOOSELIX_TEST_PYTHON=sys.executable)
-        env.pop("GOOSELIX_LSP", None)
+        env = dict(os.environ, XDG_CONFIG_HOME=directory, GOOSE_HELIX_TEST_SESSIONS=directory,
+                   GOOSE_HELIX_TEST_PEER=peer, GOOSE_HELIX_TEST_PYTHON=sys.executable)
+        env.pop("GOOSE_HELIX_LSP", None)
         result = subprocess.run([SERVICES, "--allow-files", "/", "--allow-env", "*", "--"],
                                 env=env, cwd=ROOT, timeout=30)
         logs = {p.stem: p.read_text() for p in root.glob("*.log")}
@@ -162,7 +162,7 @@ if __name__ == "__main__":
     if len(sys.argv) == 1:
         main()
     else:
-        directory = Path(os.environ["GOOSELIX_TEST_SESSIONS"])
+        directory = Path(os.environ["GOOSE_HELIX_TEST_SESSIONS"])
         name = sys.argv[1]
         if name in {"peer0", "peer3", "peer6", "adapter1", "adapter4"}:
             signal.signal(signal.SIGTERM, signal.SIG_IGN)

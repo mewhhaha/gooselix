@@ -141,7 +141,7 @@ def main():
             want = answers([exe])
         errors = [i for i, (a, b) in enumerate(zip(want, got, strict=True)) if a != b]
         for i in errors[:5]:
-            print(i, repr(pairs[i])[:180], "Helix", str(want[i])[:180], "Gooselix", str(got[i])[:180])
+            print(i, repr(pairs[i])[:180], "Helix", str(want[i])[:180], "goose-helix", str(got[i])[:180])
         assert not errors, f"{len(errors)} of {len(pairs)} DAP cases differ"
     digest = hashlib.sha256(json.dumps(got).encode()).hexdigest()
     assert digest == "2a31ec7464e80e81b78904ebc0826e89777540b2bf75888777af04e992477a80", f"{digest}. Verify with --reference-dir"

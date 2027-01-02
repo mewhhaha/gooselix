@@ -422,7 +422,7 @@ def main():
 
     subprocess.run(["make", "build/test_cases"], cwd=ROOT, check=True)
     runtime = os.environ.setdefault(
-        "GOOSELIX_RUNTIME", str(ROOT / "build/ts_check/runtime")
+        "GOOSE_HELIX_RUNTIME", str(ROOT / "build/ts_check/runtime")
     )
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)

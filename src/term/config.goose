@@ -307,7 +307,7 @@ fn paths(c: editor::Config&, config: const u8[:], log: const u8[:], config_given
     if log_given { c.log_file.append(log); }
     else {
         let _ = path::base_dir("XDG_CACHE_HOME", ".cache", c.log_file);
-        c.log_file.append("/helix/gooselix.log");
+        c.log_file.append("/helix/goose-helix.log");
     }
 }
 

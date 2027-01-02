@@ -145,7 +145,7 @@ def prepare(work, runtime, overlay, installed):
         (home / "helix/config.toml").write_text('editor.clipboard-provider = "none"\n')
     return dict(PATH=str(tools), HOME=str(home), XDG_CONFIG_HOME=str(home),
                 XDG_DATA_HOME=str(home), XDG_CACHE_HOME=str(home), LANG="C.UTF-8",
-                TERM="xterm-256color", HELIX_RUNTIME=str(runtime), GOOSELIX_RUNTIME=str(runtime))
+                TERM="xterm-256color", HELIX_RUNTIME=str(runtime), GOOSE_HELIX_RUNTIME=str(runtime))
 
 
 def terminal(command, work, env, cols):
@@ -245,7 +245,7 @@ def verify(group, binary, reference, runtime):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", type=Path, default=ROOT / "build/hx")
+    parser.add_argument("--binary", type=Path, default=ROOT / "build/gx")
     parser.add_argument("--reference", type=Path, help="Interactive Helix executable")
     parser.add_argument("--runtime", type=Path, help="Use installed grammars in both editors")
     parser.add_argument("--quick", action="store_true", help="Run the custom profiles only")

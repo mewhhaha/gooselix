@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-EXE = Path(os.environ.get("GOOSELIX_TEST_BIN", ROOT / "build/hx")).absolute()
+EXE = Path(os.environ.get("GOOSE_HELIX_TEST_BIN", ROOT / "build/gx")).absolute()
 
 
 def sha256(file):
@@ -40,14 +40,14 @@ def exercise(path, expected, keys, label):
     peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
     assert sha256(output) == expected.digest(), "unexpected stdout"
     assert sha256(path) == expected.digest(), "unexpected saved bytes"
-    assert not list(root.glob(".gooselix-*")), "temporary file left behind"
+    assert not list(root.glob(".goose-helix-*")), "temporary file left behind"
     print(f"Verified {label} in {elapsed:.3f}s with {peak:,} KiB peak child RSS so far")
 
 
 def run(size):
     block = (b"word" * 31 + b"012\n") * 8192
     expected = hashlib.sha256(b"begin")
-    with tempfile.TemporaryDirectory(prefix="gooselix-large-") as work:
+    with tempfile.TemporaryDirectory(prefix="goose-helix-large-") as work:
         root = Path(work)
         path = root / "large.txt"
         with path.open("wb") as stream:
@@ -70,7 +70,7 @@ def multi_edit(size):
     ]
     body = (b"word" * 31 + b"abc\n") * 8191
     expected = hashlib.sha256()
-    with tempfile.TemporaryDirectory(prefix="gooselix-multi-") as work:
+    with tempfile.TemporaryDirectory(prefix="goose-helix-multi-") as work:
         root = Path(work)
         path = root / "numbers.txt"
         with path.open("wb") as stream:
@@ -92,7 +92,7 @@ def multi_edit(size):
 def select_edges(size):
     block = (b"x" * 63 + b"\n") * 16384
     expected = hashlib.sha256(b"Q")
-    with tempfile.TemporaryDirectory(prefix="gooselix-select-") as work:
+    with tempfile.TemporaryDirectory(prefix="goose-helix-select-") as work:
         path = Path(work) / "edges.txt"
         with path.open("wb") as stream:
             for i in range(size):

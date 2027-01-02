@@ -87,7 +87,7 @@ def worker(base, reference):
     (source / "bluebell").touch()
     (source / "blueLink").symlink_to("missing")
     (source / os.fsdecode(b"blue\xff")).touch()
-    services = Path(os.environ.get("GOOSELIX_TEST_SERVICES", EXE.parent / "test_services")).absolute()
+    services = Path(os.environ.get("GOOSE_HELIX_TEST_SERVICES", EXE.parent / "test_services")).absolute()
     subprocess.run([services, "--allow-files", "/", "--allow-env", "*", "--", "--path-worker", base],
                    cwd=base, env=env, input=b"", check=True, timeout=30)
     path = base / "start.txt"

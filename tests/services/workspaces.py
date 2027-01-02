@@ -11,12 +11,12 @@ from peer import read, write
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SERVICES = Path(os.environ.get("GOOSELIX_TEST_SERVICES", ROOT / "build/test_services")).resolve()
+SERVICES = Path(os.environ.get("GOOSE_HELIX_TEST_SERVICES", ROOT / "build/test_services")).resolve()
 
 
 def server(root, log):
     current = Path.cwd()
-    mode = os.environ["GOOSELIX_TEST_WORKSPACE_MODE"]
+    mode = os.environ["GOOSE_HELIX_TEST_WORKSPACE_MODE"]
     support = mode != "solo"
     notify = mode == "notify"
     folders = {}
@@ -112,9 +112,9 @@ language-servers = ["session"]
 command = {json.dumps(sys.executable)}
 args = ["-B", {json.dumps(str(Path(__file__).resolve()))}, "--server"]
 """)
-            env = dict(os.environ, XDG_CONFIG_HOME=directory, GOOSELIX_TEST_WORKSPACES=directory,
-                       GOOSELIX_TEST_WORKSPACE_MODE=mode)
-            env.pop("GOOSELIX_LSP", None)
+            env = dict(os.environ, XDG_CONFIG_HOME=directory, GOOSE_HELIX_TEST_WORKSPACES=directory,
+                       GOOSE_HELIX_TEST_WORKSPACE_MODE=mode)
+            env.pop("GOOSE_HELIX_LSP", None)
             result = subprocess.run([SERVICES, "--allow-files", "/", "--allow-env", "*", "--"],
                                     env=env, cwd=ROOT, timeout=20)
             logs = [file.read_text() for file in root.glob("*.log")]
@@ -125,7 +125,7 @@ args = ["-B", {json.dumps(str(Path(__file__).resolve()))}, "--server"]
 
 if __name__ == "__main__":
     if "--server" in sys.argv:
-        directory = Path(os.environ["GOOSELIX_TEST_WORKSPACES"])
+        directory = Path(os.environ["GOOSE_HELIX_TEST_WORKSPACES"])
         with open(directory / f"{os.getpid()}.log", "a") as out:
             try:
                 server(directory, out)

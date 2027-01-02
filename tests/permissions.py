@@ -81,8 +81,8 @@ def run(command, **options):
 
 def environment(home):
     return dict(HOME=home, XDG_CONFIG_HOME=home, XDG_DATA_HOME=home, XDG_CACHE_HOME=home,
-                LANG="C.UTF-8", PATH="/usr/bin:/bin", GOOSELIX_LSP="", HELIX_LOG_LEVEL="off",
-                GOOSELIX_RUNTIME=home + "/runtime", HELIX_RUNTIME=str(buffers.ROOT / "runtime"))
+                LANG="C.UTF-8", PATH="/usr/bin:/bin", GOOSE_HELIX_LSP="", HELIX_LOG_LEVEL="off",
+                GOOSE_HELIX_RUNTIME=home + "/runtime", HELIX_RUNTIME=str(buffers.ROOT / "runtime"))
 
 
 def snapshot(root, state):
@@ -106,7 +106,7 @@ def reference(oracle, cases, work, home):
         requests.append(dict(files=["a.txt"], split="", keys=keys, root=str(work / f"rust-{i}")))
     source, output = home / "in", home / "out"
     source.write_bytes(buffers.differential.wire(requests))
-    env = dict(environment(str(home)), GOOSELIX_INPUT=str(source), GOOSELIX_OUTPUT=str(output))
+    env = dict(environment(str(home)), GOOSE_HELIX_INPUT=str(source), GOOSE_HELIX_OUTPUT=str(output))
     run([oracle, "--nocapture"], env=env, cwd=home, check=True, stdout=subprocess.DEVNULL)
     rows = [json.loads(row) for row in output.read_bytes().splitlines()]
     return [snapshot(work / f"rust-{i}", row) for i, row in enumerate(rows)]

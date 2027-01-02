@@ -23,7 +23,7 @@ import view.register;
 let USAGE: const u8[:] = embed_file("term/usage.txt");
 
 fn report(msg: const u8[:]) -> i32 {
-    write_stderr("gooselix: ");
+    write_stderr("gx: ");
     write_stderr(msg);
     write_stderr("\n");
     1
@@ -31,7 +31,7 @@ fn report(msg: const u8[:]) -> i32 {
 
 fn show_version() -> i32 {
     var banner: u8[>..] = [];
-    format(banner, "gooselix ", version::NUMBER, " (Helix ", version::HELIX, ", ", version::COMMIT, ")\n");
+    format(banner, "goose-helix ", version::NUMBER, " (Helix ", version::HELIX, ", ", version::COMMIT, ")\n");
     write_stdout(banner);
     0
 }
@@ -69,7 +69,7 @@ fn edit(a: const cli::Args&) -> i32 {
 }
 
 fn session(e: editor::Editor&, a: const cli::Args&) -> i32 {
-    hxlog::record(hxlog::INFO, "helix_term", "Starting Gooselix");
+    hxlog::record(hxlog::INFO, "helix_term", "Starting goose-helix");
     hxlog::record(hxlog::DEBUG, "helix_term::application", "Working directory ", e.cwd);
     if !editor::configure(e) {
         if a.strict || e.quit { return report(e.status); }
@@ -91,7 +91,7 @@ fn session(e: editor::Editor&, a: const cli::Args&) -> i32 {
 
 fn run() -> i32 {
     let argv = command_line();
-    if argv.len == 2 && argv[1] == "--gooselix-preview-worker" { return pick::preview_worker(); }
+    if argv.len == 2 && argv[1] == "--goose-helix-preview-worker" { return pick::preview_worker(); }
     // A real file named "review" remains editable unless a subcommand follows.
     if argv.len > 1 && argv[1] == "review" &&
         ((argv.len > 2 && review::is_subcommand(argv[2])) || !path::metadata("review").exists) {

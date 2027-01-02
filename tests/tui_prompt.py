@@ -23,7 +23,7 @@ def benchmark(editor, root, entries, samples):
     (root / "sample.txt").touch()
     env = dict(PATH="/usr/bin:/bin", TERM="xterm-256color", LANG="C.UTF-8",
                HOME=str(root), XDG_CONFIG_HOME=str(root), XDG_CACHE_HOME=str(root),
-               XDG_DATA_HOME=str(root), GOOSELIX_RUNTIME=str(root / "runtime"))
+               XDG_DATA_HOME=str(root), GOOSE_HELIX_RUNTIME=str(root / "runtime"))
     master, slave = pty.openpty()
     app = None
     try:
@@ -58,7 +58,7 @@ if __name__ == "__main__":
     parser.add_argument("--entries", type=int, default=25_000)
     parser.add_argument("--samples", type=int, default=25)
     parser.add_argument("--editor", type=Path, default=Path(os.environ.get(
-        "GOOSELIX_TEST_BIN", ROOT / "build/hx")))
+        "GOOSE_HELIX_TEST_BIN", ROOT / "build/gx")))
     args = parser.parse_args()
     if args.samples < 1 or args.entries < 2:
         parser.error("Use a positive sample count and at least two entries")

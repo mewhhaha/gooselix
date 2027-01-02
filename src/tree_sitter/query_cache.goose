@@ -111,7 +111,7 @@ fn cache_key(grammar: const u8[:], source: const u8[:]) -> CacheKey {
 
 fn cache_file(key: CacheKey, out: u8[>..]&) -> bool {
     if !path::base_dir("XDG_CACHE_HOME", ".cache", out) { return false; }
-    out.append("/helix/gooselix-queries/");
+    out.append("/helix/goose-helix-queries/");
     for i in 16 { out.push("0123456789abcdef"[(key.name >> (i * 4)) & 15]); }
     true
 }
