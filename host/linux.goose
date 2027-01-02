@@ -61,6 +61,15 @@ export fn hx_poll3(fd: i64, other: i64, worker: i64, events: i64, timeout: i64) 
         (if host_load32(p+20) >> 16 != 0 { 4 } else { 0 });
 }
 
+// The guest lays out its slice like struct pollfd of Linux.
+export fn hx_poll_list(ptr: i64, count: i64, timeout: i64) -> i64 {
+    var ts: u8[16] = [0;16];
+    let t = host_address(ts[..]);
+    host_store64(t, timeout / 1000);
+    host_store64(t+8, timeout % 1000 * 1000000);
+    return call(sys::PPOLL, span(ptr, count*8), count, if timeout < 0 { 0 } else { t }, 0, 8);
+}
+
 export fn hx_tty(ptr: i64, len: i64, fd: i64, op: i64) -> i64 {
     // TCGETS, TCSETS and TCSETSF use the Linux kernel termios (36 bytes).
     if op == 0x5413 { if len != 8 { return -22; } }

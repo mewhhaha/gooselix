@@ -7427,7 +7427,7 @@ fn configure_adapter(c: dap::Config&, name: const u8[:], source: const u8[:]) {
     var user = toml::Tree {};
     var err: u8[>..] = [];
     assert(langconfig::add(user, source, err));
-    dap::configure(c, name, user);
+    if langconfig::validate(user, c.error) { dap::configure(c, name, user); }
 }
 
 var default_services = toml::Tree {};

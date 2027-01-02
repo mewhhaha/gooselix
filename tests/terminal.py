@@ -1264,6 +1264,22 @@ language-servers = ["log"]
         self.finish()
         self.assertEqual(path.read_bytes(), b"xone\ntXo\n")
 
+    def test_bracket_soon_after_escape(self):
+        path = self.file("out.txt", b"one\n")
+        self.start(path.name)
+        # Only the byte right behind Escape can belong to it.
+        self.send(b"i\x1b")
+        self.expect(b"NOR")
+        self.send(b"i")
+        self.expect(b"INS")
+        self.send(b"[")
+        self.expect(b"[")
+        self.send(b"\x1b")
+        self.expect(b"NOR")
+        self.send(b":wq\r")
+        self.finish()
+        self.assertEqual(path.read_bytes(), b"[one\n")
+
     def test_statusline_absolute_path_literal_tilde(self):
         self.file("config/helix/config.toml",
                   b'[editor.statusline]\nleft=["file-name","file-absolute-path"]\nright=[]\n')

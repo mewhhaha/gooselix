@@ -250,6 +250,13 @@ fn settle(p: Parser&) -> bool {
     p.handle > 0
 }
 
+// A frame that lacks a reply is drawn again as soon as that arrives.
+fn watch_replies(w: unix::Wakeups&) {
+    if !frame.pending { return; }
+    if frame.postponed { w.timeout = 0; }
+    for p in parsers { if p.handle > 0 && p.asked.since != 0 { unix::watch(w, proc::children[p.handle-1].io); } }
+}
+
 // Whether it is worth drawing a frame again that lacked a reply.
 fn replies_arrived() -> bool {
     if retired.len > 0 { unix::reap_children(retired); }

@@ -32,9 +32,14 @@ var bytes = slice_pool<u8> {};
 
 fn pending() -> bool { jobs.len > 0 }
 
-fn running() -> bool {
-    for job in jobs { if job.handle > 0 { return true; } }
-    false
+fn watch(w: unix::Wakeups&) {
+    for job in jobs {
+        if job.handle <= 0 { continue; }
+        let child = proc::children[job.handle-1];
+        if !job.output.done { unix::watch(w, child.io); }
+        if !job.errors.done { unix::watch(w, child.err); }
+        if job.output.done && job.errors.done { unix::wake_within(w, 5); }
+    }
 }
 
 fn start(e: const editor::Editor&, command: const u8[:], err: u8[>..]&) -> bool {

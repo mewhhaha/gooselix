@@ -100,8 +100,11 @@ fn stop_word_index(wait: bool = false) {
     word_work::stop(wait);
 }
 
-fn local_completion_pending() -> bool {
-    word_work::pending > 0 || word_work::exited.len > 0 || path_work::exited.len > 0
+fn watch_local_completions(w: unix::Wakeups&) {
+    if word_work::exited.len > 0 || path_work::exited.len > 0 { unix::wake_within(w, 5); }
+    unix::watch(w, path_work::socket);
+    if word_work::pending == 0 || busy() || holding_paths() { return; }
+    for worker in word_work::workers { if !worker.ready { unix::watch(w, worker.fd); } }
 }
 
 fn awaiting_local_completion() -> bool { word_work::pending > 0 || path_work::active() }

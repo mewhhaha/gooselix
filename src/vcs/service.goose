@@ -29,11 +29,16 @@ let LOOKUP_PATIENCE_NS = 250000000;
 
 fn set_git_async(enabled: bool) { git_async = enabled; }
 
-fn git_pending() -> bool {
-    if status_task.pid > 0 || vcs::running_diffs > 0 || vcs::retiring.len > 0 { return true; }
-    for lookup in lookups { if lookup.job.ticket != 0 { return true; } }
-    for &doc in documents { if doc.git.queued >= 0 || doc.git.diff.pending.deadline >= 0 { return true; } }
-    false
+fn watch_git(w: unix::Wakeups&) {
+    let now = rpc::now();
+    if vcs::retiring.len > 0 { unix::wake_within(w, 5); }
+    unix::watch(w, status_task.fd);
+    unix::watch(w, git_diff.task.fd);
+    for lookup in lookups { unix::watch(w, lookup.job.fd); }
+    for &doc in documents {
+        unix::watch(w, doc.git.diff.task.fd);
+        for due in [doc.git.queued, doc.git.diff.pending.deadline] { if due >= 0 { unix::wake_within(w, due-now); } }
+    }
 }
 
 fn head() -> const u8[:] {

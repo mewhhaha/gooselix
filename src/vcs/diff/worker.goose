@@ -83,7 +83,8 @@ fn queue_cache(cache: Cache&, encoding: const u8[:], allow: bool, ticket: i64, n
     cache.encoding = pool_copy(blobs, name);
     cache.trusted = allow;
     cache.ticket = ticket;
-    cache.queued = now + 25;
+    // The frame that shows the document comes first.
+    cache.queued = now + 2;
 }
 
 fn set_branch(cache: Cache&, branch: const u8[:]) {

@@ -16,10 +16,11 @@ import json
 import os
 import shutil
 import tempfile
+import time
 from pathlib import Path
 
 import small_grammars
-from frame_cases import CASES
+from frame_cases import CASES, ESC
 from screen import Session
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -113,10 +114,14 @@ def compare(command, case, frames, grammars):
     with tempfile.TemporaryDirectory(dir=MEMORY) as temporary:
         session = start(command, case, Path(temporary), grammars)
         try:
-            previous = None
+            previous, before = None, b""
             for step, (cursor, rows) in zip([None, *case["steps"]], expand(frames), strict=True):
                 if step is not None:
+                    # Escape and the start of a report would be one key.
+                    if before[-1:] == ESC and step[0] in b"[]OP_":
+                        time.sleep(0.03)
                     act(session, step)
+                    before = step
                     # The screen cannot tell when a key without a visible
                     # effect was read. The next key must not join its bytes.
                     if (cursor, rows) == previous:

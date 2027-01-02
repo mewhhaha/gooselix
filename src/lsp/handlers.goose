@@ -279,6 +279,15 @@ fn transport_timeout(timeout: i64) -> i64 {
     next
 }
 
+// Replies wait in their sockets while the editor asks a question.
+fn watch_servers(w: unix::Wakeups&) {
+    w.timeout = transport_timeout(w.timeout);
+    if busy() { return; }
+    for c in connections {
+        if proc::alive(c.wire.handle) && !c.wire.gone && !c.wire.eof { unix::watch(w, proc::children[c.wire.handle-1].io); }
+    }
+}
+
 // A tiny update can still replace a large previous report. Route only
 // diagnostic publications through the resumable comparison path in that
 // case, so unrelated short messages continue to dispatch immediately.

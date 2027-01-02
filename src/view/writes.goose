@@ -119,6 +119,14 @@ fn collect_writes(e: Editor&, wait: bool, doc: i64 = -1, target: const u8[:] = "
     false
 }
 
+// Saves that run beside the editor, and the formatters before them.
+fn watch_saves(e: const Editor&, w: unix::Wakeups&) {
+    for &job in e.writes { unix::watch(w, job.writer.fd); }
+    for task in e.preparing {
+        if task.formatter < 0 || !formatter::watch(task.formatter, w) { unix::wake_within(w, 5); }
+    }
+}
+
 fn write_tick(e: Editor&) -> bool {
     let count = e.writes.len;
     if count == 0 { return false; }

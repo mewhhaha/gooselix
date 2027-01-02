@@ -149,6 +149,17 @@ fn drain(fd: i64, data: u8[>..]&, done: bool&, limit: i64) -> bool {
     true
 }
 
+// Whether a formatter only has to answer. Otherwise it has more to read.
+fn watch(session: i64, w: unix::Wakeups&) -> bool {
+    select(session);
+    let s .= current();
+    if s.handle <= 0 || !s.sent || (s.done && s.err_done) { return false; }
+    let child = proc::children[s.handle-1];
+    if !s.done { unix::watch(w, child.io); }
+    if !s.err_done { unix::watch(w, child.err); }
+    true
+}
+
 fn poll(wait: bool) -> bool {
     if current().handle <= 0 { return true; }
     let child = proc::children[current().handle-1];
