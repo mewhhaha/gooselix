@@ -10,6 +10,7 @@ import stdx.string_list;
 import platform.process;
 import platform.linux;
 import view.encoding;
+import view.settings;
 import term.logging;
 
 struct Span { start: i64 = 0, end: i64 = -1 }
@@ -88,38 +89,48 @@ fn action_index(action: const u8[:]) -> i64 {
     -1
 }
 
-fn option(c: Options&, data: u8[>..]&, key: const u8[:], op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
-    if key == "clipboard-provider" {
-        if op == "get" { out.append(if c.name.len == 0 { detect() } else { c.name[..] }); return true; }
-        if op != "set" { return false; }
-        for kind in ["termcode","none","x-clip","x-sel","wayland","tmux","termux","win32-yank","pasteboard"] {
-            if kind == value { c.name.clear(); c.name.append(kind); return true; }
-        }
-        return false;
+fn provider_option(c: Options&, access: tui::Access, value: const u8[:], out: u8[>..]&) -> bool {
+    match access {
+        Get => { out.append(if c.name.len == 0 { detect() } else { c.name[..] }); },
+        Set => {
+            let kinds = ["termcode","none","x-clip","x-sel","wayland","tmux","termux","win32-yank","pasteboard"];
+            if position(kinds,value) < 0 { return false; }
+            c.name.clear();
+            c.name.append(value);
+        },
     }
-    let prefix = "clipboard-provider.custom.";
-    if !starts_with(key,prefix) { return false; }
-    let action,field,_ = split_once(key[prefix.len..],'.');
-    let index = action_index(action);
-    if index < 0 || (field != "args" && field != "command") { return false; }
-    if op == "get" {
-        if field == "command" { out.append(bytes(data,c.commands[index])); }
-        else {
-            string_list::write(bytes(data,c.args[index]),out);
-        }
-        return true;
-    }
-    if op != "set" { return false; }
-    let at = data.len;
-    if field == "args" {
-        if !string_list::read(value,data) { return false; }
-        c.args[index] = Span { start:at,end:data.len };
-    } else {
-        data.append(value);
-        c.commands[index] = Span { start:at,end:data.len };
-    }
+    true
+}
+
+fn use_custom(c: Options&) {
     c.name.clear();
     c.name.append("custom");
+}
+
+// The program of one action, as action_index counts them.
+fn command_option(c: Options&, data: u8[>..]&, action: i64, access: tui::Access, value: const u8[:], out: u8[>..]&) -> bool {
+    match access {
+        Get => { out.append(bytes(data,c.commands[action])); },
+        Set => {
+            let start = data.len;
+            data.append(value);
+            c.commands[action] = Span { start, data.len };
+            use_custom(c);
+        },
+    }
+    true
+}
+
+fn arguments_option(c: Options&, data: u8[>..]&, action: i64, access: tui::Access, value: const u8[:], out: u8[>..]&) -> bool {
+    match access {
+        Get => { string_list::write(bytes(data,c.args[action]),out); },
+        Set => {
+            let start = data.len;
+            if !string_list::read(value,data) { return false; }
+            c.args[action] = Span { start, data.len };
+            use_custom(c);
+        },
+    }
     true
 }
 

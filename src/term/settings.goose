@@ -1,6 +1,7 @@
 // Runtime settings shared by configuration, commands and view rendering.
 namespace editor;
 import view.graphics;
+import view.setting_names;
 import view.clipboard;
 import term.commands.command;
 
@@ -17,7 +18,7 @@ struct Mapping {
 
 // Exact setting values beyond the range used for document coordinates
 // and timer arithmetic. Ordinary configurations leave this list empty.
-struct LargeNumber { key: u8[..48] = "", number: u64 }
+struct LargeNumber { setting: tui::Setting, number: u64 }
 
 root struct Config {
     view: tui::Options = tui::Options {},

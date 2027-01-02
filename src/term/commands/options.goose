@@ -9,7 +9,8 @@ import core.case_conversion;
 import core.command_line;
 import core.chars;
 import lsp.jsonrpc;
-import term.commands.setting_names;
+import view.setting_names;
+import view.settings;
 import term.commands.option_objects;
 import term.config.validation;
 import term.config.value;
@@ -45,11 +46,6 @@ fn compact_json(value: const u8[:], out: u8[>..]&) -> bool {
     return true;
 }
 
-fn string_option(c: const Config&, name: const u8[:]) -> bool {
-    if name == "soft-wrap.wrap-indicator" { return (c.wrap_set & 8) != 0; }
-    return config::text_option(name);
-}
-
 recursive fn option_json(c: Config&, name: const u8[:], out: u8[>..]&) -> bool {
     if name.len >= 512 { return false; }
     let special,ok = variant_json(c,name,out);
@@ -59,7 +55,8 @@ recursive fn option_json(c: Config&, name: const u8[:], out: u8[>..]&) -> bool {
     var prefix: u8[..512] = "";
     format(prefix,name,".");
     var previous: u8[..512] = "";
-    for key in keys::SETTINGS {
+    for row in tui::SETTINGS {
+        let key = row.name;
         if !starts_with(key,prefix) { continue; }
         let child,_,_ = split_once(key[prefix.len..],'.');
         if child == previous { continue; }
@@ -71,8 +68,11 @@ recursive fn option_json(c: Config&, name: const u8[:], out: u8[>..]&) -> bool {
     }
     if previous.len > 0 { out.push('}'); return true; }
     var raw: u8[>..] = [];
-    if !config::option(c,name,"get","",raw) { return false; }
-    if string_option(c,name) { json::format_string(out,raw); return true; }
+    let row = tui::setting_row(name);
+    if !config::get(c,row.setting,raw) { return false; }
+    // An unset wrap indicator is null.
+    let text = row.text && (row.setting != tui::Setting.SoftWrapWrapIndicator || config::wrap_is_set(c,row.setting));
+    if text { json::format_string(out,raw); return true; }
     return compact_json(raw,out);
 }
 

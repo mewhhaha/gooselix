@@ -12,6 +12,8 @@ import term.config.errors;
 import term.settings;
 import view.clipboard;
 import view.graphics;
+import view.settings;
+import view.setting_names;
 
 fn begin_group(c: Config&, name: const u8[:], value: json::WireNode?, group: i64,
                sequence: bool) -> bool {
@@ -74,9 +76,10 @@ recursive fn decode_setting(c: Config&, name: const u8[:], value: json::WireNode
                             err: u8[>..]&, depth: i64, from_toml: bool) -> bool {
     guard value else { return false; }
     if depth > 4 || name.len >= 512 { return false; }
+    let row = tui::setting_row(name);
+    let setting = row.setting;
     if value.val == json::WireValue.Null {
-        let bit = config::optional_wrap(name);
-        if bit != 0 { config::reset_wrap(c,bit); return true; }
+        if config::reset_wrap(c,setting) { return true; }
         if name == "terminal" {
             c.has_terminal = false;
             c.terminal_command.clear();
@@ -89,15 +92,14 @@ recursive fn decode_setting(c: Config&, name: const u8[:], value: json::WireNode
             c.tab_supersede = false;
             return true;
         }
-        if starts_with(name,"whitespace.render.") {
-            if name == "whitespace.render.default" {
+        match setting {
+            WhitespaceRenderDefault => {
                 c.whitespace_default = false;
                 c.view.whitespace = false;
                 return true;
-            }
-            for field,i in tui::WHITESPACE_NAMES {
-                if i < 5 && name[18..] == field { c.view.render_whitespace[i] = -1; return true; }
-            }
+            },
+            WhitespaceRenderOne kind => { c.view.render_whitespace[kind.at] = -1; return true; },
+            _ => {},
         }
         if name == "clipboard-provider.custom.yank-primary" || name == "clipboard-provider.custom.paste-primary" {
             let i = if ends_with(name,"yank-primary") { 2 } else { 3 };
@@ -108,18 +110,17 @@ recursive fn decode_setting(c: Config&, name: const u8[:], value: json::WireNode
     }
     let object = rpc::object(value);
     if object {
-        let list = config::variants(name);
+        let list = config::variants(setting);
         if list.len > 0 && config::field_type(name) != "DiagnosticFilter" {
             let item .= value.first;
-            if name == "clipboard-provider" && item && item.key == "custom" && !item.next {
+            if setting == tui::Setting.ClipboardProvider && item && item.key == "custom" && !item.next {
                 return write_setting(c,"clipboard-provider.custom",item,err,depth+1,from_toml);
             }
             let text,ok = serde::unit_variant(value,list,err,from_toml);
             if !ok { return false; }
-            var ignored: u8[>..] = [];
-            return config::option(c,name,"set",text,ignored);
+            return config::set(c,setting,text);
         }
-        if name == "auto-pairs" {
+        if setting == tui::Setting.AutoPairs {
             c.pairs.clear();
             c.auto_pairs = true;
             var item .= value.first;
@@ -170,17 +171,15 @@ recursive fn decode_setting(c: Config&, name: const u8[:], value: json::WireNode
     if starts_with(name,"auto-pairs.") {
         return is_text && update_pair(c,name[11..],s);
     }
-    if is_text != config::text_option(name) { return false; }
-    if name == "whitespace.render" && is_text && s != "all" && s != "none" { return false; }
+    if is_text != row.text { return false; }
     var raw: u8[>..] = [];
-    if config::array_option(name) {
+    if config::array_option(setting) {
         if !config::setting_array(name,value,raw,err,from_toml) { return false; }
     } else if is_text { raw.append(s); }
     else { rpc::value(raw,value); }
     if name == "auto-save" || name == "gutters" {
         if !config::reset_group(c,name) { return false; }
     }
-    if name == "auto-pairs" { c.pairs.clear(); c.pairs.append("default"); }
-    var ignored: u8[>..] = [];
-    return config::option(c,name,"set",raw,ignored);
+    if setting == tui::Setting.AutoPairs { c.pairs.clear(); c.pairs.append("default"); }
+    config::set(c,setting,raw)
 }

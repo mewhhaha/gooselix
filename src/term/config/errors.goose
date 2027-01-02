@@ -81,7 +81,7 @@ fn setting_error(name: const u8[:], node: json::WireNode?, err: u8[>..]&, from_t
     }
     if name == "gutters" && !rpc::object(node) { serde::unexpected(node,GUTTER_CONFIG,err); return; }
     let ty = field_type(name);
-    let list = variants(name);
+    let list = variants(tui::setting_named(name));
     if list.len > 0 {
         let text,is_text = json::as_string(node);
         if is_text { serde::unknown("variant",text,list,err); }

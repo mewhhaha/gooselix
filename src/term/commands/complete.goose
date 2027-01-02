@@ -27,7 +27,7 @@ import view.theme;
 import term.keymap;
 import term.commands.flags;
 import term.commands.registry;
-import term.commands.setting_names;
+import view.setting_names;
 import term.commands.signature;
 import term.ui.line;
 
@@ -256,7 +256,7 @@ fn suggest_argument(e: Editor&, completer: keys::Completer, kind: cmdline::Token
             }
             token_list::add(names,"text");
         },
-        Setting => { for key in keys::SETTINGS { line::add(names,key); } },
+        Setting => { for row in tui::SETTINGS { line::add(names,row.name); } },
         Buffer => { buffer_names(e,names); },
         Register => { register_options(e,names,false,true); },
         Program => { program_names(names); },

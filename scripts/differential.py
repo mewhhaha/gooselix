@@ -234,8 +234,8 @@ def settings_commands(settings):
 
 
 def setting_names():
-    table = (ROOT / "src/term/commands/setting_names.goose").read_text()
-    settings = re.findall(r'^    "([^"]+)",$', table, re.MULTILINE)
+    table, _ = (ROOT / "src/view/setting_names.goose").read_text().split("let MORE_SETTINGS")
+    settings = re.findall(r'^    NamedSetting \{ "([^"]+)"', table, re.MULTILINE)
     assert settings
     groups = {name.rsplit(".", 1)[0] for name in settings if "." in name}
     groups.update(name.split(".")[0] for name in groups.copy())

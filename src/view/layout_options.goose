@@ -4,6 +4,7 @@
 namespace tui;
 import std;
 import loader.toml;
+import view.settings;
 
 let LAYOUT_LEFT = 0;
 let LAYOUT_CENTER = 1;
@@ -71,42 +72,35 @@ fn list_entry(item: const u8[:], names: const u8[:][:], ids: u8[>..]&) -> bool {
     false
 }
 
-fn status_list(layout: Layout&, data: u8[>..]&, slot: i64, dst: u8[..64]&,
-               names: const u8[:][:], op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
-    if op == "get" {
-        out.push('[');
-        for id,i in layout_value(layout,data,slot,dst) {
-            if i > 0 { out.append(", "); }
-            format(out,"\"",names[id],"\"");
-        }
-        out.push(']');
-        return true;
+fn layout_list(layout: Layout&, data: u8[>..]&, slot: i64, small: u8[..64]&,
+               names: const u8[:][:], access: Access, value: const u8[:], out: u8[>..]&) -> bool {
+    match access {
+        Get => {
+            out.push('[');
+            for id,i in layout_value(layout,data,slot,small) {
+                if i > 0 { out.append(", "); }
+                format(out,"\"",names[id],"\"");
+            }
+            out.push(']');
+        },
+        Set => {
+            var items: u8[>..] = [];
+            var text: u8[>..] = [];
+            for part in toml::elements(value) {
+                text.clear();
+                if !toml::decode(part,text) || !list_entry(text,names,items) { return false; }
+            }
+            save_layout(layout,data,slot,small,items);
+        },
     }
-    if op != "set" { return false; }
-    var items: u8[>..] = [];
-    if starts_with(trim(value),"[") {
-        var text: u8[>..] = [];
-        for part in toml::elements(value) {
-            text.clear();
-            if !toml::decode(part,text) || !list_entry(text,names,items) { return false; }
-        }
-    } else if value.len > 0 {
-        var first = 0;
-        for at in value.len+1 {
-            if at < value.len && value[at] != ',' { continue; }
-            if !list_entry(trim(value[first..at]),names,items) { return false; }
-            first = at+1;
-        }
-    }
-    save_layout(layout,data,slot,dst,items);
     true
 }
 
-fn layout_text(layout: Layout&, data: u8[>..]&, slot: i64, dst: u8[..64]&,
-               op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
-    if op == "get" { out.append(layout_value(layout,data,slot,dst)); return true; }
-    if op != "set" { return false; }
-    save_layout(layout,data,slot,dst,value);
+fn layout_text(layout: Layout&, data: u8[>..]&, slot: i64, small: u8[..64]&, access: Access, value: const u8[:], out: u8[>..]&) -> bool {
+    match access {
+        Get => { out.append(layout_value(layout,data,slot,small)); },
+        Set => { save_layout(layout,data,slot,small,value); },
+    }
     true
 }
 
