@@ -381,5 +381,5 @@ fn surround_positions(text: const u8[:], ranges: const Range[:], ch: i64,
         result.push(b);
     }
     positions.append(result);
-    return "";
+    ""
 }

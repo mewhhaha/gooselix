@@ -5,14 +5,8 @@ namespace hx;
 import std;
 
 fn last_node_before<T>(nodes: const T[:], pos: i64) -> i64 {
-    var a = 0;
-    var b = nodes.len;
-    while a < b {
-        let mid = (a + b) / 2;
-        if nodes[mid].start <= pos { a = mid + 1; }
-        else { b = mid; }
-    }
-    return a - 1;
+    let past = lower_bound(nodes) { it.start <= pos };
+    past-1
 }
 
 // descendant_for_byte_range(pos, pos) can land on a zero-width node before
@@ -29,7 +23,7 @@ fn point_candidate<T>(nodes: const T[:], pos: i64) -> i64 {
         let n .= nodes[i];
         if n.parent == node && !n.after_empty && (n.end > pos || n.empty_at_point) { node = i; }
     }
-    return node;
+    node
 }
 
 // A tree cursor's goto_first_child_for_byte skips empty children. Direct
@@ -44,5 +38,5 @@ fn descendant<T>(nodes: const T[:], first: i64, past: i64, named: bool = false,
            (!named || n.named) { return node; }
         node = n.parent;
     }
-    return 0;
+    0
 }

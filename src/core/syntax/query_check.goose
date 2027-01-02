@@ -8,32 +8,6 @@ import core.syntax.predicates;
 import core.syntax.query;
 import core.syntax.transport;
 
-// Nodes stands for any kind of query.
-// Arguments: a capture, a string or either one, then an optional string
-// or any number of strings.
-struct Operator { name: const u8[:], arguments: const u8[:], kind: Kind = Kind.Nodes }
-
-let OPERATORS = [
-    Operator { name: "eq?", arguments: "c.", .. },
-    Operator { name: "not-eq?", arguments: "c.", .. },
-    Operator { name: "any-eq?", arguments: "c.", .. },
-    Operator { name: "any-not-eq?", arguments: "c.", .. },
-    Operator { name: "match?", arguments: "cs", .. },
-    Operator { name: "not-match?", arguments: "cs", .. },
-    Operator { name: "any-match?", arguments: "cs", .. },
-    Operator { name: "any-not-match?", arguments: "cs", .. },
-    Operator { name: "any-of?", arguments: "c*", .. },
-    Operator { name: "not-any-of?", arguments: "c*", .. },
-    Operator { name: "set!", arguments: "s?", .. },
-    Operator { name: "is?", arguments: "s?", .. },
-    Operator { name: "is-not?", arguments: "s?", .. },
-    Operator { name: "not-kind-eq?", arguments: "cs", kind: Kind.Indents },
-    Operator { name: "same-line?", arguments: "cc", kind: Kind.Indents },
-    Operator { name: "not-same-line?", arguments: "cc", kind: Kind.Indents },
-    Operator { name: "one-line?", arguments: "c", kind: Kind.Indents },
-    Operator { name: "not-one-line?", arguments: "c", kind: Kind.Indents },
-];
-
 // A value of "*" allows any, and "+" requires one.
 struct Property { kind: Kind, op: const u8[:], key: const u8[:], value: const u8[:] = "" }
 
@@ -56,11 +30,11 @@ fn arguments_fit(args: const Step[:], shape: const u8[:]) -> bool {
     for want in shape {
         if want == '?' && i == args.len { return true; }
         if want == '*' {
-            for &arg in args[i..] { if arg.kind != STRING { return false; } }
+            for &arg in args[i..] { if arg.kind != StepKind.Text { return false; } }
             return true;
         }
-        if i == args.len || (want == 'c' && args[i].kind != CAPTURE) ||
-           ((want == 's' || want == '?') && args[i].kind != STRING) { return false; }
+        if i == args.len || (want == 'c' && args[i].kind != StepKind.Capture) ||
+           ((want == 's' || want == '?') && args[i].kind != StepKind.Text) { return false; }
         i += 1;
     }
     i == args.len
@@ -79,22 +53,21 @@ fn known_property(kind: Kind, op: const u8[:], args: const Step[:]) -> bool {
 // Write what is wrong with a predicate. Text object queries can hold
 // predicates for other editors, and tags two that are not in use yet.
 fn check_predicate(kind: Kind, op: const u8[:], args: const Step[:], error: u8[>..]&) -> bool {
-    var known = -1;
-    for o, i in OPERATORS { if o.name == op && (o.kind == Kind.Nodes || o.kind == kind) { known = i; } }
-    if known < 0 {
+    let operator = operator_named(op, kind);
+    guard operator else {
         if kind == Kind.Textobjects || (kind == Kind.Tags && (op == "strip!" || op == "select-adjacent!")) { return true; }
         format(error, "unknown predicate #", op);
         return false;
     }
-    if !arguments_fit(args, OPERATORS[known].arguments) {
+    if !arguments_fit(args, operator.arguments) {
         format(error, "invalid arguments for #", op);
         return false;
     }
-    if OPERATORS[known].arguments == "s?" && kind != Kind.Textobjects && !known_property(kind, op, args) {
+    if operator.arguments == "s?" && kind != Kind.Textobjects && !known_property(kind, op, args) {
         format(error, "unknown property '", args[0].text, "'");
         return false;
     }
-    if !ends_with(op, "match?") { return true; }
+    if operator.operation != Operation.Match { return true; }
     var regex = hxre::Program {};
     hxre::compile(regex, args[1].text, false, false, error, false, false)
 }
@@ -107,14 +80,9 @@ fn check_query(kind: Kind, error: u8[>..]&) -> bool {
     var r = Read {};
     if !metadata(r, names, patterns, steps) { return true; }
     for &pattern in patterns {
-        var i = pattern.first;
-        while i < pattern.past {
-            let op = steps[i].text;
-            let begin = i+1;
-            while i < pattern.past && steps[i].kind != 0 { i += 1; }
-            if begin <= i && !check_predicate(kind, op, steps[begin..i], error) { return false; }
-            i += 1;
-        }
+        each_predicate(pattern, steps) { op, args =>
+            if !check_predicate(kind, op, args, error) { return false from check_query; }
+        };
     }
     true
 }

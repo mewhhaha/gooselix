@@ -433,7 +433,7 @@ fn character_classes() -> u16[128] {
                     digit || (i|32 >= 'a' && i|32 <= 'f' && letter)];
         for set, k in bits { if set { table[i] |= CLASS_BITS[k] as! u16; } }
     }
-    return table;
+    table
 }
 
 // All classes of a character.
@@ -467,7 +467,7 @@ fn shape(op: i64) -> i64 { SHAPES[op & 255] }
 fn all_shapes() -> u32[256] {
     var shapes: u32[256] = [0; 256];
     for op in 256 { shapes[op] = shape_of(op) as u32; }
-    return shapes;
+    shapes
 }
 
 // What a loop that a BATCH runs may consist of.

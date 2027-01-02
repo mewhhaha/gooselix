@@ -49,7 +49,7 @@ fn prepare_surround(e: Editor&, ch: i64, preview: bool) -> bool {
         e.primary *= 2;
         normalize(e);
     }
-    return true;
+    true
 }
 
 fn restore_surround(e: Editor&) -> bool {
@@ -61,37 +61,53 @@ fn restore_surround(e: Editor&) -> bool {
     }
     e.surround_saved.clear();
     e.surround_revision = -1;
-    return valid;
+    valid
 }
 
-fn surround(e: Editor&, cmd: const u8[:], ch: i64, target: i64 = -1) {
-    var t = hx::Transaction {};
-    var open: u8[>..] = [];
-    var close: u8[>..] = [];
-    let new_ch = if cmd == "surround_add" { ch } else { target };
-    if new_ch == '\n' {
+// What goes around a selection for a character. Nothing for a negative one.
+fn surround_texts(e: const Editor&, ch: i64, open: u8[>..]&, close: u8[>..]&) {
+    if ch == '\n' {
         open.append(eol(e.docs[e.doc]));
         close.append(open);
-    } else if new_ch >= 0 {
-        let a, b = hx::get_pair(new_ch);
+    } else if ch >= 0 {
+        let a, b = hx::get_pair(ch);
         push_utf8(open, a);
         push_utf8(close, b);
     }
-    if cmd == "surround_add" {
-        for r in e.ranges {
-            let start = t.offset+hx::lo(r);
-            hx::change(t, hx::lo(r), hx::lo(r), open);
-            hx::change(t, hx::hi(r), hx::hi(r), close);
-            t.selection.push(hx::with_direction(hx::range(start, hx::hi(r)+t.offset), r.head >= r.anchor));
-        }
-    } else {
-        if cmd == "surround_replace" {
-            if !restore_surround(e) { return; }
-        } else if !prepare_surround(e, ch, false) { return; }
-        // Keep each pair's direction until prepare() sorts the transaction.
-        for pos, i in e.surround_positions {
-            hx::change(t, pos, hx::next_char(active_text(e), pos), if i%2 == 0 { open } else { close });
-        }
+}
+
+fn add_surround(e: Editor&, ch: i64) {
+    var t = hx::Transaction {};
+    var open: u8[>..] = [];
+    var close: u8[>..] = [];
+    surround_texts(e, ch, open, close);
+    for r in e.ranges {
+        let start = t.offset+hx::lo(r);
+        hx::change(t, hx::lo(r), hx::lo(r), open);
+        hx::change(t, hx::hi(r), hx::hi(r), close);
+        t.selection.push(hx::with_direction(hx::range(start, hx::hi(r)+t.offset), r.head >= r.anchor));
+    }
+    let _ = apply(e, t);
+    exit_select(e);
+}
+
+fn delete_surround(e: Editor&, ch: i64) {
+    if prepare_surround(e, ch, false) { change_surround(e, -1); }
+}
+
+// The pairs were shown before the new character was typed.
+fn replace_surround(e: Editor&, ch: i64) {
+    if restore_surround(e) { change_surround(e, ch); }
+}
+
+fn change_surround(e: Editor&, ch: i64) {
+    var t = hx::Transaction {};
+    var open: u8[>..] = [];
+    var close: u8[>..] = [];
+    surround_texts(e, ch, open, close);
+    // Keep each pair's direction until prepare() sorts the transaction.
+    for pos, i in e.surround_positions {
+        hx::change(t, pos, hx::next_char(active_text(e), pos), if i%2 == 0 { open } else { close });
     }
     let _ = apply(e, t);
     exit_select(e);

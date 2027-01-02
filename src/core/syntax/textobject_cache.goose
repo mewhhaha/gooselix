@@ -62,26 +62,15 @@ fn index_ranges(hits: const Range[:], pick: Pick, out: CaptureRange[>..]&) {
     }
 }
 
-// The number of ranges for which the condition holds. They are in front.
-fn partition<F>(ranges: const CaptureRange[:]) -> i64 {
-    var a = 0;
-    var b = ranges.len;
-    while a < b {
-        let mid = a+(b-a)/2;
-        if F(ranges[mid]) { a = mid+1; } else { b = mid; }
-    }
-    a
-}
-
 fn pick_range(ranges: const CaptureRange[:], pos: i64, pick: Pick) -> Range, bool {
     match pick {
         Previous => {
-            let n = partition(ranges) { it.end < pos };
+            let n = lower_bound(ranges) { it.end < pos };
             if n == 0 { return point(0), false; }
             return range(ranges[n-1].start, ranges[n-1].end), true;
         },
         Next => {
-            var i = partition(ranges) { it.start <= pos };
+            var i = lower_bound(ranges) { it.start <= pos };
             if i == ranges.len { return point(0), false; }
             let start = ranges[i].start;
             var end = ranges[i].end;
@@ -90,7 +79,7 @@ fn pick_range(ranges: const CaptureRange[:], pos: i64, pick: Pick) -> Range, boo
         },
         _ => {
             var best = -1;
-            var i = partition(ranges) { it.start <= pos };
+            var i = lower_bound(ranges) { it.start <= pos };
             while i > 0 && ranges[i-1].reach > pos {
                 i -= 1;
                 let h = ranges[i];

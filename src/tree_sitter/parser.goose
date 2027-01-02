@@ -109,7 +109,8 @@ fn advance_version(p: Parser&, version: i64, allow_reuse: bool) -> bool {
             return true;
         }
 
-        // Before the rest, be where C is.
+        // C does not reuse fragile nodes at all. Take this one apart before
+        // its first token is tried as a word.
         if reused && subtree_child_count(p.f, lookahead) > 0 {
             lookahead = breakdown_lookahead(p, lookahead) { is_fragile(p.f, it) };
         }

@@ -207,7 +207,7 @@ fn source_limit() -> i64 { min(unix::document_limit(), MAX_SOURCE) }
 
 fn resolve_grammar(id: i64) -> const u8[:] {
     let profile = syntax::language(id);
-    return if profile.grammar.len > 0 { profile.grammar } else { profile.name };
+    if profile.grammar.len > 0 { profile.grammar } else { profile.name }
 }
 
 fn grammar_path(name: const u8[:], out: u8[>..]&) -> bool {
@@ -434,7 +434,7 @@ fn finish(p: Parser&, arrival: Arrival) -> bool {
         format(last_error, "Unable to parse ", syntax::language_name(p.language), " with Tree-sitter");
         return false;
     }
-    wasted_ns = 0;
+    frame.wasted_ns = 0;
     assemble(p.handle);
     let status = path::number(reply, 0, 4);
     if status == 0 {
@@ -514,7 +514,7 @@ fn encode(ask: Ask) -> i64, i64, i64 {
 
 fn request(source: const Source&, ask: Ask, question: const u8[:] = "") -> bool {
     last_error.clear();
-    if cancelled() || (patient && stopped) { return false; }
+    if cancelled() || (frame.patient && frame.stopped) { return false; }
     let id, first, past = encode(ask);
     let text = source.text;
     if first < 0 || first > text.len || (past < HIGH_BIT && (past < first || past > text.len)) ||
@@ -550,7 +550,7 @@ fn request(source: const Source&, ask: Ask, question: const u8[:] = "") -> bool 
             return false;
         }
     }
-    let early = if delivery.mode == Transfer.Whole && shows_early(source) { visible } else { Early {} };
+    let early = if delivery.mode == Transfer.Whole && shows_early(source) { frame.visible } else { Early {} };
     var header: u8[>..] = [];
     for n in [if early.past > 0 { HIGH_BIT+id } else { id }, first, past] { put_u32(header, n); }
     var rest: u8[>..] = [];
@@ -597,8 +597,8 @@ fn request(source: const Source&, ask: Ask, question: const u8[:] = "") -> bool 
 
 // Whether a frame needs colors long before the parser reaches the end.
 fn shows_early(source: const Source&) -> bool {
-    patient && !source.injected && source.ranges.len == 0 && visible.past > 0 &&
-    source.text.len > max(EARLY_SIZE, 2*visible.past)
+    frame.patient && !source.injected && source.ranges.len == 0 && frame.visible.past > 0 &&
+    source.text.len > max(EARLY_SIZE, 2*frame.visible.past)
 }
 
 fn put_early_look(out: u8[>..]&, language: i64, early: Early) {

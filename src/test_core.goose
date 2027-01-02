@@ -1911,7 +1911,7 @@ fn upstream_vectors() {
     print(vectors::CASES.len," upstream selection, movement, search and text object cases passed");
 }
 
-struct PredicateCase { op: const u8[:], id: i64, kind: i64, value: const u8[:], pass: bool }
+struct PredicateCase { op: const u8[:], id: i64, kind: ts::StepKind, value: const u8[:], pass: bool }
 
 // One match has the nodes "a", "b" and "a\nb" as @x and "a" as @y. Predicates
 // without "any" hold for every node. The others need one, also any-of.
@@ -1924,40 +1924,40 @@ fn predicate_tests() {
         ts::RawCapture { id: 0, start: 4, end: 7, kind: "name", child_first: 0, child_end: 0, .. },
     ];
     let cases = [
-        PredicateCase { op: "eq?", id: 0, kind: 2, value: "a", pass: false },
-        PredicateCase { op: "not-eq?", id: 0, kind: 2, value: "x", pass: true },
-        PredicateCase { op: "any-eq?", id: 0, kind: 2, value: "b", pass: true },
-        PredicateCase { op: "any-not-eq?", id: 0, kind: 2, value: "x", pass: false },
-        PredicateCase { op: "eq?", id: 2, kind: 2, value: "a", pass: true },
-        PredicateCase { op: "any-eq?", id: 2, kind: 2, value: "a", pass: false },
-        PredicateCase { op: "match?", id: 0, kind: 2, value: "^(a|b)", pass: true },
-        PredicateCase { op: "match?", id: 0, kind: 2, value: "^.$", pass: false },
-        PredicateCase { op: "not-match?", id: 0, kind: 2, value: "^b", pass: false },
-        PredicateCase { op: "any-match?", id: 0, kind: 2, value: "^.$", pass: true },
-        PredicateCase { op: "any-not-match?", id: 0, kind: 2, value: "^.$", pass: true },
-        PredicateCase { op: "any-of?", id: 0, kind: 2, value: "b", pass: true },
-        PredicateCase { op: "any-of?", id: 2, kind: 2, value: "b", pass: false },
-        PredicateCase { op: "not-any-of?", id: 0, kind: 2, value: "b", pass: true },
-        PredicateCase { op: "eq?", id: 1, kind: 1, value: "", pass: false },
-        PredicateCase { op: "any-eq?", id: 1, kind: 1, value: "", pass: true },
-        PredicateCase { op: "not-kind-eq?", id: 0, kind: 2, value: "name", pass: false },
-        PredicateCase { op: "offset!", id: 0, kind: 2, value: "1", pass: true },
+        PredicateCase { op: "eq?", id: 0, kind: ts::StepKind.Text, value: "a", pass: false },
+        PredicateCase { op: "not-eq?", id: 0, kind: ts::StepKind.Text, value: "x", pass: true },
+        PredicateCase { op: "any-eq?", id: 0, kind: ts::StepKind.Text, value: "b", pass: true },
+        PredicateCase { op: "any-not-eq?", id: 0, kind: ts::StepKind.Text, value: "x", pass: false },
+        PredicateCase { op: "eq?", id: 2, kind: ts::StepKind.Text, value: "a", pass: true },
+        PredicateCase { op: "any-eq?", id: 2, kind: ts::StepKind.Text, value: "a", pass: false },
+        PredicateCase { op: "match?", id: 0, kind: ts::StepKind.Text, value: "^(a|b)", pass: true },
+        PredicateCase { op: "match?", id: 0, kind: ts::StepKind.Text, value: "^.$", pass: false },
+        PredicateCase { op: "not-match?", id: 0, kind: ts::StepKind.Text, value: "^b", pass: false },
+        PredicateCase { op: "any-match?", id: 0, kind: ts::StepKind.Text, value: "^.$", pass: true },
+        PredicateCase { op: "any-not-match?", id: 0, kind: ts::StepKind.Text, value: "^.$", pass: true },
+        PredicateCase { op: "any-of?", id: 0, kind: ts::StepKind.Text, value: "b", pass: true },
+        PredicateCase { op: "any-of?", id: 2, kind: ts::StepKind.Text, value: "b", pass: false },
+        PredicateCase { op: "not-any-of?", id: 0, kind: ts::StepKind.Text, value: "b", pass: true },
+        PredicateCase { op: "eq?", id: 1, kind: ts::StepKind.Capture, value: "", pass: false },
+        PredicateCase { op: "any-eq?", id: 1, kind: ts::StepKind.Capture, value: "", pass: true },
+        PredicateCase { op: "not-kind-eq?", id: 0, kind: ts::StepKind.Text, value: "name", pass: false },
+        PredicateCase { op: "offset!", id: 0, kind: ts::StepKind.Text, value: "1", pass: true },
     ];
     for case in cases {
         var groups = [ts::Group { pattern: 0, first: 0, past: raw.len, next: -1, .. }];
         var patterns = [ts::Pattern { first: 0, past: 4, tail: 0, .. }];
-        let steps = [ts::Step { kind: 2, text: case.op, .. }, ts::Step { kind: 1, id: case.id, .. },
-                     ts::Step { kind: case.kind, id: 0, text: case.value }, ts::Step { kind: 0, .. }];
-        ts::apply_predicates(text,raw,groups,patterns,steps,true,-1);
+        let steps = [ts::Step { kind: ts::StepKind.Text, text: case.op, .. }, ts::Step { kind: ts::StepKind.Capture, id: case.id, .. },
+                     ts::Step { kind: case.kind, id: 0, text: case.value }, ts::Step { kind: ts::StepKind.End, .. }];
+        ts::apply_predicates(text,raw,groups,patterns,steps,ts::Kind.Indents,-1);
         assert(groups[0].keep == case.pass);
     }
 }
 
 // The fork drops a query with a predicate it does not know there.
 fn query_check_tests() {
-    let name = ts::Step { kind: 1, id: 0, .. };
-    let word = ts::Step { kind: 2, text: "a", .. };
-    let local = ts::Step { kind: 2, text: "local", .. };
+    let name = ts::Step { kind: ts::StepKind.Capture, id: 0, .. };
+    let word = ts::Step { kind: ts::StepKind.Text, text: "a", .. };
+    let local = ts::Step { kind: ts::StepKind.Text, text: "local", .. };
     var error: u8[>..] = [];
     assert(ts::check_predicate(ts::Kind.Tags,"eq?",[name,word],error) && ts::check_predicate(ts::Kind.Tags,"eq?",[name,name],error));
     assert(ts::check_predicate(ts::Kind.Highlights,"any-of?",[name],error));
@@ -1972,7 +1972,7 @@ fn query_check_tests() {
     assert(!ts::check_predicate(ts::Kind.Tags,"match?",[name,name],error) && !ts::check_predicate(ts::Kind.Tags,"any-of?",[word],error));
     assert(!ts::check_predicate(ts::Kind.Injections,"set!",[word],error));
     error.clear();
-    let pattern = ts::Step { kind: 2, text: "(", .. };
+    let pattern = ts::Step { kind: ts::StepKind.Text, text: "(", .. };
     assert(!ts::check_predicate(ts::Kind.Tags,"match?",[name,pattern],error) && error.len > 0);
 }
 

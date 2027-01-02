@@ -51,7 +51,7 @@ fn layer_ranges(layer: Layer, spans: const Span[:]) -> const Span[:] {
     if layer.past == layer.first { return spans[..0]; }
     if layer.past == layer.first + 1 && spans[layer.first].start == layer.start &&
        spans[layer.first].end == layer.end { return spans[..0]; }
-    return spans[layer.first..layer.past];
+    spans[layer.first..layer.past]
 }
 
 fn layer_source(layer: Layer, spans: const Span[:], text: const u8[:], revision: i64) -> Source {
@@ -145,12 +145,8 @@ fn restrict_spans(host: Layer, spans: Span[>..]&, first: i64, limit: i64) -> boo
        (host.first+1 == host.past && spans[host.first].start == host.start &&
         spans[host.first].end == host.end) { return true; }
     var clipped: Span[>..] = [];
-    var j = host.first;
-    var high = host.past;
-    while high-j > 8 {
-        let mid = j+(high-j)/2;
-        if spans[mid].end <= spans[first].start { j = mid+1; } else { high = mid; }
-    }
+    let from = spans[first].start;
+    var j = host.first+lower_bound(spans[host.first..host.past]) { it.end <= from };
     for s in spans[first..] {
         while j < host.past && spans[j].end <= s.start { j += 1; }
         var k = j;
@@ -225,12 +221,7 @@ fn prioritize(queue: Candidate[>..]&, results: const Capture[:], host: Layer,
             var at = n;
             if n > scratch && spans[n-1].end > item.start && spans[n-1].start < item.end {
                 if spans[n-1].start <= item.start { item.used = true; continue; }
-                at = scratch;
-                var end = n;
-                while at < end {
-                    let mid = at+(end-at)/2;
-                    if spans[mid].end <= item.start { at = mid+1; } else { end = mid; }
-                }
+                at = scratch+lower_bound(spans[scratch..]) { it.end <= item.start };
                 if at < n && spans[at].start < item.end { item.used = true; continue; }
             }
             if !include_content(results[item.index], spans, limit, i) || !restrict_spans(host, spans, n, limit) {

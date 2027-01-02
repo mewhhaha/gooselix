@@ -13,7 +13,7 @@ import core.syntax.recognized;
 import core.syntax;
 import core.syntax.highlighter;
 import core.syntax.layers;
-import core.syntax.layer_range;
+import core.syntax.layer_map;
 import core.syntax.transport;
 import core.syntax.tree_sitter;
 import tui.queries;
@@ -62,7 +62,8 @@ fn document_match(f: const Frame&, path: const u8[:], text: const u8[:],
     defer { ts::impatient(); }
     if !ts::available(language) ||
        !ts::layers(language, text, at, hx::next_char(text, at), opts.revision, layers, spans) { return -1; }
-    var index = hx::layer_for_range(layers, spans, at, at);
+    var index = 0;
+    for layer, i in layers { if layer.parent == index && hx::layer_contains(layer, spans, at) { index = i; } }
     while index >= 0 {
         let origin = layers[index].start;
         var question: u8[>..] = [];
@@ -463,7 +464,7 @@ fn pane_highlights(f: Frame&, language: i64, text: const u8[:],
     ts::be_patient(opts.revision, if carry || waiting { COLORED_NS } else { PLAIN_NS }, first, past);
     let ok = native_highlights(f, language, text, first, past, opts, remember);
     ts::impatient();
-    if !ts::stopped {
+    if !ts::frame.stopped {
         if waiting { f.plain_since = 0; }
         return ok;
     }
@@ -496,7 +497,7 @@ fn native_highlights(f: Frame&, language: i64, text: const u8[:],
     let colors = if opts.rainbow_brackets { f.theme.rainbow_length } else { 0 };
     if !ts::highlights(language, text, first, past, opts.revision, colors, marks) { return false; }
     add_marks(f, marks);
-    if remember && !(ts::patient && ts::stopped) {
+    if remember && !(ts::frame.patient && ts::frame.stopped) {
         cache_highlights(f.native_cache, opts.revision, language, first, past,
                          opts.rainbow_brackets, f.syntax_spans);
     }
@@ -643,7 +644,7 @@ fn highlight_document(f: Frame&, path: const u8[:], text: const u8[:], first: i6
         lex_line(f, text, p, end, lex, state, true, show_from);
         p = hx::next_grapheme(text, end);
     }
-    if remember && !ts::stopped {
+    if remember && !ts::frame.stopped {
         cache_highlights(f.native_cache, opts.revision, lex.id, show_from, past,
                          opts.rainbow_brackets, f.syntax_spans);
     }
@@ -692,7 +693,7 @@ fn highlight_rows(f: Frame&, path: const u8[:], text: const u8[:],
         from = i;
     }
     f.syntax_spans.append(merged);
-    if save && !ts::pending {
+    if save && !ts::frame.pending {
         cache_highlights(f.native_cache, opts.revision, lex.id, first, past,
                          opts.rainbow_brackets, merged, left, vp.width);
     }

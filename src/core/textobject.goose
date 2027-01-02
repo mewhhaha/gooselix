@@ -22,7 +22,7 @@ fn find_word_boundary(text: const u8[:], start: i64, forward: bool, long: bool) 
         category = next;
         p = if forward { next_char(text, p) } else { prev_char(text, p) };
     }
-    return p;
+    p
 }
 
 fn inner_word(text: const u8[:], pos: i64, long: bool) -> Range {
@@ -31,7 +31,7 @@ fn inner_word(text: const u8[:], pos: i64, long: bool) -> Range {
     if pos < text.len && !char_is_space(char_at(text, pos)) {
         b = find_word_boundary(text, next_char(text, pos), true, long);
     }
-    return range(a, b);
+    range(a, b)
 }
 
 fn around_word(text: const u8[:], inner: Range) -> Range {
@@ -42,7 +42,7 @@ fn around_word(text: const u8[:], inner: Range) -> Range {
     if b == inner.head {
         while a > 0 && char_is_whitespace(char_before(text, a)) { a = prev_char(text, a); }
     }
-    return range(a, b);
+    range(a, b)
 }
 
 // Keep the word itself distinct from surrounding whitespace. A cursor
@@ -63,7 +63,7 @@ fn textobject_words(text: const u8[:], ranges: Range[:], around: bool, long: boo
 fn textobject_word(text: const u8[:], r: Range, around: bool, long: bool) -> Range {
     var ranges = [r];
     textobject_words(text, ranges, around, long, false);
-    return ranges[0];
+    ranges[0]
 }
 
 // Walk the left and right boundaries separately. Their origins remain
@@ -128,7 +128,7 @@ fn textobject_paragraphs(text: const u8[:], ranges: Range[:], around: bool, coun
 fn textobject_paragraph(text: const u8[:], r: Range, around: bool, count: i64) -> Range {
     var ranges = [r];
     textobject_paragraphs(text, ranges, around, count, -1, false);
-    return ranges[0];
+    ranges[0]
 }
 
 fn pair_range(text: const u8[:], r: Range, a: i64, b: i64, around: bool) -> Range {
@@ -138,12 +138,12 @@ fn pair_range(text: const u8[:], r: Range, a: i64, b: i64, around: bool) -> Rang
     // A mismatched closer at zero can identify both sides at the same
     // position. Helix compares the delimiters before extending one side.
     if (anchor < head) == around { return range(anchor, next_grapheme(text, head)); }
-    return range(next_grapheme(text, anchor), head);
+    range(next_grapheme(text, anchor), head)
 }
 
 fn textobject_pair(text: const u8[:], r: Range, ch: i64, around: bool, count: i64) -> Range {
     let a, b = find_pairs(text, r, ch, count);
-    return pair_range(text, r, a, b, around);
+    pair_range(text, r, a, b, around)
 }
 
 fn textobject_pairs(text: const u8[:], ranges: Range[:], ch: i64, around: bool, count: i64) {

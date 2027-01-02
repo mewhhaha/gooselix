@@ -94,12 +94,12 @@ fn fetch(source: const Source&, dir: const u8[:], problem: u8[>..]&) -> u8 {
 fn temporary(name: const u8[:]) -> u8[>..] {
     var tmp: u8[>..] = [];
     format(tmp, path::parent(name), "/.gooselix-", unix::hx_pid(), ".", clock_ns(), ".tmp");
-    return tmp;
+    tmp
 }
 
 fn current_build(output: const u8[:], stamp_path: const u8[:], expected: const u8[:]) -> bool {
     var old: u8[>..] = [];
-    return path::regular(output) && path::load(stamp_path, old) && old == expected;
+    path::regular(output) && path::load(stamp_path, old) && old == expected
 }
 
 // A fresh output needs no write access. Otherwise lock it like helix-loader,
@@ -135,7 +135,7 @@ fn publish_build(tmp: const u8[:], output: const u8[:], stamp_path: const u8[:],
         let _ = unix::hx_unlink(tmp);
         return false;
     }
-    return disk::store(stamp_path, stamp);
+    disk::store(stamp_path, stamp)
 }
 
 fn rejected(reason: const u8[:], problem: u8[>..]&) -> u8 {

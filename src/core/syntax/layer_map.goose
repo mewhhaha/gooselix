@@ -6,7 +6,6 @@ namespace hx;
 import std;
 import core.line_ending;
 import core.selection;
-import core.syntax.layer_range;
 import core.syntax.layers;
 import core.syntax.transport;
 import core.syntax.tree_sitter;
@@ -108,6 +107,15 @@ fn child_layers(text: const u8[:], layer: i64, pos: i64) -> const ts::Layer[:], 
     }
     let w = layer_map.windows[i];
     return layer_map.layers[w.first..w.past], w.first;
+}
+
+fn layer_contains(layer: ts::Layer, spans: const ts::Span[:], pos: i64) -> bool {
+    if layer.start > pos || layer.end <= pos { return false; }
+    if layer.first == layer.past { return true; }
+    // The ranges are sorted and do not overlap.
+    let own = spans[layer.first..layer.past];
+    let i = lower_bound(own) { it.end <= pos };
+    i < own.len && own[i].start <= pos
 }
 
 // The innermost layer that has both bytes, or -1 without a parser. The

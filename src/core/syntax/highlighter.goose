@@ -28,7 +28,7 @@ fn ordered(a: Ordered, b: Ordered) -> bool {
     if a.start != b.start { return a.start < b.start; }
     if a.end != b.end { return a.end > b.end; }
     if a.pattern != b.pattern { return a.pattern < b.pattern; }
-    return a.index < b.index;
+    a.index < b.index
 }
 
 fn source_order(caps: const Capture[:], order: Ordered[>..]&) {
@@ -152,32 +152,35 @@ struct Prefix {
 const PREFIX_BYTES = 16*1024*1024;
 const PREFIX_LIMIT = 4;
 const PREFIX_PAGE = 65536;
-var prefixes: Prefix[>..] = [];
-var prefix_source: u8[>..] = [];
-var prefix_generation: i64 = -1;
-var prefix_clock: i64 = 0;
-var prefix_definitions: Capture[>..] = [];
-var prefix_scopes: i64[>..] = [];
+root struct PrefixCache {
+    generation: i64 = -1,
+    clock: i64 = 0,
+    entries: Prefix[>..] = [],
+    source: u8[>..] = [],
+    definitions: Capture[>..] = [],
+    scopes: i64[>..] = [],
+}
+var prefixes = PrefixCache {};
 
 fn prefix_bytes() -> i64 {
-    prefix_source.len+bytes_of(prefix_definitions).len+bytes_of(prefix_scopes).len
+    prefixes.source.len+bytes_of(prefixes.definitions).len+bytes_of(prefixes.scopes).len
 }
 
 fn evict_prefix() {
     var victim = 0;
-    for &entry, i in prefixes {
-        if entry.used < prefixes[victim].used { victim = i; }
+    for &entry, i in prefixes.entries {
+        if entry.used < prefixes.entries[victim].used { victim = i; }
     }
-    let old = prefixes[victim];
-    prefixes[victim] = prefixes[prefixes.len-1];
-    prefixes.pop_n(1);
-    prefix_source[old.start..prefix_source.len-old.stored].move_from(prefix_source[old.start+old.stored..]);
-    prefix_source.pop_n(old.stored);
-    prefix_definitions[old.defs..prefix_definitions.len-old.count].move_from(prefix_definitions[old.defs+old.count..]);
-    prefix_definitions.pop_n(old.count);
-    prefix_scopes[old.scopes..prefix_scopes.len-old.depth].move_from(prefix_scopes[old.scopes+old.depth..]);
-    prefix_scopes.pop_n(old.depth);
-    for &entry in prefixes {
+    let old = prefixes.entries[victim];
+    prefixes.entries[victim] = prefixes.entries[prefixes.entries.len-1];
+    prefixes.entries.pop_n(1);
+    prefixes.source[old.start..prefixes.source.len-old.stored].move_from(prefixes.source[old.start+old.stored..]);
+    prefixes.source.pop_n(old.stored);
+    prefixes.definitions[old.defs..prefixes.definitions.len-old.count].move_from(prefixes.definitions[old.defs+old.count..]);
+    prefixes.definitions.pop_n(old.count);
+    prefixes.scopes[old.scopes..prefixes.scopes.len-old.depth].move_from(prefixes.scopes[old.scopes+old.depth..]);
+    prefixes.scopes.pop_n(old.depth);
+    for &entry in prefixes.entries {
         if entry.start > old.start { entry.start -= old.stored; }
         if entry.defs > old.defs { entry.defs -= old.count; }
         if entry.scopes > old.scopes { entry.scopes -= old.depth; }
@@ -226,16 +229,16 @@ fn save_prefix(language: i64, text: const u8[:], edge: i64, revision: i64,
     // cannot be retained for later byte-for-byte comparisons.
     let stored = if remember_text && edge+metadata <= limit { edge } else { 0 };
     let n = stored+metadata;
-    while prefixes.len >= PREFIX_LIMIT || prefix_bytes()+n > limit { evict_prefix(); }
-    prefix_clock += 1;
-    let entry = Prefix { language: language, revision: revision, size: text.len, start: prefix_source.len,
+    while prefixes.entries.len >= PREFIX_LIMIT || prefix_bytes()+n > limit { evict_prefix(); }
+    prefixes.clock += 1;
+    let entry = Prefix { language: language, revision: revision, size: text.len, start: prefixes.source.len,
                          edge: edge, stored: stored,
-                         defs: prefix_definitions.len, count: definitions.len,
-                         scopes: prefix_scopes.len, depth: scopes.len, used: prefix_clock, .. };
-    prefixes.push(entry);
-    prefix_source.append(text[..stored]);
-    prefix_definitions.append(definitions);
-    prefix_scopes.append(scopes);
+                         defs: prefixes.definitions.len, count: definitions.len,
+                         scopes: prefixes.scopes.len, depth: scopes.len, used: prefixes.clock, .. };
+    prefixes.entries.push(entry);
+    prefixes.source.append(text[..stored]);
+    prefixes.definitions.append(definitions);
+    prefixes.scopes.append(scopes);
 }
 
 fn scopes_match(caps: const Capture[:], edge: i64, expected: const i64[:]) -> bool {
@@ -250,25 +253,31 @@ fn scopes_match(caps: const Capture[:], edge: i64, expected: const i64[:]) -> bo
 fn matching_prefix(language: i64, text: const u8[:], first: i64, revision: i64,
                    distance: i64 = 16384) -> i64 {
     var best = -1;
-    for &entry, i in prefixes {
+    for &entry, i in prefixes.entries {
         if entry.language != language || entry.edge > first || first-entry.edge > distance { continue; }
         if entry.revision != revision &&
            unchanged_prefix(entry.revision, revision, entry.size, text.len) < entry.edge &&
-           (entry.stored != entry.edge || text[..entry.edge] != prefix_source[entry.start..entry.start+entry.edge]) {
+           (entry.stored != entry.edge || text[..entry.edge] != prefixes.source[entry.start..entry.start+entry.edge]) {
             continue;
         }
-        if best < 0 || prefixes[best].edge < entry.edge ||
-           (prefixes[best].edge == entry.edge && prefixes[best].used < entry.used) { best = i; }
+        if best < 0 || prefixes.entries[best].edge < entry.edge ||
+           (prefixes.entries[best].edge == entry.edge && prefixes.entries[best].used < entry.used) { best = i; }
     }
     best
 }
 
 // A frame can end before it has read all windows of a long prefix. The next
 // one continues from here, unless an edit has changed a window.
-struct Gathered { language: i64 = -1, revision: i64 = -1, size: i64, edge: i64, until: i64 }
-var gathered: Gathered = Gathered { .. };
-var gathered_definitions: Capture[>..] = [];
-var gathered_scopes: i64[>..] = [];
+root struct Gathered {
+    language: i64 = -1,
+    revision: i64 = -1,
+    size: i64 = 0,
+    edge: i64 = 0,
+    until: i64 = 0,
+    definitions: Capture[>..] = [],
+    scopes: i64[>..] = [],
+}
+var gathered = Gathered {};
 
 fn resume_prefix(language: i64, revision: i64, size: i64, edge: i64) -> i64 {
     if gathered.language == language && gathered.edge == edge &&
@@ -276,8 +285,8 @@ fn resume_prefix(language: i64, revision: i64, size: i64, edge: i64) -> i64 {
         unchanged_prefix(gathered.revision, revision, gathered.size, size) >= gathered.until) {
         return gathered.until;
     }
-    gathered_definitions.clear();
-    gathered_scopes.clear();
+    gathered.definitions.clear();
+    gathered.scopes.clear();
     0
 }
 
@@ -287,10 +296,10 @@ fn gather_prefix(layer: Layer, spans: const Span[:], text: const u8[:], edge: i6
                  revision: i64, slot: i64, definitions: Capture[>..]&, scopes: i64[>..]&) -> bool {
     var page: Capture[>..] = [];
     var from = 0;
-    if slot >= 0 && prefixes[slot].edge < edge {
-        let entry = prefixes[slot];
+    if slot >= 0 && prefixes.entries[slot].edge < edge {
+        let entry = prefixes.entries[slot];
         if layer_query(layer, spans, text, Kind.Locals, entry.edge, edge, revision, page) &&
-           scopes_match(page, entry.edge, prefix_scopes[entry.scopes..entry.scopes+entry.depth]) {
+           scopes_match(page, entry.edge, prefixes.scopes[entry.scopes..entry.scopes+entry.depth]) {
             // An enclosing pattern can return captures outside the query
             // window. Earlier definitions already belong to the cache.
             var count = 0;
@@ -301,10 +310,10 @@ fn gather_prefix(layer: Layer, spans: const Span[:], text: const u8[:], edge: i6
             }
             page.pop_n(page.len-count);
             if page.len+entry.count > capture_limit() { return false; }
-            page.append(prefix_definitions[entry.defs..entry.defs+entry.count]);
+            page.append(prefixes.definitions[entry.defs..entry.defs+entry.count]);
             if !prefix_declarations(page, 0, edge, edge, definitions, scopes) { return false; }
-            prefix_clock += 1;
-            prefixes[slot].used = prefix_clock;
+            prefixes.clock += 1;
+            prefixes.entries[slot].used = prefixes.clock;
             return true;
         }
     }
@@ -314,43 +323,47 @@ fn gather_prefix(layer: Layer, spans: const Span[:], text: const u8[:], edge: i6
         while until < edge && (text[until]&192) == 128 { until += 1; }
         page.clear();
         if !layer_query(layer, spans, text, Kind.Locals, from, until, revision, page) { return false; }
-        if !prefix_declarations(page, from, until, edge, gathered_definitions, gathered_scopes) {
-            gathered = Gathered { .. };
+        if !prefix_declarations(page, from, until, edge, gathered.definitions, gathered.scopes) {
+            gathered.language = -1;
             return false;
         }
         from = until;
-        gathered = Gathered { language: layer.language, revision: revision, size: text.len, edge: edge, until: from };
+        gathered.language = layer.language;
+        gathered.revision = revision;
+        gathered.size = text.len;
+        gathered.edge = edge;
+        gathered.until = from;
     }
-    definitions.append(gathered_definitions);
-    scopes.append(gathered_scopes);
-    gathered = Gathered { .. };
+    definitions.append(gathered.definitions);
+    scopes.append(gathered.scopes);
+    gathered.language = -1;
     true
 }
 
 fn local_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64,
                past: i64, revision: i64, marks: Mark[>..]&, locals: Span[>..]&,
                dump: bool) {
-    if prefix_generation != generation {
-        prefixes.clear();
-        prefix_source.clear();
-        prefix_definitions.clear();
-        prefix_scopes.clear();
-        prefix_generation = generation;
-        gathered = Gathered { .. };
+    if prefixes.generation != generation {
+        prefixes.entries.clear();
+        prefixes.source.clear();
+        prefixes.definitions.clear();
+        prefixes.scopes.clear();
+        prefixes.generation = generation;
+        gathered.language = -1;
     }
     var caps: Capture[>..] = [];
     let large = !dump && layer.parent < 0 && revision >= 0 && first > 16384;
     let slot = if large { matching_prefix(layer.language, text, first, revision) } else { -1 };
     if slot >= 0 {
-        let entry = prefixes[slot];
+        let entry = prefixes.entries[slot];
         if layer_query(layer, spans, text, Kind.Locals, entry.edge, past, revision, caps) &&
            caps.len+entry.count <= capture_limit() &&
-           scopes_match(caps, entry.edge, prefix_scopes[entry.scopes..entry.scopes+entry.depth]) {
-            caps.append(prefix_definitions[entry.defs..entry.defs+entry.count]);
-            prefix_clock += 1;
-            prefixes[slot].used = prefix_clock;
-            prefixes[slot].revision = revision;
-            prefixes[slot].size = text.len;
+           scopes_match(caps, entry.edge, prefixes.scopes[entry.scopes..entry.scopes+entry.depth]) {
+            caps.append(prefixes.definitions[entry.defs..entry.defs+entry.count]);
+            prefixes.clock += 1;
+            prefixes.entries[slot].used = prefixes.clock;
+            prefixes.entries[slot].revision = revision;
+            prefixes.entries[slot].size = text.len;
             let _ = references(text, caps, first, past, marks, locals);
             return;
         }
@@ -421,15 +434,9 @@ fn local_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64
 }
 
 fn local_identifier(locals: const Span[:], start: i64, end: i64) -> bool {
-    var low = 0;
-    var high = locals.len;
-    while low < high {
-        let mid = low + (high-low)/2;
-        if locals[mid].start < start { low = mid+1; } else { high = mid; }
-    }
-    while low < locals.len && locals[low].start == start {
-        if locals[low].end == end { return true; }
-        low += 1;
+    for local in locals[lower_bound(locals) { it.start < start }..] {
+        if local.start != start { break; }
+        if local.end == end { return true; }
     }
     false
 }
@@ -442,21 +449,14 @@ fn include_mark(out: Mark[>..]&, ranges: const Span[:], m: const Mark&, capacity
         out.push(m);
         return true;
     }
-    var low = 0;
-    var high = ranges.len;
-    while low < high {
-        let mid = low + (high-low)/2;
-        if ranges[mid].end <= m.start { low = mid+1; } else { high = mid; }
-    }
-    while low < ranges.len && ranges[low].start < m.end {
+    for range in ranges[lower_bound(ranges) { it.end <= m.start }..] {
+        if range.start >= m.end { break; }
         var clipped = m;
-        clipped.start = max(m.start, ranges[low].start);
-        clipped.end = min(m.end, ranges[low].end);
-        if clipped.start < clipped.end {
-            if out.len >= capacity { return false; }
-            out.push(clipped);
-        }
-        low += 1;
+        clipped.start = max(m.start, range.start);
+        clipped.end = min(m.end, range.end);
+        if clipped.start >= clipped.end { continue; }
+        if out.len >= capacity { return false; }
+        out.push(clipped);
     }
     true
 }
@@ -510,7 +510,7 @@ fn early_highlights(language: i64, text: const u8[:], first: i64, past: i64, rev
     var highlights: Capture[>..] = [];
     if !recall(early_key(language, Kind.Highlights, revision, text.len, early)) ||
        !read_captures(source, Kind.Highlights, highlights) { return false; }
-    early_arrived = false;
+    frame.early_arrived = false;
     var marks: Mark[>..] = [];
     var locals: Span[>..] = [];
     var definitions: Capture[>..] = [];
@@ -591,7 +591,7 @@ fn highlights(language: i64, text: const u8[:], first: i64, past: i64,
     var stack: Layer[>..] = [];
     var spans: Span[>..] = [];
     if !layers(language, text, first, past, revision, stack, spans) { return false; }
-    return highlight_stack(stack, spans, text, first, past, revision, colors, out);
+    highlight_stack(stack, spans, text, first, past, revision, colors, out)
 }
 
 fn highlight_stack(stack: const Layer[:], spans: const Span[:], text: const u8[:], first: i64,

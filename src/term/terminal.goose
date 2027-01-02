@@ -526,7 +526,7 @@ fn interactive(e: Editor&) -> bool {
             dirty = regex_preview_tick(e,clock_ns()+REGEX_SLICE_NS);
         }
         if tui::diagnostic_timeout(frame) == 0 || tui::probes_expired() { dirty = true; }
-        if ts::replies_arrived() || (ts::pending && tui::lexer_due(frame,false)) { dirty = true; }
+        if ts::replies_arrived() || (ts::frame.pending && tui::lexer_due(frame,false)) { dirty = true; }
         if dirty || e.redraw {
             if !present_frame(e,tty,frame,out) { return false; }
             dirty = false;
@@ -544,7 +544,7 @@ fn interactive(e: Editor&) -> bool {
         timeout = svc::transport_timeout(timeout);
         timeout = svc::inlay_timeout(timeout);
         if e.preparing.len > 0 || e.writes.len > 0 || svc::git_pending() || svc::local_completion_pending() || shell::running() { timeout = min(timeout,5); }
-        if ts::pending { timeout = min(timeout,if ts::postponed { 0 } else { 2 }); }
+        if ts::frame.pending { timeout = min(timeout,if ts::frame.postponed { 0 } else { 2 }); }
         if pending_regex(e) { timeout = 0; }
         if e.picker_busy { timeout = clamp((e.picker_due-clock_ns()+999999)/1000000,0,timeout); }
         let preview_ms = pick::preview_timeout();

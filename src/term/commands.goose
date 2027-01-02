@@ -169,7 +169,7 @@ fn character_callback(e: Editor&, key: const u8[:]) -> bool {
         }
         let source = e.pending_ch;
         e.pending_ch = -1;
-        if cmd == "surround_replace" { surround(e,cmd,source,ch); }
+        if cmd == "surround_replace" { replace_surround(e, ch); }
         else {
             var values = reg::Values {};
             values.data.append(e.copy_data);
@@ -185,7 +185,8 @@ fn character_callback(e: Editor&, key: const u8[:]) -> bool {
                 message(e,msg);
             }
         }
-    } else if starts_with(cmd,"surround_") { surround(e,cmd,ch); }
+    } else if cmd == "surround_add" { add_surround(e, ch); }
+    else if cmd == "surround_delete" { delete_surround(e, ch); }
     else if starts_with(cmd,"select_textobject_") {
         if ch == 'g' { remember(e,"select_change",ch); request(e,"select_change",""); }
         else { select_object(e,ch,ends_with(cmd,"around"),count(e)); remember(e,cmd,ch); }

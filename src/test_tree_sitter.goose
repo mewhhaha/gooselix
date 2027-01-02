@@ -527,7 +527,7 @@ fn paged_locals() {
             let earlier = ts::matching_prefix(syntax::language_id("python"),text,edge,2671,4);
             // The earlier page did not save its source. Its declarations
             // are still valid across a tracked edit to the end of the file.
-            assert(earlier >= 0 && ts::prefixes[earlier].stored == 0);
+            assert(earlier >= 0 && ts::prefixes.entries[earlier].stored == 0);
         }
         if i == 2 {
             text[7] = 'P';
@@ -539,8 +539,8 @@ fn paged_locals() {
         assert(scope_count(text,marks,"variable.parameter","hidden") == 0);
         assert(scope_count(text,marks,"namespace","package") == (if i == 2 { 0 } else { 1 }));
         let slot = ts::matching_prefix(syntax::language_id("python"),text,first,2670+i);
-        assert(slot >= 0 && ts::prefixes[slot].count == 2);
-        assert(ts::prefixes[slot].size == text.len);
+        assert(slot >= 0 && ts::prefixes.entries[slot].count == 2);
+        assert(ts::prefixes.entries[slot].size == text.len);
         // Moving back and forward by more than the cache's local window
         // reuses the earlier checkpoint and keeps only open definitions.
         marks.clear();
@@ -549,8 +549,8 @@ fn paged_locals() {
         assert(scope_count(text,marks,"variable.parameter","hidden") == 0);
         assert(scope_count(text,marks,"namespace","package") == (if i == 2 { 0 } else { 1 }));
         let earlier = ts::matching_prefix(syntax::language_id("python"),text,previous,2670+i);
-        assert(earlier >= 0 && ts::prefixes[earlier].count == 2);
-        assert(ts::prefixes.len <= ts::PREFIX_LIMIT && ts::prefix_bytes() <= ts::PREFIX_BYTES);
+        assert(earlier >= 0 && ts::prefixes.entries[earlier].count == 2);
+        assert(ts::prefixes.entries.len <= ts::PREFIX_LIMIT && ts::prefix_bytes() <= ts::PREFIX_BYTES);
     }
 
     // When every visible reference is resolved in its own function,
@@ -582,7 +582,7 @@ fn long_function() {
         assert(ts::highlights("python",text,first,text.len,111+i,0,marks));
         let expected = if i == 2 || i == 4 { 0 } else { 1 };
         assert(scope_count(text,marks,"variable.parameter","long_name") == expected);
-        assert(ts::matching_prefix(syntax::language_id("python"),text,first,111+i) >= 0 && ts::prefix_source.len > 0);
+        assert(ts::matching_prefix(syntax::language_id("python"),text,first,111+i) >= 0 && ts::prefixes.source.len > 0);
     }
 }
 
@@ -604,20 +604,20 @@ fn alternating_documents() {
         assert(ts::highlights("python",source,first,source.len,revision,0,marks));
         assert(scope_count(source,marks,"variable.parameter",name) == 1);
         let prefix = ts::matching_prefix(syntax::language_id("python"),source,first,revision);
-        assert(prefix >= 0 && ts::prefixes[prefix].revision == revision);
-        assert(ts::prefixes.len <= ts::PREFIX_LIMIT && ts::prefix_bytes() <= ts::PREFIX_BYTES);
+        assert(prefix >= 0 && ts::prefixes.entries[prefix].revision == revision);
+        assert(ts::prefixes.entries.len <= ts::PREFIX_LIMIT && ts::prefix_bytes() <= ts::PREFIX_BYTES);
         let parser = ts::parser_for("python",ts::DOCUMENT,revision);
         assert(parser >= 0 && ts::parsers[parser].revision == revision);
         if i < 2 { handles[doc] = ts::parsers[parser].handle; }
         if i == 2 || i == 3 {
             assert(handles[0] != handles[1] && ts::parsers[parser].handle == handles[doc]);
-            assert(ts::prefixes.len == 2);
+            assert(ts::prefixes.entries.len == 2);
         }
         var live = 0;
         for &p in ts::parsers { if p.handle > 0 { live += 1; } }
         assert(live <= ts::MAX_PARSERS);
     }
-    assert(ts::prefixes.len == ts::PREFIX_LIMIT);
+    assert(ts::prefixes.entries.len == ts::PREFIX_LIMIT);
     ts::invalidate();
     assert(ts::documents.len == 0);
 }
@@ -803,7 +803,7 @@ fn early_colors() {
             if ts::early_highlights(syntax::language_id("rust"),text,first,past,revision,early) { break; }
             sleep_ms(5);
         }
-        assert(early.len > 300 && marks.len == 0 && !ts::early_arrived);
+        assert(early.len > 300 && marks.len == 0 && !ts::frame.early_arrived);
         for _ in 100 { if ts::highlights("rust",text,first,past,revision,0,marks) { break; } }
         assert(marks.len == early.len);
         for &mark,i in marks { assert(mark.start == early[i].start && mark.end == early[i].end && mark.name == early[i].name); }

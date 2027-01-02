@@ -124,5 +124,5 @@ fn build_stamp(inputs: Inputs&, out: u8[>..]&, problem: u8[>..]&) -> bool {
     if !collect_inputs(inputs, problem) || !stamp_inputs(inputs.names, inputs.files, data, problem) { return false; }
     out.append("gooselix v3\n");
     wrt::sha256_hex(data, out);
-    return true;
+    true
 }

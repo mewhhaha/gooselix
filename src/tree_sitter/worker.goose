@@ -654,13 +654,8 @@ fn read_contents(q: const query::Query&) {
 
 // Whether the text that has been searched includes a range.
 fn is_covered(range: sitter::Range) -> bool {
-    var a = 0;
-    var b = covered.len;
-    while a < b {
-        let mid = (a + b) / 2;
-        if covered[mid].end_byte < range.end_byte { a = mid + 1; } else { b = mid; }
-    }
-    a < covered.len && covered[a].start_byte <= range.start_byte
+    let at = lower_bound(covered) { it.end_byte < range.end_byte };
+    at < covered.len && covered[at].start_byte <= range.start_byte
 }
 
 fn merge_ranges(ranges: sitter::Range[>..]&) {

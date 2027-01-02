@@ -46,92 +46,97 @@ const EARLY_ABOVE = 16384;
 
 // Set in the process that draws on a terminal.
 var interactive: bool = false;
-var patient: bool = false;
-var visible: Early = Early {};
-// Early colors have arrived since this frame began.
-var early_arrived: bool = false;
-// A request did not get its reply in time. No others follow in this part
-// of the frame, and the frame needs to be drawn again.
-var stopped: bool = false;
-var pending: bool = false;
-// The frame has left some work of its own to the next one.
-var postponed: bool = false;
-var frame_serial: i64 = 0;
-var waiting_since: i64 = 0;
-var limit_ns: i64 = 0;
-// The time that commands have waited in vain since the last frame or reply.
-var wasted_ns: i64 = 0;
+
+// What the frame that is drawn, and the commands after it, wait for.
+root struct FrameState {
+    serial: i64 = 0,
+    patient: bool = false,
+    visible: Early = Early {},
+    early_arrived: bool = false,    // since this frame began
+    // A request did not get its reply in time. No others follow in this part
+    // of the frame, and the frame needs to be drawn again.
+    stopped: bool = false,
+    pending: bool = false,
+    postponed: bool = false,        // it has left work of its own to the next one
+    since: i64 = 0,                 // the first request
+    limit_ns: i64 = 0,
+    wasted_ns: i64 = 0,             // by commands, since the last frame or reply
+}
+var frame = FrameState {};
 
 // A frame can need many replies in turn. The next frame starts over, so
 // keep what has arrived until one frame gets through all of them.
 struct Kept { key: i64, start: i64, end: i64, frame: i64 }
-var kept: Kept[>..] = [];
-var kept_bytes: u8[>..] = [];
-// A document that needs more than this makes one frame wait to the end.
-var crowded: bool = false;
+root struct KeptReplies {
+    entries: Kept[>..] = [],
+    bytes: u8[>..] = [],
+    // A document that needs more than this makes one frame wait to the end.
+    crowded: bool = false,
+}
+var kept = KeptReplies {};
 
 fn begin_frame() {
-    frame_serial += 1;
-    pending = false;
-    postponed = false;
-    early_arrived = false;
-    waiting_since = 0;
-    wasted_ns = 0;
+    frame.serial += 1;
+    frame.pending = false;
+    frame.postponed = false;
+    frame.early_arrived = false;
+    frame.since = 0;
+    frame.wasted_ns = 0;
 }
 
 fn end_frame() {
-    if !pending { crowded = false; }
-    if kept.len <= KEPT_COUNT && kept_bytes.len <= KEPT_IDLE { return; }
+    if !frame.pending { kept.crowded = false; }
+    if kept.entries.len <= KEPT_COUNT && kept.bytes.len <= KEPT_IDLE { return; }
     // An edit or a jump leaves replies that nobody will ask for again.
-    drop_replies(frame_serial);
-    if !pending && kept_bytes.len > KEPT_IDLE { forget_replies(); }
+    drop_replies(frame.serial);
+    if !frame.pending && kept.bytes.len > KEPT_IDLE { forget_replies(); }
 }
 
 fn forget_replies() {
-    kept.clear();
-    kept_bytes.clear();
-    crowded = false;
+    kept.entries.clear();
+    kept.bytes.clear();
+    kept.crowded = false;
 }
 
 fn drop_replies(oldest: i64) {
     var count = 0;
     var size = 0;
-    for i in kept.len {
-        let entry = kept[i];
+    for i in kept.entries.len {
+        let entry = kept.entries[i];
         if entry.frame < oldest { continue; }
         let n = entry.end-entry.start;
-        if size < entry.start { kept_bytes[size..size+n].move_from(kept_bytes[entry.start..entry.end]); }
-        kept[count] = Kept { key: entry.key, start: size, end: size+n, frame: entry.frame };
+        if size < entry.start { kept.bytes[size..size+n].move_from(kept.bytes[entry.start..entry.end]); }
+        kept.entries[count] = Kept { key: entry.key, start: size, end: size+n, frame: entry.frame };
         count += 1;
         size += n;
     }
-    kept.pop_n(kept.len-count);
-    kept_bytes.pop_n(kept_bytes.len-size);
+    kept.entries.pop_n(kept.entries.len-count);
+    kept.bytes.pop_n(kept.bytes.len-size);
 }
 
 // Every request until impatient() may leave its reply for a later frame.
 // The limit counts from the first request of the frame. It draws these bytes
 // of a document, if any.
 fn be_patient(revision: i64, limit: i64, first: i64 = 0, past: i64 = 0) {
-    stopped = false;
-    visible = early_look(first, past);
+    frame.stopped = false;
+    frame.visible = early_look(first, past);
     // Only a revision tells replies about different text apart.
     if !interactive || revision < 0 { return; }
-    if waiting_since == 0 { waiting_since = clock_ns(); }
-    patient = true;
-    limit_ns = if crowded { max(limit, REPLY_NS) } else { limit };
+    if frame.since == 0 { frame.since = clock_ns(); }
+    frame.patient = true;
+    frame.limit_ns = if kept.crowded { max(limit, REPLY_NS) } else { limit };
 }
 
 fn postpone() {
-    stopped = true;
-    pending = true;
-    postponed = true;
+    frame.stopped = true;
+    frame.pending = true;
+    frame.postponed = true;
 }
 
 // The visible text has colors by now, and further replies only refine them.
-fn hurry() { limit_ns = 0; }
+fn hurry() { frame.limit_ns = 0; }
 
-fn impatient() { patient = false; }
+fn impatient() { frame.patient = false; }
 
 // Definitions of local variables can be somewhat above the visible lines.
 fn early_look(first: i64, past: i64) -> Early {
@@ -150,7 +155,7 @@ fn keep_early(p: Parser&, kind: Kind) {
     if !check_query(kind, error) { return; }
     p.loaded |= 1 << slot(kind);
     keep_reply(early_key(p.language, kind, asked.source, p.source_size, asked.early));
-    early_arrived = kind == Kind.Highlights;
+    frame.early_arrived = kind == Kind.Highlights;
 }
 
 fn request_key(parts: const i64[:], ranges: const Span[:], question: const u8[:] = "") -> i64 {
@@ -174,23 +179,23 @@ fn keyed(revision: i64, layer_id: i64) -> bool {
 }
 
 fn recall(key: i64) -> bool {
-    for &entry in kept {
+    for &entry in kept.entries {
         if entry.key != key { continue; }
-        entry.frame = frame_serial;
+        entry.frame = frame.serial;
         reply.clear();
-        reply.append(kept_bytes[entry.start..entry.end]);
+        reply.append(kept.bytes[entry.start..entry.end]);
         return true;
     }
     false
 }
 
 fn keep_reply(key: i64) {
-    if !patient && kept.len >= KEPT_COUNT { return; }
-    if kept_bytes.len+reply.len > KEPT_BYTES { drop_replies(frame_serial); }
-    if kept_bytes.len+reply.len > KEPT_BYTES { crowded = patient; return; }
-    let start = kept_bytes.len;
-    kept_bytes.append(reply);
-    kept.push(Kept { key: key, start: start, end: kept_bytes.len, frame: frame_serial });
+    if !frame.patient && kept.entries.len >= KEPT_COUNT { return; }
+    if kept.bytes.len+reply.len > KEPT_BYTES { drop_replies(frame.serial); }
+    if kept.bytes.len+reply.len > KEPT_BYTES { kept.crowded = frame.patient; return; }
+    let start = kept.bytes.len;
+    kept.bytes.append(reply);
+    kept.entries.push(Kept { key: key, start: start, end: kept.bytes.len, frame: frame.serial });
 }
 
 // Wait for the whole reply until the deadline, or as long as its parts keep
@@ -200,7 +205,7 @@ fn await_until(p: Parser&, deadline: i64) -> Arrival {
     loop {
         let before = p.asked.got;
         let arrival = collect(p);
-        if arrival != Arrival.Waiting || (patient && early_arrived) { return arrival; }
+        if arrival != Arrival.Waiting || (frame.patient && frame.early_arrived) { return arrival; }
         let now = clock_ns();
         if p.asked.got > before { until = max(until, now+FLOW_NS); }
         if now >= until { return Arrival.Waiting; }
@@ -210,17 +215,17 @@ fn await_until(p: Parser&, deadline: i64) -> Arrival {
 }
 
 fn await_reply(p: Parser&) -> Arrival {
-    if patient { await_in_frame(p) } else if interactive { await_in_command(p) }
+    if frame.patient { await_in_frame(p) } else if interactive { await_in_command(p) }
     else if await_until(p, p.asked.since+REPLY_NS) == Arrival.Complete { Arrival.Complete }
     else { Arrival.Broken }
 }
 
 fn await_in_frame(p: Parser&) -> Arrival {
-    let arrival = await_until(p, min(p.asked.since+SLOW_NS, waiting_since+limit_ns));
+    let arrival = await_until(p, min(p.asked.since+SLOW_NS, frame.since+frame.limit_ns));
     if arrival != Arrival.Waiting { return arrival; }
     if clock_ns() > p.asked.since+LOST_NS { return Arrival.Broken; }
-    stopped = true;
-    pending = true;
+    frame.stopped = true;
+    frame.pending = true;
     Arrival.Waiting
 }
 
@@ -229,8 +234,8 @@ fn await_in_frame(p: Parser&) -> Arrival {
 // ask, so that a worker that does not answer cannot hold up the keys.
 fn await_in_command(p: Parser&) -> Arrival {
     let start = clock_ns();
-    let arrival = await_until(p, min(p.asked.since, start-wasted_ns)+PARSE_NS);
-    if arrival == Arrival.Waiting { wasted_ns += clock_ns()-start; }
+    let arrival = await_until(p, min(p.asked.since, start-frame.wasted_ns)+PARSE_NS);
+    if arrival == Arrival.Waiting { frame.wasted_ns += clock_ns()-start; }
     arrival
 }
 
@@ -246,8 +251,8 @@ fn settle(p: Parser&) -> bool {
 // Whether it is worth drawing a frame again that lacked a reply.
 fn replies_arrived() -> bool {
     if retired.len > 0 { unix::reap_children(retired); }
-    if !pending { return false; }
-    var changed = postponed;
+    if !frame.pending { return false; }
+    var changed = frame.postponed;
     var busy = false;
     for &p in parsers {
         if p.handle <= 0 || p.asked.since == 0 { continue; }
@@ -257,5 +262,5 @@ fn replies_arrived() -> bool {
         if finish(p, arrival) && key != 0 { keep_reply(key); }
         changed = true;
     }
-    changed || early_arrived || !busy
+    changed || frame.early_arrived || !busy
 }

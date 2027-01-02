@@ -70,15 +70,9 @@ fn in_windows(c: const QueryCursor&, range: sitter::Range) -> bool {
 
 // Whether a range touches one of several, which are sorted and disjoint.
 fn touches(range: sitter::Range, others: const sitter::Range[:]) -> bool {
-    var a = 0;
-    var b = others.len;
-    while a < b {
-        let mid = (a + b) / 2;
-        if others[mid].end_byte < range.start_byte { a = mid + 1; } else { b = mid; }
-    }
-    while a < others.len && others[a].start_byte <= range.end_byte {
-        if intersects(range, others[a]) { return true; }
-        a += 1;
+    for other in others[lower_bound(others) { it.end_byte < range.start_byte }..] {
+        if other.start_byte > range.end_byte { break; }
+        if intersects(range, other) { return true; }
     }
     false
 }

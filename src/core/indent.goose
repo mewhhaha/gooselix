@@ -4,7 +4,6 @@
 namespace hx;
 
 import std;
-import core.syntax.layer_range;
 import core.auto_pairs;
 import core.chars;
 import core.comment;

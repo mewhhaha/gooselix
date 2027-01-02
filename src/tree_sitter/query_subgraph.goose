@@ -36,13 +36,8 @@ fn passes(g: const Subgraphs&, graph: i64, state: i64) -> bool {
 }
 
 fn find_graph(g: const Subgraphs&, symbol: i64) -> i64 {
-    var lo = 0;
-    var hi = g.symbols.len;
-    while lo < hi {
-        let mid = (lo + hi) / 2;
-        if g.symbols[mid] < symbol { lo = mid + 1; } else { hi = mid; }
-    }
-    if lo < g.symbols.len && g.symbols[lo] == symbol { lo } else { -1 }
+    let at = lower_bound(g.symbols) { it < symbol };
+    if at < g.symbols.len && g.symbols[at] == symbol { at } else { -1 }
 }
 
 fn starts_of(g: const Subgraphs&, graph: i64) -> const u16[:] {
@@ -53,15 +48,10 @@ fn starts_of(g: const Subgraphs&, graph: i64) -> const u16[:] {
 fn nodes_from(g: const Subgraphs&, graph: i64, state: i64, child: i64) -> const u64[:] {
     let nodes = g.all_nodes[g.nodes[graph].start..g.nodes[graph].end];
     let wanted = pack_node(state, child, false, 0);
-    var lo = 0;
-    var hi = nodes.len;
-    while lo < hi {
-        let mid = (lo + hi) / 2;
-        if nodes[mid] < wanted { lo = mid + 1; } else { hi = mid; }
-    }
-    var end = lo;
-    while end < nodes.len && nodes[end] >> 17 == wanted >> 17 { end += 1; }
-    nodes[lo..end]
+    let first = lower_bound(nodes) { it < wanted };
+    var past = first;
+    while past < nodes.len && nodes[past] >> 17 == wanted >> 17 { past += 1; }
+    nodes[first..past]
 }
 
 // Values recorded for a state or a graph while scanning the parse table, as
