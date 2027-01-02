@@ -465,7 +465,8 @@ cat
         self.start(self.source.name)
         for text in (saved, None):
             self.send(b" g")
-            self.expect(b"tracked.txt")
+            # The last frame can still have the file's name in its statusline.
+            self.expect(b"untracked")
             self.send(b"%unstaged modified\r")
             self.expect(b"changed contents")
             self.send(b":bc\r")
