@@ -86,7 +86,9 @@ the port fills with nonzero bytes, as a used C heap mostly is. `jsonnet` keeps i
 broken input `earthfile` and `tera` loop forever, where the port gives up on the
 parse.
 `markdown` crashes there, and the port goes on. The script reports such inputs
-and leaves them out.
+and leaves them out. It does report a difference for `smali`: what the C library
+returns as the next sibling of an empty node depends on the shape of the
+repetition around it, which is not the same after an edit.
 
 `tests/tree_sitter_query.py` does the same for compiled queries, matches,
 captures and cursor limits, with good and broken queries. Every error has the
