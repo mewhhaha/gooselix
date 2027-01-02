@@ -36,7 +36,7 @@ def reference(binary, name, source):
 
 def port(binary, name, source):
     text = explain([binary, "--strict", "--headless"], name, source)
-    return text.removeprefix("gooselix: ").rstrip("\n")
+    return text.removeprefix("gx: ").rstrip("\n")
 
 
 def record(args, rows):
@@ -54,7 +54,7 @@ def record(args, rows):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--binary", type=Path, default=ROOT / "build/gooselix")
+    parser.add_argument("--binary", type=Path, default=ROOT / "build/gx")
     parser.add_argument("--record", type=Path, metavar="HELIX")
     parser.add_argument("--config", type=Path, help="new config.toml sources")
     parser.add_argument("--languages", type=Path, help="new languages.toml sources")
@@ -69,7 +69,7 @@ def main():
         for (name, source, expected), text in zip(rows, texts):
             if text != expected:
                 wrong += 1
-                print(f"{name}: {source!r}\nHelix {expected}\nGooselix {text}")
+                print(f"{name}: {source!r}\nHelix {expected}\ngoose-helix {text}")
     assert wrong == 0, f"{wrong} of {len(rows)} explanations differ"
     print(f"{len(rows)} configuration explanations passed")
 

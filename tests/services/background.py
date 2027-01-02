@@ -12,7 +12,7 @@ from peer import read
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SERVICES = Path(os.environ.get("GOOSELIX_TEST_SERVICES", ROOT / "build/test_services")).resolve()
+SERVICES = Path(os.environ.get("GOOSE_HELIX_TEST_SERVICES", ROOT / "build/test_services")).resolve()
 
 
 def expect_cancelled(peer):

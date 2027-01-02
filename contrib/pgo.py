@@ -117,7 +117,7 @@ def terminal_run(editor, project, config, terminal):
     # Keep user config, grammar installations, caches and trust decisions
     # out of the training project. No external language servers are needed.
     env = dict(PATH=os.environ["PATH"], HOME=str(project), TERM=terminal, LANG="C.UTF-8",
-               COLORTERM="truecolor", GOOSELIX_LSP="", GOOSELIX_RUNTIME=str(project / "runtime"))
+               COLORTERM="truecolor", GOOSE_HELIX_LSP="", GOOSE_HELIX_RUNTIME=str(project / "runtime"))
     for kind in ("CONFIG", "CACHE", "DATA"):
         env[f"XDG_{kind}_HOME"] = str(project / kind.lower())
     if terminal == "xterm-kitty":
@@ -177,7 +177,7 @@ def terminal_run(editor, project, config, terminal):
 
 
 def train(directory):
-    editor = directory / "instrumented/gooselix"
+    editor = directory / "instrumented/gx"
     session = directory / "session.wtpgo"
     raw = directory / "raw"
     raw.mkdir(exist_ok=True)
@@ -195,7 +195,7 @@ def train(directory):
 
 
 def merge(directory):
-    fresh = (directory / "instrumented/gooselix").stat().st_mtime_ns
+    fresh = (directory / "instrumented/gx").stat().st_mtime_ns
     inputs = sorted((directory / "raw").glob("*.wtpgo")) + [directory / "session.wtpgo"]
     paths = [path for path in inputs if path.is_file() and path.stat().st_mtime_ns >= fresh]
     merged = aggregate(paths)

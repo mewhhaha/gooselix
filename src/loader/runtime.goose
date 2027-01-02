@@ -7,16 +7,19 @@ import stdx.path;
 import platform.linux;
 
 struct Root { path: u8[..4096] = "" }
+// The second variable is from before the editor was renamed.
+const VARIABLES: const u8[:][3] = ["GOOSE_HELIX_RUNTIME", "GOOSELIX_RUNTIME", "HELIX_RUNTIME"];
+
 var search: Root[>..] = [];
 var initialized = false;
 
 fn installation(out: u8[>..]&) -> bool {
-    for name in ["GOOSELIX_RUNTIME", "HELIX_RUNTIME"] {
+    for name in VARIABLES {
         var dir: u8[>..] = [];
         if env(name, dir) && dir.len > 0 { return path::canonicalize(dir, out); }
     }
-    if !path::config_base(out) { return false; }
-    out.append("/gooselix/runtime");
+    if !path::editor_config(out) { return false; }
+    out.append("/runtime");
     true
 }
 
@@ -39,13 +42,13 @@ fn environment_root(key: const u8[:]) {
 fn roots() -> const Root[:] {
     if !initialized {
         initialized = true;
-        environment_root("GOOSELIX_RUNTIME");
+        environment_root(VARIABLES[0]);
+        environment_root(VARIABLES[1]);
         var config: u8[>..] = [];
-        if path::config_base(config) {
-            add_root(config, "gooselix/runtime");
-            add_root(config, "helix/runtime");
-        }
-        environment_root("HELIX_RUNTIME");
+        if path::editor_config(config) { add_root(config, "runtime"); }
+        config.clear();
+        if path::config_base(config) { add_root(config, "helix/runtime"); }
+        environment_root(VARIABLES[2]);
         var executable: u8[4096] = [0;4096];
         let n = unix::hx_readlink("/proc/self/exe", executable[..]);
         if n > 0 && n < executable.len { add_root(path::parent(executable[..n]), "runtime"); }

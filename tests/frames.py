@@ -103,9 +103,9 @@ def difference(screen, cursor, rows):
     for y, line in enumerate(lines):
         if line != rows[y]:
             part = 0 if line[0] != rows[y][0] else 1
-            out.append(f"  row {y}\n    Helix    {rows[y][part]}\n    Gooselix {line[part]}")
+            out.append(f"  row {y}\n    Helix    {rows[y][part]}\n    goose-helix {line[part]}")
     if screen.cursor() != cursor:
-        out.append(f"  cursor: Helix {cursor}, Gooselix {screen.cursor()}")
+        out.append(f"  cursor: Helix {cursor}, goose-helix {screen.cursor()}")
     return "\n".join(out)
 
 
@@ -138,7 +138,7 @@ def compare(command, case, frames, grammars):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--binary", default=str(ROOT / "build/hx"))
+    parser.add_argument("--binary", default=str(ROOT / "build/gx"))
     parser.add_argument("--record", metavar="HELIX")
     parser.add_argument("names", nargs="*")
     args = parser.parse_args()

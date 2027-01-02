@@ -12,7 +12,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-SERVICES = Path(os.environ.get("GOOSELIX_TEST_SERVICES", ROOT / "build/test_services")).resolve()
+SERVICES = Path(os.environ.get("GOOSE_HELIX_TEST_SERVICES", ROOT / "build/test_services")).resolve()
 EXPECTED = "a1eea63da81bf812e7ddaf155a4633055ff5eecc0f34bde628d3d50b34187079"
 REFERENCE = r"""
 use helix_lsp_types::Diagnostic;

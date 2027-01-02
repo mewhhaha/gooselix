@@ -102,7 +102,7 @@ fn read_config(c: Config&, language: const u8[:], cwd: const u8[:], file: const 
     if !langconfig::service_config(user, cwd, file, trusted, c.error) { return; }
     configure(c, language, user);
     var override: u8[>..] = [];
-    if env("GOOSELIX_DAP", override) {
+    if env("GOOSE_HELIX_DAP", override) {
         c.program.clear();
         c.program.append(override);
         c.arguments.clear();

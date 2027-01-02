@@ -1,7 +1,7 @@
-Gooselix — a Goose port of Helix
+goose-helix — a Goose port of Helix
 
-Usage: gooselix [OPTIONS] [file[:row[:col]] ...]
-       gooselix review <COMMAND> <file> [OPTIONS]
+Usage: gx [OPTIONS] [file[:row[:col]] ...]
+       gx review <COMMAND> <file> [OPTIONS]
 
   -h, --help                  Print this help
   -V, --version               Print version information

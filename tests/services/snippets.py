@@ -11,7 +11,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SERVICES = Path(os.environ.get("GOOSELIX_TEST_SERVICES", ROOT / "build/test_services")).resolve()
+SERVICES = Path(os.environ.get("GOOSE_HELIX_TEST_SERVICES", ROOT / "build/test_services")).resolve()
 EXPECTED = "554f0aad130cc8a76d52bd3344237be02e6d0308302cb293fb5282799c6fa9f3"
 
 # Each case specifies tabs or spaces, CRLF or LF, whether insertion starts

@@ -104,7 +104,7 @@ def error(exe, argv, root, env):
                           capture_output=True, timeout=10)
     if proc.returncode != 1:
         raise AssertionError((argv, proc.returncode, proc.stderr))
-    return proc.stderr.splitlines()[-1].strip().removeprefix(b"gooselix: ").removeprefix(b"Error: ")
+    return proc.stderr.splitlines()[-1].strip().removeprefix(b"gx: ").removeprefix(b"Error: ")
 
 
 def first_screen(exe, root, env, stdin=None, keys=b""):

@@ -21,7 +21,7 @@ fn content(file: const u8[:], expected: const u8[:]) {
 
 fn main() {
     var workspace: u8[>..] = [];
-    assert(env("GOOSELIX_WRITER_TEST", workspace) && workspace.len > 0);
+    assert(env("GOOSE_HELIX_WRITER_TEST", workspace) && workspace.len > 0);
     var first: u8[>..] = [];
     var second: u8[>..] = [];
     path::join(workspace, "first.txt", first);

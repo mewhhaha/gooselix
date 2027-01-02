@@ -283,7 +283,7 @@ class Terminal(Sandbox):
         self.assertEqual(second.read_bytes(), b"QRabc\n")
 
     def diagnostic_peer(self):
-        self.env["GOOSELIX_LSP"] = str(Path(__file__).resolve().parent / "services/editor_peer.py")
+        self.env["GOOSE_HELIX_LSP"] = str(Path(__file__).resolve().parent / "services/editor_peer.py")
         self.env["PYTHONDONTWRITEBYTECODE"] = "1"
 
     def test_diagnostic_jump_and_insert(self):

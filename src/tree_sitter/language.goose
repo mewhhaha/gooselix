@@ -1,5 +1,5 @@
 // Port of tree-sitter's language.c and language.h (0.25, ABI 13 to 15). A
-// grammar is loaded from the `.tsg` file that `hx -g build` writes instead
+// grammar is loaded from the `.tsg` file that `gx -g build` writes instead
 // of a shared object. See LICENSE-tree-sitter for the upstream notice.
 //
 // .tsg format, version 5. All integers are little-endian.

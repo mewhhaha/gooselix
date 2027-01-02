@@ -18,7 +18,7 @@ from review import Repo
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SERVICES = Path(os.environ.get("GOOSELIX_TEST_SERVICES", ROOT / "build/test_services")).absolute()
+SERVICES = Path(os.environ.get("GOOSE_HELIX_TEST_SERVICES", ROOT / "build/test_services")).absolute()
 
 
 def repository(path):
@@ -26,7 +26,7 @@ def repository(path):
         subprocess.run(["git", *args], cwd=path, check=True, stdout=subprocess.PIPE)
 
     git("init", "--initial-branch=main")
-    git("config", "user.name", "Gooselix tests")
+    git("config", "user.name", "goose-helix tests")
     git("config", "user.email", "test@example.invalid")
     git("config", "maintenance.auto", "false")
     git("config", "commit.gpgsign", "false")
@@ -100,18 +100,18 @@ def main():
         small_grammars.build(EXE, Path(runtime))
         (root / "💡 test.rs").write_text("💡 pr\npr\n")
         (root / "second.rs").write_text("💡 pr\n")
-        env = dict(os.environ, GOOSELIX_TEST_REPOSITORY=directory, GOOSELIX_RUNTIME=runtime,
-                   GOOSELIX_LSP=str(ROOT / "tests/services/language_server.py"),
-                   GOOSELIX_DAP=str(ROOT / "tests/services/debug_adapter.py"),
-                   GOOSELIX_TEST_TERMINAL=str(ROOT / "tests/services/terminal_recorder.py"),
-                   GOOSELIX_TEST_DAP_SPAWN=str(ROOT / "tests/services/spawned_adapter.py"),
+        env = dict(os.environ, GOOSE_HELIX_TEST_REPOSITORY=directory, GOOSE_HELIX_RUNTIME=runtime,
+                   GOOSE_HELIX_LSP=str(ROOT / "tests/services/language_server.py"),
+                   GOOSE_HELIX_DAP=str(ROOT / "tests/services/debug_adapter.py"),
+                   GOOSE_HELIX_TEST_TERMINAL=str(ROOT / "tests/services/terminal_recorder.py"),
+                   GOOSE_HELIX_TEST_DAP_SPAWN=str(ROOT / "tests/services/spawned_adapter.py"),
                    PYTHONDONTWRITEBYTECODE="1")
         with socket.socket() as listener, ThreadPoolExecutor(1) as pool:
             listener.bind(("127.0.0.1", 0))
             listener.listen()
             listener.settimeout(10)
             host, port = listener.getsockname()
-            env["GOOSELIX_TEST_DAP_CHILD"] = f"{host}:{port} {{}}"
+            env["GOOSE_HELIX_TEST_DAP_CHILD"] = f"{host}:{port} {{}}"
             child = pool.submit(child_adapter.run, listener)
             result = subprocess.run([SERVICES, "--allow-files", "/",
                                      "--allow-env", "*", "--"], cwd=ROOT, env=env,

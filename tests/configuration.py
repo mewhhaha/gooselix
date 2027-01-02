@@ -91,7 +91,7 @@ def check(suite, binary, reference):
             want = canonical(json.loads(expected[i]))
             if value != want:
                 raise AssertionError(
-                    f"{suite} case {i} {cases[i]!r}\nHelix {want.decode()}\nGooselix {value.decode()}"
+                    f"{suite} case {i} {cases[i]!r}\nHelix {want.decode()}\ngoose-helix {value.decode()}"
                 )
         digest.update(row)
         digest.update(value + b"\n")

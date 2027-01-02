@@ -219,7 +219,7 @@ def main():
     args = parser.parse_args()
     subprocess.run(["make", "build/test_core_indent"], cwd=ROOT, check=True)
     env = dict(os.environ)
-    env.setdefault("GOOSELIX_RUNTIME", str(ROOT / "build/ts_check/runtime"))
+    env.setdefault("GOOSE_HELIX_RUNTIME", str(ROOT / "build/ts_check/runtime"))
     with TemporaryDirectory() as tmp:
         work = Path(tmp)
         reference = None

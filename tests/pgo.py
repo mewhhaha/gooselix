@@ -19,7 +19,7 @@ class Profiles(unittest.TestCase):
         self.root = Path(tmp.name)
         (self.root / "raw").mkdir()
         (self.root / "instrumented").mkdir()
-        self.binary = self.root / "instrumented/gooselix"
+        self.binary = self.root / "instrumented/gx"
         self.binary.touch()
         self.raw = self.root / "raw"
 

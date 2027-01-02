@@ -98,7 +98,7 @@ def main():
         (native / "queries").symlink_to(ROOT / "runtime/queries", target_is_directory=True)
         os.environ.clear()
         os.environ.update(HOME=tmp, PATH="/usr/bin:/bin", LANG="C.UTF-8",
-                          HELIX_RUNTIME=str(native), GOOSELIX_RUNTIME=str(native))
+                          HELIX_RUNTIME=str(native), GOOSE_HELIX_RUNTIME=str(native))
         for group in (injections, delimiters):
             name = group.__name__
             check(work, name, list(group()), oracle, EXPECTED[name])

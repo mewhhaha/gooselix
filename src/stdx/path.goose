@@ -118,6 +118,23 @@ fn base_dir(variable: const u8[:], default: const u8[:], out: u8[>..]&) -> bool 
 
 fn config_base(out: u8[>..]&) -> bool { base_dir("XDG_CONFIG_HOME", ".config", out) }
 
+// The editor's own directory for languages, themes and grammars. One created
+// before the editor was renamed stays in use until the new one exists.
+fn editor_config(out: u8[>..]&) -> bool {
+    let at = out.len;
+    if !config_base(out) { return false; }
+    let base = out.len;
+    out.append("/gooselix");
+    if directory(out[at..]) {
+        var renamed: u8[>..] = [];
+        join(out[at..base], "goose-helix", renamed);
+        if !directory(renamed) { return true; }
+    }
+    out.pop_n(out.len-base);
+    out.append("/goose-helix");
+    true
+}
+
 fn expand_tilde(name: const u8[:], out: u8[>..]&) {
     if (name == "~" || starts_with(name, "~/")) && home_dir(out) {
         // Path::components removes leading and trailing separators and

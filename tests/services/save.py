@@ -10,7 +10,7 @@ from peer import read, write
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SERVICES = Path(os.environ.get("GOOSELIX_TEST_SERVICES", ROOT / "build/test_services")).absolute()
+SERVICES = Path(os.environ.get("GOOSE_HELIX_TEST_SERVICES", ROOT / "build/test_services")).absolute()
 LANGUAGES = ('[[language]]\nname = "rust"\nauto-format = true\n'
              'code-actions-on-save = ["source.fixAll", "source.organizeImports"]\n')
 
@@ -132,8 +132,8 @@ def main():
         (path / "helper.rs").write_text("helper\n")
         (path / "helix").mkdir()
         (path / "helix" / "languages.toml").write_text(LANGUAGES)
-        env = dict(os.environ, GOOSELIX_LSP=str(Path(__file__).resolve()), XDG_CONFIG_HOME=directory,
-                   GOOSELIX_TEST_SAVE=directory, PYTHONDONTWRITEBYTECODE="1")
+        env = dict(os.environ, GOOSE_HELIX_LSP=str(Path(__file__).resolve()), XDG_CONFIG_HOME=directory,
+                   GOOSE_HELIX_TEST_SAVE=directory, PYTHONDONTWRITEBYTECODE="1")
         result = subprocess.run([SERVICES, "--allow-files", "/", "--allow-env", "*", "--"],
                                 env=env, cwd=ROOT, timeout=15)
         log = (path / "save.log").read_text()
@@ -145,8 +145,8 @@ def main():
 
 
 if __name__ == "__main__":
-    if "GOOSELIX_TEST_SAVE" in os.environ:
-        root = Path(os.environ["GOOSELIX_TEST_SAVE"])
+    if "GOOSE_HELIX_TEST_SAVE" in os.environ:
+        root = Path(os.environ["GOOSE_HELIX_TEST_SAVE"])
         with open(root / "save.log", "a") as out:
             try:
                 server(root, out)

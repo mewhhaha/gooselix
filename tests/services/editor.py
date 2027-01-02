@@ -208,7 +208,7 @@ class Session(terminal.Terminal):
         super().setUp()
         self.source = self.file("main.rs", b"pr\n")
         self.other = self.file("more text.rs", b"pr();\n")
-        self.env["GOOSELIX_LSP"] = str(Path(__file__).with_name("editor_peer.py").resolve())
+        self.env["GOOSE_HELIX_LSP"] = str(Path(__file__).with_name("editor_peer.py").resolve())
         self.env["PYTHONDONTWRITEBYTECODE"] = "1"
 
     def begin(self):
@@ -223,7 +223,7 @@ class Session(terminal.Terminal):
         self.assertIn("shutdown", log)
 
     def test_git_split_reload(self):
-        self.env["GOOSELIX_LSP"] = ""
+        self.env["GOOSE_HELIX_LSP"] = ""
         self.file("config/helix/config.toml", b'[editor.statusline]\n'
                   b'left=["file-name","version-control"]\nright=[]\n')
         other = self.file("two.rs", b"second baseline\n")
@@ -260,7 +260,7 @@ class Session(terminal.Terminal):
         self.assertEqual(other.read_text(), "second modified\n")
 
     def test_git_external_write(self):
-        self.env["GOOSELIX_LSP"] = ""
+        self.env["GOOSE_HELIX_LSP"] = ""
         Motions.git(self, "init", "--initial-branch=external")
         Motions.git(self, "add", self.source.name)
         Motions.git(self, "commit", "-m", "Initial")
@@ -287,7 +287,7 @@ class Session(terminal.Terminal):
         # The result exceeds one worker socket's buffer. Wait for the
         # complete gutter publication, then edit while another revision is
         # pending and request a synchronous hunk jump.
-        self.env["GOOSELIX_LSP"] = ""
+        self.env["GOOSE_HELIX_LSP"] = ""
         self.file("config/helix/config.toml", b"[editor]\nauto-completion = false\n")
         original = "header\n" + "".join(f"BASE{i:05}\nkeep{i:05}\n" for i in range(24000))
         path = self.file("large.txt", original.encode())
@@ -325,7 +325,7 @@ cat
         program.chmod(0o755)
         self.file("config/git/config", f"[filter \"slow\"]\n\t{operation} = {program}\n".encode())
         self.file(".git/info/attributes", b"*.rs filter=slow\n")
-        self.env.update(ROOT=str(self.root), XDG_CONFIG_HOME=str(self.root / "config"), GOOSELIX_LSP="")
+        self.env.update(ROOT=str(self.root), XDG_CONFIG_HOME=str(self.root / "config"), GOOSE_HELIX_LSP="")
 
     def test_background_git(self):
         Motions.git(self, "init", "--initial-branch=background")
@@ -400,7 +400,7 @@ cat
         self.finish()
 
     def test_git_bad_submodule_policy(self):
-        self.env["GOOSELIX_LSP"] = ""
+        self.env["GOOSE_HELIX_LSP"] = ""
         Motions.git(self, "init", "--initial-branch=main")
         Motions.git(self, "init", "--initial-branch=main", "dep")
         self.file("dep/data", b"before")
@@ -429,7 +429,7 @@ cat
         self.finish()
 
     def test_git_broken_declarations(self):
-        self.env["GOOSELIX_LSP"] = ""
+        self.env["GOOSE_HELIX_LSP"] = ""
         Motions.git(self, "init", "--initial-branch=main")
         Motions.git(self, "add", self.source.name)
         Motions.git(self, "commit", "-m", "Original")
@@ -453,7 +453,7 @@ cat
         self.finish()
 
     def test_git_display_settings(self):
-        self.env["GOOSELIX_LSP"] = ""
+        self.env["GOOSE_HELIX_LSP"] = ""
         Motions.git(self, "init", "--initial-branch=main")
         path = self.file("tracked.txt", b"original\n")
         Motions.git(self, "add", self.source.name, path.name)
@@ -478,7 +478,7 @@ cat
     def test_git_without_command(self):
         # Every feature that needs the repository works without Git.
         used = self.root / ".git/used"
-        self.env["GOOSELIX_LSP"] = ""
+        self.env["GOOSE_HELIX_LSP"] = ""
         Motions.git(self, "init", "--initial-branch=native")
         self.source.write_bytes(b"one\ntwo\nthree\n")
         path = self.file("tracked.txt", b"original\n")
@@ -518,7 +518,7 @@ cat
         self.assertTrue(state["error"])
 
     def test_git_encoding_diagnostic(self):
-        self.env["GOOSELIX_LSP"] = ""
+        self.env["GOOSE_HELIX_LSP"] = ""
         Motions.git(self, "init", "--initial-branch=conversion")
         self.file(".gitattributes", b"invalid working-tree-encoding=UTF-16LE\n")
         Motions.git(self, "add", self.source.name, ".gitattributes")
@@ -542,7 +542,7 @@ cat
         self.finish()
 
     def test_git_tracked_encoding_diagnostic(self):
-        self.env["GOOSELIX_LSP"] = ""
+        self.env["GOOSE_HELIX_LSP"] = ""
         Motions.git(self, "init", "--initial-branch=conversion")
         path = self.file("invalid.enc", b"xyz")
         Motions.git(self, "add", self.source.name, path.name)
@@ -568,7 +568,7 @@ cat
         self.finish()
 
     def test_git_fatal_encoding_keeps_staged_rename(self):
-        self.env["GOOSELIX_LSP"] = ""
+        self.env["GOOSE_HELIX_LSP"] = ""
         Motions.git(self, "init", "--initial-branch=conversion")
         bad = self.file("z.enc", b"xyz")
         self.file("original", b"renamed file contents\n")
@@ -589,7 +589,7 @@ cat
         self.finish()
 
     def test_git_rename_chain(self):
-        self.env["GOOSELIX_LSP"] = ""
+        self.env["GOOSE_HELIX_LSP"] = ""
         Motions.git(self, "init", "--initial-branch=moves")
         first = self.file("a", b"double rename\n")
         self.file(".gitattributes", b"c text eol=lf\n")
@@ -612,8 +612,8 @@ cat
     def test_debug_template(self):
         target = self.file("💡 test.rs", "💡 pr\npr\n".encode())
         (self.root / ".git").mkdir()
-        self.env.update(GOOSELIX_LSP="", GOOSELIX_TEST_REPOSITORY=str(self.root),
-                        GOOSELIX_DAP=str(Path(__file__).with_name("debug_adapter.py").resolve()))
+        self.env.update(GOOSE_HELIX_LSP="", GOOSE_HELIX_TEST_REPOSITORY=str(self.root),
+                        GOOSE_HELIX_DAP=str(Path(__file__).with_name("debug_adapter.py").resolve()))
         self.start(target.name)
         self.send(b" Gl")
         self.expect(b"binary")
@@ -645,8 +645,8 @@ cat
     def typed_debug_arguments(self, linked):
         target = self.file("💡 test.rs", "💡 pr\npr\n".encode())
         (self.root / ".git").mkdir()
-        self.env.update(GOOSELIX_LSP="", GOOSELIX_TEST_REPOSITORY=str(self.root),
-                        GOOSELIX_DAP=str(Path(__file__).with_name("debug_adapter.py").resolve()))
+        self.env.update(GOOSE_HELIX_LSP="", GOOSE_HELIX_TEST_REPOSITORY=str(self.root),
+                        GOOSE_HELIX_DAP=str(Path(__file__).with_name("debug_adapter.py").resolve()))
         self.start(target.name)
         if linked:
             folder = self.root / "folder"
@@ -666,7 +666,7 @@ cat
         self.assertNotIn("Traceback", log)
 
     def annotation_server(self, two=False, enabled=True):
-        self.env.pop("GOOSELIX_LSP", None)
+        self.env.pop("GOOSE_HELIX_LSP", None)
         self.source.write_text("a #112233\n")
         self.other.write_text("b #445566\n")
         servers = ["primary", "secondary"] if two else ["primary"]
@@ -844,7 +844,7 @@ display-color-values = {value}
         self.assertEqual(log.read_text().count("color"), 1)
 
     def test_debug_lifecycle(self):
-        self.env["GOOSELIX_LSP"] = ""
+        self.env["GOOSE_HELIX_LSP"] = ""
         adapter = Path(__file__).with_name("lifecycle.py").resolve()
         self.file("config/helix/languages.toml", f"""[[language]]
 name = "rust"
@@ -905,7 +905,7 @@ templates = [{{ name = "binary", request = "launch", args = {{ program = "{{0}}"
             self.assertEqual((self.root / f"{mode}.log").read_text(), "initialize\n")
 
     def test_debug_variables(self):
-        self.env["GOOSELIX_LSP"] = ""
+        self.env["GOOSE_HELIX_LSP"] = ""
         self.source.write_text("fn example() {\n    let counter = 42;\n}\n")
         adapter = Path(__file__).with_name("variables.py").resolve()
         self.file("config/helix/languages.toml", f"""[[language]]
@@ -1010,7 +1010,7 @@ templates = [{{ name = "variables", request = "launch", args = {{}} }}]
     def syntax_symbols(self, text="{}\n", workspace=True):
         """A JSON document with a grammar that has symbols, in a project of its own."""
         small_grammars.build(EXE, self.root / "runtime")
-        self.env.update(GOOSELIX_LSP="", GOOSELIX_RUNTIME=str(self.root / "runtime"))
+        self.env.update(GOOSE_HELIX_LSP="", GOOSE_HELIX_RUNTIME=str(self.root / "runtime"))
         if workspace:
             (self.root / ".git").mkdir()
             self.file(".ignore", b"runtime/\nignored.json\n")
@@ -1199,7 +1199,7 @@ templates = [{{ name = "variables", request = "launch", args = {{}} }}]
         self.assertEqual(self.source.read_text(), '{"alpha": 1, selected}\n')
 
     def test_symbols_without_grammar(self):
-        self.env["GOOSELIX_LSP"] = ""
+        self.env["GOOSE_HELIX_LSP"] = ""
         self.start(self.source.name)
         self.send(b" s")
         self.expect(b"No language server supporting document symbols or syntax info available")
@@ -1344,7 +1344,7 @@ left = ["mode", "code-action-hint"]
         self.assertEqual(self.source.read_text(), "cursor-pr\n")
 
     def test_hover_cycle(self):
-        peer = self.env.pop("GOOSELIX_LSP")
+        peer = self.env.pop("GOOSE_HELIX_LSP")
         self.file("config/helix/languages.toml", f"""
 [[language]]
 name = "rust"
@@ -1417,7 +1417,7 @@ environment = {{ HOVER_PAGE = "Primary" }}
 
     def begin_interleaved_save(self, initial=b"value\n"):
         import async_save
-        self.env.pop("GOOSELIX_LSP", None)
+        self.env.pop("GOOSE_HELIX_LSP", None)
         self.file("config/helix/languages.toml", async_save.languages().encode())
         self.file("Cargo.toml", b"")
         self.source.write_bytes(initial)
@@ -1511,7 +1511,7 @@ environment = {{ HOVER_PAGE = "Primary" }}
         self.assertNotIn("textDocument/didSave", log)
 
     def formatting_server(self, properties, servers='"formatter"', extra=""):
-        self.env.pop("GOOSELIX_LSP", None)
+        self.env.pop("GOOSE_HELIX_LSP", None)
         program = str(Path(__file__).with_name("formatting.py").resolve())
         config = f'''[[language]]
 name = "rust"
@@ -1563,7 +1563,7 @@ required-root-patterns = ["no-such-root"]
         self.assertEqual(methods.count("exit"), 2, methods)
 
     def test_restart_unknown_document(self):
-        self.env.pop("GOOSELIX_LSP", None)
+        self.env.pop("GOOSE_HELIX_LSP", None)
         source = self.file("foo.unregistered", b"no provider\n")
         self.start(source.name)
         self.send(b":lsp-restart\r")
@@ -1601,8 +1601,8 @@ required-root-patterns = ["no-such-root"]
         self.file("config/helix/languages.toml", LANGUAGES.encode())
         save = self.file("save.rs", b"value\n")
         helper = self.file("helper.rs", b"helper\n")
-        self.env["GOOSELIX_TEST_SAVE"] = str(self.root)
-        self.env["GOOSELIX_LSP"] = str(Path(__file__).with_name("save.py").resolve())
+        self.env["GOOSE_HELIX_TEST_SAVE"] = str(self.root)
+        self.env["GOOSE_HELIX_LSP"] = str(Path(__file__).with_name("save.py").resolve())
         self.start(save.name, helper.name)
         self.expect(b"SAVEREADY")
         self.send(b":w " + flags + b"\r")
@@ -2073,7 +2073,7 @@ required-root-patterns = ["no-such-root"]
         self.transcript("documentHighlight", "references")
 
     def trust_workspace(self, level="none", enabled=True):
-        self.env.pop("GOOSELIX_LSP", None)
+        self.env.pop("GOOSE_HELIX_LSP", None)
         other = self.file("allowed/independent.rs", b"allowed\n")
         server = Path(__file__).with_name("trust.py").resolve()
         for directory, label in ((".helix", "PROJECT"), ("allowed/.helix", "OTHER"), ("config/helix", "USER")):
@@ -2381,7 +2381,7 @@ enable = {str(enabled).lower()}
                              tail=b";jj2.", initial=b"%spr\ra")
 
     def start_completion_group(self):
-        self.env.pop("GOOSELIX_LSP", None)
+        self.env.pop("GOOSE_HELIX_LSP", None)
         peer = Path(__file__).with_name("editor_peer.py").resolve()
         definitions = "".join(f"""
 [language-server.{provider}]
@@ -2730,7 +2730,7 @@ environment = {{ HOLD_COMPLETION = "{provider}" }}
         self.commit_completion(b"\x03", "pr\n")
 
     def test_completion_resolution_timeout(self):
-        peer = self.env.pop("GOOSELIX_LSP")
+        peer = self.env.pop("GOOSE_HELIX_LSP")
         self.file("config/helix/languages.toml",
                   f"[language-server.rust-analyzer]\ncommand = {peer!r}\ntimeout = 1\n".encode())
         self.commit_completion(b"value\t", "print(value)\n", no_reply=True)

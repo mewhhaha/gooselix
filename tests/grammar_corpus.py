@@ -104,7 +104,7 @@ def compare(goose, reference, env):
             rust = run([reference, *task], env)
             if output != rust:
                 diff = difflib.unified_diff(rust.decode().splitlines(), output.decode().splitlines(),
-                                            "Helix", "Gooselix", lineterm="")
+                                            "Helix", "goose-helix", lineterm="")
                 raise SystemExit(f"{task}\n" + "\n".join(diff)[:3000])
         return output
 
@@ -189,7 +189,7 @@ def main():
         directory = Path(tmp)
         (directory / "grammars").symlink_to(runtime / "grammars", target_is_directory=True)
         (directory / "queries").symlink_to(ROOT / "runtime/queries", target_is_directory=True)
-        env = dict(PATH=os.environ["PATH"], HOME=tmp, HELIX_RUNTIME=tmp, GOOSELIX_RUNTIME=tmp)
+        env = dict(PATH=os.environ["PATH"], HOME=tmp, HELIX_RUNTIME=tmp, GOOSE_HELIX_RUNTIME=tmp)
         compare(goose, args.reference and args.reference.resolve(), env)
 
 

@@ -45,7 +45,7 @@ class PendingColors(Sandbox):
     def setUp(self):
         super().setUp()
         runtime = self.root / "runtime"
-        self.env.update(GOOSELIX_RUNTIME=str(runtime), TERM="xterm-256color", COLORTERM="truecolor")
+        self.env.update(GOOSE_HELIX_RUNTIME=str(runtime), TERM="xterm-256color", COLORTERM="truecolor")
         self.file("config/helix/config.toml", CONFIG)
         self.file("config/helix/languages.toml", LANGUAGE)
         self.installed = runtime / "grammars/json.tsg"

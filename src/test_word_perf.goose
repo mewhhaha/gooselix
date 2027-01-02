@@ -31,7 +31,7 @@ fn main() {
     assert(word_index::words.distinct == 150000);
     print("index ms ", (clock_ns()-at)/1000000);
     var raw: u8[>..] = [];
-    let _ = env("GOOSELIX_BENCH_WORKERS", raw);
+    let _ = env("GOOSE_HELIX_BENCH_WORKERS", raw);
     let count, ok = parse_int(raw);
     let started = word_work::start(if ok { count } else { 2 }) {
         word_index::clear();

@@ -3,7 +3,7 @@
 # in the build tree. "make test" never needs a network connection.
 set -eu
 cd "$(dirname "$0")/.."
-export GOOSELIX_RUNTIME="$PWD/build/ts_check/runtime"
+export GOOSE_HELIX_RUNTIME="$PWD/build/ts_check/runtime"
 export XDG_CONFIG_HOME="$PWD/build/ts_check/config"
 make build/test_grammar build/test_tree_sitter build/test_tui build/test_tui_preview
 run_test() {

@@ -12,7 +12,7 @@ import tempfile
 from cli import EXE
 from core_reference import compile_adapter
 
-SERVICES = Path(os.environ.get("GOOSELIX_TEST_SERVICES", EXE.parent / "test_services")).absolute()
+SERVICES = Path(os.environ.get("GOOSE_HELIX_TEST_SERVICES", EXE.parent / "test_services")).absolute()
 
 IMPORTS = """
 use helix_core::syntax::config::{DebugConfigCompletion, DebugTemplate};

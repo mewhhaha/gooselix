@@ -104,7 +104,7 @@ fn write(fd: i64, data: const u8[:]) -> i64 {
 fn temporary(name: const u8[:], suffix: const u8[:], tmp: u8[>..]&) -> i64 {
     for retry in 64 {
         tmp.clear();
-        format(tmp, path::parent(name), "/.gooselix-", unix::hx_pid(), "-", clock_ns(), "-", retry, suffix);
+        format(tmp, path::parent(name), "/.goose-helix-", unix::hx_pid(), "-", clock_ns(), "-", retry, suffix);
         // O_RDWR | O_CREAT | O_EXCL, private until the write completes.
         let fd = unix::hx_open(tmp, unix::O_RDWR | unix::O_CREAT | unix::O_EXCL, 384);
         if fd != unix::EEXIST { return fd; }

@@ -52,11 +52,13 @@ fn project_config(cwd: const u8[:], file: const u8[:], out: u8[>..]&) {
 }
 
 fn user_paths(out: u8[>..]&) {
-    var config: u8[>..] = [];
-    if !path::config_base(config) { return; }
-    for rel in ["helix/languages.toml", "gooselix/languages.toml"] {
+    var helix: u8[>..] = [];
+    var own: u8[>..] = [];
+    if !path::config_base(helix) || !path::editor_config(own) { return; }
+    helix.append("/helix");
+    for dir in [helix, own] {
         var path: u8[>..] = [];
-        path::join(config, rel, path);
+        path::join(dir, "languages.toml", path);
         if path::regular(path::metadata(path)) { out.append(path); out.push(0); }
     }
 }

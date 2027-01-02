@@ -63,7 +63,7 @@ fn parse(argv: u8[:][:], args: Arguments&, err: u8[>..]&) -> bool {
     let command = argv[0];
     let allowed = command_options(command);
     if allowed.len == 0 {
-        format(err, "Unknown review command '", command, "'; use hx review --help");
+        format(err, "Unknown review command '", command, "'; use gx review --help");
         return false;
     }
     args.command.append(command);

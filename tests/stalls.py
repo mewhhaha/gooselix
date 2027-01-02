@@ -1,6 +1,6 @@
 """Time the first frame, first key, first jump and edits of large files.
 
-The same session drives Gooselix and, with --reference, a release build of
+The same session drives goose-helix and, with --reference, a release build of
 Helix. Each reported time ends when the screen shows the result of a key, so
 it includes parsing or wrapping only if the editor waits for them. `color`
 ends once the visible text has syntax colors.
@@ -227,7 +227,7 @@ def serve(root, kind, env):
     """Enable everything that works in the background, for a file in Git."""
     (root / "config.toml").write_text(BUSY)
     command = json.dumps([str(ROOT / "tests/services/busy_server.py")])
-    for editor in ("helix", "gooselix"):
+    for editor in ("helix", "goose-helix"):
         (root / editor).mkdir(exist_ok=True)
         (root / editor / "languages.toml").write_text(
             f'[language-server.busy]\ncommand = "{sys.executable}"\nargs = {command}\n'
@@ -271,7 +271,7 @@ def busy(binary, root, name, text, env, keys):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--editor", type=Path, default=ROOT / "build/hx")
+    parser.add_argument("--editor", type=Path, default=ROOT / "build/gx")
     parser.add_argument("--reference", type=Path, help="A release build of Helix")
     parser.add_argument("--runtime", type=Path, help="Directory with .tsg grammars. Without it files are plain")
     parser.add_argument("--reference-runtime", type=Path, help="Directory with the .so grammars of Helix")
@@ -287,12 +287,12 @@ def main():
         root = Path(work)
         empty = root / "runtime"
         env = dict(PATH="/usr/bin:/bin", TERM="xterm-256color", COLORTERM="truecolor", LANG="C.UTF-8", HOME=work,
-                   XDG_CONFIG_HOME=work, XDG_CACHE_HOME=work, XDG_DATA_HOME=work, GOOSELIX_LSP="",
-                   GOOSELIX_RUNTIME=str(args.runtime.resolve() if args.runtime else empty),
+                   XDG_CONFIG_HOME=work, XDG_CACHE_HOME=work, XDG_DATA_HOME=work, GOOSE_HELIX_LSP="",
+                   GOOSE_HELIX_RUNTIME=str(args.runtime.resolve() if args.runtime else empty),
                    HELIX_RUNTIME=str(args.reference_runtime.resolve() if args.reference_runtime else empty),
                    COLORS="1" if args.runtime else "0")
         if args.busy:
-            del env["GOOSELIX_LSP"]
+            del env["GOOSE_HELIX_LSP"]
         for kind in args.languages:
             for size in args.size_mib:
                 name, text = document(kind, int(size * MIB))

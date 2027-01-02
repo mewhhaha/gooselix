@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-SERVICES = Path(os.environ.get("GOOSELIX_TEST_SERVICES", ROOT / "build/test_services")).absolute()
+SERVICES = Path(os.environ.get("GOOSE_HELIX_TEST_SERVICES", ROOT / "build/test_services")).absolute()
 
 
 def main():
@@ -17,7 +17,7 @@ def main():
         path = Path(directory) / "main.py"
         path.write_text('def identity(x):\n    """Return argument unchanged."""\n'
                         '    return x\n\nidentity(42)\n')
-        env = dict(os.environ, GOOSELIX_LSP=executable, GOOSELIX_TEST_PYLSP=str(path),
+        env = dict(os.environ, GOOSE_HELIX_LSP=executable, GOOSE_HELIX_TEST_PYLSP=str(path),
                    XDG_CONFIG_HOME=directory, XDG_CACHE_HOME=directory,
                    PYTHONDONTWRITEBYTECODE="1")
         subprocess.run([SERVICES, "--allow-files", "/", "--allow-env", "*", "--"],

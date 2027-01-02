@@ -57,8 +57,8 @@ def start(root):
     config.mkdir(parents=True)
     (config / "config.toml").write_text('[editor]\nlsp.enable = false\nclipboard-provider = "none"\n')
     env = {"PATH": os.environ["PATH"], "HOME": str(root / "home"), "LANG": "C.UTF-8",
-           "TERM": "xterm-256color", "GOOSELIX_RUNTIME": str(ROOT / "runtime")}
-    return Session([str(ROOT / "build/hx"), "a.txt"], work, env)
+           "TERM": "xterm-256color", "GOOSE_HELIX_RUNTIME": str(ROOT / "runtime")}
+    return Session([str(ROOT / "build/gx"), "a.txt"], work, env)
 
 
 def expect(session, prompt, step):

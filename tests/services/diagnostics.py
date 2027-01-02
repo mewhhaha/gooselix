@@ -9,7 +9,7 @@ import traceback
 from peer import read, write
 
 ROOT = Path(__file__).resolve().parents[2]
-SERVICES = Path(os.environ.get("GOOSELIX_TEST_SERVICES", ROOT / "build/test_services")).resolve()
+SERVICES = Path(os.environ.get("GOOSE_HELIX_TEST_SERVICES", ROOT / "build/test_services")).resolve()
 
 
 def server(log):
@@ -109,8 +109,8 @@ def main():
         path = Path(directory)
         for file in ("first.rs", "second.rs"):
             (path / file).write_text("disk\n")
-        env = dict(os.environ, GOOSELIX_LSP=str(Path(__file__).resolve()), XDG_CONFIG_HOME=directory,
-                   GOOSELIX_TEST_PULL=directory, PYTHONDONTWRITEBYTECODE="1")
+        env = dict(os.environ, GOOSE_HELIX_LSP=str(Path(__file__).resolve()), XDG_CONFIG_HOME=directory,
+                   GOOSE_HELIX_TEST_PULL=directory, PYTHONDONTWRITEBYTECODE="1")
         result = subprocess.run([SERVICES, "--allow-files", "/", "--allow-env", "*", "--"],
                                 env=env, cwd=ROOT, timeout=15)
         log = (path / "pull.log").read_text()
@@ -120,8 +120,8 @@ def main():
 
 
 if __name__ == "__main__":
-    if "GOOSELIX_TEST_PULL" in os.environ:
-        with (Path(os.environ["GOOSELIX_TEST_PULL"]) / "pull.log").open("a") as out:
+    if "GOOSE_HELIX_TEST_PULL" in os.environ:
+        with (Path(os.environ["GOOSE_HELIX_TEST_PULL"]) / "pull.log").open("a") as out:
             try:
                 server(out)
             except Exception:

@@ -53,7 +53,7 @@ VARIANTS := $(BUILD)/native $(PGO)/instrumented $(PGO)
 .DELETE_ON_ERROR:
 # Keep the modules so a second test run has nothing to compile.
 .PRECIOUS: $(BUILD)/test_%.wasm
-all: $(BUILD)/gooselix $(BUILD)/hx
+all: $(BUILD)/gx
 
 bootstrap:
 	scripts/bootstrap.sh
@@ -70,14 +70,11 @@ $(BUILD)/host.wasm: $(BUILD)/host-src/entry.goose host/$(HOST)/sys.goose host/li
 	cp -R host/$(HOST) host/linux.goose host/process.goose $(BUILD)/host-src/
 	$(GOOSEW) $< $(HOST_FLAGS) -o $@
 
-$(BUILD)/gooselix.wasm: src/main.goose $(SRC) | $(BUILD)
+$(BUILD)/gx.wasm: src/main.goose $(SRC) | $(BUILD)
 	$(GOOSEW) $< $(GOOSE_FLAGS) -o $@
 
-$(BUILD)/gooselix: $(BUILD)/gooselix.wasm $(PARTS)
+$(BUILD)/gx: $(BUILD)/gx.wasm $(PARTS)
 	$(call link,$(EDITOR_FLAGS))
-
-$(BUILD)/hx: $(BUILD)/gooselix
-	ln -sf gooselix $@
 
 $(BUILD)/xtask.wasm: src/xtask.goose $(SRC) | $(BUILD)
 	$(GOOSEW) $< $(GOOSE_FLAGS) -o $@
@@ -100,7 +97,7 @@ $(BUILD)/test_%: $(BUILD)/test_%.wasm $(PARTS)
 check:
 	$(GOOSEW) src/main.goose --check
 
-run: $(BUILD)/gooselix
+run: $(BUILD)/gx
 	$< $(ARGS)
 
 # Each suite is a target of its own, so `make -j4 test` runs several at once and
@@ -148,15 +145,15 @@ tests/tree_sitter_core.py: SUITE_ARGS = --binary $(BUILD)/test_parser_core
 tests/tree_sitter_scanner.py: SUITE_ARGS = --binary $(BUILD)/test_scanner
 tests/tree_sitter_query.py: SUITE_ARGS = --binary $(BUILD)/test_query
 tests/tree_sitter_worker.py: SUITE_ARGS = --binary $(BUILD)/test_worker
-tests/health.py: SUITE_ARGS = --quick --binary $(BUILD)/hx
+tests/health.py: SUITE_ARGS = --quick --binary $(BUILD)/gx
 tests/buffers.py: SUITE_ARGS = --quick
 tests/dap_types.py: SUITE_ARGS = --binary $(BUILD)/test_dap_types
 tests/lsp_arguments.py tests/lsp_files.py tests/lsp_progress.py tests/lsp_client_requests.py: SUITE_ARGS = --binary $(BUILD)/test_services
 tests/services/git_filters.py tests/services/git_store.py tests/services/git_damage.py: SUITE_ARGS = --binary $(BUILD)/test_store
 tests/services/git_library.py tests/services/git_clean.py tests/services/rename_similarity.py: SUITE_ARGS = --binary $(BUILD)/test_git
-tests/services/review.py: SUITE_ARGS = --editor $(BUILD)/hx
-SUITE_ENV := GOOSELIX_XTASK="$(abspath $(BUILD)/xtask)" GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/test_services)" \
-             GOOSELIX_WRITER_BIN="$(abspath $(BUILD)/test_writer)"
+tests/services/review.py: SUITE_ARGS = --editor $(BUILD)/gx
+SUITE_ENV := GOOSE_HELIX_XTASK="$(abspath $(BUILD)/xtask)" GOOSE_HELIX_TEST_SERVICES="$(abspath $(BUILD)/test_services)" \
+             GOOSE_HELIX_WRITER_BIN="$(abspath $(BUILD)/test_writer)"
 
 $(SUITES): all $(TESTS) $(BUILD)/xtask
 	$(SUITE_ENV) $(PYTHON) -B $@ $(SUITE_ARGS)
@@ -172,7 +169,7 @@ test-registry: $(BUILD)/xtask
 .PHONY: test-small
 test-small:
 	+$(MAKE) BUILD="$(BUILD)/small" STACK_RESERVE=16M MAX_PAGES=8388608 all
-	$(BUILD)/small/hx --version
+	$(BUILD)/small/gx --version
 
 test: check test-registry test-small $(UNIT_RUNS) $(SUITES)
 
@@ -180,14 +177,14 @@ LARGE_MIB ?= 96
 test-limits:
 	$(MAKE) BUILD="$(BUILD)/small" STACK_RESERVE=16M MAX_PAGES=8388608 all "$(BUILD)/small/test_services" "$(BUILD)/small/test_core_walk"
 	$(PYTHON) -B tests/workspace_trust.py --large --binary "$(BUILD)/small/test_core_walk"
-	GOOSELIX_TEST_BIN="$(abspath $(BUILD)/small/hx)" $(PYTHON) -B tests/grammars.py GrammarCLI.test_large_header
-	GOOSELIX_TEST_BIN="$(abspath $(BUILD)/small/hx)" $(PYTHON) -B tests/limits.py
-	GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/small/test_services)" $(PYTHON) -B tests/services/transport.py
-	GOOSELIX_TEST_BIN="$(abspath $(BUILD)/small/hx)" GOOSELIX_TEST_SERVICES="$(abspath $(BUILD)/small/test_services)" \
+	GOOSE_HELIX_TEST_BIN="$(abspath $(BUILD)/small/gx)" $(PYTHON) -B tests/grammars.py GrammarCLI.test_large_header
+	GOOSE_HELIX_TEST_BIN="$(abspath $(BUILD)/small/gx)" $(PYTHON) -B tests/limits.py
+	GOOSE_HELIX_TEST_SERVICES="$(abspath $(BUILD)/small/test_services)" $(PYTHON) -B tests/services/transport.py
+	GOOSE_HELIX_TEST_BIN="$(abspath $(BUILD)/small/gx)" GOOSE_HELIX_TEST_SERVICES="$(abspath $(BUILD)/small/test_services)" \
 	    $(PYTHON) -B tests/path_completion.py
 
 test-buffers: all
-	GOOSELIX_TEST_BIN="$(abspath $(BUILD)/hx)" $(PYTHON) -B tests/buffers.py
+	GOOSE_HELIX_TEST_BIN="$(abspath $(BUILD)/gx)" $(PYTHON) -B tests/buffers.py
 
 bench-words: $(BUILD)/test_word_perf
 	$(BUILD)/test_word_perf $(RUN_FLAGS)
@@ -199,81 +196,78 @@ bench-cursor: $(BUILD)/test_cursor_perf
 	$<
 
 bench-latency: all
-	GOOSELIX_TEST_BIN="$(abspath $(BUILD)/hx)" $(PYTHON) -B tests/latency.py --size-mib $(filter-out $(LARGE_MIB),1 8 32) $(LARGE_MIB)
+	GOOSE_HELIX_TEST_BIN="$(abspath $(BUILD)/gx)" $(PYTHON) -B tests/latency.py --size-mib $(filter-out $(LARGE_MIB),1 8 32) $(LARGE_MIB)
 
 test-large: all test-limits
-	GOOSELIX_TEST_BIN="$(abspath $(BUILD)/hx)" $(PYTHON) -B tests/large.py --size-mib $(LARGE_MIB)
+	GOOSE_HELIX_TEST_BIN="$(abspath $(BUILD)/gx)" $(PYTHON) -B tests/large.py --size-mib $(LARGE_MIB)
 
 # Networked, optional tests with pinned grammars.
 test-grammars test-grammars-extended: all $(BUILD)/test_cases $(BUILD)/test_core_indent $(BUILD)/xtask
 	tests/tui_tree_sitter.sh $(if $(filter test-grammars-extended,$@),extended)
-	GOOSELIX_XTASK="$(abspath $(BUILD)/xtask)" GOOSELIX_TEST_GRAMMAR_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(PYTHON) -B tests/xtask.py
-	GOOSELIX_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(BUILD)/xtask $(RUN_FLAGS) query-check
-	GOOSELIX_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(BUILD)/xtask $(RUN_FLAGS) indent-check rust python javascript jsx $(if $(filter test-grammars-extended,$@),bash css go html json jsonc lua toml tsx typescript yaml)
-	GOOSELIX_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(BUILD)/xtask $(RUN_FLAGS) highlight-check rust python javascript jsx $(if $(filter test-grammars-extended,$@),bash go lua tsx typescript)
-	GOOSELIX_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(BUILD)/test_core_indent $(RUN_FLAGS)
-	GOOSELIX_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(PYTHON) -B tests/helix.py
+	GOOSE_HELIX_XTASK="$(abspath $(BUILD)/xtask)" GOOSE_HELIX_TEST_GRAMMAR_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(PYTHON) -B tests/xtask.py
+	GOOSE_HELIX_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(BUILD)/xtask $(RUN_FLAGS) query-check
+	GOOSE_HELIX_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(BUILD)/xtask $(RUN_FLAGS) indent-check rust python javascript jsx $(if $(filter test-grammars-extended,$@),bash css go html json jsonc lua toml tsx typescript yaml)
+	GOOSE_HELIX_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(BUILD)/xtask $(RUN_FLAGS) highlight-check rust python javascript jsx $(if $(filter test-grammars-extended,$@),bash go lua tsx typescript)
+	GOOSE_HELIX_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(BUILD)/test_core_indent $(RUN_FLAGS)
+	GOOSE_HELIX_RUNTIME="$(CURDIR)/build/ts_check/runtime" $(PYTHON) -B tests/helix.py
 	$(PYTHON) -B tests/reference_spans.py --goose "$(BUILD)/xtask" --runtime "$(CURDIR)/build/ts_check/runtime"
 	if [ "$@" = test-grammars-extended ]; then $(PYTHON) -B tests/language_editing.py --runtime "$(CURDIR)/build/ts_check/runtime"; fi
 	+if [ "$@" = test-grammars-extended ]; then $(PYTHON) -B tests/core_syntax.py && $(PYTHON) -B tests/core_newlines.py && $(PYTHON) -B tests/core_editor.py && $(PYTHON) -B tests/core_inspect.py; fi
 
 # Use a separate runtime so the four- and sixteen-grammar runs stay reproducible.
 ALL_RUNTIME ?= $(abspath $(BUILD)/ts_all/runtime)
-test-grammars-all: export GOOSELIX_RUNTIME = $(ALL_RUNTIME)
+test-grammars-all: export GOOSE_HELIX_RUNTIME = $(ALL_RUNTIME)
 test-grammars-all: export XDG_CONFIG_HOME = $(abspath $(BUILD)/ts_all/config)
-test-grammars-all: export GOOSELIX_GRAMMARS =
+test-grammars-all: export GOOSE_HELIX_GRAMMARS =
 test-grammars-all: all $(BUILD)/xtask $(BUILD)/test_cases
-	$(BUILD)/hx --strict -g fetch
-	$(BUILD)/hx --strict -g build
+	$(BUILD)/gx --strict -g fetch
+	$(BUILD)/gx --strict -g build
 	$(BUILD)/xtask $(RUN_FLAGS) query-check
 	$(PYTHON) -B tests/grammar_corpus.py --goose "$(BUILD)/xtask" --runtime "$(ALL_RUNTIME)"
 	$(PYTHON) -B tests/reference_spans.py --goose "$(BUILD)/xtask" --runtime "$(ALL_RUNTIME)"
 	$(PYTHON) -B tests/grammar_editing.py --runtime "$(ALL_RUNTIME)"
 	+$(PYTHON) -B tests/grammar_nodes.py --runtime "$(ALL_RUNTIME)"
 
-install: $(BUILD)/gooselix
+install: $(BUILD)/gx
 	install -d "$(DESTDIR)$(PREFIX)/bin"
-	install -m 755 $(BUILD)/gooselix "$(DESTDIR)$(PREFIX)/bin/"
+	install -m 755 $(BUILD)/gx "$(DESTDIR)$(PREFIX)/bin/"
 
 # Native and profile-guided builds have their own directories.
 # The WTPGO2 header binds the collected counters to this exact Wasm module.
 .PHONY: native pgo-build pgo-train pgo-merge pgo test-pgo install-native install-pgo
-native: $(BUILD)/native/hx
-pgo-build: $(PGO)/instrumented/hx
+native: $(BUILD)/native/gx
+pgo-build: $(PGO)/instrumented/gx
 pgo-train: $(PGO)/merged.wtpgo
 pgo-merge: pgo-build
 	$(PYTHON) -B contrib/pgo.py merge "$(PGO)"
-pgo: $(PGO)/hx
+pgo: $(PGO)/gx
 
-$(addsuffix /gooselix,$(VARIANTS)): private TARGET_CPU = native
+$(addsuffix /gx,$(VARIANTS)): private TARGET_CPU = native
 
-$(BUILD)/native/gooselix: $(BUILD)/gooselix.wasm $(PARTS)
+$(BUILD)/native/gx: $(BUILD)/gx.wasm $(PARTS)
 	mkdir -p "$(@D)"
 	$(call link,$(EDITOR_FLAGS))
 
-$(PGO)/instrumented/gooselix: $(BUILD)/gooselix.wasm $(PARTS)
+$(PGO)/instrumented/gx: $(BUILD)/gx.wasm $(PARTS)
 	mkdir -p "$(@D)"
 	$(call link,$(EDITOR_FLAGS) --pgo-gen "$(abspath $(PGO)/session.wtpgo)")
 
-$(PGO)/merged.wtpgo: $(PGO)/instrumented/hx contrib/pgo.py
+$(PGO)/merged.wtpgo: $(PGO)/instrumented/gx contrib/pgo.py
 	$(PYTHON) -B contrib/pgo.py train "$(PGO)"
 
-$(PGO)/gooselix: $(BUILD)/gooselix.wasm $(PARTS) $(PGO)/merged.wtpgo
+$(PGO)/gx: $(BUILD)/gx.wasm $(PARTS) $(PGO)/merged.wtpgo
 	$(call link,$(EDITOR_FLAGS) --pgo-use "$(PGO)/merged.wtpgo")
 
-$(addsuffix /hx,$(VARIANTS)): %/hx: %/gooselix
-	ln -sf gooselix "$@"
-
 test-pgo: pgo
-	GOOSELIX_TEST_BIN="$(abspath $(PGO)/hx)" $(PYTHON) -B tests/cli.py
-	GOOSELIX_TEST_BIN="$(abspath $(PGO)/hx)" $(PYTHON) -B tests/terminal.py
-	GOOSELIX_TEST_BIN="$(abspath $(PGO)/hx)" $(PYTHON) -B tests/services/editor.py
+	GOOSE_HELIX_TEST_BIN="$(abspath $(PGO)/gx)" $(PYTHON) -B tests/cli.py
+	GOOSE_HELIX_TEST_BIN="$(abspath $(PGO)/gx)" $(PYTHON) -B tests/terminal.py
+	GOOSE_HELIX_TEST_BIN="$(abspath $(PGO)/gx)" $(PYTHON) -B tests/services/editor.py
 
 install-native: native
 install-pgo: pgo
 install-native install-pgo:
 	install -d "$(DESTDIR)$(PREFIX)/bin"
-	install -m 755 $(BUILD)/$</gooselix "$(DESTDIR)$(PREFIX)/bin/"
+	install -m 755 $(BUILD)/$</gx "$(DESTDIR)$(PREFIX)/bin/"
 
 clean:
 	$(RM) -r build

@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-WORDS = Path(os.environ.get("GOOSELIX_TEST_WORDS", ROOT / "build/test_words")).resolve()
+WORDS = Path(os.environ.get("GOOSE_HELIX_TEST_WORDS", ROOT / "build/test_words")).resolve()
 EXPECTED = "860f9472cebcce632a1efa817d2db2a1009821019b8c013a26c56eebb4fc1949"
 
 REFERENCE = r"""

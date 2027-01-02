@@ -266,8 +266,8 @@ def main():
             XDG_CACHE_HOME=str(root / "cache"),
             XDG_DATA_HOME=str(root / "data"),
             HELIX_RUNTIME=str(runtime),
-            GOOSELIX_RUNTIME=str(runtime),
-            GOOSELIX_LSP="",
+            GOOSE_HELIX_RUNTIME=str(runtime),
+            GOOSE_HELIX_LSP="",
         )
         for i, case in enumerate(cases(), 1):
             filename, text, keys, user, languages = case

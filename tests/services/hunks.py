@@ -15,7 +15,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-SERVICES = Path(os.environ.get("GOOSELIX_TEST_SERVICES", ROOT / "build/test_services")).resolve()
+SERVICES = Path(os.environ.get("GOOSE_HELIX_TEST_SERVICES", ROOT / "build/test_services")).resolve()
 EXPECTED = {
     "hunks": "4ea2c0275ec5b26fc3e1d38360466deff9bc0c6ec7cb765ba812afd47557d3ba",
     "changes": "02e0953246bed024047690bb763c9cd17563f701555c800c4aa009772d66befb",

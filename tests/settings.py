@@ -9,7 +9,7 @@ import random
 
 
 # The pinned Rust debug build panics when computing terminal coordinates
-# at these values. Test them directly on Gooselix in cli.py.
+# at these values. Test them directly on goose-helix in cli.py.
 OVERFLOWS = {
     "gutters.line-numbers.min-width": {"65534", "65535", "2147483647", "4294967295"},
     "inline-diagnostics.min-diagnostic-width": {"65535"},

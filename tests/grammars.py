@@ -16,7 +16,7 @@ class GrammarCLI(Sandbox):
         # No detached maintenance process should outlive a disposable
         # repository, including the shallow clones under the test runtime.
         self.env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="maintenance.auto", GIT_CONFIG_VALUE_0="false",
-                        GOOSELIX_RUNTIME=str(self.root / "runtime"), GIT_ALLOW_PROTOCOL="file",
+                        GOOSE_HELIX_RUNTIME=str(self.root / "runtime"), GIT_ALLOW_PROTOCOL="file",
                         GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0")
         self.sources = self.root / "runtime/grammars/sources"
         self.outputs = self.sources.parent
@@ -50,7 +50,7 @@ class GrammarCLI(Sandbox):
         return text
 
     def test_explicit_trust_is_required(self):
-        self.env["GOOSELIX_GRAMMARS"] = "sample"
+        self.env["GOOSE_HELIX_GRAMMARS"] = "sample"
         self.file("config/helix/config.toml", b'[editor.workspace-trust]\nlevel="insecure"\n')
         local = self.file(".helix/languages.toml", self.grammar().encode())
         sub = self.root / "project"
@@ -124,10 +124,10 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
         wrapper.chmod(0o755)
         ledger = self.file("ledger")
         self.env.update(REAL_GIT=shutil.which("git"), PATH=str(wrapper.parent) + ":" + self.env["PATH"],
-                        LEDGER=str(ledger), GOOSELIX_GRAMMAR_JOBS="2")
+                        LEDGER=str(ledger), GOOSE_HELIX_GRAMMAR_JOBS="2")
         names = [f"sample{i}" for i in range(7)]
         self.config.write_text("".join(self.grammar(name) for name in names))
-        self.env["GOOSELIX_GRAMMARS"] = ",".join(names)
+        self.env["GOOSE_HELIX_GRAMMARS"] = ",".join(names)
         self.assertIn("Fetching 7 grammars\n", self.command("--strict", "-g", "fetch"))
         active = set()
         seen = set()
@@ -145,11 +145,11 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
         self.assertFalse(active)
         for name in names:
             self.assertEqual((self.sources / name / "version").read_text(), "first\n")
-        self.env["GOOSELIX_GRAMMAR_JOBS"] = "1"
+        self.env["GOOSE_HELIX_GRAMMAR_JOBS"] = "1"
         self.assertIn("Fetching 7 grammars\n", self.command("--strict", "-g", "fetch"))
         for setting in ["0", "-1", "bad", "33"]:
-            self.env["GOOSELIX_GRAMMAR_JOBS"] = setting
-            self.assertIn("GOOSELIX_GRAMMAR_JOBS", self.command("-g", "fetch", rc=1))
+            self.env["GOOSE_HELIX_GRAMMAR_JOBS"] = setting
+            self.assertIn("GOOSE_HELIX_GRAMMAR_JOBS", self.command("-g", "fetch", rc=1))
 
     def test_fetch_skips_local_sources(self):
         self.config.write_text('use-grammars = { only = ["local"] }\n'
@@ -176,7 +176,7 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
             'grammar = [{name="sample", source={git="' + str(self.remote)
             + '", rev="' + self.revision + '"}}]\n'
         )
-        self.file("config/gooselix/languages.toml", b'grammar = [{name="sample"}]\n')
+        self.file("config/goose-helix/languages.toml", b'grammar = [{name="sample"}]\n')
         self.file(".helix/languages.toml", self.grammar("extra").encode())
         self.snapshot(":workspace-trust<ret>")
         self.assertIn("Fetching 2 grammars\n", self.command("--strict", "-g", "fetch"))
@@ -185,13 +185,13 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
 
     def test_replacing_a_grammar_source(self):
         self.config.write_text('use-grammars.only = ["sample"]\n' + self.grammar())
-        self.file("config/gooselix/languages.toml",
+        self.file("config/goose-helix/languages.toml",
                   b'grammar = [{name="sample",source={path="local directory"}}]\n')
         self.assertIn("Fetching 0 grammars\n", self.command("--strict", "-g", "fetch"))
         self.assertFalse((self.sources / "sample").exists())
 
     def test_untagged_sources(self):
-        self.env["GOOSELIX_GRAMMARS"] = "sample"
+        self.env["GOOSE_HELIX_GRAMMARS"] = "sample"
         for path in ["", "local"]:
             self.config.write_text('[[grammar]]\nname="sample"\n'
                                    f'source={{path="{path}", git="{self.remote}", rev="{self.revision}"}}\n')
@@ -214,7 +214,7 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
             cwd=self.sources / "sample", timeout=10).strip(), b"sha1")
 
     def test_malformed_grammar_source(self):
-        self.env["GOOSELIX_GRAMMARS"] = "sample"
+        self.env["GOOSE_HELIX_GRAMMARS"] = "sample"
         # Invalid "only" alone leaves the bundled "except" list intact.
         for text in ['use-grammars = {only = [1]}', 'use-grammars.only = false']:
             self.config.write_text(text + "\n" + self.grammar())
@@ -223,7 +223,7 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
         self.assertIn("Invalid grammar configuration", self.command("-g", "fetch", rc=1))
 
     def test_fatal_errors_even_without_strict(self):
-        self.env["GOOSELIX_GRAMMARS"] = "unknown"
+        self.env["GOOSE_HELIX_GRAMMARS"] = "unknown"
         self.assertIn("Unknown grammar", self.command("-g", "fetch", rc=1))
         self.config.write_text('[[grammar]]\nname="bad"\nsource={git="file"}\n')
         self.assertIn("any variant of untagged enum GrammarSource", self.command("-g", "fetch", rc=1))
@@ -237,7 +237,7 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
     def test_long_grammar_checkout(self):
         for size in (65, 251, 252):
             name = "g" * size
-            self.env["GOOSELIX_GRAMMARS"] = name
+            self.env["GOOSE_HELIX_GRAMMARS"] = name
             self.config.write_text(self.grammar(name))
             with self.subTest(length=size):
                 if size > 251:
@@ -253,7 +253,7 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
         return target
 
     def local(self, path="local", name="sample"):
-        self.env["GOOSELIX_GRAMMARS"] = name
+        self.env["GOOSE_HELIX_GRAMMARS"] = name
         self.config.write_text(f'[[grammar]]\nname="{name}"\nsource={{path="{path}"}}\n')
         return self.outputs / f"{name}.tsg"
 
@@ -294,7 +294,7 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
         alternate = self.root / "config/helix/runtime/grammars"
         alternate.mkdir(parents=True)
         target.rename(alternate / target.name)
-        self.file(f"config/gooselix/runtime/queries/{alias}/injections.scm",
+        self.file(f"config/goose-helix/runtime/queries/{alias}/injections.scm",
                   f'((script_element (raw_text) @injection.content) (#set! injection.language "{child}"))'.encode())
         self.file("test.custom", b"<script>    </script>\n")
         self.assertEqual(self.snapshot("9li?<esc>", "test.custom")["text"], "<script> ?!   </script>\n")
@@ -450,9 +450,9 @@ os.execv(os.environ["REAL_GIT"], sys.argv)
         scanner.write_text(scanner.read_text() + "static int deep(int a) { " + "if (a) ; else " * 200000 + "; return 0; }\n")
         self.sources_of("json", "good")
         self.config.write_text("".join(f'[[grammar]]\nname="{name}"\nsource={{path="{name}"}}\n' for name in ("nested", "good")))
-        self.env["GOOSELIX_GRAMMARS"] = "nested,good"
+        self.env["GOOSE_HELIX_GRAMMARS"] = "nested,good"
         for jobs in ("1", "4"):
-            self.env["GOOSELIX_GRAMMAR_JOBS"] = jobs
+            self.env["GOOSE_HELIX_GRAMMAR_JOBS"] = jobs
             output = self.command("-g", "build", "--strict", rc=1, timeout=150)
             # The AArch64 runtime reports the same limit itself.
             self.assertRegex(output, r"Failure 1/1: nested stopped (by signal 11|with status 1)\. The sources")

@@ -63,7 +63,9 @@ fn theme_directories(out: ThemeDirectory[>..]&) {
     var config: u8[>..] = [];
     let _ = path::config_base(config);
     theme_directory(out, config, "/helix/themes");
-    theme_directory(out, config, "/gooselix/themes");
+    config.clear();
+    let _ = path::editor_config(config);
+    theme_directory(out, config, "/themes");
     for &entry in runtime::roots() { theme_directory(out, entry.path, "/themes"); }
 }
 

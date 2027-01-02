@@ -238,7 +238,7 @@ DATA = {"a.json": b"""{
   "last": 0
 }
 """, "b.json": b'{"alphabet": {}, "other": 3}\n'}
-# A language without a grammar, whose text Gooselix does not color either.
+# A language without a grammar, whose text goose-helix does not color either.
 UNPARSED = """[[language]]
 name = "fk"
 scope = "source.fk"

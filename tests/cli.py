@@ -13,12 +13,12 @@ import tempfile
 import unittest
 
 
-EXE = Path(os.environ.get("GOOSELIX_TEST_BIN", "build/hx")).absolute()
+EXE = Path(os.environ.get("GOOSE_HELIX_TEST_BIN", "build/gx")).absolute()
 
 
 class Sandbox(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory(prefix="gooselix-test-")
+        temp = tempfile.TemporaryDirectory(prefix="goose-helix-test-")
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.env = {
@@ -213,13 +213,13 @@ class CLI(Sandbox):
         self.assertEqual(out["selections"], [[0, 1]])
 
     def test_usage(self):
-        self.assertIn(b"gooselix", self.invoke("-V"))
+        self.assertIn(b"goose-helix", self.invoke("-V"))
         self.assertIn(b"--grammar", self.invoke("--help"))
         self.assertIn(b"rust", self.invoke("--health", "rust"))
         self.assertIn(b"Helix", self.invoke("--tutor", "--headless"))
         for args in [("--unknown",), ("-g", "missing"), ("-c",), ("-w", "missing"),
                      ("--hsplit", "--vsplit"), ("--keys",), ("-z",)]:
-            self.assertIn(b"gooselix:", self.invoke(*args, rc=1))
+            self.assertIn(b"gx:", self.invoke(*args, rc=1))
 
     def test_health_of_broken_files(self):
         file = self.file("config/helix/config.toml", b"editor.x = 1\n")
@@ -284,11 +284,30 @@ debugger = { name = "test-dap", command = "tee", transport = "stdio", templates 
         self.assertIn(b"System clipboard provider:", self.invoke("--health", "clipboard"))
         self.assertIn(b"Log file: ", self.invoke("--health", "all"))
 
+    def test_directory_from_before_the_rename(self):
+        """config/gooselix and GOOSELIX_RUNTIME still work until the new names exist."""
+        self.env["NO_COLOR"] = "1"
+        old = self.root / "config/gooselix"
+        (old / "runtime").mkdir(parents=True)
+        self.file("config/helix/config.toml", b"editor.true-color = true\n")
+        self.file("config/gooselix/themes/mine.toml", b'inherits = "default"\n')
+        self.file("config/gooselix/languages.toml", b'[[language]]\nname="custom"\nscope="source.custom"\nfile-types=["gx"]\ncomment-tokens="!"\n')
+        self.file("file.gx", b"x\n")
+        self.assertIn(f"Runtime directory is empty: {old}/runtime".encode(), self.invoke("--health"))
+        self.assertEqual(self.snapshot(":theme mine<ret>:theme<ret>")["status"], "mine")
+        self.assertEqual(self.snapshot("<C-c>", "file.gx")["text"], "! x\n")
+        explicit = self.root / "override"
+        self.env["GOOSELIX_RUNTIME"] = str(explicit)
+        self.assertIn(f"Runtime directory does not exist: {explicit}".encode(), self.invoke("--health"))
+        (self.root / "config/goose-helix").mkdir()
+        self.assertNotIn(f"{old}/runtime".encode(), self.invoke("--health"))
+        self.assertNotEqual(self.snapshot("<C-c>", "file.gx")["text"], "! x\n")
+
     def test_runtime_search_order_and_diagnostics(self):
         self.env["NO_COLOR"] = "1"
         explicit = self.root / "override"
-        self.env["GOOSELIX_RUNTIME"] = str(explicit)
-        empty = self.root / "config/gooselix/runtime"
+        self.env["GOOSE_HELIX_RUNTIME"] = str(explicit)
+        empty = self.root / "config/goose-helix/runtime"
         empty.mkdir(parents=True)
         user = self.root / "config/helix/runtime"
         shared = self.root / "shared"
@@ -440,7 +459,7 @@ file-types = []
             self.assertNotIn("INSERTED-TEXT", log)
             if verbosity < 3:
                 self.assertNotIn("[TRACE]", log)
-        self.assertIn("Starting Gooselix", self.snapshot(":log-open<ret>", "--log", str(path))["text"])
+        self.assertIn("Starting goose-helix", self.snapshot(":log-open<ret>", "--log", str(path))["text"])
         self.assertIn(b"initialize logging", self.invoke("--log", ".", "--headless", rc=1))
 
     def test_headless(self):
@@ -858,7 +877,7 @@ file-types = []
         self.assertEqual(result["error"], not writable, result)
         self.assertEqual(path.read_bytes(), b"ZYXold\n" if writable else b"YXold\n")
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o444)
-        self.assertFalse(list(self.root.glob(".gooselix-*")))
+        self.assertFalse(list(self.root.glob(".goose-helix-*")))
 
     def test_save_link_chains_and_in_place(self):
         target = self.file("src/original", b"alpha\n")
@@ -895,7 +914,7 @@ file-types = []
         self.assertFalse(self.snapshot("iz<esc>:w<ret>", "new-link")["error"])
         self.assertTrue(dangling.is_symlink())
         self.assertEqual((self.root / "src/new.txt").read_bytes(), b"z\n")
-        self.assertFalse(list(self.root.rglob(".gooselix-*")))
+        self.assertFalse(list(self.root.rglob(".goose-helix-*")))
 
     def test_failed_write_restores_original(self):
         # Write past a small per-process file limit. Pipes are unaffected.
@@ -926,7 +945,7 @@ file-types = []
                 self.assertEqual(target.read_bytes(), original)
                 if linked:
                     self.assertEqual((self.root / (name + "-other")).read_bytes(), original)
-                self.assertFalse(list(self.root.glob(".gooselix-*")))
+                self.assertFalse(list(self.root.glob(".goose-helix-*")))
 
     def test_failed_temporary_file(self):
         # procfs lists writable files but cannot hold a temporary one.
@@ -1122,7 +1141,7 @@ file-types = []
         self.assertEqual(json.loads(self.snapshot(":get statusline.left<ret>", *args)["status"]),
                          ["mode", "file-name"])
         self.assertEqual(self.snapshot("<F2>", *args)["status"], "custom")
-        self.assertIn("Gooselix", (self.root / "logs/editor.log").read_text())
+        self.assertIn("goose-helix", (self.root / "logs/editor.log").read_text())
 
     def test_empty_arguments_and_embedded_nuls(self):
         path = self.file("config/helix/config.toml", b'editor.shell = ["printf", "<%s>", "", "end", ""]\n')
@@ -1478,7 +1497,7 @@ comment-tokens = "--"
         keys = "ix<esc>:set-language rust<ret>:config-reload<ret><C-c>"
         self.assertEqual(self.snapshot(keys, "empty.gx")["text"], "## x")
         self.assertEqual(self.snapshot("i<tab><esc>", "empty.rs")["text"], "    ")
-        self.file("config/gooselix/languages.toml", b'[[language]]\nname="custom"\ncomment-tokens="!"\n')
+        self.file("config/goose-helix/languages.toml", b'[[language]]\nname="custom"\ncomment-tokens="!"\n')
         self.assertEqual(self.snapshot("iy<esc><C-c>", "empty.gx")["text"], "! y")
         self.assertEqual(self.snapshot("iy<esc>:fmt<ret>", "empty.gx")["text"], "Y")
 
@@ -1663,14 +1682,14 @@ file-types = ['gx']
 formatter = {command='tr', args=['a-z','A-Z']}
 indent = [2, '  ']
 """)
-        self.file("config/gooselix/languages.toml", b"""
+        self.file("config/goose-helix/languages.toml", b"""
 language = [{name='custom', formatter=['cat'], block-comment-tokens=[['(*','*)']]}]
 """)
         self.assertEqual(self.snapshot(":fmt<ret>", "x.gx")["text"], "text\n")
         self.assertEqual(self.snapshot("i<tab><esc>", "x.gx")["text"], "  text\n")
         self.assertEqual(self.snapshot("%<space>C", "x.gx")["text"], "(* text *)\n")
         # A partial later indent replaces the entire previous group.
-        self.file("config/gooselix/languages.toml", b"[[language]]\nname='custom'\nindent.unit=' '\n")
+        self.file("config/goose-helix/languages.toml", b"[[language]]\nname='custom'\nindent.unit=' '\n")
         self.assertIn(b"missing field `tab-width`\nin `indent`", self.invoke("--strict", "--headless", "x.gx", rc=1))
 
     def test_search_messages(self):

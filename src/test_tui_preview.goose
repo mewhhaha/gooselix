@@ -17,7 +17,7 @@ import core.line_ending;
 
 fn main() {
     let argv = args();
-    if argv.len == 2 && argv[1] == "--gooselix-preview-worker" { exit(pick::preview_worker()); }
+    if argv.len == 2 && argv[1] == "--goose-helix-preview-worker" { exit(pick::preview_worker()); }
     var out: u8[>..] = [];
     assert(pick::load_preview("src/test_tui_preview.goose", out) == pick::PREVIEW_FILE);
     let total = out.len;
@@ -95,7 +95,7 @@ fn preview_jobs() {
     let slot = pick::prepared_preview(file, out);
     assert(slot >= 0 && !pick::previews[slot].partial);
     var runtime: u8[>..] = [];
-    if env("GOOSELIX_RUNTIME", runtime) {
+    if env("GOOSE_HELIX_RUNTIME", runtime) {
         runtime.append("/grammars/rust.tsg");
         if file_exists(runtime) {
             let entry .= pick::previews[slot];

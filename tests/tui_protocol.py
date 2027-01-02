@@ -41,7 +41,7 @@ class Protocol(Sandbox):
     def setUp(self):
         super().setUp()
         # Stable baseline independent of /usr/share/terminfo on this host.
-        self.env["TERM"] = "gooselix-test-term"
+        self.env["TERM"] = "goose-helix-test-term"
         self.file("config/helix/themes/dark.toml", b"""
 inherits = "default"
 "ui.background" = { bg = "base" }
@@ -274,7 +274,7 @@ C-A = ":echo alternate"
         self.file("start.txt", b"open document\n")
         self.file("obsolete.rs", b"fn delayed() {}\n")
         self.file("current.txt", b"latest selection\n")
-        self.env["GOOSELIX_RUNTIME"] = str(self.root / ".runtime")
+        self.env["GOOSE_HELIX_RUNTIME"] = str(self.root / ".runtime")
         # The parser waits forever for someone to write its grammar.
         (self.root / ".runtime/grammars").mkdir(parents=True)
         os.mkfifo(self.root / ".runtime/grammars/rust.tsg")

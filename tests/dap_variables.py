@@ -118,7 +118,7 @@ def cases():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", type=Path, default=os.getenv("GOOSELIX_TEST_SERVICES", "build/test_services"))
+    parser.add_argument("--binary", type=Path, default=os.getenv("GOOSE_HELIX_TEST_SERVICES", "build/test_services"))
     parser.add_argument("--reference-dir", type=Path)
     parser.add_argument("--helix", type=Path, default=Path("../helix"))
     args = parser.parse_args()
@@ -134,7 +134,7 @@ def main():
     if args.reference_dir:
         with tempfile.TemporaryDirectory() as work:
             exe = adapter(args.helix, args.reference_dir.resolve(), Path(work))
-            # Gooselix shows an empty popup as one with a blank.
+            # goose-helix shows an empty popup as one with a blank.
             want = [[sent, " " if text == "" else text] for sent, text in run(exe)]
         errors = [i for i, row in enumerate(got) if row != want[i]]
         if errors:

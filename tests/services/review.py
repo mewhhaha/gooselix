@@ -1,6 +1,6 @@
 """Ports of helix-term/src/review/tests.rs, including concurrent CLI writers.
 
-By default, uses build/test_review. Add --editor build/hx to check the editor
+By default, uses build/test_review. Add --editor build/gx to check the editor
 entry point, or --reference /path/to/helix/hx to compare both CLI output and
 serialized sidecars from the same starting state in every fixture.
 """
@@ -76,7 +76,10 @@ class Repo:
         result = self.invoke(self.cmd, args, stdin)
         if self.reference:
             assert result.returncode == expected.returncode, (args, expected, result)
-            for a, b in ((result.stdout, expected.stdout), (result.stderr, expected.stderr)):
+            # The help and the errors name the command.
+            pairs = [(a, b.replace(b"hx review", b"gx review"))
+                     for a, b in ((result.stdout, expected.stdout), (result.stderr, expected.stderr))]
+            for a, b in pairs:
                 assert normalized(a) == normalized(b), (args, a[:600], b[:600])
             actual = self.saved()
             assert actual.keys() == after.keys(), (args, after.keys(), actual.keys())
@@ -410,7 +413,7 @@ def deleted(r):
     snapshot["base_content_hash"] = "wrong"
     sidecar.write_text(json.dumps(data))
     add = ("add", "other", "--side", "base", "--line", "1", "--body", "old")
-    r.review(*add, error="re-run hx review start")
+    r.review(*add, error="re-run gx review start")
     del snapshot["base_content_hash"]
     sidecar.write_text(json.dumps(data))
     r.review(*add)

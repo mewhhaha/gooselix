@@ -4,9 +4,9 @@ The reference is [mewhhaha/helix, commit a4148d28](https://github.com/mewhhaha/h
 
 ## Source layout
 
-The [file-by-file index](module-map.md) tracks all 281 Rust files in the pinned revision. Run `python3 scripts/port_inventory.py ../helix --check` to verify its routes against Git and the local targets. Five files have no separate implementation. Two define Rust-only macros, two re-export modules and one implements the Crossterm backend, which Helix builds only for Windows. On Linux Helix and Gooselix both follow Termina's input and output conventions, so no terminal behavior is missing here. Both editors ask for and restore the same terminal modes under twelve values of `TERM` and related variables.
+The [file-by-file index](module-map.md) tracks all 281 Rust files in the pinned revision. Run `python3 scripts/port_inventory.py ../helix --check` to verify its routes against Git and the local targets. Five files have no separate implementation. Two define Rust-only macros, two re-export modules and one implements the Crossterm backend, which Helix builds only for Windows. On Linux Helix and goose-helix both follow Termina's input and output conventions, so no terminal behavior is missing here. Both editors ask for and restore the same terminal modes under twelve values of `TERM` and related variables.
 
-| Helix source | Gooselix | Porting approach |
+| Helix source | goose-helix | Porting approach |
 | --- | --- | --- |
 | `helix-core/src` | [src/core](../src/core) | Graphemes, selections, transactions, history, movements, text objects, search, syntax, indentation, snippets and diffs |
 | `helix-view/src` | [src/view](../src/view) | Documents, editor state, per-pane jump lists, registers, input, themes and splits |
@@ -58,9 +58,9 @@ python3 -B tests/dap_types.py --reference-dir ../helix/target/debug/deps
 The tool also accepts `theme-check` followed by theme names and `query-check` followed by language IDs. Omit the names to check all bundled themes or all languages with installed grammars. The checks read the checkout's files, including inherited queries and uncommitted changes. For example, after `make test-grammars`, run
 
 ```sh
-GOOSELIX_RUNTIME="$PWD/build/ts_check/runtime" make xtask ARGS="query-check rust"
+GOOSE_HELIX_RUNTIME="$PWD/build/ts_check/runtime" make xtask ARGS="query-check rust"
 make xtask ARGS="theme-check default"
-GOOSELIX_RUNTIME="$PWD/build/ts_check/runtime" make xtask ARGS="indent-check rust python"
+GOOSE_HELIX_RUNTIME="$PWD/build/ts_check/runtime" make xtask ARGS="indent-check rust python"
 ```
 
 `indent-check` runs the fork's 76 fixtures from [tests/indent](../tests/indent). It compares exact leading whitespace and simulates Enter before each line ending. Typing too little indentation fails the check. Extra indentation without a leading outdent is reported for review. Each selected file needs its grammar and any embedded grammars used by that fixture. The grammar test targets select the corresponding subset.
@@ -154,7 +154,7 @@ and expanded output.
 `highlight-check` reads the 107 original fixtures in [tests/query/highlights](../tests/query/highlights). A caret checks the winning highlight at that byte column in the preceding source line. A leading `!` negates an assertion. Missing grammars are reported and skipped. To inspect the exact spans or check a subset after `make test-grammars`, run
 
 ```sh
-export GOOSELIX_RUNTIME="$PWD/build/ts_check/runtime"
+export GOOSE_HELIX_RUNTIME="$PWD/build/ts_check/runtime"
 make xtask ARGS="highlight-check rust python"
 make xtask ARGS="highlight-check --dump rust tests/query/highlights/rust/calls.rs"
 ```
@@ -165,13 +165,13 @@ The optional `make test-grammars-all` target uses a separate `build/ts_all/runti
 python3 -B tests/grammar_corpus.py --reference ../helix/target/debug/xtask
 ```
 
-An additional comparison samples real files from the Helix checkout and the grammar sources downloaded by `make test-grammars-all`. Run it from Gooselix with both tools built.
+An additional comparison samples real files from the Helix checkout and the grammar sources downloaded by `make test-grammars-all`. Run it from goose-helix with both tools built.
 
 ```sh
 python3 -B tests/grammar_sources.py --reference ../helix/target/debug/xtask
 ```
 
-The sources without the twelve grammars on codeberg.org and git.sr.ht give 766 files in 39 languages with 279,891 spans for the default seed. All dumps are identical but for six position-sensitive ones. In these a predicate result in the Rust build depends on where a token falls across Ropey chunks, while Gooselix evaluates the full token. The script calls a result position-sensitive only if adding blank lines to the beginning of the file leaves the Goose dump unchanged and makes the Rust dump match it. It prints those that are not known yet with their spans. Other differences fail the comparison. Use `--strict` to fail on every difference.
+The sources without the twelve grammars on codeberg.org and git.sr.ht give 766 files in 39 languages with 279,891 spans for the default seed. All dumps are identical but for six position-sensitive ones. In these a predicate result in the Rust build depends on where a token falls across Ropey chunks, while goose-helix evaluates the full token. The script calls a result position-sensitive only if adding blank lines to the beginning of the file leaves the Goose dump unchanged and makes the Rust dump match it. It prints those that are not known yet with their spans. Other differences fail the comparison. Use `--strict` to fail on every difference.
 
 [tests/reference_spans.py](../tests/reference_spans.py) has the known cases in a reduced form with their exact spans: `#eq?` and `#any-of?` for eleven tokens in C, HTML, Nix, Python and Rust. It moves each token byte by byte across the boundary between two chunks, in separate files and with edits in one editor session. The spans have to stay the same at every position. With `--reference` it also confirms that Helix has these spans, except where the token is in both chunks. `make test-grammars` runs it for the grammars at hand.
 
@@ -230,9 +230,9 @@ python3 scripts/differential.py ../helix --commands --windows --random 45000 --s
 python3 scripts/differential.py ../helix --commands --windows --random 45000 --seed 20261231 --insert 48000 --insert-seed 31122026 --jobs 2
 ```
 
-This optional script exposes the Rust terminal key handler in a temporary source copy. It creates a new application for each input with language servers and word completion disabled. It compares the final text, directed ranges, primary selection, mode, status message, error flag, language, selected register, modified flag, pane count, buffer count and active buffer index. The inputs include 12,876 systematic cases and a seeded sample of mixed commands. The first command adds 4,500 sequences. A different result involving a multi-selection `*` search is reported separately if the Rust editor itself reproduces the Goose outcome on a subsequent run. Helix iterates a hash set of regex alternatives, while Gooselix keeps the alternatives in selection order.
+This optional script exposes the Rust terminal key handler in a temporary source copy. It creates a new application for each input with language servers and word completion disabled. It compares the final text, directed ranges, primary selection, mode, status message, error flag, language, selected register, modified flag, pane count, buffer count and active buffer index. The inputs include 12,876 systematic cases and a seeded sample of mixed commands. The first command adds 4,500 sequences. A different result involving a multi-selection `*` search is reported separately if the Rust editor itself reproduces the Goose outcome on a subsequent run. Helix iterates a hash set of regex alternatives, while goose-helix keeps the alternatives in selection order.
 
-The second command includes 9,000 insert-mode, newline and undo/redo sequences. On the pinned fork it produced 39,875 matching comparisons and one Rust panic. With the cursor at the end of `one\r\ntwo\r\nthree\r\n`, the sequence `2o<down>u<C-u><C-h>}<home><esc>uuU` triggers the `char_idx <= slice.len_chars()` assertion in `helix-core/src/graphemes.rs`. Gooselix completes the edit. The script counts this case separately because there is no reference result to compare.
+The second command includes 9,000 insert-mode, newline and undo/redo sequences. On the pinned fork it produced 39,875 matching comparisons and one Rust panic. With the cursor at the end of `one\r\ntwo\r\nthree\r\n`, the sequence `2o<down>u<C-u><C-h>}<home><esc>uuU` triggers the `char_idx <= slice.len_chars()` assertion in `helix-core/src/graphemes.rs`. goose-helix completes the edit. The script counts this case separately because there is no reference result to compare.
 
 The third command checks 902 command-line sessions against the Rust editor, including exact status messages. It covers the 123 leaf settings extracted from the fork's serialized configuration, nested groups, validation, flags, history, expansions and Tab completion. Use `--commands` to include these checks with the editing sequences.
 
@@ -286,7 +286,7 @@ Another 12,336 [selection sessions](../tests/keymaps.py) check mode changes, pri
 
 An additional 12,800 sessions cover moving between buffers and panes, creating splits and navigating the jump list while editing. A switch restores an append cursor and removes temporary indentation before saving the old view. A split of the current file copies the selection as it stood before that restoration. A forward jump can read a saved selection without committing the current insert. Its scalar offsets are converted to bytes using the pending patches and the current text.
 
-The `g.` motion uses the first change in the committed transaction that overlaps the original primary selection. If none overlap, it uses the first change. The tests compare 10,929 sessions with typing, automatic pairs, multiple selections, undo, redo and Insert bindings. In 15 other cases the previous position falls beyond the shortened buffer and Rust hits a grapheme assertion. Gooselix clamps the jump to EOF. Separate tests check the jump, another motion and undo. Another 24,576 mixed sessions check `g.` on multilingual text after editing, navigating the jump list and traversing undo branches.
+The `g.` motion uses the first change in the committed transaction that overlaps the original primary selection. If none overlap, it uses the first change. The tests compare 10,929 sessions with typing, automatic pairs, multiple selections, undo, redo and Insert bindings. In 15 other cases the previous position falls beyond the shortened buffer and Rust hits a grapheme assertion. goose-helix clamps the jump to EOF. Separate tests check the jump, another motion and undo. Another 24,576 mixed sessions check `g.` on multilingual text after editing, navigating the jump list and traversing undo branches.
 
 The mapped command suite binds 187 commands to `Q` in Normal, Select and Insert mode. Its 11,872 comparisons cover counts, typing before dispatch, multibyte text and reversed ranges. A terminal test checks a manual `signature_help` binding once the asynchronous handler has posted its response.
 
@@ -332,7 +332,7 @@ The build also runs 6,415 macro parser cases. These include the 53 named key cod
 For the review protocol, build a matching Rust `hx` and pass its location to the comparison suite. It works in temporary Git repositories.
 
 ```sh
-python3 -B tests/services/review.py --editor build/hx --reference ../helix/target/debug/hx
+python3 -B tests/services/review.py --editor build/gx --reference ../helix/target/debug/hx
 ```
 
 ## Startup configuration
@@ -401,7 +401,7 @@ document from that project opens in the background.
 
 Eight interactive sessions exercise `:cd`, `:pushd` and `:popd` with
 and without a workspace marker. These commands keep the current theme,
-manual language selection and `:set` changes. Gooselix takes an extra
+manual language selection and `:set` changes. goose-helix takes an extra
 precaution when a trusted project supplied global settings or language
 definitions. Leaving its root drops those overlays, restores the corresponding user
 settings from the last successful load and adds "settings of the previous
@@ -479,11 +479,11 @@ Run `python3 -B tests/buffers.py --reference ../helix` to compare directly with 
 
 `python3 -B tests/permissions.py` runs 331 more file sessions on files and folders that the user may not read, write or enter. Under root they run as `nobody`. Pass `--oracle` with the executable that `tests/buffers.py --reference` builds to repeat them in the Rust editor.
 
-One mixed session undoes `:reload-all` on a document with selections in two panes. The fork gets its history view from the first key in a hash map. Both selections occurred in live comparisons. The adapter retries a differing reload result on fresh files and requires the complete state to match a real Rust outcome. Gooselix prefers the focused pane if it already has a selection for that document.
+One mixed session undoes `:reload-all` on a document with selections in two panes. The fork gets its history view from the first key in a hash map. Both selections occurred in live comparisons. The adapter retries a differing reload result on fresh files and requires the complete state to match a real Rust outcome. goose-helix prefers the focused pane if it already has a selection for that document.
 
 ## Working directories
 
-Gooselix keeps the shell’s logical working directory when the absolute path in PWD identifies the same directory as the process. This retains a symlinked workspace name for command arguments, configuration lookup and file names. It keeps the last known path after a directory is removed. File names inside the working directory are shown relative to it. Names elsewhere under HOME use the tilde prefix.
+goose-helix keeps the shell’s logical working directory when the absolute path in PWD identifies the same directory as the process. This retains a symlinked workspace name for command arguments, configuration lookup and file names. It keeps the last known path after a directory is removed. File names inside the working directory are shown relative to it. Names elsewhere under HOME use the tilde prefix.
 
 The directory stack holds ten entries, newest first. As in the pinned fork, a push records the previous directory even if the change fails. Use the command `:cd -- -` to return to the last directory. The option parser treats a lone dash as a flag until the double dash.
 
@@ -497,15 +497,15 @@ Add `--reference ../helix/target/debug/hx` to compare each report with the inter
 
 ## File writes
 
-A `%u{0}` expansion can insert a NUL byte into an argument. Linux cannot represent a NUL inside a filename. Commands reject these paths without using the part before the NUL as a filename. The fork can create an in-memory buffer named with a NUL via `:open`, `:vsplit` or `:hsplit`. Gooselix rejects that name with "file name contained an unexpected NUL byte" because file and service interfaces use NUL delimiters. The part before the NUL never reaches the file system or a language server.
+A `%u{0}` expansion can insert a NUL byte into an argument. Linux cannot represent a NUL inside a filename. Commands reject these paths without using the part before the NUL as a filename. The fork can create an in-memory buffer named with a NUL via `:open`, `:vsplit` or `:hsplit`. goose-helix rejects that name with "file name contained an unexpected NUL byte" because file and service interfaces use NUL delimiters. The part before the NUL never reaches the file system or a language server.
 
-The Linux host reports the device, inode, modification time and size used to detect external changes. Helix compares only the modification time, so it overwrites a file that another program replaced with an older one. Gooselix asks for `:w!` there. An ordinary atomic save writes a private temporary file in the same directory, copies the group and permissions, flushes it, and renames it over the original. A single symbolic link points to the file to replace. For hard links or additional symbolic links, the editor makes a temporary backup and writes through the open descriptor to keep the target inode intact. A failed write restores from that backup in 64 KiB chunks. If recovery also fails, the error gives the location of the retained copy.
+The Linux host reports the device, inode, modification time and size used to detect external changes. Helix compares only the modification time, so it overwrites a file that another program replaced with an older one. goose-helix asks for `:w!` there. An ordinary atomic save writes a private temporary file in the same directory, copies the group and permissions, flushes it, and renames it over the original. A single symbolic link points to the file to replace. For hard links or additional symbolic links, the editor makes a temporary backup and writes through the open descriptor to keep the target inode intact. A failed write restores from that backup in 64 KiB chunks. If recovery also fails, the error gives the location of the retained copy.
 
 As in the fork, `:write-buffer-close` looks up the buffer to close before a save-as changes the path. Supplying a new name writes it, leaves it open and reports that the old buffer list had no entry for the new name. Use `:write new-name` followed by `:buffer-close` to close the renamed buffer. `:write-all` reports modified scratch buffers. `:write-all!` skips them without assigning a filename.
 
-As in Helix, `:w name` replaces a file that is not open if it was last modified before the document was read or saved. A newer file needs `:w!`. For the document's own file Gooselix also compares the inode and size, so it notices a replacement with an older timestamp. If the file is gone, `:w` creates it again. Devices and pipes are written in place. A failed write reports the operating system's error. It restores an existing file and, unlike the fork, removes a new file that it could not finish.
+As in Helix, `:w name` replaces a file that is not open if it was last modified before the document was read or saved. A newer file needs `:w!`. For the document's own file goose-helix also compares the inode and size, so it notices a replacement with an older timestamp. If the file is gone, `:w` creates it again. Devices and pipes are written in place. A failed write reports the operating system's error. It restores an existing file and, unlike the fork, removes a new file that it could not finish.
 
-Gooselix keeps one editable buffer per file path. It rejects a save-as or a move onto a different open buffer with "A buffer for this file is already open", even with `!` and however the path is spelled. Save or close the other buffer first. It also does not let `:move` give a buffer without a file the path of an existing one. Helix replaces the file, which leaves two buffers with one path, two language-server documents for one URI and the unsaved edits of the first buffer behind a stale file. After the refusal both buffers keep their text, undo history and server document. A symbolic link counts as its own path here, as in Helix. Saving to it writes the file behind it.
+goose-helix keeps one editable buffer per file path. It rejects a save-as or a move onto a different open buffer with "A buffer for this file is already open", even with `!` and however the path is spelled. Save or close the other buffer first. It also does not let `:move` give a buffer without a file the path of an existing one. Helix replaces the file, which leaves two buffers with one path, two language-server documents for one URI and the unsaved edits of the first buffer behind a stale file. After the refusal both buffers keep their text, undo history and server document. A symbolic link counts as its own path here, as in Helix. Saving to it writes the file behind it.
 
 An omitted save destination writes the current file. An explicit empty argument such as `:w ''` or an empty register expansion is a directory destination and fails, including with `!`. Commands that wait for a write, such as `:wq`, keep the pane open if it fails. As in the original editor, `:exit` and `:exit!` skip the write entirely for an unchanged buffer, even with a file name.
 
@@ -529,7 +529,7 @@ The foreground service snapshot is the active array itself. Before each change, 
 
 Use `make test-limits` to exercise a 16 MiB build, including expansion during text decoding and encoding, failed edits, stdin, undo capacity and switching between fragmented buffers. `make test-large LARGE_MIB=256` also creates a 256 MiB file, edits both ends, undoes and redoes changes, and checks the hashes of both stdout and the saved file. It also checks an edit with 256 simultaneous cursors and one that selects both ends using `\A.|.\n\z`. It reports elapsed time and peak resident memory for the editor.
 
-Run `make bench-latency LARGE_MIB=64` to measure the time between sending one insert-mode key and receiving the end of a synchronized terminal frame. The test opens plain text with 64 bytes per line in a 100 × 28 pseudo-terminal and disables completion and language servers. It reports the median and range of 13 inserts at each end of the document and verifies the inserted text on disk. Use `python3 -B tests/latency.py --size-mib 8 32 --samples 50 --editor build/hx` to choose other workloads. Elapsed times include scheduling delays. Run the benchmark outside other build and test jobs for comparisons. `tests/stalls.py` measures opening, jumping and editing with grammars and language servers, also in Helix. The [results](terminal.md#waiting-for-colors) are listed with the machine they come from.
+Run `make bench-latency LARGE_MIB=64` to measure the time between sending one insert-mode key and receiving the end of a synchronized terminal frame. The test opens plain text with 64 bytes per line in a 100 × 28 pseudo-terminal and disables completion and language servers. It reports the median and range of 13 inserts at each end of the document and verifies the inserted text on disk. Use `python3 -B tests/latency.py --size-mib 8 32 --samples 50 --editor build/gx` to choose other workloads. Elapsed times include scheduling delays. Run the benchmark outside other build and test jobs for comparisons. `tests/stalls.py` measures opening, jumping and editing with grammars and language servers, also in Helix. The [results](terminal.md#waiting-for-colors) are listed with the machine they come from.
 
 Run `python3 -B tests/latency.py --multi --size-mib 8 64` to measure inserts with 8 and 256 adjacent cursors near the top and with cursors on the first and last text characters. The test waits for insert mode before timing, checks the final file size and verifies each insertion at its expected offset. With `--history` in place of `--multi`, it prepares two revisions at the same sites and measures alternating `2u` and `2U` commands. Each sample pair contains one counted undo and one counted redo.
 
@@ -547,13 +547,13 @@ The [training script](../contrib/pgo.py) adapts the fork’s `contrib/pgo.py` to
 
 | Command | Result |
 | --- | --- |
-| `make pgo-build` | Compile the instrumented `build/pgo/instrumented/hx` with `--pgo-gen` |
+| `make pgo-build` | Compile the instrumented `build/pgo/instrumented/gx` with `--pgo-gen` |
 | `make pgo-train` | Run the standard training sessions and merge their profiles when the instrumented build changes |
 | `make pgo-merge` | Merge current standard and manual profiles without running the workload |
-| `make pgo` | Build, train and compile `build/pgo/hx` using `--pgo-use` |
+| `make pgo` | Build, train and compile `build/pgo/gx` using `--pgo-use` |
 | `make test-pgo` | Run the optimized binary through CLI, terminal and integrated service tests |
 | `make install-pgo` | Install the optimized executable under `$(DESTDIR)$(PREFIX)/bin` |
 
 Training uses an isolated temporary home and generated source files. It drives a 120-column, 40-row pseudo-terminal with xterm, Kitty and Ghostty settings. Each session edits a buffer, opens a completion menu, undoes the change, scrolls, searches, filters file and buffer pickers, switches buffers and opens and closes split views. The two large Rust fixtures each have 24,000 assignments. Language servers stay disabled during training.
 
-To include a manual session, run `make pgo-build`, use `build/pgo/instrumented/hx` and exit normally. It writes `build/pgo/session.wtpgo` on exit. Each manual run replaces that file. Move it to a unique name under `build/pgo/raw/` before another run to keep more than one profile. Run `make pgo-merge` and `make pgo` to use the result. The merger ignores files older than the instrumented ELF, checks the wtime module identifier and edge layout, and sums counters with saturation. wtime validates the merged profile against the WebAssembly module before compiling it.
+To include a manual session, run `make pgo-build`, use `build/pgo/instrumented/gx` and exit normally. It writes `build/pgo/session.wtpgo` on exit. Each manual run replaces that file. Move it to a unique name under `build/pgo/raw/` before another run to keep more than one profile. Run `make pgo-merge` and `make pgo` to use the result. The merger ignores files older than the instrumented ELF, checks the wtime module identifier and edge layout, and sums counters with saturation. wtime validates the merged profile against the WebAssembly module before compiling it.

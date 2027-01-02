@@ -234,7 +234,7 @@ fn remove_workspace(client: Client&, wire: rpc::Transport&, directory: const u8[
 
 fn initialize(client: const Client&, wire: rpc::Transport&) -> bool {
     var p: u8[>..] = [];
-    format(p, "{\"processId\":", unix::hx_pid(), ",\"clientInfo\":{\"name\":\"gooselix\",\"version\":\"",
+    format(p, "{\"processId\":", unix::hx_pid(), ",\"clientInfo\":{\"name\":\"goose-helix\",\"version\":\"",
            version::NUMBER, "\"},\"rootUri\":");
     if client.folder.len > 0 { json::format_string(p, svc_pool::bytes(client.folder)); }
     else { p.append("null"); }

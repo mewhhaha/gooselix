@@ -18,7 +18,7 @@ LOCAL = ONLY + '[[grammar]]\nname = "a"\nsource = { path = "%s" }\n'
 SOURCES = "$ROOT/config/helix/runtime/grammars/sources"
 PATHSPEC = "Git command failed.\nStdout: \nStderr: error: pathspec 'v1' did not match any file(s) known to git\n"
 MISSING = "Git command failed.\nStdout: \nStderr: fatal: couldn't find remote ref nope\n"
-HINT = "Did you use 'hx --grammar fetch'?"
+HINT = "Did you use 'gx --grammar fetch'?"
 
 
 def started(verb, *names):
@@ -114,8 +114,8 @@ def session(exe, config, steps):
         env = dict(PATH=os.environ["PATH"], HOME=tmp, LANG="C.UTF-8", XDG_CONFIG_HOME=f"{tmp}/config",
                    XDG_CACHE_HOME=f"{tmp}/cache", XDG_DATA_HOME=f"{tmp}/data", GIT_CONFIG_NOSYSTEM="1",
                    GIT_TERMINAL_PROMPT="0", GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="maintenance.auto",
-                   GIT_CONFIG_VALUE_0="false", GIT_ALLOW_PROTOCOL="file", GOOSELIX_GRAMMAR_JOBS="1",
-                   GOOSELIX_RUNTIME=f"{tmp}/config/helix/runtime")
+                   GIT_CONFIG_VALUE_0="false", GIT_ALLOW_PROTOCOL="file", GOOSE_HELIX_GRAMMAR_JOBS="1",
+                   GOOSE_HELIX_RUNTIME=f"{tmp}/config/helix/runtime")
 
         def git(cwd, *args):
             command = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.test", *args]
@@ -143,7 +143,7 @@ def session(exe, config, steps):
             actual = result.stdout
             if result.stderr:
                 actual += "!" + result.stderr.partition(": ")[2]
-            actual = actual.replace(revision, "$REV").replace(tmp, "$ROOT")
+            actual = actual.replace(revision, "$REV").replace(tmp, "$ROOT").replace("'hx --grammar", "'gx --grammar")
             assert unordered(actual) == unordered(expected), (exe, config, args, actual, expected)
             assert result.returncode == ("!" in expected), (exe, config, args, result.returncode)
         for checkout in root.glob("config/helix/runtime/grammars/sources/*/version"):

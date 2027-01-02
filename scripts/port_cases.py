@@ -19,9 +19,9 @@ from setting_table import settings_table
 
 ROOT = Path(__file__).resolve().parents[1]
 # Use the fixture already normalized by helix-core/src/test.rs. All offsets in
-# Gooselix are UTF-8 bytes. Upstream offsets are Rust scalar indices.
+# goose-helix are UTF-8 bytes. Upstream offsets are Rust scalar indices.
 EXPORT = """
-    let output = std::env::var("GOOSELIX_SETTINGS")?;
+    let output = std::env::var("GOOSE_HELIX_SETTINGS")?;
     if !std::path::Path::new(&output).exists() {
         let config = helix_view::editor::Config::default();
         std::fs::write(&output, serde_json::to_string(&config)?)?;
@@ -46,7 +46,7 @@ EXPORT = """
         "index": c.out_selection.primary_index(),
     });
     let mut f = std::fs::OpenOptions::new().create(true).append(true)
-        .open(std::env::var("GOOSELIX_CASES")?)?;
+        .open(std::env::var("GOOSE_HELIX_CASES")?)?;
     writeln!(f, "{}", case)?;
     Ok(())
 }
@@ -85,7 +85,7 @@ def export(tree, work):
         "error": expected_severity == Severity::Error,
     });
     let mut f = std::fs::OpenOptions::new().create(true).append(true)
-        .open(std::env::var("GOOSELIX_CASES")?)?;
+        .open(std::env::var("GOOSE_HELIX_CASES")?)?;
     writeln!(f,"{}",case)?;
     Ok(())""" + src[stop:])
     names = []
@@ -98,7 +98,7 @@ def export(tree, work):
                 names.append(f"{prefix}::{m[1]}")
     path = work / "cases.jsonl"
     settings = work / "settings.json"
-    env = dict(os.environ, GOOSELIX_CASES=str(path), GOOSELIX_SETTINGS=str(settings),
+    env = dict(os.environ, GOOSE_HELIX_CASES=str(path), GOOSE_HELIX_SETTINGS=str(settings),
                HELIX_DISABLE_AUTO_GRAMMAR_BUILD="1")
     subprocess.run(["cargo", "test", "--locked", "--features", "integration", "--test",
                     "integration", "--", "--test-threads=1", "--exact", *names],

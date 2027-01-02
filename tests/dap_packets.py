@@ -1,4 +1,4 @@
-"""Compare requests emitted by Gooselix with the fork's DAP client over in-memory pipes."""
+"""Compare requests emitted by goose-helix with the fork's DAP client over in-memory pipes."""
 
 import argparse
 from collections import Counter
@@ -110,7 +110,7 @@ def cases():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", type=Path, default=os.getenv("GOOSELIX_TEST_SERVICES", "build/test_services"))
+    parser.add_argument("--binary", type=Path, default=os.getenv("GOOSE_HELIX_TEST_SERVICES", "build/test_services"))
     parser.add_argument("--reference-dir", type=Path)
     args = parser.parse_args()
     batches = list(cases())

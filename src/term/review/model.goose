@@ -136,7 +136,7 @@ fn active(s: const Store&) -> i64 {
 
 fn selected_review(s: const Store&, args: const Arguments&, err: u8[>..]&) -> i64 {
     let index = if has(args, "review") { session(s, option(args, "review")) } else { active(s) };
-    if index < 0 { err.append("No matching review; use hx review start FILE --target REF first"); }
+    if index < 0 { err.append("No matching review; use gx review start FILE --target REF first"); }
     index
 }
 

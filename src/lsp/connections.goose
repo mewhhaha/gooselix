@@ -104,7 +104,7 @@ fn language_servers(language: const u8[:], user: const toml::Tree&, out: u8[>..]
         }
     }
     var override: u8[>..] = [];
-    if env("GOOSELIX_LSP", override) {
+    if env("GOOSE_HELIX_LSP", override) {
         if override.len > 0 { token_list::add(out, language); }
         return;
     }
@@ -536,7 +536,7 @@ fn bind_document(index: i64, user: const toml::Tree&, only: const u8[:], report:
         return;
     }
     var override: u8[>..] = [];
-    if env("GOOSELIX_LSP", override) {
+    if env("GOOSE_HELIX_LSP", override) {
         if override.len > 0 && matches_server(only, lang) {
             var plan = lsp::ServerConfig {};
             plan.name.append(lang);
