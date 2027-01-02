@@ -39,4 +39,4 @@ jobs:
         shell: bash
       - name: Large files
         working-directory: work
-        run: GOOSELIX_TEST_BIN=$PWD/build/hx python3 -B tests/large.py --size-mib 96
+        run: GOOSE_HELIX_TEST_BIN=$PWD/build/gx python3 -B tests/large.py --size-mib 96
