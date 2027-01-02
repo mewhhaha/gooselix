@@ -328,7 +328,26 @@ milliseconds on a machine with 4 cores, with completion and the word index off. 
 have lines of 64 bytes. “All markers” has one cursor in every 32 KiB, which is 8,192
 cursors in 256 MiB.
 
-@TABLE@
+| Step | 32 MiB: Gooselix | Helix | 128 MiB: Gooselix | Helix | 256 MiB: Gooselix | Helix |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Open | 68 | 101 | 122 | 157 | 233 | 294 |
+| Type at the start | 1.4 | 1.1 | 1.1 | 1.1 | 1.1 | 0.8 |
+| Paste a line at the start | 1.9 | 1.2 | 1.2 | 1.1 | 1.3 | 1.2 |
+| Type in the middle | 1.7 | 0.9 | 1.4 | 0.9 | 1.2 | 0.8 |
+| Undo in the middle | 1.2 | 1.3 | 1.7 | 0.9 | 1.2 | 0.8 |
+| Paste a line in the middle | 1.7 | 1.3 | 2.4 | 1.2 | 1.3 | 1.1 |
+| Type at the end | 1.0 | 0.8 | 1.6 | 0.9 | 1.2 | 0.7 |
+| Search to the end | 18 | 23 | 53 | 59 | 77 | 84 |
+| Search around the end | 11 | 17 | 8.0 | 50 | 8.5 | 73 |
+| `%` | 6.0 | 9.9 | 6.8 | 6.8 | 10 | 7.8 |
+| `%s` with all markers | 26 | 73 | 63 | 213 | 91 | 377 |
+| All markers: type | 3.5 | 6.1 | 21 | 28 | 41 | 49 |
+| All markers: undo | 2.6 | 4.5 | 22 | 21 | 41 | 68 |
+| All markers: delete lines | 3.4 | 6.5 | 30 | 41 | 46 | 74 |
+| `%s` with both ends | 25 | 33 | 55 | 130 | 87 | 276 |
+| Both ends: type | 0.8 | 0.9 | 0.8 | 1.2 | 1.2 | 0.9 |
+| Save | 61 | 76 | 215 | 667 | 339 | 1,461 |
+| Peak memory in MiB | 56 | 66 | 157 | 198 | 292 | 373 |
 
 ## Prompts and popups
 
