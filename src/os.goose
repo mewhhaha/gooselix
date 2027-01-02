@@ -28,16 +28,16 @@ fn is_dir(path: const u8[:]) -> bool {
     var inside: u8[>..] = [];
     inside.append(path);
     inside.append("/.");
-    unix::hx_access(inside,0) == 0
+    unix::hx_access(inside, 0) == 0
 }
 
 // A file of /proc for this process. Its items end with zero bytes.
 fn read_own(path: const u8[:], out: u8[>..]&) {
-    let fd = unix::hx_open(path,0x80000,0); // O_CLOEXEC
+    let fd = unix::hx_open(path, 0x80000, 0); // O_CLOEXEC
     if fd < 0 { return; }
     var part: u8[16384] = [0;16384];
     loop {
-        let n = unix::hx_read(part[..],fd);
+        let n = unix::hx_read(part[..], fd);
         if n <= 0 { break; }
         out.append(part[..n]);
     }
@@ -51,9 +51,9 @@ var variables: Variable[>..] = [];
 // Appends the value of a variable. An empty one counts as set.
 fn env(name: const u8[:], out: u8[>..]&) -> bool {
     if environment.len == 0 {
-        read_own("/proc/self/environ",environment);
-        for entry in split(environment,'\0') {
-            let variable,value,found = split_once(entry,'=');
+        read_own("/proc/self/environ", environment);
+        for entry in split(environment, '\0') {
+            let variable, value, found = split_once(entry, '=');
             if found { variables.push(Variable { variable, value }); }
         }
     }
@@ -70,7 +70,7 @@ fn args() -> u8[:][>..] {
     var out: u8[:][>..] = [];
     for i in arg_count() {
         let start = argument_text.len;
-        arg(i,argument_text);
+        arg(i, argument_text);
         out.push(argument_text[start..]);
     }
     return out;
@@ -81,9 +81,9 @@ extern fn arg(i: i64, out: u8[>..]&) = "gs_os_arg";
 
 // The same with those that wtime takes for its own, such as a first --.
 fn command_line() -> u8[:][>..] {
-    read_own("/proc/self/cmdline",argument_text);
+    read_own("/proc/self/cmdline", argument_text);
     var out: u8[:][>..] = [];
     var start = 0;
-    for b,i in argument_text { if b == 0 { out.push(argument_text[start..i]); start = i+1; } }
+    for b, i in argument_text { if b == 0 { out.push(argument_text[start..i]); start = i+1; } }
     return out;
 }

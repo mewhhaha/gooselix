@@ -43,7 +43,7 @@ fn recent_slot(index: i64, point: i64) -> i64 {
 // is filled in on demand, even after several edits without a redraw.
 fn advance_wraps(first: i64, old_revision: i64, new_revision: i64) {
     if old_revision < 0 || new_revision < 0 || wrap_clock == 0 { return; }
-    for &entry,i in wrap_entries {
+    for &entry, i in wrap_entries {
         if entry.revision != old_revision || entry.geometry.hints != 0 || entry.start >= first { continue; }
         entry.revision = new_revision;
         if entry.end >= 0 && entry.end + 1 < first { continue; }
@@ -52,7 +52,7 @@ fn advance_wraps(first: i64, old_revision: i64, new_revision: i64) {
         while entry.count > 1 && wrap_points[base + entry.count - 1].through >= first - 1 {
             entry.count--;
         }
-        while entry.recent > 0 && recent_wraps[recent_slot(i,entry.recent-1)].through >= first-1 {
+        while entry.recent > 0 && recent_wraps[recent_slot(i, entry.recent-1)].through >= first-1 {
             entry.recent--;
         }
         if entry.count == 1 { entry.interval = WRAP_INTERVAL; }
@@ -62,7 +62,7 @@ fn advance_wraps(first: i64, old_revision: i64, new_revision: i64) {
 fn wrap_index(revision: i64, start: i64, end: i64, geometry: WrapGeometry, hint: i64) -> i64 {
     wrap_clock += 1;
     var oldest = 0;
-    for &entry,i in wrap_entries {
+    for &entry, i in wrap_entries {
         if entry.revision == revision && entry.start == start && (entry.end == end || entry.end < 0) &&
            entry.geometry == geometry {
             entry.end = end;
@@ -87,25 +87,25 @@ fn wrap_start(index: i64, byte: i64, part: i64, radius: i64) -> WrapPoint {
         if (part >= 0 && p.part <= part) || (part < 0 && p.byte <= byte) { low = mid+1; }
         else { high = mid; }
     }
-    var at = max(0,low-1);
+    var at = max(0, low-1);
     let entry .= wrap_entries[index];
     low = 0;
     high = entry.recent;
     while low < high {
         let mid = low+(high-low)/2;
-        let p = recent_wraps[recent_slot(index,mid)];
+        let p = recent_wraps[recent_slot(index, mid)];
         if (part >= 0 && p.part <= part) || (part < 0 && p.byte <= byte) { low = mid+1; }
         else { high = mid; }
     }
     // Leave room for all requested preceding rows, even if the target
     // overshoots the end of the line or falls inside a long annotation.
     var cutoff = wrap_points[base+at].part;
-    if low > 0 { cutoff = max(cutoff,recent_wraps[recent_slot(index,low-1)].part); }
+    if low > 0 { cutoff = max(cutoff, recent_wraps[recent_slot(index, low-1)].part); }
     cutoff -= radius;
     while at > 0 && wrap_points[base+at].part > cutoff { at -= 1; }
     let coarse = wrap_points[base+at];
     while low > 0 {
-        let p = recent_wraps[recent_slot(index,low-1)];
+        let p = recent_wraps[recent_slot(index, low-1)];
         if p.part <= cutoff {
             if p.part >= coarse.part { return p; }
             break;
@@ -114,8 +114,8 @@ fn wrap_start(index: i64, byte: i64, part: i64, radius: i64) -> WrapPoint {
     }
     // A long jump can start a different region. Keep the two ends of
     // the ring consecutive so a later lookup never has to scan a gap.
-    if entry.recent > 0 && (coarse.part < recent_wraps[recent_slot(index,0)].part ||
-        coarse.part > recent_wraps[recent_slot(index,entry.recent-1)].part) {
+    if entry.recent > 0 && (coarse.part < recent_wraps[recent_slot(index, 0)].part ||
+        coarse.part > recent_wraps[recent_slot(index, entry.recent-1)].part) {
         entry.recent = 0;
     }
     coarse
@@ -129,7 +129,7 @@ fn record_wrap(index: i64, byte: i64, part: i64, hint: i64, retained: i64, throu
     if row.interval > WRAP_INTERVAL {
         var add = row.recent == 0;
         if !add {
-            let last = recent_wraps[recent_slot(index,row.recent-1)];
+            let last = recent_wraps[recent_slot(index, row.recent-1)];
             add = byte-last.byte+next-last.hint >= RECENT_INTERVAL;
         }
         if add {
@@ -137,7 +137,7 @@ fn record_wrap(index: i64, byte: i64, part: i64, hint: i64, retained: i64, throu
                 row.first = (row.first+1)%RECENT_POINTS;
                 row.recent--;
             }
-            recent_wraps[recent_slot(index,row.recent)] = WrapPoint {
+            recent_wraps[recent_slot(index, row.recent)] = WrapPoint {
                 byte:byte, part:part, hint:next, retained:retained, through:through,
             };
             row.recent++;

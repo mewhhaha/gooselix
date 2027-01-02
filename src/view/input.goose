@@ -107,9 +107,9 @@ fn function_key(key: u8[>..]&, code: i64, bits: i64) {
 // capital here changes actions for terminals without alternate keys.
 fn kitty_char(key: u8[>..]&, cp: i64, bits: i64) {
     if cp < 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) { return; }
-    modifiers(key,bits & ~SHIFT);
+    modifiers(key, bits & ~SHIFT);
     if cp == ' ' { key.append("space"); }
-    else { push_utf8(key,cp); }
+    else { push_utf8(key, cp); }
 }
 
 fn kitty_key(key: u8[>..]&, cp: i64, shifted: i64, mask: i64) {
@@ -120,10 +120,10 @@ fn kitty_key(key: u8[>..]&, cp: i64, shifted: i64, mask: i64) {
     });
     if (bits & SHIFT) != 0 && shifted >= 0 && shifted <= 0x10ffff &&
        !(shifted >= 0xd800 && shifted <= 0xdfff) {
-        kitty_char(key,shifted,bits);
+        kitty_char(key, shifted, bits);
         return;
     }
-    if cp == 9 || cp == 13 || cp == 27 || cp == 127 { character(key,cp,bits); return; }
+    if cp == 9 || cp == 13 || cp == 27 || cp == 127 { character(key, cp, bits); return; }
     if cp >= 57376 && cp <= 57398 {
         modifiers(key, bits);
         format(key, "F", cp - 57363);
@@ -149,9 +149,9 @@ fn kitty_key(key: u8[>..]&, cp: i64, shifted: i64, mask: i64) {
         57452 => "rightmeta", 57453 => "isolevel3shift", 57454 => "isolevel5shift",
         _ => "",
     };
-    if name.len == 0 { kitty_char(key,cp,bits); }
-    else if name.len == 1 { kitty_char(key,name[0],bits); }
-    else { modifiers(key,bits); key.append(name); }
+    if name.len == 0 { kitty_char(key, cp, bits); }
+    else if name.len == 1 { kitty_char(key, name[0], bits); }
+    else { modifiers(key, bits); key.append(name); }
 }
 
 fn mouse_event(key: u8[>..]&, code: i64, x: i64, y: i64, released: bool) {
@@ -234,7 +234,7 @@ fn cursor_key(last: u8) -> const u8[:] {
 // Parse the CSI sequences that termina knows, including Kitty's. Unknown
 // terminal responses are consumed as a unit.
 fn control_sequence(body: const u8[:], last: u8, key: u8[>..]&, shift: bool&) {
-    if body.len != 0 && body[0] == '?' { private_report(body[1..],last); return; }
+    if body.len != 0 && body[0] == '?' { private_report(body[1..], last); return; }
     let mouse = body.len != 0 && body[0] == '<';
     var fields: i64[3] = [0, 0, 0];
     var field = 0;
@@ -249,7 +249,7 @@ fn control_sequence(body: const u8[:], last: u8, key: u8[>..]&, shift: bool&) {
             let digit: i64 = c - '0';
             if field < 3 && extra == 0 {
                 fields[field] = min(9999999, fields[field] * 10 + digit);
-            } else if field == 0 && extra == 1 { shifted = min(9999999, max(0,shifted) * 10 + digit); }
+            } else if field == 0 && extra == 1 { shifted = min(9999999, max(0, shifted) * 10 + digit); }
             else if field == 1 && extra == 1 { event = min(9999999, event * 10 + digit); }
         } else { return; }
     }
@@ -284,8 +284,8 @@ fn control_sequence(body: const u8[:], last: u8, key: u8[>..]&, shift: bool&) {
     // arrow or function key. termina uses the final parameter digit.
     let tail = if body.len > 0 { body[body.len-1] } else { 0 };
     if field == 0 && tail >= '1' && tail <= '9' {
-        modifiers(key,bits | (tail-'1'));
-    } else { modifiers(key,bits); }
+        modifiers(key, bits | (tail-'1'));
+    } else { modifiers(key, bits); }
     key.append(name);
 }
 
@@ -311,7 +311,7 @@ struct InputDecoder {
 // payloads. Above 8 KiB release the buffered prefix and keep discarding
 // through the terminator so the rest cannot be interpreted as keystrokes.
 fn read_report(d: InputDecoder&, bytes: const u8[:]) -> i64 {
-    let first = if d.discard_report { 0 } else { max(2,d.report_at) };
+    let first = if d.discard_report { 0 } else { max(2, d.report_at) };
     for i in first..bytes.len {
         let st = d.escape && bytes[i] == '\\';
         d.escape = bytes[i] == 27;
@@ -335,14 +335,14 @@ fn read_report(d: InputDecoder&, bytes: const u8[:]) -> i64 {
 // for its closing delimiter so a stalled paste can never execute commands.
 fn decode(bytes: const u8[:], final: bool, key: u8[>..]&) -> i64 {
     var decoder = InputDecoder {};
-    decode(decoder,bytes,final,key)
+    decode(decoder, bytes, final, key)
 }
 
 fn decode(d: InputDecoder&, bytes: const u8[:], final: bool, key: u8[>..]&) -> i64 {
     key.clear();
     d.shifted_char = false;
     if bytes.len == 0 { return 0; }
-    if d.discard_report { return read_report(d,bytes); }
+    if d.discard_report { return read_report(d, bytes); }
     if bytes[0] != 27 { return decode_char(bytes, final, key, 0, d.shifted_char); }
     if bytes.len == 1 {
         if !final { return 0; }
@@ -351,7 +351,7 @@ fn decode(d: InputDecoder&, bytes: const u8[:], final: bool, key: u8[>..]&) -> i
     if starts_with(bytes, PASTE_START) {
         // Search each new chunk once, retaining enough trailing bytes
         // to recognize an end marker split across two tty reads.
-        let scan = max(PASTE_START.len,d.paste_at);
+        let scan = max(PASTE_START.len, d.paste_at);
         let end = find(bytes[scan..], PASTE_END);
         if end < 0 {
             d.paste_at = bytes.len-PASTE_END.len+1;
@@ -364,7 +364,7 @@ fn decode(d: InputDecoder&, bytes: const u8[:], final: bool, key: u8[>..]&) -> i
     if bytes[1] == ']' || bytes[1] == 'P' || bytes[1] == '_' {
         if bytes.len == 2 {
             if !final { return 0; }
-        } else if bytes[1] != '_' || bytes[2] == 'G' { return read_report(d,bytes); }
+        } else if bytes[1] != '_' || bytes[2] == 'G' { return read_report(d, bytes); }
     }
     // ESC ESC is Alt-Escape, which termina reads as one Escape at once. An
     // old Alt-prefixed arrow thus ends in the keys that follow its ESC [.
@@ -390,7 +390,7 @@ fn decode(d: InputDecoder&, bytes: const u8[:], final: bool, key: u8[>..]&) -> i
     if bytes[1] == '[' && bytes[2] == '[' {
         if bytes.len < 4 { return if final { bytes.len } else { 0 }; }
         let last = bytes[3];
-        if last >= 'A' && last <= 'E' { format(key,"F",(last as i64)-'A'+1); }
+        if last >= 'A' && last <= 'E' { format(key, "F", (last as i64)-'A'+1); }
         return 4;
     }
     if bytes[1] == 'O' {

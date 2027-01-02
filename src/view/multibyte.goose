@@ -25,7 +25,7 @@ fn codec(name: const u8[:]) -> i64 {
 }
 
 fn index_char(offset: i64, width: i64) -> i64 {
-    if multibyte.len == 0 { let _ = bundle::read("src/view/whatwg.bin",multibyte); }
+    if multibyte.len == 0 { let _ = bundle::read("src/view/whatwg.bin", multibyte); }
     let a: i64 = multibyte[offset];
     let b: i64 = multibyte[offset+1];
     let c: i64 = if width == 3 { multibyte[offset+2] } else { 0 };
@@ -35,11 +35,11 @@ fn index_char(offset: i64, width: i64) -> i64 {
 fn mapped_scalar(id: i64, pointer: i64, out: u8[>..]&) -> bool {
     let table = CODECS[id];
     if pointer < 0 || pointer >= table.size { return false; }
-    let ch = index_char(table.forward+pointer*table.width,table.width);
-    if ch != 0 { push_utf8(out,ch); return true; }
+    let ch = index_char(table.forward+pointer*table.width, table.width);
+    if ch != 0 { push_utf8(out, ch); return true; }
     if id == BIG5 && (pointer == 1133 || pointer == 1135 || pointer == 1164 || pointer == 1166) {
-        push_utf8(out,if pointer < 1164 { 0xca } else { 0xea });
-        push_utf8(out,if pointer == 1133 || pointer == 1164 { 0x304 } else { 0x30c });
+        push_utf8(out, if pointer < 1164 { 0xca } else { 0xea });
+        push_utf8(out, if pointer == 1133 || pointer == 1164 { 0x304 } else { 0x30c });
         return true;
     }
     return false;
@@ -52,7 +52,7 @@ fn pair_index(id: i64, ch: i64) -> i64 {
     while lo < hi {
         let mid = (lo+hi)/2;
         let offset = table.reverse+mid*(table.width+2);
-        let value = index_char(offset,table.width);
+        let value = index_char(offset, table.width);
         if value == ch { return offset+table.width; }
         if value < ch { lo = mid+1; } else { hi = mid; }
     }
@@ -78,7 +78,7 @@ fn range_map(value: i64, source: const u16[:], target: const u16[:]) -> i64 {
 
 fn gb18030_decode(pointer: i64) -> i64 {
     if pointer == 7457 { return 0xe7c7; }
-    if pointer <= 39419 { return range_map(pointer,GB18030_RANGE_POINTERS,GB18030_RANGE_OFFSETS); }
+    if pointer <= 39419 { return range_map(pointer, GB18030_RANGE_POINTERS, GB18030_RANGE_OFFSETS); }
     if pointer >= 189000 && pointer <= 1237575 { return pointer-189000+0x10000; }
     return -1;
 }
@@ -86,7 +86,7 @@ fn gb18030_decode(pointer: i64) -> i64 {
 fn gb18030_encode(ch: i64, out: u8[>..]&) {
     var pointer = ch-0x10000+189000;
     if ch == 0xe7c7 { pointer = 7457; }
-    else if ch < 0x10000 { pointer = range_map(ch,GB18030_RANGE_OFFSETS,GB18030_RANGE_POINTERS); }
+    else if ch < 0x10000 { pointer = range_map(ch, GB18030_RANGE_OFFSETS, GB18030_RANGE_POINTERS); }
     out.push((pointer/12600+0x81) as u8);
     out.push((pointer/1260%10+0x30) as u8);
     out.push((pointer/10%126+0x81) as u8);
@@ -129,20 +129,20 @@ fn decode_iso2022(src: const u8[:], out: u8[>..]&, replace: bool) -> bool {
         let b: i64 = src[p];
         p += 1;
         if b == 27 {
-            let seq = src[p..min(p+2,src.len)];
+            let seq = src[p..min(p+2, src.len)];
             if seq == "(B" { state = ASCII_SET; }
             else if seq == "(J" { state = ROMAN; }
             else if seq == "(I" { state = KATAKANA; }
             else if seq == "$@" || seq == "$B" { state = KANJI; }
             else {
                 if !replace { return false; }
-                push_utf8(out,0xfffd);
+                push_utf8(out, 0xfffd);
                 escaped = false;
                 continue;
             }
             if escaped {
                 if !replace { return false; }
-                push_utf8(out,0xfffd);
+                push_utf8(out, 0xfffd);
             }
             escaped = true;
             p += 2;
@@ -154,18 +154,18 @@ fn decode_iso2022(src: const u8[:], out: u8[>..]&, replace: bool) -> bool {
                 let trail: i64 = src[p];
                 p += 1;
                 if trail >= 0x21 && trail <= 0x7e &&
-                   mapped_scalar(JIS0208,(b-0x21)*94+trail-0x21,out) { continue; }
+                   mapped_scalar(JIS0208, (b-0x21)*94+trail-0x21, out) { continue; }
             }
         } else if state == KATAKANA {
-            if b >= 0x21 && b <= 0x5f { push_utf8(out,b-0x21+0xff61); continue; }
+            if b >= 0x21 && b <= 0x5f { push_utf8(out, b-0x21+0xff61); continue; }
         } else if b < 128 && b != 14 && b != 15 {
-            if state == ROMAN && b == 0x5c { push_utf8(out,0xa5); }
-            else if state == ROMAN && b == 0x7e { push_utf8(out,0x203e); }
+            if state == ROMAN && b == 0x5c { push_utf8(out, 0xa5); }
+            else if state == ROMAN && b == 0x7e { push_utf8(out, 0x203e); }
             else { out.push(b as u8); }
             continue;
         }
         if !replace { return false; }
-        push_utf8(out,0xfffd);
+        push_utf8(out, 0xfffd);
     }
     return out.len <= limit;
 }
@@ -176,11 +176,11 @@ fn consume_sequence(src: const u8[:], id: i64, p: i64&, out: u8[>..]&) -> bool {
     var a: i64 = src[p];
     p += 1;
     if id == SHIFT_JIS {
-        if a == 0x80 { push_utf8(out,a); return true; }
-        if a >= 0xa1 && a <= 0xdf { push_utf8(out,a-0xa1+0xff61); return true; }
+        if a == 0x80 { push_utf8(out, a); return true; }
+        if a >= 0xa1 && a <= 0xdf { push_utf8(out, a-0xa1+0xff61); return true; }
         if a == 0xa0 || a > 0xfc { return false; }
     }
-    if id == GB18030 && a == 0x80 { push_utf8(out,0x20ac); return true; }
+    if id == GB18030 && a == 0x80 { push_utf8(out, 0x20ac); return true; }
     if p == src.len || a < 0x81 || a > 0xfe { return false; }
     if id == JIS0208 && a < 0xa1 && a != 0x8e && a != 0x8f { return false; }
     var b: i64 = src[p];
@@ -188,7 +188,7 @@ fn consume_sequence(src: const u8[:], id: i64, p: i64&, out: u8[>..]&) -> bool {
     if id == JIS0208 && a == 0x8e {
         if b >= 128 { p += 1; }
         if b < 0xa1 || b > 0xdf { return false; }
-        push_utf8(out,b-0xa1+0xff61);
+        push_utf8(out, b-0xa1+0xff61);
         return true;
     }
     if id == JIS0208 && a == 0x8f {
@@ -210,10 +210,10 @@ fn consume_sequence(src: const u8[:], id: i64, p: i64&, out: u8[>..]&) -> bool {
         p += 3;
         let ch = gb18030_decode((((a-0x81)*10+b-48)*126+c-0x81)*10+d-48);
         if ch < 0 { return false; }
-        push_utf8(out,ch);
+        push_utf8(out, ch);
         return true;
     }
-    let valid = mapped_scalar(index,pair_pointer(index,a,b),out);
+    let valid = mapped_scalar(index, pair_pointer(index, a, b), out);
     if valid || b >= 128 { p += 1; }
     return valid;
 }
@@ -222,14 +222,14 @@ fn decode_multibyte(src: const u8[:], name: const u8[:], out: u8[>..]&, replace:
     let limit = unix::document_limit();
     let id = codec(name);
     if id < 0 { return false; }
-    if id == ISO_2022_JP { return decode_iso2022(src,out,replace); }
+    if id == ISO_2022_JP { return decode_iso2022(src, out, replace); }
     var p = 0;
     while p < src.len {
         if out.len > limit { return false; }
         if src[p] < 128 { out.push(src[p]); p += 1; continue; }
-        if !consume_sequence(src,id,p,out) {
+        if !consume_sequence(src, id, p, out) {
             if !replace { return false; }
-            push_utf8(out,0xfffd);
+            push_utf8(out, 0xfffd);
         }
     }
     return out.len <= limit;
@@ -255,15 +255,15 @@ fn encode_multibyte(src: const u8[:], name: const u8[:], out: u8[>..]&, document
     var p = 0;
     while p < src.len {
         if out.len > limit { return false; }
-        let ch,q = hx::decode_char(src,p);
+        let ch, q = hx::decode_char(src, p);
         if src[p] >= 128 && q == p+1 { return false; }
         p = q;
         if ch < 128 {
             if id == ISO_2022_JP {
-                if state != ROMAN || ch == 0x5c || ch == 0x7e { iso_state(state,ASCII_SET,out); }
+                if state != ROMAN || ch == 0x5c || ch == 0x7e { iso_state(state, ASCII_SET, out); }
                 if iso_control(ch) {
                     if !document { unmapped = 0xfffd; return false; }
-                    numeric_reference(out,0xfffd);
+                    numeric_reference(out, 0xfffd);
                     continue;
                 }
             }
@@ -272,16 +272,16 @@ fn encode_multibyte(src: const u8[:], name: const u8[:], out: u8[>..]&, document
         }
         if id == GB18030 {
             if ch == 0x20ac && name == "GBK" { out.push(0x80); continue; }
-            let at = pair_index(id,ch);
-            if ch != 0xe5e5 && at >= 0 { write_pair(out,at); }
-            else if ch != 0xe5e5 && name != "GBK" { gb18030_encode(ch,out); }
-            else if document { numeric_reference(out,ch); }
+            let at = pair_index(id, ch);
+            if ch != 0xe5e5 && at >= 0 { write_pair(out, at); }
+            else if ch != 0xe5e5 && name != "GBK" { gb18030_encode(ch, out); }
+            else if document { numeric_reference(out, ch); }
             else { unmapped = ch; return false; }
             continue;
         }
         if id == JIS0208 || id == SHIFT_JIS || id == ISO_2022_JP {
             if ch == 0xa5 || ch == 0x203e {
-                if id == ISO_2022_JP { iso_state(state,ROMAN,out); }
+                if id == ISO_2022_JP { iso_state(state, ROMAN, out); }
                 out.push(if ch == 0xa5 { 0x5c } else { 0x7e });
                 continue;
             }
@@ -294,22 +294,22 @@ fn encode_multibyte(src: const u8[:], name: const u8[:], out: u8[>..]&, document
             if ch == 0x2212 {
                 if id == SHIFT_JIS { out.append("\x81\x7c"); }
                 else if id == JIS0208 { out.append("\xa1\xdd"); }
-                else { iso_state(state,KANJI,out); out.append("\x21\x5d"); }
+                else { iso_state(state, KANJI, out); out.append("\x21\x5d"); }
                 continue;
             }
         }
-        let at = pair_index(id,ch);
+        let at = pair_index(id, ch);
         if at >= 0 {
-            if id == ISO_2022_JP { iso_state(state,KANJI,out); }
-            write_pair(out,at);
+            if id == ISO_2022_JP { iso_state(state, KANJI, out); }
+            write_pair(out, at);
         } else if document {
             // Numeric references are safe in both Roman and ASCII states.
-            if state == KANJI { iso_state(state,ASCII_SET,out); }
-            numeric_reference(out,ch);
+            if state == KANJI { iso_state(state, ASCII_SET, out); }
+            numeric_reference(out, ch);
         } else { unmapped = ch; return false; }
     }
     // Helix passes an empty final chunk to Encoder::encode_from_utf8,
     // which returns before encoding_rs can emit a trailing escape.
-    if !document && state != ASCII_SET { iso_state(state,ASCII_SET,out); }
+    if !document && state != ASCII_SET { iso_state(state, ASCII_SET, out); }
     return out.len <= limit;
 }

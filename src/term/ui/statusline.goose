@@ -71,13 +71,13 @@ fn status_diagnostics(f: const Frame&, parts: StatusParts&, base: Style,
         if counts[id] <= 0 { continue; }
         if heading {
             parts.text.append(" W ");
-            start = status_span(parts,start,base);
+            start = status_span(parts, start, base);
             heading = false;
         }
         parts.text.append("●");
-        start = status_span(parts,start,patch(base,get_style(f.theme,STATUS_SEVERITIES[id].name)));
-        format(parts.text," ",counts[id]," ");
-        start = status_span(parts,start,base);
+        start = status_span(parts, start, patch(base, get_style(f.theme, STATUS_SEVERITIES[id].name)));
+        format(parts.text, " ", counts[id], " ");
+        start = status_span(parts, start, base);
     }
 }
 
@@ -85,10 +85,10 @@ fn status_diagnostics(f: const Frame&, parts: StatusParts&, base: Style,
 // moving selection read its two changed edges, unless the new selection
 // itself is shorter. Repeated elements can share this result.
 fn selected_length(m: SelectionLength&, text: const u8[:], first: i64, past: i64) -> i64 {
-    let a = min(m.first,first);
-    let b = max(m.first,first);
-    let c = min(m.past,past);
-    let d = max(m.past,past);
+    let a = min(m.first, first);
+    let b = max(m.first, first);
+    let c = min(m.past, past);
+    let d = max(m.past, past);
     if b-a+d-c >= past-first {
         m.count = hx::utf8_length(text[first..past]);
     } else {
@@ -189,7 +189,7 @@ fn display_status(f: Frame&, x: i64, y: i64, width: i64, parts: const StatusPart
     for span in parts.spans {
         if used >= width { break; }
         let text = parts.text[span.start..span.end];
-        used += set_string(f,x+used,y,text,width-used,span.style,true,true);
+        used += set_string(f, x+used, y, text, width-used, span.style, true, true);
     }
 }
 
@@ -199,8 +199,8 @@ fn statusline(f: Frame&, length: SelectionLength&, a: Rect, path: const u8[:], m
               lines: i64 = 1, text: const u8[:] = "", absolute_path: const u8[:] = "",
               first: i64 = 0, past: i64 = -1) {
     if area(a) == 0 { return; }
-    let base = get_style(f.theme,if focused { "ui.statusline" } else { "ui.statusline.inactive" });
-    set_style(f,a,base);
+    let base = get_style(f.theme, if focused { "ui.statusline" } else { "ui.statusline.inactive" });
+    set_style(f, a, base);
     var context = StatusContext {
         path: path, absolute_path: absolute_path, mode: mode, modified: modified,
         focused: focused, row: row, column: column,
@@ -214,13 +214,15 @@ fn statusline(f: Frame&, length: SelectionLength&, a: Rect, path: const u8[:], m
     var lhs = StatusParts {};
     var rhs = StatusParts {};
     var middle = StatusParts {};
-    status_parts(f,context,length,opts,layout_value(opts.layout,f.layout_bytes,LAYOUT_LEFT,opts.status.left),lhs);
-    status_parts(f,context,length,opts,layout_value(opts.layout,f.layout_bytes,LAYOUT_RIGHT,opts.status.right),rhs);
-    status_parts(f,context,length,opts,layout_value(opts.layout,f.layout_bytes,LAYOUT_CENTER,opts.status.center),middle);
-    let rw = min(rhs.width,a.width);
-    let lw = min(lhs.width,a.width-rw);
-    let mw = min(middle.width,max(0,a.width-2*max(lw,rw)-2));
-    display_status(f,a.x,a.y,lw,lhs);
-    display_status(f,right(a)-rw,a.y,rw,rhs);
-    display_status(f,a.x+a.width/2-mw/2,a.y,mw,middle);
+    status_parts(f, context, length, opts, layout_value(opts.layout, f.layout_bytes, LAYOUT_LEFT, opts.status.left),
+                 lhs);
+    status_parts(f, context, length, opts, layout_value(opts.layout, f.layout_bytes, LAYOUT_RIGHT, opts.status.right),
+                 rhs);
+    status_parts(f, context, length, opts, layout_value(opts.layout, f.layout_bytes, LAYOUT_CENTER, opts.status.center), middle);
+    let rw = min(rhs.width, a.width);
+    let lw = min(lhs.width, a.width-rw);
+    let mw = min(middle.width, max(0, a.width-2*max(lw, rw)-2));
+    display_status(f, a.x, a.y, lw, lhs);
+    display_status(f, right(a)-rw, a.y, rw, rhs);
+    display_status(f, a.x+a.width/2-mw/2, a.y, mw, middle);
 }

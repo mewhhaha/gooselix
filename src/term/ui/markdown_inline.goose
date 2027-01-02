@@ -28,10 +28,10 @@ fn md_punctuation(ch: i64) -> bool {
     hx::char_is_punctuation(ch) || (ch >= 128 && hx::char_category_id(ch) == 22)
 }
 
-fn delimiter_flanks(text: const u8[:], at: i64, past: i64) -> bool,bool {
+fn delimiter_flanks(text: const u8[:], at: i64, past: i64) -> bool, bool {
     let c = text[at];
-    let prev = hx::char_before(text,at);
-    let next = hx::char_at(text,past);
+    let prev = hx::char_before(text, at);
+    let next = hx::char_at(text, past);
     let before = prev < 0 || hx::char_is_space(prev);
     let after = next < 0 || hx::char_is_space(next);
     let double = c == '~' && past-at == 2;
@@ -39,7 +39,7 @@ fn delimiter_flanks(text: const u8[:], at: i64, past: i64) -> bool,bool {
                           (c == '*' && !md_punctuation(next)));
     let close = !before && (after || md_punctuation(next) ||
                             ((c == '*' || double) && !md_punctuation(prev)));
-    return open,close;
+    return open, close;
 }
 
 struct EmphasisScope { floor: i64[9], length: i64 }
@@ -64,7 +64,7 @@ fn resolve_emphasis(text: const u8[:], tokens: InlineToken[>..]&, pairs: Emphasi
             stack.pop_n(stack.len-outer.length);
         }
         if cur.event != InlineEvent.Delimiter { continue; }
-        let open,close = delimiter_flanks(text,cur.first,cur.past);
+        let open, close = delimiter_flanks(text, cur.first, cur.past);
         let c = text[cur.first];
         let run = cur.past-cur.first;
         var count = run;
@@ -72,7 +72,7 @@ fn resolve_emphasis(text: const u8[:], tokens: InlineToken[>..]&, pairs: Emphasi
             let bound = if c == '_' { 6+run%3 } else if c == '~' { 5 } else { 2+run%3 };
             let closer = if c == '_' { 0 } else if c == '~' { 5 } else { 1 };
             while count > 0 {
-                let lower = if open { floor[bound] } else { min(floor[bound],floor[closer]) };
+                let lower = if open { floor[bound] } else { min(floor[bound], floor[closer]) };
                 var j = stack.len;
                 var match_index = -1;
                 while j > lower {
@@ -93,7 +93,7 @@ fn resolve_emphasis(text: const u8[:], tokens: InlineToken[>..]&, pairs: Emphasi
                 var matched = stack[match_index];
                 stack.pop_n(stack.len-match_index);
                 for &limit in floor { if limit > match_index { limit = match_index; } }
-                let n = min(count,matched.count);
+                let n = min(count, matched.count);
                 let before = tokens[matched.token].starts;
                 let modifier: i16 = if c == '~' { CROSSED_OUT } else if n == 1 { ITALIC } else { BOLD };
                 tokens[matched.token].starts = pairs.len;
@@ -118,7 +118,7 @@ const LINK_MATCHED = -2;
 fn md_insert_links(tokens: InlineToken[>..]&, opens: const LinkOpen[:], count: i64) {
     if count == 0 { return; }
     var src = tokens.len;
-    tokens.resize(src+count,InlineToken { first: 0, past: 0, event: InlineEvent.Link, .. });
+    tokens.resize(src+count, InlineToken { first: 0, past: 0, event: InlineEvent.Link, .. });
     var dest = tokens.len;
     var i = opens.len;
     while i > 0 && dest > src {
@@ -139,7 +139,7 @@ fn md_insert_links(tokens: InlineToken[>..]&, opens: const LinkOpen[:], count: i
 fn inline_tokens(text: const u8[:], refs: const MarkdownReference[:], labels: const u8[:],
                  tokens: InlineToken[>..]&, pairs: EmphasisPair[>..]&) {
     var p = 0;
-    let links = refs.len > 0 || find(text,"](") >= 0;
+    let links = refs.len > 0 || find(text, "](") >= 0;
     var opens: LinkOpen[>..] = [];
     var top = -1;
     var disabled = -1;
@@ -171,8 +171,8 @@ fn inline_tokens(text: const u8[:], refs: const MarkdownReference[:], labels: co
             while p < text.len && text[p] == c { p += 1; }
             let run = p-at;
             if c == 96 {
-                if contains(misses,run) { continue; }
-                let closing = md_code_end(text,p,run);
+                if contains(misses, run) { continue; }
+                let closing = md_code_end(text, p, run);
                 if closing < 0 { if misses.len < misses.cap { misses.push(run); } }
                 else {
                     p = closing;
@@ -196,7 +196,7 @@ fn inline_tokens(text: const u8[:], refs: const MarkdownReference[:], labels: co
             top = open.parent;
             let image = open.past-open.first == 2;
             if image || open.first > disabled {
-                let end = md_link_tail(text,open.past-1,p,refs,labels,rejected);
+                let end = md_link_tail(text, open.past-1, p, refs, labels, rejected);
                 if end > p {
                     // A completed link disables all enclosing link
                     // openers. Images may still contain links or images.
@@ -210,7 +210,7 @@ fn inline_tokens(text: const u8[:], refs: const MarkdownReference[:], labels: co
             }
         }
         if c == '<' && (missing_tags & 1) == 0 {
-            let n,auto = md_angle(text[p..],missing_tags);
+            let n, auto = md_angle(text[p..], missing_tags);
             if n < 0 { missing_tags |= -n; }
             if n > 0 {
                 let kind = if auto { InlineEvent.Auto } else { InlineEvent.Tag };
@@ -221,6 +221,6 @@ fn inline_tokens(text: const u8[:], refs: const MarkdownReference[:], labels: co
         }
         p += 1;
     }
-    md_insert_links(tokens,opens,count);
-    resolve_emphasis(text,tokens,pairs);
+    md_insert_links(tokens, opens, count);
+    resolve_emphasis(text, tokens, pairs);
 }

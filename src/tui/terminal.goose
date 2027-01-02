@@ -17,19 +17,19 @@ fn invalidate(f: Frame&) {
 fn animation_timeout(f: const Frame&) -> i64 {
     if f.graphics.next_tick < 0 { return -1; }
     let remaining = f.graphics.next_tick-clock_ns();
-    return max(0,(remaining+999999)/1000000);
+    return max(0, (remaining+999999)/1000000);
 }
 
 fn animate_at(f: Frame&, out: u8[>..]&, now: i64) {
     if f.graphics.next_tick >= 0 && f.graphics.next_tick <= now {
-        kitty::draw(f.graphics,out,now);
+        kitty::draw(f.graphics, out, now);
     }
 }
 
-fn animate(f: Frame&, out: u8[>..]&) { animate_at(f,out,clock_ns()); }
+fn animate(f: Frame&, out: u8[>..]&) { animate_at(f, out, clock_ns()); }
 
 fn clear_graphics(f: Frame&, out: u8[>..]&) {
-    kitty::clear(f.graphics,out);
+    kitty::clear(f.graphics, out);
     f.cursor_target = CursorTarget {};
 }
 
@@ -39,11 +39,11 @@ fn start_update(out: u8[>..]&) {
 }
 
 fn end_frame(f: Frame&, out: u8[>..]&) {
-    update_protocol(out,f.background.bg);
+    update_protocol(out, f.background.bg);
     cover_cells(f);
     let full = f.force_clear || f.previous.len != f.cells.len;
     let now = clock_ns();
-    let changed = observe(f.graphics,f.cursor_target,now);
+    let changed = observe(f.graphics, f.cursor_target, now);
     let refresh = changed || (full && f.graphics.target.rgb >= 0) ||
                   (f.graphics.next_tick >= 0 && f.graphics.next_tick <= now);
     var started = false;
@@ -51,11 +51,11 @@ fn end_frame(f: Frame&, out: u8[>..]&) {
     var next_y = -1;
     var last = Style {};
     // Equal cells mean equal text only if the clusters are the same too.
-    let same_glyphs = !full && bytes::same(f.glyphs,f.prev_glyphs);
+    let same_glyphs = !full && bytes::same(f.glyphs, f.prev_glyphs);
     for y in f.bounds.height {
         let begin = y*f.bounds.width;
         let past = begin+f.bounds.width;
-        if same_glyphs && bytes::same(bytes_of(f.cells[begin..past]),bytes_of(f.previous[begin..past])) { continue; }
+        if same_glyphs && bytes::same(bytes_of(f.cells[begin..past]), bytes_of(f.previous[begin..past])) { continue; }
         for index in begin..past {
             let cell .= f.cells[index];
             if cell.width == 0 || (!full && same_cell(f, index)) { continue; }
@@ -66,7 +66,7 @@ fn end_frame(f: Frame&, out: u8[>..]&) {
             }
             let x = index-begin;
             if x != next_x || y != next_y { ansi_position(out, x, y); }
-            if next_x == -1 || cell.style != last { ansi_style(out,cell.style,last); last = cell.style; }
+            if next_x == -1 || cell.style != last { ansi_style(out, cell.style, last); last = cell.style; }
             append_glyph(out, cell, f.glyphs);
             // Termina assumes adjacency only for consecutive cell
             // coordinates. Reposition after wide glyphs because terminal
@@ -77,8 +77,8 @@ fn end_frame(f: Frame&, out: u8[>..]&) {
             // any remaining padding. Clear stale text when a cluster
             // measured as four or more cells renders as a single emoji.
             if cell.width > 2 {
-                ansi_position(out,x+2,y);
-                ansi_style(out,Style {},last);
+                ansi_position(out, x+2, y);
+                ansi_style(out, Style {}, last);
                 last = Style {};
                 for _ in 2..cell.width { out.push(' '); }
                 next_x = x+cell.width;
@@ -97,7 +97,7 @@ fn end_frame(f: Frame&, out: u8[>..]&) {
             Bar => out.append("\x1b[6 q\x1b[?25h"),
         }
     }
-    if refresh { kitty::draw(f.graphics,out,now); }
+    if refresh { kitty::draw(f.graphics, out, now); }
     if protocol.synchronized_output { out.append("\x1b[?2026l"); }
     f.presented = f.cursor;
     f.force_clear = false;

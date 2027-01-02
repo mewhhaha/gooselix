@@ -34,18 +34,18 @@ fn layout_size(layout: const Layout&, slot: i64) -> i64 {
 fn layout_value(layout: const Layout&, data: const u8[:], slot: i64,
                 small: const u8[:]) -> const u8[:] {
     let end = layout.ends[slot];
-    let size = layout_size(layout,slot);
+    let size = layout_size(layout, slot);
     if size > 0 && end <= data.len { return data[end-size..end]; }
     return small;
 }
 
 fn replace_layout(layout: Layout&, data: u8[>..]&, slot: i64, value: const u8[:]) {
     let end = layout.ends[slot];
-    let old = layout_size(layout,slot);
+    let old = layout_size(layout, slot);
     if old == 0 && value.len == 0 { return; }
     var tail: u8[>..] = [];
     tail.append(data[end..]);
-    data.resize(end-old,0);
+    data.resize(end-old, 0);
     data.append(value);
     data.append(tail);
     for i in slot..layout.ends.len { layout.ends[i] += value.len-old; }
@@ -57,8 +57,8 @@ fn save_layout(layout: Layout&, data: u8[>..]&, slot: i64, small: u8[..64]&, val
     small.clear();
     if value.len <= small.cap {
         small.append(value);
-        replace_layout(layout,data,slot,"");
-    } else { replace_layout(layout,data,slot,value); }
+        replace_layout(layout, data, slot, "");
+    } else { replace_layout(layout, data, slot, value); }
     if slot == LAYOUT_GUTTERS {
         layout.gutter_numbers = 0;
         for id in value { if GUTTERS[id].value == Gutter.LineNumbers { layout.gutter_numbers += 1; } }
@@ -83,9 +83,9 @@ fn layout_list<T>(layout: Layout&, data: u8[>..]&, slot: i64, small: u8[..64]&,
     match access {
         Get => {
             out.push('[');
-            for id,i in layout_value(layout,data,slot,small) {
+            for id, i in layout_value(layout, data, slot, small) {
                 if i > 0 { out.append(", "); }
-                format(out,"\"",known[id].name,"\"");
+                format(out, "\"", known[id].name, "\"");
             }
             out.push(']');
         },
@@ -94,9 +94,9 @@ fn layout_list<T>(layout: Layout&, data: u8[>..]&, slot: i64, small: u8[..64]&,
             var text: u8[>..] = [];
             for part in toml::elements(value) {
                 text.clear();
-                if !toml::decode(part,text) || !list_entry(text, known, items) { return false; }
+                if !toml::decode(part, text) || !list_entry(text, known, items) { return false; }
             }
-            save_layout(layout,data,slot,small,items);
+            save_layout(layout, data, slot, small, items);
         },
     }
     true
@@ -104,16 +104,16 @@ fn layout_list<T>(layout: Layout&, data: u8[>..]&, slot: i64, small: u8[..64]&,
 
 fn layout_text(layout: Layout&, data: u8[>..]&, slot: i64, small: u8[..64]&, access: Access, value: const u8[:], out: u8[>..]&) -> bool {
     match access {
-        Get => { out.append(layout_value(layout,data,slot,small)); },
-        Set => { save_layout(layout,data,slot,small,value); },
+        Get => { out.append(layout_value(layout, data, slot, small)); },
+        Set => { save_layout(layout, data, slot, small, value); },
     }
     true
 }
 
 fn ruler_values(value: const u8[:], columns: u16[>..]&) -> bool {
     var decoded: u8[>..] = [];
-    if starts_with(trim(value),"[") {
-        if !toml::array(value,decoded,',') { return false; }
+    if starts_with(trim(value), "[") {
+        if !toml::array(value, decoded, ',') { return false; }
     } else { decoded.append(value); }
     var first = 0;
     for at in decoded.len+1 {
@@ -121,7 +121,7 @@ fn ruler_values(value: const u8[:], columns: u16[>..]&) -> bool {
         let item = trim(decoded[first..at]);
         first = at+1;
         if item.len == 0 { continue; }
-        let n,ok = toml::integer(item);
+        let n, ok = toml::integer(item);
         if !ok || n < 0 || n > 65535 { return false; }
         columns.push(n as u16);
     }

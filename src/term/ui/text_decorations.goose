@@ -31,7 +31,7 @@ struct Paint {
 // An explicit empty style suppresses the fallback. In particular, primary
 // cursors inherit ui.cursor.primary (or ui.cursor), never ui.cursor.insert.
 fn cursor_style(theme: const Theme&, scope: const u8[:], fallback: Style) -> Style {
-    let index = scope_exact(theme,scope);
+    let index = scope_exact(theme, scope);
     if index < 0 { return fallback; }
     theme.entries[index].style
 }
@@ -48,24 +48,24 @@ fn mode_cursor(opts: const Options&, mode: editor::Mode) -> CursorShape, const u
 fn document_paint(f: const Frame&, opts: const Options&, mode: editor::Mode) -> Paint {
     let kind, scope, primary_scope = mode_cursor(opts, mode);
     let selection = get_style(f.theme, "ui.selection");
-    let primary_selection = cursor_style(f.theme,"ui.selection.primary",selection);
-    let fallback = if scope_index(f.theme,"ui.selection") < 0 { Style { add: REVERSED, .. } } else { selection };
-    let base_cursor = cursor_style(f.theme,"ui.cursor",fallback);
-    let primary = scope_index(f.theme,"ui.cursor.primary");
+    let primary_selection = cursor_style(f.theme, "ui.selection.primary", selection);
+    let fallback = if scope_index(f.theme, "ui.selection") < 0 { Style { add: REVERSED, .. } } else { selection };
+    let base_cursor = cursor_style(f.theme, "ui.cursor", fallback);
+    let primary = scope_index(f.theme, "ui.cursor.primary");
     let base_primary = if primary >= 0 { f.theme.entries[primary].style } else { base_cursor };
     let cursor = cursor_style(f.theme, scope, base_cursor);
     let primary_cursor = cursor_style(f.theme, primary_scope, base_primary);
     let text = get_style(f.theme, "ui.text");
     let whitespace = get_style(f.theme, "ui.virtual.whitespace");
-    let guide = if scope_index(f.theme,"ui.virtual.indent-guide") >= 0 {
-        get_style(f.theme,"ui.virtual.indent-guide")
+    let guide = if scope_index(f.theme, "ui.virtual.indent-guide") >= 0 {
+        get_style(f.theme, "ui.virtual.indent-guide")
     } else { whitespace };
     Paint {
         text: text,
         selection: selection, primary_selection: primary_selection,
         cursor: cursor, primary_cursor: primary_cursor, cursor_kind: kind,
         match_bracket: get_style(f.theme, "ui.cursor.match"),
-        guide: patch(text,guide),
+        guide: patch(text, guide),
         whitespace: whitespace,
         inlay: get_style(f.theme, "ui.virtual.inlay-hint"),
         type_hint: get_style(f.theme, "ui.virtual.inlay-hint.type"),
@@ -78,7 +78,7 @@ fn document_paint(f: const Frame&, opts: const Options&, mode: editor::Mode) -> 
 // document order. Include ranges crossing the first line and the cursor
 // at EOF, where no following line contributes a nonempty interval.
 fn visible_selection_indices(ranges: const hx::Range[:], start: i64, past: i64,
-                             size: i64) -> i64,i64 {
+                             size: i64) -> i64, i64 {
     var low = 0;
     var high = ranges.len;
     while low < high {
@@ -94,7 +94,7 @@ fn visible_selection_indices(ranges: const hx::Range[:], start: i64, past: i64,
         if at < past || (past == size && at == past) { low = mid+1; }
         else { high = mid; }
     }
-    return first,low;
+    return first, low;
 }
 
 fn line_has_cursor(text: const u8[:], ranges: const hx::Range[:], start: i64, end: i64) -> bool {
@@ -102,10 +102,10 @@ fn line_has_cursor(text: const u8[:], ranges: const hx::Range[:], start: i64, en
     var hi = ranges.len;
     while lo < hi {
         let mid = (lo + hi) / 2;
-        if hx::cursor(text, ranges[mid],true) < start { lo = mid + 1; }
+        if hx::cursor(text, ranges[mid], true) < start { lo = mid + 1; }
         else { hi = mid; }
     }
-    lo < ranges.len && hx::cursor(text, ranges[lo],true) <= end
+    lo < ranges.len && hx::cursor(text, ranges[lo], true) <= end
 }
 
 // Document::build_diagnostic_snapshot and EditorView's overlay order.
@@ -127,24 +127,24 @@ fn diagnostic_overlays(theme: const Theme&, entries: const Diagnostic[:], out: H
     var low = 0;
     while low < entries.len && entries[low].end <= first { low += 1; }
     if low == entries.len || entries[low].start >= past { return; }
-    var fallback = scope_exact(theme,"diagnostic");
-    if fallback < 0 { fallback = scope_exact(theme,"ui.cursor"); }
-    if fallback < 0 { fallback = scope_exact(theme,"ui.selection"); }
-    for kind in [0,-1,-2,3,4,2,1] {
-        var index = if kind == -1 { scope_exact(theme,"diagnostic.unnecessary") }
-                    else if kind == -2 { scope_exact(theme,"diagnostic.deprecated") }
-                    else if kind == 0 { fallback } else { scope_exact(theme,diagnostic_scope(kind)) };
+    var fallback = scope_exact(theme, "diagnostic");
+    if fallback < 0 { fallback = scope_exact(theme, "ui.cursor"); }
+    if fallback < 0 { fallback = scope_exact(theme, "ui.selection"); }
+    for kind in [0, -1, -2, 3, 4, 2, 1] {
+        var index = if kind == -1 { scope_exact(theme, "diagnostic.unnecessary") }
+                    else if kind == -2 { scope_exact(theme, "diagnostic.deprecated") }
+                    else if kind == 0 { fallback } else { scope_exact(theme, diagnostic_scope(kind)) };
         if index < 0 && kind >= 0 { index = fallback; }
         if index < 0 { continue; }
         let style = theme.entries[index].style;
         var previous = -1;
         for &d in entries[low..] {
             if d.start >= past { break; }
-            if d.end <= first || d.start >= d.end || !diagnostic_kind(d,kind) { continue; }
-            let a = max(first,d.start);
-            let b = min(past,d.end);
+            if d.end <= first || d.start >= d.end || !diagnostic_kind(d, kind) { continue; }
+            let a = max(first, d.start);
+            let b = min(past, d.end);
             if previous >= 0 && a <= out[previous].end {
-                out[previous].end = max(out[previous].end,b);
+                out[previous].end = max(out[previous].end, b);
             } else {
                 previous = out.len;
                 out.push(Highlight { start: a, end: b, style: style, order: previous });
@@ -158,18 +158,18 @@ fn diagnostic_overlays(theme: const Theme&, entries: const Diagnostic[:], out: H
 fn jump_labels(f: Frame&, text: const u8[:], targets: const hx::Range[:], alphabet: const i64[:]) {
     let n = alphabet.len;
     if n == 0 { return; }
-    for target,i in targets {
+    for target, i in targets {
         if i >= n*n { break; }
         let at = hx::lo(target);
-        let next = hx::next_grapheme(text,at,true);
+        let next = hx::next_grapheme(text, at, true);
         if next >= text.len { continue; }
         for j in 2 {
             let ch = if j == 0 { alphabet[i/n] } else { alphabet[i%n] };
             let start = f.labels.len;
-            push_utf8(f.labels,ch);
+            push_utf8(f.labels, ch);
             f.inlays.push(Inlay {
                 pos: if j == 0 { at } else { next }, start: start, end: f.labels.len,
-                columns: hx::grapheme_width(f.labels,start,0,4,f.labels.len),
+                columns: hx::grapheme_width(f.labels, start, 0, 4, f.labels.len),
                 kind: JUMP_LABEL, word: hx::char_is_word(ch), tab: ch == '\t',
                 whitespace: hx::char_is_whitespace(ch), ..
             });
@@ -189,16 +189,16 @@ fn prepare_annotations(f: Frame&, wrapped: bool = false) {
         // each source byte, including padding before and after the hints.
         var glyphs = true;
         var ordered = true;
-        for &hint,i in f.inlays {
+        for &hint, i in f.inlays {
             if hint.columns == 0 { glyphs = false; }
-            if i > 0 && hint_precedes(f.inlays[i],f.inlays[i-1]) { ordered = false; }
+            if i > 0 && hint_precedes(f.inlays[i], f.inlays[i-1]) { ordered = false; }
         }
-        if !ordered { sort(f.inlays) { a, b => hint_precedes(a,b) }; }
-        if !glyphs { prepare_inlays(f,wrapped); }
+        if !ordered { sort(f.inlays) { a, b => hint_precedes(a, b) }; }
+        if !glyphs { prepare_inlays(f, wrapped); }
     }
     for i in 1..f.diagnostics.len {
         if f.diagnostics[i-1].start > f.diagnostics[i].start {
-            sort(f.diagnostics) { a,b => a.start < b.start };
+            sort(f.diagnostics) { a, b => a.start < b.start };
             break;
         }
     }
@@ -218,8 +218,8 @@ fn visible_overlays(f: Frame&, focused: bool, size: i64, first: i64, past: i64) 
         keep += 1;
     }
     f.highlights.pop_n(f.highlights.len-keep);
-    color_overlays(f,size,first,past);
-    diagnostic_overlays(f.theme,f.diagnostics,f.highlights,first,past);
+    color_overlays(f, size, first, past);
+    diagnostic_overlays(f.theme, f.diagnostics, f.highlights, first, past);
     if f.highlights.len > 1 { sort(f.highlights) { a, b => a.start < b.start }; }
 }
 
@@ -232,7 +232,7 @@ fn prepare_inlays(f: Frame&, wrapped: bool) {
         if hint.columns > 0 { glyphs.push(hint); continue; }
         let label = f.labels[hint.start..hint.end];
         var glyph = hint;
-        if !wrapped && !contains(label,'\t') && !contains(label,'\n') {
+        if !wrapped && !contains(label, '\t') && !contains(label, '\n') {
             glyph.columns = text_width(label);
             glyph.whitespace = trim(label).len == 0;
             glyphs.push(glyph);
@@ -240,15 +240,15 @@ fn prepare_inlays(f: Frame&, wrapped: bool) {
         }
         var p = 0;
         while p < label.len {
-            let next = hx::next_grapheme(label,p,true);
-            let ch = hx::char_at(label,p);
+            let next = hx::next_grapheme(label, p, true);
+            let ch = hx::char_at(label, p);
             glyph.start = hint.start+p;
             glyph.end = hint.start+next;
             glyph.word = hx::char_is_word(ch);
             glyph.whitespace = hx::char_is_whitespace(ch);
             glyph.tab = ch == '\t';
             glyph.newline = ch == '\n' || label[p..next] == "\r\n";
-            glyph.columns = hx::grapheme_width(label,p,0,4,next);
+            glyph.columns = hx::grapheme_width(label, p, 0, 4, next);
             if glyphs.len >= 131072 {
                 glyph.end = hint.end;
                 glyph.columns = text_width(label[p..]);
@@ -304,7 +304,7 @@ fn selection_at(text: const u8[:], ranges: const hx::Range[:], primary: i64, at:
         if hx::lo(r) > pos { return Style {}, hx::lo(r); }
         if hx::hi(r) <= pos && hx::lo(r) < pos { at += 1; continue; }
         let main = at == primary;
-        let cursor = hx::cursor(text,r,true);
+        let cursor = hx::cursor(text, r, true);
         if pos == cursor {
             if !main { return paint.cursor, pos+1; }
             if paint.cursor_kind == CursorShape.Block {
@@ -314,9 +314,9 @@ fn selection_at(text: const u8[:], ranges: const hx::Range[:], primary: i64, at:
             // In insert mode its leading edge belongs to a reverse range
             // spanning more than one grapheme (e.g. after selecting a word).
             if pos == text.len || (is_insert && (r.head >= r.anchor ||
-                hx::next_grapheme(text,r.head,true) == r.anchor)) { return Style {}, pos+1; }
+                hx::next_grapheme(text, r.head, true) == r.anchor)) { return Style {}, pos+1; }
         }
-        let end = if cursor > pos { cursor } else { max(hx::hi(r),pos+1) };
+        let end = if cursor > pos { cursor } else { max(hx::hi(r), pos+1) };
         return if main { paint.primary_selection } else { paint.selection }, end;
     }
     return Style {}, text.len+1;

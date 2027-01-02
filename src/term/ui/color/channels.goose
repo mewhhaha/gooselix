@@ -13,27 +13,27 @@ enum Model { Rgb, Hsl, Hwb, Hsv, Lab, Lch, Oklab, Oklch, Unknown }
 struct Channels { r: f32, g: f32, b: f32, a: f32 }
 
 fn rgba(r: f32, g: f32, b: f32, a: f32) -> Channels {
-    Channels { r:r,g:g,b:b,a:a }
+    Channels { r:r, g:g, b:b, a:a }
 }
 
 fn component(value: f32, alpha: f32, base: i64) -> i64 {
-    let source = if is_finite(value) { value.clamp(0.0,1.0) } else { 0.0 as f32 };
+    let source = if is_finite(value) { value.clamp(0.0, 1.0) } else { 0.0 as f32 };
     let mixed = source*alpha + (base as f32)/255.0*(1.0-alpha);
     floor(((mixed*255.0) as f64)+0.5) as i64
 }
 
 fn composite(c: Channels, bg: i64) -> i64 {
     let a = if bg < 0 || bg >= tui::INDEXED || !is_finite(c.a) { 1.0 as f32 }
-            else { c.a.clamp(0.0,1.0) };
-    (component(c.r,a,(bg >> 16) & 255) << 16) |
-    (component(c.g,a,(bg >> 8) & 255) << 8) |
-     component(c.b,a,bg & 255)
+            else { c.a.clamp(0.0, 1.0) };
+    (component(c.r, a, (bg >> 16) & 255) << 16) |
+    (component(c.g, a, (bg >> 8) & 255) << 8) |
+     component(c.b, a, bg & 255)
 }
 
 fn modulo(n: f32, base: f32) -> f32 { ((n%base)+base)%base }
 
 fn hue_channel(low: f32, high: f32, angle: f32) -> f32 {
-    let h = modulo(angle,6.0);
+    let h = modulo(angle, 6.0);
     if h < 1.0 { return low+(high-low)*h; }
     if h < 3.0 { return high; }
     if h < 4.0 { return low+(high-low)*(4.0-h); }
@@ -41,17 +41,17 @@ fn hue_channel(low: f32, high: f32, angle: f32) -> f32 {
 }
 
 fn hue_color(degrees: f32, second: f32, third: f32, mode: Model, a: f32) -> Channels {
-    var s = second.clamp(0.0,1.0);
-    var l = third.clamp(0.0,1.0);
-    let hue = modulo(degrees,360.0)/60.0;
+    var s = second.clamp(0.0, 1.0);
+    var l = third.clamp(0.0, 1.0);
+    let hue = modulo(degrees, 360.0)/60.0;
     if mode == Model.Hwb {
         if s+l >= 1.0 {
             let grey = s/(s+l);
-            return rgba(grey,grey,grey,a);
+            return rgba(grey, grey, grey, a);
         }
         let scale = 1.0-s-l;
-        return rgba(hue_channel(0.0,1.0,hue+2.0)*scale+s,hue_channel(0.0,1.0,hue)*scale+s,
-                    hue_channel(0.0,1.0,hue-2.0)*scale+s,a);
+        return rgba(hue_channel(0.0, 1.0, hue+2.0)*scale+s, hue_channel(0.0, 1.0, hue)*scale+s,
+                    hue_channel(0.0, 1.0, hue-2.0)*scale+s, a);
     }
     if mode == Model.Hsv {
         let v = l;
@@ -62,10 +62,10 @@ fn hue_color(degrees: f32, second: f32, third: f32, mode: Model, a: f32) -> Chan
             s = s*v/scale;
         }
     }
-    if s == 0.0 { return rgba(l,l,l,a); }
+    if s == 0.0 { return rgba(l, l, l, a); }
     let high = if l < 0.5 { l*(1.0+s) } else { l+s-l*s };
     let low = 2.0*l-high;
-    rgba(hue_channel(low,high,hue+2.0),hue_channel(low,high,hue),hue_channel(low,high,hue-2.0),a)
+    rgba(hue_channel(low, high, hue+2.0), hue_channel(low, high, hue), hue_channel(low, high, hue-2.0), a)
 }
 
 // sRGB transfer and Lab cube roots use small fixed exponents of a
@@ -103,7 +103,7 @@ fn gamma_srgb(x: f32) -> f32 {
     if x < 0.0031308 { return 12.92*x; }
     // Even at x = 1, the final multiply and subtraction round to just
     // below one. This matters when compositing 50% white on black.
-    return 1.055*positive_power(x,(1.0/2.4) as f32)-0.055;
+    return 1.055*positive_power(x, (1.0/2.4) as f32)-0.055;
 }
 
 fn cube(x: f32) -> f32 { x*x*x }
@@ -135,11 +135,11 @@ fn lab_color(l: f32, ch1: f32, ch2: f32, ok: bool, alpha: f32) -> Channels {
         g = -0.9692660*x + 1.8760108*y + 0.0415560*z;
         b = 0.0556434*x - 0.2040259*y + 1.0572252*z;
     }
-    rgba(gamma_srgb(r),gamma_srgb(g),gamma_srgb(b),alpha)
+    rgba(gamma_srgb(r), gamma_srgb(g), gamma_srgb(b), alpha)
 }
 
 fn lch_color(l: f32, c: f32, hue: f32, ok: bool, alpha: f32) -> Channels {
     let radians = hue*((PI/180.0) as f32);
-    let s,t = sincos(radians);
-    lab_color(l,c*t,c*s,ok,alpha)
+    let s, t = sincos(radians);
+    lab_color(l, c*t, c*s, ok, alpha)
 }

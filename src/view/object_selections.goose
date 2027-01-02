@@ -49,10 +49,10 @@ fn clear_expansions(e: Editor&, view: i64, first: i64 = 0) {
 
 fn remember_expansion(e: Editor&, ranges: const hx::Range[:], primary: i64) {
     let view = e.tree.focus;
-    if ranges.len > selection_limit()-e.syntax_ranges.len { clear_expansions(e,view); }
+    if ranges.len > selection_limit()-e.syntax_ranges.len { clear_expansions(e, view); }
     if ranges.len > selection_limit()-e.syntax_ranges.len { return; }
-    e.syntax_stack.push(Expansion { view:view,start:e.syntax_ranges.len,count:ranges.len,primary:primary });
-    append_characters(active_text(e),ranges,e.syntax_ranges);
+    e.syntax_stack.push(Expansion { view:view, start:e.syntax_ranges.len, count:ranges.len, primary:primary });
+    append_characters(active_text(e), ranges, e.syntax_ranges);
 }
 
 // Helix stores character positions, even if a later edit changes their
@@ -81,10 +81,10 @@ fn character_bytes(text: const u8[:], ranges: hx::Range[:]) -> bool {
     for &r in ranges {
         let lo = hx::lo(r);
         let hi = hx::hi(r);
-        let a = hx::utf8_offset(text[pos..],lo-count);
+        let a = hx::utf8_offset(text[pos..], lo-count);
         if a < 0 { return false; }
         pos += a;
-        let b = hx::utf8_offset(text[pos..],hi-lo);
+        let b = hx::utf8_offset(text[pos..], hi-lo);
         if b < 0 { return false; }
         let forward = r.anchor <= r.head;
         r.anchor = if forward { pos } else { pos+b };
@@ -103,14 +103,14 @@ fn restore_expansion(e: Editor&) -> bool {
         let saved = e.syntax_stack[i];
         if saved.view != view { continue; }
         let ranges = e.syntax_ranges[saved.start..saved.start+saved.count];
-        if !character_bytes(active_text(e),ranges) || !hx::contains_selection(e.ranges,ranges) {
-            clear_expansions(e,view);
+        if !character_bytes(active_text(e), ranges) || !hx::contains_selection(e.ranges, ranges) {
+            clear_expansions(e, view);
             return false;
         }
         e.ranges.clear();
         e.ranges.append(ranges);
         e.primary = saved.primary;
-        clear_expansions(e,view,i);
+        clear_expansions(e, view, i);
         normalize(e);
         return true;
     }

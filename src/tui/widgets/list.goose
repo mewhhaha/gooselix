@@ -4,16 +4,16 @@ import std;
 import tui.buffer;
 
 fn menu_offset(scroll: i64, current: i64, height: i64) -> i64 {
-    clamp(scroll, max(0,current+1-max(1,height)), current)
+    clamp(scroll, max(0, current+1-max(1, height)), current)
 }
 
 fn list_bounds(f: Frame&, a: Rect, total: i64, selected: i64, pages: bool) -> i64 {
-    let current = clamp(selected, 0, max(0,total - 1));
+    let current = clamp(selected, 0, max(0, total - 1));
     // Pickers move by pages. Menus retain their current top row until
     // the selection would leave the visible window in either direction.
-    var offset = current - current % max(1,a.height);
+    var offset = current - current % max(1, a.height);
     if !pages {
-        offset = menu_offset(f.menu_scroll,current,a.height);
+        offset = menu_offset(f.menu_scroll, current, a.height);
         f.menu_scroll = offset;
         f.menu_visible = true;
     }
@@ -42,8 +42,8 @@ fn scrollbar(f: Frame&, a: Rect, total: i64, offset: i64, base: Style,
         let x = if on_border { right(a) } else { right(a)-1 };
         // The menu paints its selection through the right-hand padding.
         // The half block only replaces that cell's symbol and foreground.
-        var cell = patch(base,cell_at(f,x,a.y+i).style);
+        var cell = patch(base, cell_at(f, x, a.y+i).style);
         cell.fg = if fg == INHERIT { RESET } else { fg };
-        put(f,x,a.y + i,if left { "▌" } else { "▐" },1,cell);
+        put(f, x, a.y + i, if left { "▌" } else { "▐" }, 1, cell);
     }
 }

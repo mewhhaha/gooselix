@@ -8,12 +8,12 @@ import term.ui.color.channels;
 
 fn to_linear(x: f32) -> f32 {
     if x < 0.04045 { return x/12.92; }
-    positive_power((x+0.055)/1.055,2.4 as f32)
+    positive_power((x+0.055)/1.055, 2.4 as f32)
 }
 
 fn cube_root(x: f32) -> f32 {
-    if x < 0.0 { return -positive_power(-x,1.0/3.0); }
-    positive_power(x,1.0/3.0)
+    if x < 0.0 { return -positive_power(-x, 1.0/3.0); }
+    positive_power(x, 1.0/3.0)
 }
 
 fn lab_f(t: f32) -> f32 {
@@ -29,7 +29,7 @@ fn polar_angle(b: f64, a: f64) -> f32 {
     if a == 0.0 && b == 0.0 { return 0.0; }
     let x = if a < 0.0 { -a } else { a };
     let y = if b < 0.0 { -b } else { b };
-    var t = min(x,y)/max(x,y);
+    var t = min(x, y)/max(x, y);
     var angle = 0.0;
     if t > 0.414213562373095 {
         t = (t-1.0)/(t+1.0);
@@ -68,21 +68,21 @@ fn lab_variables(mode: Model, c: Channels) -> f32[4] {
         u = 500.0*(x-y);
         v = 200.0*(y-z);
     }
-    let alpha = c.a.clamp(0.0,1.0);
-    if mode == Model.Lab || mode == Model.Oklab { return [light,u,v,alpha]; }
-    let degrees = polar_angle(v,u)*((180.0/PI) as f32);
-    [light,sqrt(u*u+v*v),degrees,alpha]
+    let alpha = c.a.clamp(0.0, 1.0);
+    if mode == Model.Lab || mode == Model.Oklab { return [light, u, v, alpha]; }
+    let degrees = polar_angle(v, u)*((180.0/PI) as f32);
+    [light, sqrt(u*u+v*v), degrees, alpha]
 }
 
 fn variables(mode: Model, c: Channels) -> f32[4] {
-    if mode == Model.Rgb { return [c.r*255.0,c.g*255.0,c.b*255.0,c.a]; }
-    if mode != Model.Hsl && mode != Model.Hsv && mode != Model.Hwb { return lab_variables(mode,c); }
-    let r = c.r.clamp(0.0,1.0);
-    let g = c.g.clamp(0.0,1.0);
-    let b = c.b.clamp(0.0,1.0);
-    let alpha = c.a.clamp(0.0,1.0);
-    let low = min(r,min(g,b));
-    let high = max(r,max(g,b));
+    if mode == Model.Rgb { return [c.r*255.0, c.g*255.0, c.b*255.0, c.a]; }
+    if mode != Model.Hsl && mode != Model.Hsv && mode != Model.Hwb { return lab_variables(mode, c); }
+    let r = c.r.clamp(0.0, 1.0);
+    let g = c.g.clamp(0.0, 1.0);
+    let b = c.b.clamp(0.0, 1.0);
+    let alpha = c.a.clamp(0.0, 1.0);
+    let low = min(r, min(g, b));
+    let high = max(r, max(g, b));
     let d = high-low;
     var hue: f32 = 0.0;
     if low != high {
@@ -90,9 +90,9 @@ fn variables(mode: Model, c: Channels) -> f32[4] {
         let dg = (high-g)/d;
         let db = (high-b)/d;
         let h = if high == r { db-dg } else if high == g { 2.0+dr-db } else { 4.0+dg-dr };
-        hue = modulo(h*60.0,360.0);
+        hue = modulo(h*60.0, 360.0);
     }
-    if mode == Model.Hwb { return [hue,low*100.0,(1.0-high)*100.0,alpha]; }
+    if mode == Model.Hwb { return [hue, low*100.0, (1.0-high)*100.0, alpha]; }
     let light = (high+low)/2.0;
     var s: f32 = 0.0;
     if low != high {
@@ -101,5 +101,5 @@ fn variables(mode: Model, c: Channels) -> f32[4] {
         else { s = d/(2.0-high-low); }
     }
     let value = if mode == Model.Hsv { high } else { light };
-    [hue,s.clamp(0.0,1.0)*100.0,value*100.0,alpha]
+    [hue, s.clamp(0.0, 1.0)*100.0, value*100.0, alpha]
 }

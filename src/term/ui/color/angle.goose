@@ -23,7 +23,7 @@ fn reduced_angle(radians: f32) -> f64, i64 {
     let x: f64 = radians;
     if x > -120.0 && x < 120.0 {
         let n = floor(x*(2.0/PI)+0.5);
-        return x-n*(PI/2.0),(n as i64)&3;
+        return x-n*(PI/2.0), (n as i64)&3;
     }
     // A large f32 can lose the entire fraction during subtraction.
     // Keep 62 fraction bits of the product modulo four quadrants.
@@ -37,13 +37,13 @@ fn reduced_angle(radians: f32) -> f64, i64 {
     let n = (fixed+0x2000000000000000) >> 62;
     let rest = (fixed-(n << 62)) as! i64;
     let angle = rest*(PI/9223372036854775808.0);
-    if x < 0.0 { return -angle,(-(n as i64))&3; }
-    return angle,n as i64;
+    if x < 0.0 { return -angle, (-(n as i64))&3; }
+    return angle, n as i64;
 }
 
 fn sincos(radians: f32) -> f32, f32 {
-    if !is_finite(radians) { return radians-radians,radians-radians; }
-    let x,q = reduced_angle(radians);
+    if !is_finite(radians) { return radians-radians, radians-radians; }
+    let x, q = reduced_angle(radians);
     let x2 = x*x;
     let x3 = x2*x;
     let x4 = x2*x2;
@@ -51,8 +51,8 @@ fn sincos(radians: f32) -> f32, f32 {
             + x3*x2*(0.008332178146138854 - x2*0.00019517298981385725);
     let c = (1.0 - x2*0.49999999725108224 + x4*0.041666623324344516)
             + x4*x2*(-0.001388676379437604 + x2*0.000024390450703564542);
-    if q == 1 { return c as f32,(-s) as f32; }
-    if q == 2 { return (-s) as f32,(-c) as f32; }
-    if q == 3 { return (-c) as f32,s as f32; }
-    return s as f32,c as f32;
+    if q == 1 { return c as f32, (-s) as f32; }
+    if q == 2 { return (-s) as f32, (-c) as f32; }
+    if q == 3 { return (-c) as f32, s as f32; }
+    return s as f32, c as f32;
 }

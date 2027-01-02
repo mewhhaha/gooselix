@@ -21,7 +21,7 @@ root struct TerminalEvents {
 fn next_ready(input: TerminalEvents&, final: bool) -> bool {
     if input.size > 0 { return true; }
     if !input.pending { return false; }
-    input.size = tui::decode(input.decoder,input.bytes[input.offset..],final,input.key);
+    input.size = tui::decode(input.decoder, input.bytes[input.offset..], final, input.key);
     if input.size > 0 { return true; }
     // Only compact the byte buffer at a read boundary. In particular,
     // prompts dispatch one event per frame without shifting the rest.
@@ -48,5 +48,5 @@ fn consume_event(input: TerminalEvents&) {
 fn batchable_event(name: const u8[:]) -> bool {
     // Empty names are protocol replies or ignored events. Coalesce probe
     // replies so capability negotiation triggers a single repaint.
-    name != "paste" && name != "focus" && name != "blur" && !starts_with(name,"mouse-")
+    name != "paste" && name != "focus" && name != "blur" && !starts_with(name, "mouse-")
 }

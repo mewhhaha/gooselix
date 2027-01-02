@@ -25,7 +25,7 @@ fn for_label(input: const u8[:]) -> const u8[:] {
     var hi = LABELS.len;
     while lo < hi {
         let mid = (lo+hi)/2;
-        let cmp = compare(key,LABELS[mid].name);
+        let cmp = compare(key, LABELS[mid].name);
         if cmp == 0 { return LABELS[mid].canonical; }
         if cmp < 0 { hi = mid; } else { lo = mid+1; }
     }
@@ -39,13 +39,13 @@ fn decode_single(src: const u8[:], index: i64, out: u8[>..]&, replace: bool = fa
         if b < 128 { out.push(b); continue; }
         let ch = INDEXES[index][b-128];
         if ch == 0 && !replace { return false; }
-        push_utf8(out,if ch == 0 { 0xfffd } else { ch });
+        push_utf8(out, if ch == 0 { 0xfffd } else { ch });
     }
     return out.len <= limit;
 }
 
 fn numeric_reference(out: u8[>..]&, ch: i64) {
-    format(out,"&#",ch,";");
+    format(out, "&#", ch, ";");
 }
 
 fn encode_single(src: const u8[:], index: i64, out: u8[>..]&, document: bool, unmapped: i64&) -> bool {
@@ -54,11 +54,11 @@ fn encode_single(src: const u8[:], index: i64, out: u8[>..]&, document: bool, un
     while p < src.len {
         if out.len > limit { return false; }
         if src[p] < 128 { out.push(src[p]); p += 1; continue; }
-        let ch,q = hx::decode_char(src,p);
+        let ch, q = hx::decode_char(src, p);
         var i = 0;
         while i < 128 && INDEXES[index][i] != ch { i += 1; }
         if i < 128 { out.push((128+i) as u8); }
-        else if document && q > p+1 { numeric_reference(out,ch); }
+        else if document && q > p+1 { numeric_reference(out, ch); }
         else { unmapped = ch; return false; }
         p = q;
     }
@@ -81,14 +81,14 @@ fn decode_utf16(src: const u8[:], little: bool, out: u8[>..]&, replace: bool = f
     while p+2 <= src.len {
         if out.len > limit { return false; }
         let unit = (src[p+1-low] as i64 << 8) | src[p+low];
-        if !hx::utf16_unit(lead,unit,out) && !replace { return false; }
+        if !hx::utf16_unit(lead, unit, out) && !replace { return false; }
         p += 2;
     }
     // A final high surrogate and any following odd byte form one
     // incomplete sequence, even when the last unit is truncated.
     if lead >= 0 || p < src.len {
         if !replace { return false; }
-        push_utf8(out,0xfffd);
+        push_utf8(out, 0xfffd);
     }
     return out.len <= limit;
 }
@@ -103,12 +103,12 @@ fn encode_utf16(src: const u8[:], little: bool, out: u8[>..]&) -> bool {
     var p = 0;
     while p < src.len {
         if out.len > limit { return false; }
-        let ch,q = hx::decode_char(src,p);
+        let ch, q = hx::decode_char(src, p);
         if src[p] >= 128 && q == p+1 { return false; }
         if ch >= 0x10000 {
-            push_unit(out,little,0xd800 + ((ch-0x10000) >> 10));
-            push_unit(out,little,0xdc00 + (ch&1023));
-        } else { push_unit(out,little,ch); }
+            push_unit(out, little, 0xd800 + ((ch-0x10000) >> 10));
+            push_unit(out, little, 0xdc00 + (ch&1023));
+        } else { push_unit(out, little, ch); }
         p = q;
     }
     return out.len <= limit;

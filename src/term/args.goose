@@ -38,34 +38,34 @@ root struct Args {
 // Coordinates beyond the largest representable buffer land on the last
 // line or column. A value that overflows usize remains part of the name.
 fn coordinate(value: const u8[:]) -> i64, bool {
-    let n,ok = parse_uint(value);
-    if !ok { return 0,false; }
-    if n > 0x7fffffffffffffff { return 0x7fffffffffffffff,true; }
-    return max(0,(n as i64)-1),true;
+    let n, ok = parse_uint(value);
+    if !ok { return 0, false; }
+    if n > 0x7fffffffffffffff { return 0x7fffffffffffffff, true; }
+    return max(0, (n as i64)-1), true;
 }
 
 fn parse_file(spec: const u8[:]) -> const u8[:], hx::Position {
     if !path::metadata(spec).exists {
         var end = spec.len;
         while end > 0 && spec[end-1] == ':' { end -= 1; }
-        let last = path::last_separator(spec[..end],':');
+        let last = path::last_separator(spec[..end], ':');
         if last >= 0 {
-            let number,ok = coordinate(spec[last+1..end]);
+            let number, ok = coordinate(spec[last+1..end]);
             if ok {
-                let first = path::last_separator(spec[..last],':');
+                let first = path::last_separator(spec[..last], ':');
                 if first >= 0 {
-                    let row,valid = coordinate(spec[first+1..last]);
-                    if valid { return spec[..first],hx::Position { row:row,col:number }; }
+                    let row, valid = coordinate(spec[first+1..last]);
+                    if valid { return spec[..first], hx::Position { row:row, col:number }; }
                 }
-                return spec[..last],hx::Position { row:number, .. };
+                return spec[..last], hx::Position { row:number, .. };
             }
         }
     }
-    return spec,hx::Position {};
+    return spec, hx::Position {};
 }
 
-fn add_file(a: Args&, paths: dictionary<u64,i64>&, name: const u8[:], pos: hx::Position) {
-    var id = paths.get_or_insert(name.hash(),a.files.len);
+fn add_file(a: Args&, paths: dictionary<u64, i64>&, name: const u8[:], pos: hx::Position) {
+    var id = paths.get_or_insert(name.hash(), a.files.len);
     while id < a.files.len {
         let f .= a.files[id];
         if f.path == name {
@@ -196,7 +196,7 @@ fn read_short_flags(a: Args&, item: const u8[:]) -> bool {
 }
 
 fn parse(a: Args&, argv: u8[:][:]) -> bool {
-    var paths = dictionary<u64,i64> {};
+    var paths = dictionary<u64, i64> {};
     var flags = true;
     var row = 0;
     var i = 1;

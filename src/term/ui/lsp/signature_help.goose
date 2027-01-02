@@ -23,25 +23,25 @@ fn signature_layout(f: Frame&, body: const u8[:], language: const u8[:], key: Si
             return cached.width;
         }
     }
-    let separator = if key.label_len < 0 { find(body,"\n\n") } else { key.label_len };
+    let separator = if key.label_len < 0 { find(body, "\n\n") } else { key.label_len };
     let label = if separator < 0 { body } else { body[..separator] };
-    markdown_code(sig,f.theme,label,language);
-    highlight_markdown(f,sig);
+    markdown_code(sig, f.theme, label, language);
+    highlight_markdown(f, sig);
     if key.active_start >= 0 && key.active_end > key.active_start && key.active_end <= label.len {
-        sig.spans.push(Highlight { start: code_offset(sig.tabs,key.active_start,3),
-                                  end: code_offset(sig.tabs,key.active_end,3),
-                                  style: get_style(f.theme,"ui.selection"), order: 0x7fffffff });
-        sort(sig.spans) { a,b => a.start < b.start };
+        sig.spans.push(Highlight { start: code_offset(sig.tabs, key.active_start, 3),
+                                  end: code_offset(sig.tabs, key.active_end, 3),
+                                  style: get_style(f.theme, "ui.selection"), order: 0x7fffffff });
+        sort(sig.spans) { a, b => a.start < b.start };
     }
-    if separator >= 0 && separator < body.len { render_markdown(f,doc,body[separator+2..]); }
+    if separator >= 0 && separator < body.len { render_markdown(f, doc, body[separator+2..]); }
     // Both sections use Paragraph::required_size. Use their actual wrapped
     // widths, then reflow once more to fit the chosen popup rectangle.
-    let label_width = wrap_text(sig.text,key.maximum,false,label_rows);
-    let doc_width = markdown_rows(doc.text,key.maximum,doc_rows);
-    let width = clamp(max(label_width,doc_width)+key.index_width,1,key.maximum);
+    let label_width = wrap_text(sig.text, key.maximum, false, label_rows);
+    let doc_width = markdown_rows(doc.text, key.maximum, doc_rows);
+    let width = clamp(max(label_width, doc_width)+key.index_width, 1, key.maximum);
     if width < key.maximum {
-        let _ = wrap_text(sig.text,width,false,label_rows);
-        let _ = markdown_rows(doc.text,width,doc_rows);
+        let _ = wrap_text(sig.text, width, false, label_rows);
+        let _ = markdown_rows(doc.text, width, doc_rows);
     }
     if doc.text.len == 0 && doc.measured_rows > 0 { doc_rows.push(TextLine { start: 0, end: 0, .. }); }
     let size = body.len + language.len + sig.text.len + doc.text.len + bytes_of(sig.spans).len +
@@ -73,37 +73,37 @@ fn signature_help(f: Frame&, body: const u8[:], language: const u8[:],
                   active_start: i64 = -1, active_end: i64 = -1, index: i64 = 0,
                   count: i64 = 1, half_pages: i64 = 0, label_len: i64 = -1) {
     if body.len == 0 { return; }
-    let limit,draw = popup_limits(f,true,popup_border());
+    let limit, draw = popup_limits(f, true, popup_border());
     if area(limit) == 0 { return; }
-    let maximum = max(0,limit.width-2);
+    let maximum = max(0, limit.width-2);
     var sig = Markdown {};
     var doc = Markdown {};
     var label_rows: TextLine[>..] = [];
     var doc_rows: TextLine[>..] = [];
     var counter: u8[..64] = "";
-    if count > 1 { format(counter,"(",index+1,"/",count,")"); }
+    if count > 1 { format(counter, "(", index+1, "/", count, ")"); }
     let extra = if count > 1 { counter.len+1 } else { 0 };
     let key = SignatureKey { language_len: language.len, maximum: maximum, index_width: extra,
                              active_start: active_start, active_end: active_end, label_len: label_len };
-    let width = if maximum == 0 { 0 } else { signature_layout(f,body,language,key,sig,doc,label_rows,doc_rows) };
+    let width = if maximum == 0 { 0 } else { signature_layout(f, body, language, key, sig, doc, label_rows, doc_rows) };
     let divider = if doc_rows.len > 0 { 1 } else { 0 };
     let height = label_rows.len + divider + doc_rows.len + 2;
     let style = popup_style(f);
-    let a = popup_panel(f,width+2,height,true,draw,style,PopupKind.Signature);
+    let a = popup_panel(f, width+2, height, true, draw, style, PopupKind.Signature);
     if area(a) == 0 { return; }
-    let viewport = inner(a,Margin { horizontal: 1, vertical: 1 });
-    let offset = popup_scroll(f,height,a.height,half_pages);
+    let viewport = inner(a, Margin { horizontal: 1, vertical: 1 });
+    let offset = popup_scroll(f, height, a.height, half_pages);
     if offset == 0 && viewport.width > 1 && count > 1 && viewport.height > 0 {
-        let _ = set_string(f,max(viewport.x,right(viewport)-extra),viewport.y,counter,viewport.width-1,style);
+        let _ = set_string(f, max(viewport.x, right(viewport)-extra), viewport.y, counter, viewport.width-1, style);
     }
-    paragraph(f,viewport,sig.text,label_rows,offset,style,sig.spans);
+    paragraph(f, viewport, sig.text, label_rows, offset, style, sig.spans);
     if divider > 0 {
         let at = label_rows.len - offset;
         if at >= 0 && at < viewport.height {
-            horizontal_rule(f,viewport.x,viewport.y+at,viewport.width,style);
+            horizontal_rule(f, viewport.x, viewport.y+at, viewport.width, style);
         }
-        let contents = clip_top(viewport,max(0,at+1));
-        paragraph(f,contents,doc.text,doc_rows,max(0,-at-1),style,doc.spans);
+        let contents = clip_top(viewport, max(0, at+1));
+        paragraph(f, contents, doc.text, doc_rows, max(0, -at-1), style, doc.spans);
     }
-    scrollbar(f,a,height,offset,style,draw,draw);
+    scrollbar(f, a, height, offset, style, draw, draw);
 }

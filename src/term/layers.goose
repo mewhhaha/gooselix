@@ -93,31 +93,31 @@ fn put_picker(layers: Layers&, e: const Editor&) {
     layers.targets.append(e.targets);
     layers.candidates.append(e.candidates);
     layer.table = e.table;
-    put(layers,e.choices);
-    put(layers,e.filtered);
-    put(layers,e.choice_data);
-    put(layers,e.query);
-    put(layers,e.picker_pattern);
-    put(layers,e.picker_fields);
-    put(layers,e.picker_path);
-    put(layers,e.picker_root);
-    put(layers,e.preview);
-    put(layers,e.preview_name);
+    put(layers, e.choices);
+    put(layers, e.filtered);
+    put(layers, e.choice_data);
+    put(layers, e.query);
+    put(layers, e.picker_pattern);
+    put(layers, e.picker_fields);
+    put(layers, e.picker_path);
+    put(layers, e.picker_root);
+    put(layers, e.preview);
+    put(layers, e.preview_name);
 }
 
 fn take_picker(layers: Layers&, e: Editor&) {
     let layer = layers.items[layers.items.len-1];
     layers.items.pop_n(1);
-    take(layers,e.preview_name);
-    take(layers,e.preview);
-    take(layers,e.picker_root);
-    take(layers,e.picker_path);
-    take(layers,e.picker_fields);
-    take(layers,e.picker_pattern);
-    take(layers,e.query);
-    take(layers,e.choice_data);
-    take(layers,e.filtered);
-    take(layers,e.choices);
+    take(layers, e.preview_name);
+    take(layers, e.preview);
+    take(layers, e.picker_root);
+    take(layers, e.picker_path);
+    take(layers, e.picker_fields);
+    take(layers, e.picker_pattern);
+    take(layers, e.query);
+    take(layers, e.choice_data);
+    take(layers, e.filtered);
+    take(layers, e.choices);
     e.table = layer.table;
     e.picker = layer.picker;
     e.picker_count = layer.count;
@@ -170,8 +170,8 @@ fn put_prompt(layers: Layers&, e: const Editor&) {
     layer.selections = layers.selections.len;
     layers.items.push(layer);
     layers.selections.append(e.prompt_ranges);
-    put(layers,e.prompt_label);
-    put(layers,e.prompt);
+    put(layers, e.prompt_label);
+    put(layers, e.prompt);
 }
 
 fn take_prompt(layers: Layers&, e: Editor&) {
@@ -179,9 +179,9 @@ fn take_prompt(layers: Layers&, e: Editor&) {
     layers.items.pop_n(1);
     var text: u8[>..] = [];
     var title: u8[>..] = [];
-    take(layers,text);
-    take(layers,title);
-    start_prompt(e,layer.prompt);
+    take(layers, text);
+    take(layers, title);
+    start_prompt(e, layer.prompt);
     e.prompt_label.clear();
     e.prompt_label.append(title);
     e.prompt.append(text);
@@ -203,8 +203,8 @@ fn take_prompt(layers: Layers&, e: Editor&) {
 // the old one.
 fn cover_picker(e: Editor&) {
     if !picking(e) { return; }
-    put_picker(beneath,e);
-    svc::put_menu(svc::beneath,svc::spare_menu);
+    put_picker(beneath, e);
+    svc::put_menu(svc::beneath, svc::spare_menu);
     pick::cancel_preview();
     pick::cancel_filter();
     e.picker_busy = false;
@@ -214,7 +214,7 @@ fn cover_picker(e: Editor&) {
 
 fn cover_prompt(e: Editor&) {
     if !prompting(e) { return; }
-    put_prompt(beneath,e);
+    put_prompt(beneath, e);
     cancel_regex_preview(e);
     e.prompt_kind = Prompt.None;
 }
@@ -224,15 +224,15 @@ fn uncover(e: Editor&) {
     if beneath.items.len == 0 || picking(e) { return; }
     let last = beneath.items[beneath.items.len-1];
     if prompting(e) && !last.over_prompt { return; }
-    if last.prompt != Prompt.None { take_prompt(beneath,e); return; }
-    take_picker(beneath,e);
+    if last.prompt != Prompt.None { take_prompt(beneath, e); return; }
+    take_picker(beneath, e);
     svc::take_menu(svc::beneath);
     if e.service_dialog { return; }
     pick::cancel_filter();
     let choice = e.choice;
     let busy = e.picker_busy;
     if lists_files(e) { e.picker_path.clear(); }
-    publish_rows(e,true);
+    publish_rows(e, true);
     e.choice = choice;
     e.picker_busy = e.picker_busy || busy;
 }
@@ -241,18 +241,18 @@ fn uncover(e: Editor&) {
 fn lower_layer(e: Editor&) -> bool {
     if beneath.items.len == 0 || beneath.items[beneath.items.len-1].prompt != Prompt.None { return false; }
     lowered_prompt = beneath.items[beneath.items.len-1].over_prompt;
-    put_picker(lifted,e);
-    svc::put_menu(svc::lifted,svc::menu);
-    take_picker(beneath,e);
+    put_picker(lifted, e);
+    svc::put_menu(svc::lifted, svc::menu);
+    take_picker(beneath, e);
     svc::take_menu(svc::beneath);
     true
 }
 
 fn raise_layer(e: Editor&) {
-    put_picker(beneath,e);
+    put_picker(beneath, e);
     beneath.items[beneath.items.len-1].over_prompt = lowered_prompt;
-    svc::put_menu(svc::beneath,svc::menu);
-    take_picker(lifted,e);
+    svc::put_menu(svc::beneath, svc::menu);
+    take_picker(lifted, e);
     svc::take_menu(svc::lifted);
 }
 

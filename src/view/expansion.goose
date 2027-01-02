@@ -64,7 +64,7 @@ fn expand_variable(e: const editor::Editor&, name: const u8[:], out: u8[>..]&, e
 
 fn expand_register(e: const editor::Editor&, name: const u8[:], out: u8[>..]&, err: u8[>..]&) -> bool {
     if name.len == 0 { err.append("Missing register name"); return false; }
-    let ch,end = hx::decode_char(name,0);
+    let ch, end = hx::decode_char(name, 0);
     if end != name.len {
         err.append("Invalid register ");
         err.push(96);
@@ -74,8 +74,8 @@ fn expand_register(e: const editor::Editor&, name: const u8[:], out: u8[>..]&, e
         return false;
     }
     var values = reg::Values {};
-    editor::read_register(e,ch,values);
-    reg::join(values,"",out);
+    editor::read_register(e, ch, values);
+    reg::join(values, "", out);
     return true;
 }
 
@@ -89,15 +89,15 @@ fn expand_unicode(content: const u8[:], out: u8[>..]&, err: u8[>..]&) -> bool {
         if ch > 0x10FFFF { break; }
     }
     if start == content.len || ch < 0 || ch > 0x10FFFF || (ch >= 0xD800 && ch <= 0xDFFF) {
-        format(err,"could not interpret '",content,"' as a Unicode character code");
+        format(err, "could not interpret '", content, "' as a Unicode character code");
         return false;
     }
-    push_utf8(out,ch);
+    push_utf8(out, ch);
     return true;
 }
 
 fn run_expansion(e: const editor::Editor&, command: const u8[:], out: u8[>..]&, err: u8[>..]&) -> bool {
-    if contains(command,0) || !string_list::usable(e.config.shell) || !string_list::usable(e.config.shell_args) {
+    if contains(command, 0) || !string_list::usable(e.config.shell) || !string_list::usable(e.config.shell_args) {
         err.append("Failed to start shell: nul byte found in provided data");
         return false;
     }
@@ -107,10 +107,10 @@ fn run_expansion(e: const editor::Editor&, command: const u8[:], out: u8[>..]&, 
     args.push(0);
     var result: u8[>..] = [];
     var errors: u8[>..] = [];
-    let status = proc::run(e.config.shell,args,e.cwd,"",result,errors,proc::Mode.Shell);
+    let status = proc::run(e.config.shell, args, e.cwd, "", result, errors, proc::Mode.Shell);
     if status < 0 {
         if status == -27 { err.append("Shell output exceeds size limit"); }
-        else { err.append("Failed to start shell: "); path::os_error(err,status); }
+        else { err.append("Failed to start shell: "); path::os_error(err, status); }
         return false;
     }
     // A nonzero exit status still supplies its stdout. Strip exactly one
@@ -120,7 +120,7 @@ fn run_expansion(e: const editor::Editor&, command: const u8[:], out: u8[>..]&, 
         if result.len > 0 && result[result.len - 1] == '\r' { result.pop_n(1); }
     }
     let first = out.len;
-    if encoding::append_lossy_checked(result,out) { return true; }
+    if encoding::append_lossy_checked(result, out) { return true; }
     out.pop_n(out.len-first);
     err.append("Shell output exceeds size limit");
     return false;
@@ -128,9 +128,9 @@ fn run_expansion(e: const editor::Editor&, command: const u8[:], out: u8[>..]&, 
 
 fn expand_atom(e: const editor::Editor&, kind: TokenKind, value: const u8[:],
                out: u8[>..]&, err: u8[>..]&) -> bool {
-    if kind == TokenKind.Variable { return expand_variable(e,value,out,err); }
-    if kind == TokenKind.Unicode { return expand_unicode(value,out,err); }
-    if kind == TokenKind.Register { return expand_register(e,value,out,err); }
+    if kind == TokenKind.Variable { return expand_variable(e, value, out, err); }
+    if kind == TokenKind.Unicode { return expand_unicode(value, out, err); }
+    if kind == TokenKind.Register { return expand_register(e, value, out, err); }
     out.append(value);
     return true;
 }
@@ -161,7 +161,7 @@ fn expand(e: const editor::Editor&, text: const u8[:], out: u8[>..]&, err: u8[>.
             content.append(out[frame.output..]);
             out.pop_n(out.len - frame.output);
             source.pop_n(source.len - frame.start);
-            if !run_expansion(e,content,out,err) { return false; }
+            if !run_expansion(e, content, out, err) { return false; }
             frame = stack.pop();
             continue;
         }
@@ -172,7 +172,7 @@ fn expand(e: const editor::Editor&, text: const u8[:], out: u8[>..]&, err: u8[>.
             continue;
         }
         content.clear();
-        let token = percent_token(source[..frame.end],p,true,content,err);
+        let token = percent_token(source[..frame.end], p, true, content, err);
         if token.kind == TokenKind.Invalid { return false; }
         frame.pos = p;
         if token.kind == TokenKind.Shell {
@@ -180,20 +180,20 @@ fn expand(e: const editor::Editor&, text: const u8[:], out: u8[>..]&, err: u8[>.
             let start = source.len;
             source.append(content);
             frame = Frame { start: start, pos: start, end: source.len, output: out.len };
-        } else if !expand_atom(e,token.kind,content,out,err) { return false; }
+        } else if !expand_atom(e, token.kind, content, out, err) { return false; }
     }
     return true;
 }
 
 fn expand_token(e: const editor::Editor&, kind: TokenKind, value: const u8[:],
                 out: u8[>..]&, err: u8[>..]&) -> bool {
-    if kind == TokenKind.Expand { return expand(e,value,out,err); }
+    if kind == TokenKind.Expand { return expand(e, value, out, err); }
     if kind == TokenKind.Shell {
         var command: u8[>..] = [];
-        if !expand(e,value,command,err) { return false; }
-        return run_expansion(e,command,out,err);
+        if !expand(e, value, command, err) { return false; }
+        return run_expansion(e, command, out, err);
     }
-    return expand_atom(e,kind,value,out,err);
+    return expand_atom(e, kind, value, out, err);
 }
 
 fn parse(e: const editor::Editor&, line: const u8[:], arguments: reg::Values&, err: u8[>..]&,
@@ -203,15 +203,15 @@ fn parse(e: const editor::Editor&, line: const u8[:], arguments: reg::Values&, e
     var value: u8[>..] = [];
     while pos < line.len {
         let raw = raw_after >= 0 && arguments.items.len >= raw_after;
-        let token = next_token(line,pos,raw,true,content,err);
+        let token = next_token(line, pos, raw, true, content, err);
         if token.kind == TokenKind.End { break; }
         value.clear();
-        if token.kind == TokenKind.Invalid || !expand_token(e,token.kind,content,value,err) { return false; }
-        reg::add(arguments,value);
+        if token.kind == TokenKind.Invalid || !expand_token(e, token.kind, content, value, err) { return false; }
+        reg::add(arguments, value);
     }
     return true;
 }
 
 fn parse(e: const editor::Editor&, line: const u8[:], arguments: reg::Values&, err: u8[>..]&) -> bool {
-    return parse(e,line,arguments,err,-1);
+    return parse(e, line, arguments, err, -1);
 }

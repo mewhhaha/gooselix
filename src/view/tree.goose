@@ -111,7 +111,7 @@ fn recalculate(t: Tree&, refresh: ViewRefresh = ViewRefresh.Ensure) {
 
 // Editor::_refresh after a new theme or configuration.
 fn refresh_views(t: Tree&) {
-    for &node,id in t.nodes { if is_view(t,id) { node.vp.refresh = ViewRefresh.Ensure; } }
+    for &node, id in t.nodes { if is_view(t, id) { node.vp.refresh = ViewRefresh.Ensure; } }
 }
 
 fn resize(t: Tree&, r: Rect) {
@@ -189,8 +189,8 @@ fn view_at(t: const Tree&, x: i64, y: i64) -> i64 {
     }
     // View::text_pos_at_screen_coords accepts the right edge. A split
     // separator belongs to the pane immediately to its left.
-    if inside(t.area,x,y) {
-        for n,id in t.nodes {
+    if inside(t.area, x, y) {
+        for n, id in t.nodes {
             if n.view && x == right(n.area) && y >= n.area.y && y < bottom(n.area) { return id; }
         }
     }
@@ -231,7 +231,7 @@ fn transpose(t: Tree&) {
     if t.count == 0 { return; }
     let parent = t.nodes[t.focus].parent;
     t.nodes[parent].vertical = !t.nodes[parent].vertical;
-    recalculate(t,ViewRefresh.Preserve);
+    recalculate(t, ViewRefresh.Preserve);
 }
 
 fn swap_views(t: Tree&, target: i64) {
@@ -251,5 +251,5 @@ fn swap_views(t: Tree&, target: i64) {
         attach(t, target, a.parent, a.prev);
         attach(t, focus, b.parent, b.prev);
     }
-    recalculate(t,ViewRefresh.Preserve);
+    recalculate(t, ViewRefresh.Preserve);
 }

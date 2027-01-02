@@ -24,8 +24,8 @@ fn measure_marker(text: const u8[:], tab: i64) -> MarkerWidth {
     var first = -1;
     var skip = 0;
     while p < text.len && text[p] != '\n' && text[p] != '\r' {
-        let after = hx::next_grapheme(text,p,true);
-        let width = hx::grapheme_width(text,p,col,tab,after);
+        let after = hx::next_grapheme(text, p, true);
+        let width = hx::grapheme_width(text, p, col, tab, after);
         if first < 0 && text[p] == '\t' { first = col; skip = width; }
         col += width;
         p = after;
@@ -49,7 +49,7 @@ fn prepare_marker(opts: Options&, text: const u8[:], language: i64 = -1) {
             return;
         }
     }
-    opts.long_marker = measure_marker(text,opts.tab_width);
+    opts.long_marker = measure_marker(text, opts.tab_width);
     measurements[updated] = MarkerMeasurement {
         language: language, revision: revision, tab: opts.tab_width, width: opts.long_marker
     };
@@ -57,13 +57,13 @@ fn prepare_marker(opts: Options&, text: const u8[:], language: i64 = -1) {
 }
 
 fn global_marker(opts: Options&, data: const u8[:]) {
-    if layout_size(opts.layout,LAYOUT_MARKER) > 0 {
-        prepare_marker(opts,layout_value(opts.layout,data,LAYOUT_MARKER,""));
+    if layout_size(opts.layout, LAYOUT_MARKER) > 0 {
+        prepare_marker(opts, layout_value(opts.layout, data, LAYOUT_MARKER, ""));
     }
 }
 
 fn indicator_text(opts: const Options&, data: const u8[:]) -> const u8[:] {
     if opts.long_marker.fixed < 0 { return opts.wrap_indicator; }
     if opts.marker_language >= 0 { return syntax::language(opts.marker_language).wrap_indicator; }
-    layout_value(opts.layout,data,LAYOUT_MARKER,"")
+    layout_value(opts.layout, data, LAYOUT_MARKER, "")
 }

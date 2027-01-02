@@ -23,14 +23,14 @@ fn begin_group(c: Config&, name: const u8[:], value: json::WireNode?, group: i64
         c.clipboard_data.clear();
         return true;
     }
-    if starts_with(name,"clipboard-provider.custom.") {
+    if starts_with(name, "clipboard-provider.custom.") {
         let index = clipboard::action_index(name[26..]);
         if group < 0 || index < 0 { return false; }
         c.clipboard.args[index] = clipboard::Span {};
         return true;
     }
-    if name == "buffer-picker" && !sequence && !json::member(value,"start-position") { return false; }
-    config::reset_group(c,name)
+    if name == "buffer-picker" && !sequence && !json::member(value, "start-position") { return false; }
+    config::reset_group(c, name)
 }
 
 fn elements(value: json::WireNode?) -> i64 {
@@ -45,29 +45,29 @@ fn elements(value: json::WireNode?) -> i64 {
 fn complete_sequence(name: const u8[:], value: json::WireNode?, err: u8[>..]&) -> bool {
     let provider = "clipboard-provider.custom";
     let required = if name == provider { "CommandProvider with 4 elements" }
-                   else if starts_with(name,provider) { "Command with 2 elements" }
+                   else if starts_with(name, provider) { "Command with 2 elements" }
                    else if name == "buffer-picker" { "BufferPickerConfig with 1 element" } else { "" };
     let count = elements(value);
     if required.len == 0 || count >= (if name == provider { 4 } else { 1 }) { return true; }
-    format(err,"invalid length ",count,", expected struct ",required);
+    format(err, "invalid length ", count, ", expected struct ", required);
     false
 }
 
 // serde reports an absent field after it has decoded the present ones.
 fn complete_group(name: const u8[:], value: json::WireNode?, sequence: bool, err: u8[>..]&) -> bool {
-    if sequence { return complete_sequence(name,value,err); }
+    if sequence { return complete_sequence(name, value, err); }
     let fields = if name == "clipboard-provider.custom" { "yank paste" }
-                 else if starts_with(name,"clipboard-provider.custom.") { "command" } else { "" };
+                 else if starts_with(name, "clipboard-provider.custom.") { "command" } else { "" };
     if fields.len == 0 { return true; }
-    for field in split(fields,' ') {
-        if !json::member(value,field) { format(err,"missing field \x60",field,"\x60"); return false; }
+    for field in split(fields, ' ') {
+        if !json::member(value, field) { format(err, "missing field \x60", field, "\x60"); return false; }
     }
     true
 }
 
 recursive fn write_setting(c: Config&, name: const u8[:], value: json::WireNode?,
                            err: u8[>..]&, depth: i64 = 0, from_toml: bool = false) -> bool {
-    if decode_setting(c,name,value,err,depth,from_toml) { return true; }
+    if decode_setting(c, name, value, err, depth, from_toml) { return true; }
     config::locate_error(name);
     false
 }
@@ -79,7 +79,7 @@ recursive fn decode_setting(c: Config&, name: const u8[:], value: json::WireNode
     let row = tui::setting_row(name);
     let setting = row.setting;
     if value.val == json::WireValue.Null {
-        if config::reset_wrap(c,setting) { return true; }
+        if config::reset_wrap(c, setting) { return true; }
         if name == "terminal" {
             c.has_terminal = false;
             c.terminal_command.clear();
@@ -102,7 +102,7 @@ recursive fn decode_setting(c: Config&, name: const u8[:], value: json::WireNode
             _ => {},
         }
         if name == "clipboard-provider.custom.yank-primary" || name == "clipboard-provider.custom.paste-primary" {
-            let i = if ends_with(name,"yank-primary") { 2 } else { 3 };
+            let i = if ends_with(name, "yank-primary") { 2 } else { 3 };
             c.clipboard.commands[i] = clipboard::Span {};
             c.clipboard.args[i] = clipboard::Span {};
             return true;
@@ -114,11 +114,11 @@ recursive fn decode_setting(c: Config&, name: const u8[:], value: json::WireNode
         if list.len > 0 && config::field_type(name) != "DiagnosticFilter" {
             let item .= value.first;
             if setting == tui::Setting.ClipboardProvider && item && item.key == "custom" && !item.next {
-                return write_setting(c,"clipboard-provider.custom",item,err,depth+1,from_toml);
+                return write_setting(c, "clipboard-provider.custom", item, err, depth+1, from_toml);
             }
-            let text,ok = serde::unit_variant(value,list,err,from_toml);
+            let text, ok = serde::unit_variant(value, list, err, from_toml);
             if !ok { return false; }
-            return config::set(c,setting,text);
+            return config::set(c, setting, text);
         }
         if setting == tui::Setting.AutoPairs {
             c.pairs.clear();
@@ -126,8 +126,8 @@ recursive fn decode_setting(c: Config&, name: const u8[:], value: json::WireNode
             var item .= value.first;
             while item {
                 let v = rpc::text(item);
-                if item.key.len == 0 || v.len == 0 || hx::next_char(item.key,0) != item.key.len ||
-                   hx::next_char(v,0) != v.len { return false; }
+                if item.key.len == 0 || v.len == 0 || hx::next_char(item.key, 0) != item.key.len ||
+                   hx::next_char(v, 0) != v.len { return false; }
                 c.pairs.append(item.key);
                 c.pairs.append(v);
                 item .= item.next;
@@ -141,23 +141,23 @@ recursive fn decode_setting(c: Config&, name: const u8[:], value: json::WireNode
     let sequence = rpc::array(value) && name != "gutters";
     let group = if object || sequence { config::group_index(name) } else { -1 };
     if object || (sequence && group >= 0) {
-        if !begin_group(c,name,value,group,sequence) { return false; }
+        if !begin_group(c, name, value, group, sequence) { return false; }
         var item .= value.first;
         var child: u8[..512] = "";
         var i = 0;
         while item {
-            let key = if sequence { config::member_at(config::GROUPS[group].fields,i) } else { item.key };
+            let key = if sequence { config::member_at(config::GROUPS[group].fields, i) } else { item.key };
             if sequence && key.len == 0 {
-                format(err,"invalid length ",elements(value),", expected fewer elements in array");
+                format(err, "invalid length ", elements(value), ", expected fewer elements in array");
                 return false;
             }
-            if !sequence && config::ignored_member(group,name,key) { item .= item.next; continue; }
-            if !config::check_member(group,name,key,err) { return false; }
-            if key.len == 0 || name.len+key.len+1 >= child.cap || contains(key,'.') { return false; }
+            if !sequence && config::ignored_member(group, name, key) { item .= item.next; continue; }
+            if !config::check_member(group, name, key, err) { return false; }
+            if key.len == 0 || name.len+key.len+1 >= child.cap || contains(key, '.') { return false; }
             child.clear();
-            format(child,name,".",key);
-            if !write_setting(c,child,item,err,depth+1,from_toml) {
-                config::setting_error(child,item,err,from_toml);
+            format(child, name, ".", key);
+            if !write_setting(c, child, item, err, depth+1, from_toml) {
+                config::setting_error(child, item, err, from_toml);
                 // A positional field has no key to name.
                 if sequence { config::invalid_setting.clear(); }
                 return false;
@@ -165,21 +165,21 @@ recursive fn decode_setting(c: Config&, name: const u8[:], value: json::WireNode
             i += 1;
             item .= item.next;
         }
-        return complete_group(name,value,sequence,err);
+        return complete_group(name, value, sequence, err);
     }
-    let s,is_text = json::as_string(value);
-    if starts_with(name,"auto-pairs.") {
-        return is_text && update_pair(c,name[11..],s);
+    let s, is_text = json::as_string(value);
+    if starts_with(name, "auto-pairs.") {
+        return is_text && update_pair(c, name[11..], s);
     }
     if is_text != row.text { return false; }
     var raw: u8[>..] = [];
     if config::array_option(setting) {
-        if !config::setting_array(name,value,raw,err,from_toml) { return false; }
+        if !config::setting_array(name, value, raw, err, from_toml) { return false; }
     } else if is_text { raw.append(s); }
-    else { rpc::value(raw,value); }
+    else { rpc::value(raw, value); }
     if name == "auto-save" || name == "gutters" {
-        if !config::reset_group(c,name) { return false; }
+        if !config::reset_group(c, name) { return false; }
     }
     if setting == tui::Setting.AutoPairs { c.pairs.clear(); c.pairs.append("default"); }
-    config::set(c,setting,raw)
+    config::set(c, setting, raw)
 }

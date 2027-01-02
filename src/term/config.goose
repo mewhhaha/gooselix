@@ -24,16 +24,16 @@ const MAX_DELAY_MS: i64 = 4611686018427;
 fn unsigned(c: editor::Config&, setting: tui::Setting, target: i64&, access: tui::Access, value: const u8[:], out: u8[>..]&, limit: i64) -> bool {
     let large .= c.large_numbers;
     var slot = -1;
-    for &entry,i in large { if entry.setting == setting { slot = i; break; } }
+    for &entry, i in large { if entry.setting == setting { slot = i; break; } }
     match access {
         Get => {
-            if slot >= 0 { format_uint(out,large[slot].number); }
+            if slot >= 0 { format_uint(out, large[slot].number); }
             else if target < 0 { out.append("null"); }
-            else { format(out,target); }
+            else { format(out, target); }
         },
         Set => {
             let missing = setting == tui::Setting.FilePickerMaxDepth && value == "null";
-            let n,ok = parse_uint(value);
+            let n, ok = parse_uint(value);
             if !missing && !ok { return false; }
             if slot >= 0 {
                 large[slot] = large[large.len-1];
@@ -59,10 +59,10 @@ fn text_field(target: u8[>..]&, access: tui::Access, value: const u8[:], out: u8
 
 fn arguments(target: u8[>..]&, access: tui::Access, value: const u8[:], out: u8[>..]&) -> bool {
     match access {
-        Get => { string_list::write(target,out); },
+        Get => { string_list::write(target, out); },
         Set => {
             var args: u8[>..] = [];
-            if !string_list::read(value,args) { return false; }
+            if !string_list::read(value, args) { return false; }
             target.clear();
             target.append(args);
         },
@@ -72,10 +72,10 @@ fn arguments(target: u8[>..]&, access: tui::Access, value: const u8[:], out: u8[
 
 fn register(target: i64&, access: tui::Access, value: const u8[:], out: u8[>..]&) -> bool {
     match access {
-        Get => { push_utf8(out,target); },
+        Get => { push_utf8(out, target); },
         Set => {
-            if value.len == 0 || hx::next_char(value,0) != value.len { return false; }
-            target = hx::char_at(value,0);
+            if value.len == 0 || hx::next_char(value, 0) != value.len { return false; }
+            target = hx::char_at(value, 0);
         },
     }
     true
@@ -86,11 +86,11 @@ fn shell(c: editor::Config&, access: tui::Access, value: const u8[:], out: u8[>.
     if access == tui::Access.Get {
         if c.shell_present { words.append(c.shell); words.push(0); }
         words.append(c.shell_args);
-        return arguments(words,access,value,out);
+        return arguments(words, access, value, out);
     }
-    if !arguments(words,access,value,out) { return false; }
+    if !arguments(words, access, value, out) { return false; }
     c.shell_present = words.len > 0;
-    let program,rest,_ = split_once(words,0);
+    let program, rest, _ = split_once(words, 0);
     c.shell.clear(); c.shell.append(program);
     c.shell_args.clear(); c.shell_args.append(rest);
     true
@@ -111,7 +111,7 @@ fn hint_limit(c: editor::Config&, access: tui::Access, value: const u8[:], out: 
         Get => { if c.hint_limit == 0 { out.append("null"); return true; } },
         Set => { if value == "null" { c.hint_limit = 0; return true; } },
     }
-    tui::integer(c.hint_limit,access,value,out,1,255)
+    tui::integer(c.hint_limit, access, value, out, 1, 255)
 }
 
 // A missing optional value differs from an explicit value equal to its
@@ -138,7 +138,7 @@ fn reset_wrap(c: editor::Config&, setting: tui::Setting) -> bool {
         SoftWrapWrapAtTextWidth => { c.view.wrap_at_text_width = v.wrap_at_text_width; },
         SoftWrapWrapIndicator => {
             c.view.wrap_indicator = v.wrap_indicator;
-            tui::replace_layout(c.view.layout,c.layout_bytes,tui::LAYOUT_MARKER,"");
+            tui::replace_layout(c.view.layout, c.layout_bytes, tui::LAYOUT_MARKER, "");
         },
         SoftWrapEnable => { c.view.soft_wrap = v.soft_wrap; },
         _ => { return false; },
@@ -148,13 +148,13 @@ fn reset_wrap(c: editor::Config&, setting: tui::Setting) -> bool {
 }
 
 fn get(c: editor::Config&, setting: tui::Setting, out: u8[>..]&) -> bool {
-    if wrap_bit(setting) != 0 && !wrap_is_set(c,setting) { out.append("null"); return true; }
-    option(c,setting,tui::Access.Get,"",out)
+    if wrap_bit(setting) != 0 && !wrap_is_set(c, setting) { out.append("null"); return true; }
+    option(c, setting, tui::Access.Get, "", out)
 }
 
 fn set(c: editor::Config&, setting: tui::Setting, value: const u8[:]) -> bool {
     var ignored: u8[>..] = [];
-    if !option(c,setting,tui::Access.Set,value,ignored) { return false; }
+    if !option(c, setting, tui::Access.Set, value, ignored) { return false; }
     c.wrap_set |= wrap_bit(setting);
     match setting {
         TerminalCommand, TerminalArgs => { c.has_terminal = true; },
@@ -173,45 +173,45 @@ fn set(c: editor::Config&, setting: tui::Setting, value: const u8[:]) -> bool {
 fn option(c: editor::Config&, setting: tui::Setting, access: tui::Access, value: const u8[:], out: u8[>..]&) -> bool {
     let v .= c.view;
     match setting {
-        AtomicSave => tui::flag(c.atomic_save,access,value,out),
-        AutoCompletion => tui::flag(c.auto_completion,access,value,out),
-        AutoFormat => tui::flag(c.auto_format,access,value,out),
-        AutoInfo => tui::flag(c.auto_info,access,value,out),
-        AutoPairs => tui::flag(c.auto_pairs,access,value,out),
-        AutoSaveAfterDelayEnable => tui::flag(c.save_after_delay,access,value,out),
-        AutoSaveAfterDelayTimeout => unsigned(c,setting,c.save_timeout,access,value,out,MAX_DELAY_MS),
-        AutoSaveFocusLost => tui::flag(c.auto_save,access,value,out),
-        BufferPickerStartPosition => tui::choice(c.buffer_previous,START_POSITIONS,access,value,out),
-        ClipboardArgs of => clipboard::arguments_option(c.clipboard,c.clipboard_data,of.at,access,value,out),
-        ClipboardCommand of => clipboard::command_option(c.clipboard,c.clipboard_data,of.at,access,value,out),
-        ClipboardProvider => clipboard::provider_option(c.clipboard,access,value,out),
-        CompletionReplace => tui::flag(c.completion_replace,access,value,out),
-        CompletionTimeout => unsigned(c,setting,c.completion_timeout,access,value,out,MAX_DELAY_MS),
-        CompletionTriggerLen => tui::integer(c.trigger_len,access,value,out,0,255),
-        ContinueComments => tui::flag(c.continue_comments,access,value,out),
-        CursorSmearDuration => unsigned(c,setting,v.smear_duration,access,value,out,MAX_SIZE),
-        DefaultLineEnding => tui::choice(c.line_ending,LINE_ENDINGS,access,value,out),
-        DefaultYankRegister => register(c.yank_register,access,value,out),
-        EditorConfig => tui::flag(c.editor_config,access,value,out),
-        FileExplorerFlattenDirs => tui::flag(c.explorer_flatten_dirs,access,value,out),
-        FileExplorerFollowSymlinks => tui::flag(c.explorer_follow_symlinks,access,value,out),
-        FileExplorerGitExclude => tui::flag(c.explorer_git_exclude,access,value,out),
-        FileExplorerGitGlobal => tui::flag(c.explorer_git_global,access,value,out),
-        FileExplorerGitIgnore => tui::flag(c.explorer_git_ignore,access,value,out),
-        FileExplorerHidden => tui::flag(c.explorer_hidden,access,value,out),
-        FileExplorerIgnore => tui::flag(c.explorer_ignore,access,value,out),
-        FileExplorerParents => tui::flag(c.explorer_parents,access,value,out),
-        FilePickerDeduplicateLinks => tui::flag(c.deduplicate_links,access,value,out),
-        FilePickerFollowSymlinks => tui::flag(c.follow_symlinks,access,value,out),
-        FilePickerGitExclude => tui::flag(c.git_exclude,access,value,out),
-        FilePickerGitGlobal => tui::flag(c.git_global,access,value,out),
-        FilePickerGitIgnore => tui::flag(c.git_ignore,access,value,out),
-        FilePickerHidden => tui::flag(c.hidden,access,value,out),
-        FilePickerIgnore => tui::flag(c.ignore,access,value,out),
-        FilePickerMaxDepth => unsigned(c,setting,c.max_depth,access,value,out,MAX_SIZE),
-        FilePickerParents => tui::flag(c.parents,access,value,out),
-        GuttersLineNumbersMinWidth => unsigned(c,setting,v.min_line_width,access,value,out,MAX_SIZE),
-        IdleTimeout => unsigned(c,setting,c.idle_timeout,access,value,out,MAX_DELAY_MS),
+        AtomicSave => tui::flag(c.atomic_save, access, value, out),
+        AutoCompletion => tui::flag(c.auto_completion, access, value, out),
+        AutoFormat => tui::flag(c.auto_format, access, value, out),
+        AutoInfo => tui::flag(c.auto_info, access, value, out),
+        AutoPairs => tui::flag(c.auto_pairs, access, value, out),
+        AutoSaveAfterDelayEnable => tui::flag(c.save_after_delay, access, value, out),
+        AutoSaveAfterDelayTimeout => unsigned(c, setting, c.save_timeout, access, value, out, MAX_DELAY_MS),
+        AutoSaveFocusLost => tui::flag(c.auto_save, access, value, out),
+        BufferPickerStartPosition => tui::choice(c.buffer_previous, START_POSITIONS, access, value, out),
+        ClipboardArgs of => clipboard::arguments_option(c.clipboard, c.clipboard_data, of.at, access, value, out),
+        ClipboardCommand of => clipboard::command_option(c.clipboard, c.clipboard_data, of.at, access, value, out),
+        ClipboardProvider => clipboard::provider_option(c.clipboard, access, value, out),
+        CompletionReplace => tui::flag(c.completion_replace, access, value, out),
+        CompletionTimeout => unsigned(c, setting, c.completion_timeout, access, value, out, MAX_DELAY_MS),
+        CompletionTriggerLen => tui::integer(c.trigger_len, access, value, out, 0, 255),
+        ContinueComments => tui::flag(c.continue_comments, access, value, out),
+        CursorSmearDuration => unsigned(c, setting, v.smear_duration, access, value, out, MAX_SIZE),
+        DefaultLineEnding => tui::choice(c.line_ending, LINE_ENDINGS, access, value, out),
+        DefaultYankRegister => register(c.yank_register, access, value, out),
+        EditorConfig => tui::flag(c.editor_config, access, value, out),
+        FileExplorerFlattenDirs => tui::flag(c.explorer_flatten_dirs, access, value, out),
+        FileExplorerFollowSymlinks => tui::flag(c.explorer_follow_symlinks, access, value, out),
+        FileExplorerGitExclude => tui::flag(c.explorer_git_exclude, access, value, out),
+        FileExplorerGitGlobal => tui::flag(c.explorer_git_global, access, value, out),
+        FileExplorerGitIgnore => tui::flag(c.explorer_git_ignore, access, value, out),
+        FileExplorerHidden => tui::flag(c.explorer_hidden, access, value, out),
+        FileExplorerIgnore => tui::flag(c.explorer_ignore, access, value, out),
+        FileExplorerParents => tui::flag(c.explorer_parents, access, value, out),
+        FilePickerDeduplicateLinks => tui::flag(c.deduplicate_links, access, value, out),
+        FilePickerFollowSymlinks => tui::flag(c.follow_symlinks, access, value, out),
+        FilePickerGitExclude => tui::flag(c.git_exclude, access, value, out),
+        FilePickerGitGlobal => tui::flag(c.git_global, access, value, out),
+        FilePickerGitIgnore => tui::flag(c.git_ignore, access, value, out),
+        FilePickerHidden => tui::flag(c.hidden, access, value, out),
+        FilePickerIgnore => tui::flag(c.ignore, access, value, out),
+        FilePickerMaxDepth => unsigned(c, setting, c.max_depth, access, value, out, MAX_SIZE),
+        FilePickerParents => tui::flag(c.parents, access, value, out),
+        GuttersLineNumbersMinWidth => unsigned(c, setting, v.min_line_width, access, value, out, MAX_SIZE),
+        IdleTimeout => unsigned(c, setting, c.idle_timeout, access, value, out, MAX_DELAY_MS),
         IndentHeuristic => {
             match access {
                 Get => { out.append(c.indent_heuristic); },
@@ -223,8 +223,9 @@ fn option(c: editor::Config&, setting: tui::Setting, access: tui::Access, value:
             }
             return true;
         },
-        InlineDiagnosticsMaxDiagnostics => unsigned(c,setting,v.diagnostics.max_diagnostics,access,value,out,MAX_SIZE),
-        InsertFinalNewline => tui::flag(c.insert_final_newline,access,value,out),
+        InlineDiagnosticsMaxDiagnostics => unsigned(c, setting, v.diagnostics.max_diagnostics, access, value, out,
+                                                    MAX_SIZE),
+        InsertFinalNewline => tui::flag(c.insert_final_newline, access, value, out),
         JumpLabelAlphabet => {
             match access {
                 Get => { out.append(c.labels); },
@@ -236,40 +237,40 @@ fn option(c: editor::Config&, setting: tui::Setting, access: tui::Access, value:
             }
             return true;
         },
-        LspAutoDocumentHighlight => tui::flag(c.auto_highlight,access,value,out),
-        LspAutoSignatureHelp => tui::flag(c.auto_signature_help,access,value,out),
-        LspDisplayInlayHints => tui::flag(c.display_hints,access,value,out),
-        LspDisplayMessages => tui::flag(c.display_messages,access,value,out),
-        LspDisplayProgressMessages => tui::flag(c.display_progress,access,value,out),
-        LspDisplaySignatureHelpDocs => tui::flag(c.display_signature_docs,access,value,out),
-        LspEnable => tui::flag(c.lsp,access,value,out),
-        LspGotoReferenceIncludeDeclaration => tui::flag(c.include_declaration,access,value,out),
-        LspInlayHintsLengthLimit => hint_limit(c,access,value,out),
-        LspSnippets => tui::flag(c.snippets,access,value,out),
-        MiddleClickPaste => tui::flag(c.middle_click_paste,access,value,out),
-        Mouse => tui::flag(c.mouse,access,value,out),
-        MouseYankRegister => register(c.mouse_yank,access,value,out),
-        PathCompletion => tui::flag(c.path_completion,access,value,out),
-        PreviewCompletionInsert => tui::flag(c.preview_completion,access,value,out),
-        ScrollLines => tui::integer(c.scroll_lines,access,value,out,-9223372036854775807-1,9223372036854775807),
-        Scrolloff => unsigned(c,setting,v.scrolloff,access,value,out,MAX_SIZE),
-        SearchSmartCase => tui::flag(c.smart_case,access,value,out),
-        SearchWrapAround => tui::flag(c.wrap_search,access,value,out),
-        Shell => shell(c,access,value,out),
-        SmartTabEnable => tui::flag(c.tab_smart,access,value,out),
-        SmartTabSupersedeMenu => tui::flag(c.tab_supersede,access,value,out),
-        TerminalArgs => arguments(c.terminal_args,access,value,out),
-        TerminalCommand => text_field(c.terminal_command,access,value,out),
-        TextWidth => unsigned(c,setting,c.text_width,access,value,out,MAX_SIZE),
-        TrimFinalNewlines => tui::flag(c.trim_final,access,value,out),
-        TrimTrailingWhitespace => tui::flag(c.trim_trailing,access,value,out),
-        WordCompletionEnable => tui::flag(c.word_completion,access,value,out),
-        WordCompletionTriggerLength => tui::integer(c.word_trigger,access,value,out,1,255),
-        WorkspaceLspRoots => arguments(c.workspace_roots,access,value,out),
-        WorkspaceTrustLevel => tui::choice(c.trust_level,TRUST_LEVELS,access,value,out),
-        WorkspaceTrustPrompt => tui::flag(c.trust_prompt,access,value,out),
-        WorkspaceTrustTrusted => arguments(c.trusted,access,value,out),
-        _ => tui::view_option(v,c.layout_bytes,setting,access,value,out),
+        LspAutoDocumentHighlight => tui::flag(c.auto_highlight, access, value, out),
+        LspAutoSignatureHelp => tui::flag(c.auto_signature_help, access, value, out),
+        LspDisplayInlayHints => tui::flag(c.display_hints, access, value, out),
+        LspDisplayMessages => tui::flag(c.display_messages, access, value, out),
+        LspDisplayProgressMessages => tui::flag(c.display_progress, access, value, out),
+        LspDisplaySignatureHelpDocs => tui::flag(c.display_signature_docs, access, value, out),
+        LspEnable => tui::flag(c.lsp, access, value, out),
+        LspGotoReferenceIncludeDeclaration => tui::flag(c.include_declaration, access, value, out),
+        LspInlayHintsLengthLimit => hint_limit(c, access, value, out),
+        LspSnippets => tui::flag(c.snippets, access, value, out),
+        MiddleClickPaste => tui::flag(c.middle_click_paste, access, value, out),
+        Mouse => tui::flag(c.mouse, access, value, out),
+        MouseYankRegister => register(c.mouse_yank, access, value, out),
+        PathCompletion => tui::flag(c.path_completion, access, value, out),
+        PreviewCompletionInsert => tui::flag(c.preview_completion, access, value, out),
+        ScrollLines => tui::integer(c.scroll_lines, access, value, out, -9223372036854775807-1, 9223372036854775807),
+        Scrolloff => unsigned(c, setting, v.scrolloff, access, value, out, MAX_SIZE),
+        SearchSmartCase => tui::flag(c.smart_case, access, value, out),
+        SearchWrapAround => tui::flag(c.wrap_search, access, value, out),
+        Shell => shell(c, access, value, out),
+        SmartTabEnable => tui::flag(c.tab_smart, access, value, out),
+        SmartTabSupersedeMenu => tui::flag(c.tab_supersede, access, value, out),
+        TerminalArgs => arguments(c.terminal_args, access, value, out),
+        TerminalCommand => text_field(c.terminal_command, access, value, out),
+        TextWidth => unsigned(c, setting, c.text_width, access, value, out, MAX_SIZE),
+        TrimFinalNewlines => tui::flag(c.trim_final, access, value, out),
+        TrimTrailingWhitespace => tui::flag(c.trim_trailing, access, value, out),
+        WordCompletionEnable => tui::flag(c.word_completion, access, value, out),
+        WordCompletionTriggerLength => tui::integer(c.word_trigger, access, value, out, 1, 255),
+        WorkspaceLspRoots => arguments(c.workspace_roots, access, value, out),
+        WorkspaceTrustLevel => tui::choice(c.trust_level, TRUST_LEVELS, access, value, out),
+        WorkspaceTrustPrompt => tui::flag(c.trust_prompt, access, value, out),
+        WorkspaceTrustTrusted => arguments(c.trusted, access, value, out),
+        _ => tui::view_option(v, c.layout_bytes, setting, access, value, out),
     }
 }
 
@@ -294,11 +295,11 @@ fn reset_group(c: editor::Config&, name: const u8[:]) -> bool {
     var found = false;
     for row in tui::SETTINGS {
         let key = row.name;
-        if key.len <= name.len || key[name.len] != '.' || !starts_with(key,name) { continue; }
+        if key.len <= name.len || key[name.len] != '.' || !starts_with(key, name) { continue; }
         found = true;
-        if reset_wrap(c,row.setting) { continue; }
+        if reset_wrap(c, row.setting) { continue; }
         raw.clear();
-        if !get(defaults,row.setting,raw) || !set(c,row.setting,raw) { return false; }
+        if !get(defaults, row.setting, raw) || !set(c, row.setting, raw) { return false; }
     }
     return found;
 }
@@ -313,7 +314,7 @@ fn paths(c: editor::Config&, config: const u8[:], log: const u8[:], config_given
     else { user_dir(c.config_file); c.config_file.append("/config.toml"); }
     if log_given { c.log_file.append(log); }
     else {
-        let _ = path::base_dir("XDG_CACHE_HOME",".cache",c.log_file);
+        let _ = path::base_dir("XDG_CACHE_HOME", ".cache", c.log_file);
         c.log_file.append("/helix/gooselix.log");
     }
 }
@@ -326,15 +327,15 @@ fn copy_paths(c: editor::Config&, src: const editor::Config&) {
 // Publish a validated configuration only after both config files parsed.
 // Root structures own their arrays, so copy the variable-length fields.
 fn install(c: editor::Config&, src: const editor::Config&) {
-    copy_settings(c,src);
-    clipboard::install(c.clipboard,c.clipboard_data);
+    copy_settings(c, src);
+    clipboard::install(c.clipboard, c.clipboard_data);
 }
 
 fn copy_settings(c: editor::Config&, src: const editor::Config&) {
     c.view = src.view;
     c.layout_bytes.clear(); c.layout_bytes.append(src.layout_bytes);
     c.theme.clear(); c.theme.append(src.theme);
-    copy_paths(c,src);
+    copy_paths(c, src);
     c.bindings.clear(); c.bindings.append(src.bindings);
     c.steps.clear(); c.steps.append(src.steps);
     c.commands.clear(); c.commands.append(src.commands);

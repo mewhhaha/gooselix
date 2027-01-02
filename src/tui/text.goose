@@ -11,8 +11,8 @@ fn text_width(text: const u8[:], column: i64 = 0, tab_width: i64 = 4,
     var width = 0;
     while p < text.len && width < limit {
         if text[p] == '\n' || text[p] == '\r' { break; }
-        let after = hx::next_grapheme(text,p,true);
-        width += hx::grapheme_width(text, p, column+width, tab_width,after);
+        let after = hx::next_grapheme(text, p, true);
+        width += hx::grapheme_width(text, p, column+width, tab_width, after);
         p = after;
     }
     width
@@ -24,8 +24,8 @@ fn span_width(text: const u8[:]) -> i64 {
     var p = 0;
     var width = 0;
     while p < text.len {
-        let after = hx::next_grapheme(text,p,true);
-        width += hx::unicode_span_width(text,p,after);
+        let after = hx::next_grapheme(text, p, true);
+        width += hx::unicode_span_width(text, p, after);
         p = after;
     }
     width
@@ -39,21 +39,21 @@ fn set_string(f: Frame&, x: i64, y: i64, text: const u8[:], limit: i64, style: S
     var col = 0;
     while p < text.len && col < room {
         if !unicode_width && (text[p] == '\n' || text[p] == '\r') { break; }
-        let end = hx::next_grapheme(text,p,true);
+        let end = hx::next_grapheme(text, p, true);
         // Plain status spans use UnicodeWidthStr directly. Tabs, line
         // endings and isolated combining marks produce no terminal cell.
-        let width = if unicode_width { hx::unicode_span_width(text,p,end) }
-                    else { hx::grapheme_width(text,p,col,4,end) };
+        let width = if unicode_width { hx::unicode_span_width(text, p, end) }
+                    else { hx::grapheme_width(text, p, col, 4, end) };
         if width == 0 { p = end; continue; }
         if col + width > room { break; }
         if text[p] == '\t' {
             for j in width {
-                let paint = if overlay { patch(cell_at(f,x+col+j,y).style,style) } else { style };
-                put(f,x+col+j,y," ",1,paint);
+                let paint = if overlay { patch(cell_at(f, x+col+j, y).style, style) } else { style };
+                put(f, x+col+j, y, " ", 1, paint);
             }
         } else {
-            let paint = if overlay { patch(cell_at(f,x+col,y).style,style) } else { style };
-            put(f,x+col,y,text[p..end],width,paint);
+            let paint = if overlay { patch(cell_at(f, x+col, y).style, style) } else { style };
+            put(f, x+col, y, text[p..end], width, paint);
         }
         p = end;
         col += width;

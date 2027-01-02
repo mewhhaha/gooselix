@@ -14,7 +14,7 @@ import term.commands.command;
 
 fn lookup(mode: editor::Mode, prefix: const u8[:], key: const u8[:]) -> i64 {
     var fallback = -1;
-    for &b,i in BINDINGS {
+    for &b, i in BINDINGS {
         if b.key != key || b.prefix != prefix { continue; }
         if b.mode == mode { return i; }
         if mode == editor::Mode.Select && b.mode == editor::Mode.Normal { fallback = i; }
@@ -38,28 +38,28 @@ fn replaced(config: const editor::Config&, mode: editor::Mode, path: const u8[:]
         if !b.replaces || b.mode != mode { continue; }
         var rest = path;
         if b.prefix.len > 0 {
-            if !starts_with(rest,b.prefix) || rest.len == b.prefix.len { continue; }
+            if !starts_with(rest, b.prefix) || rest.len == b.prefix.len { continue; }
             rest = rest[b.prefix.len+1..];
         }
-        if starts_with(rest,b.key) && (rest.len == b.key.len || rest[b.key.len] == ' ') { return true; }
+        if starts_with(rest, b.key) && (rest.len == b.key.len || rest[b.key.len] == ' ') { return true; }
     }
     false
 }
 
 fn lookup(config: const editor::Config&, mode: editor::Mode, prefix: const u8[:], key: const u8[:]) -> i64 {
-    if replaced(config,mode,prefix) { return -1; }
-    lookup(mode,prefix,key)
+    if replaced(config, mode, prefix) { return -1; }
+    lookup(mode, prefix, key)
 }
 
 // True if the key does something after the prefix, or begins a longer one.
 fn bound(config: const editor::Config&, mode: editor::Mode, prefix: const u8[:], key: const u8[:]) -> bool {
-    override_index(config,mode,prefix,key) >= 0 || lookup(config,mode,prefix,key) >= 0
+    override_index(config, mode, prefix, key) >= 0 || lookup(config, mode, prefix, key) >= 0
 }
 
 // The command that a default binding runs, unless the user bound the key.
 fn default_command(config: const editor::Config&, mode: editor::Mode, key: const u8[:]) -> Command, bool {
-    if override_index(config,mode,"",key) >= 0 { return Command.NoOp, false; }
-    let index = lookup(mode,"",key);
+    if override_index(config, mode, "", key) >= 0 { return Command.NoOp, false; }
+    let index = lookup(mode, "", key);
     if index < 0 { return Command.NoOp, false; }
     return BINDINGS[index].command, true;
 }
@@ -78,9 +78,9 @@ root struct Bound {
 
 fn find_binding(config: const editor::Config&, mode: editor::Mode, prefix: const u8[:], key: const u8[:],
                 out: Bound&) -> bool {
-    let custom = override_index(config,mode,prefix,key);
+    let custom = override_index(config, mode, prefix, key);
     if custom < 0 {
-        let index = lookup(config,mode,prefix,key);
+        let index = lookup(config, mode, prefix, key);
         if index < 0 { return false; }
         out.action = default_action(index);
         out.sticky = BINDINGS[index].sticky;
@@ -90,7 +90,7 @@ fn find_binding(config: const editor::Config&, mode: editor::Mode, prefix: const
     let item .= config.bindings[custom];
     out.action = item.action;
     for step in config.steps[item.first..item.end] {
-        let text = step_text(config,step);
+        let text = step_text(config, step);
         let first = out.text.len;
         out.text.append(text);
         out.steps.push(match step {
@@ -101,7 +101,7 @@ fn find_binding(config: const editor::Config&, mode: editor::Mode, prefix: const
     }
     // Merging two trie nodes preserves the default node's sticky flag.
     if item.action == Action.Prefix && !item.replaces {
-        let parent = lookup(config,mode,prefix,key);
+        let parent = lookup(config, mode, prefix, key);
         out.sticky = parent >= 0 && BINDINGS[parent].sticky;
     }
     true
@@ -116,7 +116,7 @@ fn step_text(config: const editor::Config&, step: Step) -> const u8[:] {
 }
 
 fn add_step(config: editor::Config&, text: const u8[:]) -> bool {
-    if starts_with(text,":") || starts_with(text,"@") {
+    if starts_with(text, ":") || starts_with(text, "@") {
         let first = config.commands.len;
         config.commands.append(text[1..]);
         let end = config.commands.len;
@@ -133,12 +133,12 @@ fn add_step(config: editor::Config&, text: const u8[:]) -> bool {
 fn bind(config: editor::Config&, mode: editor::Mode, prefix: const u8[:], key: const u8[:],
         action: const u8[:]) -> bool {
     if prefix.len > 192 || key.len > 64 || key.len == 0 { return false; }
-    let previous = override_index(config,mode,prefix,key);
+    let previous = override_index(config, mode, prefix, key);
     let replaces = action.len == 0 && previous >= 0 &&
                    (config.bindings[previous].replaces || config.bindings[previous].action != Action.Prefix);
     let first = config.steps.len;
-    for text in split(action,0) { if text.len > 0 && !add_step(config,text) { return false; } }
-    let kind = if action.len == 0 { Action.Prefix } else if contains(action,0) { Action.Sequence } else { Action.Single };
+    for text in split(action, 0) { if text.len > 0 && !add_step(config, text) { return false; } }
+    let kind = if action.len == 0 { Action.Prefix } else if contains(action, 0) { Action.Sequence } else { Action.Single };
     let b .= config.bindings.push(editor::Mapping {
         mode: mode, action: kind, first: first, end: config.steps.len, replaces: replaces, ..
     });
@@ -148,7 +148,7 @@ fn bind(config: editor::Config&, mode: editor::Mode, prefix: const u8[:], key: c
 }
 
 fn typed(name: const u8[:]) -> i64 {
-    for c,i in TYPABLE {
+    for c, i in TYPABLE {
         if name == c.name { return i; }
         if c.aliases.len != 0 {
             var start = 0;
@@ -164,7 +164,7 @@ fn typed(name: const u8[:]) -> i64 {
 }
 
 fn static_id(name: const u8[:]) -> i64 {
-    for c,i in COMMANDS { if c.name == name { return i; } }
+    for c, i in COMMANDS { if c.name == name { return i; } }
     return -1;
 }
 
@@ -193,7 +193,7 @@ fn character(key: const u8[:]) -> i64 {
 // KeyEvent::char returns the printable code independently of modifiers.
 // Only use this as a fallback after the keymap has had a chance to match.
 fn code(k: const u8[:]) -> const u8[:] {
-    var p = if starts_with(k,"Meta-") { 5 } else { 0 };
+    var p = if starts_with(k, "Meta-") { 5 } else { 0 };
     while p+2 < k.len && k[p+1] == '-' {
         let prefix = k[p];
         if prefix != 'C' && prefix != 'S' && prefix != 'A' && prefix != 'D' { break; }
@@ -213,14 +213,14 @@ fn printable(k: const u8[:]) -> i64 {
 fn parse_name(raw: const u8[:], out: u8[>..]&, err: u8[>..]&, extended: bool = false) -> bool {
     out.clear();
     if raw == "-" { out.push('-'); return true; }
-    let start = rfind(raw,"-")+1;
+    let start = rfind(raw, "-")+1;
     let token = raw[start..];
     let name = if extended { alias(token) } else { token };
     var func = 0;
-    if ends_with(raw,"--") {
+    if ends_with(raw, "--") {
         var end = raw.len;
         while end > 0 && raw[end-1] == '-' { end -= 1; }
-        format(err,"Key '-' cannot be used with modifiers, use '",raw[..end],"-minus' instead");
+        format(err, "Key '-' cannot be used with modifiers, use '", raw[..end], "-minus' instead");
         return false;
     }
     if name.len > 1 && name[0] == 'F' {
@@ -233,21 +233,21 @@ fn parse_name(raw: const u8[:], out: u8[>..]&, err: u8[>..]&, extended: bool = f
             n = n*10+b-'0';
             if n > 255 { err.append("number too large to fit in target type"); return false; }
         }
-        if n <= 0 || n > 24 { format(err,"Invalid function key '",n,"'"); return false; }
+        if n <= 0 || n > 24 { format(err, "Invalid function key '", n, "'"); return false; }
         func = n;
-    } else if name.len == 0 || (hx::next_char(name,0) != name.len && !contains(NAMED_CODES,name)) {
-        format(err,"Invalid key code '",token,"'");
+    } else if name.len == 0 || (hx::next_char(name, 0) != name.len && !contains(NAMED_CODES, name)) {
+        format(err, "Invalid key code '", token, "'");
         return false;
     }
     var flags = 0;
     var at = 0;
     while at < start {
-        let last = at+find(raw[at..],"-");
+        let last = at+find(raw[at..], "-");
         let mod = raw[at..last];
         let bit = if mod == "S" { 1 } else if mod == "A" { 2 } else if mod == "C" { 4 }
                   else if mod == "Meta" || mod == "Cmd" || mod == "Win" { 8 } else { 0 };
         if bit == 0 || (flags & bit) != 0 {
-            format(err,if bit == 0 { "Invalid" } else { "Repeated" }," key modifier '",mod,"-'");
+            format(err, if bit == 0 { "Invalid" } else { "Repeated" }, " key modifier '", mod, "-'");
             return false;
         }
         flags |= bit;
@@ -259,7 +259,7 @@ fn parse_name(raw: const u8[:], out: u8[>..]&, err: u8[>..]&, extended: bool = f
     if (flags & 4) != 0 { out.append("C-"); }
     if (flags & 1) != 0 && !upper { out.append("S-"); }
     if upper { out.push(name[0]-32); }
-    else if func > 0 { format(out,"F",func); }
+    else if func > 0 { format(out, "F", func); }
     else { out.append(alias(name)); }
     true
 }
@@ -270,9 +270,9 @@ fn parse_key(s: const u8[:], at: i64, key: u8[>..]&, err: u8[>..]&, extended: bo
     key.clear();
     if at < 0 || at >= s.len { return -1; }
     if s[at] == '<' {
-        let stop = find(s[at+1..],">");
+        let stop = find(s[at+1..], ">");
         if stop < 0 { err.append("'>' expected"); return -1; }
-        if !parse_name(s[at+1..at+1+stop],key,err,extended) {
+        if !parse_name(s[at+1..at+1+stop], key, err, extended) {
             // Helix checks all delimiters before decoding key names. Scan
             // the rest only on error to preserve that diagnostic order.
             var bracket = false;
@@ -289,20 +289,20 @@ fn parse_key(s: const u8[:], at: i64, key: u8[>..]&, err: u8[>..]&, extended: bo
         return at+stop+2;
     }
     if s[at] == '>' { err.append("Unmatched '>'"); return -1; }
-    let end = hx::next_char(s,at);
+    let end = hx::next_char(s, at);
     key.append(alias(s[at..end]));
     return end;
 }
 
 fn parse_macro(s: const u8[:], at: i64, key: u8[>..]&) -> i64 {
     var err: u8[>..] = [];
-    return parse_key(s,at,key,err,true);
+    return parse_key(s, at, key, err, true);
 }
 
 // Shift, when present, ends the modifier prefix produced by parse_name.
 // Leave Shift-tab and other named keys untouched.
 fn shift_index(key: const u8[:]) -> i64 {
-    let i = find(key,"S-");
+    let i = find(key, "S-");
     if i < 0 || printable(key) < 0 { return -1; }
     i
 }
@@ -312,13 +312,13 @@ fn encode(key: const u8[:], out: u8[>..]&, shifted: bool = false) {
     let base = code(key);
     let name = if base == "<" { "lt" } else if base == ">" { "gt" }
                else if base == "-" { "minus" } else { base };
-    if !shifted && base.len == key.len && hx::next_char(name,0) == name.len { out.append(name); return; }
+    if !shifted && base.len == key.len && hx::next_char(name, 0) == name.len { out.append(name); return; }
     out.push('<');
     let prefix = key[..key.len-base.len];
-    if starts_with(prefix,"Meta-") { out.append("Meta-"); }
-    if shifted || find(prefix,"S-") >= 0 { out.append("S-"); }
-    if find(prefix,"A-") >= 0 { out.append("A-"); }
-    if find(prefix,"C-") >= 0 { out.append("C-"); }
+    if starts_with(prefix, "Meta-") { out.append("Meta-"); }
+    if shifted || find(prefix, "S-") >= 0 { out.append("S-"); }
+    if find(prefix, "A-") >= 0 { out.append("A-"); }
+    if find(prefix, "C-") >= 0 { out.append("C-"); }
     out.append(name);
     out.push('>');
 }

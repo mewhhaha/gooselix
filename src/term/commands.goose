@@ -45,12 +45,12 @@ fn is_service_motion(command: svc::Command) -> bool {
 fn move_again(e: Editor&, command: keys::Command) {
     match command {
         Wait c => match c.waiting {
-            Find f => { find_motion(e,f.forward,f.till,f.extend,e.last_char,e.last_count); },
-            Textobject t => { select_object(e,e.last_char,t.around,e.last_count); },
+            Find f => { find_motion(e, f.forward, f.till, f.extend, e.last_char, e.last_count); },
+            Textobject t => { select_object(e, e.last_char, t.around, e.last_count); },
             _ => {},
         },
-        Move c => { move_motion(e,c.motion); },
-        Syntax c => { syntax_command(e,c.motion); },
+        Move c => { move_motion(e, c.motion); },
+        Syntax c => { syntax_command(e, c.motion); },
         _ => {},
     }
 }
@@ -68,7 +68,7 @@ fn repeat_motion(e: Editor&) {
     let motion = e.last_motion;
     match motion {
         NoOp => { return; },
-        Ask c => { request(e,Request.Repeat { c.command }); return; },
+        Ask c => { request(e, Request.Repeat { c.command }); return; },
         _ => {},
     }
     let times = count(e);
@@ -92,7 +92,7 @@ fn repeat_motion(e: Editor&) {
             primary = e.primary;
             depth = e.syntax_stack.len;
         }
-        move_again(e,motion);
+        move_again(e, motion);
         remaining -= 1;
         if remaining == 0 { break; }
         span += 1;
@@ -100,7 +100,7 @@ fn repeat_motion(e: Editor&) {
             if span == 1 { break; }
             // Syntax jumps remember every distinct step. Keep enough
             // complete final steps to replace the bounded jump list.
-            let tail = if is_syntax_jump(motion) { min(remaining,e.jumps[e.tree.focus].entries.cap) } else { 0 };
+            let tail = if is_syntax_jump(motion) { min(remaining, e.jumps[e.tree.focus].entries.cap) } else { 0 };
             remaining = tail+(remaining-tail)%span;
         }
         if span == power { span = 0; power *= 2; }
@@ -111,12 +111,12 @@ fn repeat_motion(e: Editor&) {
 fn insert_waited(e: Editor&, key: const u8[:]) {
     let n = count(e);
     if key == "ret" {
-        if n != 1 { fail(e,"inserting multiple newlines not yet supported"); return; }
+        if n != 1 { fail(e, "inserting multiple newlines not yet supported"); return; }
         insert_newline(e);
-    } else if key == "tab" { insert_tab(e,n); }
+    } else if key == "tab" { insert_tab(e, n); }
     else {
         let code = keys::printable(key);
-        if code >= 0 { insert_char(e,code,n); }
+        if code >= 0 { insert_char(e, code, n); }
     }
     // Restoring the previous mode is distinct from leaving append
     // via Escape, which also moves the end of each selection back.
@@ -134,16 +134,16 @@ fn waited_character(waiting: keys::Waiting, key: const u8[:]) -> i64 {
 // The source of copy_between_registers. Clipboard contents can change
 // before the destination key, so take them now.
 fn take_register(e: Editor&, name: i64) -> bool {
-    if !reg::exists(e.registers,name) {
+    if !reg::exists(e.registers, name) {
         var msg: u8[>..] = [];
         msg.append("register ");
-        push_utf8(msg,name);
+        push_utf8(msg, name);
         msg.append(" is empty");
-        fail(e,msg);
+        fail(e, msg);
         return false;
     }
     var values = reg::Values {};
-    read_register(e,name,values);
+    read_register(e, name, values);
     e.copy_data.clear();
     e.copy_data.append(values.data);
     e.copy_items.clear();
@@ -157,13 +157,14 @@ fn copy_register(e: Editor&, from: i64, to: i64) {
     values.items.append(e.copy_items);
     e.copy_data.clear();
     e.copy_items.clear();
-    if !write_register(e,to,values) { return; }
+    if !write_register(e, to, values) { return; }
     var msg: u8[>..] = [];
-    format(msg,"yanked ",values.items.len,if values.items.len == 1 { " value" } else { " values" }," from register ");
-    push_utf8(msg,from);
+    format(msg, "yanked ", values.items.len, if values.items.len == 1 { " value" } else { " values" },
+           " from register ");
+    push_utf8(msg, from);
     msg.append(" to ");
-    push_utf8(msg,to);
-    message(e,msg);
+    push_utf8(msg, to);
+    message(e, msg);
 }
 
 // Returns the first of two characters once the second one arrives.
@@ -183,10 +184,10 @@ fn character_callback(e: Editor&, key: const u8[:]) -> bool {
     let command: keys::Command = keys::Command.Wait { waiting };
     e.pending = keys::Waiting.None;
     match waiting {
-        InsertChar => { insert_waited(e,key); return false; },
+        InsertChar => { insert_waited(e, key); return false; },
         _ => {},
     }
-    let ch = waited_character(waiting,key);
+    let ch = waited_character(waiting, key);
     if ch < 0 {
         if waiting == keys::Waiting.ReplaceSurround && e.pending_ch >= 0 { let _ = restore_surround(e); }
         e.pending_ch = -1;
@@ -197,32 +198,32 @@ fn character_callback(e: Editor&, key: const u8[:]) -> bool {
     match waiting {
         None, InsertChar => {},
         Find f => {
-            find_motion(e,f.forward,f.till,f.extend,ch,count(e));
-            remember(e,command,ch);
+            find_motion(e, f.forward, f.till, f.extend, ch, count(e));
+            remember(e, command, ch);
         },
-        Replace => { replace_char(e,ch); },
+        Replace => { replace_char(e, ch); },
         SelectRegister => { e.count = 0; e.register = ch; return true; },
-        InsertRegister => { paste_register(e,ch,Paste.Cursor); },
+        InsertRegister => { paste_register(e, ch, Paste.Cursor); },
         CopyRegister => {
-            if e.pending_ch < 0 && !take_register(e,ch) { return false; }
-            let first = first_character(e,waiting,ch);
+            if e.pending_ch < 0 && !take_register(e, ch) { return false; }
+            let first = first_character(e, waiting, ch);
             if first < 0 { return true; }
-            copy_register(e,first,ch);
+            copy_register(e, first, ch);
         },
-        Surround => { add_surround(e,ch); },
+        Surround => { add_surround(e, ch); },
         ReplaceSurround => {
-            if e.pending_ch < 0 && !prepare_surround(e,ch,true) { return false; }
-            if first_character(e,waiting,ch) < 0 { return true; }
-            replace_surround(e,ch);
+            if e.pending_ch < 0 && !prepare_surround(e, ch, true) { return false; }
+            if first_character(e, waiting, ch) < 0 { return true; }
+            replace_surround(e, ch);
         },
-        DeleteSurround => { if prepare_surround(e,ch,false) { change_surround(e,"",""); } },
+        DeleteSurround => { if prepare_surround(e, ch, false) { change_surround(e, "", ""); } },
         Textobject t => {
             if ch == 'g' {
-                remember(e,keys::Command.Ask { svc::Command.SelectChange },ch);
-                request(e,Request.Ask { svc::Command.SelectChange });
+                remember(e, keys::Command.Ask { svc::Command.SelectChange }, ch);
+                request(e, Request.Ask { svc::Command.SelectChange });
             } else {
-                select_object(e,ch,t.around,count(e));
-                remember(e,command,ch);
+                select_object(e, ch, t.around, count(e));
+                remember(e, command, ch);
             }
         },
     }
@@ -236,7 +237,7 @@ fn wait_for_key(e: Editor&, waiting: keys::Waiting) {
     match waiting {
         InsertChar w => {
             e.pending_mode = e.mode;
-            insert_mode(e,w.append);
+            insert_mode(e, w.append);
         },
         _ => {},
     }
@@ -273,9 +274,9 @@ fn sets_selection(command: keys::Insert) -> bool {
 
 fn ask_service(e: Editor&, command: svc::Command) {
     let repeats = is_service_motion(command);
-    if repeats { remember(e,keys::Command.Ask { command },-1); }
+    if repeats { remember(e, keys::Command.Ask { command }, -1); }
     if command == svc::Command.PrepareRename { e.rename_register = e.register; }
-    request(e,Request.Ask { command });
+    request(e, Request.Ask { command });
     // Helix moves to the nearest diagnostic regardless of a count
     // on ]d or [d. A count on Alt-. still repeats that single move.
     match command {
@@ -297,33 +298,33 @@ fn execute(e: Editor&, command: keys::Command) {
         if !keeps_completion(command) { leave_completion(e); }
     }
     if command != keys::Command.NoOp && hxlog::enabled(hxlog::TRACE) {
-        hxlog::record(hxlog::TRACE,"helix_term::commands",keys::command_name(command));
+        hxlog::record(hxlog::TRACE, "helix_term::commands", keys::command_name(command));
     }
     match command {
         NoOp => {},
         Move c => {
-            move_motion(e,c.motion);
+            move_motion(e, c.motion);
             if e.mode == Mode.Insert { svc::refresh_signature(); }
-            match c.motion { Paragraph => { remember(e,command,-1); }, _ => {} }
+            match c.motion { Paragraph => { remember(e, command, -1); }, _ => {} }
         },
-        Scroll c => { scroll(e,c.scroll); },
-        Select c => { selection_command(e,c.selection); },
+        Scroll c => { scroll(e, c.scroll); },
+        Select c => { selection_command(e, c.selection); },
         Syntax c => {
-            syntax_command(e,c.motion);
-            if c.motion != keys::Syntax.MatchBrackets { remember(e,command,-1); }
+            syntax_command(e, c.motion);
+            if c.motion != keys::Syntax.MatchBrackets { remember(e, command, -1); }
         },
-        Wait c => { wait_for_key(e,c.waiting); },
+        Wait c => { wait_for_key(e, c.waiting); },
         Insert c => {
             if e.mode == Mode.Insert && sets_selection(c.insert) { svc::refresh_signature(); }
-            insert_command(e,c.insert);
+            insert_command(e, c.insert);
         },
-        Edit c => { edit_command(e,c.edit); },
-        Search c => { search_command(e,c.search); },
-        Prompt c => { start_prompt(e,c.prompt); },
-        Pick c => { open_picker(e,c.picker); },
-        Window c => { window_command(e,c.window); },
-        Ask c => { ask_service(e,c.command); },
-        JumpToWord c => { word_jump(e,c.extend); },
+        Edit c => { edit_command(e, c.edit); },
+        Search c => { search_command(e, c.search); },
+        Prompt c => { start_prompt(e, c.prompt); },
+        Pick c => { open_picker(e, c.picker); },
+        Window c => { window_command(e, c.window); },
+        Ask c => { ask_service(e, c.command); },
+        JumpToWord c => { word_jump(e, c.extend); },
         RepeatLastMotion => { repeat_motion(e); },
         RecordMacro => { record_macro(e); },
         ReplayMacro => { replay_macro(e); },
@@ -333,13 +334,13 @@ fn execute(e: Editor&, command: keys::Command) {
 
 fn execute(e: Editor&, binding: const keys::Bound&, step: keys::Step) {
     match step {
-        Command s => { execute(e,s.command); return; },
+        Command s => { execute(e, s.command); return; },
         _ => {},
     }
     if e.mode == Mode.Insert { e.insert_commands++; leave_completion(e); }
     match step {
-        Typed s => { typed(e,binding.text[s.first..s.end]); },
-        Macro s => { queue_macro(e,-2,binding.text[s.first..s.end],1); },
+        Typed s => { typed(e, binding.text[s.first..s.end]); },
+        Macro s => { queue_macro(e, -2, binding.text[s.first..s.end], 1); },
         Command => {},
     }
 }

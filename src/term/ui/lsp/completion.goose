@@ -10,8 +10,8 @@ fn completion_columns() -> i64[2] {
     // are unchanged. Only the matching local options affect the width.
     var columns = svc::local_columns;
     for &queue in svc::completion_queues {
-        columns[0] = max(columns[0],queue.widths.columns[0]);
-        columns[1] = max(columns[1],queue.widths.columns[1]);
+        columns[0] = max(columns[0], queue.widths.columns[0]);
+        columns[1] = max(columns[1], queue.widths.columns[1]);
     }
     columns
 }

@@ -92,71 +92,71 @@ fn terminfo_file(root: const u8[:], term: const u8[:], out: u8[>..]&) -> bool {
     let hex = "0123456789abcdef";
     for style in 2 {
         file.clear();
-        format(file,root,"/");
+        format(file, root, "/");
         if style == 0 { file.push(term[0]); }
         else { file.push(hex[term[0] >> 4]); file.push(hex[term[0] & 15]); }
-        format(file,"/",term);
+        format(file, "/", term);
         let meta = path::metadata(file);
         if !path::regular(meta) || meta.size > 1048576 { continue; }
         out.clear();
-        if path::load(file,out) && out.len >= 12 &&
-           (starts_with(out,"\x1a\x01") || starts_with(out,"\x1e\x02")) { return true; }
+        if path::load(file, out) && out.len >= 12 &&
+           (starts_with(out, "\x1a\x01") || starts_with(out, "\x1e\x02")) { return true; }
     }
     false
 }
 
 fn terminfo_data(out: u8[>..]&) -> bool {
     var term: u8[>..] = [];
-    if !env("TERM",term) || term.len == 0 || term.len > 255 || term[0] == '.' { return false; }
+    if !env("TERM", term) || term.len == 0 || term.len > 255 || term[0] == '.' { return false; }
     for c in term { if c < 33 || c > 126 || c == '/' { return false; } }
     var dir: u8[>..] = [];
-    if env("TERMINFO",dir) { if terminfo_file(dir,term,out) { return true; } }
-    else if env("HOME",dir) {
+    if env("TERMINFO", dir) { if terminfo_file(dir, term, out) { return true; } }
+    else if env("HOME", dir) {
         dir.append("/.terminfo");
-        if terminfo_file(dir,term,out) { return true; }
+        if terminfo_file(dir, term, out) { return true; }
     }
     dir.clear();
-    if env("TERMINFO_DIRS",dir) {
+    if env("TERMINFO_DIRS", dir) {
         var pos = 0;
         for i in dir.len+1 {
             if i == dir.len || dir[i] == ':' {
-                if terminfo_file(dir[pos..i],term,out) { return true; }
+                if terminfo_file(dir[pos..i], term, out) { return true; }
                 pos = i + 1;
             }
         }
     }
     dir.clear();
-    if env("PREFIX",dir) {
-        for root in ["/etc/terminfo","/lib/terminfo","/share/terminfo"] {
+    if env("PREFIX", dir) {
+        for root in ["/etc/terminfo", "/lib/terminfo", "/share/terminfo"] {
             var inside: u8[>..] = [];
-            format(inside,dir,root);
-            if terminfo_file(inside,term,out) { return true; }
+            format(inside, dir, root);
+            if terminfo_file(inside, term, out) { return true; }
         }
     }
-    for root in ["/etc/terminfo","/lib/terminfo","/usr/share/terminfo"] {
-        if terminfo_file(root,term,out) { return true; }
+    for root in ["/etc/terminfo", "/lib/terminfo", "/usr/share/terminfo"] {
+        if terminfo_file(root, term, out) { return true; }
     }
     false
 }
 
 fn detect_capabilities() {
     var data: u8[>..] = [];
-    if env("COLORTERM",data) && (data == "truecolor" || data == "24bit") { protocol.rgb = true; }
+    if env("COLORTERM", data) && (data == "truecolor" || data == "24bit") { protocol.rgb = true; }
     data.clear();
-    if env("WSL_DISTRO_NAME",data) { protocol.rgb = true; }
+    if env("WSL_DISTRO_NAME", data) { protocol.rgb = true; }
     data.clear();
-    if env("TERM_PROGRAM",data) && data == "WezTerm" { protocol.underlines = true; }
+    if env("TERM_PROGRAM", data) && data == "WezTerm" { protocol.underlines = true; }
     data.clear();
-    if env("VTE_VERSION",data) {
-        let version,ok = parse_int(data);
+    if env("VTE_VERSION", data) {
+        let version, ok = parse_int(data);
         if ok && version >= 5102 { protocol.underlines = true; }
     }
     data.clear();
-    protocol.dynamic_background = !env("TMUX",data);
+    protocol.dynamic_background = !env("TMUX", data);
     if terminfo_data(data) {
-        if find(data,"\0RGB\0") >= 0 || find(data,"\0Tc\0") >= 0 ||
-            (find(data,"\0setrgbf\0") >= 0 && find(data,"\0setrgbb\0") >= 0) { protocol.rgb = true; }
-        if find(data,"\0Smulx\0") >= 0 || find(data,"\0Su\0") >= 0 { protocol.underlines = true; }
+        if find(data, "\0RGB\0") >= 0 || find(data, "\0Tc\0") >= 0 ||
+            (find(data, "\0setrgbf\0") >= 0 && find(data, "\0setrgbb\0") >= 0) { protocol.rgb = true; }
+        if find(data, "\0Smulx\0") >= 0 || find(data, "\0Su\0") >= 0 { protocol.underlines = true; }
     }
 }
 
@@ -190,7 +190,7 @@ fn finish_probes() {
 fn private_report(body: const u8[:], last: u8) {
     if !protocol.active { return; }
     if last == 'u' && protocol.keyboard == KeyboardProtocol.Auto {
-        let flags,ok = parse_int(body);
+        let flags, ok = parse_int(body);
         if !ok || flags < 0 { return; }
         protocol.flags_reported = true;
         if protocol.flags_pending {
@@ -204,7 +204,7 @@ fn private_report(body: const u8[:], last: u8) {
             protocol.reread = true;
         }
         protocol.mode = mode;
-    } else if last == 'y' && starts_with(body,"2026;") {
+    } else if last == 'y' && starts_with(body, "2026;") {
         protocol.sync_reported = true;
         protocol.synchronized_output = body == "2026;1$" || body == "2026;2$";
     } else if last == 'c' && body.len > 0 {
@@ -218,7 +218,7 @@ fn private_report(body: const u8[:], last: u8) {
 // arbitrary escape sequences received on stdin.
 fn background_report(color: const u8[:]) {
     if !protocol.dynamic_background || protocol.original_background.len > 0 ||
-       !starts_with(color,"rgb:") || color.len > 18 { return; }
+       !starts_with(color, "rgb:") || color.len > 18 { return; }
     var digits = 0;
     var channels = 1;
     for c in color[4..] {
@@ -235,27 +235,27 @@ fn background_report(color: const u8[:]) {
 }
 
 fn graphic_report(s: const u8[:]) {
-    if !protocol.active || !starts_with(s,"1$r") || !ends_with(s,"m") { return; }
+    if !protocol.active || !starts_with(s, "1$r") || !ends_with(s, "m") { return; }
     let before = true_color();
     let before_ul = extended_underlines();
-    if find(s,"48;2;59;34;76") >= 0 || find(s,"48:2:59:34:76") >= 0 ||
-       find(s,"48:2::59:34:76") >= 0 { protocol.reported_rgb = true; }
-    if find(s,"58;2;59;34;76") >= 0 || find(s,"58:2:59:34:76") >= 0 ||
-       find(s,"58:2::59:34:76") >= 0 { protocol.underlines = true; }
+    if find(s, "48;2;59;34;76") >= 0 || find(s, "48:2:59:34:76") >= 0 ||
+       find(s, "48:2::59:34:76") >= 0 { protocol.reported_rgb = true; }
+    if find(s, "58;2;59;34;76") >= 0 || find(s, "58:2:59:34:76") >= 0 ||
+       find(s, "58:2::59:34:76") >= 0 { protocol.underlines = true; }
     if before != true_color() || before_ul != extended_underlines() { protocol.epoch += 1; }
 }
 
 // Only two control strings answer probes issued by this backend. Other
 // terminal replies are consumed by the input decoder and ignored here.
 fn string_report(bytes: const u8[:]) {
-    if starts_with(bytes,"\x1b]11;") { background_report(bytes[5..]); }
-    if starts_with(bytes,"\x1bP") { graphic_report(bytes[2..]); }
+    if starts_with(bytes, "\x1b]11;") { background_report(bytes[5..]); }
+    if starts_with(bytes, "\x1bP") { graphic_report(bytes[2..]); }
 }
 
 fn restore_background(out: u8[>..]&) {
     if protocol.background < 0 { return; }
     if protocol.original_background.len > 0 {
-        format(out,"\x1b]11;",protocol.original_background,"\x1b\\");
+        format(out, "\x1b]11;", protocol.original_background, "\x1b\\");
     } else { out.append("\x1b]111\x1b\\"); }
     protocol.background = -1;
 }

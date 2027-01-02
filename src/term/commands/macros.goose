@@ -13,15 +13,15 @@ fn record_key(e: Editor&, key: const u8[:], shifted: bool) -> bool {
     e.record_start = e.macro_keys.len;
     if key.len+8 > unix::document_limit()-e.record_start {
         var encoded: u8[>..] = [];
-        keys::encode(key,encoded,shifted);
+        keys::encode(key, encoded, shifted);
         if encoded.len > unix::document_limit()-e.record_start {
             e.recording = -1;
             e.macro_keys.clear();
-            fail(e,"Macro recording exceeds the size limit for this build");
+            fail(e, "Macro recording exceeds the size limit for this build");
             return false;
         }
         e.macro_keys.append(encoded);
-    } else { keys::encode(key,e.macro_keys,shifted); }
+    } else { keys::encode(key, e.macro_keys, shifted); }
     true
 }
 
@@ -31,20 +31,20 @@ fn record_macro(e: Editor&) {
         let name = e.recording;
         e.recording = -1;
         if e.record_start < e.macro_keys.len { e.macro_keys.pop_n(e.macro_keys.len-e.record_start); }
-        if !reg::set(e.registers,name,e.macro_keys) { fail(e,e.registers.error); return; }
+        if !reg::set(e.registers, name, e.macro_keys) { fail(e, e.registers.error); return; }
         msg.append("Recorded to register [");
-        push_utf8(msg,name);
+        push_utf8(msg, name);
     } else {
         // record_macro takes the command register. A later command
         // in the same binding therefore sees its default register.
-        e.recording = selected_register(e,'@');
+        e.recording = selected_register(e, '@');
         e.register = -1;
         e.macro_keys.clear();
         msg.append("Recording to register [");
-        push_utf8(msg,e.recording);
+        push_utf8(msg, e.recording);
     }
     msg.push(']');
-    message(e,msg);
+    message(e, msg);
 }
 
 // MappableCommand::Macro shares the @ guard with replay_macro. It
@@ -59,32 +59,32 @@ fn macro_active(e: Editor&, name: i64) -> bool {
             msg.append("Cannot execute macro because the [@] register is already playing a macro");
         } else if name >= 0 {
             msg.append("Cannot replay from register [");
-            push_utf8(msg,name);
+            push_utf8(msg, name);
             msg.append("] because already replaying from same register");
         } else { msg.append("Cannot replay a recursive key mapping"); }
-        fail(e,msg);
+        fail(e, msg);
         return true;
     }
     false
 }
 
 fn queue_macro(e: Editor&, name: i64, macro: const u8[:], n: i64) {
-    if macro_active(e,name) || (macro.len == 0 && name != -3) { return; }
+    if macro_active(e, name) || (macro.len == 0 && name != -3) { return; }
     // A nested macro may read the entire selection through the virtual
     // dot register even when the caller already owns that many bytes.
     if macro.len > unix::document_limit()-e.queued.len || e.replaying.len >= unix::document_limit()/48 {
-        fail(e,"Macro replay exceeds the size limit for this build");
+        fail(e, "Macro replay exceeds the size limit for this build");
         return;
     }
     var key: u8[>..] = [];
     var pos = 0;
     var error: u8[>..] = [];
     while pos < macro.len {
-        pos = keys::parse_key(macro,pos,key,error,name < 0);
+        pos = keys::parse_key(macro, pos, key, error, name < 0);
         if pos < 0 {
             var msg: u8[>..] = [];
-            format(msg,"Invalid macro: ",error);
-            fail(e,msg);
+            format(msg, "Invalid macro: ", error);
+            fail(e, msg);
             return;
         }
     }
@@ -106,19 +106,19 @@ fn queue_macro(e: Editor&, name: i64, macro: const u8[:], n: i64) {
 }
 
 fn replay_macro(e: Editor&) {
-    let name = selected_register(e,'@');
-    if macro_active(e,name) { return; }
+    let name = selected_register(e, '@');
+    if macro_active(e, name) { return; }
     var values = reg::Values {};
-    read_register(e,name,values);
+    read_register(e, name, values);
     if values.items.len != 1 {
         var msg: u8[>..] = [];
         msg.append("Register [");
-        push_utf8(msg,name);
+        push_utf8(msg, name);
         msg.append("] empty");
-        fail(e,msg);
+        fail(e, msg);
         return;
     }
-    queue_macro(e,name,reg::get(values,0),count(e));
+    queue_macro(e, name, reg::get(values, 0), count(e));
 }
 
 // A recorded single movement key can run as one counted motion when
@@ -130,7 +130,7 @@ enum MotionReplay { Other, Counted, UntilStable }
 fn motion_replay(e: const Editor&, key: const u8[:]) -> MotionReplay {
     if e.mode != Mode.Normal || e.prefix.len != 0 || e.pending != keys::Waiting.None ||
        picking(e) || prompting(e) || e.count > 0 { return MotionReplay.Other; }
-    let command,found = keys::default_command(e.config,Mode.Normal,key);
+    let command, found = keys::default_command(e.config, Mode.Normal, key);
     if !found { return MotionReplay.Other; }
     match command {
         Insert c => if c.insert == keys::Insert.NormalMode { MotionReplay.Counted } else { MotionReplay.Other },
@@ -175,20 +175,20 @@ fn next_replay(e: Editor&, key: u8[>..]&, check_stable: bool&) -> bool {
                 let _ = e.replaying.pop();
                 // Deferred callbacks own later slices in the same arena.
                 var end = 0;
-                for active in e.replaying { end = max(end,active.end); }
+                for active in e.replaying { end = max(end, active.end); }
                 e.queued.pop_n(e.queued.len-end);
             }
             continue;
         }
-        let next = keys::parse_macro(e.queued[..frame.end],frame.pos,key);
+        let next = keys::parse_macro(e.queued[..frame.end], frame.pos, key);
         if next < 0 {
             e.replaying.clear();
             e.queued.clear();
-            fail(e,"Invalid macro");
+            fail(e, "Invalid macro");
             return false;
         }
         if frame.name >= 0 && frame.remaining > 1 && frame.pos == frame.first && next == frame.end {
-            let strategy = motion_replay(e,key);
+            let strategy = motion_replay(e, key);
             if strategy == MotionReplay.Counted {
                 e.count = frame.remaining;
                 e.replaying[i].remaining = 1;

@@ -17,9 +17,9 @@ root struct ReverseKeymap {
 fn command_key(out: u8[>..]&, key: const u8[:]) {
     if key.len == 0 { return; }
     var name: u8[>..] = [];
-    let _ = tui::help_key(name,key);
-    if hx::next_grapheme(name,0,true) == name.len { out.append(name); }
-    else { format(out,"<",name,">"); }
+    let _ = tui::help_key(name, key);
+    if hx::next_grapheme(name, 0, true) == name.len { out.append(name); }
+    else { format(out, "<", name, ">"); }
 }
 
 // Some typable commands share a name with a static command, such as
@@ -34,7 +34,7 @@ fn palette_action(config: const editor::Config&, step: keys::Step) -> i64 {
     match step {
         Command s => if s.command == keys::Command.NoOp { -1 } else { keys::static_id(keys::command_name(s.command)) },
         Typed => {
-            let name,_,_ = cmdline::split_command(keys::step_text(config,step));
+            let name, _, _ = cmdline::split_command(keys::step_text(config, step));
             typed_action(keys::typed(name))
         },
         Macro => -1,
@@ -43,8 +43,8 @@ fn palette_action(config: const editor::Config&, step: keys::Step) -> i64 {
 
 fn palette_binding(map: ReverseKeymap&, prefix: const u8[:], key: const u8[:], action: i64) {
     let start = map.labels.len;
-    for part in split(prefix,' ') { command_key(map.labels,part); }
-    command_key(map.labels,key);
+    for part in split(prefix, ' ') { command_key(map.labels, part); }
+    command_key(map.labels, key);
     map.bindings.push(PaletteBinding { action: action, start: start, end: map.labels.len });
 }
 
@@ -52,22 +52,22 @@ fn palette_keys(mode: editor::Mode, config: const editor::Config&, map: ReverseK
     var pending: tui::MergedBinding[>..] = [];
     var children: tui::MergedBinding[>..] = [];
     var path: u8[>..] = [];
-    tui::merged_bindings(mode,"",config,children);
+    tui::merged_bindings(mode, "", config, children);
     for i in children.len { pending.push(children[children.len-1-i]); }
     while pending.len > 0 {
         let entry = pending.pop();
-        let prefix = tui::binding_prefix(entry,config);
-        let key = tui::binding_key(entry,config);
-        let action,step = tui::binding_action(entry,config);
+        let prefix = tui::binding_prefix(entry, config);
+        let key = tui::binding_key(entry, config);
+        let action, step = tui::binding_action(entry, config);
         if action != keys::Action.Prefix {
-            let id = if action == keys::Action.Single { palette_action(config,step) } else { -1 };
-            if id >= 0 { palette_binding(map,prefix,key,id); }
+            let id = if action == keys::Action.Single { palette_action(config, step) } else { -1 };
+            if id >= 0 { palette_binding(map, prefix, key, id); }
             continue;
         }
         path.clear();
-        if prefix.len > 0 { format(path,prefix," "); }
+        if prefix.len > 0 { format(path, prefix, " "); }
         path.append(key);
-        tui::merged_bindings(mode,path,config,children);
+        tui::merged_bindings(mode, path, config, children);
         for i in children.len { pending.push(children[children.len-1-i]); }
     }
 }
@@ -93,8 +93,8 @@ fn command_row(out: u8[>..]&, map: const ReverseKeymap&, id: i64, name: const u8
 
 fn command_rows(mode: editor::Mode, config: const editor::Config&, out: u8[>..]&) {
     var map = ReverseKeymap {};
-    palette_keys(mode,config,map);
+    palette_keys(mode, config, map);
     out.clear();
-    for item,i in keys::COMMANDS { command_row(out,map,i,item.name,item.doc,false); }
-    for item,i in keys::TYPABLE { command_row(out,map,typed_action(i),item.name,item.doc,true); }
+    for item, i in keys::COMMANDS { command_row(out, map, i, item.name, item.doc, false); }
+    for item, i in keys::TYPABLE { command_row(out, map, typed_action(i), item.name, item.doc, true); }
 }
