@@ -61,12 +61,12 @@ fn punctuator_length(text: const u8[:], at: i64) -> i64 {
 // of it without end.
 const MAX_TEXT = 1 << 27;
 
-fn make_room(u: Unit&, more: i64) { if more > MAX_TEXT-u.text.len { fail_at(u,Token {},"the scanner is too large"); } }
+fn make_room(u: Unit&, more: i64) { if more > MAX_TEXT-u.text.len { fail_at(u, Token {}, "the scanner is too large"); } }
 
 // Line continuations disappear here. The next line end makes up for the
 // lost line numbers.
 fn load_text(u: Unit&, text: const u8[:]) -> i64 {
-    make_room(u,text.len);
+    make_room(u, text.len);
     let at = u.text.len;
     var owed = 0;
     var i = 0;
@@ -102,7 +102,7 @@ fn skip_blanks(u: Unit&, file: File&) -> bool {
                 if text[at] == '\n' { file.line += 1; }
                 at += 1;
             }
-            at = min(at+2,file.past);
+            at = min(at+2, file.past);
         } else { break; }
     }
     file.at = at;
@@ -112,7 +112,7 @@ fn skip_blanks(u: Unit&, file: File&) -> bool {
 // The next raw token of a file, END at its end. Directives are not
 // recognized here.
 fn read_token(u: Unit&, file: File&, index: i64) -> Token {
-    let spaced = skip_blanks(u,file);
+    let spaced = skip_blanks(u, file);
     var token = Token { file: index as u16, at: file.at as i32, line: file.line as i32, .. };
     if spaced { token.flags |= AFTER_SPACE; }
     if file.starts_line { token.flags |= STARTS_LINE; file.starts_line = false; }
@@ -132,14 +132,14 @@ fn read_token(u: Unit&, file: File&, index: i64) -> Token {
         if past-first <= 2 && (text[past] == '"' || text[past] == '\'') &&
            (ch == 'L' || ch == 'u' || ch == 'U') && (past-first == 1 || text[first+1] == '8') {
             token.kind = if text[past] == '"' { STRING } else { CHARACTER };
-            past = literal_end(u,token,past);
-        } else { token.word = intern(u,first,past-first); }
+            past = literal_end(u, token, past);
+        } else { token.word = intern(u, first, past-first); }
     } else if ch == '"' || ch == '\'' {
         token.kind = if ch == '"' { STRING } else { CHARACTER };
-        past = literal_end(u,token,first);
+        past = literal_end(u, token, first);
     } else {
         token.kind = PUNCTUATION;
-        past = first+punctuator_length(text,first);
+        past = first+punctuator_length(text, first);
         for i in past-first { token.word |= (text[first+i] as i32) << (i*8); }
     }
     token.len = (past-first) as i32;
@@ -224,11 +224,11 @@ fn opening_quote(text: const u8[:]) -> i64 {
 }
 
 fn check_closed(u: Unit&, token: Token) {
-    let text = spelling(u,token);
+    let text = spelling(u, token);
     let quote = opening_quote(text);
     var at = quote+1;
     while at < text.len && text[at] != text[quote] { at += if text[at] == '\\' { 2 } else { 1 }; }
-    if at >= text.len { fail_at(u,token,"missing closing quote"); }
+    if at >= text.len { fail_at(u, token, "missing closing quote"); }
 }
 
 // Calls F(value, code point) for each unit between the quotes. A wide
@@ -241,22 +241,22 @@ fn each_unit<F>(text: const u8[:], wide: bool) {
         if body[at] == '\\' {
             at += 1;
             var universal = false;
-            let value = decode_escape(body,at,universal);
-            F(value,universal);
-        } else if wide { F(decode_character(body,at),false); }
-        else { F(body[at] as i64,false); at += 1; }
+            let value = decode_escape(body, at, universal);
+            F(value, universal);
+        } else if wide { F(decode_character(body, at), false); }
+        else { F(body[at] as i64, false); at += 1; }
     }
 }
 
 fn is_wide(text: const u8[:]) -> bool { text[0] == 'L' || text[0] == 'U' || (text[0] == 'u' && text[1] != '8') }
 
 fn character_value(u: Unit&, token: Token) -> i64 {
-    check_closed(u,token);
-    let text = spelling(u,token);
+    check_closed(u, token);
+    let text = spelling(u, token);
     let wide = is_wide(text);
     var result = 0;
     var units = 0;
-    each_unit(text,wide) { value, _ =>
+    each_unit(text, wide) { value, _ =>
         // Several characters in one constant combine as GCC does it.
         result = if units == 0 { value } else { result << 8 | (value & 255) };
         units += 1;

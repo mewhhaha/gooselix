@@ -80,9 +80,9 @@ fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd:
     if file.len == 0 {
         if owner < 0 || owner == scratch_owner() { return; }
         let existing = scratch_index(owner);
-        let id = open_scratch(owner,language,cwd,local,revision());
-        if !hx::same_text(stored(documents[id].text),text) {
-            if !store_snapshot(id,text,unix::document_limit(),existing >= 0) { release_document(id); }
+        let id = open_scratch(owner, language, cwd, local, revision());
+        if !hx::same_text(stored(documents[id].text), text) {
+            if !store_snapshot(id, text, unix::document_limit(), existing >= 0) { release_document(id); }
             else { documents[id].version = revision(); }
         }
         return;
@@ -100,7 +100,7 @@ fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd:
         let scratch = scratch_index(owner);
         index = new_document(file, cwd, language, user, revision(), local, servers, scratch);
         documents[index].number = if number < 0 { documents[index].version } else { number };
-        if !store_snapshot(index,text,unix::document_limit(),scratch >= 0) { closed(file); return; }
+        if !store_snapshot(index, text, unix::document_limit(), scratch >= 0) { closed(file); return; }
         ensure_git(index, encoding_name, local);
         bind_document(index, user);
         restore_diagnostics(index, text);
@@ -108,7 +108,7 @@ fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd:
     }
     ensure_git(index, encoding_name, local);
     let doc = documents[index];
-    if !hx::same_text(stored(doc.text),text) || (number >= 0 && number != doc.number) {
+    if !hx::same_text(stored(doc.text), text) || (number >= 0 && number != doc.number) {
         vcs::update_document(documents[index].git.diff, rpc::now(), false);
         map_document_diagnostics(file, stored(doc.text), text);
         let version = revision();
@@ -120,7 +120,7 @@ fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd:
             schedule_pull(c.client, c.wire, index, 250, true);
             schedule_details(c.client, c.wire, index, 250);
         }
-        if !store_snapshot(index,text,unix::document_limit(),true) { closed(file); return; }
+        if !store_snapshot(index, text, unix::document_limit(), true) { closed(file); return; }
         documents[index].version = version;
     }
     if reconfiguring || stored(documents[index].language) != language { change_language(index, language, text); }
@@ -190,13 +190,13 @@ fn sync(file: const u8[:], given: const u8[:], language: const u8[:], cwd: const
         let policy = policy_changed(index, trusted, servers_allowed);
         if policy { closed(file, true); } else { change_directory(index, cwd); }
     } else {
-        if tracks_words(word_document()) { track_edit(word_document(),text); }
+        if tracks_words(word_document()) { track_edit(word_document(), text); }
         if annotated(buffer.path) {
             if edit_steps.len > 0 { mapped = map_steps(buffer.path); }
             else {
                 // Only comparing the texts needs the old one.
                 let old = if current_changes.len > 0 { "" } else { snapshot_text() };
-                mapped = map_diagnostic_bytes(buffer.path,old,text,current_changes);
+                mapped = map_diagnostic_bytes(buffer.path, old, text, current_changes);
             }
         }
     }
@@ -220,14 +220,14 @@ fn sync(file: const u8[:], given: const u8[:], language: const u8[:], cwd: const
                 lsp::language_config(cwd, file, trusted, user);
                 let scratch = scratch_index(owner);
                 foreground = new_document(file, cwd, language, user, buffer.version, trusted, servers_allowed, scratch);
-                if scratch >= 0 && !hx::same_text(stored(documents[scratch].text),text) {
-                    track_words(scratch,stored(documents[scratch].text),text);
+                if scratch >= 0 && !hx::same_text(stored(documents[scratch].text), text) {
+                    track_words(scratch, stored(documents[scratch].text), text);
                 }
             } else {
                 let doc = documents[foreground];
-                if (number < 0 || number == doc.number) && hx::same_text(stored(doc.text),text) { buffer.version = doc.version; }
+                if (number < 0 || number == doc.number) && hx::same_text(stored(doc.text), text) { buffer.version = doc.version; }
                 else {
-                    track_words(foreground,stored(doc.text),text);
+                    track_words(foreground, stored(doc.text), text);
                     map_document_diagnostics(file, stored(doc.text), text);
                 }
             }
@@ -244,9 +244,9 @@ fn sync(file: const u8[:], given: const u8[:], language: const u8[:], cwd: const
             documents[foreground].text = TextSpan {};
         } else if owner >= 0 {
             let existing = scratch_index(owner);
-            active_scratch = open_scratch(owner,language,cwd,trusted,buffer.version);
+            active_scratch = open_scratch(owner, language, cwd, trusted, buffer.version);
             let snapshot = documents[active_scratch].text;
-            if existing >= 0 && !hx::same_text(stored(snapshot),text) { track_words(active_scratch,stored(snapshot),text); }
+            if existing >= 0 && !hx::same_text(stored(snapshot), text) { track_words(active_scratch, stored(snapshot), text); }
             release_bytes(snapshot);
             documents[active_scratch].text = TextSpan {};
         }
@@ -304,7 +304,7 @@ fn stop() {
     dap::begin_shutdown(batch);
     let adapters = batch.len;
     while questions.len > 0 { answer_question(false); }
-    queue_close(connections,"",batch);
+    queue_close(connections, "", batch);
     rpc::close_many(batch, if batch.len > adapters { 250 } else { 80 });
     dap::finish_shutdown();
     reset_servers();

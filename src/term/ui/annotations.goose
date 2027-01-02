@@ -39,7 +39,7 @@ var pane_notes = AnnotationCache {};
 
 fn annotation_index(id: i64) -> i64 {
     if id > 0 {
-        for &entry,i in pane_notes.entries {
+        for &entry, i in pane_notes.entries {
             if entry.id == id { return i; }
         }
     }
@@ -98,15 +98,15 @@ fn map_annotations(doc: i64, revision: i64, old: const hx::Replaced&, t: const h
     for &entry in pane_notes.entries {
         if (entry.view & 0xffffffff) != doc || entry.revision != revision { continue; }
         var mapping = hx::Mapping {};
-        entry.cursor = hx::map_endpoint(old,t,mapping,entry.cursor,hx::Assoc.After);
+        entry.cursor = hx::map_endpoint(old, t, mapping, entry.cursor, hx::Assoc.After);
         for &hint in pane_notes.hints[entry.hint..entry.hint+entry.hints] {
-            hint.pos = hx::map_endpoint(old,t,mapping,hint.pos,hx::Assoc.After);
+            hint.pos = hx::map_endpoint(old, t, mapping, hint.pos, hx::Assoc.After);
         }
         for &note in pane_notes.notes[entry.note..entry.note+entry.notes] {
             let empty = note.start == note.end;
             var right = mapping;
-            note.start = hx::map_endpoint(old,t,mapping,note.start,hx::Assoc.After);
-            note.end = hx::map_endpoint(old,t,right,note.end,hx::Assoc.Before);
+            note.start = hx::map_endpoint(old, t, mapping, note.start, hx::Assoc.After);
+            note.end = hx::map_endpoint(old, t, right, note.end, hx::Assoc.Before);
             // Deleting the whole range also removes its message.
             if empty { note.end = note.start; }
             else if note.start >= note.end { note.severity = REMOVED; }
@@ -199,12 +199,12 @@ fn bind_annotations(f: const Frame&, vp: Viewport&, opts: const Options&, cursor
     }
     let notes = f.diagnostics[..(if inline { f.diagnostics.len } else { 0 })];
     let labels = f.labels[..(if inline { f.labels.len } else { 0 })];
-    let layout = if f.inlays.len > 0 { annotation_layout(opts.revision,f.inlays) } else { 0 };
+    let layout = if f.inlays.len > 0 { annotation_layout(opts.revision, f.inlays) } else { 0 };
     if same {
         let old = view_annotations(vp);
         if pane_notes.entries[slot].revision == opts.revision && old.hint_layout == layout &&
            bytes_of(old.notes) == bytes_of(notes) && old.labels == labels {
-            touch_annotations(vp,cursor,expanded);
+            touch_annotations(vp, cursor, expanded);
             return;
         }
         discard_annotations(slot);
@@ -216,7 +216,7 @@ fn bind_annotations(f: const Frame&, vp: Viewport&, opts: const Options&, cursor
           (pane_notes.entries.len >= 16 || bytes_of(pane_notes.hints).len+
            bytes_of(pane_notes.notes).len+pane_notes.labels.len+bytes > 8*1024*1024) {
         var oldest = 0;
-        for &entry,i in pane_notes.entries {
+        for &entry, i in pane_notes.entries {
             if entry.used < pane_notes.entries[oldest].used { oldest = i; }
         }
         discard_annotations(oldest);

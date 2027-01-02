@@ -5,7 +5,7 @@ namespace unix;
 extern fn hx_stack_limit() -> i64;
 
 // Leave one page available for small temporary values in the same region.
-fn document_limit() -> i64 { return max(0,hx_stack_limit()-65536); }
+fn document_limit() -> i64 { return max(0, hx_stack_limit()-65536); }
 
 extern fn hx_close(fd: i64) -> i64;
 extern fn hx_read(data: u8[:], fd: i64) -> i64;
@@ -65,7 +65,7 @@ extern fn hx_stop_group(pid: i64, force: i64) -> i64;
 fn write_all(fd: i64, data: const u8[:]) -> bool {
     var pos = 0;
     while pos < data.len {
-        let n = hx_write(data[pos..],fd);
+        let n = hx_write(data[pos..], fd);
         if n <= 0 { return false; }
         pos += n;
     }

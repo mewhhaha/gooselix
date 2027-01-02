@@ -17,9 +17,9 @@ import term.commands.insert;
 fn select_object(e: Editor&, ch: i64, around: bool, n: i64) {
     let syntax = has_syntax(e.docs[e.doc]);
     if ch == 'w' || ch == 'W' {
-        hx::textobject_words(active_text(e),e.ranges,around,ch == 'W');
+        hx::textobject_words(active_text(e), e.ranges, around, ch == 'W');
     } else if ch == 'p' {
-        hx::textobject_paragraphs(active_text(e),e.ranges,around,n,e.docs[e.doc].revision);
+        hx::textobject_paragraphs(active_text(e), e.ranges, around, n, e.docs[e.doc].revision);
     } else if ch == 't' || ch == 'f' || ch == 'a' || ch == 'c' || ch == 'T' || ch == 'e' || ch == 'x' {
         if syntax {
             hx::textobject_syntax(active_text(e), e.ranges, ch, around, e.docs[e.doc].revision);
@@ -28,7 +28,7 @@ fn select_object(e: Editor&, ch: i64, around: bool, n: i64) {
         let code = if ch == 'm' { -1 } else { ch };
         if syntax {
             hx::textobject_pair_syntax(active_text(e), e.ranges, code, around, n, e.docs[e.doc].revision);
-        } else { hx::textobject_pairs(active_text(e),e.ranges,code,around,n); }
+        } else { hx::textobject_pairs(active_text(e), e.ranges, code, around, n); }
     }
     normalize(e);
 }
@@ -37,8 +37,8 @@ fn prepare_surround(e: Editor&, ch: i64, preview: bool) -> bool {
     e.surround_positions.clear();
     let code = if ch == 'm' { -1 } else { ch };
     let doc = e.docs[e.doc];
-    let err = hx::surround_positions(active_text(e),e.ranges,code,count(e),e.surround_positions,has_syntax(doc),doc.revision);
-    if err.len > 0 { fail(e,err); return false; }
+    let err = hx::surround_positions(active_text(e), e.ranges, code, count(e), e.surround_positions, has_syntax(doc), doc.revision);
+    if err.len > 0 { fail(e, err); return false; }
     if preview {
         e.surround_saved.clear();
         e.surround_saved.append(e.ranges);
@@ -83,11 +83,11 @@ fn add_surround(e: Editor&, ch: i64) {
     surround_texts(e, ch, open, close);
     for r in e.ranges {
         let start = t.offset+hx::lo(r);
-        hx::change(t,hx::lo(r),hx::lo(r),open);
-        hx::change(t,hx::hi(r),hx::hi(r),close);
-        t.selection.push(hx::with_direction(hx::range(start,hx::hi(r)+t.offset),r.head >= r.anchor));
+        hx::change(t, hx::lo(r), hx::lo(r), open);
+        hx::change(t, hx::hi(r), hx::hi(r), close);
+        t.selection.push(hx::with_direction(hx::range(start, hx::hi(r)+t.offset), r.head >= r.anchor));
     }
-    let _ = apply(e,t);
+    let _ = apply(e, t);
     exit_select(e);
 }
 
@@ -106,10 +106,10 @@ fn change_surround(e: Editor&, ch: i64) {
     var close: u8[>..] = [];
     surround_texts(e, ch, open, close);
     // Keep each pair's direction until prepare() sorts the transaction.
-    for pos,i in e.surround_positions {
-        hx::change(t,pos,hx::next_char(active_text(e),pos),if i%2 == 0 { open } else { close });
+    for pos, i in e.surround_positions {
+        hx::change(t, pos, hx::next_char(active_text(e), pos), if i%2 == 0 { open } else { close });
     }
-    let _ = apply(e,t);
+    let _ = apply(e, t);
     exit_select(e);
 }
 

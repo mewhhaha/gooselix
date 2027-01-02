@@ -21,27 +21,27 @@ fn blank(ch: u8) -> bool { ch == ' ' || ch == '\t' }
 // Parse the target editor's usize. Ranges and widths use signed offsets,
 // so a value larger than the largest possible buffer is saturated.
 fn unsigned_number(arg: const u8[:]) -> i64, const u8[:] {
-    if arg.len == 0 { return 0,"cannot parse integer from empty string"; }
+    if arg.len == 0 { return 0, "cannot parse integer from empty string"; }
     var i = if arg[0] == '+' { 1 } else { 0 };
-    if i == arg.len { return 0,"invalid digit found in string"; }
+    if i == arg.len { return 0, "invalid digit found in string"; }
     let limit: u64 = 18446744073709551615;
     var n: u64 = 0;
     while i < arg.len {
-        if !ascii::is_digit(arg[i]) { return 0,"invalid digit found in string"; }
+        if !ascii::is_digit(arg[i]) { return 0, "invalid digit found in string"; }
         let d = (arg[i]-'0') as u64;
-        if n > (limit-d)/10 { return 0,"number too large to fit in target type"; }
+        if n > (limit-d)/10 { return 0, "number too large to fit in target type"; }
         n = n*10+d;
         i += 1;
     }
-    if n > 9223372036854775807 { return 9223372036854775807,""; }
-    return n as i64,"";
+    if n > 9223372036854775807 { return 9223372036854775807, ""; }
+    return n as i64, "";
 }
 
 fn split_command(line: const u8[:]) -> const u8[:], const u8[:], bool {
     var p = 0;
     while p < line.len && !blank(line[p]) { p += 1; }
-    let rest = line[min(p + 1,line.len)..];
-    return line[..p],rest,p == 0 || (trim(rest).len == 0 && !blank(line[line.len - 1]));
+    let rest = line[min(p + 1, line.len)..];
+    return line[..p], rest, p == 0 || (trim(rest).len == 0 && !blank(line[line.len - 1]));
 }
 
 // Serialize a token for the next command-line parser, preserving empty
@@ -78,9 +78,9 @@ fn read_quoted(input: const u8[:], pos: i64&, kind: TokenKind, close: u8, valida
                content: u8[>..]&, err: u8[>..]&) -> Token {
     let start = pos + 1;
     let open = input[pos];
-    let closed = quoted(input,pos,open,close,content);
+    let closed = quoted(input, pos, open, close, content);
     if validate && !closed {
-        format(err,"unterminated token ",content);
+        format(err, "unterminated token ", content);
         return Token { kind: TokenKind.Invalid, content_start: start, .. };
     }
     return Token { kind: kind, content_start: start, terminated: closed };
@@ -103,7 +103,7 @@ fn percent_token(input: const u8[:], pos: i64&, validate: bool, content: u8[>..]
             return Token { kind: TokenKind.ExpansionKind, content_start: start, .. };
         }
         if name.len == 0 { err.append("'%' was not properly escaped. Please use '%%'"); }
-        else { format(err,"missing a string delimiter after '%",name,"'"); }
+        else { format(err, "missing a string delimiter after '%", name, "'"); }
         return Token { kind: TokenKind.Invalid, content_start: start, .. };
     }
     var kind = TokenKind.Expand;
@@ -112,10 +112,10 @@ fn percent_token(input: const u8[:], pos: i64&, validate: bool, content: u8[>..]
     else if name == "u" { kind = TokenKind.Unicode; }
     else if name == "sh" { kind = TokenKind.Shell; }
     else if validate {
-        format(err,"unknown expansion '",name,"'");
+        format(err, "unknown expansion '", name, "'");
         return Token { kind: TokenKind.Invalid, content_start: start, .. };
     }
-    return read_quoted(input,pos,kind,close,validate,content,err);
+    return read_quoted(input, pos, kind, close, validate, content, err);
 }
 
 fn next_token(input: const u8[:], pos: i64&, raw: bool, validate: bool,
@@ -130,10 +130,10 @@ fn next_token(input: const u8[:], pos: i64&, raw: bool, validate: bool,
         return Token { kind: TokenKind.Expand, content_start: start, .. };
     }
     let first = input[start];
-    if first == '%' { return percent_token(input,pos,validate,content,err); }
+    if first == '%' { return percent_token(input, pos, validate, content, err); }
     if first == '"' || first == '\'' || first == 96 {
         let kind = if first == '"' { TokenKind.Expand } else if first == 96 { TokenKind.Backtick } else { TokenKind.Single };
-        return read_quoted(input,pos,kind,first,validate,content,err);
+        return read_quoted(input, pos, kind, first, validate, content, err);
     }
     // Unix allows escaping the first quote or percent. Elsewhere only
     // whitespace is escaped. A trailing backslash is omitted for completion.

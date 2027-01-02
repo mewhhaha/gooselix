@@ -135,7 +135,7 @@ fn poll(worker: DiffWorker&, doc: const u8[:], now: i64, flush: bool = false, ba
         worker.generation++;
         return true;
     }
-    if !needs_document(worker,now,flush) { return false; }
+    if !needs_document(worker, now, flush) { return false; }
     // Keep quick comparisons in the editor. A long document or many short
     // lines can make interning and hunk computation span multiple frames.
     let large = doc.len + bytes(worker.base).len >= 256 * 1024 || offsets(worker).len >= 8192;

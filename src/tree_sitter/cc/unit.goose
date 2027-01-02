@@ -269,16 +269,16 @@ root struct Unit {
 // Leaves the compiler with a message that names the source position.
 fn fail(u: Unit&, what: const u8[:]) {
     let at = if u.at < u.tokens.len { u.at } else { u.tokens.len-1 };
-    if at >= 0 { fail_at(u,u.tokens[at],what); }
-    fail_at(u,Token {},what);
+    if at >= 0 { fail_at(u, u.tokens[at], what); }
+    fail_at(u, Token {}, what);
 }
 
 fn fail_at(u: Unit&, token: Token, what: const u8[:]) {
     if token.line > 0 {
-        format(u.error,file_name(u,token),":",token.line,": ");
+        format(u.error, file_name(u, token), ":", token.line, ": ");
     }
     u.error.append(what);
-    if token.len > 0 { format(u.error," at `",spelling(u,token),"`"); }
+    if token.len > 0 { format(u.error, " at `", spelling(u, token), "`"); }
     return false from compile;
 }
 
@@ -308,7 +308,7 @@ fn find_word(u: const Unit&, name: const u8[:], hash: u64) -> i64 {
 // The number of a name that is already in `text`.
 fn intern(u: Unit&, at: i64, len: i64) -> i32 {
     let hash = name_hash(u.text[at..at+len]);
-    let slot = find_word(u,u.text[at..at+len],hash);
+    let slot = find_word(u, u.text[at..at+len], hash);
     if u.word_slots[slot] >= 0 { return u.word_slots[slot]; }
     let index = u.words.len as i32;
     u.word_slots[slot] = index;
@@ -323,7 +323,7 @@ fn intern(u: Unit&, at: i64, len: i64) -> i32 {
 fn grow_words(u: Unit&) {
     let size = u.word_slots.len*2;
     u.word_slots.clear();
-    u.word_slots.resize(size,-1);
+    u.word_slots.resize(size, -1);
     for word, i in u.words {
         var slot = (word.hash as! i64) & (size-1);
         while u.word_slots[slot] >= 0 { slot = (slot+1) & (size-1); }
@@ -334,7 +334,7 @@ fn grow_words(u: Unit&) {
 fn intern_name(u: Unit&, name: const u8[:]) -> i32 {
     let at = u.text.len;
     u.text.append(name);
-    intern(u,at,name.len)
+    intern(u, at, name.len)
 }
 
 fn word_text(u: const Unit&, word: i64) -> const u8[:] {
@@ -344,7 +344,7 @@ fn word_text(u: const Unit&, word: i64) -> const u8[:] {
 }
 
 fn open_words(u: Unit&) {
-    u.word_slots.resize(1 << 12,-1);
-    for keyword in split(KEYWORDS,' ') { let _ = intern_name(u,keyword); }
+    u.word_slots.resize(1 << 12, -1);
+    for keyword in split(KEYWORDS, ' ') { let _ = intern_name(u, keyword); }
     assert(u.words.len == KEYWORD_COUNT);
 }

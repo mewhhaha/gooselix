@@ -29,14 +29,14 @@ fn prepare_rows(cache: RowCache&, table: pick::Table, pattern: const u8[:],
 
 // Only the first line of a cell is visible. See picker_lines.
 fn cell_width(value: const u8[:]) -> i64 {
-    let end = find(value,"\r");
+    let end = find(value, "\r");
     span_width(value[..if end < 0 { value.len } else { end }])
 }
 
 // One slot per absolute result index and column. The stream may reorder
 // during a query, so always compare source text as well as coordinates.
-fn measure_item(cache: RowCache&, item: i64, column: i64, value: const u8[:]) -> i64,i64 {
-    if !cache.enabled || value.len > ROW_SOURCE_BYTES { return -1,cell_width(value); }
+fn measure_item(cache: RowCache&, item: i64, column: i64, value: const u8[:]) -> i64, i64 {
+    if !cache.enabled || value.len > ROW_SOURCE_BYTES { return -1, cell_width(value); }
     cache.clock += 1;
     var replace = -1;
     // Every distinct item on a page maps to a distinct bucket. Adjacent
@@ -48,19 +48,19 @@ fn measure_item(cache: RowCache&, item: i64, column: i64, value: const u8[:]) ->
         if known.item == item && known.column == column {
             if known.source == value {
                 known.used = cache.clock;
-                return hint,known.width;
+                return hint, known.width;
             }
             replace = hint;
         }
     }
     var oldest = 0;
-    for &entry,i in cache.entries {
+    for &entry, i in cache.entries {
         if replace >= 0 { break; }
         if entry.item == item && entry.column == column {
             if entry.source == value {
                 entry.used = cache.clock;
                 cache.lookup[bucket] = i;
-                return i,entry.width;
+                return i, entry.width;
             }
             replace = i;
             break;
@@ -82,7 +82,7 @@ fn measure_item(cache: RowCache&, item: i64, column: i64, value: const u8[:]) ->
     entry.source.clear();
     entry.source.append(value);
     entry.width = cell_width(value);
-    return replace,entry.width;
+    return replace, entry.width;
 }
 
 fn row_matches(cache: RowCache&, slot: i64, matcher: fuzzy::Matcher&,
@@ -94,7 +94,7 @@ fn row_matches(cache: RowCache&, slot: i64, matcher: fuzzy::Matcher&,
         out.append(cache.entries[slot].indices);
         return;
     }
-    let _ = fuzzy::indices(matcher,value,out);
+    let _ = fuzzy::indices(matcher, value, out);
     if slot < 0 || out.len > cache.entries[slot].indices.cap { return; }
     let entry .= cache.entries[slot];
     entry.generation = cache.generation;

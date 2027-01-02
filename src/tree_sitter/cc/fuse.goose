@@ -14,11 +14,11 @@ fn fuse(f: Flow&) {
         for at in f.blocks[here].first as i64..f.blocks[here].past {
             var i = f.code[at];
             clean_access(i);
-            if i.op == code::CALL || i.op == code::CALL_POINTER { take_arguments(f,i); }
-            if extends_last(f,here,at,i) { continue; }
-            if (i.op == code::ZERO_16 || i.op == code::SIGN_16) && is_last_use(f,here,at,i.b) { name_result(f,i); }
-            if !fuse_with_last(f,i) { emit_copy(f,i); }
-            join_last(f,here,at);
+            if i.op == code::CALL || i.op == code::CALL_POINTER { take_arguments(f, i); }
+            if extends_last(f, here, at, i) { continue; }
+            if (i.op == code::ZERO_16 || i.op == code::SIGN_16) && is_last_use(f, here, at, i.b) { name_result(f, i); }
+            if !fuse_with_last(f, i) { emit_copy(f, i); }
+            join_last(f, here, at);
         }
         end_block(f);
     }
@@ -31,10 +31,10 @@ fn is_last_use(f: Flow&, here: i64, at: i64, register: i64) -> bool {
         var is_read = false;
         each_use(f.code[k]) { used => is_read = is_read || used == register; };
         if is_read { return false; }
-        if has_shape(f.code[k],code::DEFINES) && f.code[k].a == register { return true; }
+        if has_shape(f.code[k], code::DEFINES) && f.code[k].a == register { return true; }
     }
     var is_live = false;
-    each_successor(f,here) { next => is_live = is_live || has_bit(live_at(f,next),register); };
+    each_successor(f, here) { next => is_live = is_live || has_bit(live_at(f, next), register); };
     !is_live
 }
 
@@ -50,10 +50,10 @@ recursive fn join_last(f: Flow&, here: i64, at: i64) {
         f.next_code[place].target = 0;
         return;
     }
-    if place == first || !join_with(f,here,at,f.next_code[place-1],last) { return; }
+    if place == first || !join_with(f, here, at, f.next_code[place-1], last) { return; }
     f.next_code.pop();
     f.next_code[place-1] = last;
-    join_last(f,here,at);
+    join_last(f, here, at);
 }
 
 // Lets `last` do the work of `before` too.
@@ -82,8 +82,8 @@ fn join_with(f: Flow&, here: i64, at: i64, before: code::Instruction, last: code
     }
     let is_direct = last.op >= code::STORE_AT && last.op < code::STORE_INDEX;
     if last.op < code::STORE || last.op >= code::STORE_INDEX || !is_plain_load(before) || before.a != last.a || (!is_direct && last.b == last.a) { return false; }
-    let operation = resizing(before.op,width_of(last.op));
-    if operation < 0 || !is_last_use(f,here,at,last.a) { return false; }
+    let operation = resizing(before.op, width_of(last.op));
+    if operation < 0 || !is_last_use(f, here, at, last.a) { return false; }
     last = code::Instruction { op: operation as! u8, a: last.b, target: last.imm, size: if is_direct { 1 } else { 0 }, b: before.b, imm: before.imm, .. };
     true
 }
@@ -102,8 +102,8 @@ fn resizing(load: i64, width: i64) -> i64 {
 fn extends_last(f: Flow&, here: i64, at: i64, i: const code::Instruction&) -> bool {
     if i.op < code::SIGN_8 || i.op >= code::LOAD || f.next_code.len <= f.next_blocks[f.next_blocks.len-1].first { return false; }
     let last .= f.next_code[f.next_code.len-1];
-    let kind = [0,2,4,1,3,5][i.op-code::SIGN_8];
-    if !is_load(last.op) || last.a != i.b || width_of(last.op) != 1 << (kind >> 1) || (i.a != i.b && !is_last_use(f,here,at,i.b)) { return false; }
+    let kind = [0, 2, 4, 1, 3, 5][i.op-code::SIGN_8];
+    if !is_load(last.op) || last.a != i.b || width_of(last.op) != 1 << (kind >> 1) || (i.a != i.b && !is_last_use(f, here, at, i.b)) { return false; }
     last.op = ((last.op as i64-code::LOAD)/7*7+code::LOAD+kind) as! u8;
     last.a = i.a;
     true
@@ -131,11 +131,11 @@ fn clean_access(i: code::Instruction&) {
 // writes to the callee's window does nothing but prepare the call.
 fn take_arguments(f: Flow&, call: code::Instruction&) {
     let first = f.next_blocks[f.next_blocks.len-1].first as i64;
-    var from: i64[2] = [call.b,call.b+1];
+    var from: i64[2] = [call.b, call.b+1];
     var at = f.next_code.len-1;
     while at >= first {
         let i .= f.next_code[at];
-        if !has_shape(i,code::DEFINES) || has_shape(i,code::JUMPS|code::WRITES) || i.a < call.b { break; }
+        if !has_shape(i, code::DEFINES) || has_shape(i, code::JUMPS|code::WRITES) || i.a < call.b { break; }
         let place = i.a-call.b;
         if i.op == code::MOVE && place < 2 {
             from[place] = i.b;
@@ -198,7 +198,7 @@ fn is_plain_load(i: const code::Instruction&) -> bool { i.op >= code::LOAD && i.
 fn fuse_with_last(f: Flow&, i: const code::Instruction&) -> bool {
     if f.next_code.len <= f.next_blocks[f.next_blocks.len-1].first { return false; }
     if i.op == code::MARK_END { return fuse_mark(f); }
-    if i.op >= code::STORE && i.op < code::STORE_AT { return fuse_store(f,i); }
+    if i.op >= code::STORE && i.op < code::STORE_AT { return fuse_store(f, i); }
     let last .= f.next_code[f.next_code.len-1];
     if i.op == code::RETURN && last.op == code::SET && last.a == i.a {
         last = code::Instruction { op: code::RETURN_CONSTANT, imm: last.imm, .. };
@@ -206,9 +206,9 @@ fn fuse_with_last(f: Flow&, i: const code::Instruction&) -> bool {
     }
     if i.op == code::ZERO_16 && last.op == code::ADD_S32_I && last.a == i.a && i.b == i.a { last.op = code::ADD_U16_I; return true; }
     if i.op == code::SIGN_16 && last.op == code::ADD_S32_I && last.a == i.a && i.b == i.a { last.op = code::ADD_S16_I; return true; }
-    if i.op >= code::JUMP_EQ && i.op < code::JUMP_EQ_I && fuse_test(last,i) { return true; }
-    if !has_shape(i,code::JUMPS) || i.op < code::JUMP_EQ || !has_shape(last,code::DEFINES) || last.a != i.a { return false; }
-    let operation = fused_test(last,i);
+    if i.op >= code::JUMP_EQ && i.op < code::JUMP_EQ_I && fuse_test(last, i) { return true; }
+    if !has_shape(i, code::JUMPS) || i.op < code::JUMP_EQ || !has_shape(last, code::DEFINES) || last.a != i.a { return false; }
+    let operation = fused_test(last, i);
     if operation < 0 { return false; }
     let adds = last.op < code::LOAD;
     last.size = if adds { last.imm as! u8 } else { last.size };

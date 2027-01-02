@@ -23,25 +23,25 @@ const STAGED = 18;
 const UNSTAGED = 19;
 const FIELD_COUNT = 20;
 const MAX_COLUMNS = 5;
-let COLUMN_NAMES: const u8[:][FIELD_COUNT] = ["id","flags","path","contents","kind","name","container",
-                                            "severity","source","code","message","state","frame",
-                                            "template","command","location","bindings","doc",
-                                            "staged","unstaged"];
-let BUFFER_COLUMNS: i64[3] = [ID,FLAGS,PATH];
-let JUMP_COLUMNS: i64[4] = [ID,PATH,FLAGS,CONTENTS];
+let COLUMN_NAMES: const u8[:][FIELD_COUNT] = ["id", "flags", "path", "contents", "kind", "name", "container",
+                                            "severity", "source", "code", "message", "state", "frame",
+                                            "template", "command", "location", "bindings", "doc",
+                                            "staged", "unstaged"];
+let BUFFER_COLUMNS: i64[3] = [ID, FLAGS, PATH];
+let JUMP_COLUMNS: i64[4] = [ID, PATH, FLAGS, CONTENTS];
 let FILE_COLUMNS: i64[1] = [PATH];
-let SEARCH_COLUMNS: i64[2] = [PATH,CONTENTS];
-let SYMBOL_COLUMNS: i64[4] = [KIND,NAME,CONTAINER,PATH];
-let PALETTE_COLUMNS: i64[3] = [NAME,BINDINGS,DOC];
-let CHANGE_COLUMNS: i64[3] = [STAGED,UNSTAGED,PATH];
-let THREAD_COLUMNS: i64[2] = [NAME,STATE];
+let SEARCH_COLUMNS: i64[2] = [PATH, CONTENTS];
+let SYMBOL_COLUMNS: i64[4] = [KIND, NAME, CONTAINER, PATH];
+let PALETTE_COLUMNS: i64[3] = [NAME, BINDINGS, DOC];
+let CHANGE_COLUMNS: i64[3] = [STAGED, UNSTAGED, PATH];
+let THREAD_COLUMNS: i64[2] = [NAME, STATE];
 let FRAME_COLUMNS: i64[1] = [FRAME];
 let TEMPLATE_COLUMNS: i64[1] = [TEMPLATE];
 let COMMAND_COLUMNS: i64[1] = [COMMAND];
 let LOCATION_COLUMNS: i64[1] = [LOCATION];
-let SYNTAX_COLUMNS: i64[3] = [KIND,NAME,PATH];
-let DIAGNOSTIC_COLUMNS: i64[4] = [SEVERITY,SOURCE,CODE,MESSAGE];
-let WORKSPACE_DIAGNOSTIC_COLUMNS: i64[5] = [SEVERITY,SOURCE,CODE,PATH,MESSAGE];
+let SYNTAX_COLUMNS: i64[3] = [KIND, NAME, PATH];
+let DIAGNOSTIC_COLUMNS: i64[4] = [SEVERITY, SOURCE, CODE, MESSAGE];
+let WORKSPACE_DIAGNOSTIC_COLUMNS: i64[5] = [SEVERITY, SOURCE, CODE, PATH, MESSAGE];
 
 // What the rows of a picker hold.
 enum Table {

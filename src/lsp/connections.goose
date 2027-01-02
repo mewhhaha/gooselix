@@ -95,20 +95,20 @@ fn start_connection(c: Connection, plan: const lsp::ServerConfig&, dir: const u8
 fn matches_server(only: const u8[:], name: const u8[:]) -> bool {
     // An empty filter applies to every server. A single terminator
     // selects a provider with an explicitly empty TOML name.
-    only.len == 0 || token_list::includes(only,name)
+    only.len == 0 || token_list::includes(only, name)
 }
 
 // The names of a language's servers. An override takes the language's name.
 fn language_servers(language: const u8[:], user: const toml::Tree&, out: u8[>..]&) {
     for entry in overrides {
         if override_bytes[entry.a..entry.program] == language {
-            token_list::add(out,language);
+            token_list::add(out, language);
             return;
         }
     }
     var override: u8[>..] = [];
     if env("GOOSELIX_LSP", override) {
-        if override.len > 0 { token_list::add(out,language); }
+        if override.len > 0 { token_list::add(out, language); }
         return;
     }
     lsp::server_names(user, language, out);
@@ -131,7 +131,7 @@ fn select_servers(arg: const u8[:], restart: bool, out: u8[>..]&) -> bool {
     } else {
         for c in connections {
             if !c.client.focused || !rpc::attached(c.wire) { continue; }
-            token_list::add(names,svc_pool::bytes(c.client.name));
+            token_list::add(names, svc_pool::bytes(c.client.name));
         }
     }
     if arg.len == 0 {
@@ -144,10 +144,10 @@ fn select_servers(arg: const u8[:], restart: bool, out: u8[>..]&) -> bool {
     var err: u8[>..] = [];
     var pos = 0;
     while pos < arg.len {
-        let token = cmdline::next_token(arg,pos,false,true,name,err);
+        let token = cmdline::next_token(arg, pos, false, true, name, err);
         if token.kind == cmdline::TokenKind.End { break; }
-        if token.kind == cmdline::TokenKind.Invalid { status(err,event::Severity.Error); return false; }
-        if token_list::includes(names,name) { token_list::add(out,name); continue; }
+        if token.kind == cmdline::TokenKind.Invalid { status(err, event::Severity.Error); return false; }
+        if token_list::includes(names, name) { token_list::add(out, name); continue; }
         if count > 0 { missing.append(", "); }
         count++;
         missing.append(name);
@@ -240,7 +240,7 @@ fn queue_close(clients: Connection[:], only: const u8[:], batch: rpc::Closing[>.
 
 fn close_connections(clients: Connection[:], only: const u8[:] = "", leftover: Leftover = Leftover.Nothing) {
     var batch: rpc::Closing[>..] = [];
-    queue_close(clients,only,batch,leftover);
+    queue_close(clients, only, batch, leftover);
     rpc::close_many(batch);
     if leftover != Leftover.Server { return; }
     for entry in batch { entry.wire.gone = true; }
@@ -297,7 +297,7 @@ fn open_associated(c: Connection) {
     }
     if separate.len == 0 { return; }
     var name: u8[>..] = [];
-    token_list::add(name,svc_pool::bytes(c.client.name));
+    token_list::add(name, svc_pool::bytes(c.client.name));
     var user = toml::Tree {};
     for i in separate {
         let doc = documents[i];
@@ -504,7 +504,7 @@ fn bind_document(index: i64, user: const toml::Tree&, only: const u8[:], report:
     // supply its own server. Keep that process inside its own workspace.
     let project = stored(doc.project);
     let base = if project.len > 0 { path::parent(path::parent(project)) } else { stored(doc.cwd) };
-    let named = lsp::workspace_info(user,lang,stored(doc.file),base,dir,root_directories);
+    let named = lsp::workspace_info(user, lang, stored(doc.file), base, dir, root_directories);
     documents[index].named_root = named;
     if stored(doc.root) != dir {
         release_bytes(doc.root);
@@ -537,9 +537,9 @@ fn bind_document(index: i64, user: const toml::Tree&, only: const u8[:], report:
     var rank = 0;
     var at = 0;
     while at < names.len {
-        let name = token_list::next(names,at);
+        let name = token_list::next(names, at);
         rank++;
-        if !matches_server(only,name) { continue; }
+        if !matches_server(only, name) { continue; }
         var plan = lsp::ServerConfig {};
         lsp::configure(user, name, plan);
         lsp::language_features(user, lang, plan);
@@ -607,7 +607,7 @@ fn refresh_features(index: i64, user: const toml::Tree&) {
     var rank = 0;
     var at = 0;
     while at < names.len {
-        let name = token_list::next(names,at);
+        let name = token_list::next(names, at);
         rank++;
         for c in connections {
             let slot = pull_slot(index, c.client.id);
@@ -661,8 +661,8 @@ fn restart_servers(names: const u8[:], explicit: bool) {
     var at = 0;
     while at < names.len {
         let start = at;
-        let _ = token_list::next(names,at);
-        bind_document(foreground,user,names[start..at],report);
+        let _ = token_list::next(names, at);
+        bind_document(foreground, user, names[start..at], report);
     }
     if report.errors.len > 0 { status(report.errors, event::Severity.Error); }
     for doc, i in documents {
@@ -677,7 +677,7 @@ fn lists_server(doc: OpenDocument, user: const toml::Tree&, names: const u8[:]) 
     language_servers(stored(doc.language), user, listed);
     var at = 0;
     while at < listed.len {
-        if token_list::includes(names, token_list::next(listed,at)) { return true; }
+        if token_list::includes(names, token_list::next(listed, at)) { return true; }
     }
     false
 }

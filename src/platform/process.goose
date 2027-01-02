@@ -37,11 +37,11 @@ fn search<F>(program: const u8[:], launch: bool) -> i64 {
         if ch == '/' { direct = true; }
     }
     if direct {
-        if !launch && unix::hx_access(program,1) != 0 { return -2; }
+        if !launch && unix::hx_access(program, 1) != 0 { return -2; }
         return F(program);
     }
     var path: u8[>..] = [];
-    if !env("PATH",path) {
+    if !env("PATH", path) {
         path.append(if launch { "/bin:/usr/bin" } else { "/usr/local/bin:/usr/bin:/bin" });
     }
     var candidate: u8[>..] = [];
@@ -54,7 +54,7 @@ fn search<F>(program: const u8[:], launch: bool) -> i64 {
         start = i+1;
         candidate.append(program);
         if candidate.len >= 4096 { continue; }
-        var status = unix::hx_access(candidate,1);
+        var status = unix::hx_access(candidate, 1);
         if status == 0 && path::directory(candidate) { status = -13; }
         if status == 0 {
             status = F(candidate[..]);
@@ -72,7 +72,7 @@ fn search<F>(program: const u8[:], launch: bool) -> i64 {
 }
 
 fn which(program: const u8[:], out: u8[>..]&) -> bool {
-    let found = search(program,false) { path =>
+    let found = search(program, false) { path =>
         out.append(path);
         1
     };
@@ -82,8 +82,8 @@ fn which(program: const u8[:], out: u8[>..]&) -> bool {
 fn spawn(program: const u8[:], arguments: const u8[:], cwd: const u8[:],
          group: bool = false, mode: Mode = Mode.Program, variables: const u8[:] = "") -> i64 {
     let flags = stream_flags(mode) | (if group { 1 } else { 0 }) | (if variables.len > 0 { 8 } else { 0 });
-    let launched = search(program,mode != Mode.Program) { path =>
-        spawn_at(path,program,arguments,cwd,flags,variables)
+    let launched = search(program, mode != Mode.Program) { path =>
+        spawn_at(path, program, arguments, cwd, flags, variables)
     };
     return launched;
 }
@@ -104,15 +104,15 @@ fn spawn_at(path: const u8[:], program: const u8[:], arguments: const u8[:],
         cmd.append(arguments);
         if arguments[arguments.len-1] != 0 { cmd.push(0); }
     }
-    var fds: i32[3] = [-1,-1,-1];
-    let pid = unix::hx_spawn(cmd,cwd,fds[..],flags);
+    var fds: i32[3] = [-1, -1, -1];
+    let pid = unix::hx_spawn(cmd, cwd, fds[..], flags);
     if pid <= 0 { return pid; }
-    let child = Child { pid:pid, io:fds[0], err:fds[1], input:fds[2], pipes:(flags & 2) != 0 };
+    let child = Child { pid: pid, io: fds[0], err: fds[1], input: fds[2], pipes: (flags & 2) != 0 };
     return track(child);
 }
 
 fn track(child: Child) -> i64 {
-    for old,i in children {
+    for old, i in children {
         if old.pid == 0 { children[i] = child; return i+1; }
     }
     children.push(child);
@@ -128,9 +128,9 @@ fn alive(handle: i64) -> bool {
 // Validate the next packet before extending the caller's sparse stack.
 fn drain(fd: i64, out: u8[>..]&, limit: i64 = 268435456, pipe: bool = false) -> i64 {
     var buf: u8[32768] = [0;32768];
-    let n = if pipe { unix::hx_read(buf[..],fd) } else { unix::hx_receive(buf[..],fd) };
+    let n = if pipe { unix::hx_read(buf[..], fd) } else { unix::hx_receive(buf[..], fd) };
     if n > 0 {
-        if n > min(limit,unix::document_limit())-out.len { return -27; }
+        if n > min(limit, unix::document_limit())-out.len { return -27; }
         out.append(buf[..n]);
         return n;
     }
@@ -141,8 +141,8 @@ fn receive(handle: i64, out: u8[>..]&, limit: i64 = 268435456) -> i64 {
     if !alive(handle) { return -1; }
     let c = children[handle-1];
     var errors: u8[>..] = [];
-    if c.err >= 0 { let _ = drain(c.err,errors); }
-    return drain(c.io,out,limit);
+    if c.err >= 0 { let _ = drain(c.err, errors); }
+    return drain(c.io, out, limit);
 }
 
 // A worker can watch its requester while a child stalls on a full pipe.
@@ -154,12 +154,12 @@ fn send(handle: i64, data: const u8[:], cancel_fd: i64 = -1, limit_ns: i64 = 500
     let until = clock_ns()+limit_ns;
     while pos < data.len {
         // A forked child has a packet socket, and reads no more than this.
-        let n = unix::hx_send(data[pos..min(pos+32768,data.len)],c.io);
+        let n = unix::hx_send(data[pos..min(pos+32768, data.len)], c.io);
         if n > 0 { pos += n; continue; }
         if n != -11 || clock_ns() >= until { return false; }
         errors.clear();
-        if c.err >= 0 { let _ = drain(c.err,errors); }
-        let ready = unix::hx_poll(c.io,cancel_fd,4,min(50,limit_ns/1000000));
+        if c.err >= 0 { let _ = drain(c.err, errors); }
+        let ready = unix::hx_poll(c.io, cancel_fd, 4, min(50, limit_ns/1000000));
         if cancel_fd >= 0 && ready > 0 && (ready & 2) != 0 { return false; }
     }
     return true;
@@ -189,14 +189,14 @@ fn close_many(handles: const i64[:]) {
         if !alive(h) { continue; }
         let pid = children[h-1].pid;
         release(h);
-        if pid <= 0 || unix::hx_wait(pid,0) != -11 { continue; }
-        let _ = unix::hx_stop(pid,0);
+        if pid <= 0 || unix::hx_wait(pid, 0) != -11 { continue; }
+        let _ = unix::hx_stop(pid, 0);
         pending.push(pid);
     }
     for _ in 20 {
         var count = 0;
         for pid in pending {
-            if unix::hx_wait(pid,0) != -11 { continue; }
+            if unix::hx_wait(pid, 0) != -11 { continue; }
             pending[count] = pid;
             count += 1;
         }
@@ -204,8 +204,8 @@ fn close_many(handles: const i64[:]) {
         pending.pop_n(pending.len-count);
         sleep_ms(5);
     }
-    for pid in pending { let _ = unix::hx_stop(pid,1); }
-    for pid in pending { let _ = unix::hx_wait(pid,1); }
+    for pid in pending { let _ = unix::hx_stop(pid, 1); }
+    for pid in pending { let _ = unix::hx_wait(pid, 1); }
 }
 
 fn close(handle: i64) { close_many([handle]); }
@@ -213,13 +213,13 @@ fn close(handle: i64) { close_many([handle]); }
 fn cancel_group(h: i64) {
     if !alive(h) { return; }
     let pid = children[h-1].pid;
-    let _ = unix::hx_stop_group(pid,0);
+    let _ = unix::hx_stop_group(pid, 0);
     release(h);
     // Keep the leader unreaped until after the last group signal. Its
     // process ID cannot be reused for an unrelated process in between.
     sleep_ms(10);
-    let _ = unix::hx_stop_group(pid,1);
-    let _ = unix::hx_wait(pid,1);
+    let _ = unix::hx_stop_group(pid, 1);
+    let _ = unix::hx_wait(pid, 1);
 }
 
 // Multiplex writes, stdout and stderr. Waiting for all input to be consumed
@@ -227,7 +227,7 @@ fn cancel_group(h: i64) {
 fn run(program: const u8[:], arguments: const u8[:], cwd: const u8[:],
        input: const u8[:], out: u8[>..]&, errors: u8[>..]&,
        mode: Mode = Mode.Program) -> i64 {
-    let h = spawn(program,arguments,cwd,false,mode);
+    let h = spawn(program, arguments, cwd, false, mode);
     if h <= 0 { return h; }
     let c = children[h-1];
     var pos = 0;
@@ -239,8 +239,8 @@ fn run(program: const u8[:], arguments: const u8[:], cwd: const u8[:],
     loop {
         if !eof {
             if pos < input.len {
-                let n = if c.pipes { unix::hx_pipe_send(input[pos..],c.input) }
-                        else { unix::hx_send(input[pos..],c.io) };
+                let n = if c.pipes { unix::hx_pipe_send(input[pos..], c.input) }
+                        else { unix::hx_send(input[pos..], c.io) };
                 if n > 0 { pos += n; }
                 else if n != -11 {
                     // Rust fills the pipe before such a program can end.
@@ -250,8 +250,8 @@ fn run(program: const u8[:], arguments: const u8[:], cwd: const u8[:],
             }
             if pos == input.len { close_input(h); eof = true; }
         }
-        let stdout = if done { -1 } else { drain(c.io,out,268435456,c.pipes) };
-        let stderr = if err_done { -1 } else { drain(c.err,errors,16777216,c.pipes) };
+        let stdout = if done { -1 } else { drain(c.io, out, 268435456, c.pipes) };
+        let stderr = if err_done { -1 } else { drain(c.err, errors, 16777216, c.pipes) };
         if stdout == -27 || stderr == -27 {
             out.pop_n(out.len-first);
             errors.pop_n(errors.len-error_first);
@@ -264,25 +264,25 @@ fn run(program: const u8[:], arguments: const u8[:], cwd: const u8[:],
         if done && err_done && (eof || !c.pipes) { break; }
         let output = if done { -1 } else { c.io };
         let error = if err_done { -1 } else { c.err };
-        let ready = if c.pipes { unix::hx_poll3(if eof { -1 } else { c.input },output,error,4,-1) }
-                    else { unix::hx_poll(if eof { output } else { c.io },error,if eof { 1 } else { 5 },-1) };
+        let ready = if c.pipes { unix::hx_poll3(if eof { -1 } else { c.input }, output, error, 4, -1) }
+                    else { unix::hx_poll(if eof { output } else { c.io }, error, if eof { 1 } else { 5 }, -1) };
         if ready < 0 { close(h); return ready; }
     }
     release(h);
-    return unix::hx_wait(c.pid,if mode == Mode.Program { 1 } else { 1 | unix::WAIT_SIGNAL });
+    return unix::hx_wait(c.pid, if mode == Mode.Program { 1 } else { 1 | unix::WAIT_SIGNAL });
 }
 
 fn run(program: const u8[:], arguments: const u8[:], cwd: const u8[:],
        input: const u8[:], out: u8[>..]&) -> i64 {
     var err: u8[>..] = [];
-    return run(program,arguments,cwd,input,out,err);
+    return run(program, arguments, cwd, input, out, err);
 }
 
 // A transport that keeps its own queue can make progress without blocking.
 // Return zero for EAGAIN, a negative errno on failure or the bytes written.
 fn try_send(handle: i64, data: const u8[:]) -> i64 {
     if !alive(handle) { return -9; }
-    let n = unix::hx_send(data,children[handle-1].io);
+    let n = unix::hx_send(data, children[handle-1].io);
     return if n == -11 { 0 } else { n };
 }
 
@@ -290,24 +290,24 @@ fn free_port() -> i64 { unix::hx_free_port() }
 
 fn tcp_begin(host: const u8[:], port: i64) -> i64 {
     var address: u8[..16] = [];
-    let scope = net::address(host,address);
+    let scope = net::address(host, address);
     if scope < 0 { return -22; }
-    let fd = unix::hx_tcp_begin(address,port,scope);
+    let fd = unix::hx_tcp_begin(address, port, scope);
     if fd < 0 { return fd; }
-    return track(Child { pid:-1, io:fd, err:-1, .. });
+    return track(Child { pid: -1, io: fd, err: -1, .. });
 }
 
 // Return zero when connected or -EINPROGRESS while waiting. After any
 // other negative errno the owner must close the handle before retrying.
 fn tcp_status(handle: i64) -> i64 {
     if !alive(handle) || children[handle-1].pid != -1 { return -9; }
-    return unix::hx_tcp_status(children[handle-1].io,0);
+    return unix::hx_tcp_status(children[handle-1].io, 0);
 }
 
 fn tcp(host: const u8[:], port: i64) -> i64 {
-    let handle = tcp_begin(host,port);
+    let handle = tcp_begin(host, port);
     if handle < 0 { return handle; }
-    let status = unix::hx_tcp_status(children[handle-1].io,1500);
+    let status = unix::hx_tcp_status(children[handle-1].io, 1500);
     if status == 0 { return handle; }
     close(handle);
     return if status == -115 { -110 } else { status };

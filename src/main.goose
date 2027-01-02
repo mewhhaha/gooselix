@@ -60,7 +60,7 @@ fn edit(a: const cli::Args&) -> i32 {
     }
     var history = hx::History {};
     var registers = reg::Registers {};
-    var e = editor::Editor { config:cfg, history:history, registers:registers, strict:a.strict, headless:a.headless, .. };
+    var e = editor::Editor { config: cfg, history: history, registers: registers, strict: a.strict, headless: a.headless, .. };
     editor::init(e);
     let code = session(e, a);
     editor::stop(e);

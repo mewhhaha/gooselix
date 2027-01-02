@@ -10,29 +10,29 @@ import core.search.classes;
 import core.search.program;
 
 fn joined(a: Extent, b: Extent) -> Extent {
-    Extent { bytes:if a.bytes < 0 || b.bytes < 0 { -1 } else { a.bytes+b.bytes }, breaks:a.breaks || b.breaks }
+    Extent { bytes: if a.bytes < 0 || b.bytes < 0 { -1 } else { a.bytes+b.bytes }, breaks: a.breaks || b.breaks }
 }
 
 fn repeated_extent(one: Extent, times: i64) -> Extent {
     if times == 0 { return Extent {}; }
     let bytes = if one.bytes == 0 { 0 } else if one.bytes < 0 || times < 0 || times > 65536 { -1 } else { one.bytes*times };
-    Extent { bytes:bytes, breaks:one.breaks }
+    Extent { bytes: bytes, breaks: one.breaks }
 }
 
 fn atom_extent(p: const Program&, node: Node) -> Extent {
     if node.kind == Kind.Look { return Extent {}; }
-    if node.kind == Kind.Dot { return Extent { bytes:4, breaks:(node.flags & DOT_ALL) != 0 }; }
+    if node.kind == Kind.Dot { return Extent { bytes: 4, breaks: (node.flags & DOT_ALL) != 0 }; }
     if node.kind == Kind.Class {
         let id = p.members[node.value].compiled;
         if id < 0 || p.sets[id].first == p.sets[id].past { return Extent {}; }
-        return Extent { bytes:scalar_size(p.ranges[p.sets[id].past-1].high-1), breaks:class_contains(p, id, '\n') };
+        return Extent { bytes: scalar_size(p.ranges[p.sets[id].past-1].high-1), breaks: class_contains(p, id, '\n') };
     }
     var bytes = scalar_size(node.value);
     if (node.flags & IGNORE_CASE) != 0 {
         var ch = next_fold(node.value);
         while ch != node.value { bytes = max(bytes, scalar_size(ch)); ch = next_fold(ch); }
     }
-    Extent { bytes:bytes, breaks:node.value == '\n' }
+    Extent { bytes: bytes, breaks: node.value == '\n' }
 }
 
 recursive fn extent(p: const Program&, sequence: i64) -> Extent {
@@ -102,7 +102,7 @@ const MAX_NEEDLES = 3;
 fn finish_stretch(p: Program&, s: Stretches&) {
     var needle = s.current;
     needle.past = p.literal.len;
-    s.current = Needle { first:p.literal.len, past:p.literal.len, before:s.passed, .. };
+    s.current = Needle { first: p.literal.len, past: p.literal.len, before: s.passed, .. };
     if needle.past == needle.first { return; }
     for byte in p.literal[needle.first..min(needle.past, needle.first+8)] { needle.worth += 16+rarity(byte); }
     if needle.before.bytes < 0 && needle.before.breaks { needle.worth = 1; }
@@ -233,8 +233,8 @@ fn make_probe(text: const u8[:], folds: const u8[:]) -> Probe {
 
 fn make_probe(literal: const u8[:], folds: const u8[:], a: i64, b: i64) -> Probe {
     var probe = Probe {
-        a:a, first:repeated(literal[a]), first_fold:repeated(folds[a]),
-        b:b, second:repeated(literal[b]), second_fold:repeated(folds[b]), ..
+        a: a, first: repeated(literal[a]), first_fold: repeated(folds[a]),
+        b: b, second: repeated(literal[b]), second_fold: repeated(folds[b]), ..
     };
     for i in min(literal.len, 8) {
         let lane: u64 = (255 as u64) << (8*i);

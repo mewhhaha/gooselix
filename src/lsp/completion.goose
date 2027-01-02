@@ -134,11 +134,11 @@ fn prepare_word_index() -> bool {
             word_index::clear();
             for doc, i in documents {
                 if doc.version < 0 || !index_enabled(doc) { continue; }
-                if i == source { word_index::adjust(snapshot_text(),1); }
-                else { word_index::adjust(stored(doc.text),1); }
+                if i == source { word_index::adjust(snapshot_text(), 1); }
+                else { word_index::adjust(stored(doc.text), 1); }
                 word_delay::rewind(i);
             }
-            if source < 0 { word_index::adjust(snapshot_text(),1); word_delay::rewind(-1); }
+            if source < 0 { word_index::adjust(snapshot_text(), 1); word_delay::rewind(-1); }
         };
         if started {
             word_index::clear();
@@ -167,19 +167,19 @@ fn find_words(query: const u8[:], divisor: i64) {
     word_pattern.append(query);
     have_word_options = false;
     if prepare_word_index() {
-        if word_work::request(query,divisor) || !word_work::invalid { return; }
+        if word_work::request(query, divisor) || !word_work::invalid { return; }
         stop_word_index();
         for doc, i in documents { index_document_words(i, index_enabled(doc)); }
     }
     let untracked = word_document() < 0;
-    if untracked { word_index::adjust(snapshot_text(),1); word_delay::rewind(-1); }
+    if untracked { word_index::adjust(snapshot_text(), 1); word_delay::rewind(-1); }
     word_options.clear();
     word_index::matches(query) { word =>
         if word != query { word_options.append(word); word_options.push(0); }
     };
     partial_words = false;
     have_word_options = true;
-    if untracked { word_delay::replay(-1); word_index::adjust(snapshot_text(),-1); }
+    if untracked { word_delay::replay(-1); word_index::adjust(snapshot_text(), -1); }
 }
 
 fn word_items(items: LocalItems&, cursor: i64, divisor: i64) {
@@ -189,9 +189,9 @@ fn word_items(items: LocalItems&, cursor: i64, divisor: i64) {
     // out a better match, so show its matches while the worker looks again.
     let stale = if have_word_options { partial_words && query != word_pattern }
                 else { word_work::pending == 0 || query != word_pattern };
-    if stale && query.len > 0 { find_words(query,divisor); }
-    for label in split(word_options,0) {
-        if label.len > 0 { local_item(items,label,edit.anchor,cursor); }
+    if stale && query.len > 0 { find_words(query, divisor); }
+    for label in split(word_options, 0) {
+        if label.len > 0 { local_item(items, label, edit.anchor, cursor); }
     }
 }
 
@@ -230,16 +230,16 @@ fn score_paths(cursor: i64, matcher: fuzzy::Matcher&, divisor: i64, cutoff: i64,
     }
     // Reserve room for a complete match set. An oversized directory
     // uses just the previous match bit in each option.
-    let capacity = min(unix::document_limit(),8388608) / bytes_of([PathHit { 0, 0 }]).len;
+    let capacity = min(unix::document_limit(), 8388608) / bytes_of([PathHit { 0, 0 }]).len;
     let cached = path_count >= 1024 && path_count <= capacity;
     var prior = -1;
     if cached {
         for &entry, slot in path_filters {
             if entry.query == filter_text {
-                for hit in path_hits[entry.first..entry.past] { include(hit.index,hit.raw); }
+                for hit in path_hits[entry.first..entry.past] { include(hit.index, hit.raw); }
                 return;
             }
-            if incremental && starts_with(filter_text,entry.query) &&
+            if incremental && starts_with(filter_text, entry.query) &&
                (prior < 0 || entry.query.len > path_filters[prior].query.len) { prior = slot; }
         }
         if path_filters.len == 8 || path_hits.len+path_count > capacity {
@@ -257,10 +257,10 @@ fn score_paths(cursor: i64, matcher: fuzzy::Matcher&, divisor: i64, cutoff: i64,
         if letters != 0xffffffff && (option.letters & letters) != letters { option.matched = false; return; }
         let offset = if i == 0 { 0 } else { path_options[i-1].end as i64 };
         let label = path_names[offset..option.end];
-        let raw = completion::filter_score(matcher,label);
+        let raw = completion::filter_score(matcher, label);
         option.matched = raw >= 0;
         if raw < 0 { return; }
-        include(i,raw);
+        include(i, raw);
         if save { path_hits.push(PathHit { i as u32, raw as i32 }); }
     }
     // A longer prefix only needs to examine the earlier hits. The order
@@ -271,7 +271,7 @@ fn score_paths(cursor: i64, matcher: fuzzy::Matcher&, divisor: i64, cutoff: i64,
         for i in path_count { check(i); }
     }
     if save {
-        var entry = PathFilter { first:first, past:path_hits.len, .. };
+        var entry = PathFilter { first: first, past: path_hits.len, .. };
         entry.query.append(filter_text);
         path_filters.push(entry);
     }

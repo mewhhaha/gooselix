@@ -38,7 +38,7 @@ fn remember_save(e: Editor&, id: i64) {
     for &entry in e.save_times {
         if entry.doc == id && entry.path == doc.path { entry.mtime = doc.last_disk.mtime; return; }
     }
-    let entry .= e.save_times.push(SaveTime { doc:id, mtime:doc.last_disk.mtime, .. });
+    let entry .= e.save_times.push(SaveTime { doc: id, mtime: doc.last_disk.mtime, .. });
     entry.path.append(doc.path);
 }
 
@@ -49,9 +49,9 @@ fn expected_file(e: const Editor&, id: i64, name: const u8[:]) -> path::Metadata
     let doc .= e.docs[id];
     if doc.path == name { return doc.last_disk; }
     for &entry in e.save_times {
-        if entry.doc == id && entry.path == name { return path::Metadata { mtime:entry.mtime, .. }; }
+        if entry.doc == id && entry.path == name { return path::Metadata { mtime: entry.mtime, .. }; }
     }
-    path::Metadata { mtime:doc.last_disk.mtime, .. }
+    path::Metadata { mtime: doc.last_disk.mtime, .. }
 }
 
 // helix-term/src/application.rs::handle_document_write. Report the
@@ -84,7 +84,7 @@ fn complete_write(e: Editor&, job: SaveJob, meta: path::Metadata) {
     if renamed { assign_path(e, id, job.name); }
     let first = e.event_paths.len;
     e.event_paths.append(job.name);
-    e.saved_docs.push(SavedDocument { doc:id, first:first, end:e.event_paths.len, created:job.created });
+    e.saved_docs.push(SavedDocument { doc: id, first: first, end: e.event_paths.len, created: job.created });
     hxlog::record(hxlog::INFO, "helix_view::document", "Saved ", job.name);
     clear_status(e);
     var short: u8[>..] = [];
@@ -140,9 +140,9 @@ fn write_snapshot(e: Editor&, id: i64, name: const u8[:], force: bool, backgroun
         return false;
     }
     let expected = expected_file(e, id, name);
-    var job = SaveJob { doc:id, branch:doc.branch.current,
-                        lines:hx::line_count(contents, doc.revision), bytes:contents.len,
-                        created:false, .. };
+    var job = SaveJob { doc: id, branch: doc.branch.current,
+                        lines: hx::line_count(contents, doc.revision), bytes: contents.len,
+                        created: false, .. };
     // Editor::save checks symlink_metadata after any earlier save has
     // finished. Only ENOENT counts as a new directory entry.
     if e.service_active {

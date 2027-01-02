@@ -27,8 +27,8 @@ fn bracket_index(ch: i64) -> i64 {
 
 fn get_pair(ch: i64) -> i64, i64 {
     let i = bracket_index(ch);
-    if i < 0 { return ch,ch; }
-    return OPEN_BRACKETS[i],CLOSE_BRACKETS[i];
+    if i < 0 { return ch, ch; }
+    return OPEN_BRACKETS[i], CLOSE_BRACKETS[i];
 }
 
 fn is_open_bracket(ch: i64) -> bool {
@@ -104,7 +104,7 @@ fn match_bracket_run(text: const u8[:], ranges: Range[:], requests: BracketCurso
             levels = [0;9];
             at = requests[next].pos;
         }
-        let ch = char_at(text,at);
+        let ch = char_at(text, at);
         let kind = bracket_index(ch);
         if kind >= 0 {
             if (ch == OPEN_BRACKETS[kind]) == forward {
@@ -123,7 +123,7 @@ fn match_bracket_run(text: const u8[:], ranges: Range[:], requests: BracketCurso
                     let request = requests[top[kind]];
                     if step-request.step <= MAX_PLAINTEXT_SCAN {
                         let r = ranges[request.index];
-                        ranges[request.index] = put_cursor(text,r,at,extend);
+                        ranges[request.index] = put_cursor(text, r, at, extend);
                     }
                     active -= 1;
                     top[kind] = request.previous;
@@ -132,11 +132,11 @@ fn match_bracket_run(text: const u8[:], ranges: Range[:], requests: BracketCurso
             }
         }
         if forward {
-            at = next_char(text,at);
+            at = next_char(text, at);
             if at >= text.len { break; }
         } else {
             if at == 0 { break; }
-            at = prev_char(text,at);
+            at = prev_char(text, at);
         }
         step += 1;
     }
@@ -145,21 +145,21 @@ fn match_bracket_run(text: const u8[:], ranges: Range[:], requests: BracketCurso
 fn match_brackets_plaintext(text: const u8[:], ranges: Range[:], extend: bool) {
     if ranges.len == 1 {
         let r = ranges[0];
-        let dest = find_matching_bracket_plaintext(text,cursor(text,r));
-        if dest >= 0 { ranges[0] = put_cursor(text,r,dest,extend); }
+        let dest = find_matching_bracket_plaintext(text, cursor(text, r));
+        if dest >= 0 { ranges[0] = put_cursor(text, r, dest, extend); }
         return;
     }
     var forward: BracketCursor[>..] = [];
     var backward: BracketCursor[>..] = [];
-    for r,i in ranges {
-        let pos = cursor(text,r,true);
-        let ch = char_at(text,pos);
+    for r, i in ranges {
+        let pos = cursor(text, r, true);
+        let ch = char_at(text, pos);
         let kind = bracket_index(ch);
         if kind < 0 { continue; }
-        let request = BracketCursor { index:i,pos:pos, .. };
+        let request = BracketCursor { index: i, pos: pos, .. };
         if ch == OPEN_BRACKETS[kind] { forward.push(request); } else { backward.push(request); }
     }
     reverse(backward);
-    match_bracket_run(text,ranges,forward,true,extend);
-    match_bracket_run(text,ranges,backward,false,extend);
+    match_bracket_run(text, ranges, forward, true, extend);
+    match_bracket_run(text, ranges, backward, false, extend);
 }

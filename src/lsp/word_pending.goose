@@ -31,7 +31,7 @@ fn scalars(text: const u8[:]) -> i64 {
 
 fn significant(old: const u8[:], fresh: const u8[:], edits: const diff::Change[:]) -> bool {
     if edits.len == 0 {
-        let start,tail = diff::equal_edges(old,fresh);
+        let start, tail = diff::equal_edges(old, fresh);
         return scalars(old[start..old.len-tail])+scalars(fresh[start..fresh.len-tail]) > 1000;
     }
     var total = 0;
@@ -50,11 +50,11 @@ fn contains(document: i64) -> bool {
 // A first large change is immediate. Once a document has pending work,
 // even a large edit to that document restarts the shared timer.
 fn defer_change(document: i64, old: const u8[:], fresh: const u8[:], edits: const diff::Change[:], now: i64) -> bool {
-    if significant(old,fresh,edits) && !contains(document) { return false; }
+    if significant(old, fresh, edits) && !contains(document) { return false; }
     let count = windows.len;
     let length = data.len;
     var fits = true;
-    word_index::edited_windows(old,fresh,edits) { removed, inserted =>
+    word_index::edited_windows(old, fresh, edits) { removed, inserted =>
         if fits && removed != inserted {
             if windows.len >= MAX_WINDOWS || removed.len+inserted.len > MAX_BYTES-data.len { fits = false; }
             else {
@@ -62,7 +62,7 @@ fn defer_change(document: i64, old: const u8[:], fresh: const u8[:], edits: cons
                 data.append(removed);
                 let split_at = data.len;
                 data.append(inserted);
-                windows.push(Window {document,start,split_at,data.len});
+                windows.push(Window {document, start, split_at, data.len});
             }
         }
     };
@@ -95,10 +95,10 @@ fn apply(window: Window, reverse: bool, local: bool) {
     let removed = data[window.start..window.split_at];
     let inserted = data[window.split_at..window.end];
     if local {
-        if reverse { word_index::adjust(inserted,-1); word_index::adjust(removed,1); }
-        else { word_index::adjust(removed,-1); word_index::adjust(inserted,1); }
-    } else if reverse { word_work::send_delta(inserted,removed); }
-    else { word_work::send_delta(removed,inserted); }
+        if reverse { word_index::adjust(inserted, -1); word_index::adjust(removed, 1); }
+        else { word_index::adjust(removed, -1); word_index::adjust(inserted, 1); }
+    } else if reverse { word_work::send_delta(inserted, removed); }
+    else { word_work::send_delta(removed, inserted); }
 }
 
 // A newly forked worker inherits the latest text. Roll back only its
@@ -107,13 +107,13 @@ fn rewind(document: i64, local: bool = true) {
     var i = windows.len;
     while i > 0 {
         i--;
-        if windows[i].document == document { apply(windows[i],true,local); }
+        if windows[i].document == document { apply(windows[i], true, local); }
     }
 }
 
 fn replay(document: i64, local: bool = true) {
     for window in windows {
-        if window.document == document { apply(window,false,local); }
+        if window.document == document { apply(window, false, local); }
     }
 }
 
@@ -124,7 +124,7 @@ fn publish<F>(document: i64 = ALL) {
     for &window in windows {
         if window.document == ALL { continue; }
         if document != ALL && window.document != document { retained++; continue; }
-        if F(window.document) { apply(window,false,local); }
+        if F(window.document) { apply(window, false, local); }
         window.document = ALL;
     }
     if retained == 0 { clear(); }

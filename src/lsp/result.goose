@@ -247,7 +247,7 @@ fn dismiss() {
 }
 
 fn begin_menu(table: pick::Table, version: i64 = -1, completion: bool = false) {
-    if picker_open && !completion { copy_menu(spare_menu,menu); }
+    if picker_open && !completion { copy_menu(spare_menu, menu); }
     dismiss();
     menu.revision += 1;
     menu.version = version;

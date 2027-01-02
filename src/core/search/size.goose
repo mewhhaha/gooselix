@@ -60,7 +60,7 @@ fn byte_state(cache: Suffix[>..]&, states: i64&, from: i64, a: i64, b: i64) -> i
     if cache[slot].key == key { return cache[slot].id; }
     let id: i64 = states;
     states += 1;
-    cache[slot] = Suffix { key:key, id:id };
+    cache[slot] = Suffix { key: key, id: id };
     return id;
 }
 
@@ -132,7 +132,7 @@ fn freeze_suffix(f: ForwardBuilder&, common: i64, states: i64&, extra: i64&) {
         extra += (past-first)*8;
         let start = f.keys.len;
         f.keys.append(f.pending[first..past]);
-        f.states[slot] = Sparse { id:target, first:start, past:f.keys.len };
+        f.states[slot] = Sparse { id: target, first: start, past: f.keys.len };
     }
 }
 
@@ -188,7 +188,7 @@ fn trie_cost(h: const Simplifier&, arms: const i64[:], reverse: bool) -> i64, i6
         var at = 0;
         for i in term.past-term.first {
             let byte: i64 = h.bytes[if reverse { term.past-1-i } else { term.first+i }];
-            let next = TrieEdge { chunk:states[at].chunks, target:states.len };
+            let next = TrieEdge { chunk: states[at].chunks, target: states.len };
             let key = (at << 8) | byte;
             var edge: TrieEdge = edges.get_or_insert(key, next);
             if edge.chunk != next.chunk {
@@ -340,7 +340,7 @@ recursive fn term_cost(p: const Program&, h: Simplifier&, n: Automaton&, f: Forw
 }
 
 fn direction_fits(p: const Program&, h: Simplifier&, root_term: i64, limit: i64, reverse: bool) -> bool {
-    var n = Automaton { limit:limit, reverse:reverse, .. };
+    var n = Automaton { limit: limit, reverse: reverse, .. };
     var f = ForwardBuilder {};
     let term = h.terms[root_term];
     // An unanchored search first loops over any byte.

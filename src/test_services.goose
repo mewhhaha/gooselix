@@ -296,10 +296,10 @@ fn test_repository(dir: const u8[:]) {
     let worker = baseline.pid;
     vcs::cancel_base(baseline);
     vcs::reap_jobs(true);
-    assert(unix::hx_stop(worker,0) < 0 && baseline.pid < 0 && baseline.fd < 0);
+    assert(unix::hx_stop(worker, 0) < 0 && baseline.pid < 0 && baseline.fd < 0);
     assert(vcs::retiring.len == 0);
     var task = vcs::StatusTask {};
-    vcs::start_status(task,dir,false);
+    vcs::start_status(task, dir, false);
     while !vcs::collect_status(task) { sleep_ms(1); }
     assert(task.valid && task.root == dir && task.failure.len == 0 && task.pid < 0 && task.fd < 0);
     var count = 0;
@@ -312,22 +312,22 @@ fn test_repository(dir: const u8[:]) {
         true
     };
     assert(count == 2);
-    vcs::start_status(task,dir,false);
+    vcs::start_status(task, dir, false);
     let scan = task.pid;
     vcs::cancel_status(task);
     vcs::reap_jobs(true);
-    assert(unix::hx_stop(scan,0) < 0 && !task.complete && task.rows.len == 0);
+    assert(unix::hx_stop(scan, 0) < 0 && !task.complete && task.rows.len == 0);
     // A worker that fails in the middle of a row leaves none.
     var fd: i32[1] = [-1];
     task.pid = unix::hx_writer_start(fd[..]);
     if task.pid == 0 {
-        let sent = vcs::send_part(fd[0],vcs::ROWS,"M");
+        let sent = vcs::send_part(fd[0], vcs::ROWS, "M");
         unix::hx_writer_exit(if sent { 1 } else { 2 });
     }
     task.fd = fd[0];
     while !vcs::collect_status(task) { sleep_ms(1); }
     assert(!task.valid && task.rows.len == 0);
-    vcs::start_status(svc::status_task,dir,false);
+    vcs::start_status(svc::status_task, dir, false);
     svc::suspend_git();
     assert(svc::status_task.pid < 0 && svc::status_task.fd < 0 && vcs::retiring.len == 0);
     assert(review::dirname("/file") == "/" && review::dirname("file") == ".");
@@ -338,12 +338,12 @@ fn test_repository(dir: const u8[:]) {
     assert(workspace == sub);
     workspace.clear();
     var no_roots = toml::Tree {};
-    service_source(no_roots,"[[language]]\nname='test'\nroots=['*.txt','.git']\nworkspace-lsp-roots=[]\n");
+    service_source(no_roots, "[[language]]\nname='test'\nroots=['*.txt','.git']\nworkspace-lsp-roots=[]\n");
     lsp::workspace(no_roots, "test", file, dir, workspace, "sub");
     assert(workspace == dir);
     workspace.clear();
     var sub_root = toml::Tree {};
-    service_source(sub_root,"[[language]]\nname='test'\nroots=['*.txt','.git']\nworkspace-lsp-roots=['sub']\n");
+    service_source(sub_root, "[[language]]\nname='test'\nroots=['*.txt','.git']\nworkspace-lsp-roots=['sub']\n");
     lsp::workspace(sub_root, "test", file, dir, workspace);
     assert(workspace == sub);
     base.clear();
@@ -766,14 +766,14 @@ fn test_compact_indexes() {
         }
     }
     var pool = slice_pool<u8> {};
-    let _ = alloc_copy(pool,"abcdeXXXXXfghij");
-    free_slice(pool,pool.items[5..10]);
+    let _ = alloc_copy(pool, "abcdeXXXXXfghij");
+    free_slice(pool, pool.items[5..10]);
     // Test placement on fragmented storage without claiming or modifying
     // the free run. A subsequent real allocation must still get the hole.
     assert(pooled::fits(pool, 5, 15) && !pooled::fits(pool, 6, 15));
     assert(pooled::fits(pool, 10, 15, 0, 5) && !pooled::fits(pool, 11, 15, 0, 5));
     assert(!pooled::fits(pool, 6, 15, 10, 5));
-    let _ = alloc_copy(pool,"12345");
+    let _ = alloc_copy(pool, "12345");
     assert(pool.items == "abcde12345fghij");
 }
 
@@ -1959,7 +1959,7 @@ fn test_staged_completion() {
     rpc::pending(c.wire)[0].cursor = 3;
     finish_large(c);
     assert(svc::staged_queue.ticket == 0 && svc::menu.items.len == 1024);
-    assert(tui::completion_columns() == [tui::text_width("abx文件🪿2046"),0]);
+    assert(tui::completion_columns() == [tui::text_width("abx文件🪿2046"), 0]);
     let queue = svc::completion_queues[0];
     // Restarting scoring must not count the cached widths twice.
     var measured = 0;
@@ -2046,12 +2046,12 @@ fn test_large_provider_lists() {
     svc::clear_result();
     svc::update_buffer("/work/item.rs", "abé7\n", "rust", "/work", false);
     svc::filter_word(5);
-    svc::render_completions(5,true);
+    svc::render_completions(5, true);
     assert(svc::menu.items.len > 0 && svc::menu.items.len < count * 2);
     svc::clear_result();
     svc::update_buffer("/work/item.rs", "ab\n", "rust", "/work", false);
     svc::filter_word(2);
-    svc::render_completions(2,false);
+    svc::render_completions(2, false);
     assert(svc::menu.items.len == count * 2);
     svc::dismiss();
     svc::clear_result();
@@ -2433,7 +2433,7 @@ fn test_diagnostic_positions() {
 fn test_diagnostic_lines() {
     var random = rng { 77 };
     var text: u8[>..] = [];
-    for i in 60 { format(text,"line ",i,if i % 5 == 1 { "\r" } else if i % 5 == 3 { "\r\n\n" } else { "\n" }); }
+    for i in 60 { format(text, "line ", i, if i % 5 == 1 { "\r" } else if i % 5 == 3 { "\r\n\n" } else { "\n" }); }
     svc::set_enabled(false);
     var revision = 5000;
     hx::load_text(hx::live, text, unix::document_limit());
@@ -2641,30 +2641,30 @@ fn test_snippets() {
     snippet::insert(active, nested, 4);
     snippet::insert(active, nested, 64);
     snippet::activate(active);
-    assert(snippet::valid_selection(active, [hx::range(6,4), hx::range(67, 70)]));
-    assert(snippet::valid_selection(active, [hx::range(74,76)]));
-    assert(!snippet::valid_selection(active, [hx::range(4,5), hx::range(63, 65)]));
-    assert(!snippet::valid_selection(active, [hx::range(6,67)]));
+    assert(snippet::valid_selection(active, [hx::range(6, 4), hx::range(67, 70)]));
+    assert(snippet::valid_selection(active, [hx::range(74, 76)]));
+    assert(!snippet::valid_selection(active, [hx::range(4, 5), hx::range(63, 65)]));
+    assert(!snippet::valid_selection(active, [hx::range(6, 67)]));
     assert(!snippet::valid_selection(active, [hx::point(4 + nested.text.len)]));
     assert(snippet::primary(active, 74) == 2);
     // Initial stop ends stay before an insertion at the end. Once activated
     // by navigation, the selected stop and its parent expand together.
     while old.len < 64 { old.push(' '); }
     old.append(nested.text);
-    snippet::map_changes(active, old.len, [diff::Change { 18,18,0,1 }], "x");
+    snippet::map_changes(active, old.len, [diff::Change { 18, 18, 0, 1 }], "x");
     assert(active.stops[0].end == 18 && active.stops[4].end == 18);
     assert(snippet::advance(active, true));
     var edited: u8[>..] = [];
     edited.append(old[..18]);
     edited.push('x');
     edited.append(old[18..]);
-    snippet::map_changes(active, edited.len, [diff::Change { 18,18,0,1 }], "x");
+    snippet::map_changes(active, edited.len, [diff::Change { 18, 18, 0, 1 }], "x");
     assert(active.stops[0].end == 19 && active.stops[4].end == 19);
     edited.clear();
     edited.append(old[..18]);
     edited.append("xx");
     edited.append(old[18..]);
-    snippet::map_changes(active, edited.len, [diff::Change { 11,19,0,3 }], "abc");
+    snippet::map_changes(active, edited.len, [diff::Change { 11, 19, 0, 3 }], "abc");
     assert(active.stops[0].start == 11 && active.stops[0].end == 14);
     var cyclic = snippet::Rendered {};
     assert(snippet::render("${1:self $1}", ctx, cyclic) && cyclic.text.len == 0);
@@ -2692,7 +2692,7 @@ fn test_git_shifted_lines() {
         svc::update_buffer("/file", next, "rust", "/", false, [diff::Change { 0, old_len, 0, extra.len }]);
         assert(lsp::row_shift(svc::snapshot_rows()) == extra.len - 2);
         assert(svc::git_line_starts().len == 10001);
-        hx::index_lines(next,svc::buffer.version);
+        hx::index_lines(next, svc::buffer.version);
         assert(svc::git_line_pos(0) == 0);
         for i in 5000 {
             let at = extra.len + 7*i;
@@ -2700,8 +2700,8 @@ fn test_git_shifted_lines() {
             assert(svc::git_line_pos(2*i+2) == at+7);
             assert(svc::git_line_index(at+2) == 2*i);
             assert(svc::git_line_index(at+5) == 2*i+1);
-            assert(lsp::indexed_start(next,svc::snapshot_rows(),3*i+1) == at+2);
-            assert(dap::frame_position(next,2*i+1,0,-1,svc::buffer.version) == at+5);
+            assert(lsp::indexed_start(next, svc::snapshot_rows(), 3*i+1) == at+2);
+            assert(dap::frame_position(next, 2*i+1, 0, -1, svc::buffer.version) == at+5);
         }
     }
     hx::invalidate_lines();
@@ -2779,7 +2779,7 @@ fn test_server_config() {
     assert(!svc::blocked(""));
 
     var user = toml::Tree {};
-    service_source(user,"[[language]]\nname = 'foo'\nlanguage-servers = [ { name = 'my-lsp' }, 'second']\n[language-server.my-lsp]\ncommand = 'fake'\nargs = ['--stdio','foo bar']\ntimeout = 11\n[language-server.my-lsp.config.editor]\ncheck = true\nrules = [1,2,3]\n");
+    service_source(user, "[[language]]\nname = 'foo'\nlanguage-servers = [ { name = 'my-lsp' }, 'second']\n[language-server.my-lsp]\ncommand = 'fake'\nargs = ['--stdio','foo bar']\ntimeout = 11\n[language-server.my-lsp.config.editor]\ncheck = true\nrules = [1,2,3]\n");
     var names: u8[>..] = [];
     lsp::server_names(user, "foo", names);
     assert(names == "my-lsp\xffsecond\xff");
@@ -2790,22 +2790,22 @@ fn test_server_config() {
     assert(plan.settings == "{\"editor\":{\"check\":true,\"rules\":[1,2,3]}}");
     var inline_plan = lsp::ServerConfig {};
     var inline_server = toml::Tree {};
-    service_source(inline_server,"[language-server]\nhello = { command = 'example', args=['ok'], config={one='foo'} }");
+    service_source(inline_server, "[language-server]\nhello = { command = 'example', args=['ok'], config={one='foo'} }");
     lsp::configure(inline_server, "hello", inline_plan);
     assert(inline_plan.program == "example" && inline_plan.arguments == "ok\0");
     assert(inline_plan.settings == "{\"one\":\"foo\"}");
 
     var layers = toml::Tree {};
-    service_source(layers,"[language-server.'tool.v1']\ncommand='run'\nargs=['old']\nconfig.removed=true\ntimeout=9223372036854775807\n");
-    service_source(layers,"[language-server.'tool.v1']\nargs=['']\nconfig.'a.b'=0xA\nconfig.a.b=1.5\n");
+    service_source(layers, "[language-server.'tool.v1']\ncommand='run'\nargs=['old']\nconfig.removed=true\ntimeout=9223372036854775807\n");
+    service_source(layers, "[language-server.'tool.v1']\nargs=['']\nconfig.'a.b'=0xA\nconfig.a.b=1.5\n");
     var dotted = lsp::ServerConfig {};
-    lsp::configure(layers,"tool.v1",dotted);
+    lsp::configure(layers, "tool.v1", dotted);
     assert(dotted.program == "run" && dotted.arguments == "\0");
     assert(dotted.settings == "{\"a\":{\"b\":1.5},\"a.b\":10}");
     assert(dotted.timeout == 9223372036854775807 && lsp::timeout_ms(dotted.timeout) > 0);
     assert(lsp::timeout_ms(0) == 0 && lsp::timeout_ms(7200) == 7200000);
-    service_source(layers,"[[language]]\nname='markdown'\nword-completion=[true]\npath-completion=true\n");
-    let words,paths,trigger = svc::completion_options(layers,"markdown");
+    service_source(layers, "[[language]]\nname='markdown'\nword-completion=[true]\npath-completion=true\n");
+    let words, paths, trigger = svc::completion_options(layers, "markdown");
     assert(words == 1 && paths == 1 && trigger == 0);
 
     var workspace: u8[>..] = [];
@@ -2883,24 +2883,24 @@ fn test_file_events() {
     assert(watchers.watchers.len == 0 && watchers.bytes.len == 0);
     wire.handle = 0;
     rpc::disconnect(wire);
-    lsp::register(watchers,"main",root);
-    assert(lsp::watched(watchers,"/src/foo.rs",1));
+    lsp::register(watchers, "main", root);
+    assert(lsp::watched(watchers, "/src/foo.rs", 1));
     let count = lsp::watch_patterns.len;
-    for _ in 100 { assert(lsp::watched(watchers,"//src/./bar.rs",2)); }
+    for _ in 100 { assert(lsp::watched(watchers, "//src/./bar.rs", 2)); }
     assert(count > 0 && lsp::watch_patterns.len == count);
 
     // Invalidate a different server's matcher and reuse the arena.
     // The old ticket for /src/*.rs must not point at the new rule.
     var other = lsp::Watchers {};
-    let query,err2 = json::parse("{\"watchers\":[{\"globPattern\":\"**/*.txt\"}]}",doc,decoded);
+    let query, err2 = json::parse("{\"watchers\":[{\"globPattern\":\"**/*.txt\"}]}", doc, decoded);
     assert(err2.len == 0);
-    lsp::register(other,"other",query);
-    assert(lsp::watched(other,"/src/foo.txt",2));
-    lsp::unregister(other,"other");
-    lsp::register(other,"other",query);
-    assert(lsp::watched(other,"/src/test.txt",2));
-    assert(!lsp::watched(watchers,"/src/test.txt",2));
-    assert(lsp::watched(watchers,"/src/saved.rs",1));
+    lsp::register(other, "other", query);
+    assert(lsp::watched(other, "/src/foo.txt", 2));
+    lsp::unregister(other, "other");
+    lsp::register(other, "other", query);
+    assert(lsp::watched(other, "/src/test.txt", 2));
+    assert(!lsp::watched(watchers, "/src/test.txt", 2));
+    assert(lsp::watched(watchers, "/src/saved.rs", 1));
     lsp::reset(other);
     lsp::reset(watchers);
     assert(lsp::watch_patterns.len == 0 && lsp::watch_cost == 0);
@@ -2912,11 +2912,11 @@ fn test_progress() {
     var decoded: u8[>..] = [];
     let root, _ = json::parse("{\"progressId\":\"1\",\"title\":\"Compile\",\"message\":\"file\",\"percentage\":40}", doc, decoded);
     var message: u8[>..] = [];
-    dap::update_progress(tasks,"progressStart",root,message,1024);
+    dap::update_progress(tasks, "progressStart", root, message, 1024);
     assert(tasks.len == 1 && message == "Debug: Compile - file (40%)");
     message.clear();
-    let end,_ = json::parse("{\"progressId\":\"1\"}",doc,decoded);
-    dap::update_progress(tasks,"progressEnd",end,message,1024);
+    let end, _ = json::parse("{\"progressId\":\"1\"}", doc, decoded);
+    dap::update_progress(tasks, "progressEnd", end, message, 1024);
     assert(tasks.len == 0 && message == "Debug: Compile - file");
     dap::reset_progress(tasks);
 }
@@ -2926,7 +2926,7 @@ fn notify_work(client: lsp::Client&, data: const u8[:]) {
     var decoded: u8[>..] = [];
     let root, err = json::parse(data, nodes, decoded);
     assert(err.len == 0);
-    if json::member(root, "value") == null { assert(svc::create_progress(client.id,root)); }
+    if json::member(root, "value") == null { assert(svc::create_progress(client.id, root)); }
     else { svc::work_done(client, root); }
 }
 
@@ -3287,12 +3287,12 @@ fn debug_address_cases() {
         var config = dap::Config {};
         if !dap::parse_address(config, text) { out.append("-\n"); continue; }
         var bytes: u8[..16] = [];
-        let scope = net::address(config.host,bytes);
-        format(out,config.port,"/",scope);
-        for b in bytes { format(out,"/",b as i64); }
+        let scope = net::address(config.host, bytes);
+        format(out, config.port, "/", scope);
+        for b in bytes { format(out, "/", b as i64); }
         out.push('\n');
     }
-    assert(unix::write_all(1,out));
+    assert(unix::write_all(1, out));
 }
 
 fn debug_template_cases() {
@@ -3300,29 +3300,29 @@ fn debug_template_cases() {
     assert(path::working_dir(cwd));
     var input: u8[>..] = [];
     read_stdin(input);
-    for line in split(input,'\n') {
+    for line in split(input, '\n') {
         if line.len == 0 { continue; }
         var nodes: json::WireNode[>..] = [];
         var bytes: u8[>..] = [];
-        let root, err = json::parse(line,nodes,bytes);
+        let root, err = json::parse(line, nodes, bytes);
         assert(err.len == 0);
         var config = dap::Config {};
         config.configured = true;
         config.program.append("test");
         config.transport.append("stdio");
         config.templates.push('[');
-        rpc::value(config.templates,json::member(root,"template"));
+        rpc::value(config.templates, json::member(root, "template"));
         config.templates.push(']');
         var args: u8[>..] = [];
-        cmdline::push_quoted(args,"trial");
-        var item .= rpc::first(json::member(root,"params"));
+        cmdline::push_quoted(args, "trial");
+        var item .= rpc::first(json::member(root, "params"));
         while item {
             let text, valid = json::as_string(item);
             assert(valid);
-            cmdline::push_quoted(args,text);
+            cmdline::push_quoted(args, text);
             item .= item.next;
         }
-        assert(dap::start_params(config,args,false,"",cwd));
+        assert(dap::start_params(config, args, false, "", cwd));
         print(config.params);
     }
 }
@@ -3333,9 +3333,9 @@ fn test_adapter_config() {
     dap::add_param(values, "{2}{2}");
     dap::add_param(values, "four");
     var expanded: u8[>..] = [];
-    assert(!dap::substitute("{0}",values,expanded,15));
+    assert(!dap::substitute("{0}", values, expanded, 15));
     expanded.clear();
-    assert(dap::substitute("{0}",values,expanded,16));
+    assert(dap::substitute("{0}", values, expanded, 16));
     assert(expanded == "fourfourfourfour");
     var c = dap::Config {};
     configure_adapter(c, "rust", "");
@@ -3367,22 +3367,22 @@ fn test_adapter_config() {
 
     var layers = toml::Tree {};
     var err: u8[>..] = [];
-    assert(langconfig::add(layers,"[[language]]\nname='go'\ndebugger={name='prior',command='old',transport='tcp',args=['old'],templates=[]}",err));
+    assert(langconfig::add(layers, "[[language]]\nname='go'\ndebugger={name='prior',command='old',transport='tcp',args=['old'],templates=[]}", err));
     var source: u8[>..] = [];
-    format(source,"[[language]]\nname='go'\n[language.debugger]\nname='fixture'\ntransport='stdio'\ncommand='run'\n",
+    format(source, "[[language]]\nname='go'\n[language.debugger]\nname='fixture'\ntransport='stdio'\ncommand='run'\n",
         "templates=[['local','launch',[['binary','pid','1']],",
         "{'a.b'='{0}',a.b=0x40,flags=[true,nan,1979-05-27]}]]\n");
-    assert(langconfig::add(layers,source,err));
+    assert(langconfig::add(layers, source, err));
     var merged = dap::Config {};
-    dap::configure(merged,"go",layers);
+    dap::configure(merged, "go", layers);
     assert(merged.name == "fixture" && merged.program == "run" && !merged.tcp && !merged.has_port_arg);
     assert(merged.arguments.len == 0 && merged.port_arg.len == 0);
-    assert(dap::start_params(merged,"local 17",false,"/test.go","/project"));
+    assert(dap::start_params(merged, "local 17", false, "/test.go", "/project"));
     assert(merged.params == "{\"cwd\":\"/project\",\"a\":{\"b\":64},\"a.b\":17,\"flags\":[true,null,\"1979-05-27\"]}");
     var invalid = dap::Config {};
-    configure_adapter(invalid,"go","[[language]]\nname='go'\ndebugger={name='incomplete',transport='stdio'}");
-    assert(!dap::start_params(invalid,"",false,"/test.go","/project"));
-    assert(ends_with(invalid.error,"missing field \x60templates\x60\nin \x60debugger\x60\n"));
+    configure_adapter(invalid, "go", "[[language]]\nname='go'\ndebugger={name='incomplete',transport='stdio'}");
+    assert(!dap::start_params(invalid, "", false, "/test.go", "/project"));
+    assert(ends_with(invalid.error, "missing field \x60templates\x60\nin \x60debugger\x60\n"));
 }
 
 fn check_evaluation(expression: const u8[:], expected: const u8[:]) {
@@ -3574,7 +3574,7 @@ fn test_breakpoint_revisions() {
     dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":5,\"success\":true,\"body\":{\"breakpoints\":[{\"id\":11,\"line\":5,\"verified\":true},{\"id\":99}]}}");
     assert(!dap::source_sync(a).pending && dap::points.entries[0] == point);
     let _ = svc::present();
-    assert(svc::result.error && starts_with(svc::result.status,"Failed to set breakpoints: "));
+    assert(svc::result.error && starts_with(svc::result.status, "Failed to set breakpoints: "));
     svc::clear_result();
     dap::dispatch("{\"type\":\"event\",\"event\":\"breakpoint\",\"body\":{\"reason\":\"removed\",\"breakpoint\":{\"id\":25}}}");
     assert(dap::points.entries.len == 2 && dap::points.entries[0] == point);
@@ -3616,11 +3616,11 @@ fn test_dap_wire_response() {
     dap::dispatch("{\"type\":\"response\",\"command\":\"stackTrace\",\"request_seq\":1,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":5,\"name\":\"fn\",\"line\":1,\"column\":1},{\"id\":9}]}}");
     assert(dap::session().frames.len == 0 && dap::session().stacks.len == 0 && dap::session().cached_frames.len == 0);
     let _ = svc::present();
-    assert(svc::result.error && starts_with(svc::result.status,"Failed to get stack frames: "));
+    assert(svc::result.error && starts_with(svc::result.status, "Failed to get stack frames: "));
     svc::clear_result();
     dap::stack_trace(7);
     dap::dispatch("{\"type\":\"response\",\"command\":\"stackTrace\",\"request_seq\":2,\"success\":true,\"body\":[1,[[5,\"fn\",null,1,1,null,null,null,null,null,null]]]}");
-    assert(dap::session().selected == 0 && svc_pool::view(dap::frame_pool,dap::session().frames)[0].id == 5);
+    assert(dap::session().selected == 0 && svc_pool::view(dap::frame_pool, dap::session().frames)[0].id == 5);
     let selection = dap::session().generation;
     dap::evaluate("count");
     dap::request_variables();
@@ -3784,7 +3784,7 @@ fn test_language_filters() {
     lsp::language_features(default_services, "hare", builtin);
     assert(starts_with(builtin.excluded, "code-action\x00completion"));
     var user = toml::Tree {};
-    service_source(user,"[[language]]\nlanguage-servers = [{name='paired', only-features=['hover','completion'], except-features=['hover']}]\nname='foo'\n[language-server.paired]\ncommand='fixture'\n[language-server.paired.environment]\nEXAMPLE='two words'\nN='9'\n");
+    service_source(user, "[[language]]\nlanguage-servers = [{name='paired', only-features=['hover','completion'], except-features=['hover']}]\nname='foo'\n[language-server.paired]\ncommand='fixture'\n[language-server.paired.environment]\nEXAMPLE='two words'\nN='9'\n");
     var paired = lsp::ServerConfig {};
     lsp::configure(user, "paired", paired);
     lsp::language_features(user, "foo", paired);
@@ -3794,7 +3794,7 @@ fn test_language_filters() {
     client.features = lsp::plan_features(paired);
     var required = lsp::ServerConfig {};
     var root_patterns = toml::Tree {};
-    service_source(root_patterns,"[language-server.gopls]\nrequired-root-patterns=['go.mod','go.*']");
+    service_source(root_patterns, "[language-server.gopls]\nrequired-root-patterns=['go.mod','go.*']");
     lsp::configure(root_patterns, "gopls", required);
     assert(required.require_root && required.required_roots == "go.mod\x00go.*\0");
     assert(!lsp::has_feature(client, "hover") && !lsp::has_feature(client, "diagnostics"));
@@ -4278,7 +4278,7 @@ fn test_word_index() {
 
 fn test_scratch_words() {
     svc::set_enabled(false);
-    svc::set_completion(true,false,7,true);
+    svc::set_completion(true, false, 7, true);
     svc::sync("", "\n", "markdown", "/", "", -1, 21);
     let first = svc::active_scratch;
     assert(first >= 0 && svc::foreground == -1 && svc::word_threshold() == 4);
@@ -4287,23 +4287,23 @@ fn test_scratch_words() {
     svc::sync("", "shar", "text", "/", "", -1, 22);
     let second = svc::active_scratch;
     assert(first != second && svc::word_threshold() == 7);
-    svc::complete(null,4);
+    svc::complete(null, 4);
     assert(svc::result.menu.len == 0 && word_index::count("sharedFirst") == 0);
     // Saving a scratch under a real name retains the delayed change
     // and all previous word counts, even when it is hidden.
-    svc::sync_hidden("/saved.name","sharedFirst\n","text","/","",false,false,21);
+    svc::sync_hidden("/saved.name", "sharedFirst\n", "text", "/", "", false, false, 21);
     assert(svc::scratch_index(21) == -1 && svc::document_index("/saved.name") == first);
     assert(word_index::count("sharedFirst") == 0);
     svc::expire_words(word_delay::deadline);
     assert(word_index::count("sharedFirst") == 1);
-    svc::complete(null,4);
+    svc::complete(null, 4);
     assert(svc::result.menu == "sharedFirst\tword");
     svc::clear_result();
     svc::closed("/saved.name");
     assert(word_index::count("sharedFirst") == 0);
 
-    svc::sync_hidden("","sharedNext\n","text","/","",false,false,23);
-    svc::complete(null,4);
+    svc::sync_hidden("", "sharedNext\n", "text", "/", "", false, false, 23);
+    svc::complete(null, 4);
     assert(svc::result.menu == "sharedNext\tword");
     svc::clear_result();
     svc::sync("", "sharedNext\n", "text", "/", "", -1, 23);
@@ -4351,11 +4351,11 @@ fn test_document_words() {
     svc::set_enabled(true);
     assert(word_index::distinct == 0);
     var config = toml::Tree {};
-    service_source(config,"[[language]]\nname='custom'\npath-completion=false\n[language.word-completion]\nenable=true\ntrigger-length=6\n");
+    service_source(config, "[[language]]\nname='custom'\npath-completion=false\n[language.word-completion]\nenable=true\ntrigger-length=6\n");
     let w, p, k = svc::completion_options(config, "custom");
     assert(w == 1 && p == 0 && k == 6);
     var word_settings = toml::Tree {};
-    service_source(word_settings,"[[language]]\nname='custom'\npath-completion=true\nword-completion={enable=false,trigger-length=3}");
+    service_source(word_settings, "[[language]]\nname='custom'\npath-completion=true\nword-completion={enable=false,trigger-length=3}");
     let a, b, c = svc::completion_options(word_settings, "custom");
     assert(a == 0 && b == 1 && c == 3);
 }
@@ -4671,7 +4671,7 @@ fn test_save_options() {
     assert(kinds == "source.organizeImports\xff");
     kinds.clear();
     var no_actions = toml::Tree {};
-    service_source(no_actions,"[[language]]\nname='go'\ncode-actions-on-save=[]");
+    service_source(no_actions, "[[language]]\nname='go'\ncode-actions-on-save=[]");
     svc::configured_save_actions(no_actions, "go", kinds);
     assert(kinds.len == 0);
     assert(svc::action_matches("source.fixAll.test", "source.fixAll"));
@@ -4897,7 +4897,7 @@ fn test_resolution_debounce() {
     svc::clear_result();
     svc::set_completion(false, false);
     svc::update_buffer("", "pr", "text", "/", true);
-    svc::selections([hx::point(2)],0,false,1);
+    svc::selections([hx::point(2)], 0, false, 1);
     while svc::connections.len < 2 { let _ = svc::allocate_connection(); }
     for i in 2 {
         let c = svc::connections[i];
@@ -4910,7 +4910,7 @@ fn test_resolution_debounce() {
     var decoded: u8[>..] = [];
     let list, err = json::parse("[[{\"label\":\"pr0\"}],[{\"label\":\"pr1\"}]]", nodes, decoded);
     assert(err.len == 0);
-    svc::completions([svc::Response {711,rpc::nth(list,0)}, svc::Response {712,rpc::nth(list,1)}], 2, false);
+    svc::completions([svc::Response {711, rpc::nth(list, 0)}, svc::Response {712, rpc::nth(list, 1)}], 2, false);
     svc::clear_result();
     var docs: u8[>..] = [];
     assert(!svc::completion_documentation(0, docs));
@@ -4945,48 +4945,48 @@ fn test_resolved_completion() {
     test_resolution_debounce();
     svc::clear_result();
     svc::update_buffer("", "pr", "text", "/", true);
-    svc::selections([hx::point(2)],0,false,1);
+    svc::selections([hx::point(2)], 0, false, 1);
     var peer = svc::Process {};
-    let c = svc::Connection { peer.client,peer.wire,peer.files };
+    let c = svc::Connection { peer.client, peer.wire, peer.files };
     c.client.id = 31;
     var nodes: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
-    let root,err = json::parse("[{\"label\":\"pr_longest\",\"kind\":4,\"preselect\":true},{\"label\":\"pr2\",\"kind\":16}]",nodes,decoded);
+    let root, err = json::parse("[{\"label\":\"pr_longest\",\"kind\":4,\"preselect\":true},{\"label\":\"pr2\",\"kind\":16}]", nodes, decoded);
     assert(err.len == 0);
-    svc::complete(root,2,false,31);
-    assert(tui::completion_columns() == [10,11]);
+    svc::complete(root, 2, false, 31);
+    assert(tui::completion_columns() == [10, 11]);
     svc::select_completion(0);
     svc::clear_result();
     var resolved: json::WireNode[>..] = [];
     var bytes: u8[>..] = [];
-    let reply,problem = json::parse("{\"label\":\"pr1\",\"kind\":16,\"documentation\":\"Color #123abc\",\"tags\":[1]}",resolved,bytes);
+    let reply, problem = json::parse("{\"label\":\"pr1\",\"kind\":16,\"documentation\":\"Color #123abc\",\"tags\":[1]}", resolved, bytes);
     assert(problem.len == 0);
     svc::menu.items[0].pending = 9;
     var request = rpc::Request { id: 8, version: svc::menu.version, context: 1, .. };
-    svc::resolved_preview(c,request,reply);
+    svc::resolved_preview(c, request, reply);
     assert(svc::result.menu.len == 0 && !svc::menu.items[0].resolved);
     request.id = 9;
-    svc::resolved_preview(c,request,reply);
+    svc::resolved_preview(c, request, reply);
     assert(svc::result.menu == "pr1\tcolor" && svc::result.completion_row == 0);
-    assert(svc::completion_styles() == [0x1123abc,-1]);
-    assert(tui::completion_columns() == [3,7]);
+    assert(svc::completion_styles() == [0x1123abc, -1]);
+    assert(tui::completion_columns() == [3, 7]);
     var preview: u8[>..] = [];
-    let _ = svc::completion_preview(0,preview);
+    let _ = svc::completion_preview(0, preview);
     assert(preview == "pr_longest");
     assert(find(svc::completion_payload(svc::menu.items[0]), "pr1") >= 0);
     preview.clear();
     svc::select_completion(0);
-    let _ = svc::completion_preview(0,preview);
+    let _ = svc::completion_preview(0, preview);
     assert(preview == "pr1");
     svc::clear_result();
     svc::filter_word(2);
-    svc::render_completions(2,true);
+    svc::render_completions(2, true);
     // The resolved response removed preselect. Tied scores now follow
     // the initial sort keys ("pr2", "pr_longest"), even after renaming.
     assert(svc::result.menu == "pr2\tcolor\npr1\tcolor" && svc::result.completion_row == -1);
     assert(svc::menu.items[1].resolved && svc::completion_styles()[1] == 0x1123abc);
     var docs: u8[>..] = [];
-    assert(svc::completion_documentation(1,docs) && docs == "Color #123abc");
+    assert(svc::completion_documentation(1, docs) && docs == "Color #123abc");
     svc::clear_result();
     svc::dismiss();
 }
@@ -5064,18 +5064,18 @@ fn test_completion_widths() {
     var decoded: u8[>..] = [];
     let root, err = json::parse("[{\"label\":\"pr1\",\"kind\":16,\"documentation\":\"#112233\"}]", nodes, decoded);
     assert(err.len == 0);
-    svc::cache_completions([svc::Response { 1,root }], 2);
+    svc::cache_completions([svc::Response { 1, root }], 2);
     svc::have_word_options = true;
     svc::partial_words = false;
     svc::word_options.clear();
     svc::word_options.append("pr候選列表\x00");
     svc::filter_word(2);
     svc::render_completions(2, false);
-    assert(svc::menu.items.len == 2 && tui::completion_columns() == [10,7]);
+    assert(svc::menu.items.len == 2 && tui::completion_columns() == [10, 7]);
     svc::word_options.clear();
     svc::filter_word(2);
     svc::render_completions(2, false);
-    assert(svc::menu.items.len == 1 && tui::completion_columns() == [3,7]);
+    assert(svc::menu.items.len == 1 && tui::completion_columns() == [3, 7]);
     svc::have_word_options = false;
     svc::set_completion(false, false);
     svc::clear_result();
@@ -5095,10 +5095,10 @@ fn test_completion_pages() {
     for i in 4096 {
         let id = 14095 - i;
         let key = if id == 12000 { "\"preselect\":true," } else { "" };
-        format(source,",{",key,"\"sortText\":\"",id,"\",\"filterText\":\"pr",id,"\",");
+        format(source, ",{", key, "\"sortText\":\"", id, "\",\"filterText\":\"pr", id, "\",");
         if id == 14094 { source.append("\"label\":\"a\\tb\\nc\",\"tags\":[1],"); }
-        else { format(source,"\"label\":\"pr",id,"\","); }
-        format(source,"\"kind\":2,\"documentation\":\"help ",id,"\"}");
+        else { format(source, "\"label\":\"pr", id, "\","); }
+        format(source, "\"kind\":2,\"documentation\":\"help ", id, "\"}");
     }
     source.push(']');
     let root, err = json::parse(source, nodes, decoded);
@@ -5106,17 +5106,17 @@ fn test_completion_pages() {
     svc::complete(root, 2, false, 31);
     assert(svc::menu.paged && svc::menu_ready() && svc::busy() && svc::menu_count() == 4096);
     assert(svc::menu.items.len == 0 && svc::menu.styles.len == 0 && svc::result.menu.len == 0);
-    assert(tui::completion_columns() == [13,10]);
+    assert(tui::completion_columns() == [13, 10]);
     svc::clear_result();
     assert(!svc::menu_ready() && !svc::busy() && svc::filter_active());
     var page: u8[>..] = [];
     var styles: i64[>..] = [];
     svc::completion_page(0, 2, page, styles);
-    assert(page == "pr12000\tmethod\npr10000\tmethod" && styles == [-1,-1]);
+    assert(page == "pr12000\tmethod\npr10000\tmethod" && styles == [-1, -1]);
     page.clear();
     styles.clear();
     svc::completion_page(4094, 4096, page, styles);
-    assert(page == "abc\tmethod\npr14095\tmethod" && styles == [-2,-1]);
+    assert(page == "abc\tmethod\npr14095\tmethod" && styles == [-2, -1]);
     var docs: u8[>..] = [];
     assert(svc::completion_documentation(2048, docs) && docs == "help 12048");
     // Filtering below the threshold publishes the whole list again.
@@ -5140,11 +5140,11 @@ fn test_completion_pages() {
     svc::clear_result();
     svc::select_completion(4095);
     var peer = svc::Process {};
-    let c = svc::Connection { peer.client,peer.wire,peer.files };
+    let c = svc::Connection { peer.client, peer.wire, peer.files };
     c.client.id = 31;
     var resolved: json::WireNode[>..] = [];
     var bytes: u8[>..] = [];
-    let reply, problem = json::parse("{\"label\":\"prfinal\",\"kind\":16,\"documentation\":\"Color #123abc\"}",resolved,bytes);
+    let reply, problem = json::parse("{\"label\":\"prfinal\",\"kind\":16,\"documentation\":\"Color #123abc\"}", resolved, bytes);
     assert(problem.len == 0);
     svc::set_pending(4095, 11);
     assert(svc::menu_item(4095).pending == 11 && svc::menu_item(0).pending == 0);
@@ -5155,7 +5155,7 @@ fn test_completion_pages() {
     page.clear();
     styles.clear();
     svc::completion_page(4095, 4097, page, styles);
-    assert(page == "prfinal\tcolor\nprlocal\tword" && styles == [0x123abc,-1]);
+    assert(page == "prfinal\tcolor\nprlocal\tword" && styles == [0x123abc, -1]);
     var preview: u8[>..] = [];
     let _ = svc::completion_preview(4095, preview);
     assert(preview == "pr14095");
@@ -5181,24 +5181,24 @@ fn test_large_completion_menu() {
     source.append("[{\"label\":\"hidden界label\",\"kind\":25},");
     for i in 2500 {
         if i > 0 { source.push(','); }
-        format(source,"{\"label\":\"pr",10000+i,"\",\"kind\":2,\"documentation\":\"help ",i,"\"}");
+        format(source, "{\"label\":\"pr", 10000+i, "\",\"kind\":2,\"documentation\":\"help ", i, "\"}");
     }
     source.push(']');
-    let root, err = json::parse(source,nodes,decoded);
+    let root, err = json::parse(source, nodes, decoded);
     assert(err.len == 0);
-    svc::complete(root,2);
+    svc::complete(root, 2);
     assert(svc::menu.items.len == 2500 && svc::menu.data.len == 0);
     assert(svc::completion_styles().len == 2500);
-    assert(tui::completion_columns() == [13,10]);
+    assert(tui::completion_columns() == [13, 10]);
     var docs: u8[>..] = [];
-    assert(svc::completion_documentation(2499,docs) && docs == "help 2499");
+    assert(svc::completion_documentation(2499, docs) && docs == "help 2499");
     var preview: u8[>..] = [];
-    let first,last = svc::completion_preview(2499,preview);
+    let first, last = svc::completion_preview(2499, preview);
     assert(first == 0 && last == 2 && preview == "pr12499");
     let old = svc::menu.revision;
     svc::filter_word(2);
-    svc::render_completions(2,true);
-    assert(svc::menu.revision > old && tui::completion_columns() == [13,10]);
+    svc::render_completions(2, true);
+    assert(svc::menu.revision > old && tui::completion_columns() == [13, 10]);
     assert(svc::menu.items.len == 2500 && svc::menu.data.len == 0);
     // A long prefix narrows to a few options in a large response. Compare
     // retained indices with a fresh scan using the same incremental divisor.
@@ -5264,7 +5264,7 @@ fn test_path_worker(directory: const u8[:]) {
     let original = svc::menu.revision;
     var partial = false;
     while path_work::active() && rpc::now() < deadline {
-        assert(unix::hx_poll(path_work::socket,-1,1,1000) >= 0);
+        assert(unix::hx_poll(path_work::socket, -1, 1, 1000) >= 0);
         svc::poll_local_completions();
         if path_work::active() {
             if svc::path_options.len > 0 { partial = true; }
@@ -5296,14 +5296,14 @@ fn test_path_worker(directory: const u8[:]) {
     svc::set_completion(false, true, 7, true);
     svc::complete(null, at);
     let canceled = path_work::pid;
-    assert(canceled > 0 && unix::hx_poll(path_work::socket,-1,1,5000) > 0);
+    assert(canceled > 0 && unix::hx_poll(path_work::socket, -1, 1, 5000) > 0);
     svc::poll_local_completions();
     assert(svc::path_options.len > 0 && svc::path_count == 0);
     svc::cancel_completion();
     assert(!path_work::active() && !svc::menu_ready());
     svc::complete(null, at);
     let failed = path_work::pid;
-    assert(failed > 0 && unix::hx_stop(failed,1) == 0);
+    assert(failed > 0 && unix::hx_stop(failed, 1) == 0);
     while path_work::active() && rpc::now() < deadline { svc::poll_local_completions(); sleep_ms(1); }
     assert(!path_work::active() && svc::path_count == 0 && !svc::menu_ready());
     // A held language server and the directory run concurrently. Once
@@ -5320,7 +5320,7 @@ fn test_path_worker(directory: const u8[:]) {
     svc::start_completion_group(group, at, false, false, true);
     assert(path_work::active() && svc::holding_paths() && svc::completion_window.local_due == -1);
     while path_work::active() && rpc::now() < deadline {
-        assert(unix::hx_poll(path_work::socket,-1,1,1000) >= 0);
+        assert(unix::hx_poll(path_work::socket, -1, 1, 1000) >= 0);
         svc::resume_group();
     }
     assert(svc::holding_paths() && svc::path_count == 4354 && !svc::menu_ready());
@@ -5371,7 +5371,7 @@ fn test_path_scores() {
     var display: u8[>..] = [];
     for query in ["", "b", "bl", "blu", "blue", "blue", "blu", "bl", "b", "b2",
                   "b", "b_", "b_l", "B", "Bl", "Blü", "β", "βl", "蓝", "blue", "q", "q", "b"] {
-        let incremental = query.len > svc::filter_text.len && starts_with(query,svc::filter_text);
+        let incremental = query.len > svc::filter_text.len && starts_with(query, svc::filter_text);
         text.clear();
         format(text, "./", query);
         svc::update_buffer("", text, "text", "/tmp", false);
@@ -5387,15 +5387,15 @@ fn test_path_scores() {
             let label = svc::path_names[offset..option.end];
             offset = option.end;
             display.clear();
-            svc::write_label(display,label);
-            widths[0] = max(widths[0],tui::text_width(display,0,4,120));
-            widths[1] = max(widths[1],svc::path_kind(option.mode).len);
-            let raw = fuzzy::score(matcher,label);
+            svc::write_label(display, label);
+            widths[0] = max(widths[0], tui::text_width(display, 0, 4, 120));
+            widths[1] = max(widths[1], svc::path_kind(option.mode).len);
+            let raw = fuzzy::score(matcher, label);
             if raw < 0 { continue; }
             let score = raw / divisor;
             expected.push(svc::Ranked { score, score <= cutoff, false, 1, i as u32, .. });
         }
-        sort(expected) { a,b => svc::better_completion(a,b) };
+        sort(expected) { a, b => svc::better_completion(a, b) };
         assert(svc::menu_count() == expected.len && svc::local_columns == widths);
         for entry, i in expected {
             let item = svc::menu_item(i);
@@ -5404,9 +5404,9 @@ fn test_path_scores() {
         }
     }
     assert(svc::path_hits.len > 0 && svc::path_filters.len > 0);
-    svc::cache_paths(0,false,false);
+    svc::cache_paths(0, false, false);
     assert(svc::path_hits.len == 0 && svc::path_filters.len == 0);
-    svc::set_completion(false,false);
+    svc::set_completion(false, false);
     svc::dismiss();
     svc::clear_result();
 }
@@ -5572,9 +5572,9 @@ fn test_signed_threads() {
     dap::wire().seq = 0;
     dap::dispatch("{\"type\":\"event\",\"event\":\"stopped\",\"body\":{\"reason\":\"pause\"}}");
     assert(!dap::session().has_thread && dap::wire().pending.len == 0);
-    dap::begin_stop(-1,true,"breakpoint");
+    dap::begin_stop(-1, true, "breakpoint");
     assert(dap::selected_thread(-1) && dap::wire().pending.len == 2);
-    assert(queued_contains(dap::wire(),"\"threadId\":-1"));
+    assert(queued_contains(dap::wire(), "\"threadId\":-1"));
     dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":1,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":11,\"name\":\"minus\",\"line\":1,\"column\":1}]}}");
     dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":2,\"success\":true,\"body\":{\"threads\":[[-1,\"minus\"],[7,\"other\"]]}}");
     assert(dap::thread_state(7) == "breakpoint" && dap::thread_state(-1) == "breakpoint");
@@ -5592,19 +5592,19 @@ fn test_signed_threads() {
     // A long shared reason must cost one copy, including when a second
     // adapter reports a stop for a thread with the same signed ID.
     var reason: u8[>..] = [];
-    reason.resize(32768,'a');
+    reason.resize(32768, 'a');
     reason.append("🦀");
-    dap::begin_stop(-1,true,reason);
+    dap::begin_stop(-1, true, reason);
     let at = dap::session().stop_reason;
-    for i in 16384 { dap::remember_thread(i-8192,at); }
+    for i in 16384 { dap::remember_thread(i-8192, at); }
     assert(dap::session().thread_states.len == 16384 && dap::reason_pool.items[at].refs == 16385);
-    for i in 8192 { dap::remember_thread(i*2-8192,dap::RUNNING); }
+    for i in 8192 { dap::remember_thread(i*2-8192, dap::RUNNING); }
     assert(dap::reason_pool.items[at].refs == 8193);
     assert(dap::thread_state(-1) == reason && dap::thread_state(0) == "running");
     let parent = dap::current_adapter;
     dap::bind_adapter(dap::reserve_adapter());
     assert(dap::thread_state(-1) == "unknown");
-    dap::begin_stop(-1,false,"entry");
+    dap::begin_stop(-1, false, "entry");
     assert(dap::thread_state(-1) == "entry");
     dap::reset();
     dap::bind_adapter(parent);
@@ -5868,11 +5868,11 @@ fn test_persistent_diagnostics() {
     assert(svc::diagnostic_options(default_services, "haxe", config) == 4 && config == "haxe\xff");
     config.clear();
     var user = toml::Tree {};
-    service_source(user,"[[language]]\nname='rust'\ndiagnostic-severity='warning'\npersistent-diagnostic-sources=['check']\n");
+    service_source(user, "[[language]]\nname='rust'\ndiagnostic-severity='warning'\npersistent-diagnostic-sources=['check']\n");
     assert(svc::diagnostic_options(user, "rust", config) == 2 && config == "check\xff");
     config.clear();
     var no_sources = toml::Tree {};
-    service_source(no_sources,"[[language]]\nname='rust'\npersistent-diagnostic-sources=[]\n");
+    service_source(no_sources, "[[language]]\nname='rust'\npersistent-diagnostic-sources=[]\n");
     assert(svc::diagnostic_options(no_sources, "rust", config) == 4);
     assert(config.len == 0);
 
@@ -5982,10 +5982,10 @@ fn test_dap_locations() {
     dap::begin_stop(9);
     dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":1,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":18446744073709551615,\"name\":\"frame\",\"line\":1,\"column\":1}]}}");
     dap::request_variables();
-    assert(queued_contains(dap::wire(),"\"frameId\":18446744073709551615"));
+    assert(queued_contains(dap::wire(), "\"frameId\":18446744073709551615"));
     let first = dap::wire().packets.len;
     dap::evaluate("count");
-    assert(queued_contains(dap::wire(),"\"frameId\":18446744073709551615",first));
+    assert(queued_contains(dap::wire(), "\"frameId\":18446744073709551615", first));
     dap::wire().handle = 0;
     dap::reset();
 }
@@ -6057,12 +6057,12 @@ fn test_dap_restarts() {
 fn dump_status(path: const u8[:], trusted: bool) {
     var out: u8[>..] = [];
     var task = vcs::StatusTask {};
-    vcs::start_status(task,path,trusted);
-    assert(vcs::collect_status(task,true) && task.valid);
+    vcs::start_status(task, path, trusted);
+    assert(vcs::collect_status(task, true) && task.valid);
     vcs::status_rows(task.rows) { change =>
-        format(out,vcs::label(change.staged),"\t",vcs::label(change.unstaged),"\t");
-        for source in [change.from,change.via] { if source.len > 0 { format(out,source," -> "); } }
-        format(out,change.path,"\n");
+        format(out, vcs::label(change.staged), "\t", vcs::label(change.unstaged), "\t");
+        for source in [change.from, change.via] { if source.len > 0 { format(out, source, " -> "); } }
+        format(out, change.path, "\n");
         true
     };
     write_stdout(out);
@@ -6788,29 +6788,29 @@ fn client_request_cases() {
     var input: u8[>..] = [];
     read_stdin(input);
     var peer = svc::Process {};
-    let c = svc::Connection { peer.client,peer.wire,peer.files };
+    let c = svc::Connection { peer.client, peer.wire, peer.files };
     c.client.id = 1;
     c.client.diagnostic = true;
-    svc_pool::set(c.client.settings,"{\"a\":{\"b\":42,\"\":false},\"\":1,\"b\":[1,2],\"x.y\":8,\"λ\":null}");
+    svc_pool::set(c.client.settings, "{\"a\":{\"b\":42,\"\":false},\"\":1,\"b\":[1,2],\"x.y\":8,\"λ\":null}");
     svc::show_messages = true;
     c.wire.handle = 1;
-    for line in split(input,'\n') {
+    for line in split(input, '\n') {
         if line.len == 0 { continue; }
         var doc: json::WireNode[>..] = [];
         var decoded: u8[>..] = [];
-        let root,err = json::parse(line,doc,decoded);
+        let root, err = json::parse(line, doc, decoded);
         assert(err.len == 0);
-        if rpc::boolean(root,"reset") { lsp::reset(c.files); }
+        if rpc::boolean(root, "reset") { lsp::reset(c.files); }
         let count = c.wire.packets.len;
-        let method = rpc::string(root,"method");
-        let params .= json::member(root,"params");
-        if method == "window/showMessage" { svc::language_notification(c,method,params); }
-        else { svc::language_request(c,json::member(root,"id"),method,params); }
+        let method = rpc::string(root, "method");
+        let params .= json::member(root, "params");
+        if method == "window/showMessage" { svc::language_notification(c, method, params); }
+        else { svc::language_request(c, json::member(root, "id"), method, params); }
         var row: u8[>..] = [];
         row.push('[');
         if c.wire.packets.len > count {
             let packet = rpc::packet_data(rpc::packets(c.wire)[count]);
-            let split_at = find(packet,"\r\n\r\n");
+            let split_at = find(packet, "\r\n\r\n");
             assert(split_at >= 0);
             row.append(packet[split_at+4..]);
         } else if svc::questions.len > 0 {
@@ -6820,11 +6820,11 @@ fn client_request_cases() {
                 var message: u8[>..] = [];
                 var options: u8[>..] = [];
                 question.choice = i;
-                if i > 0 { svc::read_question(question,message,options,row); }
+                if i > 0 { svc::read_question(question, message, options, row); }
                 else {
                     var action: u8[>..] = [];
-                    svc::read_question(question,message,options,action);
-                    json::format_string(row,message);
+                    svc::read_question(question, message, options, action);
+                    json::format_string(row, message);
                     row.push(',');
                     row.append(action);
                 }
@@ -6833,17 +6833,17 @@ fn client_request_cases() {
             row.push(']');
             svc::answer_question(false);
         } else if svc::result.show_document {
-            json::format_string(row,svc::result.url);
+            json::format_string(row, svc::result.url);
         } else { row.append("null"); }
         var text: u8[>..] = [];
-        let severity,present = event::receive(svc::messages,text);
+        let severity, present = event::receive(svc::messages, text);
         if present {
-            format(row,",[",if severity == event::Severity.Error { 3 } else if severity == event::Severity.Warning { 2 } else { 1 },",");
-            json::format_string(row,text);
+            format(row, ",[", if severity == event::Severity.Error { 3 } else if severity == event::Severity.Warning { 2 } else { 1 }, ",");
+            json::format_string(row, text);
             row.push(']');
         } else { row.append(",null"); }
-        let refresh = event::due(c.client.all_pulls,rpc::now());
-        format(row,",",c.files.watchers.len,",",refresh,"]");
+        let refresh = event::due(c.client.all_pulls, rpc::now());
+        format(row, ",", c.files.watchers.len, ",", refresh, "]");
         print(row);
         svc::clear_result();
     }
@@ -6858,34 +6858,34 @@ fn lsp_progress_cases() {
     var input: u8[>..] = [];
     read_stdin(input);
     var peer = svc::Process {};
-    let c = svc::Connection { peer.client,peer.wire,peer.files };
+    let c = svc::Connection { peer.client, peer.wire, peer.files };
     c.client.diagnostic = true;
     c.wire.handle = 1;
-    for line in split(input,'\n') {
+    for line in split(input, '\n') {
         if line.len == 0 { continue; }
         var doc: json::WireNode[>..] = [];
         var decoded: u8[>..] = [];
-        let root,err = json::parse(line,doc,decoded);
+        let root, err = json::parse(line, doc, decoded);
         assert(err.len == 0);
-        c.client.id = rpc::integer(root,"server");
-        svc_pool::set(c.client.name,if c.client.id == 1 { "rust" } else { "lint" });
-        svc::prompt_active(rpc::boolean(root,"prompt"));
-        svc::show_progress = rpc::boolean(root,"show");
-        let params .= json::member(root,"params");
+        c.client.id = rpc::integer(root, "server");
+        svc_pool::set(c.client.name, if c.client.id == 1 { "rust" } else { "lint" });
+        svc::prompt_active(rpc::boolean(root, "prompt"));
+        svc::show_progress = rpc::boolean(root, "show");
+        let params .= json::member(root, "params");
         var reply: i64 = 0;
-        if rpc::boolean(root,"create") {
+        if rpc::boolean(root, "create") {
             let count = c.wire.packets.len;
-            svc::language_request(c,json::member(root,"server"),"window/workDoneProgress/create",params);
+            svc::language_request(c, json::member(root, "server"), "window/workDoneProgress/create", params);
             assert(c.wire.packets.len == count+1);
             let data = rpc::packet_data(rpc::packets(c.wire)[count]);
-            if find(data,"\"error\"") >= 0 {
-                assert(find(data,"\"code\":-32700") >= 0 && find(data,"Malformed method call: window/workDoneProgress/create") >= 0);
+            if find(data, "\"error\"") >= 0 {
+                assert(find(data, "\"code\":-32700") >= 0 && find(data, "Malformed method call: window/workDoneProgress/create") >= 0);
                 reply = -1;
             } else {
-                assert(find(data,"\"result\":null") >= 0);
+                assert(find(data, "\"result\":null") >= 0);
                 reply = 1;
             }
-        } else { svc::language_notification(c,"$/progress",params); }
+        } else { svc::language_notification(c, "$/progress", params); }
         var active = 0;
         var started = false;
         for task in svc::progress {
@@ -6893,13 +6893,13 @@ fn lsp_progress_cases() {
             active++;
             if task.started >= 0 { started = true; }
         }
-        let refresh = event::due(c.client.all_pulls,rpc::now());
+        let refresh = event::due(c.client.all_pulls, rpc::now());
         var status: u8[>..] = [];
-        let _,present = event::receive(svc::messages,status);
+        let _, present = event::receive(svc::messages, status);
         assert(event::pending(svc::messages) == 0);
         var row: u8[>..] = [];
-        format(row,"[",reply,",",active,",",started,",",refresh,",");
-        if present { json::format_string(row,status); } else { row.append("null"); }
+        format(row, "[", reply, ",", active, ",", started, ",", refresh, ",");
+        if present { json::format_string(row, status); } else { row.append("null"); }
         row.push(']');
         print(row);
     }
@@ -6912,13 +6912,13 @@ fn lsp_progress_cases() {
 
 // Read the actual frame and scope references from each outgoing packet.
 fn request_reference(packet: rpc::Packet, key: const u8[:], out: u8[>..]&) {
-    let _,body,ok = split_once(rpc::packet_data(packet),"\r\n\r\n");
+    let _, body, ok = split_once(rpc::packet_data(packet), "\r\n\r\n");
     assert(ok);
     var nodes: json::WireNode[>..] = [];
     var strings: u8[>..] = [];
-    let root,error = json::parse(body,nodes,strings);
+    let root, error = json::parse(body, nodes, strings);
     assert(error.len == 0);
-    rpc::value(out,json::member(json::member(root,"arguments"),key));
+    rpc::value(out, json::member(json::member(root, "arguments"), key));
 }
 
 // Exercise the outgoing editor commands, then compare the bodies of the
@@ -6927,20 +6927,20 @@ fn packet_cases() {
     var input: u8[>..] = [];
     read_stdin(input);
     var counter = 1;
-    for line in split(input,'\n') {
+    for line in split(input, '\n') {
         if line.len == 0 { continue; }
         var doc: json::WireNode[>..] = [];
         var decoded: u8[>..] = [];
-        let root,err = json::parse(line,doc,decoded);
+        let root, err = json::parse(line, doc, decoded);
         assert(err.len == 0);
         let wire .= dap::wire();
         wire.handle = 1;
         wire.seq = counter;
         let s .= dap::session();
         var params: u8[>..] = [];
-        rpc::value(params,json::member(root,"params"));
-        svc_pool::set(s.params,params);
-        svc_pool::set(s.request,if rpc::boolean(root,"launch") { "launch" } else { "attach" });
+        rpc::value(params, json::member(root, "params"));
+        svc_pool::set(s.params, params);
+        svc_pool::set(s.request, if rpc::boolean(root, "launch") { "launch" } else { "attach" });
         s.can_configure = true;
         s.can_restart = true;
         s.can_terminate = true;
@@ -6948,52 +6948,52 @@ fn packet_cases() {
         s.can_condition = true;
         dap::initialized(null);
         dap::configure_breakpoints();
-        let source = dap::ensure_source(rpc::string(root,"file"));
-        var item .= rpc::first(json::member(root,"points"));
+        let source = dap::ensure_source(rpc::string(root, "file"));
+        var item .= rpc::first(json::member(root, "points"));
         while item {
-            let row,_ = json::as_u64(json::member(item,"line"));
-            let col,present = json::as_u64(json::member(item,"column"));
-            let condition = dap::store(dap::points.data,rpc::string(item,"condition"));
-            let log = dap::store(dap::points.data,rpc::string(item,"logMessage"));
+            let row, _ = json::as_u64(json::member(item, "line"));
+            let col, present = json::as_u64(json::member(item, "column"));
+            let condition = dap::store(dap::points.data, rpc::string(item, "condition"));
+            let log = dap::store(dap::points.data, rpc::string(item, "logMessage"));
             dap::points.entries.push(dap::Breakpoint {
-                source:source, line:row-1, column:col, has_column:present, condition:condition, log:log, ..
+                source: source, line: row-1, column: col, has_column: present, condition: condition, log: log, ..
             });
             item .= item.next;
         }
         dap::set_breakpoints(source);
         params.clear();
-        rpc::value(params,json::member(root,"filters"));
-        svc_pool::set(s.exceptions,params[1..params.len-1]);
+        rpc::value(params, json::member(root, "filters"));
+        svc_pool::set(s.exceptions, params[1..params.len-1]);
         s.can_exceptions = true;
         dap::set_exceptions(true);
-        s.thread = rpc::integer(root,"thread");
+        s.thread = rpc::integer(root, "thread");
         s.has_thread = true;
         dap::thread_picker();
         dap::stack_trace(s.thread);
         s.stage = dap::Stage.Paused;
         s.selected = 0;
-        let frame,_ = json::as_u64(json::member(root,"frame"));
-        svc_pool::push(dap::frame_pool,s.frames,dap::Frame {
-            id:frame,name:dap::Field {},path:dap::Field {},line:0,col:0,..
+        let frame, _ = json::as_u64(json::member(root, "frame"));
+        svc_pool::push(dap::frame_pool, s.frames, dap::Frame {
+            id: frame, name: dap::Field {}, path: dap::Field {}, line: 0, col: 0, ..
         });
         dap::request_variables();
-        let reference,_ = json::as_u64(json::member(root,"reference"));
-        assert(dap::fetch_variables(reference,0));
-        dap::evaluate(rpc::string(root,"expr"));
+        let reference, _ = json::as_u64(json::member(root, "reference"));
+        assert(dap::fetch_variables(reference, 0));
+        dap::evaluate(rpc::string(root, "expr"));
         dap::pause_thread(s.thread);
-        for command in ["continue","next","stepIn","stepOut"] {
+        for command in ["continue", "next", "stepIn", "stepOut"] {
             s.stage = dap::Stage.Paused;
             dap::step(command);
         }
         // The configuration round has completed by the time we restart.
-        while wire.pending.len > 0 { let _ = rpc::take_request(wire,rpc::pending(wire)[0].id); }
+        while wire.pending.len > 0 { let _ = rpc::take_request(wire, rpc::pending(wire)[0].id); }
         dap::restart();
         dap::terminate();
         s.stage = dap::Stage.Running;
-        dap::dispatch_event("terminated",root);
+        dap::dispatch_event("terminated", root);
         assert(wire.packets.len == 17);
         for packet in rpc::packets(wire) {
-            let _,body,ok = split_once(rpc::packet_data(packet),"\r\n\r\n");
+            let _, body, ok = split_once(rpc::packet_data(packet), "\r\n\r\n");
             assert(ok);
             print(body);
         }
@@ -7010,13 +7010,13 @@ fn packet_cases() {
 fn variable_cases() {
     var input: u8[>..] = [];
     read_stdin(input);
-    for line in split(input,'\n') {
+    for line in split(input, '\n') {
         if line.len == 0 { continue; }
         var doc: json::WireNode[>..] = [];
         var decoded: u8[>..] = [];
-        let root,err = json::parse(line,doc,decoded);
+        let root, err = json::parse(line, doc, decoded);
         assert(err.len == 0);
-        let id,_ = json::as_u64(json::member(root,"frame"));
+        let id, _ = json::as_u64(json::member(root, "frame"));
         svc::clear_result();
         let wire .= dap::wire();
         wire.handle = 1;
@@ -7024,33 +7024,33 @@ fn variable_cases() {
         dap::session().stage = dap::Stage.Paused;
         dap::session().has_thread = true;
         dap::session().selected = 0;
-        svc_pool::push(dap::frame_pool,dap::session().frames,dap::Frame {
-            id:id, name:dap::Field {}, path:dap::Field {}, line:0, col:0, ..
+        svc_pool::push(dap::frame_pool, dap::session().frames, dap::Frame {
+            id: id, name: dap::Field {}, path: dap::Field {}, line: 0, col: 0, ..
         });
         dap::request_variables();
         var out: u8[>..] = [];
         out.append("[[");
         assert(wire.packets.len == 1);
-        request_reference(rpc::packets(wire)[0],"frameId",out);
-        let scope = rpc::take_request(wire,1);
-        let body .= json::member(root,"scopes");
-        if rpc::nonnull(body) { dap::dispatch_response(scope,body); }
-        else { dap::dispatch_error(scope,"scope unavailable"); }
-        let responses .= json::member(root,"responses");
+        request_reference(rpc::packets(wire)[0], "frameId", out);
+        let scope = rpc::take_request(wire, 1);
+        let body .= json::member(root, "scopes");
+        if rpc::nonnull(body) { dap::dispatch_response(scope, body); }
+        else { dap::dispatch_error(scope, "scope unavailable"); }
+        let responses .= json::member(root, "responses");
         var first = 1;
         while first < wire.packets.len {
             let end = wire.packets.len;
             assert(end-first <= 4);
             for i in first..end {
                 out.push(',');
-                request_reference(rpc::packets(wire)[i],"variablesReference",out);
+                request_reference(rpc::packets(wire)[i], "variablesReference", out);
             }
             for i in end-first {
                 let seq = rpc::packets(wire)[end-i-1].request;
-                let meta = rpc::take_request(wire,seq);
-                let result .= rpc::nth(responses,meta.context);
-                if rpc::nonnull(result) { dap::dispatch_response(meta,result); }
-                else { dap::dispatch_error(meta,"scope unavailable"); }
+                let meta = rpc::take_request(wire, seq);
+                let result .= rpc::nth(responses, meta.context);
+                if rpc::nonnull(result) { dap::dispatch_response(meta, result); }
+                else { dap::dispatch_error(meta, "scope unavailable"); }
             }
             first = end;
         }
@@ -7059,11 +7059,11 @@ fn variable_cases() {
         var status: u8[>..] = [];
         var failed = false;
         while event::pending(svc::messages) > 0 {
-            let level,_ = event::receive(svc::messages,status);
+            let level, _ = event::receive(svc::messages, status);
             if level == event::Severity.Error { failed = true; }
         }
         if failed { out.append("null"); }
-        else { json::format_string(out,svc::result.popup); }
+        else { json::format_string(out, svc::result.popup); }
         out.push(']');
         print(out);
         wire.handle = 0;
@@ -7076,21 +7076,21 @@ fn variable_cases() {
 fn position_cases() {
     var input: u8[>..] = [];
     read_stdin(input);
-    for line in split(input,'\n') {
+    for line in split(input, '\n') {
         if line.len == 0 { continue; }
         var doc: json::WireNode[>..] = [];
         var decoded: u8[>..] = [];
-        let root,err = json::parse(line,doc,decoded);
+        let root, err = json::parse(line, doc, decoded);
         assert(err.len == 0);
-        let text = rpc::string(root,"text");
-        let body .= json::member(root,"body");
+        let text = rpc::string(root, "text");
+        let body .= json::member(root, "body");
         hx::invalidate_lines();
-        hx::index_lines(text,1);
-        dap::receive_stack(body,9);
-        for frame in svc_pool::view(dap::frame_pool,dap::session().cached_frames) {
-            let r = dap::frame_range(frame,text,1);
-            assert(r == dap::frame_range(frame,text));
-            print(frame.id," ",r.anchor," ",r.head);
+        hx::index_lines(text, 1);
+        dap::receive_stack(body, 9);
+        for frame in svc_pool::view(dap::frame_pool, dap::session().cached_frames) {
+            let r = dap::frame_range(frame, text, 1);
+            assert(r == dap::frame_range(frame, text));
+            print(frame.id, " ", r.anchor, " ", r.head);
         }
         dap::clear_stack();
     }
@@ -7100,35 +7100,35 @@ fn breakpoint_cases() {
     var input: u8[>..] = [];
     read_stdin(input);
     dap::session().stage = dap::Stage.Running;
-    for line in split(input,'\n') {
+    for line in split(input, '\n') {
         if line.len == 0 { continue; }
         var doc: json::WireNode[>..] = [];
         var decoded: u8[>..] = [];
-        let root,err = json::parse(line,doc,decoded);
+        let root, err = json::parse(line, doc, decoded);
         assert(err.len == 0);
-        if rpc::boolean(root,"clear") {
+        if rpc::boolean(root, "clear") {
             dap::points.data.clear();
             dap::points.entries.clear();
             dap::points.sources.clear();
         }
-        let body .= json::member(root,"body");
-        let target,reply = json::as_string(json::member(root,"reply"));
+        let body .= json::member(root, "body");
+        let target, reply = json::as_string(json::member(root, "reply"));
         if reply {
             let index = dap::ensure_source(target);
             let sync .= dap::source_sync(index);
             sync.pending = true;
             sync.requested_revision = dap::points.sources[index].revision;
-            dap::dispatch_response(rpc::Request { id:1, method:dap_types::SetBreakpoints, context:index,
-                                                  generation:sync.generation, .. },body);
-        } else { dap::dispatch_event("breakpoint",body); }
+            dap::dispatch_response(rpc::Request { id: 1, method: dap_types::SetBreakpoints, context: index,
+                                                  generation: sync.generation, .. }, body);
+        } else { dap::dispatch_event("breakpoint", body); }
         var status: u8[>..] = [];
-        let _,present = event::receive(svc::messages,status);
+        let _, present = event::receive(svc::messages, status);
         assert(event::pending(svc::messages) == 0);
         var row: u8[>..] = [];
         row.push('[');
-        if present && !reply { json::format_string(row,status); } else { row.append("null"); }
+        if present && !reply { json::format_string(row, status); } else { row.append("null"); }
         row.append(",[");
-        var key .= rpc::first(json::member(root,"paths"));
+        var key .= rpc::first(json::member(root, "paths"));
         var index = 0;
         var comma = false;
         while key {
@@ -7137,13 +7137,13 @@ fn breakpoint_cases() {
                 if point.source != source { continue; }
                 if comma { row.push(','); }
                 comma = true;
-                format(row,"[",index,",");
-                if point.has_id { format(row,point.id); } else { row.append("null"); }
-                format(row,",",point.verified,",");
-                if point.has_message { json::format_string(row,dap::field(dap::points.data,point.message)); }
+                format(row, "[", index, ",");
+                if point.has_id { format(row, point.id); } else { row.append("null"); }
+                format(row, ",", point.verified, ",");
+                if point.has_message { json::format_string(row, dap::field(dap::points.data, point.message)); }
                 else { row.append("null"); }
-                format(row,",",point.line,",");
-                if point.has_column { format(row,point.column); } else { row.append("null"); }
+                format(row, ",", point.line, ",");
+                if point.has_column { format(row, point.column); } else { row.append("null"); }
                 row.push(']');
             }
             key .= key.next;
@@ -7159,29 +7159,29 @@ fn thread_cases() {
     var input: u8[>..] = [];
     read_stdin(input);
     dap::session().stage = dap::Stage.Running;
-    for line in split(input,'\n') {
+    for line in split(input, '\n') {
         if line.len == 0 { continue; }
         var doc: json::WireNode[>..] = [];
         var decoded: u8[>..] = [];
-        let root,err = json::parse(line,doc,decoded);
+        let root, err = json::parse(line, doc, decoded);
         assert(err.len == 0);
-        let name = rpc::string(root,"event");
-        let body .= json::member(root,"body");
-        if rpc::boolean(root,"resume") { dap::session().stage = dap::Stage.Resuming; }
-        dap::dispatch_event(name,body);
-        if dap_wire::decode(dap_wire::Tag.ThreadsResponse,root) { dap::receive_threads(root,3); }
+        let name = rpc::string(root, "event");
+        let body .= json::member(root, "body");
+        if rpc::boolean(root, "resume") { dap::session().stage = dap::Stage.Resuming; }
+        dap::dispatch_event(name, body);
+        if dap_wire::decode(dap_wire::Tag.ThreadsResponse, root) { dap::receive_threads(root, 3); }
         var status: u8[>..] = [];
-        let _,present = event::receive(svc::messages,status);
+        let _, present = event::receive(svc::messages, status);
         assert(event::pending(svc::messages) == 0);
         var row: u8[>..] = [];
         row.push('[');
-        if present { json::format_string(row,status); } else { row.append("null"); }
+        if present { json::format_string(row, status); } else { row.append("null"); }
         row.push(',');
-        if dap::session().has_thread { format(row,dap::session().thread); } else { row.append("null"); }
-        format(row,",",dap::session().thread_states.len,",[");
-        var key .= rpc::first(json::member(root,"ids"));
+        if dap::session().has_thread { format(row, dap::session().thread); } else { row.append("null"); }
+        format(row, ",", dap::session().thread_states.len, ",[");
+        var key .= rpc::first(json::member(root, "ids"));
         while key {
-            json::format_string(row,dap::thread_state(rpc::number(key)));
+            json::format_string(row, dap::thread_state(rpc::number(key)));
             key .= key.next;
             if key { row.push(','); }
         }
@@ -7198,16 +7198,16 @@ fn thread_cases() {
 fn progress_cases() {
     var input: u8[>..] = [];
     read_stdin(input);
-    for line in split(input,'\n') {
+    for line in split(input, '\n') {
         if line.len == 0 { continue; }
         dap::session().stage = dap::Stage.Running;
         dap::dispatch(line);
         var status: u8[>..] = [];
-        let _,present = event::receive(svc::messages,status);
+        let _, present = event::receive(svc::messages, status);
         assert(event::pending(svc::messages) == 0);
         var row: u8[>..] = [];
-        format(row,"[",dap::session().progress.len,",");
-        if present { json::format_string(row,status); } else { row.append("null"); }
+        format(row, "[", dap::session().progress.len, ",");
+        if present { json::format_string(row, status); } else { row.append("null"); }
         row.push(']');
         print(row);
     }
@@ -7219,32 +7219,32 @@ fn progress_cases() {
 fn file_interest_cases() {
     var input: u8[>..] = [];
     read_stdin(input);
-    for line in split(input,'\n') {
+    for line in split(input, '\n') {
         if line.len == 0 { continue; }
         var nodes: json::WireNode[>..] = [];
         var strings: u8[>..] = [];
-        let root,error = json::parse(line,nodes,strings);
+        let root, error = json::parse(line, nodes, strings);
         assert(error.len == 0);
         var watchers = lsp::Watchers {};
-        var entry .= rpc::first(json::member(root,"events"));
+        var entry .= rpc::first(json::member(root, "events"));
         while entry {
-            let id = rpc::string(entry,"id");
-            if json::member(entry,"watchers") { lsp::register(watchers,id,entry); }
-            else { lsp::unregister(watchers,id); }
+            let id = rpc::string(entry, "id");
+            if json::member(entry, "watchers") { lsp::register(watchers, id, entry); }
+            else { lsp::unregister(watchers, id); }
             entry .= entry.next;
             if entry {
-                for kind in 1..4 { let _ = lsp::watched(watchers,"/src/bin/__missing__.test",kind); }
+                for kind in 1..4 { let _ = lsp::watched(watchers, "/src/bin/__missing__.test", kind); }
             }
         }
         var outputs: u8[>..] = [];
-        var path .= rpc::first(json::member(root,"paths"));
+        var path .= rpc::first(json::member(root, "paths"));
         while path {
             let name = rpc::text(path);
-            for directory in [false,true] {
-                outputs.push(if lsp::has_interest(root,name,directory) { '1' } else { '0' });
+            for directory in [false, true] {
+                outputs.push(if lsp::has_interest(root, name, directory) { '1' } else { '0' });
             }
             for typ in 1..4 {
-                outputs.push(if lsp::watched(watchers,name,typ) { '1' } else { '0' });
+                outputs.push(if lsp::watched(watchers, name, typ) { '1' } else { '0' });
             }
             path .= path.next;
         }
@@ -7256,17 +7256,17 @@ fn file_interest_cases() {
 fn workspace_argument_cases() {
     var input: u8[>..] = [];
     read_stdin(input);
-    for line in split(input,'\n') {
+    for line in split(input, '\n') {
         if line.len == 0 { continue; }
         var nodes: json::WireNode[>..] = [];
         var strings: u8[>..] = [];
-        let root,error = json::parse(line,nodes,strings);
+        let root, error = json::parse(line, nodes, strings);
         assert(error.len == 0);
         var out: u8[>..] = [];
         var problem: u8[>..] = [];
-        if !svc::workspace_arguments(rpc::text(root),out,problem) {
+        if !svc::workspace_arguments(rpc::text(root), out, problem) {
             out.clear();
-            json::format_string(out,problem);
+            json::format_string(out, problem);
         }
         print(out);
     }
@@ -7292,7 +7292,7 @@ fn main() {
         if av[1] == "--path-worker" && av.len == 3 { test_path_worker(av[2]); return; }
         if av[1] == "--transport" && av.len == 3 { test_full_transport(av[2]); return; }
         if av[1] == "--dap-background" && av.len == 5 { test_background_dap(av[2], av[3], av[4]); return; }
-        if av[1] == "--status" { dump_status(av[2],av.len > 3); return; }
+        if av[1] == "--status" { dump_status(av[2], av.len > 3); return; }
         if av[1] == "--hunks" || av[1] == "--changes" { hunk_cases(av[1] == "--changes"); return; }
     }
     var sessions: u8[>..] = [];
@@ -7426,13 +7426,13 @@ fn main() {
 fn configure_adapter(c: dap::Config&, name: const u8[:], source: const u8[:]) {
     var user = toml::Tree {};
     var err: u8[>..] = [];
-    assert(langconfig::add(user,source,err));
-    dap::configure(c,name,user);
+    assert(langconfig::add(user, source, err));
+    dap::configure(c, name, user);
 }
 
 var default_services = toml::Tree {};
 
 fn service_source(user: toml::Tree&, source: const u8[:]) {
     var err: u8[>..] = [];
-    assert(langconfig::add(user,source,err));
+    assert(langconfig::add(user, source, err));
 }

@@ -21,7 +21,7 @@ fn next(data: const u8[:], at: i64&) -> const u8[:] {
 fn includes(data: const u8[:], value: const u8[:]) -> bool {
     var at = 0;
     while at < data.len {
-        if next(data,at) == value { return true; }
+        if next(data, at) == value { return true; }
     }
     false
 }

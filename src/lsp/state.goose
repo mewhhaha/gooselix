@@ -164,7 +164,7 @@ fn update_buffer(pathname: const u8[:], text: const u8[:], language: const u8[:]
     buffer.primary = 0;
     buffer.selecting = false;
     buffer.count = 1;
-    refresh_snapshot(text,edits,0,live);
+    refresh_snapshot(text, edits, 0, live);
     buffer.version = revision();
     buffer.editor_revision = editor_revision;
 }

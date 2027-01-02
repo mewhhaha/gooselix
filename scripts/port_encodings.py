@@ -103,7 +103,7 @@ def multibyte(archive, base):
         lines.append(f"const {name.upper()} = {index};")
     lines.append(f"let CODECS: CodecIndex[{len(headers)}] = [")
     for start, count, offset, length, width in headers:
-        lines.append(f"    CodecIndex {{ forward:{start}, size:{count}, reverse:{offset}, count:{length}, width:{width} }},")
+        lines.append(f"    CodecIndex {{ forward: {start}, size: {count}, reverse: {offset}, count: {length}, width: {width} }},")
     lines.extend(["];", ""])
     for key in ["GB18030_RANGE_POINTERS", "GB18030_RANGE_OFFSETS"]:
         values = array("data.rs", key)
@@ -151,7 +151,7 @@ def main():
         f"let LABELS: Label[{len(names)}] = [",
     ]
     for name, value in sorted(names):
-        lines.append(f'    Label {{ name:"{name}", canonical:"{value}" }},')
+        lines.append(f'    Label {{ name: "{name}", canonical: "{value}" }},')
     lines.append("];")
     single = dict(re.findall(
         r'name: "([^"]+)",\s*variant: VariantEncoding::SingleByte\(&data::SINGLE_BYTE_DATA\.(\w+),',

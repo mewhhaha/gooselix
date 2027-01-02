@@ -180,7 +180,7 @@ fn poll_git(flush: bool) {
     if status_task.pid <= 0 && !status_task.complete { return; }
     if git_async && !menu.changed_files {
         vcs::cancel_status(status_task);
-    } else if vcs::collect_status(status_task,!git_async) && !busy() {
+    } else if vcs::collect_status(status_task, !git_async) && !busy() {
         show_changed_files();
         vcs::cancel_status(status_task);
     }
@@ -300,7 +300,7 @@ fn reset_change(start: i64, end: i64) {
 
 fn changed_file_picker() {
     if !path::directory(buffer.cwd) {
-        status("Current working directory does not exist",event::Severity.Error);
+        status("Current working directory does not exist", event::Severity.Error);
         return;
     }
     if git_async {
@@ -310,26 +310,26 @@ fn changed_file_picker() {
         result.preview = true;
         // Say so before the next key can close the picker.
         var git_dir: u8[>..] = [];
-        if !git::discover_git_dir(buffer.cwd,git_dir) {
-            status(vcs::NO_PROVIDER,event::Severity.Error);
+        if !git::discover_git_dir(buffer.cwd, git_dir) {
+            status(vcs::NO_PROVIDER, event::Severity.Error);
             return;
         }
     }
-    vcs::start_status(status_task,buffer.cwd,workspace_trusted);
+    vcs::start_status(status_task, buffer.cwd, workspace_trusted);
 }
 
 fn changed_file_row(change: vcs::FileChange) -> bool {
     var label: u8[>..] = [];
     var name: u8[>..] = [];
-    for source in [change.from,change.via] {
+    for source in [change.from, change.via] {
         if source.len == 0 { continue; }
         name.clear();
-        path::join(status_task.root,source,name);
-        format(label,path::relative(name,buffer.cwd)," -> ");
+        path::join(status_task.root, source, name);
+        format(label, path::relative(name, buffer.cwd), " -> ");
     }
     name.clear();
-    path::join(status_task.root,change.path,name);
-    label.append(path::relative(name,buffer.cwd));
+    path::join(status_task.root, change.path, name);
+    label.append(path::relative(name, buffer.cwd));
     let staged = vcs::label(change.staged);
     let unstaged = vcs::label(change.unstaged);
     let limit = unix::document_limit();
@@ -348,8 +348,8 @@ fn show_changed_files() {
     result.preview = true;
     vcs::status_rows(status_task.rows) { change => changed_file_row(change) };
     result.empty_menu = menu.items.len == 0;
-    if !status_task.valid { status("Unable to read Git status",event::Severity.Error); }
-    else if status_task.failure.len > 0 { status(status_task.failure,event::Severity.Error); }
+    if !status_task.valid { status("Unable to read Git status", event::Severity.Error); }
+    else if status_task.failure.len > 0 { status(status_task.failure, event::Severity.Error); }
 }
 
 // The diff of the active buffer with the latest text.

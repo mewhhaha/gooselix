@@ -32,15 +32,15 @@ struct CheckOptions {
 }
 
 fn check_options(c: const Config&) -> CheckOptions {
-    let stat,_ = config_string(c,"core.checkStat");
+    let stat, _ = config_string(c, "core.checkStat");
     CheckOptions {
-        executable:config_flag(c,"core.fileMode",true),
-        symlinks:config_flag(c,"core.symlinks",true),
-        ctime:config_flag(c,"core.trustCTime",true),
-        owner:stat != "minimal",
-        nanoseconds:config_flag(c,"gitoxide.core.useNsec",false),
-        device:config_flag(c,"gitoxide.core.useStdev",false),
-        fold:config_flag(c,"core.ignoreCase",false),
+        executable: config_flag(c, "core.fileMode", true),
+        symlinks: config_flag(c, "core.symlinks", true),
+        ctime: config_flag(c, "core.trustCTime", true),
+        owner: stat != "minimal",
+        nanoseconds: config_flag(c, "gitoxide.core.useNsec", false),
+        device: config_flag(c, "gitoxide.core.useStdev", false),
+        fold: config_flag(c, "core.ignoreCase", false),
     }
 }
 
@@ -50,22 +50,22 @@ struct FileStat {
 }
 
 fn stat_time(data: const u8[:], at: i64) -> IndexTime {
-    IndexTime { seconds:binary::u64le(data,at) as! u32, nanoseconds:binary::u32le(data,at+8) }
+    IndexTime { seconds: binary::u64le(data, at) as! u32, nanoseconds: binary::u32le(data, at+8) }
 }
 
 // Inspect a name without following it. Return a negative Linux error.
 fn stat_file(parent: i64, name: const u8[:], out: FileStat&) -> i64 {
     var data: u8[256] = [0;256];
-    let status = unix::hx_stat_at(name,data[..],parent,256);
+    let status = unix::hx_stat_at(name, data[..], parent, 256);
     if status < 0 { return status; }
     // The index keeps the device in the layout of st_dev.
-    let major = binary::u32le(data,136) as i64;
-    let minor = binary::u32le(data,140) as i64;
+    let major = binary::u32le(data, 136) as i64;
+    let minor = binary::u32le(data, 140) as i64;
     let device = (minor & 0xff) | ((major & 0xfff) << 8) | ((minor & ~0xff) << 12);
     out = FileStat {
-        mode:binary::u16le(data,28), device:device as! u32, inode:binary::u64le(data,32) as! u32,
-        uid:binary::u32le(data,20), gid:binary::u32le(data,24), size:binary::u64le(data,40) as! i64,
-        ctime:stat_time(data,96), mtime:stat_time(data,112),
+        mode: binary::u16le(data, 28), device: device as! u32, inode: binary::u64le(data, 32) as! u32,
+        uid: binary::u32le(data, 20), gid: binary::u32le(data, 24), size: binary::u64le(data, 40) as! i64,
+        ctime: stat_time(data, 96), mtime: stat_time(data, 112),
     };
     0
 }
@@ -100,38 +100,38 @@ fn open_worktree(w: Worktree&, repo: Repo&, options: CheckOptions) -> bool {
     leave_worktree(w);
     w.root.clear();
     w.root.append(repo.work_dir);
-    w.empty = blob_id("",repo.id_size);
+    w.empty = blob_id("", repo.id_size);
     w.options = options;
-    let fd = unix::hx_open(w.root,0x200000,0); // O_PATH
+    let fd = unix::hx_open(w.root, 0x200000, 0); // O_PATH
     if fd < 0 { return false; }
-    w.steps.push(Step { fd:fd, length:0 });
+    w.steps.push(Step { fd: fd, length: 0 });
     path::directory(path::descriptor(fd))
 }
 
 fn below(file: const u8[:], dir: const u8[:]) -> bool {
-    dir.len == 0 || (file.len > dir.len && file[dir.len] == '/' && starts_with(file,dir))
+    dir.len == 0 || (file.len > dir.len && file[dir.len] == '/' && starts_with(file, dir))
 }
 
 // A damaged index can name files outside the worktree. gix fails there.
 fn climbs(file: const u8[:]) -> bool {
-    for part in split(file,'/') { if part == ".." { return true; } }
+    for part in split(file, '/') { if part == ".." { return true; } }
     false
 }
 
 // Make dir current and return its descriptor or a negative Linux error.
 fn enter_directory(w: Worktree&, dir: const u8[:]) -> i64 {
     if dir == w.dir { return w.steps[w.steps.len-1].fd; }
-    if w.missing.len > 0 && (dir == w.missing || below(dir,w.missing)) { return w.status; }
-    while w.dir.len > 0 && dir != w.dir && !below(dir,w.dir) {
+    if w.missing.len > 0 && (dir == w.missing || below(dir, w.missing)) { return w.status; }
+    while w.dir.len > 0 && dir != w.dir && !below(dir, w.dir) {
         let step = w.steps.pop();
         let _ = unix::hx_close(step.fd);
         w.dir.pop_n(w.dir.len-w.steps[w.steps.len-1].length);
     }
     while w.dir.len < dir.len {
         let start = if w.dir.len == 0 { 0 } else { w.dir.len+1 };
-        let slash = index(dir[start..],'/');
+        let slash = index(dir[start..], '/');
         let end = if slash < 0 { dir.len } else { start+slash };
-        let fd = if climbs(dir[start..end]) { EIO } else { unix::hx_enter_at(dir[start..end],w.steps[w.steps.len-1].fd) };
+        let fd = if climbs(dir[start..end]) { EIO } else { unix::hx_enter_at(dir[start..end], w.steps[w.steps.len-1].fd) };
         if fd < 0 {
             w.missing.clear();
             w.missing.append(dir[..end]);
@@ -139,13 +139,13 @@ fn enter_directory(w: Worktree&, dir: const u8[:]) -> i64 {
             return fd;
         }
         w.dir.append(dir[w.dir.len..end]);
-        w.steps.push(Step { fd:fd, length:end });
+        w.steps.push(Step { fd: fd, length: end });
     }
     w.steps[w.steps.len-1].fd
 }
 
-fn parent_dir(file: const u8[:]) -> const u8[:] { file[..max(0,path::last_separator(file,'/'))] }
-fn file_name(file: const u8[:]) -> const u8[:] { file[path::last_separator(file,'/')+1..] }
+fn parent_dir(file: const u8[:]) -> const u8[:] { file[..max(0, path::last_separator(file, '/'))] }
+fn file_name(file: const u8[:]) -> const u8[:] { file[path::last_separator(file, '/')+1..] }
 
 // A path that ends at a missing, replaced or linked directory.
 fn gone(status: i64) -> bool { status == ENOENT || status == ENOTDIR || status == ELOOP }
@@ -182,7 +182,7 @@ fn mode_change(o: CheckOptions, mode: i64, found: i64) -> ModeChange {
 // Read the target of a symlink below an open directory.
 fn read_link(parent: i64, name: const u8[:], out: u8[>..]&) -> bool {
     var text: u8[4096] = [0;4096];
-    let n = unix::hx_readlink_at(name,text[..],parent);
+    let n = unix::hx_readlink_at(name, text[..], parent);
     if n < 0 || n == text.len { return false; }
     out.append(text[..n]);
     true
@@ -199,33 +199,33 @@ fn can_fail(f: const Filters&, v: Conversion) -> bool {
 // Clean the content of w.data. Drivers of gix see the full path here.
 fn clean_file(w: Worktree&, f: Filters&, repo: Repo&, v: Conversion, file: const u8[:], id: Id) -> bool {
     var name: u8[>..] = [];
-    path::join(w.root,file,name);
+    path::join(w.root, file, name);
     var reason: u8[>..] = [];
-    to_git(f,repo,v,name,id,w.data,reason)
+    to_git(f, repo, v, name, id, w.data, reason)
 }
 
 // Name a file as it is. The name is null if it changes in the meantime.
 fn raw_id(parent: i64, file: const u8[:], length: i64, size: i64) -> Id, bool {
-    let fd = unix::hx_open_at(file_name(file),parent,0);
-    if fd < 0 { return Id {},false; }
-    let id,ok = file_id(fd,length,size);
+    let fd = unix::hx_open_at(file_name(file), parent, 0);
+    if fd < 0 { return Id {}, false; }
+    let id, ok = file_id(fd, length, size);
     let _ = unix::hx_close(fd);
-    return id,ok;
+    return id, ok;
 }
 
 // Compare the content of a file with its blob.
 fn compare_file(w: Worktree&, f: Filters&, s: AttributeStack&, repo: Repo&, map: const BlobMap&,
                 parent: i64, file: const u8[:], id: Id, length: i64) -> Check {
     w.data.clear();
-    let v,ok = conversion_at(f,s,repo,map,file,w.error);
+    let v, ok = conversion_at(f, s, repo, map, file, w.error);
     if ok && raw(v) {
-        let found,readable = raw_id(parent,file,length,repo.id_size);
+        let found, readable = raw_id(parent, file, length, repo.id_size);
         if !readable { return Check.Failed; }
         return if found == id { Check.Same } else { Check.Modified };
     }
-    if !ok || read_all(file_name(file),w.data,false,parent) < 0 { return Check.Failed; }
-    if !clean_file(w,f,repo,v,file,id) { return Check.Failed; }
-    if blob_id(w.data,repo.id_size) == id { Check.Same } else { Check.Modified }
+    if !ok || read_all(file_name(file), w.data, false, parent) < 0 { return Check.Failed; }
+    if !clean_file(w, f, repo, v, file, id) { return Check.Failed; }
+    if blob_id(w.data, repo.id_size) == id { Check.Same } else { Check.Modified }
 }
 
 // gix reads through a symlink that has replaced an executable: as many
@@ -237,46 +237,46 @@ fn compare_linked(w: Worktree&, f: Filters&, s: AttributeStack&, repo: Repo&, ma
     var name: u8[>..] = [];
     var target: u8[>..] = [];
     var root: u8[>..] = [];
-    path::join(w.root,file,name);
-    let v,ok = conversion_at(f,s,repo,map,file,w.error);
-    if !ok || !path::physical(name,target) || !path::physical(w.root,root) { return Check.Failed; }
-    let meta = path::metadata(target,false);
-    if path::directory(meta) || unix::hx_access(target,4) < 0 || (raw(v) && meta.size < size) { return Check.Failed; }
-    if meta.mode & MODE_TYPE != MODE_FILE || !below(target,root) { return Check.Modified; }
+    path::join(w.root, file, name);
+    let v, ok = conversion_at(f, s, repo, map, file, w.error);
+    if !ok || !path::physical(name, target) || !path::physical(w.root, root) { return Check.Failed; }
+    let meta = path::metadata(target, false);
+    if path::directory(meta) || unix::hx_access(target, 4) < 0 || (raw(v) && meta.size < size) { return Check.Failed; }
+    if meta.mode & MODE_TYPE != MODE_FILE || !below(target, root) { return Check.Modified; }
     w.data.clear();
-    if read_all(target,w.data,false) < 0 || (raw(v) && w.data.len < size) { return Check.Failed; }
+    if read_all(target, w.data, false) < 0 || (raw(v) && w.data.len < size) { return Check.Failed; }
     if raw(v) { w.data.pop_n(w.data.len-size); }
-    else if !clean_file(w,f,repo,v,file,id) { return Check.Failed; }
-    if blob_id(w.data,repo.id_size) == id { Check.Same } else { Check.Modified }
+    else if !clean_file(w, f, repo, v, file, id) { return Check.Failed; }
+    if blob_id(w.data, repo.id_size) == id { Check.Same } else { Check.Modified }
 }
 
 fn compare_link(w: Worktree&, repo: Repo&, parent: i64, file: const u8[:], id: Id) -> Check {
     w.data.clear();
-    if !read_link(parent,file_name(file),w.data) { return Check.Failed; }
-    if blob_id(w.data,repo.id_size) == id { Check.Same } else { Check.Modified }
+    if !read_link(parent, file_name(file), w.data) { return Check.Failed; }
+    if blob_id(w.data, repo.id_size) == id { Check.Same } else { Check.Modified }
 }
 
 fn compare_entry(w: Worktree&, f: Filters&, s: AttributeStack&, repo: Repo&, map: const BlobMap&,
                  file: const u8[:], e: IndexEntry, written: i64) -> Check {
-    let parent = enter_directory(w,parent_dir(file));
+    let parent = enter_directory(w, parent_dir(file));
     var stat = FileStat {};
-    let status = if parent < 0 { parent } else if climbs(file_name(file)) { EIO } else { stat_file(parent,file_name(file),stat) };
+    let status = if parent < 0 { parent } else if climbs(file_name(file)) { EIO } else { stat_file(parent, file_name(file), stat) };
     if status < 0 { return if gone(status) { Check.Removed } else { Check.Failed }; }
     let found = stat.mode & MODE_TYPE;
     if found == MODE_TREE { return if e.mode & MODE_TYPE == MODE_COMMIT { Check.Module } else { Check.Removed }; }
     if e.flags & ENTRY_INTENT_TO_ADD != 0 { return Check.Intent; }
-    let mode = mode_change(w.options,e.mode,stat.mode);
+    let mode = mode_change(w.options, e.mode, stat.mode);
     if mode == ModeChange.Type { return Check.Modified; }
     let empty = e.id == w.empty;
     // A file from the second in which the index was written can have
     // changed since then without a sign of it.
-    if mode == ModeChange.None && unchanged(w.options,e,stat) && (e.size == 0 || !empty) &&
+    if mode == ModeChange.None && unchanged(w.options, e, stat) && (e.size == 0 || !empty) &&
        written/1000000000 > e.mtime.seconds { return Check.Same; }
     // A size of zero can mean that Git wants the content to be compared.
     if e.size != stat.size && (e.size != 0 || empty) { return Check.Modified; }
     var result = Check.Same;
-    if found != MODE_LINK { result = compare_file(w,f,s,repo,map,parent,file,e.id,stat.size); }
-    else if e.mode & MODE_TYPE == MODE_LINK { result = compare_link(w,repo,parent,file,e.id); }
-    else { result = compare_linked(w,f,s,repo,map,file,e.id,stat.size); }
+    if found != MODE_LINK { result = compare_file(w, f, s, repo, map, parent, file, e.id, stat.size); }
+    else if e.mode & MODE_TYPE == MODE_LINK { result = compare_link(w, repo, parent, file, e.id); }
+    else { result = compare_linked(w, f, s, repo, map, file, e.id, stat.size); }
     if result == Check.Same && mode != ModeChange.None { Check.Modified } else { result }
 }

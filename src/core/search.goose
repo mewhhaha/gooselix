@@ -276,14 +276,14 @@ fn probe_window(p: const hxre::Program&, m: hxre::Machine&, text: const u8[:],
     var first = start;
     while state.width > 0 && end-state.span > start {
         let at = max(start, floor_char(text, end-state.span));
-        if state.iter.resume < 0 { state.iter = hxre::Iter { at:at, .. }; }
+        if state.iter.resume < 0 { state.iter = hxre::Iter { at: at, .. }; }
         let hit = hxre::scan_match(p, m, text, state.iter, state.past, false, deadline);
         if hit.paused() { return false; }
         if hit.found() { first = hit.start; break; }
         state.past = at+state.width-1;
         state.span *= 2;
     }
-    state.iter = hxre::Iter { at:first, .. };
+    state.iter = hxre::Iter { at: first, .. };
     state.phase = ReversePhase.Collect;
     true
 }
@@ -342,7 +342,7 @@ fn reverse_until(cache: ReverseSearchCache&, p: const hxre::Program&, m: hxre::M
         state.phase = ReversePhase.Collect;
     }
     if state.phase == ReversePhase.Probe && !probe_window(p, m, text, start, end, state, deadline) {
-        return hxre::Hit { start:hxre::PAUSED, .. };
+        return hxre::Hit { start: hxre::PAUSED, .. };
     }
     var steps = 0;
     while state.iter.at <= state.past {
@@ -354,7 +354,7 @@ fn reverse_until(cache: ReverseSearchCache&, p: const hxre::Program&, m: hxre::M
         if deadline > 0 {
             steps++;
             if steps == 256 {
-                if clock_ns() >= deadline { return hxre::Hit { start:hxre::PAUSED, .. }; }
+                if clock_ns() >= deadline { return hxre::Hit { start: hxre::PAUSED, .. }; }
                 steps = 0;
             }
         }
@@ -554,7 +554,7 @@ struct MotionScan {
 
 fn begin_motion(text: const u8[:], r: Range, direction: i64, wrap: bool) -> MotionScan {
     let origin = if direction > 0 { ceil_grapheme(text, hi(r)) } else { floor_grapheme(text, lo(r)) };
-    var state = MotionScan { direction:direction, origin:origin, wrap:wrap, .. };
+    var state = MotionScan { direction: direction, origin: origin, wrap: wrap, .. };
     if direction > 0 { state.scan.iter.at = origin; }
     return state;
 }
@@ -647,7 +647,7 @@ fn scan_selection_ranges<F>(text: const u8[:], ranges: const Range[:], state: Se
         if state.segment < 0 {
             if state.emitted >= limit && action != RegexAction.Select { return MatchProgress.Overflow; }
             state.segment = lo(r);
-            state.iter = hxre::Iter { at:state.segment, .. };
+            state.iter = hxre::Iter { at: state.segment, .. };
         }
         // next_match checks the deadline while searching for one hit.
         // Check between hits as well, including many short source ranges.
@@ -711,7 +711,7 @@ fn regex_bounded(text: const u8[:], source: const Range[:], ranges: Range[>..]&,
                  primary: i64&, action: RegexAction, limit: i64) -> bool, bool {
     if !last_search.valid { return false, false; }
     ranges.clear();
-    var scan = SelectionScan { action:action, .. };
+    var scan = SelectionScan { action: action, .. };
     let complete = scan_selections(text, source, ranges, scan, limit) == MatchProgress.Complete;
     if !complete || ranges.len == 0 {
         ranges.clear();

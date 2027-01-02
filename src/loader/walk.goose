@@ -65,7 +65,7 @@ fn read_entries(dir: const u8[:], meta: path::Metadata, out: u8[>..]&, sources: 
     let ok = disk::every_entry_with_type(dir, meta) { name, kind =>
         if names.len+2*entries.len+name.len+2 > room { return false; }
         if name[0] == '.' { note_rules(sources, name); }
-        entries.push(Entry { kind:kind, start:names.len, past:names.len+name.len });
+        entries.push(Entry { kind: kind, start: names.len, past: names.len+name.len });
         names.append(name);
         true
     };
@@ -86,13 +86,13 @@ fn push_dir(r: Rules&, stack: Directory[>..]&, names: u8[>..]&, dir: const u8[:]
     let start = names.len;
     var target: u8[>..] = [];
     if symlink && !path::resolve_target(dir, target) { return false; }
-    var sources = RuleFiles { git:false, jj:false, gitignore:false, ignore:false, helix:false };
+    var sources = RuleFiles { git: false, jj: false, gitignore: false, ignore: false, helix: false };
     if !read_entries(if symlink { target[..] } else { dir }, meta, names, sources) { return false; }
     let rules = r.list.len;
     let patterns = glob::mark(r.patterns);
     let git = directory_rules(r, dir, parent_git, false, sources);
-    stack.push(Directory { path_len:dir.len, meta:meta, names:start, pos:start, end:names.len, git:git,
-                           rules:rules, patterns:patterns });
+    stack.push(Directory { path_len: dir.len, meta: meta, names: start, pos: start, end: names.len, git: git,
+                           rules: rules, patterns: patterns });
     return true;
 }
 
@@ -212,7 +212,7 @@ fn advance(w: Walker&, rules: Rules&, out: u8[>..]&, deadline_ns: i64) -> bool {
         if w.full.len > 1 { w.full.push('/'); }
         w.full.append(name);
         // The listing already tells that an entry is a regular file.
-        var meta = if kind == disk::DT_REG { path::Metadata { exists:true, mode:0x8000, .. } }
+        var meta = if kind == disk::DT_REG { path::Metadata { exists: true, mode: 0x8000, .. } }
                    else { path::metadata(w.full, false) };
         let symlink = (meta.mode & 0xF000) == 0xA000;
         if symlink {
@@ -267,7 +267,7 @@ fn cancel_files() {
     pending_walk.flattening = false;
     pending_walk.parent_pending = false;
     pending_rules.clear();
-    glob::restore(pending_patterns, glob::Mark { code:0, intervals:0, bytes:0 });
+    glob::restore(pending_patterns, glob::Mark { code: 0, intervals: 0, bytes: 0 });
 }
 
 fn begin_files(root: const u8[:], cfg: const editor::Config&, err: u8[>..]&,
@@ -275,12 +275,12 @@ fn begin_files(root: const u8[:], cfg: const editor::Config&, err: u8[>..]&,
     cancel_files();
     pending_walk.opts = options(cfg, explorer);
     pending_walk.opts.all_files = all_files;
-    var rules = Rules { patterns:pending_patterns, list:pending_rules, options:pending_walk.opts };
+    var rules = Rules { patterns: pending_patterns, list: pending_rules, options: pending_walk.opts };
     return begin(pending_walk, rules, root, err);
 }
 
 fn next_files(out: u8[>..]&, deadline_ns: i64) -> bool {
-    var rules = Rules { patterns:pending_patterns, list:pending_rules, options:pending_walk.opts };
+    var rules = Rules { patterns: pending_patterns, list: pending_rules, options: pending_walk.opts };
     let pending = advance(pending_walk, rules, out, deadline_ns);
     if !pending { cancel_files(); }
     return pending;
@@ -290,7 +290,7 @@ fn enumerate(root: const u8[:], opts: Options, out: u8[>..]&, err: u8[>..]&) -> 
     var w = Walker {};
     var patterns = glob::Set {};
     var list: Rule[>..] = [];
-    var rules = Rules { patterns:patterns, list:list, options:opts };
+    var rules = Rules { patterns: patterns, list: list, options: opts };
     if !begin(w, rules, root, err) { return false; }
     let _ = advance(w, rules, out, -1);
     return true;
@@ -338,12 +338,12 @@ fn completion_entry(w: Walker&, rules: Rules&, name: const u8[:], kind: u8, git:
 // fuzzy scores and sorts unfiltered results after adding directory suffixes.
 fn completion_names(root: const u8[:], directory: bool, out: u8[>..]&, kinds: EntryKind[>..]&,
                     absolute: bool = false) {
-    let opts = Options { parents:true, ignore:true, git_ignore:true, git_global:true,
-                         git_exclude:true, depth:1, helix_ignore:false, .. };
+    let opts = Options { parents: true, ignore: true, git_ignore: true, git_global: true,
+                         git_exclude: true, depth: 1, helix_ignore: false, .. };
     var w = Walker {};
     var patterns = glob::Set {};
     var list: Rule[>..] = [];
-    var rules = Rules { patterns:patterns, list:list, options:opts };
+    var rules = Rules { patterns: patterns, list: list, options: opts };
     var err: u8[>..] = [];
     if !resolve_root(w, root, err) || !path::directory(w.original) { return; }
     // For a bare tilde the root itself also has a nonempty absolute

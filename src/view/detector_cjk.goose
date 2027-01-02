@@ -56,10 +56,10 @@ fn cjk_unit(text: const u8[:], at: i64&, codec: i64) -> i64 {
         let u = encoding::gb18030_decode((((a-0x81)*10+b-48)*126+c-0x81)*10+d-48);
         return if u < 0 { MALFORMED } else { u };
     }
-    let pointer = encoding::pair_pointer(id,a,b);
+    let pointer = encoding::pair_pointer(id, a, b);
     let table = encoding::CODECS[id];
     if pointer >= 0 && pointer < table.size {
-        let u = encoding::index_char(table.forward+pointer*table.width,table.width);
+        let u = encoding::index_char(table.forward+pointer*table.width, table.width);
         if u != 0 { return u; }
         // These Big5 pointers yield two BMP characters. The detector
         // recognizes them by the first scalar and assigns the other score.
@@ -131,7 +131,7 @@ fn other(s: Cjk&, value: i64, flush: bool = true) {
 }
 
 fn extension(s: Cjk&, b: i64, penalty: i64) {
-    other(s,penalty,false);
+    other(s, penalty, false);
     if alphabetic(b) { s.prev = Script.Latin; }
     else if b == 0xff || b == 0x80 { s.score += penalty; }
 }
@@ -144,32 +144,32 @@ fn gbk_private(u: i64) -> bool {
 }
 
 fn simplified(s: Cjk&, u: i64, a: i64, b: i64) {
-    if u == 0x20ac { other(s,0,false); }
+    if u == 0x20ac { other(s, 0, false); }
     else if u >= 0x4e00 && u <= 0x9fa5 {
-        if b < 0xa1 || b > 0xfe { script(s,5,problematic(a,true)); }
-        else if a >= 0xa1 && a <= 0xd7 { script(s,41+frequency(u,FREQUENT_SIMPLIFIED)); }
-        else if a >= 0xd8 && a <= 0xfe { script(s,20); }
-        else { script(s,5); }
-    } else if ideograph(u) { script(s,0); }
+        if b < 0xa1 || b > 0xfe { script(s, 5, problematic(a, true)); }
+        else if a >= 0xa1 && a <= 0xd7 { script(s, 41+frequency(u, FREQUENT_SIMPLIFIED)); }
+        else if a >= 0xd8 && a <= 0xfe { script(s, 20); }
+        else { script(s, 5); }
+    } else if ideograph(u) { script(s, 0); }
     else if u >= 0xe000 && u < 0xf900 {
-        if gbk_private(u) { script(s,5); }
-        else { other(s,-410); }
-    } else if u >= 0xf0000 { other(s,-410); }
-    else if u >= 0x10000 && u < 0x30000 { script(s,5); }
-    else { other(s,if cj_punctuation(u,true) { 20 } else { 5 }); }
+        if gbk_private(u) { script(s, 5); }
+        else { other(s, -410); }
+    } else if u >= 0xf0000 { other(s, -410); }
+    else if u >= 0x10000 && u < 0x30000 { script(s, 5); }
+    else { other(s, if cj_punctuation(u, true) { 20 } else { 5 }); }
 }
 
 fn korean(s: Cjk&, u: i64, a: i64, b: i64) {
     if u >= 0xac00 && u <= 0xd7a3 {
         if a >= 0xa1 && a <= 0xfe && b >= 0xa1 && b <= 0xfe {
-            script(s,42+frequency(u,FREQUENT_HANGUL));
-        } else { script(s,4,problematic(a,true)); }
+            script(s, 42+frequency(u, FREQUENT_HANGUL));
+        } else { script(s, 4, problematic(a, true)); }
     } else if (u >= 0x4e00 && u < 0xac00) || (u >= 0xf900 && u <= 0xfa0b) {
-        script(s,10,false,true);
+        script(s, 10, false, true);
     } else if u < 0 {
         // Reserved user-defined Hanja positions.
-        script(s,-411,false,true);
-    } else { other(s,5); return; }
+        script(s, -411, false, true);
+    } else { other(s, 5); return; }
     s.length += 1;
     if s.length > 5 { s.score -= 6; }
 }
@@ -190,21 +190,21 @@ fn japanese(s: Cjk&, u: i64, a: i64, b: i64, second_plane: bool, shift: bool) {
             if voicing == 0 || (u == 0xff9f && voicing != 2) { s.score += IMPLAUSIBLE; }
             else { s.score += 10; }
         }
-        script(s,1);
+        script(s, 1);
         if !shift { s.prev = Script.Other; }
-    } else if shift && u >= 0x3040 && u < 0x3100 { script(s,20); }
+    } else if shift && u >= 0x3040 && u < 0x3100 { script(s, 20); }
     else if !shift && ((u >= 0x3041 && u <= 0x3093) || (u >= 0x30a1 && u <= 0x30f6)) {
         let old = u == 0x3090 || u == 0x3091 || u == 0x30f0 || u == 0x30f1;
-        script(s,if old { 40 } else { 54 });
+        script(s, if old { 40 } else { 54 });
     } else if ideograph(u) {
         let first = if shift { a < 0x98 || (a == 0x98 && b < 0x73) } else { a < 0xd0 };
         var bonus = 20;
         if !shift && second_plane { bonus = 5; }
-        else if first { bonus = 41+frequency(u,FREQUENT_KANJI); }
-        script(s,bonus,shift && problematic(a));
-    } else if shift && u >= 0xe000 && u < 0xf900 { other(s,-410); }
-    else if shift && u == 0x80 { other(s,IMPLAUSIBLE,false); }
-    else { other(s,if cj_punctuation(u,false) { 20 } else { 5 }); }
+        else if first { bonus = 41+frequency(u, FREQUENT_KANJI); }
+        script(s, bonus, shift && problematic(a));
+    } else if shift && u >= 0xe000 && u < 0xf900 { other(s, -410); }
+    else if shift && u == 0x80 { other(s, IMPLAUSIBLE, false); }
+    else { other(s, if cj_punctuation(u, false) { 20 } else { 5 }); }
 }
 
 fn euc_extension(a: i64, b: i64, plane: bool) -> bool {
@@ -218,7 +218,7 @@ fn euc_extension(a: i64, b: i64, plane: bool) -> bool {
 }
 
 fn shift_extension(a: i64, b: i64) -> bool {
-    if encoding::pair_pointer(encoding::SHIFT_JIS,a,b) < 0 { return false; }
+    if encoding::pair_pointer(encoding::SHIFT_JIS, a, b) < 0 { return false; }
     return !((a == 0x82 && b >= 0xfa) || (a == 0x84 && ((b >= 0xdd && b <= 0xe4) || b >= 0xfb)) ||
              (a == 0x86 && b >= 0xf2 && b <= 0xfa) || (a == 0x87 && b >= 0x77 && b <= 0x7d) ||
              (a == 0xfc && b >= 0xf5));
@@ -228,26 +228,26 @@ fn shift_extension(a: i64, b: i64) -> bool {
 // rejects. Keep them unlikely and eliminate all other malformed candidates.
 fn malformed(s: Cjk&, codec: i64, a: i64, b: i64, single: bool, plane: bool) -> bool {
     if codec == encoding::JIS0208 {
-        if !euc_extension(a,b,plane) { return false; }
-        script(s,-2050);
+        if !euc_extension(a, b, plane) { return false; }
+        script(s, -2050);
     } else if codec == encoding::SHIFT_JIS {
-        if shift_extension(a,b) {
-            if a < 0x87 { other(s,-820); }
-            else { script(s,-820); }
-        } else if single && (b == 0xa0 || b >= 0xfd) { other(s,-820,false); }
+        if shift_extension(a, b) {
+            if a < 0x87 { other(s, -820); }
+            else { script(s, -820); }
+        } else if single && (b == 0xa0 || b >= 0xfd) { other(s, -820, false); }
         else { return false; }
     } else if codec == encoding::EUC_KR {
-        if (a == 0xc9 || a == 0xfe) && b >= 0xa1 && b <= 0xfe { korean(s,-1,a,b); }
+        if (a == 0xc9 || a == 0xfe) && b >= 0xa1 && b <= 0xfe { korean(s, -1, a, b); }
         else if (a == 0xa1 || (a >= 0xa3 && a <= 0xa8) || (a >= 0xaa && a <= 0xad)) &&
-                b >= 0x7b && b <= 0x7d { other(s,-822); }
-        else if a >= 0x81 && a <= 0x84 && (b <= 0x80 || b == 0xff) { extension(s,b,-822); }
-        else if single && (b == 0x80 || b == 0xff) { other(s,-822,false); }
+                b >= 0x7b && b <= 0x7d { other(s, -822); }
+        else if a >= 0x81 && a <= 0x84 && (b <= 0x80 || b == 0xff) { extension(s, b, -822); }
+        else if single && (b == 0x80 || b == 0xff) { other(s, -822, false); }
         else { return false; }
-    } else if codec == encoding::BIG5 && encoding::pair_pointer(codec,a,b) >= 0 {
-        script(s,-1230);
+    } else if codec == encoding::BIG5 && encoding::pair_pointer(codec, a, b) >= 0 {
+        script(s, -1230);
     } else if (a == 0xa0 || a == 0xfd || a == 0xfe) && (b < 0x80 || b == 0xff) {
-        extension(s,b,-1640);
-    } else if single && b == 0xff { other(s,-1640,false); }
+        extension(s, b, -1640);
+    } else if single && b == 0xff { other(s, -1640, false); }
     else { return false; }
     return true;
 }
@@ -256,29 +256,29 @@ fn cjk_score(text: const u8[:], codec: i64) -> i64 {
     var s = Cjk {};
     var at = 0;
     while at < text.len {
-        let u = cjk_unit(text,at,codec);
+        let u = cjk_unit(text, at, codec);
         if u == PARTIAL { break; }
         let a: i64 = if at >= 2 { text[at-2] } else { 0 };
         let b: i64 = text[at-1];
         let plane = at >= 3 && text[at-3] == 0x8f;
         if u < 0 {
-            if !malformed(s,codec,a,b,u == SINGLE,plane) { return INVALID; }
+            if !malformed(s, codec, a, b, u == SINGLE, plane) { return INVALID; }
         } else if u < 128 {
             s.voicing = 0;
             let previous = s.prev;
-            other(s,0,false);
+            other(s, 0, false);
             if alphabetic(u) {
                 if previous == Script.Cjk || previous == Script.Hanja { s.score -= 41; }
                 s.prev = Script.Latin;
             }
-        } else if codec == encoding::GB18030 { simplified(s,u,a,b); }
-        else if codec == encoding::EUC_KR { korean(s,u,a,b); }
+        } else if codec == encoding::GB18030 { simplified(s, u, a, b); }
+        else if codec == encoding::EUC_KR { korean(s, u, a, b); }
         else if codec == encoding::BIG5 {
             if ideograph(u) || u > 0xffff {
                 let level = if u <= 0xffff && a >= 0xa4 && a <= 0xc6 { 41 } else { 20 };
-                script(s,level,problematic(a));
-            } else { other(s,if cj_punctuation(u,true) { 20 } else { 5 }); }
-        } else { japanese(s,u,a,b,plane,codec == encoding::SHIFT_JIS); }
+                script(s, level, problematic(a));
+            } else { other(s, if cj_punctuation(u, true) { 20 } else { 5 }); }
+        } else { japanese(s, u, a, b, plane, codec == encoding::SHIFT_JIS); }
     }
     return s.score;
 }

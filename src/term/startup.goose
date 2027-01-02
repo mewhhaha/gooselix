@@ -41,7 +41,7 @@ fn place(e: Editor&, id: i64, opts: const cli::Args&, start: i64, split: tui::Sp
     var state = state_index(e, view, id);
     if state < 0 {
         state = e.views.len;
-        e.views.push(ViewState { view:view, doc:id, .. });
+        e.views.push(ViewState { view: view, doc: id, .. });
     }
     let text = stored_text(e.docs[id]);
     var ranges: hx::Range[>..] = [];

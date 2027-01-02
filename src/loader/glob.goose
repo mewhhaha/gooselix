@@ -37,7 +37,7 @@ root struct Set {
     generation: i64 = 0,
 }
 
-fn mark(g: const Set&) -> Mark { Mark { code:g.code.len, intervals:g.intervals.len, bytes:g.bytes.len } }
+fn mark(g: const Set&) -> Mark { Mark { code: g.code.len, intervals: g.intervals.len, bytes: g.bytes.len } }
 fn restore(g: Set&, m: Mark) {
     g.code.pop_n(g.code.len - m.code);
     g.intervals.pop_n(g.intervals.len - m.intervals);
@@ -62,14 +62,14 @@ fn relative(pattern: const u8[:]) -> bool {
 // endpoint as UTF-8 bytes for a byte-mode regular expression.
 fn byte_range(g: Set&, low: const u8[:], high: const u8[:]) -> bool {
     if low == high {
-        for c in low { g.intervals.push(Interval { low:c, high:c }); }
+        for c in low { g.intervals.push(Interval { low: c, high: c }); }
         return true;
     }
     let a, b = low[low.len - 1], high[0];
     if a > b { return false; }
-    for c in low[..low.len - 1] { g.intervals.push(Interval { low:c, high:c }); }
-    g.intervals.push(Interval { low:a, high:b });
-    for c in high[1..] { g.intervals.push(Interval { low:c, high:c }); }
+    for c in low[..low.len - 1] { g.intervals.push(Interval { low: c, high: c }); }
+    g.intervals.push(Interval { low: a, high: b });
+    for c in high[1..] { g.intervals.push(Interval { low: c, high: c }); }
     return true;
 }
 
@@ -90,7 +90,7 @@ fn read_set_class(g: Set&, pattern: const u8[:], pos: i64&, unclosed: bool&, mod
         let c = pattern[at];
         if c == ']' && lower >= 0 {
             if !char_span(g, pattern, lower, upper) { return false; }
-            if range_end { g.intervals.push(Interval { low:'-', high:'-' }); }
+            if range_end { g.intervals.push(Interval { low: '-', high: '-' }); }
             // Validate ranges before folding. [A-z] includes the
             // punctuation between Z and a, while [a-Z] is invalid.
             if fold_ascii {
@@ -99,11 +99,11 @@ fn read_set_class(g: Set&, pattern: const u8[:], pos: i64&, unclosed: bool&, mod
                     let span = g.intervals[i];
                     let a = max(span.low, 'A');
                     let b = min(span.high, 'Z');
-                    if a <= b { g.intervals.push(Interval { low:a+32, high:b+32 }); }
+                    if a <= b { g.intervals.push(Interval { low: a+32, high: b+32 }); }
                 }
             }
             pos = at+1;
-            g.code.push(Instruction { op:Op.Class, a:start, b:g.intervals.len, negated:inverted });
+            g.code.push(Instruction { op: Op.Class, a: start, b: g.intervals.len, negated: inverted });
             return true;
         }
         if range_end {
@@ -123,7 +123,7 @@ fn read_set_class(g: Set&, pattern: const u8[:], pos: i64&, unclosed: bool&, mod
     // opening bracket can close, so avoid rescanning the same suffix.
     unclosed = true;
     g.intervals.pop_n(g.intervals.len-start);
-    g.code.push(Instruction { op:Op.Literal, a:'[', .. });
+    g.code.push(Instruction { op: Op.Literal, a: '[', .. });
     return true;
 }
 
@@ -143,26 +143,26 @@ fn compile_code(g: Set&, pattern: const u8[:], mode: Mode, fold_ascii: bool) -> 
             let recursive_star = separator && p - first == 2;
             let branch_end = braces.len > 0 && p < pattern.len && (pattern[p] == ',' || pattern[p] == '}');
             if recursive_star && p < pattern.len && pattern[p] == '/' {
-                g.code.push(Instruction { op:Op.Dir, .. });
-                g.code.push(Instruction { op:Op.DirBody, .. });
+                g.code.push(Instruction { op: Op.Dir, .. });
+                g.code.push(Instruction { op: Op.DirBody, .. });
                 p += 1;
             } else if recursive_star && (p == pattern.len || (branch_end && !branch_start)) {
-                g.code.push(Instruction { op:Op.Recursive, .. });
-            } else { g.code.push(Instruction { op:Op.Star, .. }); }
-        } else if c == '?' { g.code.push(Instruction { op:Op.Any, .. }); }
+                g.code.push(Instruction { op: Op.Recursive, .. });
+            } else { g.code.push(Instruction { op: Op.Star, .. }); }
+        } else if c == '?' { g.code.push(Instruction { op: Op.Any, .. }); }
         else if c == '[' {
             if !read_set_class(g, pattern, p, unclosed, mode, fold_ascii) { return false; }
         } else if c == '{' {
-            braces.push(Group { branch:g.code.len, .. });
-            g.code.push(Instruction { op:Op.Split, .. });
+            braces.push(Group { branch: g.code.len, .. });
+            g.code.push(Instruction { op: Op.Split, .. });
         } else if c == ',' && braces.len > 0 {
             if !empty_alternates && braces[braces.len - 1].branch+1 == g.code.len { continue; }
             let group = braces.pop();
             let jump = g.code.len;
-            g.code.push(Instruction { op:Op.Jump, a:group.jump, .. });
+            g.code.push(Instruction { op: Op.Jump, a: group.jump, .. });
             g.code[group.branch].a = g.code.len;
-            braces.push(Group { branch:g.code.len, jump:jump });
-            g.code.push(Instruction { op:Op.Split, .. });
+            braces.push(Group { branch: g.code.len, jump: jump });
+            g.code.push(Instruction { op: Op.Split, .. });
         } else if c == '}' {
             if braces.len == 0 { return false; }
             let group = braces.pop();
@@ -180,7 +180,7 @@ fn compile_code(g: Set&, pattern: const u8[:], mode: Mode, fold_ascii: bool) -> 
             var b = if c == '\\' { pattern[p] } else { c };
             if c == '\\' { p += 1; }
             if fold_ascii && b >= 'A' && b <= 'Z' { b += 32; }
-            g.code.push(Instruction { op:Op.Literal, a:b, .. });
+            g.code.push(Instruction { op: Op.Literal, a: b, .. });
         }
     }
     return braces.len == 0;
@@ -197,7 +197,7 @@ fn simplify(g: Set&, m: Mark, mode: Mode) -> Pattern {
     var at = 0;
     while at+1 < code.len && code[at].op == Op.Dir { at += 2; }
     let anywhere = at > 0;
-    if anywhere && at == code.len { return Pattern { fast:Fast.Span, mode:mode, .. }; }
+    if anywhere && at == code.len { return Pattern { fast: Fast.Span, mode: mode, .. }; }
     var middle = -1;
     var across = mode == Mode.Default;
     var slash = false;
@@ -226,7 +226,7 @@ fn simplify(g: Set&, m: Mark, mode: Mode) -> Pattern {
         else if slash { return Pattern {}; }
         else { fast = Fast.Basename; }
     } else { fast = if across { Fast.Span } else { Fast.Component }; }
-    return Pattern { prefix:m.bytes, middle:middle, stop:g.bytes.len, fast:fast, mode:mode, .. };
+    return Pattern { prefix: m.bytes, middle: middle, stop: g.bytes.len, fast: fast, mode: mode, .. };
 }
 
 // Relative language globs begin with */. For a pattern that still
@@ -279,8 +279,8 @@ fn compile_set(g: Set&, pattern: const u8[:], mode: Mode, fold_ascii: bool = fal
             g.bytes.push(ins.a as u8);
         }
     }
-    g.code.push(Instruction { op:Op.End, .. });
-    return Pattern { start:m.code, end:g.code.len, prefix:m.bytes, stop:g.bytes.len, check:check, mode:mode, .. }, true;
+    g.code.push(Instruction { op: Op.End, .. });
+    return Pattern { start: m.code, end: g.code.len, prefix: m.bytes, stop: g.bytes.len, check: check, mode: mode, .. }, true;
 }
 
 fn in_class(g: const Set&, inst: Instruction, ch: i64) -> bool {

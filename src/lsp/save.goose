@@ -398,7 +398,7 @@ fn save_step(blocking: bool = true) -> bool {
     }
     while saving().next_kind < saving().kinds.len {
         saving().kind.clear();
-        saving().kind.append(token_list::next(saving().kinds,saving().next_kind));
+        saving().kind.append(token_list::next(saving().kinds, saving().next_kind));
         let i = document_provider(index, req::CodeActionRequest);
         if i >= 0 && request_save_actions(connections[i]) { return true; }
     }

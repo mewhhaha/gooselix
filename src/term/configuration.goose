@@ -205,7 +205,7 @@ fn configure(e: Editor&, reload: bool = false) -> bool {
     // selects defaults even for a trusted project with a local keymap.
     // The language loader below has its own startup path.
     let global = path::metadata(config_file).exists;
-    var project = trust::Files { want_config:global, want_languages:true, .. };
+    var project = trust::Files { want_config: global, want_languages: true, .. };
     let state = trust::settings_status(e.root, project);
     // Startup can use defaults without a config. A refresh reports
     // the missing file and leaves the working configuration intact.

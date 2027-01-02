@@ -10,16 +10,16 @@ fn utf16_unit(lead: i64&, unit: i64, out: u8[>..]&) -> bool {
         let high = lead;
         lead = -1;
         if unit >= 0xdc00 && unit <= 0xdfff {
-            push_utf8(out,0x10000 + (high-0xd800)*1024 + unit-0xdc00);
+            push_utf8(out, 0x10000 + (high-0xd800)*1024 + unit-0xdc00);
             return true;
         }
-        push_utf8(out,0xfffd);
+        push_utf8(out, 0xfffd);
         valid = false;
     }
     if unit >= 0xd800 && unit <= 0xdbff { lead = unit; }
     else if unit >= 0xdc00 && unit <= 0xdfff {
-        push_utf8(out,0xfffd);
+        push_utf8(out, 0xfffd);
         valid = false;
-    } else { push_utf8(out,unit); }
+    } else { push_utf8(out, unit); }
     return valid;
 }

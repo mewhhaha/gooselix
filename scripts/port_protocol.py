@@ -226,7 +226,7 @@ def generate(rules):
         if rule.form == "Names":
             options = ", ".join(f'"{item}"' for item in rule.fields)
             lines.append(f"let {ident}: const u8[:][{len(rule.fields)}] = [{options}];")
-            props = f"names:{ident}[..], "
+            props = f"names: {ident}[..], "
         else:
             fields = list(flatten(rule, rules))
             props = ""
@@ -237,11 +237,11 @@ def generate(rules):
                         raise ValueError(f"Unknown type {f.type} in {name}")
                     lines.append(f"    {f.goose()},")
                 lines.append("];")
-                props = f"fields:{ident}[..], "
+                props = f"fields: {ident}[..], "
             if rule.name == "DeltaOptions" or any(f.flatten for f in rule.fields):
                 props += "object_only:true, "
         if rule.discriminator:
-            props += f'discriminator:"{rule.discriminator}", '
+            props += f'discriminator: "{rule.discriminator}", '
         branches.append(f"        {name} => Definition {{ form:Form.{rule.form}, {props}.. }},")
     for group, body in definitions.items():
         filename = module_file(group)

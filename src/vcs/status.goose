@@ -47,19 +47,19 @@ fn arrival(change: git::Change) -> i64 {
 }
 
 fn sorted_changes(c: const git::Changes&, out: i64[>..]&) {
-    for change,i in c.list { if change.kind != git::Found.Consumed { out.push(i); } }
+    for change, i in c.list { if change.kind != git::Found.Consumed { out.push(i); } }
     let text = c.text[..];
     let list = c.list[..];
-    sort(out) { a,b =>
+    sort(out) { a, b =>
         let p = list[a].path;
         let q = list[b].path;
-        let order = path::component_order(text[p.start..p.end],text[q.start..q.end]);
+        let order = path::component_order(text[p.start..p.end], text[q.start..q.end]);
         let late = arrival(list[b])-arrival(list[a]);
         order < 0 || (order == 0 && (late > 0 || (late == 0 && a < b)))
     };
     var kept = 0;
     for i in out {
-        if kept > 0 && git::change_path(c,out[kept-1]) == git::change_path(c,i) { kept--; }
+        if kept > 0 && git::change_path(c, out[kept-1]) == git::change_path(c, i) { kept--; }
         out[kept] = i;
         kept++;
     }
@@ -71,13 +71,13 @@ fn find_change(c: const git::Changes&, order: const i64[:], file: const u8[:]) -
     var high = order.len;
     while low < high {
         let middle = (low+high)/2;
-        if path::component_order(git::change_path(c,order[middle]),file) < 0 { low = middle+1; } else { high = middle; }
+        if path::component_order(git::change_path(c, order[middle]), file) < 0 { low = middle+1; } else { high = middle; }
     }
-    if low < order.len && git::change_path(c,order[low]) == file { low } else { -1 }
+    if low < order.len && git::change_path(c, order[low]) == file { low } else { -1 }
 }
 
 fn source_path(c: const git::Changes&, i: i64) -> const u8[:] {
-    if c.list[i].from < 0 { "" } else { git::change_path(c,c.list[i].from) }
+    if c.list[i].from < 0 { "" } else { git::change_path(c, c.list[i].from) }
 }
 
 // Call F with the changes of the worktree and then with those that are
@@ -87,31 +87,31 @@ fn merge_changes<F>(staged: const git::Changes&, working: const git::Changes&) {
     var index: i64[>..] = [];
     var files: i64[>..] = [];
     var used: bool[>..] = [];
-    sorted_changes(staged,index);
-    sorted_changes(working,files);
-    used.resize(index.len,false);
+    sorted_changes(staged, index);
+    sorted_changes(working, files);
+    used.resize(index.len, false);
     for i in files {
         var change = FileChange {
-            path:git::change_path(working,i), from:source_path(working,i),
-            staged:ChangeKind.None, unstaged:change_kind(working.list[i].kind), ..
+            path: git::change_path(working, i), from: source_path(working, i),
+            staged: ChangeKind.None, unstaged: change_kind(working.list[i].kind), ..
         };
-        var at = find_change(staged,index,change.path);
-        if (at < 0 || used[at]) && change.from.len > 0 { at = find_change(staged,index,change.from); }
+        var at = find_change(staged, index, change.path);
+        if (at < 0 || used[at]) && change.from.len > 0 { at = find_change(staged, index, change.from); }
         if at >= 0 && !used[at] {
             used[at] = true;
             change.staged = change_kind(staged.list[index[at]].kind);
             if change.staged == ChangeKind.Renamed {
                 change.via = change.from;
-                change.from = source_path(staged,index[at]);
+                change.from = source_path(staged, index[at]);
             }
         }
         if !F(change) { return; }
     }
-    for i,at in index {
+    for i, at in index {
         if used[at] { continue; }
         let change = FileChange {
-            path:git::change_path(staged,i), from:source_path(staged,i),
-            staged:change_kind(staged.list[i].kind), unstaged:ChangeKind.None, ..
+            path: git::change_path(staged, i), from: source_path(staged, i),
+            staged: change_kind(staged.list[i].kind), unstaged: ChangeKind.None, ..
         };
         if !F(change) { return; }
     }
@@ -123,7 +123,7 @@ fn merge_changes<F>(staged: const git::Changes&, working: const git::Changes&) {
 fn for_each_changed_file<F>(cwd: const u8[:], trusted: bool, root: u8[>..]&, error: u8[>..]&) -> bool {
     var staged = git::Changes {};
     var working = git::Changes {};
-    if !git::scan_status(cwd,trusted,root,staged,working,error) { return false; }
-    merge_changes(staged,working) { change => F(change) };
+    if !git::scan_status(cwd, trusted, root, staged, working, error) { return false; }
+    merge_changes(staged, working) { change => F(change) };
     true
 }

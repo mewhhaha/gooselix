@@ -13,7 +13,7 @@ enum Model { Rgb, Hsl, Hwb, Hsv, Lab, Lch, Oklab, Oklch, Unknown }
 struct Channels { r: f32, g: f32, b: f32, a: f32 }
 
 fn rgba(r: f32, g: f32, b: f32, a: f32) -> Channels {
-    Channels { r:r, g:g, b:b, a:a }
+    Channels { r: r, g: g, b: b, a: a }
 }
 
 fn component(value: f32, alpha: f32, base: i64) -> i64 {

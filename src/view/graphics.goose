@@ -254,15 +254,15 @@ let STATUS_ELEMENTS: Named<StatusElement>[24] = [
 let STATUS_SEVERITIES: Named<i64>[4] = [Named { "error", 0 }, Named { "warning", 1 }, Named { "info", 2 }, Named { "hint", 3 }];
 
 struct StatusConfig {
-    left: u8[..64] = [0,1,3,6,5],
+    left: u8[..64] = [0, 1, 3, 6, 5],
     center: u8[..64] = [],
-    right: u8[..64] = [11,13,21,15,7],
+    right: u8[..64] = [11, 13, 21, 15, 7],
     separator: u8[..64] = "│",
     normal: u8[..64] = "NOR",
     insert: u8[..64] = "INS",
     select: u8[..64] = "SEL",
-    diagnostics: u8[..64] = [1,0],
-    workspace_diagnostics: u8[..64] = [1,0],
+    diagnostics: u8[..64] = [1, 0],
+    workspace_diagnostics: u8[..64] = [1, 0],
 }
 
 // Filters use LSP severity numbers. Zero disables a filter and levels
@@ -283,7 +283,7 @@ let GUTTERS: Named<Gutter>[5] = [
     Named { "line-numbers", Gutter.LineNumbers }, Named { "diff", Gutter.Diff },
     Named { "code-action-hint", Gutter.CodeActionHint },
 ];
-let WHITESPACE_NAMES: const u8[:][6] = ["space","nbsp","nnbsp","tab","newline","tabpad"];
+let WHITESPACE_NAMES: const u8[:][6] = ["space", "nbsp", "nnbsp", "tab", "newline", "tabpad"];
 
 struct AdaptiveTheme {
     dark: u8[..256] = "",
@@ -313,7 +313,7 @@ struct Options {
     tab_width: i64 = 4,
     scrolloff: i64 = 5,
     line_numbers: bool = true,
-    gutters: u8[..64] = [0,1,2,1,3],
+    gutters: u8[..64] = [0, 1, 2, 1, 3],
     min_line_width: i64 = 3,
     relative: bool = false,
     cursorline: bool = false,
@@ -348,7 +348,7 @@ struct Options {
     rulers: u16[..64] = [],
     whitespace: bool = false,
     render_whitespace: i64[5] = [-1;5],
-    whitespace_characters: u8[..16][6] = ["·","⍽","␣","→","⏎"," "],
+    whitespace_characters: u8[..16][6] = ["·", "⍽", "␣", "→", "⏎", " "],
     color_swatches: bool = true,
     color_values: bool = false,
     read_only: bool = false,

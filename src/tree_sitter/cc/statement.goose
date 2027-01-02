@@ -13,14 +13,14 @@ import tree_sitter.cc.classes;
 import tree_sitter.cc.objects;
 import tree_sitter.cc.overloads;
 
-fn list_block(u: Unit&) -> Target { Target { compound: new_node(u,BLOCK,VOID), .. } }
+fn list_block(u: Unit&) -> Target { Target { compound: new_node(u, BLOCK, VOID), .. } }
 
 recursive fn compound(u: Unit&) -> i64 {
-    expect(u,'{');
+    expect(u, '{');
     enter_scope(u);
     let living = u.living;
     var list = list_block(u);
-    while !accept(u,'}') { block_item(u,list); }
+    while !accept(u, '}') { block_item(u, list); }
     u.living = living;
     leave_scope(u);
     list.compound
@@ -28,53 +28,53 @@ recursive fn compound(u: Unit&) -> i64 {
 
 recursive fn block_item(u: Unit&, list: Target&) {
     // `name:` is a label even if the name is also a type.
-    let labels = is_identifier(u,token(u)) && is_punctuator(ahead(u,1),':');
+    let labels = is_identifier(u, token(u)) && is_punctuator(ahead(u, 1), ':');
     if at_assertion(u) { static_assertion(u); return; }
-    if at_name(u,KW_USING) { type_alias(u); return; }
-    if !labels && at_type(u) { local_declaration(u,list); return; }
-    add_statement(u,list,statement(u));
+    if at_name(u, KW_USING) { type_alias(u); return; }
+    if !labels && at_type(u) { local_declaration(u, list); return; }
+    add_statement(u, list, statement(u));
 }
 
 // Runs an initializer once, before anything else can observe the object.
 recursive fn local_declaration(u: Unit&, list: Target&) {
     let base = specifiers(u);
-    if accept(u,';') { return; }
+    if accept(u, ';') { return; }
     loop {
-        let declared = declarator(u,base.ty);
-        if declared.word < 0 { fail(u,"expected a declaration"); }
-        if base.storage & IS_TYPEDEF != 0 { let _ = declare(u,TYPE_SYMBOL,declared.word,declared.ty,0); }
-        else if kind_of(u,declared.ty) == FUNCTION { let _ = declare_function(u,declared.word,declared.ty); }
-        else if base.storage & IS_EXTERN != 0 { external_object(u,declared); }
-        else if base.storage & IS_STATIC != 0 { declare_global(u,declared,base.storage); }
-        else if u.cplusplus { let _ = object_variable(u,list,declared); }
-        else { local_variable(u,list,declared); }
-        if !accept(u,',') { break; }
+        let declared = declarator(u, base.ty);
+        if declared.word < 0 { fail(u, "expected a declaration"); }
+        if base.storage & IS_TYPEDEF != 0 { let _ = declare(u, TYPE_SYMBOL, declared.word, declared.ty, 0); }
+        else if kind_of(u, declared.ty) == FUNCTION { let _ = declare_function(u, declared.word, declared.ty); }
+        else if base.storage & IS_EXTERN != 0 { external_object(u, declared); }
+        else if base.storage & IS_STATIC != 0 { declare_global(u, declared, base.storage); }
+        else if u.cplusplus { let _ = object_variable(u, list, declared); }
+        else { local_variable(u, list, declared); }
+        if !accept(u, ',') { break; }
     }
-    expect(u,';');
+    expect(u, ';');
 }
 
 fn external_object(u: Unit&, declared: Declared) {
-    let index = lookup(u,declared.word);
+    let index = lookup(u, declared.word);
     if index >= 0 && u.symbols[index].kind == GLOBAL_SYMBOL { return; }
     let scope = u.scope;
     u.scope = 0;
-    let _ = declare(u,GLOBAL_SYMBOL,declared.word,declared.ty,-1);
+    let _ = declare(u, GLOBAL_SYMBOL, declared.word, declared.ty, -1);
     u.scope = scope;
 }
 
 recursive fn local_variable(u: Unit&, list: Target&, declared: Declared) {
-    let local = new_local(u,declared.ty,declared.word);
+    let local = new_local(u, declared.ty, declared.word);
     // The name is in scope in its own initializer.
-    let symbol = declare(u,LOCAL_SYMBOL,declared.word,declared.ty,local);
-    if accept(u,'=') {
-        let init, ty = local_initializer(u,declared.ty,local);
+    let symbol = declare(u, LOCAL_SYMBOL, declared.word, declared.ty, local);
+    if accept(u, '=') {
+        let init, ty = local_initializer(u, declared.ty, local);
         u.symbols[symbol].ty = ty as i32;
-        add_statement(u,list,init);
+        add_statement(u, list, init);
     } else {
-        let zero = cleared_local(u,local);
-        add_statement(u,list,zero);
+        let zero = cleared_local(u, local);
+        add_statement(u, list, zero);
     }
-    if !u.types[u.locals[local].ty].complete { fail(u,"variable has an incomplete type"); }
+    if !u.types[u.locals[local].ty].complete { fail(u, "variable has an incomplete type"); }
 }
 
 // Some scanners read variables that they never set, where compilers tend to
@@ -83,23 +83,23 @@ const CLEARED_SIZE = 64;
 
 fn cleared_local(u: Unit&, local: i64) -> i64 {
     let ty: i64 = u.locals[local].ty;
-    if size_of(u,ty) > CLEARED_SIZE { return new_node(u,EMPTY,VOID); }
-    let place = new_node(u,LOCAL,ty,local);
-    if !is_scalar(u,ty) { return new_node(u,ZERO,VOID,place); }
-    wrap_expression(u,new_node(u,ASSIGN,ty,place,zero_of(u,ty)))
+    if size_of(u, ty) > CLEARED_SIZE { return new_node(u, EMPTY, VOID); }
+    let place = new_node(u, LOCAL, ty, local);
+    if !is_scalar(u, ty) { return new_node(u, ZERO, VOID, place); }
+    wrap_expression(u, new_node(u, ASSIGN, ty, place, zero_of(u, ty)))
 }
 
-fn wrap_expression(u: Unit&, value: i64) -> i64 { new_node(u,EXPRESSION,VOID,value) }
+fn wrap_expression(u: Unit&, value: i64) -> i64 { new_node(u, EXPRESSION, VOID, value) }
 
 recursive fn statement(u: Unit&) -> i64 {
     let first = token(u);
-    if is_punctuator(first,'{') { return compound(u); }
-    if accept(u,';') { return new_node(u,EMPTY,VOID); }
+    if is_punctuator(first, '{') { return compound(u); }
+    if accept(u, ';') { return new_node(u, EMPTY, VOID); }
     if first.kind == NAME {
-        if is_identifier(u,first) && is_punctuator(ahead(u,1),':') {
+        if is_identifier(u, first) && is_punctuator(ahead(u, 1), ':') {
             u.at += 2;
-            let label = named_label(u,first.word,true);
-            return labelled(u,new_node(u,LABEL,VOID,label));
+            let label = named_label(u, first.word, true);
+            return labelled(u, new_node(u, LABEL, VOID, label));
         }
         u.at += 1;
         match first.word {
@@ -108,29 +108,29 @@ recursive fn statement(u: Unit&) -> i64 {
             KW_DO => { return do_statement(u); },
             KW_FOR => { return for_statement(u); },
             KW_SWITCH => { return switch_statement(u); },
-            KW_CASE, KW_DEFAULT => { return case_statement(u,first.word == KW_DEFAULT); },
-            KW_BREAK => { expect(u,';'); return new_node(u,BREAK,VOID); },
-            KW_CONTINUE => { expect(u,';'); return new_node(u,CONTINUE,VOID); },
+            KW_CASE, KW_DEFAULT => { return case_statement(u, first.word == KW_DEFAULT); },
+            KW_BREAK => { expect(u, ';'); return new_node(u, BREAK, VOID); },
+            KW_CONTINUE => { expect(u, ';'); return new_node(u, CONTINUE, VOID); },
             KW_RETURN => { return return_statement(u); },
             KW_GOTO => {
-                let label = named_label(u,identifier(u),false);
-                expect(u,';');
-                return new_node(u,GOTO,VOID,label);
+                let label = named_label(u, identifier(u), false);
+                expect(u, ';');
+                return new_node(u, GOTO, VOID, label);
             },
             KW_ATTRIBUTE => { u.at -= 1; let _ = attributes(u); return statement(u); },
-            KW_ASM, KW_ASM_1 => { fail(u,"assembly is not supported"); },
+            KW_ASM, KW_ASM_1 => { fail(u, "assembly is not supported"); },
             _ => { u.at -= 1; },
         }
     }
     let value = whole_expression(u);
-    expect(u,';');
-    wrap_expression(u,value)
+    expect(u, ';');
+    wrap_expression(u, value)
 }
 
 fn named_label(u: Unit&, word: i64, places: bool) -> i64 {
     for &entry in u.label_words[u.first_label_word..] {
         if entry.word != word { continue; }
-        if places && entry.placed { fail(u,"label is defined twice"); }
+        if places && entry.placed { fail(u, "label is defined twice"); }
         if places { entry.placed = true; u.label_living[entry.label] = u.living as i32; }
         return entry.label;
     }
@@ -142,22 +142,22 @@ fn named_label(u: Unit&, word: i64, places: bool) -> i64 {
 // A label and the statement after it. C23 lets a block end there.
 recursive fn labelled(u: Unit&, mark: i64) -> i64 {
     var list = list_block(u);
-    add_statement(u,list,mark);
-    if at_type(u) { local_declaration(u,list); }
-    else if !at(u,'}') { add_statement(u,list,statement(u)); }
+    add_statement(u, list, mark);
+    if at_type(u) { local_declaration(u, list); }
+    else if !at(u, '}') { add_statement(u, list, statement(u)); }
     list.compound
 }
 
-recursive fn test_expression(u: Unit&) -> i64 { condition(u,whole_expression(u)) }
+recursive fn test_expression(u: Unit&) -> i64 { condition(u, whole_expression(u)) }
 
 recursive fn if_statement(u: Unit&) -> i64 {
-    expect(u,'(');
+    expect(u, '(');
     if u.cplusplus && at_type(u) { return if_declaration(u); }
     let test = test_expression(u);
-    expect(u,')');
+    expect(u, ')');
     let yes = statement(u);
-    let no = if accept_name(u,KW_ELSE) { statement(u) } else { -1 };
-    new_node(u,IF,VOID,test,yes,no)
+    let no = if accept_name(u, KW_ELSE) { statement(u) } else { -1 };
+    new_node(u, IF, VOID, test, yes, no)
 }
 
 // `if (T x = value)` or `if (T x = value; test)`
@@ -166,49 +166,49 @@ recursive fn if_declaration(u: Unit&) -> i64 {
     let living = u.living;
     var list = list_block(u);
     let base = specifiers(u);
-    let declared = declarator(u,base.ty);
-    let symbol = object_variable(u,list,declared);
-    let test = if accept(u,';') { test_expression(u) } else { condition(u,symbol_value(u,symbol)) };
-    expect(u,')');
+    let declared = declarator(u, base.ty);
+    let symbol = object_variable(u, list, declared);
+    let test = if accept(u, ';') { test_expression(u) } else { condition(u, symbol_value(u, symbol)) };
+    expect(u, ')');
     let yes = statement(u);
-    let no = if accept_name(u,KW_ELSE) { statement(u) } else { -1 };
-    add_statement(u,list,new_node(u,IF,VOID,test,yes,no));
+    let no = if accept_name(u, KW_ELSE) { statement(u) } else { -1 };
+    add_statement(u, list, new_node(u, IF, VOID, test, yes, no));
     u.living = living;
     leave_scope(u);
     list.compound
 }
 
 recursive fn while_statement(u: Unit&) -> i64 {
-    expect(u,'(');
+    expect(u, '(');
     let test = test_expression(u);
-    expect(u,')');
-    new_node(u,LOOP,VOID,test,statement(u))
+    expect(u, ')');
+    new_node(u, LOOP, VOID, test, statement(u))
 }
 
 recursive fn do_statement(u: Unit&) -> i64 {
     let body = statement(u);
-    if !accept_name(u,KW_WHILE) { fail(u,"expected `while`"); }
-    expect(u,'(');
+    if !accept_name(u, KW_WHILE) { fail(u, "expected `while`"); }
+    expect(u, '(');
     let test = test_expression(u);
-    expect(u,')');
-    let _ = accept(u,';');
-    new_node(u,DO,VOID,test,body)
+    expect(u, ')');
+    let _ = accept(u, ';');
+    new_node(u, DO, VOID, test, body)
 }
 
 recursive fn for_statement(u: Unit&) -> i64 {
-    expect(u,'(');
+    expect(u, '(');
     enter_scope(u);
     let living = u.living;
     var list = list_block(u);
-    if u.cplusplus && at_type(u) && range_loop(u,list) { u.living = living; leave_scope(u); return list.compound; }
-    if at_type(u) { local_declaration(u,list); }
-    else if !accept(u,';') { add_statement(u,list,wrap_expression(u,whole_expression(u))); expect(u,';'); }
-    let test = if at(u,';') { -1 } else { test_expression(u) };
-    expect(u,';');
-    let step = if at(u,')') { -1 } else { wrap_expression(u,whole_expression(u)) };
-    expect(u,')');
+    if u.cplusplus && at_type(u) && range_loop(u, list) { u.living = living; leave_scope(u); return list.compound; }
+    if at_type(u) { local_declaration(u, list); }
+    else if !accept(u, ';') { add_statement(u, list, wrap_expression(u, whole_expression(u))); expect(u, ';'); }
+    let test = if at(u, ';') { -1 } else { test_expression(u) };
+    expect(u, ';');
+    let step = if at(u, ')') { -1 } else { wrap_expression(u, whole_expression(u)) };
+    expect(u, ')');
     let body = statement(u);
-    add_statement(u,list,new_node(u,LOOP,VOID,test,body,step));
+    add_statement(u, list, new_node(u, LOOP, VOID, test, body, step));
     u.living = living;
     leave_scope(u);
     list.compound
@@ -219,66 +219,66 @@ recursive fn for_statement(u: Unit&) -> i64 {
 recursive fn range_loop(u: Unit&, list: Target&) -> bool {
     let start = u.at;
     let base = specifiers(u);
-    if at(u,';') { u.at = start; return false; }
-    let declared = declarator(u,base.ty);
-    if !accept(u,':') { u.at = start; return false; }
+    if at(u, ';') { u.at = start; return false; }
+    let declared = declarator(u, base.ty);
+    if !accept(u, ':') { u.at = start; return false; }
     let mark = u.temporaries.len;
-    let object = if at(u,'{') { listed_range(u,list,declared.ty) }
-        else { let range = assignment(u); symbol_value(u,known_variable(u,list,-1,reference_to(u,type_of(u,range)),range,mark)) };
-    expect(u,')');
-    let first, past = range_ends(u,object);
-    let ty = type_of(u,first);
-    let place = symbol_value(u,known_variable(u,list,-1,ty,first,mark));
-    let end = symbol_value(u,known_variable(u,list,-1,ty,past,mark));
-    let test = condition(u,if has_object(u,place) { object_operator(u,NOT_EQUAL,place,end) } else { binary(u,NE,place,end) });
-    let step = wrap_expression(u,prefix(u,INCREMENT,place));
+    let object = if at(u, '{') { listed_range(u, list, declared.ty) }
+        else { let range = assignment(u); symbol_value(u, known_variable(u, list, -1, reference_to(u, type_of(u, range)), range, mark)) };
+    expect(u, ')');
+    let first, past = range_ends(u, object);
+    let ty = type_of(u, first);
+    let place = symbol_value(u, known_variable(u, list, -1, ty, first, mark));
+    let end = symbol_value(u, known_variable(u, list, -1, ty, past, mark));
+    let test = condition(u, if has_object(u, place) { object_operator(u, NOT_EQUAL, place, end) } else { binary(u, NE, place, end) });
+    let step = wrap_expression(u, prefix(u, INCREMENT, place));
     var body = list_block(u);
     enter_scope(u);
-    let element = prefix(u,'*',place);
-    let _ = known_variable(u,body,declared.word,if is_auto(u,declared.ty) { deduced(u,declared.ty,element) } else { declared.ty },element,mark);
-    add_statement(u,body,statement(u));
+    let element = prefix(u, '*', place);
+    let _ = known_variable(u, body, declared.word, if is_auto(u, declared.ty) { deduced(u, declared.ty, element) } else { declared.ty }, element, mark);
+    add_statement(u, body, statement(u));
     leave_scope(u);
-    add_statement(u,list,new_node(u,LOOP,VOID,test,body.compound,step));
+    add_statement(u, list, new_node(u, LOOP, VOID, test, body.compound, step));
     true
 }
 
 // The values in the braces of `for (T x : {a, b})` make an array.
 recursive fn listed_range(u: Unit&, list: Target&, declared: i64) -> i64 {
     let start = u.at;
-    var ty = if is_reference(u,declared) { base_of(u,declared) } else { declared };
-    if is_auto(u,ty) {
+    var ty = if is_reference(u, declared) { base_of(u, declared) } else { declared };
+    if is_auto(u, ty) {
         let mark = u.temporaries.len;
         u.at += 1;
-        ty = type_of(u,decay(u,assignment(u)));
+        ty = type_of(u, decay(u, assignment(u)));
         u.temporaries.pop_n(u.temporaries.len-mark);
         u.at = start;
     }
-    symbol_value(u,object_variable(u,list,Declared { ty: array_of(u,ty,-1), word: -1, .. }))
+    symbol_value(u, object_variable(u, list, Declared { ty: array_of(u, ty, -1), word: -1, .. }))
 }
 
 recursive fn range_ends(u: Unit&, object: i64) -> i64, i64 {
-    let ty = type_of(u,object);
-    if kind_of(u,ty) == ARRAY {
-        let first = decay(u,object);
-        return first, binary(u,ADD,first,number(u,u.types[ty].count,I64));
+    let ty = type_of(u, object);
+    if kind_of(u, ty) == ARRAY {
+        let first = decay(u, object);
+        return first, binary(u, ADD, first, number(u, u.types[ty].count, I64));
     }
-    let begin = find_method(u,ty,intern_name(u,"begin"));
-    let end = find_method(u,ty,intern_name(u,"end"));
-    if begin < 0 || end < 0 { fail(u,"expected a range"); }
+    let begin = find_method(u, ty, intern_name(u, "begin"));
+    let end = find_method(u, ty, intern_name(u, "end"));
+    if begin < 0 || end < 0 { fail(u, "expected a range"); }
     let mark = u.arguments.len;
-    let first = overloaded_call(u,begin,address_of(u,object),mark);
-    let past = overloaded_call(u,end,address_of(u,object),mark);
+    let first = overloaded_call(u, begin, address_of(u, object), mark);
+    let past = overloaded_call(u, end, address_of(u, object), mark);
     return first, past;
 }
 
 recursive fn switch_statement(u: Unit&) -> i64 {
-    expect(u,'(');
-    let operand = decay(u,whole_expression(u));
-    expect(u,')');
-    let value = cast(u,operand,promoted(u,type_of(u,operand)));
-    if !is_integer(u,type_of(u,value)) { fail(u,"expected an integer"); }
+    expect(u, '(');
+    let operand = decay(u, whole_expression(u));
+    expect(u, ')');
+    let value = cast(u, operand, promoted(u, type_of(u, operand)));
+    if !is_integer(u, type_of(u, value)) { fail(u, "expected an integer"); }
     // value: label of the default case.
-    let node = new_node(u,SWITCH,VOID,value,-1,-1,-1);
+    let node = new_node(u, SWITCH, VOID, value, -1, -1, -1);
     u.switches.push(node as i32);
     let body = statement(u);
     let _ = u.switches.pop();
@@ -287,51 +287,51 @@ recursive fn switch_statement(u: Unit&) -> i64 {
 }
 
 recursive fn case_statement(u: Unit&, otherwise: bool) -> i64 {
-    if u.switches.len == 0 { fail(u,"case outside of a switch"); }
+    if u.switches.len == 0 { fail(u, "case outside of a switch"); }
     let owner: i64 = u.switches[u.switches.len-1];
     let label = new_label(u);
     if otherwise { u.nodes[owner].value = label; }
     else {
-        let kind = kind_of(u,type_of(u,u.nodes[owner].a));
-        let low = wrapped(kind,integer_constant(u,ternary(u)));
+        let kind = kind_of(u, type_of(u, u.nodes[owner].a));
+        let low = wrapped(kind, integer_constant(u, ternary(u)));
         // GNU C ranges: b holds the last value.
-        let high = if accept(u,ELLIPSIS) { wrapped(kind,integer_constant(u,ternary(u))) } else { low };
-        let last = new_node(u,NUMBER_NODE,I64,-1,-1,-1,high);
-        let entry = new_node(u,CASE,VOID,label,last,u.nodes[owner].c,low);
+        let high = if accept(u, ELLIPSIS) { wrapped(kind, integer_constant(u, ternary(u))) } else { low };
+        let last = new_node(u, NUMBER_NODE, I64, -1, -1, -1, high);
+        let entry = new_node(u, CASE, VOID, label, last, u.nodes[owner].c, low);
         u.nodes[owner].c = entry as i32;
     }
-    expect(u,':');
-    labelled(u,new_node(u,LABEL,VOID,label))
+    expect(u, ':');
+    labelled(u, new_node(u, LABEL, VOID, label))
 }
 
 recursive fn return_statement(u: Unit&) -> i64 {
-    let ty = base_of(u,u.functions[u.current].ty);
+    let ty = base_of(u, u.functions[u.current].ty);
     var value = -1;
-    if u.cplusplus && !at(u,';') && (is_reference(u,ty) || class_index(u,ty) >= 0) { return object_return(u,ty); }
-    if kind_of(u,ty) == DEPENDENT && !at(u,';') { note_result(u); }
-    else if !at(u,';') {
+    if u.cplusplus && !at(u, ';') && (is_reference(u, ty) || class_index(u, ty) >= 0) { return object_return(u, ty); }
+    if kind_of(u, ty) == DEPENDENT && !at(u, ';') { note_result(u); }
+    else if !at(u, ';') {
         value = whole_expression(u);
-        value = if kind_of(u,ty) == VOID { cast(u,decay(u,value),VOID) } else { convert(u,value,ty) };
+        value = if kind_of(u, ty) == VOID { cast(u, decay(u, value), VOID) } else { convert(u, value, ty) };
     }
-    expect(u,';');
-    new_return(u,value)
+    expect(u, ';');
+    new_return(u, value)
 }
 
 // Notes which local the function returns, so that it can live where the
 // caller wants the result.
 fn new_return(u: Unit&, value: i64) -> i64 {
-    let name = if value >= 0 && op_of(u,value) == LOCAL && is_record(u,type_of(u,value)) { u.nodes[value].a } else { -2 };
+    let name = if value >= 0 && op_of(u, value) == LOCAL && is_record(u, type_of(u, value)) { u.nodes[value].a } else { -2 };
     let known = u.functions[u.current].returned;
     u.functions[u.current].returned = if known == -1 || known == name { name } else { -2 };
-    new_node(u,RETURN,VOID,value)
+    new_node(u, RETURN, VOID, value)
 }
 
 // A lambda is first read for the type of its result alone.
 recursive fn note_result(u: Unit&) {
     let mark = u.temporaries.len;
-    let value = decay(u,expression(u));
+    let value = decay(u, expression(u));
     u.temporaries.pop_n(u.temporaries.len-mark);
-    if u.returned < 0 { u.returned = type_of(u,value); }
+    if u.returned < 0 { u.returned = type_of(u, value); }
 }
 
 // The caller owns the object that a call returns, so that it is made apart
@@ -339,18 +339,18 @@ recursive fn note_result(u: Unit&) {
 recursive fn object_return(u: Unit&, ty: i64) -> i64 {
     let mark = u.temporaries.len;
     let first = u.arguments.len;
-    let node = if at(u,'{') { argument_value(u) } else { expression(u) };
-    expect(u,';');
+    let node = if at(u, '{') { argument_value(u) } else { expression(u) };
+    expect(u, ';');
     var list = list_block(u);
-    if is_reference(u,ty) {
-        let address = bound(u,node,ty);
-        add_statement(u,list,new_node(u,RETURN,VOID,finish(u,mark,address)));
+    if is_reference(u, ty) {
+        let address = bound(u, node, ty);
+        add_statement(u, list, new_node(u, RETURN, VOID, finish(u, mark, address)));
         return list.compound;
     }
-    let result = new_node(u,LOCAL,ty,new_local(u,ty));
+    let result = new_node(u, LOCAL, ty, new_local(u, ty));
     u.arguments.push(node as i32);
-    let make = construct(u,result,first);
-    add_statement(u,list,finish(u,mark,make));
-    add_statement(u,list,new_return(u,result));
+    let make = construct(u, result, first);
+    add_statement(u, list, finish(u, mark, make));
+    add_statement(u, list, new_return(u, result));
     list.compound
 }

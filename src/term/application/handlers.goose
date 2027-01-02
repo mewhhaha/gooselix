@@ -107,7 +107,7 @@ fn show_document(e: Editor&) -> bool {
         var index = state_index(e, view, id);
         if index < 0 {
             index = e.views.len;
-            e.views.push(ViewState { view:view, doc:id, .. });
+            e.views.push(ViewState { view: view, doc: id, .. });
         }
         var ranges: hx::Range[>..] = [];
         ranges.push(r);

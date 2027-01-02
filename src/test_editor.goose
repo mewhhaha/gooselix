@@ -60,34 +60,34 @@ fn interactive_insert_tests() {
     ] {
         // Acute accent, ZWJ, virama, regional indicator, Prepend,
         // pictograph and Hangul vowel after the ASCII delimiters.
-        for ch,i in [
+        for ch, i in [
             97, 40, 41, 39, 34, 32, 0x301, 0x200D, 0x94D, 0x1F1E6, 0x600, 0x1F642, 0x1161,
         ] {
             let n = 2+i%5;
-            for append in [false,true] {
+            for append in [false, true] {
                 var text: u8[>..] = [];
                 var expected: hx::Range[>..] = [];
                 var primary = 0;
-                for grouped in [false,true] {
+                for grouped in [false, true] {
                     var config = editor::Config {};
                     var history = hx::History {};
                     var registers = reg::Registers {};
-                    var e = editor::Editor { config:config,history:history,registers:registers, .. };
+                    var e = editor::Editor { config: config, history: history, registers: registers, .. };
                     editor::init(e);
-                    editor::switch(e,editor::new_buffer(e,"",source));
+                    editor::switch(e, editor::new_buffer(e, "", source));
                     var pos = 0;
                     e.ranges.clear();
                     while pos < source.len {
-                        let after = hx::next_grapheme(source,pos,true);
-                        e.ranges.push(hx::range(pos,after));
-                        pos = if i%2 == 0 { after } else { hx::next_grapheme(source,after,true) };
+                        let after = hx::next_grapheme(source, pos, true);
+                        e.ranges.push(hx::range(pos, after));
+                        pos = if i%2 == 0 { after } else { hx::next_grapheme(source, after, true) };
                     }
                     if source.len == 0 || i%3 == 0 { e.ranges.push(hx::point(source.len)); }
                     e.primary = e.ranges.len/2;
                     editor::normalize(e);
-                    editor::insert_mode(e,append);
-                    if grouped { editor::insert_char(e,ch,n); }
-                    else { for _ in n { editor::insert_char(e,ch); } }
+                    editor::insert_mode(e, append);
+                    if grouped { editor::insert_char(e, ch, n); }
+                    else { for _ in n { editor::insert_char(e, ch); } }
                     assert(!e.error);
                     if grouped {
                         assert(editor::active_text(e)[..] == text[..]);
@@ -107,18 +107,18 @@ fn interactive_insert_tests() {
 fn repeat_motion_tests() {
     // At the start of the buffer, [p keeps flipping the first range.
     // Alt-. must preserve that alternation, even for an enormous count.
-    for keys,i in [
+    for keys, i in [
         "[p100000000<A-.>", "[p99999999<A-.>", "fz100000000<A-.>",
     ] {
         var config = editor::Config {};
         var history = hx::History {};
         var registers = reg::Registers {};
-        var e = editor::Editor { config:config,history:history,registers:registers, .. };
+        var e = editor::Editor { config: config, history: history, registers: registers, .. };
         editor::init(e);
-        editor::switch(e,editor::new_buffer(e,"","abc\n"));
-        assert(editor::run_keys(e,keys));
+        editor::switch(e, editor::new_buffer(e, "", "abc\n"));
+        assert(editor::run_keys(e, keys));
         assert(e.ranges.len == 1 && e.primary == 0);
-        assert(e.ranges[0] == (if i == 0 { hx::range(1,0) } else { hx::range(0,1) }));
+        assert(e.ranges[0] == (if i == 0 { hx::range(1, 0) } else { hx::range(0, 1) }));
         editor::release(e);
     }
 }
@@ -126,21 +126,21 @@ fn repeat_motion_tests() {
 fn search_cycle_tests() {
     // All four commands wrap through three matches. A count of 100
     // million has one step left over after the last complete pass.
-    for keys,i in [
+    for keys, i in [
         "/a<ret>100000000n", "/a<ret>100000000N",
         "/a<ret>v100000000n", "/a<ret>v100000000N",
     ] {
         var config = editor::Config {};
         var history = hx::History {};
         var registers = reg::Registers {};
-        var e = editor::Editor { config:config,history:history,registers:registers, .. };
+        var e = editor::Editor { config: config, history: history, registers: registers, .. };
         editor::init(e);
-        editor::switch(e,editor::new_buffer(e,"","a ax a\n"));
-        assert(editor::run_keys(e,keys));
+        editor::switch(e, editor::new_buffer(e, "", "a ax a\n"));
+        assert(editor::run_keys(e, keys));
         assert(e.status == "Wrapped around document" && !e.error);
         assert(editor::cursor(e) == (if i%2 == 0 { 5 } else { 0 }));
         if i < 2 { assert(e.ranges.len == 1 && e.primary == 0); }
-        else { assert(e.ranges == [hx::range(0,1),hx::range(2,3),hx::range(5,6)]); }
+        else { assert(e.ranges == [hx::range(0, 1), hx::range(2, 3), hx::range(5, 6)]); }
         editor::release(e);
     }
 }
@@ -149,73 +149,73 @@ fn preview_selection_tests() {
     var config = editor::Config {};
     var history = hx::History {};
     var registers = reg::Registers {};
-    var e = editor::Editor { config:config,history:history,registers:registers, .. };
+    var e = editor::Editor { config: config, history: history, registers: registers, .. };
     editor::init(e);
     var text: u8[>..] = [];
-    text.resize(8192,'a');
+    text.resize(8192, 'a');
     text.append(" last\n");
-    editor::switch(e,editor::new_buffer(e,"",text));
-    assert(editor::run_keys(e,"%s"));
+    editor::switch(e, editor::new_buffer(e, "", text));
+    assert(editor::run_keys(e, "%s"));
     let original = e.ranges[0];
     var err: u8[>..] = [];
-    for action in ["cancel","change","register","empty","complete","commit","stale"] {
+    for action in ["cancel", "change", "register", "empty", "complete", "commit", "stale"] {
         // Force a yield without relying on the speed of the machine.
-        if !editor::prompting(e) { assert(editor::run_keys(e,"%s")); }
+        if !editor::prompting(e) { assert(editor::run_keys(e, "%s")); }
         e.prompt.clear();
         e.prompt.append("a");
         e.prompt_pos = 1;
-        assert(hx::prepare_query(text,"a",true,err));
-        e.regex = editor::RegexPreview { doc:e.doc, revision:e.docs[e.doc].revision,
-                                         generation:hx::search_generation, .. };
-        assert(!editor::regex_preview_tick(e,1));
+        assert(hx::prepare_query(text, "a", true, err));
+        e.regex = editor::RegexPreview { doc: e.doc, revision: e.docs[e.doc].revision,
+                                         generation: hx::search_generation, .. };
+        assert(!editor::regex_preview_tick(e, 1));
         assert(e.ranges == [original] && e.scan_ranges.len > 0 && e.scan_ranges.len < 8192);
         if action == "change" {
-            editor::dispatch(e,"s");
-            let _ = editor::regex_preview_tick(e,0);
-            assert(e.ranges == [hx::range(8194,8196)]);
+            editor::dispatch(e, "s");
+            let _ = editor::regex_preview_tick(e, 0);
+            assert(e.ranges == [hx::range(8194, 8196)]);
         } else if action == "register" {
             e.prompt_register = true;
-            editor::dispatch(e,".");
+            editor::dispatch(e, ".");
             assert(e.prompt == "aa");
         } else if action == "stale" {
             e.regex.revision--;
-            assert(!editor::regex_preview_tick(e,0));
+            assert(!editor::regex_preview_tick(e, 0));
             assert(e.ranges == [original] && e.regex.doc < 0);
         } else if action == "empty" {
-            editor::dispatch(e,"backspace");
-            assert(e.prompt.len == 0 && editor::regex_preview_tick(e,0));
+            editor::dispatch(e, "backspace");
+            assert(e.prompt.len == 0 && editor::regex_preview_tick(e, 0));
             assert(e.ranges.len == 8193);
         } else if action == "complete" {
-            while editor::pending_regex(e) { let _ = editor::regex_preview_tick(e,1); }
-            assert(e.ranges.len == 8193 && e.ranges[8192] == hx::range(8194,8195));
+            while editor::pending_regex(e) { let _ = editor::regex_preview_tick(e, 1); }
+            assert(e.ranges.len == 8193 && e.ranges[8192] == hx::range(8194, 8195));
         } else if action == "commit" {
             let generation = hx::search_generation;
-            editor::dispatch(e,"ret");
+            editor::dispatch(e, "ret");
             assert(hx::search_generation == generation);
             assert(e.ranges.len == 8193 && e.regex.doc < 0);
-            editor::dispatch(e,"%");
+            editor::dispatch(e, "%");
         }
-        if editor::prompting(e) { editor::dispatch(e,"esc"); }
+        if editor::prompting(e) { editor::dispatch(e, "esc"); }
         assert(e.regex.doc < 0 && e.scan_ranges.len == 0 && e.ranges == [original]);
     }
     editor::release(e);
 }
 
 fn preview_validation_tests() {
-    for action in ["accept","revision","smart","changed","forward","reverse","nowrap","empty","invalid"] {
+    for action in ["accept", "revision", "smart", "changed", "forward", "reverse", "nowrap", "empty", "invalid"] {
         var config = editor::Config {};
         var history = hx::History {};
         var registers = reg::Registers {};
-        var e = editor::Editor { config:config,history:history,registers:registers, .. };
+        var e = editor::Editor { config: config, history: history, registers: registers, .. };
         editor::init(e);
-        editor::switch(e,editor::new_buffer(e,"","AaaA\n"));
+        editor::switch(e, editor::new_buffer(e, "", "AaaA\n"));
         let motion = action == "forward" || action == "reverse" || action == "nowrap";
-        if !motion { editor::dispatch(e,"%"); }
+        if !motion { editor::dispatch(e, "%"); }
         let original = e.ranges[0];
         let keys = if action == "forward" { "/a" } else if motion { "?a" }
                    else if action == "empty" { "sz" } else if action == "invalid" { "s[" } else { "sa" };
-        assert(editor::run_keys(e,keys));
-        let _ = editor::regex_preview_tick(e,0);
+        assert(editor::run_keys(e, keys));
+        let _ = editor::regex_preview_tick(e, 0);
         assert(!editor::pending_regex(e));
         let view = e.tree.focus;
         let entries = e.jumps[view].entries.len;
@@ -225,10 +225,10 @@ fn preview_validation_tests() {
         else if action == "nowrap" { config.wrap_search = false; }
         else if action == "changed" {
             var err: u8[>..] = [];
-            assert(hx::prepare_query("AaaA\n","A",true,err));
+            assert(hx::prepare_query("AaaA\n", "A", true, err));
         }
         let generation = hx::search_generation;
-        editor::dispatch(e,"ret");
+        editor::dispatch(e, "ret");
         assert(e.regex.doc < 0 && e.scan_ranges.len == 0);
         let reused = action == "accept" || action == "forward" || action == "reverse" || action == "empty";
         assert((hx::search_generation == generation) == reused);
@@ -238,11 +238,11 @@ fn preview_validation_tests() {
             assert(e.error && e.status == "nothing selected" && e.ranges == [original]);
         } else if action == "nowrap" { assert(e.ranges == [original]); }
         else {
-            if action == "smart" { assert(e.ranges == [hx::range(1,2),hx::range(2,3)]); }
-            else if action == "forward" { assert(e.ranges == [hx::range(1,2)]); }
-            else if action == "reverse" { assert(e.ranges == [hx::range(3,4)]); }
+            if action == "smart" { assert(e.ranges == [hx::range(1, 2), hx::range(2, 3)]); }
+            else if action == "forward" { assert(e.ranges == [hx::range(1, 2)]); }
+            else if action == "reverse" { assert(e.ranges == [hx::range(3, 4)]); }
             else { assert(e.ranges.len == 4); }
-            editor::dispatch(e,"C-o");
+            editor::dispatch(e, "C-o");
             assert(e.ranges == [original]);
         }
         editor::release(e);
@@ -253,33 +253,33 @@ fn picker_rescore_tests() {
     var config = editor::Config {};
     var history = hx::History {};
     var registers = reg::Registers {};
-    var e = editor::Editor { config:config,history:history,registers:registers, .. };
-    editor::open_picker(e,keys::Picker.Last);
+    var e = editor::Editor { config: config, history: history, registers: registers, .. };
+    editor::open_picker(e, keys::Picker.Last);
     assert(e.error && e.status == "no last picker");
     editor::clear_status(e);
-    editor::picker_begin(e,editor::Picker.Files,pick::Table.Files);
+    editor::picker_begin(e, editor::Picker.Files, pick::Table.Files);
     for i in 4096 {
         if i > 0 { e.choices.push('\n'); }
-        format(e.choices,if i%2 == 0 { "src/" } else { "tests/" },"file",i,".goose");
+        format(e.choices, if i%2 == 0 { "src/" } else { "tests/" }, "file", i, ".goose");
     }
     e.query.append("src");
-    editor::publish_rows(e,true,1);
+    editor::publish_rows(e, true, 1);
     assert(e.picker_busy && pick::filter_pending() && e.candidates.len == 0);
     e.query.clear();
     e.query.append("tests");
-    editor::publish_rows(e,true,1);
+    editor::publish_rows(e, true, 1);
     assert(pick::scored_rows() == 64 && e.picker_published == 0);
     var chosen = keys::Bound {};
-    editor::picker_key(e,"esc",chosen);
+    editor::picker_key(e, "esc", chosen);
     assert(!e.picker_busy && !pick::filter_pending() && !editor::picking(e));
-    editor::open_picker(e,keys::Picker.Last);
-    let _ = editor::advance_picker(e,true);
+    editor::open_picker(e, keys::Picker.Last);
+    let _ = editor::advance_picker(e, true);
     assert(!e.picker_busy && e.candidates.len == 2048 && e.picker_total == 4096);
     assert(e.candidates[0] == 1 && e.candidates[2047] == 4095);
     e.choice = 100;
     let selected = editor::picker_index(e);
-    for i in 200 { format(e.choices,"\ntests/a",i); }
-    editor::publish_rows(e,false,1);
+    for i in 200 { format(e.choices, "\ntests/a", i); }
+    editor::publish_rows(e, false, 1);
     assert(e.picker_busy && editor::picker_index(e) == selected);
     while e.picker_busy { let _ = editor::picker_tick(e); }
     // Rust's render_picker clamps the cursor rank when the new result
@@ -287,53 +287,53 @@ fn picker_rescore_tests() {
     assert(e.choice == 100 && editor::picker_index(e) != selected && e.candidates.len == 2248);
     e.picker_root.append("/repo");
     var file: u8[>..] = [];
-    editor::picker_file(e,editor::picker_index(e),file);
+    editor::picker_file(e, editor::picker_index(e), file);
     assert(file == "/repo/tests/a100");
     e.query.append(" ");
     editor::refilter(e);
     assert(e.choice == 100);
     e.query.append("a");
-    editor::publish_rows(e,true,1);
+    editor::publish_rows(e, true, 1);
     assert(e.choice == 0 && pick::filter_pending());
-    let _ = editor::advance_picker(e,true);
+    let _ = editor::advance_picker(e, true);
     assert(e.candidates.len == 200);
-    for i in 200 { format(e.choices,"\ntests/b",i,"a"); }
-    editor::publish_rows(e,false,1);
+    for i in 200 { format(e.choices, "\ntests/b", i, "a"); }
+    editor::publish_rows(e, false, 1);
     assert(pick::filter_pending());
     editor::hide_picker(e);
-    editor::open_picker(e,keys::Picker.Last);
-    let _ = editor::advance_picker(e,true);
+    editor::open_picker(e, keys::Picker.Last);
+    let _ = editor::advance_picker(e, true);
     assert(e.candidates.len == 400 && !pick::filter_pending());
-    editor::picker_key(e,"C-t",chosen);
+    editor::picker_key(e, "C-t", chosen);
     assert(!e.picker_preview);
     editor::hide_picker(e);
-    editor::open_picker(e,keys::Picker.Last);
+    editor::open_picker(e, keys::Picker.Last);
     assert(!e.picker_preview);
     editor::hide_picker(e);
 
-    editor::picker_begin(e,editor::Picker.Explorer,pick::Table.Files);
+    editor::picker_begin(e, editor::Picker.Explorer, pick::Table.Files);
     assert(e.picker_preview);
     e.choices.append("../");
-    for i in 2048 { format(e.choices,"\nsrc",i,"/"); }
-    for i in 2048 { format(e.choices,"\nfile",i); }
+    for i in 2048 { format(e.choices, "\nsrc", i, "/"); }
+    for i in 2048 { format(e.choices, "\nfile", i); }
     e.query.append("src");
-    editor::publish_rows(e,true,1);
+    editor::publish_rows(e, true, 1);
     assert(e.picker_busy && pick::filter_pending() && e.candidates.len == 0);
-    let _ = editor::advance_picker(e,true);
+    let _ = editor::advance_picker(e, true);
     assert(!e.picker_busy && e.candidates.len == 2048 && e.picker_total == 4097);
     assert(e.candidates[0] == 1 && e.candidates[2047] == 2048);
     editor::hide_picker(e);
 
-    editor::picker_begin(e,editor::Picker.Search,pick::Table.Search);
+    editor::picker_begin(e, editor::Picker.Search, pick::Table.Search);
     for i in 1024 {
         if i > 0 { e.choices.push('\n'); }
-        format(e.choices,"src/file.rs:",i+1);
+        format(e.choices, "src/file.rs:", i+1);
     }
     e.picker_path.append("file");
-    editor::publish_rows(e,true,1);
+    editor::publish_rows(e, true, 1);
     assert(pick::filter_pending());
     e.headless = true;
-    editor::picker_key(e,"end",chosen);
+    editor::picker_key(e, "end", chosen);
     assert(!e.picker_busy && !pick::filter_pending() && editor::picker_index(e) == 1023);
     editor::hide_picker(e);
 }
@@ -342,32 +342,32 @@ fn picker_column_rescore_tests() {
     var config = editor::Config {};
     var history = hx::History {};
     var registers = reg::Registers {};
-    var e = editor::Editor { config:config,history:history,registers:registers, .. };
-    editor::picker_begin(e,editor::Picker.Service,pick::Table.WorkspaceDiagnostics);
+    var e = editor::Editor { config: config, history: history, registers: registers, .. };
+    editor::picker_begin(e, editor::Picker.Service, pick::Table.WorkspaceDiagnostics);
     let rows = 20480;
     for i in rows {
         if i > 0 { e.choices.push('\n'); }
-        format(e.choices,if i%2 == 0 { "WARN" } else { "INFO" },
-               "\trust-analyzer\tE123\tsrc/main.rs:",i,"\tUnknown type\rsee declaration");
+        format(e.choices, if i%2 == 0 { "WARN" } else { "INFO" },
+               "\trust-analyzer\tE123\tsrc/main.rs:", i, "\tUnknown type\rsee declaration");
     }
     // Force a yield after every chunk and change the query twice
     // before a scan completes, including a return to the empty query.
     e.query.append("declar %sev WARN");
-    editor::publish_rows(e,true,1);
+    editor::publish_rows(e, true, 1);
     assert(e.picker_busy && pick::filter_pending() && pick::scored_rows() == 64);
     e.query.clear();
     e.query.append("type %path main %sev INFO");
-    editor::publish_rows(e,true,1);
+    editor::publish_rows(e, true, 1);
     assert(e.picker_busy && pick::scored_rows() == 64 && e.picker_total == rows);
     e.query.clear();
-    editor::publish_rows(e,true,1);
+    editor::publish_rows(e, true, 1);
     assert(!e.picker_busy && !pick::filter_pending() && e.filtered == e.choices);
     e.query.append("declar %sev WARN");
-    editor::publish_rows(e,true,1);
+    editor::publish_rows(e, true, 1);
     var partial = false;
     var turns = 0;
     while e.picker_busy {
-        editor::publish_rows(e,false,1);
+        editor::publish_rows(e, false, 1);
         assert(e.picker_total == rows && turns < 3000);
         if e.picker_busy && e.candidates.len > 0 {
             partial = true;
@@ -376,14 +376,14 @@ fn picker_column_rescore_tests() {
         turns++;
     }
     assert(partial && e.candidates.len == rows/2 && e.picker_published == e.choices.len);
-    for index,i in e.candidates { assert(index == i*2); }
+    for index, i in e.candidates { assert(index == i*2); }
     // A replacement may have the same size, query and title. Restart
     // inside the first scan chunk and drain synchronously for replay.
-    editor::publish_rows(e,true,1);
+    editor::publish_rows(e, true, 1);
     assert(e.picker_busy && pick::scored_rows() == 64);
     e.choices[..4].copy_from("INFO");
-    editor::publish_rows(e,true,1);
-    let _ = editor::advance_picker(e,true);
+    editor::publish_rows(e, true, 1);
+    let _ = editor::advance_picker(e, true);
     assert(!e.picker_busy && e.candidates.len == rows/2-1 && editor::picker_index(e) == 2);
     editor::hide_picker(e);
 }
@@ -392,14 +392,14 @@ fn picker_buffer_tests() {
     var config = editor::Config {};
     var history = hx::History {};
     var registers = reg::Registers {};
-    var e = editor::Editor { config:config,history:history,registers:registers, .. };
+    var e = editor::Editor { config: config, history: history, registers: registers, .. };
     editor::init(e);
     e.config.buffer_previous = false;
-    let first = editor::new_buffer(e,"first.rs","fn main() {\n    run();\n}\n");
-    editor::switch(e,first);
-    editor::select(e,hx::range(16,19));
-    let other = editor::new_buffer(e,"second.py","def f():\n    pass\n");
-    editor::switch(e,other);
+    let first = editor::new_buffer(e, "first.rs", "fn main() {\n    run();\n}\n");
+    editor::switch(e, first);
+    editor::select(e, hx::range(16, 19));
+    let other = editor::new_buffer(e, "second.py", "def f():\n    pass\n");
+    editor::switch(e, other);
     e.docs[first].tab_width = 8;
     editor::picker_buffers(e);
     assert(e.candidates.len == 2 && e.targets[0].doc == other && e.targets[1].doc == first);
@@ -409,8 +409,8 @@ fn picker_buffer_tests() {
     assert(e.preview_line == 0 && e.preview_last_line == 0);
     let previous = e.preview_revision;
     var t = hx::Transaction {};
-    hx::change(t,0,0,"# added\n");
-    assert(editor::apply(e,t));
+    hx::change(t, 0, 0, "# added\n");
+    assert(editor::apply(e, t));
     assert(editor::picker_preview_doc(e) < 0);
     editor::picker_preview(e);
     assert(e.preview_revision != previous && e.preview_revision == e.docs[other].revision);
@@ -422,7 +422,7 @@ fn picker_buffer_tests() {
     let opts = editor::picker_preview_options(e);
     assert(opts.language == syntax::language_id("rust") && opts.tab_width == 8 && opts.revision == e.docs[first].revision);
     var chosen = keys::Bound {};
-    editor::picker_key(e,"A-ret",chosen);
+    editor::picker_key(e, "A-ret", chosen);
     assert(e.doc == first && e.picker == editor::Picker.Buffers);
     // The same preview now belongs to the active editor.
     assert(editor::picker_preview_text(e) == editor::active_text(e) && e.preview.len == 0);
@@ -441,29 +441,29 @@ fn picker_jump_tests() {
     while at <= sample.len {
         var from_byte = editor::JumpPosition {};
         var from_scalar = editor::JumpPosition {};
-        editor::advance_jump_position(sample,from_byte,at,true);
-        editor::advance_jump_position(sample,from_scalar,ordinal,false);
+        editor::advance_jump_position(sample, from_byte, at, true);
+        editor::advance_jump_position(sample, from_scalar, ordinal, false);
         assert(from_byte == from_scalar && from_scalar.byte == at && from_scalar.scalar == ordinal);
         assert(from_byte.row == line);
         if at == sample.len { break; }
         if sample[at] == '\n' { line += 1; }
         ordinal += 1;
-        at = hx::next_char(sample,at);
+        at = hx::next_char(sample, at);
     }
 
     var config = editor::Config {};
     var history = hx::History {};
     var registers = reg::Registers {};
-    var e = editor::Editor { config:config,history:history,registers:registers, .. };
+    var e = editor::Editor { config: config, history: history, registers: registers, .. };
     editor::init(e);
-    editor::switch(e,editor::new_buffer(e,"","éa\r\nβð\n文字Q"));
-    editor::select(e,hx::range(0,2));
-    e.ranges.push(hx::range(7,5));
+    editor::switch(e, editor::new_buffer(e, "", "éa\r\nβð\n文字Q"));
+    editor::select(e, hx::range(0, 2));
+    e.ranges.push(hx::range(7, 5));
     e.primary = 1;
     editor::push_jump(e);
-    editor::select(e,hx::range(2,5));
+    editor::select(e, hx::range(2, 5));
     editor::push_jump(e);
-    editor::select(e,hx::range(16,10));
+    editor::select(e, hx::range(16, 10));
     editor::push_jump(e);
     editor::picker_jumps(e);
     assert(e.candidates.len == 3 && e.targets[0].row == 2 && e.targets[1].row == 0 && e.targets[2].row == 1);
@@ -473,25 +473,25 @@ fn picker_jump_tests() {
     // The label is a snapshot, but the live preview and action resolve
     // the old selection's scalar coordinates against the new document.
     var t = hx::Transaction {};
-    hx::change(t,0,3,"🧩\n");
-    assert(editor::apply(e,t));
+    hx::change(t, 0, 3, "🧩\n");
+    assert(editor::apply(e, t));
     editor::checkpoint(e);
-    editor::open_picker(e,keys::Picker.Last);
+    editor::open_picker(e, keys::Picker.Last);
     editor::picker_preview(e);
-    assert(e.preview_line == 3 && e.targets[2].row == 2 && starts_with(e.choices,"1\t[scratch]:3"));
+    assert(e.preview_line == 3 && e.targets[2].row == 2 && starts_with(e.choices, "1\t[scratch]:3"));
     e.choice = 2;
     editor::picker_preview(e);
     assert(e.preview_line == 2);
     var chosen = keys::Bound {};
-    editor::picker_key(e,"ret",chosen);
+    editor::picker_key(e, "ret", chosen);
     assert(e.ranges.len == 2 && e.primary == 1);
-    assert(e.ranges[0] == hx::range(0,4) && e.ranges[1] == hx::range(9,7));
+    assert(e.ranges[0] == hx::range(0, 4) && e.ranges[1] == hx::range(9, 7));
     hx::reset(t);
-    hx::change(t,0,editor::active_text(e).len,"x");
-    assert(editor::apply(e,t));
-    editor::open_picker(e,keys::Picker.Last);
+    hx::change(t, 0, editor::active_text(e).len, "x");
+    assert(editor::apply(e, t));
+    editor::open_picker(e, keys::Picker.Last);
     e.choice = 0;
-    editor::picker_key(e,"ret",chosen);
+    editor::picker_key(e, "ret", chosen);
     assert(e.ranges.len == 1 && e.ranges[0] == hx::point(1));
     editor::picker_jumps(e);
     for row in e.targets { assert(row.row == 0); }
@@ -503,16 +503,16 @@ fn picker_start_tests() {
     var config = editor::Config {};
     var history = hx::History {};
     var registers = reg::Registers {};
-    var e = editor::Editor { config:config,history:history,registers:registers, .. };
+    var e = editor::Editor { config: config, history: history, registers: registers, .. };
     editor::init(e);
-    editor::switch(e,editor::new_buffer(e,"",""));
+    editor::switch(e, editor::new_buffer(e, "", ""));
     e.config.max_depth = 0;
     e.headless = true;
-    editor::open_picker(e,keys::Picker.Files { keys::Root.Buffer });
+    editor::open_picker(e, keys::Picker.Files { keys::Root.Buffer });
     assert(e.error && e.status == "Current buffer has no parent, opening file picker in current working directory");
     assert(e.picker == editor::Picker.Files && e.picker_root == e.cwd && !e.picker_busy);
     editor::hide_picker(e);
-    editor::open_picker(e,keys::Picker.Explorer { keys::Root.Buffer });
+    editor::open_picker(e, keys::Picker.Explorer { keys::Root.Buffer });
     assert(e.error && e.status == "Current buffer has no parent, opening file explorer in current working directory");
     assert(e.picker == editor::Picker.Explorer && e.picker_root == e.cwd && !e.picker_busy);
     assert(e.filtered == e.choices && e.candidates.len == e.picker_total);
@@ -521,26 +521,26 @@ fn picker_start_tests() {
     e.cwd.append("/dev/null/nonexistent");
     e.root.clear();
     e.root.append(e.cwd);
-    let workspace: keys::Picker[2] = [keys::Picker.Files { keys::Root.Workspace },keys::Picker.Explorer { keys::Root.Workspace }];
+    let workspace: keys::Picker[2] = [keys::Picker.Files { keys::Root.Workspace }, keys::Picker.Explorer { keys::Root.Workspace }];
     for picker in workspace {
-        editor::open_picker(e,picker);
+        editor::open_picker(e, picker);
         assert(e.error && e.status == "Workspace directory does not exist" && !editor::picking(e));
     }
-    let working: keys::Picker[2] = [keys::Picker.Files { keys::Root.WorkingDirectory },keys::Picker.Explorer { keys::Root.WorkingDirectory }];
+    let working: keys::Picker[2] = [keys::Picker.Files { keys::Root.WorkingDirectory }, keys::Picker.Explorer { keys::Root.WorkingDirectory }];
     for picker in working {
-        editor::open_picker(e,picker);
+        editor::open_picker(e, picker);
         assert(e.error && e.status == "Current working directory does not exist" && !editor::picking(e));
     }
-    let buffer: keys::Picker[2] = [keys::Picker.Files { keys::Root.Buffer },keys::Picker.Explorer { keys::Root.Buffer }];
+    let buffer: keys::Picker[2] = [keys::Picker.Files { keys::Root.Buffer }, keys::Picker.Explorer { keys::Root.Buffer }];
     for picker in buffer {
-        editor::open_picker(e,picker);
+        editor::open_picker(e, picker);
         assert(e.error && e.status == "Current buffer has no parent and current working directory does not exist");
         assert(!editor::picking(e));
     }
-    editor::open_picker(e,keys::Picker.Search);
+    editor::open_picker(e, keys::Picker.Search);
     e.query.append("abc");
-    editor::refilter(e,true);
-    assert(editor::advance_picker(e,true));
+    editor::refilter(e, true);
+    assert(editor::advance_picker(e, true));
     // The dynamic query only logs that the directory is missing.
     assert(!e.error && e.status.len == 0 && !e.picker_busy && e.candidates.len == 0);
     editor::hide_picker(e);
@@ -549,40 +549,40 @@ fn picker_start_tests() {
 
 fn picker_prompt_tests(e: editor::Editor&) {
     var chosen = keys::Bound {};
-    assert(reg::set(e.registers,'x',"src/"));
-    editor::picker_begin(e,editor::Picker.Files,pick::Table.Files);
+    assert(reg::set(e.registers, 'x', "src/"));
+    editor::picker_begin(e, editor::Picker.Files, pick::Table.Files);
     e.choices.append("main.rs\nsrc/main.rs\nsrc/main.rs.txt");
     editor::refilter(e);
-    for key in ["m","a","i","n","C-r","down","C-a","C-q"] {
-        editor::picker_key(e,key,chosen);
+    for key in ["m", "a", "i", "n", "C-r", "down", "C-a", "C-q"] {
+        editor::picker_key(e, key, chosen);
     }
     assert(e.picker_register && e.choice == 1 && e.query == "main" && e.picker_pos == 0);
-    editor::picker_key(e,"A-x",chosen);
+    editor::picker_key(e, "A-x", chosen);
     assert(!e.picker_register && e.query == "src/main" && e.picker_pos == 4);
-    assert(e.choice == 0 && e.candidates == [1,2]);
-    editor::picker_key(e,"C-j",chosen);
-    editor::picker_key(e,"C-m",chosen);
+    assert(e.choice == 0 && e.candidates == [1, 2]);
+    editor::picker_key(e, "C-j", chosen);
+    editor::picker_key(e, "C-m", chosen);
     assert(e.query == "src/jmmain" && editor::picking(e));
     editor::hide_picker(e);
 
-    assert(reg::set(e.registers,'/',"100% charged"));
-    editor::open_picker(e,keys::Picker.Search);
+    assert(reg::set(e.registers, '/', "100% charged"));
+    editor::open_picker(e, keys::Picker.Search);
     var frame = tui::Frame {};
     var screen: u8[>..] = [];
     let before = e.config.view.cursor_insert;
     e.config.view.cursor_insert = tui::CursorShape.Underline;
-    editor::render(e,frame,96,24,screen);
+    editor::render(e, frame, 96, 24, screen);
     screen.clear();
-    tui::snapshot(frame,frame.bounds,screen);
-    assert(find(screen,"100% charged") >= 0 && frame.cursor.kind == tui::CursorShape.Underline);
+    tui::snapshot(frame, frame.bounds, screen);
+    assert(find(screen, "100% charged") >= 0 && frame.cursor.kind == tui::CursorShape.Underline);
     e.config.view.cursor_insert = before;
-    editor::picker_key(e,"ret",chosen);
+    editor::picker_key(e, "ret", chosen);
     assert(e.query == "100\\% charged" && e.picker_pattern == "100% charged");
     assert(e.picker_pos == e.query.len && e.picker_busy);
     editor::hide_picker(e);
-    assert(reg::set(e.registers,'/',""));
-    editor::open_picker(e,keys::Picker.Search);
-    editor::picker_key(e,"ret",chosen);
+    assert(reg::set(e.registers, '/', ""));
+    editor::open_picker(e, keys::Picker.Search);
+    editor::picker_key(e, "ret", chosen);
     assert(e.picker == editor::Picker.Search && e.query.len == 0);
     editor::hide_picker(e);
 }
@@ -591,32 +591,32 @@ fn popup_keys() {
     var config = editor::Config {};
     var history = hx::History {};
     var registers = reg::Registers {};
-    var e = editor::Editor { config:config,history:history,registers:registers, .. };
+    var e = editor::Editor { config: config, history: history, registers: registers, .. };
     editor::init(e);
-    editor::switch(e,editor::new_buffer(e,"","123456789"));
-    for kind in [tui::PopupKind.Shell,tui::PopupKind.Variables] {
-        editor::show_popup(e,kind,"content");
+    editor::switch(e, editor::new_buffer(e, "", "123456789"));
+    for kind in [tui::PopupKind.Shell, tui::PopupKind.Variables] {
+        editor::show_popup(e, kind, "content");
         let before = editor::cursor(e);
-        editor::handle_key(e,"l");
+        editor::handle_key(e, "l");
         assert(editor::cursor(e) == before + 1 && e.popup == "content");
-        editor::handle_key(e,"C-d");
+        editor::handle_key(e, "C-d");
         assert(e.popup_offset == 1);
-        editor::picker_begin(e,editor::Picker.Buffers,pick::Table.Buffers);
+        editor::picker_begin(e, editor::Picker.Buffers, pick::Table.Buffers);
         assert(e.popup_kind == kind && e.table == pick::Table.Buffers);
-        editor::handle_key(e,"esc");
+        editor::handle_key(e, "esc");
         assert(!editor::picking(e) && e.popup == "content");
-        editor::handle_key(e,"i");
+        editor::handle_key(e, "i");
         assert(e.mode == editor::Mode.Insert && e.popup == "content");
-        editor::handle_key(e,"esc");
+        editor::handle_key(e, "esc");
         assert(e.popup.len == 0 && e.mode == editor::Mode.Insert);
-        editor::handle_key(e,"esc");
+        editor::handle_key(e, "esc");
         assert(e.mode == editor::Mode.Normal);
-        editor::show_popup(e,kind,"second");
-        editor::handle_key(e,"C-c");
+        editor::show_popup(e, kind, "second");
+        editor::handle_key(e, "C-c");
         assert(e.popup.len == 0);
     }
-    editor::show_popup(e,tui::PopupKind.Hover,"hover");
-    editor::handle_key(e,"l");
+    editor::show_popup(e, tui::PopupKind.Hover, "hover");
+    editor::handle_key(e, "l");
     assert(e.popup.len == 0);
     editor::release(e);
 }
@@ -630,20 +630,20 @@ fn macro_input_tests() {
     var config = editor::Config {};
     var history = hx::History {};
     var registers = reg::Registers {};
-    var e = editor::Editor { config:config,history:history,registers:registers, .. };
+    var e = editor::Editor { config: config, history: history, registers: registers, .. };
     editor::init(e);
-    editor::switch(e,editor::new_buffer(e,"","aa\nbb\ncc\n"));
+    editor::switch(e, editor::new_buffer(e, "", "aa\nbb\ncc\n"));
     var input = editor::TerminalEvents {};
     input.bytes.append("QAvÉΣ\x1b[65u\x1b[97:65;2u\x1b[97;2u\x1b[45;2u\x1b[27uQjq");
     input.pending = true;
-    while editor::next_ready(input,true) {
-        editor::dispatch(e,input.key,input.decoder.shifted_char);
+    while editor::next_ready(input, true) {
+        editor::dispatch(e, input.key, input.decoder.shifted_char);
         editor::consume_event(input);
     }
     assert(input.bytes.len == 0 && !e.error && e.recording < 0);
     var values = reg::Values {};
-    reg::saved(registers,'@',values);
-    assert(reg::get(values,0) == "<S-A>v<S-É><S-Σ>AA<S-a><S-minus><esc>");
+    reg::saved(registers, '@', values);
+    assert(reg::get(values, 0) == "<S-A>v<S-É><S-Σ>AA<S-a><S-minus><esc>");
     // <S-a> parses as A on replay. The live key had no alternate scalar.
     assert(editor::active_text(e) == "aavÉΣAAa-\nbbvÉΣAAA-\ncc\n");
     editor::release(e);
@@ -653,11 +653,11 @@ fn completion_capacity_tests() {
     var config = editor::Config {};
     var history = hx::History {};
     var registers = reg::Registers {};
-    var e = editor::Editor { config:config,history:history,registers:registers,headless:true,.. };
+    var e = editor::Editor { config: config, history: history, registers: registers, headless: true, .. };
     editor::init(e);
     let source = "pr\npr\nprefix\n";
-    editor::switch(e,editor::new_buffer(e,"",source));
-    assert(editor::run_keys(e,"geiX<esc>%s^pr$<ret>a<C-x><C-n>"));
+    editor::switch(e, editor::new_buffer(e, "", source));
+    assert(editor::run_keys(e, "geiX<esc>%s^pr$<ret>a<C-x><C-n>"));
     assert(e.completion && e.completion_selected == 0 && e.ranges.len == 2);
     let left = e.ranges[0];
     let right = e.ranges[1];
@@ -667,24 +667,24 @@ fn completion_capacity_tests() {
     let size = e.history.data.len;
     // Simulate other open buffers using nearly all document storage.
     e.reserved_bytes = unix::document_limit()-3;
-    assert(editor::run_keys(e,"<ret>"));
+    assert(editor::run_keys(e, "<ret>"));
     e.reserved_bytes = reserved;
     assert(e.error && e.status == "Edit exceeds the document size limit for this build");
     assert(e.ranges.len == 2 && e.ranges[0] == left && e.ranges[1] == right && e.primary == primary);
     assert(e.docs[e.doc].branch == previous && e.history.data.len == size && e.insert_changes.len == 0);
-    assert(editor::run_keys(e,"<esc>u") && editor::active_text(e) == source);
+    assert(editor::run_keys(e, "<esc>u") && editor::active_text(e) == source);
     editor::stop(e);
 
     svc::clear_result();
-    svc::update_buffer("",source,"","",true);
-    svc::selections([hx::point(2),hx::point(5)],0,false,1);
+    svc::update_buffer("", source, "", "", true);
+    svc::selections([hx::point(2), hx::point(5)], 0, false, 1);
     var old = snippet::Rendered {};
-    assert(snippet::render("OLD $1",snippet::Context {},old));
-    snippet::insert(svc::active,old,0);
+    assert(snippet::render("OLD $1", snippet::Context {}, old));
+    snippet::insert(svc::active, old, 0);
     snippet::activate(svc::active);
     svc::placeholder_pending = true;
-    let tiny = hx::EditBudget { bytes:100,history:8,edits:2,selections:2 };
-    svc::insert_completion(2,hx::range(0,2),"print($1)",true,false,null,0,-1,tiny);
+    let tiny = hx::EditBudget { bytes: 100, history: 8, edits: 2, selections: 2 };
+    svc::insert_completion(2, hx::range(0, 2), "print($1)", true, false, null, 0, -1, tiny);
     assert(svc::result.error && svc::result.status == "Edit exceeds the undo history size limit for this build");
     assert(svc::result.edits.len == 0 && svc::result.data.len == 0 && svc::result.selections.len == 0);
     assert(svc::placeholder_pending && svc::active.stops.len == 2 && svc::active.stops[0].start == 4);
@@ -695,16 +695,16 @@ fn completion_capacity_tests() {
     // Every line in this short snippet expands to the enclosing indent.
     var indent: u8[>..] = [];
     var lines: u8[>..] = [];
-    indent.resize(8192,' ');
-    lines.resize(600,'\n');
-    svc::update_buffer("",indent,"","",true);
+    indent.resize(8192, ' ');
+    lines.resize(600, '\n');
+    svc::update_buffer("", indent, "", "", true);
     var data: u8[>..] = [];
     var edits: svc::Edit[>..] = [];
     var selected: hx::Range[>..] = [];
     data.append("seed");
-    assert(svc::render_preview([hx::point(indent.len)],lines,true,indent.len,data,edits,selected,true) < 0);
+    assert(svc::render_preview([hx::point(indent.len)], lines, true, indent.len, data, edits, selected, true) < 0);
     assert(data == "seed" && edits.len == 0 && selected.len == 0);
-    svc::insert_completion(indent.len,hx::point(indent.len),lines,true,false,null);
+    svc::insert_completion(indent.len, hx::point(indent.len), lines, true, false, null);
     assert(svc::result.error && svc::result.edits.len == 0 && svc::result.data.len == 0);
     svc::clear_result();
     svc::stop();
@@ -716,32 +716,32 @@ fn wrap_edit_tests() {
     var config = editor::Config {};
     var history = hx::History {};
     var registers = reg::Registers {};
-    var e = editor::Editor { config:config, history:history, registers:registers, .. };
+    var e = editor::Editor { config: config, history: history, registers: registers, .. };
     editor::init(e);
     var initial: u8[>..] = [];
     for _ in 1200 { initial.append("one two three λ\té🍎abcdefghi + "); }
-    editor::switch(e,editor::new_buffer(e,"wrap.txt",initial));
+    editor::switch(e, editor::new_buffer(e, "wrap.txt", initial));
 
     fn check() {
         let text = editor::active_text(e);
         let rev = e.docs[e.doc].revision;
         var cached: tui::VisualLine[>..] = [];
         var full: tui::VisualLine[>..] = [];
-        for width in [13,43,117] {
+        for width in [13, 43, 117] {
             var opts = tui::Options { soft_wrap: true, revision: rev, .. };
             cached.clear();
             full.clear();
-            tui::format_line(cached,text,0,0,text.len,width,opts,[],text.len,-1,12);
+            tui::format_line(cached, text, 0, 0, text.len, width, opts, [], text.len, -1, 12);
             opts.revision = -1;
-            tui::format_line(full,text,0,0,text.len,width,opts,[],text.len,-1,12);
+            tui::format_line(full, text, 0, 0, text.len, width, opts, [], text.len, -1, 12);
             assert(cached[..] == full[..]);
         }
     }
 
     fn insert(at: i64, data: const u8[:]) {
         var t = hx::Transaction {};
-        hx::change(t,at,at,data);
-        assert(editor::apply(e,t));
+        hx::change(t, at, at, data);
+        assert(editor::apply(e, t));
     }
 
     fn retained() -> i64 {
@@ -756,15 +756,15 @@ fn wrap_edit_tests() {
     check();
     let count = retained();
     assert(count > 20);
-    insert(initial.len,"tail");
-    insert(initial.len+4,"́");
+    insert(initial.len, "tail");
+    insert(initial.len+4, "́");
     assert(retained() >= count-1);
     check();
     editor::checkpoint(e);
     // Mutate the lookahead of a saved row boundary. A combining
     // scalar can extend the last grapheme examined by the old layout.
     var pos = 0;
-    for entry,i in tui::wrap_entries {
+    for entry, i in tui::wrap_entries {
         if entry.revision == e.docs[e.doc].revision && entry.geometry.width == 43 {
             let at = i*tui::WRAP_POINTS + 12;
             pos = tui::wrap_points[at].through;
@@ -772,17 +772,17 @@ fn wrap_edit_tests() {
         }
     }
     assert(pos > 10000);
-    insert(pos,"́");
+    insert(pos, "́");
     assert(retained() == 12);
     check();
     editor::checkpoint(e);
-    editor::travel(e,-2);
+    editor::travel(e, -2);
     assert(editor::active_text(e) == initial && retained() == 12);
     check();
-    editor::travel(e,2);
+    editor::travel(e, 2);
     assert(retained() == 12);
     check();
-    insert(0,"    ");
+    insert(0, "    ");
     assert(retained() == 0);
     check();
 }
@@ -790,14 +790,14 @@ fn wrap_edit_tests() {
 fn theme_config_tests() {
     var c = editor::Config {};
     var err: u8[>..] = [];
-    assert(config::load(c,"theme = 'default'",err) && c.theme == "default");
-    assert(config::load(c,"[theme]\nlight='base16_default'\ndark='default'",err) && c.theme == "default");
-    assert(config::load(c,"theme={dark='default',light='base16_default',fallback='ayu_dark'}",err));
+    assert(config::load(c, "theme = 'default'", err) && c.theme == "default");
+    assert(config::load(c, "[theme]\nlight='base16_default'\ndark='default'", err) && c.theme == "default");
+    assert(config::load(c, "theme={dark='default',light='base16_default',fallback='ayu_dark'}", err));
     assert(c.theme == "ayu_dark" && c.view.adaptive.light == "base16_default");
-    for invalid in ["theme={dark='default'}","[theme]\nlight=3\ndark='default'",
-                    "theme={dark='a',light='b',extra='c'}","[theme]\nlight='b'"] {
+    for invalid in ["theme={dark='default'}", "[theme]\nlight=3\ndark='default'",
+                    "theme={dark='a',light='b',extra='c'}", "[theme]\nlight='b'"] {
         err.clear();
-        assert(!config::load(c,invalid,err) && err.len > 0);
+        assert(!config::load(c, invalid, err) && err.len > 0);
     }
 }
 
@@ -807,40 +807,40 @@ fn object_selection_tests() {
     var config = editor::Config {};
     var history = hx::History {};
     var registers = reg::Registers {};
-    var e = editor::Editor { config:config,history:history,registers:registers, .. };
+    var e = editor::Editor { config: config, history: history, registers: registers, .. };
     editor::init(e);
-    let doc = editor::new_buffer(e,"","Aβ🍎Z\n");
-    editor::switch(e,doc);
+    let doc = editor::new_buffer(e, "", "Aβ🍎Z\n");
+    editor::switch(e, doc);
     let left = e.tree.focus;
-    let original = [hx::range(3,1),hx::range(7,8)];
-    editor::remember_expansion(e,original,1);
-    editor::select(e,hx::range(7,3));
+    let original = [hx::range(3, 1), hx::range(7, 8)];
+    editor::remember_expansion(e, original, 1);
+    editor::select(e, hx::range(7, 3));
     e.tree.nodes[left].vp.top = 4;
-    editor::split_current(e,tui::Split.Vertical);
-    assert(e.ranges[..] == [hx::range(7,3)] && e.tree.nodes[e.tree.focus].vp.top == 4);
+    editor::split_current(e, tui::Split.Vertical);
+    assert(e.ranges[..] == [hx::range(7, 3)] && e.tree.nodes[e.tree.focus].vp.top == 4);
     let right = e.tree.focus;
     assert(e.syntax_stack.len == 2 && e.syntax_ranges.len == 4);
-    editor::remember_expansion(e,[hx::range(1,7)],0);
-    editor::focus(e,left);
-    editor::switch(e,editor::new_buffer(e,"","12345\n"));
-    editor::select(e,hx::range(0,6));
+    editor::remember_expansion(e, [hx::range(1, 7)], 0);
+    editor::focus(e, left);
+    editor::switch(e, editor::new_buffer(e, "", "12345\n"));
+    editor::select(e, hx::range(0, 6));
     assert(editor::restore_expansion(e));
-    assert(e.primary == 1 && e.ranges[..] == [hx::range(2,1),hx::range(3,4)]);
+    assert(e.primary == 1 && e.ranges[..] == [hx::range(2, 1), hx::range(3, 4)]);
     assert(!editor::restore_expansion(e));
-    editor::focus(e,right);
-    editor::select(e,hx::range(0,9));
-    assert(editor::restore_expansion(e) && e.ranges[..] == [hx::range(1,7)]);
-    editor::select(e,hx::range(0,9));
+    editor::focus(e, right);
+    editor::select(e, hx::range(0, 9));
+    assert(editor::restore_expansion(e) && e.ranges[..] == [hx::range(1, 7)]);
+    editor::select(e, hx::range(0, 9));
     assert(editor::restore_expansion(e) && e.ranges[..] == original[..] && e.primary == 1);
     assert(e.syntax_stack.len == 0 && e.syntax_ranges.len == 0);
     // An incompatible selection invalidates only the focused view.
-    editor::remember_expansion(e,original,1);
-    editor::switch(e,doc,tui::Split.Horizontal);
-    assert(e.ranges[..] == [hx::range(0,1)] && e.tree.nodes[e.tree.focus].vp.top == 0);
+    editor::remember_expansion(e, original, 1);
+    editor::switch(e, doc, tui::Split.Horizontal);
+    assert(e.ranges[..] == [hx::range(0, 1)] && e.tree.nodes[e.tree.focus].vp.top == 0);
     assert(!editor::restore_expansion(e));
     assert(e.syntax_stack.len == 1 && e.syntax_ranges.len == 2);
-    editor::close(e,false,false);
-    editor::close(e,false,false);
+    editor::close(e, false, false);
+    editor::close(e, false, false);
     assert(e.syntax_stack.len == 0 && e.syntax_ranges.len == 0);
     assert(e.history.ranges.len == 0);
     editor::release(e);
@@ -865,49 +865,49 @@ fn main() {
     picker_jump_tests();
     // Timestamp vectors from helix-term/src/logging.rs.
     var stamp: u8[>..] = [];
-    hxlog::format_timestamp(0,0,stamp);
+    hxlog::format_timestamp(0, 0, stamp);
     assert(stamp=="1970-01-01T00:00:00.000");
     stamp.clear();
-    hxlog::format_timestamp(90061,7,stamp);
+    hxlog::format_timestamp(90061, 7, stamp);
     assert(stamp=="1970-01-02T01:01:01.007");
     stamp.clear();
-    hxlog::format_timestamp(1709209845,123,stamp);
+    hxlog::format_timestamp(1709209845, 123, stamp);
     assert(stamp=="2024-02-29T12:30:45.123");
     stamp.clear();
-    hxlog::format_timestamp(951868800,0,stamp);
+    hxlog::format_timestamp(951868800, 0, stamp);
     assert(stamp=="2000-03-01T00:00:00.000");
     var a = cli::Args {};
     let av = args();
     let tty_test = av.len > 1;
-    assert(cli::parse(a,av));
-    assert(syntax::detect("/tmp/test.rs","")==0);
+    assert(cli::parse(a, av));
+    assert(syntax::detect("/tmp/test.rs", "")==0);
     var r = reg::Registers {};
     var values = reg::Values {};
-    assert(reg::set(r,'a',"x"));
-    assert(reg::prepend(r,'a',"y"));
-    reg::saved(r,'a',values);
-    assert(reg::get(values,0)=="y" && reg::get(values,2)=="x");
-    reg::clear(r,-1);
+    assert(reg::set(r, 'a', "x"));
+    assert(reg::prepend(r, 'a', "y"));
+    reg::saved(r, 'a', values);
+    assert(reg::get(values, 0)=="y" && reg::get(values, 2)=="x");
+    reg::clear(r, -1);
     var cfg = editor::Config {};
-    var err:u8[>..] = [];
-    assert(config::load(cfg,"[editor]\ncursorline=true\n[keys.normal]\nspace={ a = \"no_op\" }\n",err));
+    var err: u8[>..] = [];
+    assert(config::load(cfg, "[editor]\ncursorline=true\n[keys.normal]\nspace={ a = \"no_op\" }\n", err));
     assert(cfg.view.cursorline && cfg.bindings.len==2);
     var h = hx::History {};
-    var e = editor::Editor { config:cfg, history:h, registers:r, .. };
+    var e = editor::Editor { config: cfg, history: h, registers: r, .. };
     editor::init(e);
-    editor::switch(e,editor::new_buffer(e,"test.rs","hello"));
-    editor::switch(e,editor::new_buffer(e,"foo.py","world"));
-    editor::switch(e,0);
+    editor::switch(e, editor::new_buffer(e, "test.rs", "hello"));
+    editor::switch(e, editor::new_buffer(e, "foo.py", "world"));
+    editor::switch(e, 0);
     assert(editor::active_text(e)=="hello");
     picker_prompt_tests(e);
-    assert(editor::run_keys(e,"iabc<esc>") && editor::active_text(e) == "abchello");
+    assert(editor::run_keys(e, "iabc<esc>") && editor::active_text(e) == "abchello");
     e.config.lsp = false;
     editor::sync_services(e);
     let _ = editor::service_tick(e);
-    editor::invoke_service(e,svc::Command.GotoTabstop { forward: true },"");
+    editor::invoke_service(e, svc::Command.GotoTabstop { forward: true }, "");
     var frame = tui::Frame {};
     var screen: u8[>..] = [];
-    editor::render(e,frame,80,24,screen);
+    editor::render(e, frame, 80, 24, screen);
     assert(screen.len > 0);
     if tty_test { let _ = editor::interactive(e); }
     editor::stop(e);

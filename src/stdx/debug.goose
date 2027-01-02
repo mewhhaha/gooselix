@@ -20,15 +20,15 @@ fn escaped(out: u8[>..]&, c: i64, quote: u8) {
         let extend = (attrs&15) == ucd::GCB_EXTEND && !(c >= 0x1f3fb && c <= 0x1f3ff);
         if category == 0 || category >= 23 || extend {
             out.append("\\u{");
-            format_uint(out,c as u64,16);
+            format_uint(out, c as u64, 16);
             out.push('}');
-        } else { push_utf8(out,c); }
+        } else { push_utf8(out, c); }
     }
 }
 
 fn character(out: u8[>..]&, c: i64) {
     out.push('\'');
-    escaped(out,c,'\'');
+    escaped(out, c, '\'');
     out.push('\'');
 }
 
@@ -36,8 +36,8 @@ fn quoted(out: u8[>..]&, text: const u8[:]) {
     out.push('"');
     var at = 0;
     while at < text.len {
-        let ch,next = hx::decode_char(text,at);
-        escaped(out,ch,'"');
+        let ch, next = hx::decode_char(text, at);
+        escaped(out, ch, '"');
         at = next;
     }
     out.push('"');

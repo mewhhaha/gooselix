@@ -262,8 +262,8 @@ fn annotations_of(file: const u8[:]) -> Annotated {
     let index = if links.len > 0 || colors.len > 0 || hints.items.len > 0 || highlight_windows.len > 0 {
         document_index(file)
     } else { -1 };
-    Annotated { links:index >= 0 && ordered_links(index).len > 0, colors:has_colors(index), inlays:has_inlays(index),
-                highlights:has_highlights(index), diagnostics:diagnostic_records().entries.len > 0 }
+    Annotated { links: index >= 0 && ordered_links(index).len > 0, colors: has_colors(index), inlays: has_inlays(index),
+                highlights: has_highlights(index), diagnostics: diagnostic_records().entries.len > 0 }
 }
 
 fn annotated(file: const u8[:]) -> bool {

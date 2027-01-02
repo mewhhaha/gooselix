@@ -152,7 +152,7 @@ fn add_atom(m: Matcher&, raw: const u8[:], syntax: bool, cases: CaseMatching) {
     }
     if dollar { m.needle.push('$'); }
     if m.needle.len > start {
-        m.atoms.push(Atom { start:start, end:m.needle.len, kind:kind, invert:invert, fold:fold, normalize:plain, unicode:unicode });
+        m.atoms.push(Atom { start: start, end: m.needle.len, kind: kind, invert: invert, fold: fold, normalize: plain, unicode: unicode });
         for ch in m.needle[start..] { m.letters.push(if unicode { Letter {} } else { letter_of(ch, fold) }); }
         if !invert && (m.lead < 0 || m.needle.len-start > m.atoms[m.lead].end-m.atoms[m.lead].start) {
             m.lead = m.atoms.len-1;
@@ -201,7 +201,7 @@ fn prepare(m: Matcher&, label: const u8[:], display: bool) {
 fn consecutive(prev: Score, bonus: i64) -> Score {
     var first = max(prev.bonus, 4);
     if bonus >= 8 && bonus > first { first = bonus; }
-    return Score { value:prev.value + 16 + max(first, bonus), bonus:first };
+    return Score { value: prev.value + 16 + max(first, bonus), bonus: first };
 }
 
 // Nucleo's exact and greedy scorers add their prefix bonus after the
@@ -236,7 +236,7 @@ fn contiguous(m: Matcher&, hay: const i64[:], bonuses: const i64[:], needle: con
         return calculate_score(m, classified, bonuses, needle, start, start+needle.len, trace);
     }
     if trace { for j in needle.len { m.positions.push(start+j); } }
-    var cell = Score { value:16 + 2 * bonuses[start], bonus:bonuses[start] };
+    var cell = Score { value: 16 + 2 * bonuses[start], bonus: bonuses[start] };
     for i in 1..needle.len { cell = consecutive(cell, bonuses[start + i]); }
     let single = needle.len == 1 && hay.len > 1 && kind == Kind.Substring;
     return cell.value + prefix_bonus(base+start, m.prefer_prefix && !single);
@@ -257,13 +257,13 @@ fn greedy(m: Matcher&, hay: const i64[:], bonus: const i64[:], needle: const i64
 
 fn calculate_score(m: Matcher&, hay: const i64[:], bonus: const i64[:], needle: const i64[:],
                    start: i64, end: i64, trace: bool, base: i64 = 0) -> i64 {
-    var cell = Score { value:16 + 2 * bonus[start], bonus:bonus[start] };
+    var cell = Score { value: 16 + 2 * bonus[start], bonus: bonus[start] };
     if trace { m.positions.push(start); }
     var n = 1;
     var gap = false;
     for i in start + 1..end {
         if hay[i] == needle[n] {
-            if gap { cell = Score { value:cell.value + 16 + bonus[i], bonus:bonus[i] }; }
+            if gap { cell = Score { value: cell.value + 16 + bonus[i], bonus: bonus[i] }; }
             else { cell = consecutive(cell, bonus[i]); }
             if trace { m.positions.push(i); }
             n += 1;
@@ -329,7 +329,7 @@ fn matrix(m: Matcher&, hay: const i64[:], bonus: const i64[:], needle: const i64
             // Twice the bonus keeps half-point gaps until the last step.
             let initial = if base == 0 { 16 } else { 14 };
             let extra = if m.prefer_prefix { max(0, initial-base-i)/2 } else { 0 };
-            m.row.push(Score { value:16 + 2 * bonus[i] + extra, bonus:bonus[i] });
+            m.row.push(Score { value: 16 + 2 * bonus[i] + extra, bonus: bonus[i] });
         }
         else { m.row.push(Score {}); }
     }
@@ -402,7 +402,7 @@ fn unicode_substring(m: Matcher&, needle: const i64[:], trace: bool) -> i64 {
     }
     if trace { for j in needle.len { m.positions.push(start+j); } }
     if single { return 16+2*best; }
-    var cell = Score { value:16+2*m.bonus[start], bonus:m.bonus[start] };
+    var cell = Score { value: 16+2*m.bonus[start], bonus: m.bonus[start] };
     for i in 1..needle.len { cell = consecutive(cell, m.bonus[start+i]); }
     return cell.value+prefix_bonus(start, m.prefer_prefix);
 }

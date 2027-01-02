@@ -217,10 +217,10 @@ fn next_reply() -> Reply {
         leader.size = n;
     }
     let part = take_bytes(1)[0];
-    if part == FILE { return Reply.File { name:take_name() }; }
-    if part == DOCUMENT { return Reply.Document { name:take_name() }; }
+    if part == FILE { return Reply.File { name: take_name() }; }
+    if part == DOCUMENT { return Reply.Document { name: take_name() }; }
     if part != ROWS { return if part == END { Reply.End } else { Reply.Lost }; }
     let data = take_bytes(11);
-    let rows = hgrep::Rows { first:path::number(data, 1, 5), last:path::number(data, 6, 5), extend:data[0] == 1 };
-    return Reply.Rows { rows:rows };
+    let rows = hgrep::Rows { first: path::number(data, 1, 5), last: path::number(data, 6, 5), extend: data[0] == 1 };
+    return Reply.Rows { rows: rows };
 }

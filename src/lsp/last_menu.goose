@@ -65,7 +65,7 @@ fn take_menu(menus: Menus&) {
 // Byte ranges of the current document say so by leaving out the path.
 // Name it now, because another document can be active later.
 fn keep_menu() {
-    copy_menu(last_menu,menu);
+    copy_menu(last_menu, menu);
     last_context.path.clear();
     if buffer.path.len <= 4096 { last_context.path.append(buffer.path); }
     last_context.scratch = active_scratch;
@@ -73,15 +73,15 @@ fn keep_menu() {
     last_context.located = last_context.path.len > 0;
     let a = last_menu.data.len;
     last_menu.data.append(buffer.path);
-    let doc = lsp::Document { snapshot_text(),snapshot_rows(),lsp::OffsetEncoding.Utf8 };
+    let doc = lsp::Document { snapshot_text(), snapshot_rows(), lsp::OffsetEncoding.Utf8 };
     for &item in last_menu.items {
         if item.start < 0 { continue; }
         if item.b == item.a { item.a = a; item.b = last_menu.data.len; }
         else if last_menu.data[item.a..item.b] != buffer.path { continue; }
-        let start = lsp::pos_to_lsp_pos(doc,min(item.start,item.end));
+        let start = lsp::pos_to_lsp_pos(doc, min(item.start, item.end));
         item.row = start.line;
         item.col = start.character;
-        item.last_row = lsp::pos_to_lsp_pos(doc,max(item.start,item.end)).line;
+        item.last_row = lsp::pos_to_lsp_pos(doc, max(item.start, item.end)).line;
     }
 }
 
@@ -91,7 +91,7 @@ fn reopen_menu() -> bool {
     let unchanged = same && buffer.editor_revision == last_context.editor_revision;
     if !last_context.located && !unchanged { return false; }
     dismiss();
-    copy_menu(menu,last_menu);
+    copy_menu(menu, last_menu);
     menu.revision += 1;
     if menu.dynamic_symbols { menu.version = buffer.version; }
     else if !same || unchanged { menu.version = -1; }

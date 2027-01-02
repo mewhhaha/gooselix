@@ -28,7 +28,7 @@ root struct Tokens {
 fn prune(current: const i64[:], other: const i64[:], changed: bool[:], out: Tokens&, tokens: i64, git: bool) {
     // Character values are sparse, while the histogram pass already
     // assigned compact IDs to lines. Avoid a second hash table for them.
-    var counts = dictionary<i64,i64> {};
+    var counts = dictionary<i64, i64> {};
     var dense: i64[>..] = [];
     if tokens > 0 {
         dense.resize(tokens, 0);
@@ -123,7 +123,7 @@ fn extend_wave(a: const i64[:], b: const i64[:], bounds: Wave&, x_at: i64[:],
         x_at[center + k] = x;
         if intersect && k >= opposite.lo && k <= opposite.hi {
             let at = other[center+k];
-            if (back && x <= at) || (!back && x >= at) { return x,y,snake; }
+            if (back && x <= at) || (!back && x >= at) { return x, y, snake; }
         }
         k -= 2;
     }

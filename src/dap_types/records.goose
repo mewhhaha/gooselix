@@ -496,66 +496,66 @@ let FIELDS_MemoryBody: Field[3] = [
     Field { "count", Tag.Unsigned, Presence.Required, false },
 ];
 
-fn fields(tag: Tag) -> const Field[:],bool {
+fn fields(tag: Tag) -> const Field[:], bool {
     match tag {
-        ColumnDescriptor => { return FIELDS_ColumnDescriptor[..],true; },
-        ExceptionBreakpointsFilter => { return FIELDS_ExceptionBreakpointsFilter[..],true; },
-        DebuggerCapabilities => { return FIELDS_DebuggerCapabilities[..],true; },
-        Checksum => { return FIELDS_Checksum[..],true; },
-        Source => { return FIELDS_Source[..],true; },
-        SourceBreakpoint => { return FIELDS_SourceBreakpoint[..],true; },
-        Breakpoint => { return FIELDS_Breakpoint[..],true; },
-        StackFrameFormat => { return FIELDS_StackFrameFormat[..],true; },
-        StackFrame => { return FIELDS_StackFrame[..],true; },
-        Thread => { return FIELDS_Thread[..],true; },
-        Scope => { return FIELDS_Scope[..],true; },
-        ValueFormat => { return FIELDS_ValueFormat[..],true; },
-        VariablePresentationHint => { return FIELDS_VariablePresentationHint[..],true; },
-        Variable => { return FIELDS_Variable[..],true; },
-        Module => { return FIELDS_Module[..],true; },
-        InitializeArguments => { return FIELDS_InitializeArguments[..],true; },
-        DisconnectArguments => { return FIELDS_DisconnectArguments[..],true; },
-        TerminateArguments => { return FIELDS_TerminateArguments[..],true; },
-        ConfigurationDoneArguments => { return FIELDS_ConfigurationDoneArguments[..],true; },
-        SetBreakpointsArguments => { return FIELDS_SetBreakpointsArguments[..],true; },
-        SetBreakpointsResponse => { return FIELDS_SetBreakpointsResponse[..],true; },
-        ContinueArguments => { return FIELDS_ContinueArguments[..],true; },
-        ContinueResponse => { return FIELDS_ContinueResponse[..],true; },
-        StackTraceArguments => { return FIELDS_StackTraceArguments[..],true; },
-        StackTraceResponse => { return FIELDS_StackTraceResponse[..],true; },
-        ThreadsArguments => { return FIELDS_ThreadsArguments[..],true; },
-        ThreadsResponse => { return FIELDS_ThreadsResponse[..],true; },
-        ScopesArguments => { return FIELDS_ScopesArguments[..],true; },
-        ScopesResponse => { return FIELDS_ScopesResponse[..],true; },
-        VariablesArguments => { return FIELDS_VariablesArguments[..],true; },
-        VariablesResponse => { return FIELDS_VariablesResponse[..],true; },
-        StepInArguments => { return FIELDS_StepInArguments[..],true; },
-        StepOutArguments => { return FIELDS_StepOutArguments[..],true; },
-        NextArguments => { return FIELDS_NextArguments[..],true; },
-        PauseArguments => { return FIELDS_PauseArguments[..],true; },
-        EvaluateArguments => { return FIELDS_EvaluateArguments[..],true; },
-        EvaluateResponse => { return FIELDS_EvaluateResponse[..],true; },
-        SetExceptionBreakpointsArguments => { return FIELDS_SetExceptionBreakpointsArguments[..],true; },
-        SetExceptionBreakpointsResponse => { return FIELDS_SetExceptionBreakpointsResponse[..],true; },
-        RunInTerminalResponse => { return FIELDS_RunInTerminalResponse[..],true; },
-        RunInTerminalArguments => { return FIELDS_RunInTerminalArguments[..],true; },
-        StartDebuggingArguments => { return FIELDS_StartDebuggingArguments[..],true; },
-        StoppedBody => { return FIELDS_StoppedBody[..],true; },
-        ContinuedBody => { return FIELDS_ContinuedBody[..],true; },
-        ExitedBody => { return FIELDS_ExitedBody[..],true; },
-        TerminatedBody => { return FIELDS_TerminatedBody[..],true; },
-        ThreadBody => { return FIELDS_ThreadBody[..],true; },
-        OutputBody => { return FIELDS_OutputBody[..],true; },
-        ProgressStartBody => { return FIELDS_ProgressStartBody[..],true; },
-        ProgressUpdateBody => { return FIELDS_ProgressUpdateBody[..],true; },
-        ProgressEndBody => { return FIELDS_ProgressEndBody[..],true; },
-        BreakpointBody => { return FIELDS_BreakpointBody[..],true; },
-        ModuleBody => { return FIELDS_ModuleBody[..],true; },
-        LoadedSourceBody => { return FIELDS_LoadedSourceBody[..],true; },
-        ProcessBody => { return FIELDS_ProcessBody[..],true; },
-        CapabilitiesBody => { return FIELDS_CapabilitiesBody[..],true; },
-        MemoryBody => { return FIELDS_MemoryBody[..],true; },
-        _ => { return EMPTY[..],false; },
+        ColumnDescriptor => { return FIELDS_ColumnDescriptor[..], true; },
+        ExceptionBreakpointsFilter => { return FIELDS_ExceptionBreakpointsFilter[..], true; },
+        DebuggerCapabilities => { return FIELDS_DebuggerCapabilities[..], true; },
+        Checksum => { return FIELDS_Checksum[..], true; },
+        Source => { return FIELDS_Source[..], true; },
+        SourceBreakpoint => { return FIELDS_SourceBreakpoint[..], true; },
+        Breakpoint => { return FIELDS_Breakpoint[..], true; },
+        StackFrameFormat => { return FIELDS_StackFrameFormat[..], true; },
+        StackFrame => { return FIELDS_StackFrame[..], true; },
+        Thread => { return FIELDS_Thread[..], true; },
+        Scope => { return FIELDS_Scope[..], true; },
+        ValueFormat => { return FIELDS_ValueFormat[..], true; },
+        VariablePresentationHint => { return FIELDS_VariablePresentationHint[..], true; },
+        Variable => { return FIELDS_Variable[..], true; },
+        Module => { return FIELDS_Module[..], true; },
+        InitializeArguments => { return FIELDS_InitializeArguments[..], true; },
+        DisconnectArguments => { return FIELDS_DisconnectArguments[..], true; },
+        TerminateArguments => { return FIELDS_TerminateArguments[..], true; },
+        ConfigurationDoneArguments => { return FIELDS_ConfigurationDoneArguments[..], true; },
+        SetBreakpointsArguments => { return FIELDS_SetBreakpointsArguments[..], true; },
+        SetBreakpointsResponse => { return FIELDS_SetBreakpointsResponse[..], true; },
+        ContinueArguments => { return FIELDS_ContinueArguments[..], true; },
+        ContinueResponse => { return FIELDS_ContinueResponse[..], true; },
+        StackTraceArguments => { return FIELDS_StackTraceArguments[..], true; },
+        StackTraceResponse => { return FIELDS_StackTraceResponse[..], true; },
+        ThreadsArguments => { return FIELDS_ThreadsArguments[..], true; },
+        ThreadsResponse => { return FIELDS_ThreadsResponse[..], true; },
+        ScopesArguments => { return FIELDS_ScopesArguments[..], true; },
+        ScopesResponse => { return FIELDS_ScopesResponse[..], true; },
+        VariablesArguments => { return FIELDS_VariablesArguments[..], true; },
+        VariablesResponse => { return FIELDS_VariablesResponse[..], true; },
+        StepInArguments => { return FIELDS_StepInArguments[..], true; },
+        StepOutArguments => { return FIELDS_StepOutArguments[..], true; },
+        NextArguments => { return FIELDS_NextArguments[..], true; },
+        PauseArguments => { return FIELDS_PauseArguments[..], true; },
+        EvaluateArguments => { return FIELDS_EvaluateArguments[..], true; },
+        EvaluateResponse => { return FIELDS_EvaluateResponse[..], true; },
+        SetExceptionBreakpointsArguments => { return FIELDS_SetExceptionBreakpointsArguments[..], true; },
+        SetExceptionBreakpointsResponse => { return FIELDS_SetExceptionBreakpointsResponse[..], true; },
+        RunInTerminalResponse => { return FIELDS_RunInTerminalResponse[..], true; },
+        RunInTerminalArguments => { return FIELDS_RunInTerminalArguments[..], true; },
+        StartDebuggingArguments => { return FIELDS_StartDebuggingArguments[..], true; },
+        StoppedBody => { return FIELDS_StoppedBody[..], true; },
+        ContinuedBody => { return FIELDS_ContinuedBody[..], true; },
+        ExitedBody => { return FIELDS_ExitedBody[..], true; },
+        TerminatedBody => { return FIELDS_TerminatedBody[..], true; },
+        ThreadBody => { return FIELDS_ThreadBody[..], true; },
+        OutputBody => { return FIELDS_OutputBody[..], true; },
+        ProgressStartBody => { return FIELDS_ProgressStartBody[..], true; },
+        ProgressUpdateBody => { return FIELDS_ProgressUpdateBody[..], true; },
+        ProgressEndBody => { return FIELDS_ProgressEndBody[..], true; },
+        BreakpointBody => { return FIELDS_BreakpointBody[..], true; },
+        ModuleBody => { return FIELDS_ModuleBody[..], true; },
+        LoadedSourceBody => { return FIELDS_LoadedSourceBody[..], true; },
+        ProcessBody => { return FIELDS_ProcessBody[..], true; },
+        CapabilitiesBody => { return FIELDS_CapabilitiesBody[..], true; },
+        MemoryBody => { return FIELDS_MemoryBody[..], true; },
+        _ => { return EMPTY[..], false; },
     }
 }
 
@@ -697,72 +697,72 @@ fn lookup(name: const u8[:]) -> Tag {
     Tag.Unknown
 }
 
-fn event_type(method: const u8[:]) -> Tag,bool {
-    if method == dap_types::Initialized { return Tag.DebuggerCapabilities,true; }
-    if method == dap_types::Stopped { return Tag.StoppedBody,false; }
-    if method == dap_types::Continued { return Tag.ContinuedBody,false; }
-    if method == dap_types::Exited { return Tag.ExitedBody,false; }
-    if method == dap_types::Terminated { return Tag.TerminatedBody,true; }
-    if method == dap_types::Thread { return Tag.ThreadBody,false; }
-    if method == dap_types::Output { return Tag.OutputBody,false; }
-    if method == dap_types::ProgressStart { return Tag.ProgressStartBody,false; }
-    if method == dap_types::ProgressUpdate { return Tag.ProgressUpdateBody,false; }
-    if method == dap_types::ProgressEnd { return Tag.ProgressEndBody,false; }
-    if method == dap_types::Breakpoint { return Tag.BreakpointBody,false; }
-    if method == dap_types::Module { return Tag.ModuleBody,false; }
-    if method == dap_types::LoadedSource { return Tag.LoadedSourceBody,false; }
-    if method == dap_types::Process { return Tag.ProcessBody,false; }
-    if method == dap_types::Capabilities { return Tag.CapabilitiesBody,false; }
-    if method == dap_types::Memory { return Tag.MemoryBody,false; }
-    return Tag.Unknown,false;
+fn event_type(method: const u8[:]) -> Tag, bool {
+    if method == dap_types::Initialized { return Tag.DebuggerCapabilities, true; }
+    if method == dap_types::Stopped { return Tag.StoppedBody, false; }
+    if method == dap_types::Continued { return Tag.ContinuedBody, false; }
+    if method == dap_types::Exited { return Tag.ExitedBody, false; }
+    if method == dap_types::Terminated { return Tag.TerminatedBody, true; }
+    if method == dap_types::Thread { return Tag.ThreadBody, false; }
+    if method == dap_types::Output { return Tag.OutputBody, false; }
+    if method == dap_types::ProgressStart { return Tag.ProgressStartBody, false; }
+    if method == dap_types::ProgressUpdate { return Tag.ProgressUpdateBody, false; }
+    if method == dap_types::ProgressEnd { return Tag.ProgressEndBody, false; }
+    if method == dap_types::Breakpoint { return Tag.BreakpointBody, false; }
+    if method == dap_types::Module { return Tag.ModuleBody, false; }
+    if method == dap_types::LoadedSource { return Tag.LoadedSourceBody, false; }
+    if method == dap_types::Process { return Tag.ProcessBody, false; }
+    if method == dap_types::Capabilities { return Tag.CapabilitiesBody, false; }
+    if method == dap_types::Memory { return Tag.MemoryBody, false; }
+    return Tag.Unknown, false;
 }
 
-fn argument_type(method: const u8[:]) -> Tag,bool {
-    if method == dap_types::Initialize { return Tag.InitializeArguments,false; }
-    if method == dap_types::Launch { return Tag.Json,false; }
-    if method == dap_types::Attach { return Tag.Json,false; }
-    if method == dap_types::Restart { return Tag.Json,false; }
-    if method == dap_types::Disconnect { return Tag.DisconnectArguments,true; }
-    if method == dap_types::Terminate { return Tag.TerminateArguments,true; }
-    if method == dap_types::ConfigurationDone { return Tag.ConfigurationDoneArguments,true; }
-    if method == dap_types::SetBreakpoints { return Tag.SetBreakpointsArguments,false; }
-    if method == dap_types::Continue { return Tag.ContinueArguments,false; }
-    if method == dap_types::StackTrace { return Tag.StackTraceArguments,false; }
-    if method == dap_types::Threads { return Tag.ThreadsArguments,true; }
-    if method == dap_types::Scopes { return Tag.ScopesArguments,false; }
-    if method == dap_types::Variables { return Tag.VariablesArguments,false; }
-    if method == dap_types::StepIn { return Tag.StepInArguments,false; }
-    if method == dap_types::StepOut { return Tag.StepOutArguments,false; }
-    if method == dap_types::Next { return Tag.NextArguments,false; }
-    if method == dap_types::Pause { return Tag.PauseArguments,false; }
-    if method == dap_types::Evaluate { return Tag.EvaluateArguments,false; }
-    if method == dap_types::SetExceptionBreakpoints { return Tag.SetExceptionBreakpointsArguments,false; }
-    if method == dap_types::RunInTerminal { return Tag.RunInTerminalArguments,false; }
-    if method == dap_types::StartDebugging { return Tag.StartDebuggingArguments,false; }
-    return Tag.Unknown,false;
+fn argument_type(method: const u8[:]) -> Tag, bool {
+    if method == dap_types::Initialize { return Tag.InitializeArguments, false; }
+    if method == dap_types::Launch { return Tag.Json, false; }
+    if method == dap_types::Attach { return Tag.Json, false; }
+    if method == dap_types::Restart { return Tag.Json, false; }
+    if method == dap_types::Disconnect { return Tag.DisconnectArguments, true; }
+    if method == dap_types::Terminate { return Tag.TerminateArguments, true; }
+    if method == dap_types::ConfigurationDone { return Tag.ConfigurationDoneArguments, true; }
+    if method == dap_types::SetBreakpoints { return Tag.SetBreakpointsArguments, false; }
+    if method == dap_types::Continue { return Tag.ContinueArguments, false; }
+    if method == dap_types::StackTrace { return Tag.StackTraceArguments, false; }
+    if method == dap_types::Threads { return Tag.ThreadsArguments, true; }
+    if method == dap_types::Scopes { return Tag.ScopesArguments, false; }
+    if method == dap_types::Variables { return Tag.VariablesArguments, false; }
+    if method == dap_types::StepIn { return Tag.StepInArguments, false; }
+    if method == dap_types::StepOut { return Tag.StepOutArguments, false; }
+    if method == dap_types::Next { return Tag.NextArguments, false; }
+    if method == dap_types::Pause { return Tag.PauseArguments, false; }
+    if method == dap_types::Evaluate { return Tag.EvaluateArguments, false; }
+    if method == dap_types::SetExceptionBreakpoints { return Tag.SetExceptionBreakpointsArguments, false; }
+    if method == dap_types::RunInTerminal { return Tag.RunInTerminalArguments, false; }
+    if method == dap_types::StartDebugging { return Tag.StartDebuggingArguments, false; }
+    return Tag.Unknown, false;
 }
 
-fn response_type(method: const u8[:]) -> Tag,bool {
-    if method == dap_types::Initialize { return Tag.DebuggerCapabilities,false; }
-    if method == dap_types::Launch { return Tag.Unit,false; }
-    if method == dap_types::Attach { return Tag.Unit,false; }
-    if method == dap_types::Restart { return Tag.Unit,false; }
-    if method == dap_types::Disconnect { return Tag.Unit,false; }
-    if method == dap_types::Terminate { return Tag.Unit,false; }
-    if method == dap_types::ConfigurationDone { return Tag.Unit,false; }
-    if method == dap_types::SetBreakpoints { return Tag.SetBreakpointsResponse,false; }
-    if method == dap_types::Continue { return Tag.ContinueResponse,false; }
-    if method == dap_types::StackTrace { return Tag.StackTraceResponse,false; }
-    if method == dap_types::Threads { return Tag.ThreadsResponse,false; }
-    if method == dap_types::Scopes { return Tag.ScopesResponse,false; }
-    if method == dap_types::Variables { return Tag.VariablesResponse,false; }
-    if method == dap_types::StepIn { return Tag.Unit,false; }
-    if method == dap_types::StepOut { return Tag.Unit,false; }
-    if method == dap_types::Next { return Tag.Unit,false; }
-    if method == dap_types::Pause { return Tag.Unit,false; }
-    if method == dap_types::Evaluate { return Tag.EvaluateResponse,false; }
-    if method == dap_types::SetExceptionBreakpoints { return Tag.SetExceptionBreakpointsResponse,false; }
-    if method == dap_types::RunInTerminal { return Tag.RunInTerminalResponse,false; }
-    if method == dap_types::StartDebugging { return Tag.Unit,false; }
-    return Tag.Unknown,false;
+fn response_type(method: const u8[:]) -> Tag, bool {
+    if method == dap_types::Initialize { return Tag.DebuggerCapabilities, false; }
+    if method == dap_types::Launch { return Tag.Unit, false; }
+    if method == dap_types::Attach { return Tag.Unit, false; }
+    if method == dap_types::Restart { return Tag.Unit, false; }
+    if method == dap_types::Disconnect { return Tag.Unit, false; }
+    if method == dap_types::Terminate { return Tag.Unit, false; }
+    if method == dap_types::ConfigurationDone { return Tag.Unit, false; }
+    if method == dap_types::SetBreakpoints { return Tag.SetBreakpointsResponse, false; }
+    if method == dap_types::Continue { return Tag.ContinueResponse, false; }
+    if method == dap_types::StackTrace { return Tag.StackTraceResponse, false; }
+    if method == dap_types::Threads { return Tag.ThreadsResponse, false; }
+    if method == dap_types::Scopes { return Tag.ScopesResponse, false; }
+    if method == dap_types::Variables { return Tag.VariablesResponse, false; }
+    if method == dap_types::StepIn { return Tag.Unit, false; }
+    if method == dap_types::StepOut { return Tag.Unit, false; }
+    if method == dap_types::Next { return Tag.Unit, false; }
+    if method == dap_types::Pause { return Tag.Unit, false; }
+    if method == dap_types::Evaluate { return Tag.EvaluateResponse, false; }
+    if method == dap_types::SetExceptionBreakpoints { return Tag.SetExceptionBreakpointsResponse, false; }
+    if method == dap_types::RunInTerminal { return Tag.RunInTerminalResponse, false; }
+    if method == dap_types::StartDebugging { return Tag.Unit, false; }
+    return Tag.Unknown, false;
 }

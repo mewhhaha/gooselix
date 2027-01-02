@@ -186,10 +186,10 @@ fn adjust(text: const u8[:], delta: i64) {
 }
 
 fn update(old: const u8[:], text: const u8[:], edits: const diff::Change[:] = []) {
-    edited_windows(old,text,edits) { removed, inserted =>
+    edited_windows(old, text, edits) { removed, inserted =>
         if removed != inserted {
-            adjust(removed,-1);
-            adjust(inserted,1);
+            adjust(removed, -1);
+            adjust(inserted, 1);
         }
     };
 }
@@ -201,7 +201,7 @@ fn update(old: const u8[:], text: const u8[:], edits: const diff::Change[:] = []
 fn can_refine(query: const u8[:]) -> bool {
     if generation != cached_generation { return false; }
     if query == cached_pattern { return true; }
-    if !starts_with(query,cached_pattern) { return false; }
+    if !starts_with(query, cached_pattern) { return false; }
     for ch in query {
         if ch >= 128 || !hx::char_is_word(ch) { return false; }
     }
@@ -210,21 +210,21 @@ fn can_refine(query: const u8[:]) -> bool {
 
 fn candidates<F>(query: const u8[:], cancel_fd: i64 = -1) {
     var matcher = fuzzy::Matcher {};
-    fuzzy::parse(matcher,query,false,false);
+    fuzzy::parse(matcher, query, false, false);
     let refine = can_refine(query);
     let size = if refine { cached_matches.len } else { occurrences.len };
     var next: u32[>..] = [];
     var bytes = 0;
     for n in size {
-        if cancel_fd >= 0 && (n & 4095) == 0 && unix::hx_poll(cancel_fd,-1,1,0) > 0 { return; }
+        if cancel_fd >= 0 && (n & 4095) == 0 && unix::hx_poll(cancel_fd, -1, 1, 0) > 0 { return; }
         let i = if refine { cached_matches[n] as i64 } else { n };
         if occurrences[i] == 0 { continue; }
         let word = label(i);
-        let score = fuzzy::score(matcher,word);
+        let score = fuzzy::score(matcher, word);
         if score < 0 { continue; }
         bytes += word.len+16;
         if bytes <= 2097152 && next.len <= 32768 { next.push(i as u32); }
-        F(i,score);
+        F(i, score);
     }
     if bytes <= 2097152 && next.len <= 32768 {
         cached_pattern.clear();
@@ -239,11 +239,11 @@ fn tie(a: i64, b: i64) -> bool {
     // The Rust hash map randomizes equal scores. Keep tied labels stable
     // in the editor, using frequency then byte order for repeatable menus.
     if occurrences[a] != occurrences[b] { return occurrences[a] > occurrences[b]; }
-    alphabetic(label(a),label(b))
+    alphabetic(label(a), label(b))
 }
 
 fn alphabetic(left: const u8[:], right: const u8[:]) -> bool {
-    for i in min(left.len,right.len) {
+    for i in min(left.len, right.len) {
         if left[i] != right[i] { return left[i] < right[i]; }
     }
     left.len < right.len
@@ -254,12 +254,12 @@ fn alphabetic(left: const u8[:], right: const u8[:]) -> bool {
 fn matches<F>(query: const u8[:]) {
     var ids: u32[>..] = [];
     var scores: u16[>..] = [];
-    scores.resize(occurrences.len,0);
+    scores.resize(occurrences.len, 0);
     candidates(query) { id, score =>
         ids.push(id as u32);
         scores[id] = score as u16;
     };
-    sort(ids) { a, b => if scores[a] != scores[b] { scores[a] < scores[b] } else { tie(a,b) } };
+    sort(ids) { a, b => if scores[a] != scores[b] { scores[a] < scores[b] } else { tie(a, b) } };
     for id in ids { F(label(id)); }
 }
 
@@ -272,7 +272,7 @@ let PAGE: i64 = 65536;
 fn precedes(a: Candidate, b: Candidate) -> bool {
     if a.score != b.score { return a.score > b.score; }
     if a.provider_score != b.provider_score { return a.provider_score < b.provider_score; }
-    tie(a.slot,b.slot)
+    tie(a.slot, b.slot)
 }
 
 // A bounded heap keeps the worst visible entry at the root. When a
@@ -284,19 +284,19 @@ fn offer(entries: Candidate[>..]&, item: Candidate) {
         entries.push(item);
         while index > 0 {
             let parent = (index-1)/2;
-            if !precedes(entries[parent],item) { break; }
+            if !precedes(entries[parent], item) { break; }
             entries[index] = entries[parent];
             index = parent;
         }
         entries[index] = item;
         return;
     }
-    if !precedes(item,entries[0]) { return; }
+    if !precedes(item, entries[0]) { return; }
     var index = 0;
     while index*2+1 < PAGE {
         var child = index*2+1;
-        if child+1 < PAGE && precedes(entries[child],entries[child+1]) { child++; }
-        if !precedes(item,entries[child]) { break; }
+        if child+1 < PAGE && precedes(entries[child], entries[child+1]) { child++; }
+        if !precedes(item, entries[child]) { break; }
         entries[index] = entries[child];
         index = child;
     }
@@ -308,20 +308,20 @@ fn offer(entries: Candidate[>..]&, item: Candidate) {
 fn ranked<F>(query: const u8[:], divisor: i64, cancel_fd: i64 = -1) {
     var entries: Candidate[>..] = [];
     var matcher = fuzzy::Matcher {};
-    completion::prepare_filter(matcher,query);
-    candidates(query,cancel_fd) { id, raw =>
+    completion::prepare_filter(matcher, query);
+    candidates(query, cancel_fd) { id, raw =>
         let value = label(id);
         if value != query {
-            let score = completion::filter_score(matcher,value);
+            let score = completion::filter_score(matcher, value);
             if score >= 0 {
-                offer(entries,Candidate {id,score/divisor,raw});
+                offer(entries, Candidate {id, score/divisor, raw});
             }
         }
     };
-    sort(entries) { a, b => precedes(a,b) };
+    sort(entries) { a, b => precedes(a, b) };
     for item in entries { F(item); }
 }
 
 fn suggestions<F>(query: const u8[:], divisor: i64, cancel_fd: i64 = -1) {
-    ranked(query,divisor,cancel_fd) { item => F(label(item.slot)); };
+    ranked(query, divisor, cancel_fd) { item => F(label(item.slot)); };
 }

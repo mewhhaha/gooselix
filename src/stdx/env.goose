@@ -67,6 +67,6 @@ fn expand_variables(text: const u8[:], out: u8[>..]&) {
 
 fn expand(source: const u8[:], out: u8[>..]&) {
     var raw: u8[>..] = [];
-    expand_tilde(source,raw);
-    expand_variables(raw,out);
+    expand_tilde(source, raw);
+    expand_variables(raw, out);
 }

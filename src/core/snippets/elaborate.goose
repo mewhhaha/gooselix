@@ -24,7 +24,7 @@ fn compile_pattern(source: const u8[:], elem: Element, re: hxre::Program&) -> bo
 
 // A transform with an invalid pattern defines nothing, so that the next
 // occurrence of the same tabstop takes its place.
-fn define(source: const u8[:], elements: const Element[:], defs: dictionary<i64,i64>&, at: i64) {
+fn define(source: const u8[:], elements: const Element[:], defs: dictionary<i64, i64>&, at: i64) {
     let id = elements[at].id;
     let first .= defs.get_or_insert(id, at);
     if first == at || elements[first].kind != Kind.Transform { return; }
@@ -33,7 +33,7 @@ fn define(source: const u8[:], elements: const Element[:], defs: dictionary<i64,
 }
 
 fn elaborate(source: const u8[:], elements: Element[>..]&) {
-    var defs = dictionary<i64,i64> {};
+    var defs = dictionary<i64, i64> {};
     var final = false;
     // Helix elaborates the children of a placeholder before registering
     // that placeholder. The first definition wins, including a plain $1.

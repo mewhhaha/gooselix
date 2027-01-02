@@ -42,7 +42,7 @@ fn open_tutor(e: Editor&, reason: u8[>..]&) -> bool {
     let doc .= e.docs[e.doc];
     doc.path.clear();
     doc.workspace = workspace;
-    doc.last_disk = path::Metadata { mtime:time_ns(), .. };
+    doc.last_disk = path::Metadata { mtime: time_ns(), .. };
     doc.readonly = false;
     e.synced_doc = -1;
     e.hidden_changed = true;

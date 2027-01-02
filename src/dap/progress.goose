@@ -21,13 +21,13 @@ var progress_pool = slice_pool<ProgressState> {};
 var progress_bytes = slice_pool<u8> {};
 
 fn reset_progress(tasks: svc_pool::Span&) {
-    for &task in svc_pool::view(progress_pool,tasks) { svc_pool::release(progress_bytes,task.bytes); }
-    svc_pool::release(progress_pool,tasks);
+    for &task in svc_pool::view(progress_pool, tasks) { svc_pool::release(progress_bytes, task.bytes); }
+    svc_pool::release(progress_pool, tasks);
 }
 
 fn progress_index(tasks: svc_pool::Span, id: const u8[:]) -> i64 {
-    for task,i in svc_pool::view(progress_pool,tasks) {
-        if task.title == id.len && svc_pool::view(progress_bytes,task.bytes)[..task.title] == id { return i; }
+    for task, i in svc_pool::view(progress_pool, tasks) {
+        if task.title == id.len && svc_pool::view(progress_bytes, task.bytes)[..task.title] == id { return i; }
     }
     -1
 }
@@ -41,35 +41,35 @@ struct ProgressEvent {
 }
 
 fn progress_status(task: ProgressState, end: bool, e: ProgressEvent, out: u8[>..]&, limit: i64) {
-    let content = svc_pool::view(progress_bytes,task.bytes);
+    let content = svc_pool::view(progress_bytes, task.bytes);
     let message = if end && e.present { e.message } else { content[task.message..] };
     if task.message-task.title+message.len+24 > limit { return; }
-    format(out,"Debug: ",content[task.title..task.message]);
-    if task.present || (end && e.present) { format(out," - ",message); }
+    format(out, "Debug: ", content[task.title..task.message]);
+    if task.present || (end && e.present) { format(out, " - ", message); }
     else if end { out.append(" finished"); }
-    if !end && task.percentage >= 0 { format(out," (",task.percentage,"%)"); }
+    if !end && task.percentage >= 0 { format(out, " (", task.percentage, "%)"); }
 }
 
 fn update_progress(tasks: svc_pool::Span&, name: const u8[:], body: json::WireNode?,
                    out: u8[>..]&, limit: i64) {
     let start = name == msg::ProgressStart;
     let end = name == msg::ProgressEnd;
-    let message,present = json::as_string(json::member(body,"message"));
+    let message, present = json::as_string(json::member(body, "message"));
     let e = ProgressEvent {
-        id:rpc::string(body,"progressId"), title:rpc::string(body,"title"),
-        message:message, present:present, percentage:rpc::integer(body,"percentage",-1),
+        id: rpc::string(body, "progressId"), title: rpc::string(body, "title"),
+        message: message, present: present, percentage: rpc::integer(body, "percentage", -1),
     };
-    let i = progress_index(tasks,e.id);
+    let i = progress_index(tasks, e.id);
     if i < 0 && !start { return; }
-    var task = if i < 0 { ProgressState {} } else { svc_pool::view(progress_pool,tasks)[i] };
+    var task = if i < 0 { ProgressState {} } else { svc_pool::view(progress_pool, tasks)[i] };
     if end {
-        progress_status(task,true,e,out,limit);
-        svc_pool::release(progress_bytes,task.bytes);
-        svc_pool::view(progress_pool,tasks)[i] = svc_pool::view(progress_pool,tasks)[tasks.len-1];
+        progress_status(task, true, e, out, limit);
+        svc_pool::release(progress_bytes, task.bytes);
+        svc_pool::view(progress_pool, tasks)[i] = svc_pool::view(progress_pool, tasks)[tasks.len-1];
         tasks.len--;
         return;
     }
-    if i < 0 && !svc_pool::reserve(progress_pool,tasks,tasks.len+1,unix::document_limit()/64) { return; }
+    if i < 0 && !svc_pool::reserve(progress_pool, tasks, tasks.len+1, unix::document_limit()/64) { return; }
     if start {
         // Reusing an ID starts a fresh task, including absent fields.
         task.title = e.id.len;
@@ -78,9 +78,9 @@ fn update_progress(tasks: svc_pool::Span&, name: const u8[:], body: json::WireNo
     }
     if start || e.present {
         let size = task.message + e.message.len;
-        if !svc_pool::reserve(progress_bytes,task.bytes,size,unix::document_limit()) { return; }
+        if !svc_pool::reserve(progress_bytes, task.bytes, size, unix::document_limit()) { return; }
         task.bytes.len = size;
-        let data = svc_pool::view(progress_bytes,task.bytes);
+        let data = svc_pool::view(progress_bytes, task.bytes);
         if start {
             data[..task.title].move_from(e.id);
             data[task.title..task.message].move_from(e.title);
@@ -89,7 +89,7 @@ fn update_progress(tasks: svc_pool::Span&, name: const u8[:], body: json::WireNo
         task.present = e.present;
     }
     if e.percentage >= 0 { task.percentage = e.percentage; }
-    if i < 0 { svc_pool::push(progress_pool,tasks,task); }
-    else { svc_pool::view(progress_pool,tasks)[i] = task; }
-    progress_status(task,false,e,out,limit);
+    if i < 0 { svc_pool::push(progress_pool, tasks, task); }
+    else { svc_pool::view(progress_pool, tasks)[i] = task; }
+    progress_status(task, false, e, out, limit);
 }

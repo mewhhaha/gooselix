@@ -10,8 +10,8 @@ let MAX_DIFF_BYTES = MAX_DIFF_LINES * 128;
 fn is_too_large(text: const u8[:]) -> bool {
     if text.len > MAX_DIFF_BYTES || text.len < MAX_DIFF_LINES { return text.len > MAX_DIFF_BYTES; }
     var count = 1;
-    var at = hx::next_lf(text,0);
-    while at < text.len { count++; at = hx::next_lf(text,at + 1); }
+    var at = hx::next_lf(text, 0);
+    while at < text.len { count++; at = hx::next_lf(text, at + 1); }
     count > MAX_DIFF_LINES
 }
 

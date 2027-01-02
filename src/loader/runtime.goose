@@ -11,9 +11,9 @@ var search: Root[>..] = [];
 var initialized = false;
 
 fn installation(out: u8[>..]&) -> bool {
-    for name in ["GOOSELIX_RUNTIME","HELIX_RUNTIME"] {
+    for name in ["GOOSELIX_RUNTIME", "HELIX_RUNTIME"] {
         var dir: u8[>..] = [];
-        if env(name,dir) && dir.len > 0 { return path::canonicalize(dir,out); }
+        if env(name, dir) && dir.len > 0 { return path::canonicalize(dir, out); }
     }
     if !path::config_base(out) { return false; }
     out.append("/gooselix/runtime");
@@ -22,9 +22,9 @@ fn installation(out: u8[>..]&) -> bool {
 
 fn add_root(parent: const u8[:], child: const u8[:] = "") {
     var full: u8[>..] = [];
-    path::join(parent,child,full);
+    path::join(parent, child, full);
     var resolved: u8[>..] = [];
-    if !path::canonicalize(full,resolved) || resolved.len >= 4096 { return; }
+    if !path::canonicalize(full, resolved) || resolved.len >= 4096 { return; }
     for &entry in search { if entry.path == resolved { return; } }
     var dir = Root {};
     dir.path.append(resolved);
@@ -33,7 +33,7 @@ fn add_root(parent: const u8[:], child: const u8[:] = "") {
 
 fn environment_root(key: const u8[:]) {
     var dir: u8[>..] = [];
-    if env(key,dir) && dir.len > 0 { add_root(dir); }
+    if env(key, dir) && dir.len > 0 { add_root(dir); }
 }
 
 fn roots() -> const Root[:] {
@@ -42,13 +42,13 @@ fn roots() -> const Root[:] {
         environment_root("GOOSELIX_RUNTIME");
         var config: u8[>..] = [];
         if path::config_base(config) {
-            add_root(config,"gooselix/runtime");
-            add_root(config,"helix/runtime");
+            add_root(config, "gooselix/runtime");
+            add_root(config, "helix/runtime");
         }
         environment_root("HELIX_RUNTIME");
         var executable: u8[4096] = [0;4096];
-        let n = unix::hx_readlink("/proc/self/exe",executable[..]);
-        if n > 0 && n < executable.len { add_root(path::parent(executable[..n]),"runtime"); }
+        let n = unix::hx_readlink("/proc/self/exe", executable[..]);
+        if n > 0 && n < executable.len { add_root(path::parent(executable[..n]), "runtime"); }
     }
     search
 }
@@ -56,7 +56,7 @@ fn roots() -> const Root[:] {
 fn locate(relative: const u8[:], out: u8[>..]&) -> bool {
     let at = out.len;
     for &root in roots() {
-        path::join(root.path,relative,out);
+        path::join(root.path, relative, out);
         if path::metadata(out[at..]).exists { return true; }
         out.pop_n(out.len-at);
     }

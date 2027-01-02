@@ -154,7 +154,7 @@ fn score_rows(matcher: fuzzy::Matcher&, choices: const u8[:], at: i64, row: i64,
         let end, possible = fuzzy::next_row(matcher, choices, start);
         let score = if possible { fuzzy::score(matcher, choices[start..end], false, true) } else { -1 };
         if score >= 0 {
-            matches.push(Match { idx:idx, start:start, end:end, score:score, length:matcher.length });
+            matches.push(Match { idx: idx, start: start, end: end, score: score, length: matcher.length });
         }
         idx += 1;
         start = end + 1;

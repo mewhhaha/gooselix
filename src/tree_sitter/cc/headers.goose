@@ -13,8 +13,8 @@ fn section(all: const u8[:], name: const u8[:]) -> const u8[:], bool {
     var rest = all;
     while rest.len > 0 {
         // Each section starts right after an @.
-        let line = find(rest,"\n");
-        let next = find(rest,"\n@");
+        let line = find(rest, "\n");
+        let next = find(rest, "\n@");
         let body = if next < 0 { rest[line+1..] } else { rest[line+1..next+1] };
         if rest[1..line] == name { return body, true; }
         if next < 0 { break; }
@@ -24,11 +24,11 @@ fn section(all: const u8[:], name: const u8[:]) -> const u8[:], bool {
 }
 
 fn is_cplusplus_header(name: const u8[:]) -> bool {
-    for header in split(CPLUSPLUS_HEADERS,' ') { if header.len > 0 && header == name { return true; } }
+    for header in split(CPLUSPLUS_HEADERS, ' ') { if header.len > 0 && header == name { return true; } }
     false
 }
 
 fn system_header(name: const u8[:]) -> const u8[:], bool {
-    let text, known = section(HEADERS,name);
+    let text, known = section(HEADERS, name);
     return text, known;
 }

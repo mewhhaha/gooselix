@@ -208,10 +208,10 @@ fn invalidate_stop() {
     invalidate();
 }
 
-fn thread_state(thread: i64) -> const u8[:] { lookup_thread(current_adapter,thread) }
+fn thread_state(thread: i64) -> const u8[:] { lookup_thread(current_adapter, thread) }
 
 fn remember_thread(thread: i64, reason: i64) {
-    record_thread(current_adapter,session().thread_states,thread,reason);
+    record_thread(current_adapter, session().thread_states, thread, reason);
 }
 
 fn selected_thread(thread: i64) -> bool { session().has_thread && session().thread == thread }
@@ -280,7 +280,7 @@ fn reset() {
     session().can_restart = false;
     svc_pool::release(svc_pool::byte_pool, session().exceptions);
     session().has_thread = false;
-    reset_threads(current_adapter,session().thread_states);
+    reset_threads(current_adapter, session().thread_states);
     reset_progress(session().progress);
     session().pending_configuration = 0;
     session().configured_notice = false;
@@ -312,7 +312,7 @@ fn begin_shutdown(batch: rpc::Closing[>..]&) {
         bind_adapter(adapters.len - index - 1);
         if !running() { continue; }
         release_launcher();
-        batch.push(rpc::Closing { wire:wire(), launcher:session().launcher, .. });
+        batch.push(rpc::Closing { wire: wire(), launcher: session().launcher, .. });
         session().launcher = 0;
     }
     release_terminals();
@@ -516,7 +516,7 @@ fn resume() {
     // Selecting a thread of a running target loads its stack again.
     if session().stage == Stage.Running && !session().has_thread { return; }
     session().stage = Stage.Running;
-    if session().has_thread { remember_thread(session().thread,RUNNING); }
+    if session().has_thread { remember_thread(session().thread, RUNNING); }
     session().has_thread = false;
     clear_stack();
 }
@@ -566,7 +566,7 @@ fn begin_stop(thread: i64, all_stopped: bool = false, reason: const u8[:] = "unk
     clear_stack();
     session().stage = Stage.Paused;
     session().stop_reason = stop_reason(reason);
-    if present { remember_thread(thread,session().stop_reason); }
+    if present { remember_thread(thread, session().stop_reason); }
     if session().has_thread { stack_trace(session().thread); }
     if all_stopped { let _ = guarded(msg::Threads, "{}", 3); }
 }

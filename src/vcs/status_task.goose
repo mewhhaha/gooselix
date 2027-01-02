@@ -37,7 +37,7 @@ fn append_row(c: FileChange, out: u8[>..]&) -> bool {
     if c.path.len+c.from.len+c.via.len+5 > unix::document_limit()-out.len { return false; }
     out.push(change_code(c.staged));
     out.push(change_code(c.unstaged));
-    for name in [c.path,c.from,c.via] { out.append(name); out.push(0); }
+    for name in [c.path, c.from, c.via] { out.append(name); out.push(0); }
     true
 }
 
@@ -50,10 +50,10 @@ let PACKET = 32768;
 fn send_part(fd: i64, part: u8, data: const u8[:]) -> bool {
     var at = 0;
     while at < data.len {
-        let end = min(at+PACKET-1,data.len);
+        let end = min(at+PACKET-1, data.len);
         var packet: u8[>..] = [part];
         packet.append(data[at..end]);
-        if !unix::send_packet(fd,packet) { return false; }
+        if !unix::send_packet(fd, packet) { return false; }
         at = end;
     }
     true
@@ -64,14 +64,14 @@ fn send_status(fd: i64, cwd: const u8[:], trusted: bool) -> bool {
     var root: u8[>..] = [];
     var failure: u8[>..] = [];
     var room = true;
-    let found = for_each_changed_file(cwd,trusted,root,failure) { change => room = append_row(change,rows); room };
+    let found = for_each_changed_file(cwd, trusted, root, failure) { change => room = append_row(change, rows); room };
     if !found { failure.append(NO_PROVIDER); }
-    room && send_part(fd,ROOT,root) && send_part(fd,ROWS,rows) && send_part(fd,FAILURE,failure)
+    room && send_part(fd, ROOT, root) && send_part(fd, ROWS, rows) && send_part(fd, FAILURE, failure)
 }
 
 fn next_field(data: const u8[:], at: i64&) -> const u8[:] {
     let start = at;
-    at += find(data[at..],"\x00")+1;
+    at += find(data[at..], "\x00")+1;
     data[start..at-1]
 }
 
@@ -81,9 +81,9 @@ fn status_rows<F>(data: const u8[:]) {
         let staged = code_change(data[at]);
         let unstaged = code_change(data[at+1]);
         at += 2;
-        let path = next_field(data,at);
-        let from = next_field(data,at);
-        let via = next_field(data,at);
+        let path = next_field(data, at);
+        let from = next_field(data, at);
+        let via = next_field(data, at);
         if !F(FileChange { path, from, via, staged, unstaged }) { return; }
     }
 }
@@ -96,7 +96,7 @@ fn start_status(task: StatusTask&, cwd: const u8[:], trusted: bool) {
     if pid == 0 {
         let _ = unix::hx_lead_group();
         let _ = unix::hx_reader_isolate(fd[0]);
-        let ok = send_status(fd[0],cwd,trusted);
+        let ok = send_status(fd[0], cwd, trusted);
         unix::hx_writer_exit(if ok { 0 } else { 1 });
         abort("status worker did not exit");
     }
@@ -107,7 +107,7 @@ fn start_status(task: StatusTask&, cwd: const u8[:], trusted: bool) {
 fn stop_status(task: StatusTask&) {
     if task.fd >= 0 { let _ = unix::hx_close(task.fd); }
     // Filter commands belong to the group of the worker.
-    if task.pid > 0 { retire_child(task.pid,true); }
+    if task.pid > 0 { retire_child(task.pid, true); }
     task.pid = -1;
     task.fd = -1;
 }
@@ -128,11 +128,11 @@ fn collect_status(task: StatusTask&, wait: bool = false) -> bool {
     var budget = 8;
     while task.pid > 0 && (wait || budget > 0) {
         budget--;
-        let n = unix::hx_receive(packet[..],task.fd);
+        let n = unix::hx_receive(packet[..], task.fd);
         if n == -4 { continue; }
         if n == -11 {
             if !wait { return false; }
-            let _ = unix::hx_poll(task.fd,-1,1,25);
+            let _ = unix::hx_poll(task.fd, -1, 1, 25);
             continue;
         }
         if n > 0 && n <= unix::document_limit()-task.rows.len {
@@ -142,7 +142,7 @@ fn collect_status(task: StatusTask&, wait: bool = false) -> bool {
             continue;
         }
         if n == 0 {
-            let code = unix::wait_child(task.pid,wait);
+            let code = unix::wait_child(task.pid, wait);
             if code == -11 { return false; }
             task.valid = code == 0;
             task.pid = -1;

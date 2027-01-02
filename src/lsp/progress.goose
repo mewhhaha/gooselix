@@ -80,9 +80,9 @@ fn spinner_ms(file: const u8[:]) -> i64 {
 // Only workDoneProgress/create starts a spinner. A concurrent token keeps
 // the same start time even after the first token finishes.
 fn create_progress(provider: i64, params: json::WireNode?) -> bool {
-    let token,valid = lsp::progress_token(params,true);
+    let token, valid = lsp::progress_token(params, true);
     if !valid { return false; }
-    let index = work_index(provider,token,true);
+    let index = work_index(provider, token, true);
     if index < 0 { return true; }
     progress[index].begun = false;
     svc_pool::release(work_bytes, progress[index].title);
@@ -119,9 +119,9 @@ fn progress_status(client: const lsp::Client&, index: i64, message: const u8[:],
 
 fn work_done(client: lsp::Client&, params: json::WireNode?) {
     if prompting { return; }
-    let token,valid = lsp::progress_token(params,false);
+    let token, valid = lsp::progress_token(params, false);
     if !valid { return; }
-    let value,kind = lsp::progress_value(params);
+    let value, kind = lsp::progress_value(params);
     guard value else { return; }
     let index = work_index(client.id, token, kind == "begin");
     if kind == "begin" && index >= 0 {

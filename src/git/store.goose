@@ -93,12 +93,12 @@ fn add_text(repo: Repo&, a: const u8[:], b: const u8[:]) -> Span {
     let start = repo.text.len;
     repo.text.append(a);
     repo.text.append(b);
-    Span { start:start, end:repo.text.len }
+    Span { start: start, end: repo.text.len }
 }
 
 // The longest object that may be read into memory.
 fn size_limit(repo: Repo&) -> i64 {
-    if repo.object_limit > 0 { min(repo.object_limit,unix::document_limit()) } else { unix::document_limit() }
+    if repo.object_limit > 0 { min(repo.object_limit, unix::document_limit()) } else { unix::document_limit() }
 }
 
 let OPEN_FILES = 128;
@@ -115,11 +115,11 @@ fn close_file(repo: Repo&, file: StoreFile&) {
 fn close_oldest(repo: Repo&) {
     var oldest = repo.clock+1;
     for &index in repo.indexes {
-        if index.file.fd >= 0 && index.format != IndexFormat.Multi { oldest = min(oldest,index.file.used); }
+        if index.file.fd >= 0 && index.format != IndexFormat.Multi { oldest = min(oldest, index.file.used); }
     }
-    for &pack in repo.packs { if pack.fd >= 0 { oldest = min(oldest,pack.used); } }
-    for &index in repo.indexes { if index.file.used == oldest { close_file(repo,index.file); } }
-    for &pack in repo.packs { if pack.used == oldest { close_file(repo,pack); } }
+    for &pack in repo.packs { if pack.fd >= 0 { oldest = min(oldest, pack.used); } }
+    for &index in repo.indexes { if index.file.used == oldest { close_file(repo, index.file); } }
+    for &pack in repo.packs { if pack.used == oldest { close_file(repo, pack); } }
 }
 
 fn use_file(repo: Repo&, file: StoreFile&) -> bool {
@@ -127,7 +127,7 @@ fn use_file(repo: Repo&, file: StoreFile&) -> bool {
     file.used = repo.clock;
     if file.fd >= 0 { return true; }
     if repo.open_files == OPEN_FILES { close_oldest(repo); }
-    file.fd = unix::hx_open(in_text(repo,file.path),0x80800,0);
+    file.fd = unix::hx_open(in_text(repo, file.path), 0x80800, 0);
     if file.fd < 0 { repo.lost = true; return false; }
     repo.open_files++;
     true
@@ -137,7 +137,7 @@ fn use_file(repo: Repo&, file: StoreFile&) -> bool {
 fn read_at(fd: i64, data: u8[:], at: i64) -> bool {
     var done = 0;
     while done < data.len {
-        let n = unix::hx_pread(data[done..],fd,at+done);
+        let n = unix::hx_pread(data[done..], fd, at+done);
         if n <= 0 { return false; }
         done += n;
     }
@@ -146,8 +146,8 @@ fn read_at(fd: i64, data: u8[:], at: i64) -> bool {
 
 // Forget the packs, before a repack is read or another repository.
 fn close_packs(repo: Repo&) {
-    for &index in repo.indexes { close_file(repo,index.file); }
-    for &pack in repo.packs { close_file(repo,pack); }
+    for &index in repo.indexes { close_file(repo, index.file); }
+    for &pack in repo.packs { close_file(repo, pack); }
     repo.indexes.clear();
     repo.packs.clear();
     repo.fans.clear();

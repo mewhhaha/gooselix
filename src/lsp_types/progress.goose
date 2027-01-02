@@ -10,19 +10,19 @@ struct ProgressToken {
     numeric: bool = false,
 }
 
-fn progress_token(params: json::WireNode?, create: bool) -> ProgressToken,bool {
-    if !rpc::layout(params,if create { 1 } else { 2 }) { return ProgressToken {},false; }
-    let token .= rpc::field(params,"token",0);
-    let name,string = json::as_string(token);
-    if string { return ProgressToken { name:name, .. },true; }
-    let id,numeric = json::as_i64(token);
-    return ProgressToken { number:id,numeric:true, .. },numeric && id >= -2147483648 && id <= 2147483647;
+fn progress_token(params: json::WireNode?, create: bool) -> ProgressToken, bool {
+    if !rpc::layout(params, if create { 1 } else { 2 }) { return ProgressToken {}, false; }
+    let token .= rpc::field(params, "token", 0);
+    let name, string = json::as_string(token);
+    if string { return ProgressToken { name: name, .. }, true; }
+    let id, numeric = json::as_i64(token);
+    return ProgressToken { number: id, numeric: true, .. }, numeric && id >= -2147483648 && id <= 2147483647;
 }
 
 // Internally tagged Serde enums also accept a numeric variant index.
 fn progress_kind(value: json::WireNode?) -> const u8[:] {
-    let tag .= json::member(value,"kind");
-    let number,numeric = json::as_i64(tag);
+    let tag .= json::member(value, "kind");
+    let number, numeric = json::as_i64(tag);
     if numeric {
         if number == 0 { return "begin"; }
         if number == 1 { return "report"; }
@@ -34,24 +34,24 @@ fn progress_kind(value: json::WireNode?) -> const u8[:] {
 
 // Validate the whole tagged variant before mutating the progress map.
 // An end notification only consumes the optional message. Extra fields are ignored.
-fn progress_value(params: json::WireNode?) -> json::WireNode?,const u8[:] {
-    let value .= rpc::field(params,"value",1);
+fn progress_value(params: json::WireNode?) -> json::WireNode?, const u8[:] {
+    let value .= rpc::field(params, "value", 1);
     let kind = progress_kind(value);
-    let message .= json::member(value,"message");
-    let _,text = json::as_string(message);
-    if !text && rpc::nonnull(message) { return null,""; }
-    if kind == "end" { return value,kind; }
+    let message .= json::member(value, "message");
+    let _, text = json::as_string(message);
+    if !text && rpc::nonnull(message) { return null, ""; }
+    if kind == "end" { return value, kind; }
     if kind == "begin" {
-        let _,title = json::as_string(json::member(value,"title"));
-        if !title { return null,""; }
-    } else if kind != "report" { return null,""; }
-    let cancel .= json::member(value,"cancellable");
-    let _,boolean = json::as_bool(cancel);
-    if !boolean && rpc::nonnull(cancel) { return null,""; }
-    let percentage .= json::member(value,"percentage");
+        let _, title = json::as_string(json::member(value, "title"));
+        if !title { return null, ""; }
+    } else if kind != "report" { return null, ""; }
+    let cancel .= json::member(value, "cancellable");
+    let _, boolean = json::as_bool(cancel);
+    if !boolean && rpc::nonnull(cancel) { return null, ""; }
+    let percentage .= json::member(value, "percentage");
     if rpc::nonnull(percentage) {
-        let number,valid = json::as_i64(percentage);
-        if !valid || number < 0 || number > 4294967295 { return null,""; }
+        let number, valid = json::as_i64(percentage);
+        if !valid || number < 0 || number > 4294967295 { return null, ""; }
     }
-    return value,kind;
+    return value, kind;
 }

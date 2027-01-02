@@ -116,7 +116,7 @@ fn order(d: Diagnostics&) {
 enum Publication { Pending, Fresh, Combined, Overflow }
 root struct Merge {
     previous: i64 = 0, incoming: i64 = 0, single: bool = true, partial: i64 = -1,
-    headers: dictionary<u64,i64> = dictionary<u64,i64> {},
+    headers: dictionary<u64, i64> = dictionary<u64, i64> {},
 }
 
 fn reset(state: Merge&, combined: Diagnostics&) {

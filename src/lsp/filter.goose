@@ -72,16 +72,16 @@ fn retain_field(data: u8[>..]&, text: const u8[:], base: i64) -> CompletionSpan 
 
 fn cache_option(data: u8[>..]&, item: json::WireNode?, label: const u8[:],
                 base: i64 = 0, resolved: bool = false, raw: const u8[:] = "") -> CachedCompletion {
-    let name = retain_field(data,label,base);
-    let custom,has_filter = json::as_string(json::member(item,"filterText"));
-    let filter = if has_filter { retain_field(data,custom,base) } else { name };
-    let key,ordered = json::as_string(json::member(item,"sortText"));
-    let sort_key = if ordered { retain_field(data,key,base) } else { name };
+    let name = retain_field(data, label, base);
+    let custom, has_filter = json::as_string(json::member(item, "filterText"));
+    let filter = if has_filter { retain_field(data, custom, base) } else { name };
+    let key, ordered = json::as_string(json::member(item, "sortText"));
+    let sort_key = if ordered { retain_field(data, key, base) } else { name };
     let a = data.len;
-    if raw.len > 0 { data.append(raw); } else { rpc::value(data,item); }
-    let kind = rpc::integer(item,"kind");
+    if raw.len > 0 { data.append(raw); } else { rpc::value(data, item); }
+    let kind = rpc::integer(item, "kind");
     CachedCompletion { label: name, filter: filter, sort_key: sort_key, kind: kind,
-                       preselect: rpc::boolean(item,"preselect"), style: lsp::completion_style(item, kind),
+                       preselect: rpc::boolean(item, "preselect"), style: lsp::completion_style(item, kind),
                        encoded: CompletionSpan { base+a, base+data.len }, resolved: resolved, .. }
 }
 
@@ -168,7 +168,7 @@ fn completion_payload(item: Item, preview: i64 = -1) -> const u8[:] {
     if item.completion_queue >= completion_queues.len { return ""; }
     let queue .= completion_queues[item.completion_queue];
     if queue.provider != item.provider { return ""; }
-    let options = svc_pool::view(completion_items,queue.items);
+    let options = svc_pool::view(completion_items, queue.items);
     if item.completion_option < 0 || item.completion_option >= options.len { return ""; }
     let current = options[item.completion_option].encoded;
     if preview < 0 { return cached_field(queue, current); }
@@ -408,7 +408,7 @@ fn cache_response(queue: CompletionQueue&, source: Response, cursor: i64) -> boo
     var item .= rpc::first(list);
     while item {
         if !lsp::completion_item(item) { items.clear(); break; }
-        items.push(cache_option(data,item,rpc::string(item,"label")));
+        items.push(cache_option(data, item, rpc::string(item, "label")));
         item .= item.next;
     }
     var order = ordering::Order {};

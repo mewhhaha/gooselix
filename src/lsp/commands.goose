@@ -301,7 +301,7 @@ fn send_request(c: Connection, method: const u8[:], arg: const u8[:],
 fn refilter_completion(cursor: i64, waiting: bool = false) -> bool {
     var before: u8[>..] = [];
     before.append(filter_text);
-    if !change_filter(cursor,waiting) { return false; }
+    if !change_filter(cursor, waiting) { return false; }
     if !awaiting_completion() { completion_request = CompletionTrigger { buffer.version, focus_view, cursor, cursor }; }
     render_completions(cursor, filter_text.len > before.len);
     if menu_count() == 0 && !awaiting_local_completion() { return false; }
@@ -478,8 +478,8 @@ fn submit_rename(arg: const u8[:], cursor: i64, start: i64, end: i64) {
 fn execute(c: Connection, command: const u8[:], args: json::WireNode?) {
     if command.len == 0 { return; }
     var raw: u8[>..] = [];
-    if rpc::array(args) { rpc::value(raw,args); }
-    execute_payload(c,command,raw);
+    if rpc::array(args) { rpc::value(raw, args); }
+    execute_payload(c, command, raw);
 }
 
 fn execute_payload(c: Connection, command: const u8[:], args: const u8[:]) {
@@ -506,15 +506,15 @@ fn execute_payload(c: Connection, command: const u8[:], args: const u8[:]) {
 // is one argument, even when it is the only value in the stream.
 fn workspace_arguments(raw: const u8[:], out: u8[>..]&, err: u8[>..]&) -> bool {
     out.push('[');
-    var pos = json::skip_space(raw,0);
+    var pos = json::skip_space(raw, 0);
     var first = true;
     while pos < raw.len {
         if !first { out.push(','); }
         first = false;
-        if !rpc::stream_value(raw,pos,out,err,"'lsp-workspace-command': failed to parse arguments: ") {
+        if !rpc::stream_value(raw, pos, out, err, "'lsp-workspace-command': failed to parse arguments: ") {
             return false;
         }
-        pos = json::skip_space(raw,pos);
+        pos = json::skip_space(raw, pos);
     }
     out.push(']');
     true
@@ -523,7 +523,7 @@ fn workspace_arguments(raw: const u8[:], out: u8[>..]&, err: u8[>..]&) -> bool {
 // helix-term/src/ui/mod.rs language-server prompt completers. Keep the
 // language's provider order and let the prompt rank names against its query.
 fn prompt_name(name: const u8[:], out: u8[>..]&) {
-    if name.len > 0 { token_list::add(out,name); }
+    if name.len > 0 { token_list::add(out, name); }
 }
 
 fn prompt_names(kind: keys::Completer, out: u8[>..]&) {
@@ -550,8 +550,8 @@ fn workspace_commands(arg: const u8[:]) {
     var name: u8[>..] = [];
     var problem: u8[>..] = [];
     var pos = 0;
-    let token = cmdline::next_token(arg,pos,false,true,name,problem);
-    if token.kind == cmdline::TokenKind.Invalid { status(problem,event::Severity.Error); return; }
+    let token = cmdline::next_token(arg, pos, false, true, name, problem);
+    if token.kind == cmdline::TokenKind.Invalid { status(problem, event::Severity.Error); return; }
     let picker = token.kind == cmdline::TokenKind.End;
     if picker { begin_menu(pick::Table.WorkspaceCommands); }
     var provider = -1;
@@ -587,10 +587,10 @@ fn workspace_commands(arg: const u8[:]) {
     }
     var values: u8[>..] = [];
     if pos < arg.len && !workspace_arguments(arg[pos+1..], values, problem) {
-        status(problem,event::Severity.Error);
+        status(problem, event::Severity.Error);
         return;
     }
-    execute_payload(connections[provider],name,values);
+    execute_payload(connections[provider], name, values);
 }
 
 fn action_picker(c: Connection, items: json::WireNode?) {

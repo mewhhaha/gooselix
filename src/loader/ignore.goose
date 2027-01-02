@@ -38,14 +38,14 @@ struct Options {
 
 fn options(c: const editor::Config&, explorer: bool) -> Options {
     if explorer {
-        return Options { hidden:c.explorer_hidden, follow:c.explorer_follow_symlinks,
-                         dedup:false, parents:c.explorer_parents, ignore:c.explorer_ignore,
-                         git_ignore:c.explorer_git_ignore, git_global:c.explorer_git_global,
-                         git_exclude:c.explorer_git_exclude, depth:1, explorer:true, flatten:c.explorer_flatten_dirs, .. };
+        return Options { hidden: c.explorer_hidden, follow: c.explorer_follow_symlinks,
+                         dedup: false, parents: c.explorer_parents, ignore: c.explorer_ignore,
+                         git_ignore: c.explorer_git_ignore, git_global: c.explorer_git_global,
+                         git_exclude: c.explorer_git_exclude, depth: 1, explorer: true, flatten: c.explorer_flatten_dirs, .. };
     }
-    return Options { hidden:c.hidden, follow:c.follow_symlinks, dedup:c.deduplicate_links,
-                     parents:c.parents, ignore:c.ignore, git_ignore:c.git_ignore, git_global:c.git_global,
-                     git_exclude:c.git_exclude, depth:c.max_depth, explorer:false, flatten:false, .. };
+    return Options { hidden: c.hidden, follow: c.follow_symlinks, dedup: c.deduplicate_links,
+                     parents: c.parents, ignore: c.ignore, git_ignore: c.git_ignore, git_global: c.git_global,
+                     git_exclude: c.git_exclude, depth: c.max_depth, explorer: false, flatten: false, .. };
 }
 
 struct Rule {
@@ -99,8 +99,8 @@ fn add_pattern(r: Rules&, raw: const u8[:], base: i64, source: i64) {
     if !ok { return; }
     let first, last = glob::end_bytes(r.patterns, pattern);
     // An anchored pattern starts with the path instead of the name.
-    r.list.push(Rule { pattern:pattern, base:base, source:source, directory:directory,
-                       anchored:anchored, negate:negate, first:if anchored { 0 } else { first }, last:last });
+    r.list.push(Rule { pattern: pattern, base: base, source: source, directory: directory,
+                       anchored: anchored, negate: negate, first: if anchored { 0 } else { first }, last: last });
 }
 
 // Canonicalize every path component for WalkBuilder's symlink filter.

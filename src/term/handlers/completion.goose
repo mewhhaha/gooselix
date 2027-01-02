@@ -57,12 +57,12 @@ fn text_deleted(e: Editor&) {
 // Keys that narrow or widen the open menu instead of closing it.
 fn filters(e: const Editor&, key: const u8[:]) -> bool {
     var binding = keys::Bound {};
-    if !input_binding(e,key,binding) { return keys::printable(key) >= 0; }
-    key_command(e,key) == (keys::Command.Insert { keys::Insert.Backspace }) || deletes_forward(e,key)
+    if !input_binding(e, key, binding) { return keys::printable(key) >= 0; }
+    key_command(e, key) == (keys::Command.Insert { keys::Insert.Backspace }) || deletes_forward(e, key)
 }
 
 fn deletes_forward(e: const Editor&, key: const u8[:]) -> bool {
-    match key_command(e,key) {
+    match key_command(e, key) {
         Insert c => c.insert == (keys::Insert.Delete { keys::Deletion.NextChar }) ||
                     c.insert == (keys::Insert.Delete { keys::Deletion.NextWord }),
         _ => false,

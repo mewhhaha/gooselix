@@ -24,27 +24,27 @@ fn scalar_name(tag: Tag) -> const u8[:] {
 }
 
 fn connection_error(n: json::WireNode?, err: u8[>..]&) {
-    let text,named = json::as_string(n);
-    if named { format(err,"unknown variant \x60",text,"\x60, expected \x60launch\x60 or \x60attach\x60"); return; }
+    let text, named = json::as_string(n);
+    if named { format(err, "unknown variant \x60", text, "\x60, expected \x60launch\x60 or \x60attach\x60"); return; }
     let child .= rpc::first(n);
     guard child else {
         if rpc::object(n) { err.append("invalid value: map, expected map with a single key"); }
-        else { serde::unexpected(n,"string or map",err); }
+        else { serde::unexpected(n, "string or map", err); }
         return;
     }
-    if !rpc::object(n) { serde::unexpected(n,"string or map",err); return; }
+    if !rpc::object(n) { serde::unexpected(n, "string or map", err); return; }
     if child.next { err.append("invalid value: map, expected map with a single key"); return; }
-    if child.key == "launch" || child.key == "attach" { serde::unexpected(child,"unit",err); return; }
-    format(err,"unknown variant \x60",child.key,"\x60, expected \x60launch\x60 or \x60attach\x60");
+    if child.key == "launch" || child.key == "attach" { serde::unexpected(child, "unit", err); return; }
+    format(err, "unknown variant \x60", child.key, "\x60, expected \x60launch\x60 or \x60attach\x60");
 }
 
 fn scalar_error(tag: Tag, n: json::WireNode?, err: u8[>..]&) {
-    if tag == Tag.ConnectionType { connection_error(n,err); return; }
+    if tag == Tag.ConnectionType { connection_error(n, err); return; }
     if tag == Tag.ModuleId { err.append("data did not match any variant of untagged enum NumberOrString"); return; }
     if tag == Tag.Environment && rpc::object(n) {
         var entry .= rpc::first(n);
         while entry {
-            if !rpc::string_field(entry) { serde::unexpected(entry,"a string",err); return; }
+            if !rpc::string_field(entry) { serde::unexpected(entry, "a string", err); return; }
             entry .= entry.next;
         }
     }
@@ -53,11 +53,11 @@ fn scalar_error(tag: Tag, n: json::WireNode?, err: u8[>..]&) {
     guard n else { return; }
     var whole = false;
     match n.val { Int => { whole = true; }, UInt => { whole = true; }, _ => {}, }
-    serde::unexpected(n,scalar_name(tag),err,integral && whole);
+    serde::unexpected(n, scalar_name(tag), err, integral && whole);
 }
 
 fn length_error(tag: Tag, found: i64, count: i64, err: u8[>..]&) {
-    format(err,"invalid length ",found,", expected struct ",record_name(tag)," with ",count,
+    format(err, "invalid length ", found, ", expected struct ", record_name(tag), " with ", count,
            if count == 1 { " element" } else { " elements" });
 }
 
@@ -67,48 +67,48 @@ fn length_error(tag: Tag, found: i64, count: i64, err: u8[>..]&) {
 recursive fn explain(tag: Tag, n: json::WireNode?, err: u8[>..]&, optional: bool = false, many: bool = false) -> bool {
     if optional && !rpc::nonnull(n) { return true; }
     if many {
-        if !rpc::array(n) { serde::unexpected(n,"a sequence",err); return false; }
+        if !rpc::array(n) { serde::unexpected(n, "a sequence", err); return false; }
         var item .= rpc::first(n);
         while item {
-            if !explain(tag,item,err) { return false; }
+            if !explain(tag, item, err) { return false; }
             item .= item.next;
         }
         return true;
     }
-    let spec,record = fields(tag);
+    let spec, record = fields(tag);
     if !record {
-        if scalar(tag,n) { return true; }
-        scalar_error(tag,n,err);
+        if scalar(tag, n) { return true; }
+        scalar_error(tag, n, err);
         return false;
     }
     var child .= rpc::first(n);
     if rpc::array(n) {
         for f, i in spec {
-            guard child else { length_error(tag,i,spec.len,err); return false; }
-            if !explain(f.tag,child,err,f.presence != Presence.Required,f.many) { return false; }
+            guard child else { length_error(tag, i, spec.len, err); return false; }
+            if !explain(f.tag, child, err, f.presence != Presence.Required, f.many) { return false; }
             child .= child.next;
         }
         if !child { return true; }
         var count = spec.len;
         while child { count++; child .= child.next; }
-        format(err,"invalid length ",count,", expected fewer elements in array");
+        format(err, "invalid length ", count, ", expected fewer elements in array");
         return false;
     }
     if !rpc::object(n) {
         var name: u8[>..] = [];
-        format(name,"struct ",record_name(tag));
-        serde::unexpected(n,name,err);
+        format(name, "struct ", record_name(tag));
+        serde::unexpected(n, name, err);
         return false;
     }
     while child {
         for f in spec {
-            if f.key == child.key && !explain(f.tag,child,err,f.presence != Presence.Required,f.many) { return false; }
+            if f.key == child.key && !explain(f.tag, child, err, f.presence != Presence.Required, f.many) { return false; }
         }
         child .= child.next;
     }
     for f in spec {
-        if f.presence != Presence.Required || json::member(n,f.key) { continue; }
-        format(err,"missing field \x60",f.key,"\x60");
+        if f.presence != Presence.Required || json::member(n, f.key) { continue; }
+        format(err, "missing field \x60", f.key, "\x60");
         return false;
     }
     true
@@ -118,11 +118,11 @@ recursive fn debug_value(out: u8[>..]&, n: json::WireNode?) {
     guard n else { out.append("Null"); return; }
     match n.val {
         Null => { out.append("Null"); },
-        Bool b => { format(out,"Bool(",if b.v { "true" } else { "false" },")"); },
-        Str s => { out.append("String("); debug::quoted(out,s.s); out.push(')'); },
-        Arr => { debug_members(out,n,"Array [","]"); },
-        Obj => { debug_members(out,n,"Object {","}"); },
-        _ => { out.append("Number("); rpc::value(out,n); out.push(')'); },
+        Bool b => { format(out, "Bool(", if b.v { "true" } else { "false" }, ")"); },
+        Str s => { out.append("String("); debug::quoted(out, s.s); out.push(')'); },
+        Arr => { debug_members(out, n, "Array [", "]"); },
+        Obj => { debug_members(out, n, "Object {", "}"); },
+        _ => { out.append("Number("); rpc::value(out, n); out.push(')'); },
     }
 }
 
@@ -130,8 +130,8 @@ recursive fn debug_members(out: u8[>..]&, n: json::WireNode?, open: const u8[:],
     out.append(open);
     var child .= rpc::first(n);
     while child {
-        if rpc::object(n) { debug::quoted(out,child.key); out.append(": "); }
-        debug_value(out,child);
+        if rpc::object(n) { debug::quoted(out, child.key); out.append(": "); }
+        debug_value(out, child);
         child .= child.next;
         if child { out.append(", "); }
     }

@@ -230,7 +230,7 @@ root struct Outcomes {
 fn settle(results: Outcomes&, grammar: i64, kind: u8, text: const u8[:]) {
     let a = results.text.len;
     results.text.append(text);
-    results.list.push(Outcome { grammar:grammar, kind:kind, a:a, b:results.text.len });
+    results.list.push(Outcome { grammar: grammar, kind: kind, a: a, b: results.text.len });
 }
 
 fn work(fd: i64, action: const u8[:], source: const Source&, sources: const u8[:], dest: const u8[:]) {
@@ -275,7 +275,7 @@ fn run_parallel(action: const u8[:], plan: const Plan&, chosen: const i64[:],
             // compiler do not end the whole command.
             let pid = unix::hx_writer_start(fd[..]);
             if pid == 0 { work(fd[0], action, source, sources, dest); }
-            if pid > 0 { active.push(Job { pid:pid, fd:fd[0], grammar:i }); continue; }
+            if pid > 0 { active.push(Job { pid: pid, fd: fd[0], grammar: i }); continue; }
             var problem: u8[>..] = [];
             let kind = run_one(action, source, sources, dest, problem);
             settle(results, i, kind, problem);

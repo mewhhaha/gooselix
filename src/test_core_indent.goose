@@ -12,25 +12,25 @@ import core.syntax.transport;
 
 fn check_indent(text: const u8[:], marker: const u8[:], style: i64,
                 expected: const u8[:], newline: bool = false) {
-    var p = find(text,marker);
+    var p = find(text, marker);
     assert(p >= 0);
     if newline { p += marker.len; }
     var out: u8[>..] = [];
-    assert(hx::treesitter_indent_for_pos(text,p,style,4,newline,out));
-    if out != expected { print(marker," expected ",expected.len," got ",out.len); }
+    assert(hx::treesitter_indent_for_pos(text, p, style, 4, newline, out));
+    if out != expected { print(marker, " expected ", expected.len, " got ", out.len); }
     assert(out == expected);
 }
 
 fn check_split(text: const u8[:], marker: const u8[:], revision: i64,
                tree_sitter: const u8[:], hybrid: const u8[:]) {
-    let start = find(text,marker);
+    let start = find(text, marker);
     assert(start >= 0);
     let pos = start + marker.len;
     var out: u8[>..] = [];
-    hx::indent_for_newline(text,pos,4,4,true,out,"tree-sitter",revision);
+    hx::indent_for_newline(text, pos, 4, 4, true, out, "tree-sitter", revision);
     assert(out == tree_sitter);
     out.clear();
-    hx::indent_for_newline(text,pos,4,4,true,out,"hybrid",revision);
+    hx::indent_for_newline(text, pos, 4, 4, true, out, "hybrid", revision);
     assert(out == hybrid);
 }
 
@@ -41,21 +41,21 @@ fn compare_newlines() {
     var out: u8[>..] = [];
     read_stdin(input);
     var revision = 0;
-    for line in split(input,'\0') {
+    for line in split(input, '\0') {
         if line.len == 0 { continue; }
-        let lang,rest,_ = split_once(line,'\t');
-        let w,tail,_ = split_once(rest,'\t');
-        let points,text,_ = split_once(tail,'\t');
-        let width,ok = parse_int(w);
+        let lang, rest, _ = split_once(line, '\t');
+        let w, tail, _ = split_once(rest, '\t');
+        let points, text, _ = split_once(tail, '\t');
+        let width, ok = parse_int(w);
         assert(ok);
         ts::activate(lang);
         revision += 1;
         var tree = hx::IndentTree { revision: revision, .. };
-        for at in split(points,',') {
-            let pos,good = parse_int(at);
+        for at in split(points, ',') {
+            let pos, good = parse_int(at);
             assert(good);
-            for h in ["tree-sitter","hybrid"] {
-                hx::indent_newline_in(tree,text,pos,width,4,true,out,h);
+            for h in ["tree-sitter", "hybrid"] {
+                hx::indent_newline_in(tree, text, pos, width, 4, true, out, h);
                 out.push(0);
             }
         }
@@ -67,40 +67,40 @@ fn compare_newlines() {
 // helix-core/tests/indent.rs. The query result for existing lines is shared.
 fn compare_file(path: const u8[:]) {
     var text: u8[>..] = [];
-    assert(read_file(path,text));
+    assert(read_file(path, text));
     var tree = hx::IndentTree {};
-    assert(hx::load_indent_tree(tree,text,0,true));
-    assert(hx::query_indents(tree,text,0,text.len,-1));
+    assert(hx::load_indent_tree(tree, text, 0, true));
+    assert(hx::query_indents(tree, text, 0, text.len, -1));
     var line = 0;
     var row = 1;
     var count = 0;
     var out: u8[>..] = [];
     while line < text.len {
-        let end = hx::line_end(text,line);
-        let first = hx::skip_space(text,line,end);
+        let end = hx::line_end(text, line);
+        let first = hx::skip_space(text, line, end);
         if first < end {
-            let value = hx::containment_accounting(tree,text,first,false,4,4);
+            let value = hx::containment_accounting(tree, text, first, false, 4, 4);
             out.clear();
-            hx::render_indentation(text,value,4,4,out);
+            hx::render_indentation(text, value, 4, 4, out);
             if out != text[line..first] {
-                print(path,"\t",row,"\t",first-line,"\t",out.len,"\t",text[first..min(end,first+100)]);
+                print(path, "\t", row, "\t", first-line, "\t", out.len, "\t", text[first..min(end, first+100)]);
             }
             count += 1;
         }
-        line = hx::next_line(text,line);
+        line = hx::next_line(text, line);
         row += 1;
     }
-    print("checked\t",count);
+    print("checked\t", count);
 }
 
 // Every split is checked both with a shared command window and a
 // fresh one. Walk the other direction as well, varying widths so an
 // earlier cached level cannot survive a change of indentation style.
 fn check_shared_splits(text: const u8[:], revision: i64) {
-    var tree = hx::IndentTree { revision:revision, .. };
+    var tree = hx::IndentTree { revision: revision, .. };
     var shared: u8[>..] = [];
     var fresh: u8[>..] = [];
-    hx::index_lines(text,revision);
+    hx::index_lines(text, revision);
     for pass in 2 {
         for i in text.len+1 {
             let at = if pass == 0 { i } else { text.len-i };
@@ -108,12 +108,12 @@ fn check_shared_splits(text: const u8[:], revision: i64) {
             if at > 0 && at < text.len && text[at-1] == '\r' && text[at] == '\n' { continue; }
             let tab = if pass == 0 { 4 } else { 8 };
             let style = if pass == 0 || i%11 == 0 { 4 } else { 2 };
-            for h in ["tree-sitter","hybrid"] {
+            for h in ["tree-sitter", "hybrid"] {
                 shared.clear();
                 fresh.clear();
-                hx::indent_newline_in(tree,text,at,style,tab,true,shared,h);
-                hx::indent_for_newline(text,at,style,tab,true,fresh,h,revision);
-                if shared != fresh { print("split ",at," ",h," expected ",fresh.len," got ",shared.len); }
+                hx::indent_newline_in(tree, text, at, style, tab, true, shared, h);
+                hx::indent_for_newline(text, at, style, tab, true, fresh, h, revision);
+                if shared != fresh { print("split ", at, " ", h, " expected ", fresh.len, " got ", shared.len); }
                 assert(shared == fresh);
             }
         }
@@ -136,71 +136,71 @@ fn main() {
         return;
     }
     let code = "fn main() {\n    if f() {\n        ok();\n    }\n}\n";
-    check_indent(code,"ok()",4,"        ");
-    check_indent(code,"if ",4,"    ");
-    check_indent(code,"}\n}",4,"    ");
-    assert(hx::is_outdent_token_at(code,find(code,"}")));
-    assert(!hx::is_outdent_token_at(code,find(code,"ok()")));
+    check_indent(code, "ok()", 4, "        ");
+    check_indent(code, "if ", 4, "    ");
+    check_indent(code, "}\n}", 4, "    ");
+    assert(hx::is_outdent_token_at(code, find(code, "}")));
+    assert(!hx::is_outdent_token_at(code, find(code, "ok()")));
     let custom = "fn one() {\n  if true {\n      ok();\n  }\n}\n";
     var result: u8[>..] = [];
-    let at = find(custom,"true {")+6;
-    hx::indent_for_newline(custom,at,4,4,true,result,"simple");
+    let at = find(custom, "true {")+6;
+    hx::indent_for_newline(custom, at, 4, 4, true, result, "simple");
     assert(result == "");
-    hx::indent_for_newline(custom,at,4,4,true,result,"tree-sitter");
+    hx::indent_for_newline(custom, at, 4, 4, true, result, "tree-sitter");
     assert(result == "        ");
     result.clear();
-    hx::indent_for_newline(custom,at,4,4,true,result,"hybrid");
+    hx::indent_for_newline(custom, at, 4, 4, true, result, "hybrid");
     assert(result == "      ");
     let blank = "fn f() {\n    if true {\n\n    }\n}\n";
-    let empty = find(blank,"\n\n")+1;
+    let empty = find(blank, "\n\n")+1;
     result.clear();
-    hx::indent_for_empty_line(blank,empty,4,4,true,result,"simple",201);
+    hx::indent_for_empty_line(blank, empty, 4, 4, true, result, "simple", 201);
     assert(result == "");
-    hx::indent_for_empty_line(blank,empty,4,4,true,result,"hybrid",201);
+    hx::indent_for_empty_line(blank, empty, 4, 4, true, result, "hybrid", 201);
     assert(result == "        ");
-    check_indent(code,"if f() {",4,"        ",true);
-    check_indent("fn a() {}","fn a() {",4,"",true);
-    check_indent("fn a() {\n\tstruct X;\n}","struct",0,"\t");
+    check_indent(code, "if f() {", 4, "        ", true);
+    check_indent("fn a() {}", "fn a() {", 4, "", true);
+    check_indent("fn a() {\n\tstruct X;\n}", "struct", 0, "\t");
     // Rust macro overlap in helix-term/src/application.rs. The later
     // JSON capture overrides the enclosing token-tree injection. Deliberate
     // local misalignment distinguishes query-based and hybrid baselines.
     if ts::available("json") {
         let response = "fn main() {\n  Ok(json!(lsp::ApplyWorkspaceEditResponse {\n     applied: res.is_ok(),\n     failed_change: res\n         .err(),\n    }))\n}\n";
-        check_split(response,"Response {",1001,"    ","  ");
-        check_split(response,"is_ok(),",1001,"    ","     ");
-        check_split(response,".err(),",1001,"    ","         ");
-        check_split(response,"}))",1001,"    ","        ");
+        check_split(response, "Response {", 1001, "    ", "  ");
+        check_split(response, "is_ok(),", 1001, "    ", "     ");
+        check_split(response, ".err(),", 1001, "    ", "         ");
+        check_split(response, "}))", 1001, "    ", "        ");
     }
     // The string in commands/dap.rs is owned by rust-format-args,
     // which has no indentation query. Use the root Rust tree, even if its
     // format-args-macro parent has a query and no string parser is present.
     let adapter = "fn main() {\n    let config = doc\n        .language_config()\n        .ok_or_else(|| anyhow!(\"No debug adapter available for language\"))?;\n}\n";
-    check_split(adapter,"No debug",1002,"            ","            ");
-    check_shared_splits("fn f() {\r\n\tlet α = long_name;\r\n\tif α { call(\"abc\"); }\r\n}\r\n",1010);
+    check_split(adapter, "No debug", 1002, "            ", "            ");
+    check_shared_splits("fn f() {\r\n\tlet α = long_name;\r\n\tif α { call(\"abc\"); }\r\n}\r\n", 1010);
     ts::activate("python");
-    check_shared_splits("if x:\n    text = \"\"\"\n     raw value\n\t  next line\n    \"\"\"\n    use(text)\n",1011);
-    check_indent("print(alpha,\n      beta)","beta",4,"      ");
-    check_indent("if x:\n    txt = \"\"\"\n     raw\n    \"\"\"","raw",4,"     ");
+    check_shared_splits("if x:\n    text = \"\"\"\n     raw value\n\t  next line\n    \"\"\"\n    use(text)\n", 1011);
+    check_indent("print(alpha,\n      beta)", "beta", 4, "      ");
+    check_indent("if x:\n    txt = \"\"\"\n     raw\n    \"\"\"", "raw", 4, "     ");
     let body = "if x:\n    txt = \"\"\"\n     raw\n    \"\"\"";
-    assert(hx::is_opaque_interior(body,find(body,"raw")));
-    assert(!hx::is_opaque_interior(body,find(body,"txt")));
+    assert(hx::is_opaque_interior(body, find(body, "raw")));
+    assert(!hx::is_opaque_interior(body, find(body, "txt")));
     ts::activate("html");
-    check_shared_splits("<div>\n  <script>\n    function f() {\n      return value;\n    }\n  </script>\n</div>",1012);
+    check_shared_splits("<div>\n  <script>\n    function f() {\n      return value;\n    }\n  </script>\n</div>", 1012);
     let comment = "<script>\n  // test\n</script>";
-    assert(hx::continued_line_comment_token(comment,9,"",true) == "//");
-    assert(hx::continued_line_comment_token(comment,9,"",false) == "");
+    assert(hx::continued_line_comment_token(comment, 9, "", true) == "//");
+    assert(hx::continued_line_comment_token(comment, 9, "", false) == "");
     var t = hx::Transaction {};
-    hx::insert_newline(comment,[hx::point(18)],"\n",2,4,true,"",hx::DEFAULT_PAIRS,t,"hybrid",true);
+    hx::insert_newline(comment, [hx::point(18)], "\n", 2, 4, true, "", hx::DEFAULT_PAIRS, t, "hybrid", true);
     assert(t.data == "\n  // ");
-    check_indent("  <script>let x = 1;</script>","let",2,"  ");
-    check_indent("<script>\n\n  function f() {\n    function g() {\n\n      run();\n    }\n  }\n</script>","run",2,"      ");
-    check_indent("<script>\n  first();\n</script><script>\n\n    second();\n</script>","second",2,"    ");
+    check_indent("  <script>let x = 1;</script>", "let", 2, "  ");
+    check_indent("<script>\n\n  function f() {\n    function g() {\n\n      run();\n    }\n  }\n</script>", "run", 2, "      ");
+    check_indent("<script>\n  first();\n</script><script>\n\n    second();\n</script>", "second", 2, "    ");
     // At an injection boundary the previous line can belong to another
     // language. Recompute the hybrid baseline in that line's own layer.
     if ts::available("css") {
         let style = "<html>\n  <head>\n    <style>\n      a { color: red; }\n    </style>\n  </head>\n</html>\n";
         result.clear();
-        hx::indent_for_newline(style,52,2,4,true,result,"hybrid");
+        hx::indent_for_newline(style, 52, 2, 4, true, result, "hybrid");
         assert(result == "      ");
     }
     ts::shutdown();

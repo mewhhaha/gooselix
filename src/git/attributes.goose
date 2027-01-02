@@ -56,7 +56,7 @@ root struct AttributeStack {
     refreshed: i64 = 0,
     pending: Assignment[>..] = [],
     generation: i64 = 0,
-    result: Assignment[SELECTED] = [Assignment { name:0,state:State.Unspecified };SELECTED],
+    result: Assignment[SELECTED] = [Assignment { name: 0, state: State.Unspecified };SELECTED],
     common: u8[>..] = [],
     fold: bool = false,
 }
@@ -71,7 +71,7 @@ fn attribute_name(s: AttributeStack&, text: const u8[:]) -> i64 {
     }
     let start = s.words.len;
     s.words.append(text);
-    s.names.push(AttributeName { start:start,end:s.words.len,next:s.buckets[slot] });
+    s.names.push(AttributeName { start: start, end: s.words.len, next: s.buckets[slot] });
     s.buckets[slot] = s.names.len-1;
     return s.names.len-1;
 }
@@ -133,13 +133,13 @@ fn parse_assignments(s: AttributeStack&, text: const u8[:], macro: bool,
         let start = at;
         while at < text.len && whitespace_length(text[at..]) == 0 { at++; }
         var word = text[start..at];
-        let equal = index(word,'=');
+        let equal = index(word, '=');
         var name = if equal < 0 { word } else { word[..equal] };
         var state = if equal < 0 { State.Set } else { State.Value };
-        if starts_with(name,"-") { state = State.Unset; name = name[1..]; }
-        else if starts_with(name,"!") { state = State.Unspecified; name = name[1..]; }
+        if starts_with(name, "-") { state = State.Unset; name = name[1..]; }
+        else if starts_with(name, "!") { state = State.Unspecified; name = name[1..]; }
         if !valid_attribute(name) { return false; }
-        var a = Assignment { name:attribute_name(s,name),state:state,macro:macro };
+        var a = Assignment { name: attribute_name(s, name), state: state, macro: macro };
         if state == State.Value {
             a.start = words.len;
             words.append(word[equal+1..]);
@@ -147,7 +147,7 @@ fn parse_assignments(s: AttributeStack&, text: const u8[:], macro: bool,
         }
         out.push(a);
     }
-    for a in out[first..] { learn_name(s,a.name); }
+    for a in out[first..] { learn_name(s, a.name); }
     true
 }
 
@@ -156,7 +156,7 @@ fn whitespace_length(text: const u8[:]) -> i64 {
     let c = text[0];
     if c == ' ' || (c >= 9 && c <= 13) { return 1; }
     if c < 0x80 { return 0; }
-    if starts_with(text,"\xc2\x85") || starts_with(text,"\xc2\xa0") { return 2; }
+    if starts_with(text, "\xc2\x85") || starts_with(text, "\xc2\xa0") { return 2; }
     if text.len < 3 { return 0; }
     let three = text[..3];
     if three == "\xe1\x9a\x80" || three == "\xe2\x81\x9f" || three == "\xe3\x80\x80" { return 3; }
@@ -172,15 +172,15 @@ fn attribute_room(s: AttributeStack&, bytes: i64) -> bool {
 }
 
 fn add_attribute_patterns(s: AttributeStack&, text: const u8[:], dir: const u8[:], macros: bool) -> bool {
-    if !attribute_room(s,text.len+dir.len+1) { return false; }
+    if !attribute_room(s, text.len+dir.len+1) { return false; }
     let start = s.text.len;
     s.text.append(dir);
     if dir.len > 0 { s.text.push('/'); }
-    s.lists.push(PatternList { text:start,base:s.text.len,globs:s.patterns.len });
+    s.lists.push(PatternList { text: start, base: s.text.len, globs: s.patterns.len });
     var unquoted: u8[>..] = [];
     var at = bom_length(text);
     while at < text.len {
-        var line = next_line(text,at);
+        var line = next_line(text, at);
         var i = 0;
         while i < line.len && (line[i] == ' ' || line[i] == '\t' || line[i] == '\r') { i++; }
         // Only blanks leave the line alone and it then has an empty pattern.
@@ -189,24 +189,24 @@ fn add_attribute_patterns(s: AttributeStack&, text: const u8[:], dir: const u8[:
         unquoted.clear();
         var end = 0;
         if line[0] == '"' {
-            end = unquote_c(line,unquoted);
+            end = unquote_c(line, unquoted);
             if end < 0 { continue; }
         } else {
             while end < line.len && line[end] != ' ' && line[end] != '\t' && line[end] != '\r' { end++; }
             unquoted.append(line[..end]);
         }
-        if starts_with(unquoted,"[attr]") {
-            if valid_attribute(unquoted[6..]) { add_macro(s,unquoted[6..],line[end..],macros); }
+        if starts_with(unquoted, "[attr]") {
+            if valid_attribute(unquoted[6..]) { add_macro(s, unquoted[6..], line[end..], macros); }
             continue;
         }
-        let g,ok = parse_glob(unquoted);
+        let g, ok = parse_glob(unquoted);
         if !ok || g.negative { continue; }
         let first = s.assignments.len;
-        if !parse_assignments(s,line[end..],false,s.assignments,s.text) {
+        if !parse_assignments(s, line[end..], false, s.assignments, s.text) {
             s.assignments.pop_n(s.assignments.len-first);
             continue;
         }
-        s.patterns.push(AttributePattern { glob:add_glob(s.text,g,unquoted),first:first,count:s.assignments.len-first });
+        s.patterns.push(AttributePattern { glob: add_glob(s.text, g, unquoted), first: first, count: s.assignments.len-first });
     }
     true
 }
@@ -216,10 +216,10 @@ fn add_attribute_patterns(s: AttributeStack&, text: const u8[:], dir: const u8[:
 fn add_macro(s: AttributeStack&, name: const u8[:], text: const u8[:], allowed: bool) {
     if !allowed { return; }
     let first = s.macros.len;
-    if !parse_assignments(s,text,true,s.macros,s.words) { s.macros.pop_n(s.macros.len-first); return; }
-    let id = attribute_name(s,name);
-    learn_name(s,id);
-    s.names[id].defined = Macro { first:first,count:s.macros.len-first };
+    if !parse_assignments(s, text, true, s.macros, s.words) { s.macros.pop_n(s.macros.len-first); return; }
+    let id = attribute_name(s, name);
+    learn_name(s, id);
+    s.names[id].defined = Macro { first: first, count: s.macros.len-first };
 }
 
 // Like gix, notice new definitions of macros only together with a name
@@ -235,8 +235,8 @@ fn refresh_macros(s: AttributeStack&) {
 
 fn load_attribute_file(s: AttributeStack&, file: const u8[:]) -> bool {
     s.data.clear();
-    let status = read_all(file,s.data);
-    return missing_file(status) || (status == 0 && add_attribute_patterns(s,s.data,"",true));
+    let status = read_all(file, s.data);
+    return missing_file(status) || (status == 0 && add_attribute_patterns(s, s.data, "", true));
 }
 
 // Load the patterns outside the worktree. info/attributes comes later
@@ -256,15 +256,15 @@ fn open_attributes(s: AttributeStack&, c: const Config&, common_dir: const u8[:]
     s.common.clear();
     s.common.append(common_dir);
     for i in NAME_BUCKETS { s.buckets[i] = -1; }
-    for name in ["crlf","ident","filter","eol","text","working-tree-encoding","diff"] { let _ = attribute_name(s,name); }
-    s.fold = config_flag(c,"core.ignoreCase",false);
-    if !add_attribute_patterns(s,"[attr]binary -diff -merge -text","",true) { return false; }
+    for name in ["crlf", "ident", "filter", "eol", "text", "working-tree-encoding", "diff"] { let _ = attribute_name(s, name); }
+    s.fold = config_flag(c, "core.ignoreCase", false);
+    if !add_attribute_patterns(s, "[attr]binary -diff -merge -text", "", true) { return false; }
     var file: u8[>..] = [];
-    if !env("GIT_ATTR_NOSYSTEM",file) && !load_attribute_file(s,"/etc/gitattributes") { return false; }
+    if !env("GIT_ATTR_NOSYSTEM", file) && !load_attribute_file(s, "/etc/gitattributes") { return false; }
     file.clear();
-    let configured,ok = config_path(c,"core.attributesFile",file);
+    let configured, ok = config_path(c, "core.attributesFile", file);
     if !ok { return false; }
-    return !(configured || xdg_file("attributes",file)) || load_attribute_file(s,file);
+    return !(configured || xdg_file("attributes", file)) || load_attribute_file(s, file);
 }
 
 fn push_attribute_directory(s: AttributeStack&, repo: Repo&, map: const BlobMap&, dir: const u8[:]) -> bool {
@@ -275,21 +275,21 @@ fn push_attribute_directory(s: AttributeStack&, repo: Repo&, map: const BlobMap&
     if repo.has_work_dir { file.append(repo.work_dir); }
     file.push('/');
     let start = file.len;
-    path::join(dir,".gitattributes",file);
+    path::join(dir, ".gitattributes", file);
     s.data.clear();
     // Git never follows a link here. The index has the file of a bare
     // repository and of a worktree without a copy.
-    let status = if repo.has_work_dir { read_all(file,s.data,false) } else { ENOENT };
+    let status = if repo.has_work_dir { read_all(file, s.data, false) } else { ENOENT };
     if status != 0 {
         if !missing_file(status) { return false; }
         s.data.clear();
-        let mapped = find_blob(map,file[start..]);
-        if mapped >= 0 && !read_mapped(repo,map,mapped,s.data) { return false; }
+        let mapped = find_blob(map, file[start..]);
+        if mapped >= 0 && !read_mapped(repo, map, mapped, s.data) { return false; }
     }
-    if !add_attribute_patterns(s,s.data,dir,root) { return false; }
+    if !add_attribute_patterns(s, s.data, dir, root) { return false; }
     file.clear();
-    path::join(s.common,"info/attributes",file);
-    if root && !load_attribute_file(s,file) { return false; }
+    path::join(s.common, "info/attributes", file);
+    if root && !load_attribute_file(s, file) { return false; }
     // Only now, so that the next attempt fails as well if this one did.
     s.levels.push(dir.len);
     true
@@ -307,15 +307,15 @@ fn pop_attribute_directory(s: AttributeStack&) {
 }
 
 fn enter_attributes(s: AttributeStack&, repo: Repo&, map: const BlobMap&, dir: const u8[:]) -> bool {
-    if s.levels.len == 0 && !push_attribute_directory(s,repo,map,"") { return false; }
-    while s.levels.len > 1 && !path::in_tree(dir,s.dir[..s.levels[s.levels.len-1]]) { pop_attribute_directory(s); }
+    if s.levels.len == 0 && !push_attribute_directory(s, repo, map, "") { return false; }
+    while s.levels.len > 1 && !path::in_tree(dir, s.dir[..s.levels[s.levels.len-1]]) { pop_attribute_directory(s); }
     var at = s.levels[s.levels.len-1];
     while at < dir.len {
         at++;
         let start = at;
         while at < dir.len && dir[at] != '/' { at++; }
         // As in gix, a path of a damaged index does not lead out.
-        if dir[start..at] == ".." || !push_attribute_directory(s,repo,map,dir[..at]) { return false; }
+        if dir[start..at] == ".." || !push_attribute_directory(s, repo, map, dir[..at]) { return false; }
     }
     true
 }
@@ -339,22 +339,22 @@ fn fill_attributes(s: AttributeStack&, p: AttributePattern) {
 // Find the selected attributes of a path relative to the worktree. They
 // stay in result until the next call.
 fn find_attributes(s: AttributeStack&, repo: Repo&, map: const BlobMap&, file: const u8[:], directory: bool = false) -> bool {
-    let name = path::last_separator(file,'/')+1;
-    if !enter_attributes(s,repo,map,file[..max(0,name-1)]) { return false; }
+    let name = path::last_separator(file, '/')+1;
+    if !enter_attributes(s, repo, map, file[..max(0, name-1)]) { return false; }
     refresh_macros(s);
     s.generation++;
-    for i in SELECTED { s.result[i] = Assignment { name:i,state:State.Unspecified }; }
+    for i in SELECTED { s.result[i] = Assignment { name: i, state: State.Unspecified }; }
     var end = s.patterns.len;
     for n in s.lists.len {
         let list = s.lists[s.lists.len-1-n];
         let base = list.base-list.text;
         let last = end;
         end = list.globs;
-        if file.len < base || !same_name(s.text[list.text..list.base],file[..base],s.fold) { continue; }
+        if file.len < base || !same_name(s.text[list.text..list.base], file[..base], s.fold) { continue; }
         let rest = file[base..];
         for k in last-list.globs {
             let p = s.patterns[last-1-k];
-            if glob_matches(p.glob,s.text[p.glob.start..p.glob.end],rest,name-base,directory,s.fold) { fill_attributes(s,p); }
+            if glob_matches(p.glob, s.text[p.glob.start..p.glob.end], rest, name-base, directory, s.fold) { fill_attributes(s, p); }
         }
     }
     true

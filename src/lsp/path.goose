@@ -58,10 +58,10 @@ fn path_letters(text: const u8[:]) -> u32 {
 
 fn add_path(entry: const u8[:], mode: u16) {
     path_names.append(entry);
-    path_options.push(PathOption { end:path_names.len as u32, letters:path_letters(entry), mode:mode, .. });
+    path_options.push(PathOption { end: path_names.len as u32, letters: path_letters(entry), mode: mode, .. });
     var label: u8[>..] = [];
-    if entry.len > path_columns[0] { write_label(label,entry); }
-    measure_local(label,path_kind(mode),path_columns);
+    if entry.len > path_columns[0] { write_label(label, entry); }
+    measure_local(label, path_kind(mode), path_columns);
 }
 
 fn receive_paths() -> bool {
@@ -115,7 +115,7 @@ inline fn path_item(index: i64, cursor: i64) -> Item {
 }
 
 fn expand_path_variables(text: const u8[:], out: u8[>..]&) {
-    path::expand_variables(text,out);
+    path::expand_variables(text, out);
 }
 
 // Return the byte gap in the original spelling, including percent-encoded

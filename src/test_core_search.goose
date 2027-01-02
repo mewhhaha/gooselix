@@ -77,10 +77,10 @@ fn compare_scans(seed: rng&, pattern: const u8[:], p: const hxre::Program&, m: h
     from = hx::floor_char(text, from);
     // The end can lie inside of a scalar.
     to = max(from, if rand_int(seed, 4) == 0 { to } else { hx::floor_char(text, to) });
-    var it = hxre::Iter { at:from, .. };
+    var it = hxre::Iter { at: from, .. };
     // Long texts choose between the needles. Here chance does.
     if p.needles.len > 1 { it.sought = from; it.measured = true; it.needle = p.needles[rand_int(seed, p.needles.len)]; }
-    var reference = hxre::Iter { at:from, .. };
+    var reference = hxre::Iter { at: from, .. };
     let deadline = rand_int(seed, 2);
     let capture = p.groups.len > 1 && rand_int(seed, 2) == 0;
     loop {
@@ -101,7 +101,7 @@ fn compare_scans(seed: rng&, pattern: const u8[:], p: const hxre::Program&, m: h
 }
 
 fn random_scans(count: i64) {
-    var seed = rng { s:20270101 };
+    var seed = rng { s: 20270101 };
     var p = hxre::Program {};
     var plain = hxre::Program {};
     var m = hxre::Machine {};

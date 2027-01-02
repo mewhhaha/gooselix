@@ -12,7 +12,7 @@ let FORMATS: const u8[:][16] = [
 let MONTHS: const u8[:][12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
-let DAYS: const u8[:][7] = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+let DAYS: const u8[:][7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 struct DateTime {
     year: i64 = 0,
@@ -33,14 +33,14 @@ fn floor_div(a: i64, b: i64) -> i64 {
 fn days_from_date(t: DateTime) -> i64 {
     let y = if t.month <= 2 { t.year - 1 } else { t.year };
     let m = if t.month <= 2 { t.month + 9 } else { t.month - 3 };
-    let era = floor_div(y,400);
+    let era = floor_div(y, 400);
     let year = y - era * 400;
     let day = (153 * m + 2) / 5 + t.day - 1;
     return era * 146097 + year * 365 + year / 4 - year / 100 + day - 719468;
 }
 
 fn date_from_days(days: i64, t: DateTime&) {
-    let era = floor_div(days + 719468,146097);
+    let era = floor_div(days + 719468, 146097);
     let d = days + 719468 - era * 146097;
     let year = (d - d / 1460 + d / 36524 - d / 146096) / 365;
     let day = d - (year * 365 + year / 4 - year / 100);
@@ -72,10 +72,10 @@ fn parse_date(text: const u8[:], fmt: const u8[:], t: DateTime&) -> bool {
             if p + 3 > text.len { return false; }
             let name = text[p..p + 3];
             if c == 'a' {
-                for day,i in DAYS { if day == name { t.weekday = i; break; } }
+                for day, i in DAYS { if day == name { t.weekday = i; break; } }
                 if t.weekday < 0 { return false; }
             } else {
-                for month,i in MONTHS { if month == name { t.month = i + 1; break; } }
+                for month, i in MONTHS { if month == name { t.month = i + 1; break; } }
                 if t.month == 0 { return false; }
             }
             p += 3;
@@ -88,10 +88,10 @@ fn parse_date(text: const u8[:], fmt: const u8[:], t: DateTime&) -> bool {
             p += 2;
         } else if c == 'I' {
             let width = if text[p] == '1' && p + 1 < text.len && text[p + 1] != ':' { 2 } else { 1 };
-            t.hour = decimal_field(text,p,width);
+            t.hour = decimal_field(text, p, width);
             if t.hour < 1 || t.hour > 12 { return false; }
         } else if c == 'Y' || c == 'm' || c == 'd' || c == 'H' || c == 'M' || c == 'S' {
-            let value = decimal_field(text,p,if c == 'Y' { 4 } else { 2 });
+            let value = decimal_field(text, p, if c == 'Y' { 4 } else { 2 });
             if value < 0 { return false; }
             if c == 'Y' { t.year = value; }
             if c == 'm' { t.month = value; if value < 1 || value > 12 { return false; } }
@@ -111,7 +111,7 @@ fn zero_padded(out: u8[>..]&, value: i64, width: i64) {
     var divisor = 1;
     for _ in 1..width { divisor *= 10; }
     while divisor > value && divisor > 1 { out.push('0'); divisor /= 10; }
-    format(out,value);
+    format(out, value);
 }
 
 fn format_date(fmt: const u8[:], t: DateTime, out: u8[>..]&) {
@@ -119,13 +119,13 @@ fn format_date(fmt: const u8[:], t: DateTime, out: u8[>..]&) {
         if c == 'Y' {
             if t.year < 0 { out.push('-'); }
             else if t.year > 9999 { out.push('+'); }
-            zero_padded(out,abs(t.year),4);
-        } else if c == 'm' { zero_padded(out,t.month,2); }
-        else if c == 'd' { zero_padded(out,t.day,2); }
-        else if c == 'H' { zero_padded(out,t.hour,2); }
-        else if c == 'M' { zero_padded(out,t.minute,2); }
-        else if c == 'S' { zero_padded(out,t.second,2); }
-        else if c == 'I' { format(out,(t.hour + 11) % 12 + 1); }
+            zero_padded(out, abs(t.year), 4);
+        } else if c == 'm' { zero_padded(out, t.month, 2); }
+        else if c == 'd' { zero_padded(out, t.day, 2); }
+        else if c == 'H' { zero_padded(out, t.hour, 2); }
+        else if c == 'M' { zero_padded(out, t.minute, 2); }
+        else if c == 'S' { zero_padded(out, t.second, 2); }
+        else if c == 'I' { format(out, (t.hour + 11) % 12 + 1); }
         else if c == 'a' { out.append(DAYS[t.weekday]); }
         else if c == 'b' { out.append(MONTHS[t.month - 1]); }
         else if c == 'p' { out.append(if t.hour < 12 { "AM" } else { "PM" }); }
@@ -138,12 +138,12 @@ fn date_time(text: const u8[:], amount: i64, out: u8[>..]&) -> bool {
     if text.len < 5 || text.len > 19 { return false; }
     for fmt in FORMATS {
         var t = DateTime {};
-        if !parse_date(text,fmt,t) { continue; }
+        if !parse_date(text, fmt, t) { continue; }
         var days = amount;
         if t.hour >= 0 {
             if amount < -153722867280912 || amount > 153722867280912 { return false; }
             let minutes = t.hour * 60 + t.minute + amount;
-            days = floor_div(minutes,1440);
+            days = floor_div(minutes, 1440);
             let time = minutes - days * 1440;
             t.hour = time / 60;
             t.minute = time % 60;
@@ -152,13 +152,13 @@ fn date_time(text: const u8[:], amount: i64, out: u8[>..]&) -> bool {
             if days < -100000000 || days > 100000000 { return false; }
             let serial = days_from_date(t);
             var check = DateTime {};
-            date_from_days(serial,check);
+            date_from_days(serial, check);
             if check.month != t.month || check.day != t.day ||
                (t.weekday >= 0 && check.weekday != t.weekday) { continue; }
-            date_from_days(serial + days,t);
+            date_from_days(serial + days, t);
             if t.year < -262143 || t.year > 262142 { return false; }
         }
-        format_date(fmt,t,out);
+        format_date(fmt, t, out);
         return true;
     }
     return false;

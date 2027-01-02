@@ -66,20 +66,20 @@ fn resolved_preview(c: Connection, r: rpc::Request, value: json::WireNode?) {
     mark_resolved(index);
     if old.completion_queue < 0 || old.completion_queue >= completion_queues.len { return; }
     let queue .= completion_queues[old.completion_queue];
-    let options = svc_pool::view(completion_items,queue.items);
+    let options = svc_pool::view(completion_items, queue.items);
     if old.completion_option < 0 || old.completion_option >= options.len { return; }
     let option .= options[old.completion_option];
     option.resolved = true;
-    let label = rpc::string(value,"label");
+    let label = rpc::string(value, "label");
     if label.len == 0 { return; }
     // Menu::replace_option preserves the selection and match order. A
     // resolved color or deprecation tag can change the visible item even
     // when the server keeps its label. Only send a changed row to the UI.
     var data: u8[>..] = [];
-    var next = cache_option(data,value,label,queue.data.len,true);
-    let changed = next.kind != option.kind || cached_field(queue,option.label) != label;
+    var next = cache_option(data, value, label, queue.data.len, true);
+    let changed = next.kind != option.kind || cached_field(queue, option.label) != label;
     if !svc_pool::reserve(completion_data, queue.data, queue.data.len + data.len, unix::document_limit()) { return; }
-    svc_pool::append(completion_data,queue.data,data);
+    svc_pool::append(completion_data, queue.data, data);
     if changed {
         var last = LabelWidth {};
         let cells, _ = option_width(svc_pool::view(completion_data, queue.data), next.label, last);
@@ -96,7 +96,7 @@ fn resolved_preview(c: Connection, r: rpc::Request, value: json::WireNode?) {
         result.menu.clear();
         append_label(label);
         let kind = lsp::completion_kind(next.kind);
-        if kind.len > 0 { format(result.menu,"\t",kind); }
+        if kind.len > 0 { format(result.menu, "\t", kind); }
     }
     event::request_redraw(redraw);
 }

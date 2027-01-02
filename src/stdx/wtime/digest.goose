@@ -245,13 +245,13 @@ fn sha256_update(s: Sha256&, bytes: const u8[:]) {
     s.length += bytes.len as u64;
     var start = 0;
     if used > 0 {
-        start = min(64-used,bytes.len);
+        start = min(64-used, bytes.len);
         s.pending[used..used+start].copy_from(bytes[..start]);
         if used+start < 64 { return; }
-        sha256_blocks(s.pending[..],s.h0,s.h1,s.h2,s.h3,s.h4,s.h5,s.h6,s.h7);
+        sha256_blocks(s.pending[..], s.h0, s.h1, s.h2, s.h3, s.h4, s.h5, s.h6, s.h7);
     }
     let end = start+((bytes.len-start) & ~63);
-    if end > start { sha256_blocks(bytes[start..end],s.h0,s.h1,s.h2,s.h3,s.h4,s.h5,s.h6,s.h7); }
+    if end > start { sha256_blocks(bytes[start..end], s.h0, s.h1, s.h2, s.h3, s.h4, s.h5, s.h6, s.h7); }
     s.pending[..bytes.len-end].copy_from(bytes[end..]);
 }
 
@@ -282,9 +282,9 @@ fn sha256_finish(s: Sha256, out: u8[>..]&) {
 
 fn sha256_pair(part1: const u8[:], part2: const u8[:], out: u8[>..]&) {
     var s = Sha256 {};
-    sha256_update(s,part1);
-    sha256_update(s,part2);
-    sha256_finish(s,out);
+    sha256_update(s, part1);
+    sha256_update(s, part2);
+    sha256_finish(s, out);
 }
 
 fn sha256(src: const u8[:], out: u8[>..]&) {

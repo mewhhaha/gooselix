@@ -9,11 +9,11 @@ fn main() {
     var out: u8[>..] = [];
     for ch in 0x110000 {
         if 0xd800 <= ch && ch < 0xe000 { continue; }
-        debug::character(out,ch);
+        debug::character(out, ch);
         out.push(' ');
         text.clear();
-        push_utf8(text,ch);
-        debug::quoted(out,text);
+        push_utf8(text, ch);
+        debug::quoted(out, text);
         out.push('\n');
         if out.len >= 8192 { write_stdout(out); out.clear(); }
     }

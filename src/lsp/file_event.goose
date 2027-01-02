@@ -55,8 +55,8 @@ fn unregister(w: Watchers&, id: const u8[:]) {
 
 // Serde accepts a record as a map or as a sequence of its fields.
 fn watch_pair(node: json::WireNode?, left: const u8[:], right: const u8[:]) -> json::WireNode?, json::WireNode? {
-    if !rpc::layout(node,2) { return null,null; }
-    return rpc::field(node,left,0),rpc::field(node,right,1);
+    if !rpc::layout(node, 2) { return null, null; }
+    return rpc::field(node, left, 0), rpc::field(node, right, 1);
 }
 
 struct WatchSpec {
@@ -67,32 +67,32 @@ struct WatchSpec {
 }
 
 fn watch_spec(node: json::WireNode?) -> WatchSpec, bool {
-    let pattern,kind = watch_pair(node,"globPattern","kind");
+    let pattern, kind = watch_pair(node, "globPattern", "kind");
     var spec = WatchSpec {};
     if rpc::nonnull(kind) {
-        let value,number = json::as_i64(kind);
-        if !number || value < 0 || value > 7 { return spec,false; }
+        let value, number = json::as_i64(kind);
+        if !number || value < 0 || value > 7 { return spec, false; }
         spec.kind = value;
     }
-    let glob,literal = json::as_string(pattern);
-    if literal { spec.glob = glob; return spec,true; }
-    let base,pattern_text = watch_pair(pattern,"baseUri","pattern");
-    let relative,named = json::as_string(pattern_text);
-    if !named { return spec,false; }
+    let glob, literal = json::as_string(pattern);
+    if literal { spec.glob = glob; return spec, true; }
+    let base, pattern_text = watch_pair(pattern, "baseUri", "pattern");
+    let relative, named = json::as_string(pattern_text);
+    if !named { return spec, false; }
     spec.glob = relative;
     spec.relative = true;
-    let uri,plain = json::as_string(base);
-    if plain { spec.base = uri; return spec,true; }
-    let url,name = watch_pair(base,"uri","name");
-    let value,address = json::as_string(url);
-    let _,folder = json::as_string(name);
+    let uri, plain = json::as_string(base);
+    if plain { spec.base = uri; return spec, true; }
+    let url, name = watch_pair(base, "uri", "name");
+    let value, address = json::as_string(url);
+    let _, folder = json::as_string(name);
     spec.base = value;
-    return spec,address && folder;
+    return spec, address && folder;
 }
 
 fn watch_options(options: json::WireNode?) -> json::WireNode? {
-    if !rpc::array(options) { return json::member(options,"watchers"); }
-    if rpc::nth(options,1) != null { return null; }
+    if !rpc::array(options) { return json::member(options, "watchers"); }
+    if rpc::nth(options, 1) != null { return null; }
     return rpc::first(options);
 }
 
@@ -103,7 +103,7 @@ fn register(w: Watchers&, id: const u8[:], options: json::WireNode?) {
     var specs: WatchSpec[>..] = [];
     var watch .= rpc::first(items);
     while watch {
-        let spec,valid = watch_spec(watch);
+        let spec, valid = watch_spec(watch);
         if !valid { return; }
         specs.push(spec);
         watch .= watch.next;
@@ -117,17 +117,17 @@ fn register(w: Watchers&, id: const u8[:], options: json::WireNode?) {
         // just this entry, leaving its siblings registered.
         if spec.relative {
             // Unlike the paths of documents, a base stays as it is written.
-            if !uri::to_file_path(spec.base,prefix) { continue; }
+            if !uri::to_file_path(spec.base, prefix) { continue; }
             watch_base(prefix);
         }
         let key = if first { w.bytes.len } else { -1 };
-        if first { svc_pool::add(w.bytes,id); first = false; }
+        if first { svc_pool::add(w.bytes, id); first = false; }
         let p = w.bytes.len;
-        svc_pool::add(w.bytes,prefix);
+        svc_pool::add(w.bytes, prefix);
         let at = w.bytes.len;
-        svc_pool::add(w.bytes,spec.glob);
-        let entry = Watcher { id:key, kind:spec.kind, base:p, pattern:at, end:w.bytes.len, .. };
-        svc_pool::push(watcher_pool,w.watchers,entry);
+        svc_pool::add(w.bytes, spec.glob);
+        let entry = Watcher { id: key, kind: spec.kind, base: p, pattern: at, end: w.bytes.len, .. };
+        svc_pool::push(watcher_pool, w.watchers, entry);
     }
 }
 
@@ -137,7 +137,7 @@ fn watch_base(base: u8[>..]&) {
     var at = 0;
     var end = 1;
     while at < base.len {
-        let start = path::next_component(base,at);
+        let start = path::next_component(base, at);
         if start == at { break; }
         if end > 1 { base[end] = '/'; end++; }
         if start != end { base[end..end+at-start].move_from(base[start..at]); }
@@ -147,36 +147,36 @@ fn watch_base(base: u8[>..]&) {
 }
 
 fn simple_watch_path(file: const u8[:]) -> bool {
-    starts_with(file,"/") && !ends_with(file,"/") && !ends_with(file,"/.") &&
-    find(file,"//") < 0 && find(file,"/./") < 0
+    starts_with(file, "/") && !ends_with(file, "/") && !ends_with(file, "/.") &&
+    find(file, "//") < 0 && find(file, "/./") < 0
 }
 
 fn watch_suffix(file: const u8[:], base: const u8[:], simple: bool) -> const u8[:], bool {
-    if base.len == 0 { return file,true; }
+    if base.len == 0 { return file, true; }
     if simple {
-        if !starts_with(file,base) { return "",false; }
-        if file.len == base.len { return "",true; }
-        if base.len == 1 { return file[1..],true; }
-        if file[base.len] != '/' { return "",false; }
-        return file[base.len+1..],true;
+        if !starts_with(file, base) { return "", false; }
+        if file.len == base.len { return "", true; }
+        if base.len == 1 { return file[1..], true; }
+        if file[base.len] != '/' { return "", false; }
+        return file[base.len+1..], true;
     }
-    if !starts_with(file,"/") { return "",false; }
+    if !starts_with(file, "/") { return "", false; }
     var a = 0;
     var b = 0;
     while a < base.len {
-        let start = path::next_component(base,a);
+        let start = path::next_component(base, a);
         if a == start { break; }
-        let part = path::next_component(file,b);
-        if base[start..a] != file[part..b] { return "",false; }
+        let part = path::next_component(file, b);
+        if base[start..a] != file[part..b] { return "", false; }
     }
-    let first = path::next_component(file,b);
+    let first = path::next_component(file, b);
     var past = file.len;
     while past > first {
         if file[past-1] == '/' { past--; }
         else if past >= first+2 && file[past-2..past] == "/." { past -= 2; }
         else { break; }
     }
-    return file[first..past],true;
+    return file[first..past], true;
 }
 
 // File events are processed on the editor thread. Keep compiled globs
@@ -193,25 +193,25 @@ fn discard_patterns() {
     first_ticket += watch_patterns.len;
     watch_cost = 0;
     watch_patterns.clear();
-    glob::restore(compiled_watches,glob::Mark { 0,0,0 });
+    glob::restore(compiled_watches, glob::Mark { 0, 0, 0 });
 }
 
 fn watch_match(watcher: Watcher&, pattern: const u8[:], file: const u8[:]) -> bool {
     if watcher.ticket >= first_ticket {
         let entry = watch_patterns[watcher.ticket-first_ticket];
-        return entry.valid && glob::matches(compiled_watches,entry.pattern,file);
+        return entry.valid && glob::matches(compiled_watches, entry.pattern, file);
     }
     // A very large set can still use the ordinary one-shot matcher.
     // Charge for both the program and the worst-case transient expansion.
-    let budget = min(unix::document_limit()/2,32*1024*1024);
-    if watch_cost+96+pattern.len*64 > budget { return glob(pattern,file,false,true); }
+    let budget = min(unix::document_limit()/2, 32*1024*1024);
+    if watch_cost+96+pattern.len*64 > budget { return glob(pattern, file, false, true); }
     let before = glob::mark(compiled_watches);
-    let code,ok = glob::compile_set(compiled_watches,pattern,glob::Mode.Lsp);
+    let code, ok = glob::compile_set(compiled_watches, pattern, glob::Mode.Lsp);
     let after = glob::mark(compiled_watches);
     watch_cost += 96+32*(after.code-before.code)+16*(after.intervals-before.intervals)+after.bytes-before.bytes;
     watcher.ticket = first_ticket+watch_patterns.len;
-    watch_patterns.push(WatchPattern { code,ok });
-    return ok && glob::matches(compiled_watches,code,file);
+    watch_patterns.push(WatchPattern { code, ok });
+    return ok && glob::matches(compiled_watches, code, file);
 }
 
 fn watched(w: const Watchers&, file: const u8[:], typ: i64) -> bool {
@@ -224,7 +224,7 @@ fn watched(w: const Watchers&, file: const u8[:], typ: i64) -> bool {
     var checked = false;
     var relative = file;
     var inside = true;
-    for &watcher in svc_pool::view(watcher_pool,w.watchers) {
+    for &watcher in svc_pool::view(watcher_pool, w.watchers) {
         if (watcher.kind & bit) == 0 { continue; }
         // Adjacent relative patterns often have the same workspace.
         let base = bytes[watcher.base..watcher.pattern];
@@ -232,11 +232,11 @@ fn watched(w: const Watchers&, file: const u8[:], typ: i64) -> bool {
             first = watcher.base;
             last = watcher.pattern;
             if !checked { simple = simple_watch_path(file); checked = true; }
-            let name,matched = watch_suffix(file,base,simple);
+            let name, matched = watch_suffix(file, base, simple);
             relative = name;
             inside = matched;
         }
-        if inside && watch_match(watcher,bytes[watcher.pattern..watcher.end],relative) { return true; }
+        if inside && watch_match(watcher, bytes[watcher.pattern..watcher.end], relative) { return true; }
     }
     false
 }

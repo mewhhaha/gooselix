@@ -21,41 +21,41 @@ fn finish_function(u: Unit&, function: i64, parameters: i64, has_payload: bool) 
     var l = Lives {};
     f.objects.append(u.objects);
     join_objects(f);
-    open_flow(u,f);
+    open_flow(u, f);
     tidy(f);
     for round in ROUNDS {
-        split_registers(u,f);
-        number_values(u,f,n);
+        split_registers(u, f);
+        number_values(u, f, n);
         let is_last = round == ROUNDS-1;
-        if !is_last { add_early(f,n.early); }
+        if !is_last { add_early(f, n.early); }
         remove_dead(f);
         tidy(f);
-        let is_better = promote(u,f) || n.early.len > 0;
+        let is_better = promote(u, f) || n.early.len > 0;
         if is_last || (round > 0 && !is_better) { break; }
         copy_short_blocks(f);
         tidy(f);
     }
-    split_registers(u,f);
-    join_tests(u,f);
+    split_registers(u, f);
+    join_tests(u, f);
     remove_dead(f);
     tidy(f);
     copy_short_blocks(f);
     tidy(f);
-    split_registers(u,f);
-    number_values(u,f,n);
+    split_registers(u, f);
+    number_values(u, f, n);
     remove_dead(f);
     tidy(f);
-    split_registers(u,f);
+    split_registers(u, f);
     sink_into_branches(f);
     join_zeros(f);
     simplify_stores(f);
     remove_dead(f);
     tidy(f);
     delay_updates(f);
-    merge_registers(f,l);
+    merge_registers(f, l);
     tidy(f);
     find_searches(f);
-    assign_registers(u,f,l);
+    assign_registers(u, f, l);
     tidy(f);
     order_blocks(f);
     find_live(f);
@@ -66,7 +66,7 @@ fn finish_function(u: Unit&, function: i64, parameters: i64, has_payload: bool) 
         u.candidates.push(Candidate { function: function as i32, place: u.output.len as i32, parameter: parameter as i32 });
         u.output.push(code::Instruction {});
     }
-    write_code(u,f)
+    write_code(u, f)
 }
 
 // Returns the place of the first instruction.
@@ -75,7 +75,7 @@ fn write_code(u: Unit&, f: Flow&) -> i64 {
     let tables = u.output_tables.len;
     for i, at in f.code {
         var out = i;
-        if has_shape(i,code::JUMPS) { out.target = (base+first_after_batch(f,i.target,at)) as i32; }
+        if has_shape(i, code::JUMPS) { out.target = (base+first_after_batch(f, i.target, at)) as i32; }
         if i.op == code::BATCH { out.target += base as i32; }
         if i.op == code::SWITCH { out.target += tables as i32; }
         u.output.push(out);

@@ -89,7 +89,7 @@ fn record_match(e: Editor&, s: WorkspaceScan&, file: const u8[:], name: const u8
     if e.choices.len > 0 { e.choices.push('\n'); }
     let _ = encoding::path_label(name, e.choices);
     format(e.choices, ":", rows.first+1);
-    e.targets.push(Choice { a:s.ref_start, b:e.choice_data.len, row:rows.first, last_row:rows.last, .. });
+    e.targets.push(Choice { a: s.ref_start, b: e.choice_data.len, row: rows.first, last_row: rows.last, .. });
 }
 
 // True if the leader had something. A file that is open now is searched

@@ -91,7 +91,7 @@ fn queue_macro(e: Editor&, name: i64, macro: const u8[:], n: i64) {
     let a = e.queued.len;
     e.queued.append(macro);
     let index = e.replaying.len;
-    let frame = Replay { name:name, first:a, pos:a, end:e.queued.len, remaining:n, enter:name == -3 };
+    let frame = Replay { name: name, first: a, pos: a, end: e.queued.len, remaining: n, enter: name == -3 };
     e.replaying.push(frame);
     // Mapped macros are compositor callbacks. Dot, including its whole
     // count, is one editor event. Defer its callbacks in registration

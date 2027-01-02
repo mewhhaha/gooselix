@@ -45,7 +45,7 @@ fn start(e: const editor::Editor&, command: const u8[:], err: u8[>..]&) -> bool 
         var empty: u8[>..] = [];
         return editor::shell_output(h, "", "", empty, err);
     }
-    jobs.push(Job { handle:h, .. });
+    jobs.push(Job { handle: h, .. });
     true
 }
 
@@ -76,7 +76,7 @@ fn open_external(url: const u8[:]) -> bool {
     span.move_from(url);
     let at = bytes.items.range_index(span);
     let job .= jobs.push(Job {
-        handle:0, url:Stream { start:at, size:url.len, capacity:url.len, .. }, ..
+        handle: 0, url: Stream { start: at, size: url.len, capacity: url.len, .. }, ..
     });
     if try_opener(job) { return true; }
     remove(jobs.len-1);

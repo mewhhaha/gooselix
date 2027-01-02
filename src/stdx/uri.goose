@@ -8,15 +8,15 @@ fn scheme(input: const u8[:]) -> const u8[:] {
     for i in 1..input.len {
         let c = input[i];
         if c == ':' { return input[..i]; }
-        if !ascii::is_alpha(c) && !ascii::is_digit(c) && !contains("+-.",c) { return ""; }
+        if !ascii::is_alpha(c) && !ascii::is_digit(c) && !contains("+-.", c) { return ""; }
     }
     return "";
 }
 
 fn path_part(input: const u8[:]) -> const u8[:] {
-    let colon = find(input,":");
+    let colon = find(input, ":");
     var start = colon+1;
-    if starts_with(input[start..],"//") {
+    if starts_with(input[start..], "//") {
         start += 2;
         while start < input.len && input[start] != '/' { start += 1; }
     }
@@ -26,11 +26,11 @@ fn path_part(input: const u8[:]) -> const u8[:] {
 }
 
 fn from_file_path(path: const u8[:], out: u8[>..]&, directory: bool = false) -> bool {
-    if path.len == 0 || path[0] != '/' || contains(path,0) { return false; }
+    if path.len == 0 || path[0] != '/' || contains(path, 0) { return false; }
     out.append("file://");
     let digits = "0123456789ABCDEF";
     for c in path {
-        if ascii::is_alpha(c) || ascii::is_digit(c) || contains("-._~!$&'()*+,;=:@/",c) {
+        if ascii::is_alpha(c) || ascii::is_digit(c) || contains("-._~!$&'()*+,;=:@/", c) {
             out.push(c);
         } else {
             out.push('%');
@@ -50,7 +50,7 @@ fn hex(c: u8) -> i64 {
 }
 
 fn to_file_path(input: const u8[:], out: u8[>..]&) -> bool {
-    if !starts_with(input,"file://") { return false; }
+    if !starts_with(input, "file://") { return false; }
     var i = 7;
     while i < input.len && input[i] != '/' && input[i] != '#' && input[i] != '?' { i += 1; }
     if i == input.len || input[i] != '/' { return false; }

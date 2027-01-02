@@ -107,7 +107,7 @@ def shell_filters():
 
 def encoding_commands():
     source = Path(__file__).resolve().parents[1] / "src/view/encoding_labels.goose"
-    labels = re.findall(r'name:"([^"]+)", canonical:"([^"]+)"', source.read_text())
+    labels = re.findall(r'name: "([^"]+)", canonical: "([^"]+)"', source.read_text())
     for name, _ in labels:
         for label in [name, f"'  {name.upper()}  '"]:
             yield dict(input="A\n", ranges=[[0, 1]], primary=0, commands=True,

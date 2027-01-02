@@ -18,9 +18,9 @@ const MAX_NESTING = 256;        // of brackets, as in clang
 // ---- files ---------------------------------------------------------------
 
 fn open_file(u: Unit&, name: const u8[:], text: const u8[:]) {
-    if u.open_files.len >= MAX_INCLUDES { fail_at(u,Token {},"includes are nested too deeply"); }
-    if u.files.len >= MAX_FILES { fail_at(u,Token {},"too many includes"); }
-    let at = load_text(u,text);
+    if u.open_files.len >= MAX_INCLUDES { fail_at(u, Token {}, "includes are nested too deeply"); }
+    if u.files.len >= MAX_FILES { fail_at(u, Token {}, "too many includes"); }
+    let at = load_text(u, text);
     // The text ends in a line break and three zeros, for lookahead.
     let past = u.text.len-3;
     let name_at = u.text.len;
@@ -38,67 +38,67 @@ fn read_once(u: const Unit&, name: const u8[:]) -> bool {
 
 // The headers that Tree-sitter generates next to each scanner do not count.
 fn add_to_digest(u: Unit&, file: const u8[:], text: const u8[:]) {
-    if path::basename(path::parent(file)) != "tree_sitter" { u.digest = hash_combine(u.digest,hash(text)); }
+    if path::basename(path::parent(file)) != "tree_sitter" { u.digest = hash_combine(u.digest, hash(text)); }
 }
 
 fn include_path(u: Unit&, spelled: const u8[:]) -> bool {
     // One spelling per file, for `#pragma once` and the check of the root.
     var file: u8[>..] = [];
-    if !path::canonicalize(spelled,file) { return false; }
-    if u.source_root.len > 0 && !path::in_tree(file,u.source_root) { return false; }
-    if read_once(u,file) { return true; }
+    if !path::canonicalize(spelled, file) { return false; }
+    if u.source_root.len > 0 && !path::in_tree(file, u.source_root) { return false; }
+    if read_once(u, file) { return true; }
     var text: u8[>..] = [];
-    if !path::regular(file) || !path::load(file,text) { return false; }
-    add_to_digest(u,file,text);
-    open_file(u,file,text);
+    if !path::regular(file) || !path::load(file, text) { return false; }
+    add_to_digest(u, file, text);
+    open_file(u, file, text);
     true
 }
 
 fn include(u: Unit&, file: File&, token: Token) {
-    let _ = skip_blanks(u,file);
+    let _ = skip_blanks(u, file);
     let open = u.text[file.at];
     let close = if open == '<' { '>' } else { '"' };
-    if open != '<' && open != '"' { fail_at(u,token,"unsupported #include"); }
+    if open != '<' && open != '"' { fail_at(u, token, "unsupported #include"); }
     let first = file.at+1;
     var past = first;
     while u.text[past] != close {
-        if u.text[past] == '\n' { fail_at(u,token,"unterminated #include"); }
+        if u.text[past] == '\n' { fail_at(u, token, "unterminated #include"); }
         past += 1;
     }
     let name = u.text[first..past];
     file.at = past+1;
     var candidate: u8[>..] = [];
     if open == '"' {
-        path::join(path::parent(u.text[file.name_at..file.name_at+file.name_len]),name,candidate);
-        if include_path(u,candidate) { return; }
+        path::join(path::parent(u.text[file.name_at..file.name_at+file.name_len]), name, candidate);
+        if include_path(u, candidate) { return; }
         candidate.clear();
     }
-    path::join(u.include_dir,name,candidate);
-    if include_path(u,candidate) { return; }
-    if u.cplusplus { include_cplusplus(u,name,token); } else { include_system(u,name,token); }
+    path::join(u.include_dir, name, candidate);
+    if include_path(u, candidate) { return; }
+    if u.cplusplus { include_cplusplus(u, name, token); } else { include_system(u, name, token); }
 }
 
 // C++ has one text for all headers of its own, and <cname> for <name.h>.
 fn include_cplusplus(u: Unit&, name: const u8[:], token: Token) {
     if is_cplusplus_header(name) {
-        if !read_once(u,"c++") { open_file(u,"c++",CPLUSPLUS); }
+        if !read_once(u, "c++") { open_file(u, "c++", CPLUSPLUS); }
         return;
     }
-    if name.len < 2 || name[0] != 'c' || find(name,".") >= 0 { include_system(u,name,token); return; }
+    if name.len < 2 || name[0] != 'c' || find(name, ".") >= 0 { include_system(u, name, token); return; }
     var plain: u8[>..] = [];
-    format(plain,name[1..],".h");
-    include_system(u,plain,token);
+    format(plain, name[1..], ".h");
+    include_system(u, plain, token);
 }
 
 fn include_system(u: Unit&, name: const u8[:], token: Token) {
-    if read_once(u,name) { return; }
+    if read_once(u, name) { return; }
     let header, known = system_header(name);
     if !known {
         var what: u8[>..] = [];
-        format(what,"cannot find header ",name);
-        fail_at(u,token,what);
+        format(what, "cannot find header ", name);
+        fail_at(u, token, what);
     }
-    open_file(u,name,header);
+    open_file(u, name, header);
 }
 
 // ---- directives ----------------------------------------------------------
@@ -108,7 +108,7 @@ fn read_line(u: Unit&, file: File&, index: i64) -> Span {
     let first = u.pool.len;
     loop {
         let saved = file;
-        let token = read_token(u,file,index);
+        let token = read_token(u, file, index);
         if token.kind == END || token.flags & STARTS_LINE != 0 { file = saved; break; }
         u.pool.push(token);
     }
@@ -119,43 +119,43 @@ fn read_line(u: Unit&, file: File&, index: i64) -> Span {
 fn fail_directive(u: Unit&, hash: Token, line: Span) {
     var what: u8[>..] = [];
     what.append("#error");
-    for token in u.pool[line.first..line.past] { what.push(' '); what.append(spelling(u,token)); }
-    fail_at(u,Token { line: hash.line, file: hash.file, .. },what);
+    for token in u.pool[line.first..line.past] { what.push(' '); what.append(spelling(u, token)); }
+    fail_at(u, Token { line: hash.line, file: hash.file, .. }, what);
 }
 
 fn directive(u: Unit&, hash: Token) {
     let index = u.open_files[u.open_files.len-1];
     let file .= u.files[index];
     let saved = file;
-    let name = read_token(u,file,index);
+    let name = read_token(u, file, index);
     if name.kind == END || name.flags & STARTS_LINE != 0 { file = saved; return; }
-    let word = spelling(u,name);
-    if word == "include" { include(u,file,name); return; }
-    let line = read_line(u,file,index);
-    if word == "define" { define_macro(u,line,name); }
+    let word = spelling(u, name);
+    if word == "include" { include(u, file, name); return; }
+    let line = read_line(u, file, index);
+    if word == "define" { define_macro(u, line, name); }
     else if word == "undef" {
-        if line.first == line.past { fail_at(u,name,"expected a macro name"); }
+        if line.first == line.past { fail_at(u, name, "expected a macro name"); }
         u.macro_of[u.pool[line.first].word] = -1;
     }
-    else if word == "if" { branch(u,evaluate_line(u,line,name)); }
+    else if word == "if" { branch(u, evaluate_line(u, line, name)); }
     else if word == "ifdef" || word == "ifndef" {
-        if line.first == line.past || u.pool[line.first].kind != NAME { fail_at(u,name,"expected a macro name"); }
-        branch(u,is_defined(u,u.pool[line.first].word) == (word == "ifdef"));
+        if line.first == line.past || u.pool[line.first].kind != NAME { fail_at(u, name, "expected a macro name"); }
+        branch(u, is_defined(u, u.pool[line.first].word) == (word == "ifdef"));
     }
     else if word == "elif" || word == "else" {
         // Reached at the end of a branch that was taken.
-        if u.conditions.len == 0 { fail_at(u,name,"unexpected conditional"); }
+        if u.conditions.len == 0 { fail_at(u, name, "unexpected conditional"); }
         skip_branch(u);
     }
     else if word == "endif" {
-        if u.conditions.len == 0 { fail_at(u,name,"unexpected conditional"); }
+        if u.conditions.len == 0 { fail_at(u, name, "unexpected conditional"); }
         let _ = u.conditions.pop();
     }
-    else if word == "error" { fail_directive(u,hash,line); }
+    else if word == "error" { fail_directive(u, hash, line); }
     else if word == "pragma" {
-        if line.first < line.past && is_name(u.pool[line.first],KW_ONCE) { file.once = true; }
+        if line.first < line.past && is_name(u.pool[line.first], KW_ONCE) { file.once = true; }
     }
-    else if word != "line" && word != "warning" && word != "ident" { fail_at(u,name,"unknown directive"); }
+    else if word != "line" && word != "warning" && word != "ident" { fail_at(u, name, "unknown directive"); }
 }
 
 fn is_defined(u: const Unit&, word: i64) -> bool {
@@ -175,13 +175,13 @@ fn skip_branch(u: Unit&) {
     let file .= u.files[index];
     var depth = 0;
     loop {
-        let hash = read_token(u,file,index);
-        if hash.kind == END { fail_at(u,hash,"unterminated conditional"); }
-        if hash.flags & STARTS_LINE == 0 || !is_punctuator(hash,'#') { continue; }
+        let hash = read_token(u, file, index);
+        if hash.kind == END { fail_at(u, hash, "unterminated conditional"); }
+        if hash.flags & STARTS_LINE == 0 || !is_punctuator(hash, '#') { continue; }
         let saved = file;
-        let name = read_token(u,file,index);
+        let name = read_token(u, file, index);
         if name.flags & STARTS_LINE != 0 { file = saved; continue; }
-        let word = spelling(u,name);
+        let word = spelling(u, name);
         if word == "if" || word == "ifdef" || word == "ifndef" { depth += 1; continue; }
         if word == "endif" {
             if depth > 0 { depth -= 1; continue; }
@@ -190,8 +190,8 @@ fn skip_branch(u: Unit&) {
         }
         if depth > 0 || (word != "else" && word != "elif") { continue; }
         let taken = u.conditions[u.conditions.len-1];
-        let line = read_line(u,file,index);
-        if !taken && (word == "else" || evaluate_line(u,line,name)) {
+        let line = read_line(u, file, index);
+        if !taken && (word == "else" || evaluate_line(u, line, name)) {
             u.conditions[u.conditions.len-1] = true;
             return;
         }
@@ -199,29 +199,29 @@ fn skip_branch(u: Unit&) {
 }
 
 fn define_macro(u: Unit&, line: Span, at: Token) {
-    if line.first == line.past || u.pool[line.first].kind != NAME { fail_at(u,at,"expected a macro name"); }
+    if line.first == line.past || u.pool[line.first].kind != NAME { fail_at(u, at, "expected a macro name"); }
     let name = u.pool[line.first];
     var entry = Macro { word: name.word, first: line.first+1, past: line.past, .. };
-    if entry.first < line.past && is_punctuator(u.pool[entry.first],'(') && u.pool[entry.first].flags & AFTER_SPACE == 0 {
+    if entry.first < line.past && is_punctuator(u.pool[entry.first], '(') && u.pool[entry.first].flags & AFTER_SPACE == 0 {
         entry.first_parameter = u.parameter_words.len;
         entry.parameters = 0;
         var i = entry.first+1;
         loop {
-            if i >= line.past { fail_at(u,name,"unterminated macro parameters"); }
+            if i >= line.past { fail_at(u, name, "unterminated macro parameters"); }
             let token = u.pool[i];
             i += 1;
-            if is_punctuator(token,')') { break; }
-            if is_punctuator(token,',') { continue; }
-            if is_punctuator(token,ELLIPSIS) {
+            if is_punctuator(token, ')') { break; }
+            if is_punctuator(token, ',') { continue; }
+            if is_punctuator(token, ELLIPSIS) {
                 entry.variadic = true;
                 // `args...` names the parameter itself.
                 if i-2 > entry.first && u.pool[i-2].kind == NAME { continue; }
                 u.parameter_words.push(KW_VA_ARGS);
             } else if token.kind == NAME { u.parameter_words.push(token.word); }
-            else { fail_at(u,token,"bad macro parameter"); }
+            else { fail_at(u, token, "bad macro parameter"); }
             entry.parameters += 1;
         }
-        if entry.parameters > MAX_PARAMETERS { fail_at(u,name,"too many macro parameters"); }
+        if entry.parameters > MAX_PARAMETERS { fail_at(u, name, "too many macro parameters"); }
         entry.first = i;
     }
     u.macro_of[name.word] = u.macros.len as i32;
@@ -230,12 +230,12 @@ fn define_macro(u: Unit&, line: Span, at: Token) {
 
 // Defines an object-like macro from source text.
 fn predefine(u: Unit&, name: const u8[:], body: const u8[:]) {
-    let word = intern_name(u,name);
-    let at = load_text(u,body);
+    let word = intern_name(u, name);
+    let at = load_text(u, body);
     var file = File { name_at: at, name_len: 0, at: at, past: u.text.len-3, .. };
     let first = u.pool.len;
     loop {
-        let token = read_token(u,file,0);
+        let token = read_token(u, file, 0);
         if token.kind == END { break; }
         u.pool.push(token);
     }
@@ -260,16 +260,16 @@ recursive fn next_raw(u: Unit&) -> Token {
             continue;
         }
         let index = u.open_files[u.open_files.len-1];
-        let token = read_token(u,u.files[index],index);
+        let token = read_token(u, u.files[index], index);
         if token.kind == END {
             if u.open_files.len == 1 {
-                if u.conditions.len > 0 { fail_at(u,token,"unterminated conditional"); }
+                if u.conditions.len > 0 { fail_at(u, token, "unterminated conditional"); }
                 return token;
             }
             let _ = u.open_files.pop();
             continue;
         }
-        if token.flags & STARTS_LINE != 0 && is_punctuator(token,'#') { directive(u,token); continue; }
+        if token.flags & STARTS_LINE != 0 && is_punctuator(token, '#') { directive(u, token); continue; }
         return token;
     }
 }
@@ -278,11 +278,11 @@ recursive fn next_expanded(u: Unit&) -> Token {
     loop {
         var token = next_raw(u);
         if token.kind != NAME || token.flags & FROZEN != 0 { return token; }
-        if token.word == KW_LINE || token.word == KW_COUNTER || token.word == KW_FILE { return builtin_macro(u,token); }
+        if token.word == KW_LINE || token.word == KW_COUNTER || token.word == KW_FILE { return builtin_macro(u, token); }
         let index: i64 = u.macro_of[token.word];
         if index < 0 { return token; }
         if u.macros[index].busy > 0 { token.flags |= FROZEN; return token; }
-        if !expand_macro(u,token,index) { return token; }
+        if !expand_macro(u, token, index) { return token; }
     }
 }
 
@@ -295,12 +295,12 @@ fn builtin_macro(u: Unit&, token: Token) -> Token {
         // Without the directories, so that the code is the same wherever
         // the sources are.
         let name = u.text[file.name_at..file.name_at+file.name_len];
-        format(u.text,"\"",name[rfind(name,"/")+1..],"\"");
+        format(u.text, "\"", name[rfind(name, "/")+1..], "\"");
     } else {
         result.kind = NUMBER;
         var number: i64 = token.line;
         if token.word == KW_COUNTER { number = u.counter; u.counter += 1; }
-        format(u.text,number);
+        format(u.text, number);
     }
     result.at = at as i32;
     result.len = (u.text.len-at) as i32;
@@ -315,9 +315,9 @@ fn push_tokens(u: Unit&, span: Span, macro: i64, barrier: bool) {
 // Moves a finished result from the `expanded` stack to `pool`.
 fn settle(u: Unit&, mark: i64) -> Span {
     let first = u.pool.len;
-    if first > MAX_EXPANSION { fail_at(u,Token {},"macro expansion is too large"); }
+    if first > MAX_EXPANSION { fail_at(u, Token {}, "macro expansion is too large"); }
     u.pool.append(u.expanded[mark..]);
-    u.expanded.resize(mark,Token {});
+    u.expanded.resize(mark, Token {});
     Span { first: first, past: u.pool.len }
 }
 
@@ -326,24 +326,24 @@ recursive fn expand_macro(u: Unit&, name: Token, index: i64) -> bool {
     let entry = u.macros[index];
     if entry.parameters < 0 {
         let mark = u.expanded.len;
-        substitute(u,entry,name,[Span {}][..0],[Span {}][..0]);
-        push_tokens(u,settle(u,mark),index,false);
+        substitute(u, entry, name, [Span {}][..0], [Span {}][..0]);
+        push_tokens(u, settle(u, mark), index, false);
         return true;
     }
     let open = next_raw(u);
-    if !is_punctuator(open,'(') {
+    if !is_punctuator(open, '(') {
         if open.kind != END {
             u.pool.push(open);
-            push_tokens(u,Span { first: u.pool.len-1, past: u.pool.len },-1,false);
+            push_tokens(u, Span { first: u.pool.len-1, past: u.pool.len }, -1, false);
         }
         return false;
     }
     var raw: Span[..64] = [];
-    collect_arguments(u,entry,name,raw);
+    collect_arguments(u, entry, name, raw);
     // Arguments are expanded on their own before they are inserted.
     var full: Span[..64] = [];
     for span in raw {
-        push_tokens(u,span,-1,true);
+        push_tokens(u, span, -1, true);
         let mark = u.expanded.len;
         loop {
             let token = next_expanded(u);
@@ -351,11 +351,11 @@ recursive fn expand_macro(u: Unit&, name: Token, index: i64) -> bool {
             u.expanded.push(token);
         }
         pop_context(u);
-        full.push(settle(u,mark));
+        full.push(settle(u, mark));
     }
     let mark = u.expanded.len;
-    substitute(u,entry,name,raw[..],full[..]);
-    push_tokens(u,settle(u,mark),index,false);
+    substitute(u, entry, name, raw[..], full[..]);
+    push_tokens(u, settle(u, mark), index, false);
     true
 }
 
@@ -364,11 +364,11 @@ recursive fn collect_arguments(u: Unit&, entry: Macro, name: Token, raw: Span[..
     var depth = 0;
     loop {
         var token = next_raw(u);
-        if token.kind == END { fail_at(u,name,"unterminated macro arguments"); }
+        if token.kind == END { fail_at(u, name, "unterminated macro arguments"); }
         let rest = entry.variadic && raw.len == entry.parameters-1;
-        if depth == 0 && (is_punctuator(token,')') || (is_punctuator(token,',') && !rest)) {
-            if raw.len == MAX_PARAMETERS { fail_at(u,name,"too many macro arguments"); }
-            raw.push(settle(u,mark));
+        if depth == 0 && (is_punctuator(token, ')') || (is_punctuator(token, ',') && !rest)) {
+            if raw.len == MAX_PARAMETERS { fail_at(u, name, "too many macro arguments"); }
+            raw.push(settle(u, mark));
             if token.word == ')' { break; }
             continue;
         }
@@ -382,7 +382,7 @@ recursive fn collect_arguments(u: Unit&, entry: Macro, name: Token, raw: Span[..
     if entry.parameters == 0 && raw.len == 1 && raw[0].first == raw[0].past { raw.pop_n(1); }
     // Variable arguments may be missing altogether.
     if entry.variadic && raw.len == entry.parameters-1 { raw.push(Span {}); }
-    if raw.len != entry.parameters { fail_at(u,name,"wrong number of macro arguments"); }
+    if raw.len != entry.parameters { fail_at(u, name, "wrong number of macro arguments"); }
 }
 
 fn parameter_index(u: const Unit&, entry: Macro, token: Token) -> i64 {
@@ -399,33 +399,33 @@ fn substitute(u: Unit&, entry: Macro, name: Token, raw: const Span[:], full: con
     while i < entry.past {
         let token = u.pool[i];
         i += 1;
-        if is_punctuator(token,PASTE) && u.expanded.len > mark { paste = true; continue; }
-        if entry.parameters >= 0 && is_punctuator(token,'#') && i < entry.past && parameter_index(u,entry,u.pool[i]) >= 0 {
-            let span = raw[parameter_index(u,entry,u.pool[i])];
+        if is_punctuator(token, PASTE) && u.expanded.len > mark { paste = true; continue; }
+        if entry.parameters >= 0 && is_punctuator(token, '#') && i < entry.past && parameter_index(u, entry, u.pool[i]) >= 0 {
+            let span = raw[parameter_index(u, entry, u.pool[i])];
             i += 1;
-            insert(u,stringify(u,span,token),paste);
+            insert(u, stringify(u, span, token), paste);
             paste = false;
             continue;
         }
-        let parameter = parameter_index(u,entry,token);
-        if parameter < 0 { insert(u,token,paste); paste = false; continue; }
-        let pasted_next = i < entry.past && is_punctuator(u.pool[i],PASTE);
+        let parameter = parameter_index(u, entry, token);
+        if parameter < 0 { insert(u, token, paste); paste = false; continue; }
+        let pasted_next = i < entry.past && is_punctuator(u.pool[i], PASTE);
         let span = if paste || pasted_next { raw[parameter] } else { full[parameter] };
         // GNU C drops the comma of `, ## __VA_ARGS__` along with an empty
         // list and pastes nothing otherwise.
-        if paste && entry.variadic && parameter == entry.parameters-1 && is_punctuator(u.expanded[u.expanded.len-1],',') {
+        if paste && entry.variadic && parameter == entry.parameters-1 && is_punctuator(u.expanded[u.expanded.len-1], ',') {
             paste = false;
             if span.first == span.past { let _ = u.expanded.pop(); continue; }
         }
         if span.first == span.past {
-            if paste || pasted_next { insert(u,Token { kind: PLACEMARKER, .. },paste); }
+            if paste || pasted_next { insert(u, Token { kind: PLACEMARKER, .. }, paste); }
             paste = false;
             continue;
         }
         for k in span.first..span.past {
             var copy = u.pool[k];
             if k == span.first { copy.flags = (copy.flags & ~AFTER_SPACE) | (token.flags & AFTER_SPACE); }
-            insert(u,copy,paste && k == span.first);
+            insert(u, copy, paste && k == span.first);
         }
         paste = false;
     }
@@ -441,24 +441,24 @@ fn substitute(u: Unit&, entry: Macro, name: Token, raw: const Span[:], full: con
         u.expanded[kept] = token;
         kept += 1;
     }
-    u.expanded.resize(kept,Token {});
+    u.expanded.resize(kept, Token {});
 }
 
 fn insert(u: Unit&, token: Token, paste: bool) {
-    if u.expanded.len > MAX_EXPANSION { fail_at(u,token,"macro expansion is too large"); }
+    if u.expanded.len > MAX_EXPANSION { fail_at(u, token, "macro expansion is too large"); }
     if !paste { u.expanded.push(token); return; }
     let left = u.expanded.pop();
     if left.kind == PLACEMARKER { u.expanded.push(token); return; }
     if token.kind == PLACEMARKER { u.expanded.push(left); return; }
     let at = u.text.len;
-    make_room(u,left.len+token.len);
-    u.text.append(spelling(u,left));
-    u.text.append(spelling(u,token));
+    make_room(u, left.len+token.len);
+    u.text.append(spelling(u, left));
+    u.text.append(spelling(u, token));
     let past = u.text.len;
     u.text.append("\n\0\0\0");
     var file = File { name_at: 0, name_len: 0, at: at, past: past, starts_line: false, .. };
-    var joined = read_token(u,file,left.file);
-    if file.at != past { fail_at(u,left,"invalid token paste"); }
+    var joined = read_token(u, file, left.file);
+    if file.at != past { fail_at(u, left, "invalid token paste"); }
     joined.flags = left.flags;
     joined.line = left.line;
     u.expanded.push(joined);
@@ -471,8 +471,8 @@ fn stringify(u: Unit&, span: Span, hash: Token) -> Token {
         let token = u.pool[i];
         if i > span.first && token.flags & AFTER_SPACE != 0 { u.text.push(' '); }
         let quoted = token.kind == STRING || token.kind == CHARACTER;
-        make_room(u,token.len);
-        for ch in spelling(u,token) {
+        make_room(u, token.len);
+        for ch in spelling(u, token) {
             if quoted && (ch == '"' || ch == '\\') { u.text.push('\\'); }
             u.text.push(ch);
         }
@@ -502,26 +502,26 @@ fn evaluate_line(u: Unit&, line: Span, at: Token) -> bool {
             u.expanded.push(token);
             continue;
         }
-        let open = i < line.past && is_punctuator(u.pool[i],'(');
+        let open = i < line.past && is_punctuator(u.pool[i], '(');
         if open { i += 1; }
-        if i >= line.past { fail_at(u,token,"expected a name"); }
-        let known = token.word == KW_DEFINED && u.pool[i].kind == NAME && is_defined(u,u.pool[i].word);
+        if i >= line.past { fail_at(u, token, "expected a name"); }
+        let known = token.word == KW_DEFINED && u.pool[i].kind == NAME && is_defined(u, u.pool[i].word);
         i += 1;
-        while open && i < line.past && !is_punctuator(u.pool[i-1],')') { i += 1; }
-        u.expanded.push(number_token(u,token,known));
+        while open && i < line.past && !is_punctuator(u.pool[i-1], ')') { i += 1; }
+        u.expanded.push(number_token(u, token, known));
     }
-    push_tokens(u,settle(u,mark),-1,true);
+    push_tokens(u, settle(u, mark), -1, true);
     loop {
         let token = next_expanded(u);
         if token.kind == END { break; }
         u.expanded.push(token);
     }
     pop_context(u);
-    let span = settle(u,mark);
-    if span.first == span.past { fail_at(u,at,"#if without an expression"); }
+    let span = settle(u, mark);
+    if span.first == span.past { fail_at(u, at, "#if without an expression"); }
     var position = span.first;
-    let value = condition_value(u,position,span.past,0);
-    if position != span.past { fail_at(u,u.pool[position],"unexpected token in a condition"); }
+    let value = condition_value(u, position, span.past, 0);
+    if position != span.past { fail_at(u, u.pool[position], "unexpected token in a condition"); }
     value != 0
 }
 
@@ -546,54 +546,54 @@ fn apply(u: Unit&, token: Token, a: i64, b: i64) -> i64 {
         SHIFT_LEFT => a << (b & 63), SHIFT_RIGHT => a >> (b & 63),
         '+' => a+b, '-' => a-b, '*' => a*b,
         _ => {
-            if b == 0 { fail_at(u,token,"division by zero in a condition"); }
+            if b == 0 { fail_at(u, token, "division by zero in a condition"); }
             if b == -1 { return if token.word == '/' { 0-a } else { 0 }; }
-            if token.word == '/' { a/b } else { rem(a,b) }
+            if token.word == '/' { a/b } else { rem(a, b) }
         },
     }
 }
 
 recursive fn condition_value(u: Unit&, at: i64&, past: i64, least: i64) -> i64 {
-    var left = condition_operand(u,at,past);
+    var left = condition_operand(u, at, past);
     while at < past {
         let token = u.pool[at];
         let strength = precedence(token);
         if strength == 0 || strength <= least { break; }
         at += 1;
         if strength == 1 {
-            let yes = condition_value(u,at,past,0);
-            if at >= past || !is_punctuator(u.pool[at],':') { fail_at(u,token,"expected `:`"); }
+            let yes = condition_value(u, at, past, 0);
+            if at >= past || !is_punctuator(u.pool[at], ':') { fail_at(u, token, "expected `:`"); }
             at += 1;
-            let no = condition_value(u,at,past,0);
+            let no = condition_value(u, at, past, 0);
             left = if left != 0 { yes } else { no };
-        } else { left = apply(u,token,left,condition_value(u,at,past,strength)); }
+        } else { left = apply(u, token, left, condition_value(u, at, past, strength)); }
     }
     left
 }
 
 recursive fn condition_operand(u: Unit&, at: i64&, past: i64) -> i64 {
-    if at >= past { fail_at(u,u.pool[past-1],"incomplete condition"); }
+    if at >= past { fail_at(u, u.pool[past-1], "incomplete condition"); }
     let token = u.pool[at];
     at += 1;
     if token.kind == NAME { return if token.word == KW_TRUE && u.cplusplus { 1 } else { 0 }; }
-    if token.kind == CHARACTER { return character_value(u,token); }
-    if token.kind == NUMBER { return integer_text(spelling(u,token)); }
+    if token.kind == CHARACTER { return character_value(u, token); }
+    if token.kind == NUMBER { return integer_text(spelling(u, token)); }
     if token.kind == PUNCTUATION {
         match token.word {
-            '!' => { return if condition_operand(u,at,past) == 0 { 1 } else { 0 }; },
-            '~' => { return ~condition_operand(u,at,past); },
-            '-' => { return -condition_operand(u,at,past); },
-            '+' => { return condition_operand(u,at,past); },
+            '!' => { return if condition_operand(u, at, past) == 0 { 1 } else { 0 }; },
+            '~' => { return ~condition_operand(u, at, past); },
+            '-' => { return -condition_operand(u, at, past); },
+            '+' => { return condition_operand(u, at, past); },
             '(' => {
-                let value = condition_value(u,at,past,0);
-                if at >= past || !is_punctuator(u.pool[at],')') { fail_at(u,token,"expected `)`"); }
+                let value = condition_value(u, at, past, 0);
+                if at >= past || !is_punctuator(u.pool[at], ')') { fail_at(u, token, "expected `)`"); }
                 at += 1;
                 return value;
             },
             _ => {},
         }
     }
-    fail_at(u,token,"unexpected token in a condition");
+    fail_at(u, token, "unexpected token in a condition");
     0
 }
 
@@ -622,29 +622,29 @@ fn integer_text(text: const u8[:]) -> i64 {
 
 fn preprocess(u: Unit&, file: const u8[:]) {
     var text: u8[>..] = [];
-    if !path::regular(path::metadata(file)) || !path::load(file,text) { fail_at(u,Token {},"cannot read the scanner"); }
-    add_to_digest(u,"",text);
-    predefine(u,"__STDC__","1");
-    predefine(u,"__STDC_VERSION__","201112L");
-    predefine(u,"__STDC_HOSTED__","1");
-    predefine(u,"__GNUC__","4");
-    predefine(u,"__GNUC_MINOR__","2");
-    predefine(u,"__GNUC_PATCHLEVEL__","1");
-    predefine(u,"__linux__","1");
-    predefine(u,"__unix__","1");
-    predefine(u,"__LP64__","1");
-    predefine(u,"__x86_64__","1");
-    predefine(u,"__CHAR_BIT__","8");
-    if u.cplusplus { predefine(u,"__cplusplus","201402L"); }
-    open_file(u,file,text);
+    if !path::regular(path::metadata(file)) || !path::load(file, text) { fail_at(u, Token {}, "cannot read the scanner"); }
+    add_to_digest(u, "", text);
+    predefine(u, "__STDC__", "1");
+    predefine(u, "__STDC_VERSION__", "201112L");
+    predefine(u, "__STDC_HOSTED__", "1");
+    predefine(u, "__GNUC__", "4");
+    predefine(u, "__GNUC_MINOR__", "2");
+    predefine(u, "__GNUC_PATCHLEVEL__", "1");
+    predefine(u, "__linux__", "1");
+    predefine(u, "__unix__", "1");
+    predefine(u, "__LP64__", "1");
+    predefine(u, "__x86_64__", "1");
+    predefine(u, "__CHAR_BIT__", "8");
+    if u.cplusplus { predefine(u, "__cplusplus", "201402L"); }
+    open_file(u, file, text);
     var depth = 0;
     loop {
         let token = next_expanded(u);
         if token.kind == PUNCTUATION {
             match token.word { '(', '[', '{' => { depth += 1; }, ')', ']', '}' => { depth -= 1; }, _ => {}, }
-            if depth > MAX_NESTING { fail_at(u,token,"brackets are nested too deeply"); }
+            if depth > MAX_NESTING { fail_at(u, token, "brackets are nested too deeply"); }
         }
-        if u.tokens.len > MAX_EXPANSION { fail_at(u,token,"the scanner is too large"); }
+        if u.tokens.len > MAX_EXPANSION { fail_at(u, token, "the scanner is too large"); }
         u.tokens.push(token);
         if token.kind == END { break; }
     }

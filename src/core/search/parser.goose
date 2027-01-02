@@ -72,7 +72,7 @@ fn escaped_member(p: Program&, src: const u8[:], flags: i64) -> Member {
         let ch = hex_escape(p, src, c, flags);
         if !byte || ch <= 127 || (flags & ASCII) == 0 { return char_range(ch, ch); }
         if !p.workspace { fail(p, "escape can match invalid UTF-8"); }
-        return Member { kind:Test.Range, a:ch, b:ch, raw_byte:true, .. };
+        return Member { kind: Test.Range, a: ch, b: ch, raw_byte: true, .. };
     }
     let ch = match c { 'n' => '\n', 'r' => '\r', 't' => '\t', 'f' => 12, 'a' => 7, 'v' => 11, _ => -1 };
     if ch >= 0 { return char_range(ch, ch); }

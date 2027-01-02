@@ -71,7 +71,7 @@ fn word_document() -> i64 {
 
 fn scratch_index(owner: i64) -> i64 {
     if owner < 0 { return -1; }
-    for doc,i in documents { if doc.scratch == owner { return i; } }
+    for doc, i in documents { if doc.scratch == owner { return i; } }
     -1
 }
 
@@ -81,7 +81,7 @@ fn scratch_owner() -> i64 {
 }
 
 fn prune_scratches<F>() {
-    for doc,i in documents {
+    for doc, i in documents {
         if doc.scratch >= 0 && !F(doc.scratch) { release_document(i); }
     }
 }
@@ -118,10 +118,10 @@ fn track_words(index: i64, old: const u8[:], fresh: const u8[:], edits: const di
         let now = rpc::now();
         expire_words(now);
         let enabled = if index < 0 { word_completion } else { index_enabled(documents[index]) };
-        if enabled && word_delay::defer_change(index,old,fresh,edits,now) { return; }
+        if enabled && word_delay::defer_change(index, old, fresh, edits, now) { return; }
         publish_words(index);
     }
-    if indexed_words(index) { word_work::update(old,fresh,edits); }
+    if indexed_words(index) { word_work::update(old, fresh, edits); }
 }
 
 // Words only depend on the text close to an edit. Retain enough of it that
@@ -205,12 +205,12 @@ fn edit_context(old: u8[>..]&, fresh: u8[>..]&, edits: diff::Change[>..]&) {
 }
 
 fn track_edit(index: i64, text: const u8[:]) {
-    if current_changes.len == 0 { track_words(index,snapshot_text(),text); return; }
+    if current_changes.len == 0 { track_words(index, snapshot_text(), text); return; }
     var old: u8[>..] = [];
     var fresh: u8[>..] = [];
     var edits: diff::Change[>..] = [];
     edit_context(old, fresh, edits);
-    track_words(index,old,fresh,edits);
+    track_words(index, old, fresh, edits);
 }
 
 fn retain_bytes(text: const u8[:]) -> SavedSpan {
@@ -245,7 +245,7 @@ fn store_snapshot(index: i64, text: const u8[:], limit: i64 = unix::document_lim
         }
         if available < 0 { return false; }
     }
-    if index != word_document() && (edited || documents[index].indexed) { track_words(index,stored(old),text); }
+    if index != word_document() && (edited || documents[index].indexed) { track_words(index, stored(old), text); }
     release_bytes(old);
     documents[index].text = TextSpan {};
     if text.len == 0 { return true; }
@@ -289,12 +289,12 @@ fn new_document(path: const u8[:], cwd: const u8[:], lang: const u8[:], user: co
                 local: bool = false, servers: bool = true, scratch: i64 = -1) -> i64 {
     var uri: u8[>..] = [];
     lsp::encode_uri(path, uri);
-    let language_id = lsp::language_id(user,lang);
+    let language_id = lsp::language_id(user, lang);
     let words, paths, trigger = completion_options(user, lang);
     var persistent: u8[>..] = [];
     let severity = diagnostic_options(user, lang, persistent);
     var project: u8[>..] = [];
-    if local { let _ = langconfig::service_project(cwd,path,project); }
+    if local { let _ = langconfig::service_project(cwd, path, project); }
     let doc = OpenDocument {
         cwd: retain_bytes(cwd), file: retain_bytes(path), uri: retain_bytes(uri),
         language: retain_bytes(lang), language_id: retain_bytes(language_id),
@@ -302,7 +302,7 @@ fn new_document(path: const u8[:], cwd: const u8[:], lang: const u8[:], user: co
         version: version, words: words, paths: paths, trigger: trigger,
         severity: severity, persistent: retain_bytes(persistent), ..
     };
-    register_document(doc,scratch)
+    register_document(doc, scratch)
 }
 
 // Retain the same slot and debounce history across a first save. At this
@@ -311,7 +311,7 @@ fn register_document(doc: OpenDocument, scratch: i64) -> i64 {
     if scratch >= 0 {
         assert(documents[scratch].scratch >= 0 && scratch != active_scratch);
         let old = documents[scratch];
-        if !index_enabled(doc) { index_document_words(scratch,false); }
+        if !index_enabled(doc) { index_document_words(scratch, false); }
         release_bytes(old.language);
         release_bytes(old.cwd);
         let indexed = documents[scratch].indexed;
@@ -352,13 +352,13 @@ fn open_scratch(owner: i64, language: const u8[:], cwd: const u8[:], local: bool
         if stored(doc.language) == language && stored(doc.cwd) == cwd && doc.local == local { return index; }
     }
     var user = toml::Tree {};
-    if language.len > 0 { lsp::language_config(cwd,"",local,user); }
-    let words,paths,trigger = completion_options(user,language);
+    if language.len > 0 { lsp::language_config(cwd, "", local, user); }
+    let words, paths, trigger = completion_options(user, language);
     let doc = OpenDocument {
-        scratch:owner, cwd:retain_bytes(cwd), language:retain_bytes(language), local:local,
-        servers:false, version:version, words:words, paths:paths, trigger:trigger, ..
+        scratch: owner, cwd: retain_bytes(cwd), language: retain_bytes(language), local: local,
+        servers: false, version: version, words: words, paths: paths, trigger: trigger, ..
     };
-    register_document(doc,index)
+    register_document(doc, index)
 }
 
 fn index_document_words(index: i64, enable: bool) {
@@ -368,7 +368,7 @@ fn index_document_words(index: i64, enable: bool) {
     let delta = if enable { 1 } else { -1 };
     if index == word_document() { word_work::adjust(snapshot_text(), delta); }
     else { word_work::adjust(stored(doc.text), delta); }
-    if enable { word_delay::rewind(index,!word_work::active()); }
+    if enable { word_delay::rewind(index, !word_work::active()); }
     documents[index].indexed = enable;
 }
 
@@ -449,19 +449,19 @@ fn forget_provider(provider: i64, replacement: i64 = 0) {
 var stopped_servers: u8[>..] = [];
 
 fn blocked(name: const u8[:]) -> bool {
-    token_list::includes(stopped_servers,name)
+    token_list::includes(stopped_servers, name)
 }
 
 fn block_provider(name: const u8[:]) {
-    if !blocked(name) { token_list::add(stopped_servers,name); }
+    if !blocked(name) { token_list::add(stopped_servers, name); }
 }
 
 fn unblock_provider(name: const u8[:]) {
     var keep: u8[>..] = [];
     var at = 0;
     while at < stopped_servers.len {
-        let entry = token_list::next(stopped_servers,at);
-        if entry != name { token_list::add(keep,entry); }
+        let entry = token_list::next(stopped_servers, at);
+        if entry != name { token_list::add(keep, entry); }
     }
     stopped_servers.clear();
     stopped_servers.append(keep);

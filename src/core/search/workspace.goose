@@ -39,7 +39,7 @@ struct Decoder {
 // to this search worker. It affects binary detection after long lines.
 fn restart(d: Decoder&) {
     let capacity = d.capacity;
-    d = Decoder { capacity:capacity, .. };
+    d = Decoder { capacity: capacity, .. };
 }
 
 fn valid_match(text: const u8[:]) -> bool {
@@ -233,7 +233,7 @@ fn drain(d: Decoder&, text: u8[>..]&, s: Scan&, deadline_ns: i64) -> bool {
     d.last -= n;
     d.searched -= n;
     d.ready = 0;
-    s = Scan { row:s.row, invalid:d.invalid, strip_bom:false, .. };
+    s = Scan { row: s.row, invalid: d.invalid, strip_bom: false, .. };
     return true;
 }
 
@@ -274,12 +274,12 @@ fn verify_lines(s: Scan&, text: const u8[:], deadline_ns: i64) -> bool, bool {
 // can cancel by discarding this cursor, or resume with a new deadline.
 fn find_rows(p: const hxre::Program&, m: hxre::Machine&, text: const u8[:],
              s: Scan&, multiple: bool, deadline_ns: i64) -> Rows {
-    let pending = Rows { first:hxre::PAUSED, .. };
+    let pending = Rows { first: hxre::PAUSED, .. };
     if !s.hit.found() {
         if s.strip_bom && s.offset == 0 && starts_with(text, "\xef\xbb\xbf") { s.offset = 3; }
         if s.offset >= text.len { return Rows {}; }
         var hit = hxre::resume_match(p, m, text[s.offset..], s.it, deadline_ns);
-        if !hit.found() { return Rows { first:hit.start, .. }; }
+        if !hit.found() { return Rows { first: hit.start, .. }; }
         hit.start += s.offset;
         hit.end += s.offset;
         if multiple {
@@ -311,7 +311,7 @@ fn find_rows(p: const hxre::Program&, m: hxre::Machine&, text: const u8[:],
     if check {
         let ready, valid = verify_lines(s, text, deadline_ns);
         if !ready { return pending; }
-        if !valid { return Rows { first:-3, extend:extend, .. }; }
+        if !valid { return Rows { first: -3, extend: extend, .. }; }
     }
     s.hit.start = -1;
     s.last_row = max(s.last_row, s.row);
@@ -323,7 +323,7 @@ fn find_rows(p: const hxre::Program&, m: hxre::Machine&, text: const u8[:],
         if s.tail == text.len { s.it.at += 1; }
         if s.tail > 0 && text[s.tail-1] == '\n' { s.row += 1; }
     }
-    return Rows { first:s.first, last:s.last_row, extend:extend };
+    return Rows { first: s.first, last: s.last_row, extend: extend };
 }
 
 // The UTF8 sink checks matched lines only. If some input bytes are not
@@ -348,7 +348,7 @@ fn next_rows(p: const hxre::Program&, m: hxre::Machine&, text: const u8[:],
             s.pending = rows;
             if previous.first >= 0 { return previous; }
         }
-        if deadline_ns > 0 && clock_ns() >= deadline_ns { return Rows { first:hxre::PAUSED, .. }; }
+        if deadline_ns > 0 && clock_ns() >= deadline_ns { return Rows { first: hxre::PAUSED, .. }; }
     }
 }
 
@@ -361,7 +361,7 @@ fn scan_block(p: const hxre::Program&, m: hxre::Machine&, d: Decoder&, text: u8[
     s.invalid = d.invalid;
     let rows = next_rows(p, m, text[..end], s, multiple, deadline_ns);
     if rows.first != -1 || d.done || s.rejected { return rows, false; }
-    if !drain(d, text, s, deadline_ns) { return Rows { first:hxre::PAUSED, .. }, false; }
+    if !drain(d, text, s, deadline_ns) { return Rows { first: hxre::PAUSED, .. }, false; }
     return Rows {}, true;
 }
 
@@ -377,9 +377,9 @@ fn view_rows(p: const hxre::Program&, m: hxre::Machine&, d: Decoder&, text: cons
             s.invalid = d.invalid;
             let rows = next_rows(p, m, bytes, s, multiple, deadline_ns);
             if rows.first != -1 || d.done || s.rejected { return rows; }
-            if !count_to(s, bytes, bytes.len, deadline_ns) { return Rows { first:hxre::PAUSED, .. }; }
+            if !count_to(s, bytes, bytes.len, deadline_ns) { return Rows { first: hxre::PAUSED, .. }; }
             d.origin = d.ready;
-            s = Scan { row:s.row, strip_bom:false, .. };
+            s = Scan { row: s.row, strip_bom: false, .. };
         }
         let end = min(text.len, d.checked+BLOCK);
         let limit = binary_end(d, text[..end], d.checked, multiple);
@@ -388,7 +388,7 @@ fn view_rows(p: const hxre::Program&, m: hxre::Machine&, d: Decoder&, text: cons
             d.done = true;
             d.ready = if limit >= 0 { limit } else { end };
         }
-        if deadline_ns > 0 && clock_ns() >= deadline_ns { return Rows { first:hxre::PAUSED, .. }; }
+        if deadline_ns > 0 && clock_ns() >= deadline_ns { return Rows { first: hxre::PAUSED, .. }; }
     }
     return Rows {};
 }

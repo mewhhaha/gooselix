@@ -27,7 +27,7 @@ struct Comparison {
 }
 var comparison = Comparison {};
 var compared_sources: SourceCount[>..] = [];
-var compared_items = dictionary<SourceKey,ItemList> {};
+var compared_items = dictionary<SourceKey, ItemList> {};
 var source_links: SourceLink[>..] = [];
 var kept_sources: u8[>..] = [];
 

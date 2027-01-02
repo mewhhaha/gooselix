@@ -55,9 +55,9 @@ fn parse_file(spec: const u8[:]) -> const u8[:], hx::Position {
                 let first = path::last_separator(spec[..last], ':');
                 if first >= 0 {
                     let row, valid = coordinate(spec[first+1..last]);
-                    if valid { return spec[..first], hx::Position { row:row, col:number }; }
+                    if valid { return spec[..first], hx::Position { row: row, col: number }; }
                 }
-                return spec[..last], hx::Position { row:number, .. };
+                return spec[..last], hx::Position { row: number, .. };
             }
         }
     }
@@ -71,15 +71,15 @@ fn add_file(a: Args&, paths: dictionary<u64, i64>&, name: const u8[:], pos: hx::
         if f.path == name {
             a.positions[f.last].next = a.positions.len;
             f.last = a.positions.len;
-            a.positions.push(Placement { pos:pos, .. });
+            a.positions.push(Placement { pos: pos, .. });
             return;
         }
         if f.next < 0 { f.next = a.files.len; }
         id = f.next;
     }
-    let file .= a.files.push(File { first:a.positions.len, last:a.positions.len, .. });
+    let file .= a.files.push(File { first: a.positions.len, last: a.positions.len, .. });
     file.path.append(name);
-    a.positions.push(Placement { pos:pos, .. });
+    a.positions.push(Placement { pos: pos, .. });
 }
 
 enum Flag {

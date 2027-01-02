@@ -24,7 +24,7 @@ fn tag_menu(workspace: bool, refresh: bool) {
         let relative = if !workspace { "" } else if file.len == 0 { "[scratch]" }
                        else if file == scan.workspace { "" } else { path::relative(file, scan.workspace) };
         label.clear();
-        let _ = encoding::path_label(relative,label);
+        let _ = encoding::path_label(relative, label);
         if file.len > limit - menu.data.len || menu.items.len >= limit / 128 ||
            kind.len + name.len + label.len + 3 > limit - result.menu.len {
             scan.truncated = true;

@@ -35,8 +35,8 @@ struct Change { at: i64, key: u64 }
 inline fn test_key(id: i64) -> u64 { hash_mix(hash(id)+0x9e3779b97f4a7c15) }
 
 fn add_range(changes: Change[>..]&, low: i64, high: i64, key: u64) {
-    changes.push(Change { at:low, key:key });
-    changes.push(Change { at:high, key:~key+1 });
+    changes.push(Change { at: low, key: key });
+    changes.push(Change { at: high, key: ~key+1 });
 }
 
 fn add_literal(changes: Change[>..]&, op: Op, key: u64) {
@@ -91,7 +91,7 @@ fn collect_changes(p: const Program&, looks: i64, changes: Change[>..]&) {
 
 // Scalars with the same sum of keys pass the same tests and form a class.
 fn divide_scalars(p: const Program&, m: Machine&) {
-    var changes: Change[>..] = [Change { at:0, key:0 }];
+    var changes: Change[>..] = [Change { at: 0, key: 0 }];
     collect_changes(p, m.looks, changes);
     sort(changes) { a, b => a.at < b.at };
     m.cuts.clear();
@@ -203,7 +203,7 @@ fn clear_table(m: Machine&) {
     m.initial = [-1;192];
     m.spare = 1024;
     // The first two rows are the end of a scan, without and with a match.
-    m.states.append([State {}, State { matched:true, .. }]);
+    m.states.append([State {}, State { matched: true, .. }]);
     m.table.resize(2 << m.shift, STOP);
 }
 
@@ -270,7 +270,7 @@ fn first_row(p: const Program&, m: Machine&, side: u8, task: Task) -> i64 {
             // The first instruction of every program is the end of a match.
             Retrace => { m.targets.push(0); },
         }
-        m.initial[known] = add_state(m, State { side:side, searching:task == Task.Search, backward:task == Task.Retrace, .. });
+        m.initial[known] = add_state(m, State { side: side, searching: task == Task.Search, backward: task == Task.Retrace, .. });
     }
     m.initial[known] & ROW_MASK
 }
@@ -344,7 +344,7 @@ fn backward_step(p: const Program&, m: Machine&, s: State, class: i64) -> i32 {
         if m.seen[pc] != m.epoch { m.seen[pc] = m.epoch; m.stack.push(pc); }
     }
     let matched = retreat(p, m, class, s.side);
-    add_state(m, State { side:m.sides[class], matched:matched, backward:true, .. })
+    add_state(m, State { side: m.sides[class], matched: matched, backward: true, .. })
 }
 
 fn forward_step(p: const Program&, m: Machine&, s: State, class: i64) -> i32 {
@@ -353,7 +353,7 @@ fn forward_step(p: const Program&, m: Machine&, s: State, class: i64) -> i32 {
     if s.searching && s.first < s.past {
         let row = first_row(p, m, s.side, Task.Search);
         if m.table[row+class] == UNKNOWN {
-            let next = forward_step_from(p, m, State { side:s.side, searching:true, .. }, class, fresh);
+            let next = forward_step_from(p, m, State { side: s.side, searching: true, .. }, class, fresh);
             m.table[row+class] = next;
         }
         fresh = row_state(m, m.table[row+class]);
@@ -364,7 +364,7 @@ fn forward_step(p: const Program&, m: Machine&, s: State, class: i64) -> i32 {
 fn forward_step_from(p: const Program&, m: Machine&, s: State, class: i64, fresh: State) -> i32 {
     m.epoch += 1;
     m.targets.clear();
-    var next = State { side:m.sides[class], searching:s.searching, .. };
+    var next = State { side: m.sides[class], searching: s.searching, .. };
     for i in s.first..s.past {
         next.matched = advance(p, m, m.members[i], s.side, class);
         if next.matched { next.searching = false; break; }

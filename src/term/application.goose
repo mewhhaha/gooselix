@@ -50,7 +50,7 @@ fn repeat_service(e: Editor&, command: svc::Command) {
     for i in times {
         let primary = e.primary;
         if i+1 < times { before.clear(); before.append(e.ranges); }
-        invoke_service(e,command,"");
+        invoke_service(e, command, "");
         if e.quit || e.doc != doc || e.docs[doc].revision != revision { break; }
         if i+1 < times && primary == e.primary && before[..] == e.ranges[..] { break; }
     }
@@ -64,13 +64,13 @@ fn handle_request(e: Editor&) {
         Accept r => { svc::accept(r.item); service_result(e); },
         Dismiss => { svc::dismiss(); },
         ReloadConfig => { refresh_config(e); },
-        Trust r => { change_trust(e,r.change); },
-        Inspect r => { inspect_syntax(e,r.what); },
-        Repeat r => { repeat_service(e,r.command); },
+        Trust r => { change_trust(e, r.change); },
+        Inspect r => { inspect_syntax(e, r.what); },
+        Repeat r => { repeat_service(e, r.command); },
         Ask r => {
             var text: u8[>..] = [];
             text.append(e.request_arg);
-            invoke_service(e,r.command,text);
+            invoke_service(e, r.command, text);
         },
     }
 }
@@ -101,7 +101,7 @@ fn select_move(key: const u8[:], selected: i64&, n: i64, lines: i64, supersede: 
 fn app_key(e: Editor&, key: const u8[:], shifted: bool = false) {
     if e.quit || e.doc < 0 { return; }
     if e.recording >= 0 && e.replaying.len == 0 && key.len > 0 {
-        if !record_key(e,key,shifted) { return; }
+        if !record_key(e, key, shifted) { return; }
     }
     if key.len > 2 {
         let i = keys::shift_index(key);
@@ -109,12 +109,12 @@ fn app_key(e: Editor&, key: const u8[:], shifted: bool = false) {
             var clean: u8[..64] = [];
             clean.append(key[..i]);
             clean.append(key[i+2..]);
-            route_key(e,clean);
+            route_key(e, clean);
             uncover(e);
             return;
         }
     }
-    route_key(e,key);
+    route_key(e, key);
     uncover(e);
 }
 
@@ -131,7 +131,7 @@ fn question_key(e: Editor&, key: const u8[:], supersede: bool) -> bool {
     while question_on_top(e) {
         if supersede && (key == "tab" || key == "S-tab") { return false; }
         let last .= svc::questions[svc::questions.len-1];
-        if select_move(key,last.choice,last.count,e.question_page,supersede) { return true; }
+        if select_move(key, last.choice, last.count, e.question_page, supersede) { return true; }
         svc::answer_question(key == "ret");
         if key == "ret" || key == "esc" || key == "C-c" { return true; }
     }
@@ -146,19 +146,19 @@ fn route_key(e: Editor&, key: const u8[:]) {
     svc::cancel_word_request();
     let supersede = e.config.tab_smart && e.config.tab_supersede;
     if e.ask_trust && !e.headless {
-        if select_move(key,e.trust_selection,2,2,supersede) { return; }
+        if select_move(key, e.trust_selection, 2, 2, supersede) { return; }
         e.ask_trust = false;
         if key == "ret" {
-            change_trust(e,if e.trust_selection == 0 { trust::Change.Trust } else { trust::Change.Exclude },true);
+            change_trust(e, if e.trust_selection == 0 { trust::Change.Trust } else { trust::Change.Exclude }, true);
             sync_services(e);
             return;
         }
         if key == "esc" || key == "C-c" { return; }
     }
-    if question_key(e,key,supersede) { return; }
-    if e.service_dialog && popup_on_top(e) && popup_input(e,key) { return; }
+    if question_key(e, key, supersede) { return; }
+    if e.service_dialog && popup_on_top(e) && popup_input(e, key) { return; }
     if e.service_dialog {
-        if select_move(key,e.choice,e.candidates.len,e.picker_page,supersede) { return; }
+        if select_move(key, e.choice, e.candidates.len, e.picker_page, supersede) { return; }
         let choice = e.choice;
         hide_picker(e);
         if key == "ret" {
@@ -173,7 +173,7 @@ fn route_key(e: Editor&, key: const u8[:]) {
     // The signature popup is a compositor layer above EditorView's
     // completion menu. A key it consumes never changes the completion.
     let signature = e.popup.len > 0 && e.popup_kind == tui::PopupKind.Signature;
-    if e.completion && signature && popup_input(e,key) { return; }
+    if e.completion && signature && popup_input(e, key) { return; }
     if e.popup.len > 0 && (key == "A-n" || key == "A-p") {
         let delta = if key == "A-n" { 1 } else { -1 };
         if (signature && svc::move_signature(delta)) ||
@@ -191,30 +191,30 @@ fn route_key(e: Editor&, key: const u8[:]) {
     if e.completion {
         clear_status(e);
         e.follow = true;
-        if completion_move(e,key) { return; }
+        if completion_move(e, key) { return; }
     }
-    let filter = (waiting || (e.completion && e.completion_selected < 0)) && e.mode == Mode.Insert && filters(e,key);
+    let filter = (waiting || (e.completion && e.completion_selected < 0)) && e.mode == Mode.Insert && filters(e, key);
     // An open menu stays as it is when text after the cursor goes.
     var ahead: u8[>..] = [];
     let size = hx::live.size;
-    if filter && !waiting && e.ranges.len == 1 && deletes_forward(e,key) {
+    if filter && !waiting && e.ranges.len == 1 && deletes_forward(e, key) {
         hx::append_range(hx::live, cursor(e), min(size, cursor(e)+4096), ahead);
     }
-    if e.completion && !filter && completion_input(e,key) {
+    if e.completion && !filter && completion_input(e, key) {
         if e.revision != before { sync_services(e); }
         return;
     }
     if e.mode == Mode.Insert && svc::placeholder_pending {
         // The snippet callback is a fallback. Bound commands run without
         // replacing a placeholder, unbound modified characters still can.
-        let replace = keys::printable(key) >= 0 && !keys::bound(e.config,Mode.Insert,e.prefix,key);
-        if svc::before_insert(e.ranges,e.primary,replace) {
+        let replace = keys::printable(key) >= 0 && !keys::bound(e.config, Mode.Insert, e.prefix, key);
+        if svc::before_insert(e.ranges, e.primary, replace) {
             service_result(e);
             sync_services(e);
         }
     }
     if key.len == 0 && repeating_insert(e) { repeat_entry(e); }
-    else { handle_key(e,key); }
+    else { handle_key(e, key); }
     if !repeating_insert(e) { ensure_cursor(e); }
     refresh_panes(e);
     if e.root_changed {
@@ -224,11 +224,11 @@ fn route_key(e: Editor&, key: const u8[:]) {
         let dropped = e.project_settings || e.project_profiles;
         if change_workspace(e) && (e.status.len == 0 || e.status == status) {
             if dropped { status.append(", settings of the previous project no longer apply"); }
-            message(e,status);
+            message(e, status);
         }
     }
     if before != e.revision && e.mode == Mode.Insert && e.doc >= 0 && e.ranges.len > 0 {
-        svc::stage_completion(cursor(e),e.ranges,e.primary,e.tree.focus);
+        svc::stage_completion(cursor(e), e.ranges, e.primary, e.tree.focus);
     }
     if e.request != Request.None { handle_request(e); }
     if e.pending_directories.len > 0 { next_directory(e); }
@@ -237,15 +237,15 @@ fn route_key(e: Editor&, key: const u8[:]) {
         if e.mode == Mode.Insert {
             // At the edge of the text only deleting backward closes the menu.
             if before == e.revision {
-                if !deletes_forward(e,key) { dismiss_completion(e); }
+                if !deletes_forward(e, key) { dismiss_completion(e); }
                 return;
             }
-            svc::selections(e.ranges,e.primary,false,e.request_count);
+            svc::selections(e.ranges, e.primary, false, e.request_count);
             if ahead.len > 0 && svc::hold_completion(cursor(e)) {
-                e.completion_ahead.append(ahead[..clamp(size-hx::live.size,0,ahead.len)]);
+                e.completion_ahead.append(ahead[..clamp(size-hx::live.size, 0, ahead.len)]);
                 return;
             }
-            if svc::refilter_completion(cursor(e),waiting) {
+            if svc::refilter_completion(cursor(e), waiting) {
                 if !svc::menu_ready() && e.completion {
                     e.completion = false;
                     e.completion_items.clear();
@@ -264,24 +264,24 @@ fn route_key(e: Editor&, key: const u8[:]) {
 }
 
 fn dispatch(e: Editor&, key: const u8[:], shifted: bool = false) {
-    app_key(e,key,shifted);
+    app_key(e, key, shifted);
     var replay: u8[>..] = [];
     var before: hx::Range[>..] = [];
     var check_stable = false;
     // The whole of dot is one key press. The view only follows its result.
     var dot = false;
-    while !e.quit && next_replay(e,replay,check_stable) {
+    while !e.quit && next_replay(e, replay, check_stable) {
         if dot && !repeating_insert(e) { ensure_cursor(e); }
         dot = repeating_insert(e);
         let i = e.replaying.len-1;
         let frame = e.replaying[i];
         let primary = e.primary;
         if check_stable { before.clear(); before.append(e.ranges); }
-        app_key(e,replay);
+        app_key(e, replay);
         if check_stable && e.replaying.len == i+1 && e.primary == primary && before[..] == e.ranges[..] {
             e.replaying[i].remaining = 1;
         }
-        if frame.name == -3 { repeat_completion(e,frame.pos-frame.first); }
+        if frame.name == -3 { repeat_completion(e, frame.pos-frame.first); }
     }
     if dot { ensure_cursor(e); }
 }
@@ -290,31 +290,31 @@ fn run_keys(e: Editor&, keys: const u8[:]) -> bool {
     var p = 0;
     var key: u8[>..] = [];
     while p < keys.len && !e.quit {
-        p = keys::parse_macro(keys,p,key);
-        if p < 0 { fail(e,"Invalid key sequence"); break; }
-        dispatch(e,key);
+        p = keys::parse_macro(keys, p, key);
+        if p < 0 { fail(e, "Invalid key sequence"); break; }
+        dispatch(e, key);
     }
     return p >= 0;
 }
 
 fn pasted(e: Editor&, data: const u8[:]) {
     svc::cancel_local_completion();
-    if !encoding::valid_utf8(data) { fail(e,"Pasted text is not UTF-8"); return; }
+    if !encoding::valid_utf8(data) { fail(e, "Pasted text is not UTF-8"); return; }
     if picking(e) && !e.service_dialog {
-        line::replace(e.query,e.picker_pos,e.picker_pos,e.picker_pos,data);
-        query_edited(e,true);
+        line::replace(e.query, e.picker_pos, e.picker_pos, e.picker_pos, data);
+        query_edited(e, true);
     } else if prompting(e) {
-        line::replace(e.prompt,e.prompt_pos,e.prompt_pos,e.prompt_pos,data);
+        line::replace(e.prompt, e.prompt_pos, e.prompt_pos, e.prompt_pos, data);
         update_prompt(e);
     } else {
         // An open menu stays. Text pasted over a preview follows the item.
-        if e.completion && e.completion_selected >= 0 { let _ = completion_input(e,"paste"); }
+        if e.completion && e.completion_selected >= 0 { let _ = completion_input(e, "paste"); }
         cancel_pending(e);
-        paste_text(e,data);
+        paste_text(e, data);
         e.count = 0;
         if e.completion {
             sync_services(e);
-            svc::selections(e.ranges,e.primary,false,1);
+            svc::selections(e.ranges, e.primary, false, 1);
             if !svc::hold_completion(cursor(e)) { dismiss_completion(e); }
         }
         if e.mode != Mode.Insert { checkpoint(e); }

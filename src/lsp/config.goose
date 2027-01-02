@@ -36,7 +36,7 @@ fn language_config(cwd: const u8[:], file: const u8[:], trusted: bool, user: tom
     user.entries.clear();
     user.data.clear();
     var err: u8[>..] = [];
-    if !langconfig::service_config(user,cwd,file,trusted,err) || !langconfig::validate(user,err) {
+    if !langconfig::service_config(user, cwd, file, trusted, err) || !langconfig::validate(user, err) {
         // The editor reports invalid files during startup and reload. A
         // service must never see a partially parsed command or environment.
         user.entries.clear();
@@ -45,47 +45,47 @@ fn language_config(cwd: const u8[:], file: const u8[:], trusted: bool, user: tom
 }
 
 fn language_option(user: const toml::Tree&, lang: const u8[:], key: const u8[:]) -> i64 {
-    toml::member(user,langconfig::profile(user,lang),key)
+    toml::member(user, langconfig::profile(user, lang), key)
 }
 
 fn language_id(user: const toml::Tree&, lang: const u8[:]) -> const u8[:] {
-    let id = language_option(user,lang,"language-id");
-    if id >= 0 { toml::text(user,id) } else { language(lang).id }
+    let id = language_option(user, lang, "language-id");
+    if id >= 0 { toml::text(user, id) } else { language(lang).id }
 }
 
 fn provider_name(t: const toml::Tree&, id: i64) -> const u8[:] {
-    if toml::is_table(t,id) { toml::text(t,id,"name") } else { toml::text(t,id) }
+    if toml::is_table(t, id) { toml::text(t, id, "name") } else { toml::text(t, id) }
 }
 
 fn server_names(user: const toml::Tree&, lang: const u8[:], out: u8[>..]&) {
-    let list = language_option(user,lang,"language-servers");
+    let list = language_option(user, lang, "language-servers");
     if list < 0 {
         // Generated defaults contain only nonempty, NUL-free names.
-        for name in split(language(lang).servers,0) {
-            if name.len > 0 { token_list::add(out,name); }
+        for name in split(language(lang).servers, 0) {
+            if name.len > 0 { token_list::add(out, name); }
         }
         return;
     }
-    var i = toml::first(user,list);
+    var i = toml::first(user, list);
     while i >= 0 {
-        token_list::add(out,provider_name(user,i));
+        token_list::add(out, provider_name(user, i));
         i = user.entries[i].next;
     }
 }
 
 fn language_features(user: const toml::Tree&, lang: const u8[:], plan: ServerConfig&) {
-    let list = language_option(user,lang,"language-servers");
+    let list = language_option(user, lang, "language-servers");
     if list < 0 {
-        let only, excluded = feature_filters(lang,plan.name);
+        let only, excluded = feature_filters(lang, plan.name);
         plan.only.append(only);
         plan.excluded.append(excluded);
         return;
     }
-    var i = toml::first(user,list);
+    var i = toml::first(user, list);
     while i >= 0 {
-        if provider_name(user,i) == plan.name {
-            let _ = toml::strings(user,toml::member(user,i,"only-features"),plan.only,0);
-            let _ = toml::strings(user,toml::member(user,i,"except-features"),plan.excluded,0);
+        if provider_name(user, i) == plan.name {
+            let _ = toml::strings(user, toml::member(user, i, "only-features"), plan.only, 0);
+            let _ = toml::strings(user, toml::member(user, i, "except-features"), plan.excluded, 0);
             return;
         }
         i = user.entries[i].next;
@@ -99,11 +99,11 @@ fn workspace(user: const toml::Tree&, lang: const u8[:], file: const u8[:], cwd:
 
 fn workspace_paths(user: const toml::Tree&, lang: const u8[:], roots: u8[>..]&, configured: u8[>..]&,
                    root_dirs: const u8[:] = "") {
-    if !string_list::read(user,language_option(user,lang,"roots"),roots) {
+    if !string_list::read(user, language_option(user, lang, "roots"), roots) {
         let builtin = language(lang).roots;
         if builtin.len > 0 { roots.append(builtin); roots.push(0); }
     }
-    if !string_list::read(user,language_option(user,lang,"workspace-lsp-roots"),configured) {
+    if !string_list::read(user, language_option(user, lang, "workspace-lsp-roots"), configured) {
         configured.append(root_dirs);
     }
 }
@@ -112,42 +112,42 @@ fn workspace_info(user: const toml::Tree&, lang: const u8[:], file: const u8[:],
                   out: u8[>..]&, root_dirs: const u8[:] = "") -> bool {
     var roots: u8[>..] = [];
     var configured: u8[>..] = [];
-    workspace_paths(user,lang,roots,configured,root_dirs);
-    find_workspace_info(file,cwd,roots,out,configured)
+    workspace_paths(user, lang, roots, configured, root_dirs);
+    find_workspace_info(file, cwd, roots, out, configured)
 }
 
 fn configure(t: const toml::Tree&, name: const u8[:], plan: ServerConfig&) {
-    let id = langconfig::server(t,name);
+    let id = langconfig::server(t, name);
     let builtin = server(name);
-    let command = toml::field(t,id,"command",0);
-    let args = toml::field(t,id,"args",1);
-    let environment = toml::field(t,id,"environment",2);
-    let settings = toml::field(t,id,"config",3);
-    let timeout = toml::field(t,id,"timeout",4);
-    let required = toml::field(t,id,"required-root-patterns",5);
+    let command = toml::field(t, id, "command", 0);
+    let args = toml::field(t, id, "args", 1);
+    let environment = toml::field(t, id, "environment", 2);
+    let settings = toml::field(t, id, "config", 3);
+    let timeout = toml::field(t, id, "timeout", 4);
+    let required = toml::field(t, id, "required-root-patterns", 5);
     plan.name.append(name);
     // A non-table override replaces the entire server, e.g. a
     // positional configuration. No sibling fields survive that change.
-    let inherit = !toml::is_array(t,id);
-    if command >= 0 { plan.program.append(toml::text(t,command)); }
+    let inherit = !toml::is_array(t, id);
+    if command >= 0 { plan.program.append(toml::text(t, command)); }
     else if inherit { plan.program.append(builtin.program); }
-    if args >= 0 { let _ = string_list::read(t,args,plan.arguments); }
+    if args >= 0 { let _ = string_list::read(t, args, plan.arguments); }
     else if inherit { plan.arguments.append(builtin.args); }
-    if settings >= 0 { toml::write_json(t,settings,plan.settings); }
+    if settings >= 0 { toml::write_json(t, settings, plan.settings); }
     else { plan.settings.append(if inherit { builtin.config } else { "null" }); }
-    if timeout >= 0 { plan.timeout = toml::unsigned(t,timeout); }
+    if timeout >= 0 { plan.timeout = toml::unsigned(t, timeout); }
     else if inherit { plan.timeout = builtin.timeout; }
     if required >= 0 {
         plan.require_root = true;
-        let _ = string_list::read(t,required,plan.required_roots);
+        let _ = string_list::read(t, required, plan.required_roots);
     }
-    var i = toml::first(t,environment);
+    var i = toml::first(t, environment);
     while i >= 0 {
-        let key = toml::name(t,i);
-        if key.len > 0 && !contains(key,'=') {
-            string_list::escape(plan.environment,key);
+        let key = toml::name(t, i);
+        if key.len > 0 && !contains(key, '=') {
+            string_list::escape(plan.environment, key);
             plan.environment.push('=');
-            string_list::add(plan.environment,toml::text(t,i));
+            string_list::add(plan.environment, toml::text(t, i));
         }
         i = t.entries[i].next;
     }
@@ -155,21 +155,21 @@ fn configure(t: const toml::Tree&, name: const u8[:], plan: ServerConfig&) {
 
 // Keep the configured seconds exact. A millisecond deadline plus the
 // current clock must still fit a signed 64-bit timestamp.
-fn timeout_ms(seconds: i64) -> i64 { min(seconds,0x000fffffffffffff)*1000 }
+fn timeout_ms(seconds: i64) -> i64 { min(seconds, 0x000fffffffffffff)*1000 }
 
 // helix-core/src/syntax/config.rs::RootMarkers. Both root markers and
 // required-root-patterns match immediate filenames with Glob::new.
 fn compile_markers(roots: const u8[:], set: glob::Set&, codes: glob::Pattern[>..]&) {
-    for marker in split(roots,0) {
+    for marker in split(roots, 0) {
         if marker.len == 0 || !string_list::usable(marker) { continue; }
-        let code,ok = glob::compile_set(set,marker,glob::Mode.Default);
+        let code, ok = glob::compile_set(set, marker, glob::Mode.Default);
         if ok { codes.push(code); }
     }
 }
 
 fn match_directory(dir: const u8[:], set: glob::Set&, codes: const glob::Pattern[:]) -> bool, bool {
     let meta = path::metadata(dir);
-    if !path::directory(meta) { return false,false; }
+    if !path::directory(meta) { return false, false; }
     var candidate: u8[>..] = [];
     var wildcard = false;
     for code in codes {
@@ -177,38 +177,38 @@ fn match_directory(dir: const u8[:], set: glob::Set&, codes: const glob::Pattern
         // A literal marker is a directory entry, even for a dangling
         // symlink. A slash or a dot component can never be an entry.
         let name = set.bytes[code.prefix..code.stop];
-        if name.len == 0 || name == "." || name == ".." || contains(name,'/') { continue; }
+        if name.len == 0 || name == "." || name == ".." || contains(name, '/') { continue; }
         candidate.clear();
-        path::join(dir,name,candidate);
-        if path::metadata(candidate,false).exists { return true,true; }
+        path::join(dir, name, candidate);
+        if path::metadata(candidate, false).exists { return true, true; }
     }
-    if !wildcard { return false,true; }
+    if !wildcard { return false, true; }
     var target: u8[>..] = [];
-    if !path::resolve_target(dir,target) { return false,false; }
+    if !path::resolve_target(dir, target) { return false, false; }
     var matched = false;
-    let ok = disk::every_entry(target,meta) { entry =>
+    let ok = disk::every_entry(target, meta) { entry =>
         for code in codes {
-            if code.fast != glob::Fast.Exact && glob::matches(set,code,entry) {
+            if code.fast != glob::Fast.Exact && glob::matches(set, code, entry) {
                 matched = true;
                 break;
             }
         }
         !matched
     };
-    return matched,matched || ok;
+    return matched, matched || ok;
 }
 
 fn matches_roots(dir: const u8[:], roots: const u8[:]) -> bool {
     var set = glob::Set {};
     var codes: glob::Pattern[>..] = [];
-    compile_markers(roots,set,codes);
-    let matched,_ = match_directory(dir,set,codes);
+    compile_markers(roots, set, codes);
+    let matched, _ = match_directory(dir, set, codes);
     matched
 }
 
 fn find_workspace(file: const u8[:], cwd: const u8[:], roots: const u8[:],
                   out: u8[>..]&, root_dirs: const u8[:] = "") {
-    let _ = find_workspace_info(file,cwd,roots,out,root_dirs);
+    let _ = find_workspace_info(file, cwd, roots, out, root_dirs);
 }
 
 // helix-lsp/src/lib.rs::find_lsp_workspace. The process always receives
@@ -217,12 +217,12 @@ fn find_workspace(file: const u8[:], cwd: const u8[:], roots: const u8[:],
 fn find_workspace_info(file: const u8[:], cwd: const u8[:], roots: const u8[:],
                        out: u8[>..]&, root_dirs: const u8[:] = "") -> bool {
     var workspace: u8[>..] = [];
-    let marked = path::workspace_info(cwd,workspace);
+    let marked = path::workspace_info(cwd, workspace);
     let parent = path::parent(file);
     var full: u8[>..] = [];
-    path::join(cwd,if hx::valid_utf8(parent) { parent } else { "." },full);
+    path::join(cwd, if hx::valid_utf8(parent) { parent } else { "." }, full);
     var dir: u8[>..] = [];
-    if !path::canonicalize(full,dir) || !path::in_tree(dir,workspace) {
+    if !path::canonicalize(full, dir) || !path::in_tree(dir, workspace) {
         out.append(workspace);
         return false;
     }
@@ -241,19 +241,19 @@ fn find_workspace_info(file: const u8[:], cwd: const u8[:], roots: const u8[:],
         if !string_list::usable(root) { continue; }
         var joined: u8[>..] = [];
         var normal: u8[>..] = [];
-        path::join(workspace,root,joined);
-        if path::canonicalize(joined,normal) && path::in_tree(dir,normal) { limits.push(normal.len); }
+        path::join(workspace, root, joined);
+        if path::canonicalize(joined, normal) && path::in_tree(dir, normal) { limits.push(normal.len); }
     }
     var set = glob::Set {};
     var codes: glob::Pattern[>..] = [];
-    compile_markers(roots,set,codes);
+    compile_markers(roots, set, codes);
     var at: const u8[:] = dir[..];
     var top = 0;
     var manual = false;
     loop {
-        let matched,readable = match_directory(at,set,codes);
+        let matched, readable = match_directory(at, set, codes);
         if matched { top = at.len; }
-        if readable && contains(limits,at.len) { manual = true; break; }
+        if readable && contains(limits, at.len) { manual = true; break; }
         if at == workspace || at == "." || at == "/" { break; }
         at = path::parent(at);
     }

@@ -44,7 +44,7 @@ fn is_constant_data(u: const Unit&, at: i64, size: i64) -> bool {
 fn single_parameter(f: Flow&) -> i64 {
     var single = -1;
     for i in f.parameters {
-        if !has_bit(live_at(f,0),i) { continue; }
+        if !has_bit(live_at(f, 0), i) { continue; }
         if single >= 0 { return -1; }
         single = i;
     }
@@ -55,14 +55,14 @@ fn single_parameter(f: Flow&) -> i64 {
 // ask for one first.
 fn give_answers(u: Unit&) {
     var t = Trial {};
-    t.registers.resize(TRIAL_REGISTERS,0);
-    t.known.resize(TRIAL_REGISTERS,false);
-    t.frame.resize(TRIAL_FRAME,0);
-    t.written.resize(TRIAL_FRAME,false);
+    t.registers.resize(TRIAL_REGISTERS, 0);
+    t.known.resize(TRIAL_REGISTERS, false);
+    t.frame.resize(TRIAL_FRAME, 0);
+    t.written.resize(TRIAL_FRAME, false);
     for c in u.candidates {
-        let set, ok = answers(u,t,c);
+        let set, ok = answers(u, t, c);
         if !ok { continue; }
-        u.output[c.place] = code::Instruction { op: code::ANSWER, a: c.parameter as! u16, imm: set_constants(u,set) as i32, .. };
+        u.output[c.place] = code::Instruction { op: code::ANSWER, a: c.parameter as! u16, imm: set_constants(u, set) as i32, .. };
         u.functions[c.function].entry = c.place;
     }
     for &i in u.output {
@@ -73,14 +73,14 @@ fn give_answers(u: Unit&) {
 }
 
 fn answers(u: const Unit&, t: Trial&, c: Candidate) -> u64[2], bool {
-    var set: u64[2] = [0,0];
+    var set: u64[2] = [0, 0];
     for ch in CHARACTERS {
         t.steps = TRIAL_STEPS;
         t.top = 0;
-        fill(t.known[..],false);
+        fill(t.known[..], false);
         t.registers[c.parameter] = ch;
         t.known[c.parameter] = true;
-        let result, ok = trial(u,t,c.place as i64+1,0,0);
+        let result, ok = trial(u, t, c.place as i64+1, 0, 0);
         if !ok || result < 0 || result > 1 { return set, false; }
         set[ch/64] |= (result as! u64) << (ch & 63);
     }
@@ -99,41 +99,41 @@ recursive fn trial(u: const Unit&, t: Trial&, entry: i64, window: i64, depth: i6
         // It has no effect but to save time.
         if i.op == code::BATCH || (i.op >= code::SEEK && i.op < code::PAST_SEEK) { continue; }
         t.steps -= 1;
-        if t.steps < 0 || !knows_operands(t,i,window) { return failed_trial(); }
+        if t.steps < 0 || !knows_operands(t, i, window) { return failed_trial(); }
         let a = t.registers[window+(i.a & (TRIAL_REGISTERS/2-1))];
         match i.op {
             code::RETURN => { t.top = frame; return a, true; },
             code::RETURN_CONSTANT => { t.top = frame; return i.imm, true; },
             code::ANSWER => {
-                if a >= 0 && a < CHARACTERS { t.top = frame; return if has_character(u,i.imm,a) { 1 } else { 0 }, true; }
+                if a >= 0 && a < CHARACTERS { t.top = frame; return if has_character(u, i.imm, a) { 1 } else { 0 }, true; }
                 continue;
             },
             code::JUMP => { pc = i.target; continue; },
-            code::SWITCH => { pc = u.output_tables[i.target+min((a-i.imm) as! u64,i.b) as i64]; continue; },
+            code::SWITCH => { pc = u.output_tables[i.target+min((a-i.imm) as! u64, i.b) as i64]; continue; },
             code::CALL => {
                 let next = window+i.b;
                 let entry: i64 = u.functions[i.target].entry;
                 if depth == TRIAL_CALLS || entry <= 0 || next >= TRIAL_REGISTERS/2 { return failed_trial(); }
-                move_register(t,next,window+i.c);
-                move_register(t,next+1,window+i.imm);
-                let result, ok = trial(u,t,entry,next,depth+1);
+                move_register(t, next, window+i.c);
+                move_register(t, next+1, window+i.imm);
+                let result, ok = trial(u, t, entry, next, depth+1);
                 if !ok { return failed_trial(); }
                 for k in next..TRIAL_REGISTERS { t.known[k] = false; }
-                set_register(t,window+i.a,result);
+                set_register(t, window+i.a, result);
                 continue;
             },
             _ => {},
         }
-        if is_constant_test(i.op) { if is_taken(u,i,a) { pc = i.target; } continue; }
+        if is_constant_test(i.op) { if is_taken(u, i, a) { pc = i.target; } continue; }
         if i.op >= code::JUMP_EQ && i.op < code::JUMP_EQ_I {
-            if compares_so(i.op,a,t.registers[window+i.b]) { pc = i.target; }
+            if compares_so(i.op, a, t.registers[window+i.b]) { pc = i.target; }
             continue;
         }
-        if has_shape(i,code::WRITES) { if !trial_store(u,t,i,window,a) { return failed_trial(); } continue; }
-        let value, ok = trial_value(u,t,i,window);
-        if !ok || !has_shape(i,code::DEFINES) { return failed_trial(); }
-        set_register(t,window+i.a,value);
-        if has_shape(i,code::JUMPS) && jumps_with(i,value,t.registers[window+i.c]) { pc = i.target; }
+        if has_shape(i, code::WRITES) { if !trial_store(u, t, i, window, a) { return failed_trial(); } continue; }
+        let value, ok = trial_value(u, t, i, window);
+        if !ok || !has_shape(i, code::DEFINES) { return failed_trial(); }
+        set_register(t, window+i.a, value);
+        if has_shape(i, code::JUMPS) && jumps_with(i, value, t.registers[window+i.c]) { pc = i.target; }
     }
 }
 
@@ -148,7 +148,7 @@ fn move_register(t: Trial&, to: i64, from: i64) {
 }
 
 fn knows_operands(t: const Trial&, i: const code::Instruction&, window: i64) -> bool {
-    if max(i.a,max(i.b,i.c)) >= TRIAL_REGISTERS/2 && i.op != code::COPY && i.op != code::CLEAR { return false; }
+    if max(i.a, max(i.b, i.c)) >= TRIAL_REGISTERS/2 && i.op != code::COPY && i.op != code::CLEAR { return false; }
     var all = true;
     each_use(i) { register => all = all && register < TRIAL_REGISTERS/2 && t.known[window+register]; };
     all
@@ -182,15 +182,15 @@ fn trial_value(u: const Unit&, t: Trial&, i: const code::Instruction&, window: i
     let b = t.registers[window+i.b];
     let c = t.registers[window+i.c];
     let op: i64 = i.op;
-    if op >= code::ADD && op < code::PAST_REGISTERS { return evaluate(op,b,c); }
-    if op >= code::SUB_I && op <= code::SUB_U32_I { return evaluate(op-code::IMMEDIATE,i.imm,b); }
-    if op >= code::ADD_I && op <= code::MOD_U_I { return evaluate(op-code::IMMEDIATE,b,i.imm); }
-    if op >= code::SIGN_8 && op <= code::ZERO_32 { return extended(op,b), true; }
-    if op >= code::LOAD_JUMP && op < code::INDEX_JUMP { return trial_load(u,t,(op-code::LOAD_JUMP)%7,b+i.c); }
-    if op >= code::INDEX_JUMP && op < code::STEP_S32 { return trial_load(u,t,(op-code::INDEX_JUMP)%7,b+c*i.size); }
+    if op >= code::ADD && op < code::PAST_REGISTERS { return evaluate(op, b, c); }
+    if op >= code::SUB_I && op <= code::SUB_U32_I { return evaluate(op-code::IMMEDIATE, i.imm, b); }
+    if op >= code::ADD_I && op <= code::MOD_U_I { return evaluate(op-code::IMMEDIATE, b, i.imm); }
+    if op >= code::SIGN_8 && op <= code::ZERO_32 { return extended(op, b), true; }
+    if op >= code::LOAD_JUMP && op < code::INDEX_JUMP { return trial_load(u, t, (op-code::LOAD_JUMP)%7, b+i.c); }
+    if op >= code::INDEX_JUMP && op < code::STEP_S32 { return trial_load(u, t, (op-code::INDEX_JUMP)%7, b+c*i.size); }
     if is_load(op) {
-        let at = [b,0,b*i.size,b+c*i.size][load_group(op)]+i.imm;
-        return trial_load(u,t,(op-code::LOAD)%7,at);
+        let at = [b, 0, b*i.size, b+c*i.size][load_group(op)]+i.imm;
+        return trial_load(u, t, (op-code::LOAD)%7, at);
     }
     match op {
         code::MOVE => { return b, true; },
@@ -219,7 +219,7 @@ fn trial_value(u: const Unit&, t: Trial&, i: const code::Instruction&, window: i
 fn trial_byte(u: const Unit&, t: const Trial&, at: i64) -> i64, bool {
     let k = at-code::STACK_BASE;
     if k >= 0 && k < t.top { return t.frame[k], t.written[k]; }
-    if !is_constant_data(u,at,1) { return failed_trial(); }
+    if !is_constant_data(u, at, 1) { return failed_trial(); }
     return u.data[at-code::DATA_BASE], true;
 }
 
@@ -227,11 +227,11 @@ fn trial_byte(u: const Unit&, t: const Trial&, at: i64) -> i64, bool {
 fn trial_load(u: const Unit&, t: const Trial&, kind: i64, at: i64) -> i64, bool {
     var value = 0;
     for k in 1 << (kind >> 1) {
-        let byte, ok = trial_byte(u,t,at+k);
+        let byte, ok = trial_byte(u, t, at+k);
         if !ok { return failed_trial(); }
         value |= byte << (k*8);
     }
-    return if kind == 6 { value } else { extended([code::SIGN_8,code::ZERO_8,code::SIGN_16,code::ZERO_16,code::SIGN_32,code::ZERO_32][kind],value) }, true;
+    return if kind == 6 { value } else { extended([code::SIGN_8, code::ZERO_8, code::SIGN_16, code::ZERO_16, code::SIGN_32, code::ZERO_32][kind], value) }, true;
 }
 
 // Only to the frame of the function.
@@ -241,8 +241,8 @@ fn trial_store(u: const Unit&, t: Trial&, i: const code::Instruction&, window: i
         for k in i.c {
             var byte = 0;
             var ok = true;
-            if i.op == code::COPY { byte, ok = trial_byte(u,t,b+i.target+k); }
-            if !ok || !trial_put(t,a+i.imm+k,byte) { return false; }
+            if i.op == code::COPY { byte, ok = trial_byte(u, t, b+i.target+k); }
+            if !ok || !trial_put(t, a+i.imm+k, byte) { return false; }
         }
         return true;
     }
@@ -252,7 +252,7 @@ fn trial_store(u: const Unit&, t: Trial&, i: const code::Instruction&, window: i
     let is_indexed = i.op >= code::STORE_INDEX && !is_constant;
     let base = if i.op >= code::STORE_AT && i.op < code::STORE_INDEX { 0 } else { b };
     let at = base+i.imm+(if is_indexed { t.registers[window+i.c]*i.size } else { 0 });
-    for k in width_of(i.op) { if !trial_put(t,at+k,(value >> (k*8)) & 255) { return false; } }
+    for k in width_of(i.op) { if !trial_put(t, at+k, (value >> (k*8)) & 255) { return false; } }
     true
 }
 
