@@ -1951,6 +1951,14 @@ fn predicate_tests() {
         ts::apply_predicates(text,raw,groups,patterns,steps,ts::Kind.Indents,-1);
         assert(groups[0].keep == case.pass);
     }
+    // An unknown predicate does not hide the next one.
+    var groups = [ts::Group { pattern: 0, first: 0, past: raw.len, next: -1, .. }];
+    var patterns = [ts::Pattern { first: 0, past: 6, tail: 0, .. }];
+    let steps = [ts::Step { kind: ts::StepKind.Text, text: "offset!", .. }, ts::Step { kind: ts::StepKind.End, .. },
+                 ts::Step { kind: ts::StepKind.Text, text: "eq?", .. }, ts::Step { kind: ts::StepKind.Capture, id: 0, .. },
+                 ts::Step { kind: ts::StepKind.Text, text: "a", .. }, ts::Step { kind: ts::StepKind.End, .. }];
+    ts::apply_predicates(text,raw,groups,patterns,steps,ts::Kind.Textobjects,-1);
+    assert(!groups[0].keep);
 }
 
 // The fork drops a query with a predicate it does not know there.

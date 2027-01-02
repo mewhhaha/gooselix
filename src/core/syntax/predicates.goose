@@ -175,24 +175,24 @@ fn apply_predicates(text: const u8[:], raw: const RawCapture[:], groups: Group[:
         if pattern.tail < 0 { continue; }
         each_predicate(pattern, steps) { name, args =>
             let op = operator_named(name, kind);
-            guard op else { return; }
-            if args.len == 0 { return; }
-            match op.operation {
-                Set => set_property(pattern, args[0].text, if args.len > 1 { args[1].text } else { "" }),
-                IsNot => { pattern.negative_local = pattern.negative_local || args[0].text == "local"; },
-                Is => {},
-                _ => {
-                    if op.operation == Operation.Match && args.len >= 2 {
-                        error.clear();
-                        let _ = hxre::compile(regex, args[1].text, false, false, error, false, false);
-                    }
-                    var item = pattern.tail;
-                    while item >= 0 {
-                        let group .= groups[item];
-                        group.keep = group.keep && holds(text, raw, group, op, args, regex, machine, newline);
-                        item = group.next;
-                    }
-                },
+            if op && args.len > 0 {
+                match op.operation {
+                    Set => set_property(pattern, args[0].text, if args.len > 1 { args[1].text } else { "" }),
+                    IsNot => { pattern.negative_local = pattern.negative_local || args[0].text == "local"; },
+                    Is => {},
+                    _ => {
+                        if op.operation == Operation.Match && args.len >= 2 {
+                            error.clear();
+                            let _ = hxre::compile(regex, args[1].text, false, false, error, false, false);
+                        }
+                        var item = pattern.tail;
+                        while item >= 0 {
+                            let group .= groups[item];
+                            group.keep = group.keep && holds(text, raw, group, op, args, regex, machine, newline);
+                            item = group.next;
+                        }
+                    },
+                }
             }
         };
     }
