@@ -16,22 +16,71 @@ fn branch(preferred: i64, other: i64, greedy: bool) -> Op {
     return Op { kind: Kind.Split, next: other, value: preferred, .. };
 }
 
+recursive fn nullable_choice(p: const Program&, first: i64) -> bool {
+    var arm = first;
+    while arm >= 0 {
+        if nullable(p, p.nodes[arm].value) { return true; }
+        arm = p.nodes[arm].next;
+    }
+    false
+}
+
 recursive fn nullable(p: const Program&, seq: i64) -> bool {
     var id = seq;
     while id >= 0 {
-        let n = p.nodes[id];
-        if n.kind == Kind.Group {
-            if !nullable(p, n.value) { return false; }
-        } else if n.kind == Kind.Choice {
-            var choice = n.value;
-            while choice >= 0 && !nullable(p, p.nodes[choice].value) { choice = p.nodes[choice].next; }
-            if choice < 0 { return false; }
-        } else if n.kind == Kind.Repeat {
-            if n.low > 0 && !nullable(p, n.value) { return false; }
-        } else if n.kind != Kind.Look { return false; }
-        id = n.next;
+        let node = p.nodes[id];
+        let empty = match node.kind {
+            Look => true,
+            Group => nullable(p, node.value),
+            Choice => nullable_choice(p, node.value),
+            Repeat => node.low == 0 || nullable(p, node.value),
+            _ => false,
+        };
+        if !empty { return false; }
+        id = node.next;
     }
-    return true;
+    true
+}
+
+// Each arm is pursued before the ones behind it, which the list has first.
+recursive fn compile_choice(p: Program&, first: i64, target: i64, depth: i64) -> i64 {
+    var combined = -1;
+    var id = first;
+    while id >= 0 && p.error.len == 0 {
+        let arm = compile_sequence(p, p.nodes[id].value, target, depth);
+        combined = if combined < 0 { arm } else { emit(p, branch(arm, combined, true)) };
+        id = p.nodes[id].next;
+    }
+    combined
+}
+
+recursive fn compile_repeat(p: Program&, node: Node, stop: i64, depth: i64) -> i64 {
+    var continuation = stop;
+    var required = node.low;
+    if node.high < 0 {
+        let loop_id = emit(p, Op { kind: Kind.Split, .. });
+        if loop_id < 0 { return -1; }
+        let body = compile_sequence(p, node.value, loop_id, depth);
+        if p.error.len > 0 { return -1; }
+        p.ops[loop_id] = branch(body, stop, node.greedy);
+        // Reuse the final mandatory copy as the loop body. A separate
+        // optional entry for x* (= (x+)?) preserves capture priority when
+        // x can accept the empty string.
+        if required > 0 { continuation = body; required -= 1; }
+        else if nullable(p, node.value) { continuation = emit(p, branch(body, stop, node.greedy)); }
+        else { continuation = loop_id; }
+    } else {
+        for _ in node.low..node.high {
+            if p.error.len > 0 { return -1; }
+            let body = compile_sequence(p, node.value, continuation, depth);
+            continuation = emit(p, branch(body, stop, node.greedy));
+        }
+    }
+    for _ in required {
+        if p.error.len > 0 { return -1; }
+        continuation = compile_sequence(p, node.value, continuation, depth);
+    }
+    continuation
 }
 
 recursive fn compile_sequence(p: Program&, head: i64, target: i64, depth: i64 = 0) -> i64 {
@@ -42,65 +91,29 @@ recursive fn compile_sequence(p: Program&, head: i64, target: i64, depth: i64 = 
         p.work += 1;
         if p.work > 20*MAX_STATES { fail_size(p); return -1; }
         let node = p.nodes[id];
-        if node.kind == Kind.Group {
-            if node.group > 0 {
-                continuation = emit(p, Op { kind: Kind.Save, value: node.group*2+1, next: continuation, .. });
-            }
-            continuation = compile_sequence(p, node.value, continuation, depth+1);
-            if node.group > 0 {
-                continuation = emit(p, Op { kind: Kind.Save, value: node.group*2, next: continuation, .. });
-            }
-        } else if node.kind == Kind.Choice {
-            var choice = node.value;
-            var combined = -1;
-            while choice >= 0 && p.error.len == 0 {
-                let seq = p.nodes[choice];
-                let arm = compile_sequence(p, seq.value, continuation, depth+1);
-                if combined < 0 { combined = arm; }
-                else { combined = emit(p, branch(arm, combined, true)); }
-                choice = seq.next;
-            }
-            continuation = combined;
-        } else if node.kind == Kind.Repeat {
-            let stop = continuation;
-            var required = node.low;
-            if node.high < 0 {
-                let loop_id = emit(p, Op { kind: Kind.Split, .. });
-                if loop_id < 0 { return -1; }
-                let body = compile_sequence(p, node.value, loop_id, depth+1);
-                if p.error.len > 0 { return -1; }
-                p.ops[loop_id] = branch(body, stop, node.greedy);
-                // Reuse the final mandatory copy as the loop body. A
-                // separate optional entry for x* (= (x+)?) preserves
-                // capture priority when x can accept the empty string.
-                if required == 0 {
-                    continuation = loop_id;
-                    if nullable(p, node.value) {
-                        continuation = emit(p, branch(body, stop, node.greedy));
-                    }
-                }
-                else { continuation = body; required -= 1; }
-            } else {
-                for _ in node.low..node.high {
-                    if p.error.len > 0 { return -1; }
-                    let body = compile_sequence(p, node.value, continuation, depth+1);
-                    continuation = emit(p, branch(body, stop, node.greedy));
-                }
-            }
-            for _ in required {
-                if p.error.len > 0 { return -1; }
-                continuation = compile_sequence(p, node.value, continuation, depth+1);
-            }
-        } else {
-            // Only build end-window metadata for patterns that can use it.
-            if node.kind == Kind.Look && (node.value == END_TEXT ||
-                (node.value == END_LINE && (node.flags & MULTILINE) == 0)) { p.end_window = 0; }
-            let value = if node.kind == Kind.Literal { fold(node.value, node.flags) } else { node.value };
-            continuation = emit(p, Op { kind: node.kind, value: value, next: continuation, flags: node.flags });
-        }
         id = node.next;
+        match node.kind {
+            Group => {
+                if node.group == 0 { continuation = compile_sequence(p, node.value, continuation, depth+1); continue; }
+                let end = emit(p, Op { kind: Kind.Save, value: node.group*2+1, next: continuation, .. });
+                let body = compile_sequence(p, node.value, end, depth+1);
+                continuation = emit(p, Op { kind: Kind.Save, value: node.group*2, next: body, .. });
+            },
+            Choice => { continuation = compile_choice(p, node.value, continuation, depth+1); },
+            Repeat => {
+                continuation = compile_repeat(p, node, continuation, depth+1);
+                if p.error.len > 0 { return -1; }
+            },
+            _ => {
+                // Only build end-window metadata for patterns that can use it.
+                if node.kind == Kind.Look && (node.value == END_TEXT ||
+                    (node.value == END_LINE && (node.flags & MULTILINE) == 0)) { p.end_window = 0; }
+                let value = if node.kind == Kind.Literal { fold(node.value, node.flags) } else { node.value };
+                continuation = emit(p, Op { kind: node.kind, value: value, next: continuation, flags: node.flags });
+            },
+        }
     }
-    return continuation;
+    continuation
 }
 
 fn has_uppercase(text: const u8[:]) -> bool {
@@ -258,26 +271,24 @@ fn add_leading(p: Program&, op: Op) {
 fn minimum_bytes(p: const Program&) -> i64 {
     var widths: i64[>..] = [];
     for op, i in p.ops {
-        if op.kind == Kind.Accept { widths.push(0); }
-        else if op.kind == Kind.Split {
-            if op.next >= i { widths.push(widths[op.value]); }
-            else if op.value >= i { widths.push(widths[op.next]); }
-            else { widths.push(min(widths[op.next], widths[op.value])); }
-        } else {
-            var width = widths[op.next];
-            if op.kind == Kind.Class {
-                let set = p.sets[op.value];
-                width += if set.first < set.past && (op.flags & BYTE_MATCH) == 0 {
-                    scalar_size(p.ranges[set.first].low)
-                } else { 1 };
-            } else if op.kind == Kind.Dot { width += 1; }
-            else if op.kind == Kind.Literal {
-                width += if (op.flags & (IGNORE_CASE|BYTE_MATCH)) == 0 { scalar_size(op.value) } else { 1 };
-            }
-            widths.push(width);
-        }
+        let byte = (op.flags & BYTE_MATCH) != 0;
+        let width = match op.kind {
+            Accept => 0,
+            Split => if op.next >= i { widths[op.value] } else if op.value >= i { widths[op.next] }
+                     else { min(widths[op.next], widths[op.value]) },
+            Class => widths[op.next]+class_size(p, op),
+            Dot => widths[op.next]+1,
+            Literal => widths[op.next]+(if byte || (op.flags & IGNORE_CASE) != 0 { 1 } else { scalar_size(op.value) }),
+            _ => widths[op.next],
+        };
+        widths.push(width);
     }
-    return widths[p.entry];
+    widths[p.entry]
+}
+
+fn class_size(p: const Program&, op: Op) -> i64 {
+    let set = p.sets[op.value];
+    if set.first == set.past || (op.flags & BYTE_MATCH) != 0 { 1 } else { scalar_size(p.ranges[set.first].low) }
 }
 
 // Away from byte zero, an absolute start assertion cannot succeed.

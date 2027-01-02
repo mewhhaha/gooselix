@@ -66,25 +66,19 @@ fn escaped_member(p: Program&, src: const u8[:], flags: i64) -> Member {
         m.invert = (c == 'P') != m.invert;
         return m;
     }
-    var ch = c;
-    if c == 'n' { ch = '\n'; }
-    else if c == 'r' { ch = '\r'; }
-    else if c == 't' { ch = '\t'; }
-    else if c == 'f' { ch = 12; }
-    else if c == 'a' { ch = 7; }
-    else if c == 'v' { ch = 11; }
-    else if c == 'x' || c == 'u' || c == 'U' {
+    if c == 'x' || c == 'u' || c == 'U' {
         skip_extended(p, src, flags);
         let byte = c == 'x' && peek(p, src) != '{';
-        ch = hex_escape(p, src, c, flags);
-        if byte && ch > 127 && (flags & ASCII) != 0 {
-            if !p.workspace { fail(p, "escape can match invalid UTF-8"); }
-            return Member { kind:Test.Range, a:ch, b:ch, raw_byte:true, .. };
-        }
+        let ch = hex_escape(p, src, c, flags);
+        if !byte || ch <= 127 || (flags & ASCII) == 0 { return char_range(ch, ch); }
+        if !p.workspace { fail(p, "escape can match invalid UTF-8"); }
+        return Member { kind:Test.Range, a:ch, b:ch, raw_byte:true, .. };
     }
-    else if c >= '0' && c <= '9' { fail(p, "backreferences are unsupported"); }
+    let ch = match c { 'n' => '\n', 'r' => '\r', 't' => '\t', 'f' => 12, 'a' => 7, 'v' => 11, _ => -1 };
+    if ch >= 0 { return char_range(ch, ch); }
+    if c >= '0' && c <= '9' { fail(p, "backreferences are unsupported"); }
     else if c > 127 || c == '<' || c == '>' || hx::char_is_alphabetic(c) { fail(p, "unrecognized escape"); }
-    return char_range(ch, ch);
+    char_range(c, c)
 }
 
 fn class_atom(p: Program&, src: const u8[:], flags: i64) -> Member {
@@ -241,42 +235,44 @@ recursive fn parse_class(p: Program&, src: const u8[:], flags: i64, depth: i64) 
     return -1, 0;
 }
 
-fn escaped_node(p: Program&, src: const u8[:], flags: i64) -> Node {
-    let c = peek(p, src);
-    if c == 'A' || c == 'z' || c == 'b' || c == 'B' || c == '<' || c == '>' {
+// The name after \b in braces. Without a name the braces start a repetition.
+fn named_boundary(p: Program&, src: const u8[:], flags: i64) -> i64 {
+    let brace = p.at;
+    if !eat(p, src, '{') { return BOUNDARY; }
+    skip_extended(p, src, flags);
+    var name: u8[>..] = [];
+    while p.at < src.len && (hx::char_is_alphabetic(src[p.at]) || src[p.at] == '-') {
+        name.push(src[p.at]);
         p.at += 1;
-        var assertion = if c == 'A' { BEGIN_TEXT } else if c == 'z' { END_TEXT }
-                        else if c == 'b' { BOUNDARY } else if c == 'B' { NOT_BOUNDARY }
-                        else if c == '<' { BEGIN_WORD } else { END_WORD };
-        if c == 'b' && p.at < src.len && src[p.at] == '{' {
-            let brace = p.at;
-            p.at += 1;
-            skip_extended(p, src, flags);
-            var name: u8[>..] = [];
-            while p.at < src.len && (hx::char_is_alphabetic(src[p.at]) || src[p.at] == '-') {
-                name.push(src[p.at]);
-                p.at += 1;
-                skip_extended(p, src, flags);
-            }
-            if name.len == 0 {
-                p.at = brace;
-                return Node { kind: Kind.Look, value: assertion, flags: flags, .. };
-            }
-            if name == "start" { assertion = BEGIN_WORD; }
-            else if name == "end" { assertion = END_WORD; }
-            else if name == "start-half" { assertion = BEGIN_HALF; }
-            else if name == "end-half" { assertion = END_HALF; }
-            else { fail(p, "invalid word boundary"); }
-            if !eat(p, src, '}') { fail(p, "unterminated word boundary"); }
-        }
-        return Node { kind: Kind.Look, value: assertion, flags: flags, .. };
+        skip_extended(p, src, flags);
+    }
+    if name.len == 0 { p.at = brace; return BOUNDARY; }
+    let assertion = if name == "start" { BEGIN_WORD } else if name == "end" { END_WORD }
+                    else if name == "start-half" { BEGIN_HALF } else if name == "end-half" { END_HALF }
+                    else { -1 };
+    if assertion < 0 { fail(p, "invalid word boundary"); }
+    if !eat(p, src, '}') { fail(p, "unterminated word boundary"); }
+    assertion
+}
+
+fn escaped_node(p: Program&, src: const u8[:], flags: i64) -> Node {
+    let assertion = match peek(p, src) {
+        'A' => BEGIN_TEXT,
+        'z' => END_TEXT,
+        'b' => BOUNDARY,
+        'B' => NOT_BOUNDARY,
+        '<' => BEGIN_WORD,
+        '>' => END_WORD,
+        _ => -1,
+    };
+    if assertion >= 0 {
+        p.at += 1;
+        let value = if assertion == BOUNDARY { named_boundary(p, src, flags) } else { assertion };
+        return Node { kind: Kind.Look, value: value, flags: flags, .. };
     }
     let m = escaped_member(p, src, flags);
-    if m.kind == Test.Range {
-        let mode = if m.raw_byte { flags|BYTE_MATCH } else { flags };
-        return Node { kind: Kind.Literal, value: m.a, flags: mode, .. };
-    }
-    return Node { kind: Kind.Class, value: member(p, m), flags: flags, .. };
+    if m.kind != Test.Range { return Node { kind: Kind.Class, value: member(p, m), flags: flags, .. }; }
+    Node { kind: Kind.Literal, value: m.a, flags: if m.raw_byte { flags|BYTE_MATCH } else { flags }, .. }
 }
 
 fn flag_bit(c: i64) -> i64 {

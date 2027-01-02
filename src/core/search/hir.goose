@@ -298,29 +298,37 @@ fn named_class(p: Program&, h: Simplifier&, node: Node) -> i64 {
     return term;
 }
 
-fn atom_term(p: Program&, h: Simplifier&, node: Node) -> i64 {
-    if node.kind == Kind.Literal { return character_term(p, h, node.value, node.flags); }
-    if node.kind == Kind.Class { return named_class(p, h, node); }
-    if node.kind == Kind.Dot {
-        let byte = (node.flags & BYTE_MATCH) != 0;
-        let first = p.ranges.len;
-        if (node.flags & DOT_ALL) == 0 {
-            p.ranges.push(Interval { low:'\n', high:'\n'+1 });
-            if (node.flags & CRLF) != 0 { p.ranges.push(Interval { low:'\r', high:'\r'+1 }); }
-        }
-        invert_ranges(p.ranges, first, if byte { 256 } else { 0x110000 });
-        return class_term(p, h, first, byte);
+fn dot_term(p: Program&, h: Simplifier&, flags: i64) -> i64 {
+    let byte = (flags & BYTE_MATCH) != 0;
+    let first = p.ranges.len;
+    if (flags & DOT_ALL) == 0 {
+        p.ranges.push(Interval { low:'\n', high:'\n'+1 });
+        if (flags & CRLF) != 0 { p.ranges.push(Interval { low:'\r', high:'\r'+1 }); }
     }
+    invert_ranges(p.ranges, first, if byte { 256 } else { 0x110000 });
+    class_term(p, h, first, byte)
+}
+
+fn look_term(h: Simplifier&, assertion: i64, flags: i64) -> i64 {
     // The multiline and CRLF modes make distinct line anchors, and
     // without them ^ and $ are the same as \A and \z.
-    var look = node.value;
+    var look = assertion;
     if look == BEGIN_LINE || look == END_LINE {
-        if (node.flags & MULTILINE) == 0 { look -= BEGIN_LINE; }
-        else if (node.flags & CRLF) != 0 { look |= CRLF << 8; }
-    } else if look >= BOUNDARY { look |= (node.flags & ASCII) << 8; }
+        if (flags & MULTILINE) == 0 { look -= BEGIN_LINE; }
+        else if (flags & CRLF) != 0 { look |= CRLF << 8; }
+    } else if look >= BOUNDARY { look |= (flags & ASCII) << 8; }
     add_term(h, Hir {
         kind:Term.Look, value:look, zero_width:true, at_start:look == BEGIN_TEXT, at_end:look == END_TEXT, ..
     })
+}
+
+fn atom_term(p: Program&, h: Simplifier&, node: Node) -> i64 {
+    match node.kind {
+        Literal => character_term(p, h, node.value, node.flags),
+        Class => named_class(p, h, node),
+        Dot => dot_term(p, h, node.flags),
+        _ => look_term(h, node.value, node.flags),
+    }
 }
 
 // Parser lists hold their items in reverse.
@@ -340,22 +348,27 @@ recursive fn simplify(p: Program&, h: Simplifier&, head: i64) -> i64 {
         let node = p.nodes[id];
         id = node.next;
         var term = -1;
-        if node.kind == Kind.Group {
-            term = simplify(p, h, node.value);
-            if node.group > 0 { term = capture_term(h, term, node.group); }
-        } else if node.kind == Kind.Repeat {
-            term = simplify(p, h, node.value);
-            term = repeat_term(h, term, node.low, node.high, node.greedy);
-        } else if node.kind == Kind.Choice {
-            let arms = h.stack.len;
-            var arm = node.value;
-            while arm >= 0 && p.error.len == 0 {
-                term = simplify(p, h, p.nodes[arm].value);
-                h.stack.push(term);
-                arm = p.nodes[arm].next;
-            }
-            term = close_list(p, h, arms, true);
-        } else { term = atom_term(p, h, node); }
+        match node.kind {
+            Group => {
+                term = simplify(p, h, node.value);
+                if node.group > 0 { term = capture_term(h, term, node.group); }
+            },
+            Repeat => {
+                term = simplify(p, h, node.value);
+                term = repeat_term(h, term, node.low, node.high, node.greedy);
+            },
+            Choice => {
+                let arms = h.stack.len;
+                var arm = node.value;
+                while arm >= 0 && p.error.len == 0 {
+                    term = simplify(p, h, p.nodes[arm].value);
+                    h.stack.push(term);
+                    arm = p.nodes[arm].next;
+                }
+                term = close_list(p, h, arms, true);
+            },
+            _ => { term = atom_term(p, h, node); },
+        }
         h.stack.push(term);
     }
     close_list(p, h, base, false)

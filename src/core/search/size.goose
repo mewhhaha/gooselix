@@ -313,22 +313,26 @@ recursive fn term_cost(p: const Program&, h: Simplifier&, n: Automaton&, f: Forw
     let states = n.states;
     let extra = n.extra;
     let size = term.past-term.first;
-    if term.kind == Term.Literal { n.states += size; }
-    else if term.kind == Term.Class { class_cost(p, n, f, term); }
-    else if term.kind == Term.Repeat { repeat_cost(p, h, n, f, term); }
-    else if term.kind == Term.Alternation { alternation_cost(p, h, n, f, term); }
-    else if term.kind == Term.Capture {
-        // Only the forward program records captures.
-        let mark = if n.reverse { 0 } else { 1 };
-        n.states += mark;
-        term_cost(p, h, n, f, h.children[term.first]);
-        n.states += mark;
-    } else if term.kind == Term.Concat {
-        for i in size {
-            term_cost(p, h, n, f, h.children[if n.reverse { term.past-1-i } else { term.first+i }]);
-            if overflows(n) { return; }
-        }
-    } else { n.states += 1; }
+    match term.kind {
+        Literal => { n.states += size; },
+        Class => { class_cost(p, n, f, term); },
+        Repeat => { repeat_cost(p, h, n, f, term); },
+        Alternation => { alternation_cost(p, h, n, f, term); },
+        Capture => {
+            // Only the forward program records captures.
+            let mark = if n.reverse { 0 } else { 1 };
+            n.states += mark;
+            term_cost(p, h, n, f, h.children[term.first]);
+            n.states += mark;
+        },
+        Concat => {
+            for i in size {
+                term_cost(p, h, n, f, h.children[if n.reverse { term.past-1-i } else { term.first+i }]);
+                if overflows(n) { return; }
+            }
+        },
+        _ => { n.states += 1; },
+    }
     if !term.variable && !overflows(n) {
         h.terms[id].states[side] = n.states-states;
         h.terms[id].extra[side] = n.extra-extra;
@@ -357,17 +361,19 @@ recursive fn weight(p: const Program&, head: i64) -> i64 {
     var id = head;
     while id >= 0 && total < TOO_LARGE {
         let node = p.nodes[id];
-        if node.kind == Kind.Group { total += 1+weight(p, node.value); }
-        else if node.kind == Kind.Repeat {
-            total += 1+max(1, max(node.low, node.high))*(1+weight(p, node.value));
-        } else if node.kind == Kind.Choice {
-            var arm = node.value;
-            while arm >= 0 && total < TOO_LARGE {
-                total += 1+weight(p, p.nodes[arm].value);
-                arm = p.nodes[arm].next;
-            }
-        } else if node.kind == Kind.Class { total += 2048+16*p.members.len; }
-        else { total += 5; }
+        match node.kind {
+            Group => { total += 1+weight(p, node.value); },
+            Repeat => { total += 1+max(1, max(node.low, node.high))*(1+weight(p, node.value)); },
+            Choice => {
+                var arm = node.value;
+                while arm >= 0 && total < TOO_LARGE {
+                    total += 1+weight(p, p.nodes[arm].value);
+                    arm = p.nodes[arm].next;
+                }
+            },
+            Class => { total += 2048+16*p.members.len; },
+            _ => { total += 5; },
+        }
         id = node.next;
     }
     min(total, TOO_LARGE)
