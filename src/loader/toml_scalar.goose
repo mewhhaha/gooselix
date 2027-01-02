@@ -67,7 +67,7 @@ fn float_value(raw: const u8[:]) -> f64, bool {
 fn two_digits(s: const u8[:], at: i64, maximum: i64) -> i64 {
     if at+2 > s.len || !ascii::is_digit(s[at]) || !ascii::is_digit(s[at+1]) { return -1; }
     let n: i64 = 10*(s[at]-'0') + (s[at+1]-'0');
-    return if n <= maximum { n } else { -1 };
+    if n <= maximum { n } else { -1 }
 }
 
 fn month_days(year: const u8[:], month: const u8[:]) -> i64 {

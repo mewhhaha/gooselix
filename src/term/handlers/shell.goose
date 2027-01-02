@@ -129,7 +129,7 @@ fn read(stream: Stream&, fd: i64, data: u8[>..]&, discard: bool, pipe: bool) -> 
         if !pooled::fits(bytes, capacity, limit, stream.start, stream.capacity) {
             capacity = stream.size+n;
             if !pooled::fits(bytes, capacity, limit, stream.start, stream.capacity) &&
-               !compact(stream, n, limit) { return -27; }
+               !compact(stream, n, limit) { return unix::EFBIG; }
         }
         let start = stream.start;
         let span = realloc_slice(bytes, bytes.items[start..start+stream.capacity], capacity);
@@ -185,14 +185,14 @@ fn pump(job: Job&, data: u8[>..]&) {
         if n < 0 || m < 0 || job.output.size > 268435456 || job.errors.size > 16777216 {
             proc::cancel_group(job.handle);
             job.handle = 0;
-            job.status = -27;
+            job.status = unix::EFBIG;
             return;
         }
         if n+m == 0 { break; }
     }
     if !job.output.done || !job.errors.done { return; }
     let status = unix::hx_wait(child.pid, unix::WAIT_SIGNAL);
-    if status == -11 || status == -4 { return; }
+    if status == unix::EAGAIN || status == unix::EINTR { return; }
     proc::release(job.handle);
     job.handle = 0;
     job.status = status;

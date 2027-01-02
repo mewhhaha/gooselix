@@ -165,8 +165,8 @@ fn reserve_run<T>(pool: slice_pool<T>&, list: Register[:], index: i64, data: boo
 
 fn reserve_register(regs: Registers&, index: i64, size: i64, count: i64, grow: bool) -> bool {
     let limit = unix::document_limit();
-    return reserve_run(bytes, regs.list, index, true, size, limit, grow) &&
-           reserve_run(spans, regs.list, index, false, count, limit/16, grow);
+    reserve_run(bytes, regs.list, index, true, size, limit, grow) &&
+    reserve_run(spans, regs.list, index, false, count, limit/16, grow)
 }
 
 fn drop_new_slot(regs: Registers&, previous: i64) {

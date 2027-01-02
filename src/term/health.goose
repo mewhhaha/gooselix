@@ -38,7 +38,7 @@ fn has_query(language: const u8[:], kind: ts::Kind) -> bool {
 // redirected. The summary table also tests whether stdout is a terminal.
 fn health_colors() -> bool {
     var value: u8[>..] = [];
-    return !env("NO_COLOR", value) || value.len == 0;
+    !env("NO_COLOR", value) || value.len == 0
 }
 
 fn health_style(out: u8[>..]&, color: bool, code: const u8[:]) {
@@ -197,7 +197,7 @@ fn included(plan: const grammar::Plan&, name: const u8[:]) -> bool {
     if plan.only { return true; }
     // With "except", Helix constructs the complement from grammar IDs.
     for &source in plan.grammars { if source.name == name { return true; } }
-    return false;
+    false
 }
 
 fn languages(tree: const toml::Tree&, all: bool, out: u8[>..]&) {
@@ -340,5 +340,5 @@ fn health(cfg: const editor::Config&, category: const u8[:], strict: bool = fals
         } else { language_status(category, tree, out); }
     }
     write_stdout(out);
-    return 0;
+    0
 }

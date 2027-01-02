@@ -9,6 +9,7 @@ import git.files;
 import git.glob;
 import platform.linux;
 import stdx.path;
+import stdx.bytes;
 
 enum ConfigSource { System, Git, User, Local, Worktree, Env, Override }
 
@@ -53,7 +54,7 @@ fn clear_config(c: Config&) {
 fn section_name(c: const Config&, s: ConfigSection) -> const u8[:] { c.bytes[s.name..s.name_end] }
 fn has_subsection(s: ConfigSection) -> bool { s.sub_end >= 0 }
 fn subsection_name(c: const Config&, s: ConfigSection) -> const u8[:] {
-    return if s.sub_end < 0 { "" } else { c.bytes[s.sub..s.sub_end] };
+    if s.sub_end < 0 { "" } else { c.bytes[s.sub..s.sub_end] }
 }
 fn section_file(c: const Config&, s: ConfigSection) -> const u8[:] { c.bytes[s.file..s.file_end] }
 
@@ -82,15 +83,13 @@ fn skip_comment(text: const u8[:], at: i64&) {
     while at < text.len && text[at] != '\n' { at++; }
 }
 
-fn ascii_letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
-fn ascii_digit(c: u8) -> bool { c >= '0' && c <= '9' }
-fn config_name_byte(c: u8) -> bool { ascii_letter(c) || ascii_digit(c) || c == '-' }
+fn config_name_byte(c: u8) -> bool { ascii::is_alnum(c) || c == '-' }
 
 // Every array has a region of its own. Reject a file before one of them
 // could run out of space and abort the editor.
 fn config_room(c: const Config&, bytes: i64) -> bool {
     let limit = unix::document_limit();
-    return c.bytes.len + bytes <= limit && (c.entries.len+1)*64 <= limit && (c.sections.len+1)*128 <= limit;
+    c.bytes.len + bytes <= limit && (c.entries.len+1)*64 <= limit && (c.sections.len+1)*128 <= limit
 }
 
 // gix_config::value::normalize: remove quotes, then resolve escapes. A
@@ -152,7 +151,7 @@ fn parse_value(text: const u8[:], at: i64&, raw: u8[>..]&) -> bool {
     }
     if quoted { return false; }
     if i == start { raw.clear(); at = i; return true; }
-    while i > start && ascii_blank(text[i-1]) { i--; }
+    while i > start && bytes::blank(text[i-1]) { i--; }
     raw.append(text[start..i]);
     at = i;
     true
@@ -171,7 +170,7 @@ fn push_entry(c: Config&, section: i64, key: const u8[:], value: const u8[:], im
 }
 
 fn parse_pair(c: Config&, section: i64, text: const u8[:], at: i64&, raw: u8[>..]&) -> bool {
-    if at == text.len || !ascii_letter(text[at]) { return true; }
+    if at == text.len || !ascii::is_alpha(text[at]) { return true; }
     let start = at;
     while at < text.len && config_name_byte(text[at]) { at++; }
     let key = text[start..at];
@@ -265,8 +264,8 @@ fn parse_config(c: Config&, text: const u8[:], file: const u8[:], source: Config
 fn read_config(c: Config&, file: const u8[:], source: ConfigSource, trusted: bool) -> bool {
     var text: u8[>..] = [];
     let status = read_all(file, text);
-    if status == EFBIG { return parse_failure(c, file, "", 0); }
-    return status < 0 || parse_config(c, text, file, source, trusted);
+    if status == unix::EFBIG { return parse_failure(c, file, "", 0); }
+    status < 0 || parse_config(c, text, file, source, trusted)
 }
 
 // A key is section.name or section.subsection.name.
@@ -278,7 +277,7 @@ fn split_key(key: const u8[:]) -> ConfigKey {
 
 fn section_matches(c: const Config&, s: ConfigSection, key: const u8[:], k: ConfigKey) -> bool {
     if has_subsection(s) != (k.last > k.dot) || !same_name(section_name(c, s), key[..k.dot]) { return false; }
-    return k.last == k.dot || subsection_name(c, s) == key[k.dot+1..k.last];
+    k.last == k.dot || subsection_name(c, s) == key[k.dot+1..k.last]
 }
 
 fn last_entry(c: const Config&, s: ConfigSection, name: const u8[:]) -> i64 {
@@ -317,7 +316,7 @@ fn parse_i64(text: const u8[:]) -> i64, bool {
     if at == text.len { return 0, false; }
     var n = 0;
     for c in text[at..] {
-        if !ascii_digit(c) { return 0, false; }
+        if !ascii::is_digit(c) { return 0, false; }
         // Count down because the smallest number has no positive counterpart.
         let d = (c as i64) - '0';
         if n < (-LARGEST - 1 + d)/10 { return 0, false; }
@@ -366,7 +365,7 @@ fn config_bool(c: const Config&, key: const u8[:]) -> Setting {
 // gix ignores an invalid boolean in favour of false, not of the default.
 fn config_flag(c: const Config&, key: const u8[:], fallback: bool) -> bool {
     let value = config_bool(c, key);
-    return if value == Setting.Missing { fallback } else { value == Setting.On };
+    if value == Setting.Missing { fallback } else { value == Setting.On }
 }
 
 fn environment_text(name: const u8[:], out: u8[>..]&) -> bool {
@@ -471,7 +470,7 @@ fn match_branch(condition: const u8[:], branch: const u8[:]) -> bool {
     var pattern: u8[>..] = [];
     pattern.append(condition);
     if ends_with(condition, "/") { pattern.append("**"); }
-    return wildmatch(pattern, branch[11..], true);
+    wildmatch(pattern, branch[11..], true)
 }
 
 fn match_remote(c: const Config&, condition: const u8[:], from: i64, to: i64) -> bool {
@@ -594,7 +593,7 @@ fn read_environment(c: Config&, x: IncludeContext&) -> bool {
         format(name, "GIT_CONFIG_VALUE_", i);
         if !environment_text(name, value) || !config_room(c, text.len+value.len) { return false; }
         let k = split_key(text);
-        if k.dot < 0 || k.last+1 == text.len || !ascii_letter(text[k.last+1]) { return false; }
+        if k.dot < 0 || k.last+1 == text.len || !ascii::is_alpha(text[k.last+1]) { return false; }
         for b in text[..k.dot] { if !config_name_byte(b) { return false; } }
         for b in text[k.last+1..] { if !config_name_byte(b) { return false; } }
         var section = -1;
@@ -615,7 +614,7 @@ fn read_environment(c: Config&, x: IncludeContext&) -> bool {
         push_entry(c, section, text[k.last+1..], value, false, false);
     }
     c.failure.clear();
-    return resolve_includes(c, start, start, 0, x);
+    resolve_includes(c, start, start, 0, x)
 }
 
 // Dedicated variables that gix translates to settings.
@@ -658,7 +657,7 @@ fn read_global_config(c: Config&) -> bool {
     if !home_directory(home) { return true; }
     file.clear();
     path::join(home, ".gitconfig", file);
-    return file == global || read_config(c, file, ConfigSource.User, true);
+    file == global || read_config(c, file, ConfigSource.User, true)
 }
 
 // What a repository says about its own layout. Bare is Setting.Missing
@@ -693,7 +692,7 @@ fn read_format(c: const Config&, from: i64, format: RepoFormat&) -> const u8[:] 
     if !has_kind { return ""; }
     if n == 0 { return "extensions.objectFormat requires repository format version 1"; }
     format.sha256 = same_name(kind, "sha256");
-    return if format.sha256 || same_name(kind, "sha1") { "" } else { "Unsupported object format" };
+    if format.sha256 || same_name(kind, "sha1") { "" } else { "Unsupported object format" }
 }
 
 fn local_flag(c: const Config&, from: i64, name: const u8[:], key: const u8[:]) -> bool {

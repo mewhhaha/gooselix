@@ -632,5 +632,5 @@ fn single_byte_index(name: const u8[:]) -> i64 {
     if name == "windows-874" { return 25; }
     if name == "x-mac-cyrillic" { return 26; }
     if name == "x-user-defined" { return 27; }
-    return -1;
+    -1
 }

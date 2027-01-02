@@ -33,7 +33,7 @@ fn is_dir(path: const u8[:]) -> bool {
 
 // A file of /proc for this process. Its items end with zero bytes.
 fn read_own(path: const u8[:], out: u8[>..]&) {
-    let fd = unix::hx_open(path, 0x80000, 0); // O_CLOEXEC
+    let fd = unix::hx_open(path, unix::O_RDONLY, 0);
     if fd < 0 { return; }
     var part: u8[16384] = [0;16384];
     loop {

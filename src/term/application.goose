@@ -294,7 +294,7 @@ fn run_keys(e: Editor&, keys: const u8[:]) -> bool {
         if p < 0 { fail(e, "Invalid key sequence"); break; }
         dispatch(e, key);
     }
-    return p >= 0;
+    p >= 0
 }
 
 fn pasted(e: Editor&, data: const u8[:]) {

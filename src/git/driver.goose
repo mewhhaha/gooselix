@@ -172,10 +172,10 @@ fn send_driver(d: Filters&, handle: i64, data: const u8[:]) -> bool {
     while at < data.len {
         let n = unix::hx_pipe_send(data[at..], c.input);
         if n > 0 { at += n; continue; }
-        if n != -11 && n != -4 { return false; }
+        if n != unix::EAGAIN && n != unix::EINTR { return false; }
         if !done {
             let got = proc::drain(c.io, d.input, unix::document_limit(), true);
-            if got == EFBIG { return false; }
+            if got == unix::EFBIG { return false; }
             done = got < 0;
         }
         errors.clear();
@@ -248,7 +248,7 @@ fn read_packet(d: Filters&, handle: i64) -> Packet, Span {
         if d.input.len-d.at >= 4 {
             var n = 0;
             for c in d.input[d.at..d.at+4] {
-                let digit = hex_value(c);
+                let digit = ascii::hex_value(c);
                 if digit < 0 { return Packet.Broken, Span {}; }
                 n = n*16+digit;
             }

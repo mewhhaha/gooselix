@@ -154,7 +154,7 @@ fn write_snapshot(e: Editor&, id: i64, name: const u8[:], force: bool, backgroun
     // finished. Only ENOENT counts as a new directory entry.
     if e.service_active {
         let _, status = path::metadata_result(name, false);
-        job.created = status == -2;
+        job.created = status == unix::ENOENT;
     }
     job.name.append(name);
     if e.service_active && doc.path.len > 0 {

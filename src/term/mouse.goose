@@ -31,7 +31,7 @@ fn source_at(e: const Editor&, f: const tui::Frame&, view: i64, x: i64, y: i64,
     }
     let opts = display_options(e.config, doc);
     let col = max(0, x-node.area.x-node.vp.gutter)+node.vp.left;
-    return tui::viewport_line(text, node.vp, opts, y-node.area.y, col, [], false, true);
+    tui::viewport_line(text, node.vp, opts, y-node.area.y, col, [], false, true)
 }
 
 // commands::scroll with sync_cursor=false. Keep the primary where it

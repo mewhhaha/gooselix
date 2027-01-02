@@ -30,5 +30,5 @@ fn lookup(filename: const u8[:]) -> Settings {
         if parent == dir || parent == "." { break; }
         dir = parent;
     }
-    return resolve(props);
+    resolve(props)
 }

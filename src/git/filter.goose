@@ -133,11 +133,11 @@ fn line_conversion(o: FilterOptions, s: const AttributeStack&) -> Lines {
         return if o.auto_crlf == AutoCrlf.Input { Lines.AutoInput } else { Lines.AutoCrlf };
     }
     if lines != Lines.Text { return lines; }
-    return if worktree_crlf(o) { Lines.Crlf } else { Lines.Input };
+    if worktree_crlf(o) { Lines.Crlf } else { Lines.Input }
 }
 
 fn worktree_crlf(o: FilterOptions) -> bool {
-    return o.auto_crlf == AutoCrlf.Enabled || (o.auto_crlf == AutoCrlf.Disabled && o.crlf);
+    o.auto_crlf == AutoCrlf.Enabled || (o.auto_crlf == AutoCrlf.Disabled && o.crlf)
 }
 
 fn unknown_encoding(label: const u8[:], error: u8[>..]&) {
@@ -178,7 +178,7 @@ fn automatic(lines: Lines) -> bool { lines == Lines.Auto || lines == Lines.AutoC
 
 fn ends_crlf(o: FilterOptions, lines: Lines) -> bool {
     if lines == Lines.Crlf || lines == Lines.AutoCrlf { return true; }
-    return (lines == Lines.Text || lines == Lines.Auto) && worktree_crlf(o);
+    (lines == Lines.Text || lines == Lines.Auto) && worktree_crlf(o)
 }
 
 fn line_stats(data: const u8[:]) -> LineStats {
@@ -204,7 +204,7 @@ fn binary_stats(s: LineStats) -> bool { s.cr > 0 || s.nul > 0 || (s.printable >>
 
 fn adds_crlf(o: FilterOptions, lines: Lines, s: LineStats) -> bool {
     if !ends_crlf(o, lines) || s.lf == 0 { return false; }
-    return !automatic(lines) || (!binary_stats(s) && s.crlf == 0);
+    !automatic(lines) || (!binary_stats(s) && s.crlf == 0)
 }
 
 fn insert_cr(data: const u8[:], out: u8[>..]&) {
@@ -321,7 +321,7 @@ fn file_id(fd: i64, length: i64, size: i64) -> Id, bool {
     var total = 0;
     loop {
         let n = unix::hx_read(data[at..], fd);
-        if n == -4 { continue; }
+        if n == unix::EINTR { continue; }
         if n < 0 { return Id {}, false; }
         at += n;
         total += n;
@@ -408,7 +408,7 @@ fn indexed_crlf(repo: Repo&, id: Id) -> bool {
     var blob: u8[>..] = [];
     if null_id(id) || read_object(repo, id, blob) != Kind.Blob { return false; }
     let s = line_stats(blob);
-    return s.crlf > 0 && !binary_stats(s);
+    s.crlf > 0 && !binary_stats(s)
 }
 
 fn clean_lines(f: Filters&, repo: Repo&, lines: Lines, file: const u8[:], id: Id, data: u8[>..]&, error: u8[>..]&) -> bool {

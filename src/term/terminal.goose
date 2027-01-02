@@ -72,12 +72,12 @@ fn pixel_terminal() -> bool {
     value.clear();
     if env("TERM", value) && (value == "xterm-kitty" || value == "xterm-ghostty") { return true; }
     value.clear();
-    return env("TERM_PROGRAM", value) && (value == "ghostty" || value == "kitty");
+    env("TERM_PROGRAM", value) && (value == "ghostty" || value == "kitty")
 }
 
 fn is_terminal(fd: i64) -> bool {
     var buf: u8[36] = [0;36];
-    return unix::hx_tty(buf[..], fd, 0x5401) == 0;
+    unix::hx_tty(buf[..], fd, 0x5401) == 0
 }
 
 fn geometry(e: Editor&, tty: Terminal&) {
@@ -114,7 +114,7 @@ fn raw(tty: Terminal&, keyboard: tui::KeyboardProtocol) -> bool {
     tty.active = true;
     var seq: u8[>..] = [];
     tui::enter(seq, tty.mouse, keyboard);
-    return unix::write_all(tty.output, seq);
+    unix::write_all(tty.output, seq)
 }
 
 fn restore(tty: Terminal&, frame: tui::Frame&) {

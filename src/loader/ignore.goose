@@ -43,9 +43,9 @@ fn options(c: const editor::Config&, explorer: bool) -> Options {
                          git_ignore: c.explorer_git_ignore, git_global: c.explorer_git_global,
                          git_exclude: c.explorer_git_exclude, depth: 1, explorer: true, flatten: c.explorer_flatten_dirs, .. };
     }
-    return Options { hidden: c.hidden, follow: c.follow_symlinks, dedup: c.deduplicate_links,
-                     parents: c.parents, ignore: c.ignore, git_ignore: c.git_ignore, git_global: c.git_global,
-                     git_exclude: c.git_exclude, depth: c.max_depth, explorer: false, flatten: false, .. };
+    Options { hidden: c.hidden, follow: c.follow_symlinks, dedup: c.deduplicate_links,
+              parents: c.parents, ignore: c.ignore, git_ignore: c.git_ignore, git_global: c.git_global,
+              git_exclude: c.git_exclude, depth: c.max_depth, explorer: false, flatten: false, .. }
 }
 
 struct Rule {
@@ -130,7 +130,7 @@ fn physical(pathname: const u8[:], out: u8[>..]&) -> bool {
         if out.len > 1 { out.push('/'); }
         out.append(piece);
         let len = unix::hx_readlink(out, link[..]);
-        if len == -22 { p += 1; continue; }
+        if len == unix::EINVAL { p += 1; continue; }
         if len <= 0 || len >= link.len || links >= 40 { return false; }
         links += 1;
         out.pop_n(out.len-(if link[0] == '/' { 1 } else { n }));
@@ -141,7 +141,7 @@ fn physical(pathname: const u8[:], out: u8[>..]&) -> bool {
         rest.append(target);
         p = 0;
     }
-    return true;
+    true
 }
 
 fn read_rules_file(file: const u8[:], out: u8[>..]&) -> bool {
@@ -183,7 +183,7 @@ fn ignored(r: Rules&, full: const u8[:], name: const u8[:], directory: bool, git
         }
     }
     if priority > 0 { return skip; }
-    return r.options.hidden && name.len > 0 && name[0] == '.';
+    r.options.hidden && name.len > 0 && name[0] == '.'
 }
 
 fn git_first_line(file: const u8[:], out: u8[>..]&) -> bool {
@@ -193,7 +193,7 @@ fn git_first_line(file: const u8[:], out: u8[>..]&) -> bool {
         out.pop_n(out.len-newline);
         if ends_with(out, "\r") { out.pop(); }
     }
-    return !contains(out, 0) && encoding::valid_utf8(out);
+    !contains(out, 0) && encoding::valid_utf8(out)
 }
 
 // Match ignore::dir::resolve_git_commondir. A worktree's .git file
@@ -282,7 +282,7 @@ fn directory_rules(r: Rules&, dir: const u8[:], parent_git: i64, ancestor: bool 
     pathbuf.clear();
     path::join(dir, ".helix/ignore", pathbuf);
     load_rules(r, pathbuf, dir.len, CUSTOM);
-    return git;
+    git
 }
 
 // The ignore crate reads the first excludesFile line with an ASCII
@@ -305,7 +305,7 @@ fn configured_excludes(config_file: const u8[:], home: const u8[:], out: u8[>..]
     if !encoding::valid_utf8(value) { return false; }
     if home.len == 0 { out.append(value); }
     else { format_replaced(out, value, "~", home); }
-    return true;
+    true
 }
 
 fn initial_rules(r: Rules&, root: const u8[:], original: const u8[:]) -> i64 {
@@ -341,5 +341,5 @@ fn initial_rules(r: Rules&, root: const u8[:], original: const u8[:]) -> i64 {
             if root[i] == '/' { git = directory_rules(r, root[..i], git, true); }
         }
     }
-    return git;
+    git
 }

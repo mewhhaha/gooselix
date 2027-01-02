@@ -48,7 +48,7 @@ fn attribute_blobs(repo: git::Repo&, config: const git::Config&, tree: git::Id, 
     }
     var index = git::Index {};
     let status = git::read_index(repo, config, index);
-    if status < 0 { return status == git::ENOENT; }
+    if status < 0 { return status == unix::ENOENT; }
     var ignores = git::BlobMap {};
     git::map_blobs(index, git::config_flag(config, "core.ignoreCase", false), map, ignores);
     true
@@ -184,8 +184,8 @@ fn pump_base(job: BaseJob&, wait: bool = false, until_ns: i64 = -1) -> bool {
         budget--;
         if wait && until_ns >= 0 && clock_ns() >= until_ns { return false; }
         let n = unix::hx_receive(packet[..], job.fd);
-        if n == -4 { continue; }
-        if n == -11 {
+        if n == unix::EINTR { continue; }
+        if n == unix::EAGAIN {
             if !wait { return false; }
             let _ = unix::hx_poll(job.fd, -1, 1, 25);
             continue;
@@ -198,7 +198,7 @@ fn pump_base(job: BaseJob&, wait: bool = false, until_ns: i64 = -1) -> bool {
         if n > 0 && n <= unix::document_limit()-job.data.len { job.data.append(packet[..n]); continue; }
         if n == 0 {
             let code = unix::wait_child(job.pid, wait);
-            if code == -11 { return false; }
+            if code == unix::EAGAIN { return false; }
             job.success = code == 0;
             job.pid = -1;
         }

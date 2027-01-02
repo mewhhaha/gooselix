@@ -15,7 +15,7 @@ fn next(data: const u8[:], at: i64&) -> const u8[:] {
     while at < data.len && data[at] != END { at += 1; }
     let end = at;
     if at < data.len { at += 1; }
-    return data[start..end];
+    data[start..end]
 }
 
 fn includes(data: const u8[:], value: const u8[:]) -> bool {

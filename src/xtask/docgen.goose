@@ -137,5 +137,5 @@ fn docgen(check: bool) -> bool {
     ok = publish("static-cmd.md", out, check) && ok;
     out.clear();
     if !lang_features(out) { print("Could not read ", QUERIES); return false; }
-    return publish("lang-support.md", out, check) && ok;
+    publish("lang-support.md", out, check) && ok
 }

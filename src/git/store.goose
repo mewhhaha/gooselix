@@ -127,7 +127,7 @@ fn use_file(repo: Repo&, file: StoreFile&) -> bool {
     file.used = repo.clock;
     if file.fd >= 0 { return true; }
     if repo.open_files == OPEN_FILES { close_oldest(repo); }
-    file.fd = unix::hx_open(in_text(repo, file.path), 0x80800, 0);
+    file.fd = unix::hx_open(in_text(repo, file.path), unix::O_NONBLOCK, 0);
     if file.fd < 0 { repo.lost = true; return false; }
     repo.open_files++;
     true

@@ -44,7 +44,7 @@ fn parse_ref(text: const u8[:], size: i64, id: Id&, target: u8[>..]&) -> Ref {
         return Ref.Symbolic;
     }
     let digits = size*2;
-    if text.len < digits || (text.len > digits && hex_value(text[digits]) >= 0) { return Ref.Broken; }
+    if text.len < digits || (text.len > digits && ascii::hex_value(text[digits]) >= 0) { return Ref.Broken; }
     let value, ok = parse_id(text[..digits], size);
     id = value;
     if ok { Ref.Direct } else { Ref.Broken }
@@ -78,7 +78,7 @@ fn load_packed_refs(repo: Repo&) -> bool {
     var name: u8[>..] = [];
     path::join(repo.common_dir, "packed-refs", name);
     let status = read_all(name, repo.packed_refs);
-    if status < 0 { repo.packed_refs.clear(); repo.packed_valid = status == ENOENT; return repo.packed_valid; }
+    if status < 0 { repo.packed_refs.clear(); repo.packed_valid = status == unix::ENOENT; return repo.packed_valid; }
     let text = repo.packed_refs[..];
     var at = 0;
     if starts_with(text, "#") {
@@ -157,8 +157,8 @@ fn read_ref(repo: Repo&, name: const u8[:], id: Id&, target: u8[>..]&) -> Ref {
         return found;
     }
     if !missing_file(status) { return Ref.Broken; }
-    // ENOTDIR also ends the lookup of a packed name in gix.
-    if status == ENOTDIR || pseudo_ref(name) || starts_with(name, "refs/worktree/") { return Ref.Missing; }
+    // unix::ENOTDIR also ends the lookup of a packed name in gix.
+    if status == unix::ENOTDIR || pseudo_ref(name) || starts_with(name, "refs/worktree/") { return Ref.Missing; }
     file.clear();
     file.append(repo.ref_prefix);
     file.append(name);

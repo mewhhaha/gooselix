@@ -36,5 +36,5 @@ fn theme_check() -> bool {
         if selected(name) && !check_theme(name, dirs) { ok = false; }
     }
     if ok { print("Theme check successful!"); }
-    return ok;
+    ok
 }

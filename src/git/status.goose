@@ -300,7 +300,7 @@ fn scan_module(q: Requests&, k: i64) -> Scanned {
     let moved = if id != q.list[k].id { Scanned.Dirty } else { Scanned.Clean };
     if q.list[k].shallow { return moved; }
     let status = read_index(repo, c, index);
-    if !found || (status < 0 && status != ENOENT) || !load_state(repo, c, index, tree, modules, blobs, ignores, skipped) ||
+    if !found || (status < 0 && status != unix::ENOENT) || !load_state(repo, c, index, tree, modules, blobs, ignores, skipped) ||
        !open_filters(f, s, repo, c, q.programs, w.error) || !open_worktree(w, repo, check_options(c)) { return Scanned.Failed; }
     if !staged_changes(repo, index, tree, out, w.error) ||
        !tracked_changes(q, k, w, f, s, repo, blobs, index, "", modules, global_ignore(c), out) { return Scanned.Failed; }
@@ -411,7 +411,7 @@ fn scan_status(dir: const u8[:], trusted: bool, root: u8[>..]&, staged: Changes&
     if !discover(repo, c, dir, trusted) || !repo.has_work_dir { return false; }
     root.append(repo.work_dir);
     let status = read_index(repo, c, index);
-    if (status < 0 && status != ENOENT) || !head_tree(repo, id, tree) { return false; }
+    if (status < 0 && status != unix::ENOENT) || !head_tree(repo, id, tree) { return false; }
     if !load_state(repo, c, index, tree, modules, blobs, ignores, skipped) { return false; }
     if !open_filters(f, s, repo, c, trusted, w.error) {
         if w.error == NO_ATTRIBUTES { return false; }

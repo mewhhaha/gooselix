@@ -25,15 +25,15 @@ import git.store;
 
 let POINTER_LIMIT = 65536;
 
-// Read a file that contains one path. Return ENOENT if it is missing.
+// Read a file that contains one path. Return unix::ENOENT if it is missing.
 fn read_pointer(dir: const u8[:], file: const u8[:], out: u8[>..]&) -> i64 {
     var name: u8[>..] = [];
     path::join(dir, file, name);
-    if path::metadata(name).size > POINTER_LIMIT { return EFBIG; }
+    if path::metadata(name).size > POINTER_LIMIT { return unix::EFBIG; }
     let status = read_all(name, out);
     if status < 0 { return status; }
     out.pop_n(out.len-trim_end(out).len);
-    if out.len == 0 { EIO } else { 0 }
+    if out.len == 0 { unix::EIO } else { 0 }
 }
 
 // gix_discover::is_git for a directory: HEAD has to be a file, and the
@@ -71,7 +71,7 @@ fn git_dir_at(candidate: const u8[:], out: u8[>..]&) -> bool {
     var common: u8[>..] = [];
     let status = read_pointer(out, "commondir", common);
     // A damaged link matters only if it is a file that names the directory.
-    if file && status < 0 && status != ENOENT { return false; }
+    if file && status < 0 && status != unix::ENOENT { return false; }
     if status < 0 {
         if !repository_dir(out, out) { return false; }
         if !file { return true; }
@@ -185,7 +185,7 @@ fn open_repo(repo: Repo&, config: Config&, git_dir: const u8[:], trusted: bool) 
     repo.git_dir.append(found);
     var common: u8[>..] = [];
     let status = read_pointer(repo.git_dir, "commondir", common);
-    if status < 0 && status != ENOENT { return false; }
+    if status < 0 && status != unix::ENOENT { return false; }
     if status < 0 { repo.common_dir.append(repo.git_dir); } else { path::join(repo.git_dir, common, repo.common_dir); }
     var link: u8[>..] = [];
     if status == 0 && read_pointer(repo.git_dir, "gitdir", link) == 0 {

@@ -217,16 +217,16 @@ fn read_index_file(index: Index&, name: const u8[:], size: i64, checked: bool, l
     let status = read_all(name, index.data);
     if status < 0 { return status; }
     let data = index.data[..];
-    if data.len < 12+size || data[..4] != "DIRC" { return EIO; }
+    if data.len < 12+size || data[..4] != "DIRC" { return unix::EIO; }
     let version = binary::u32be(data, 4) as i64;
     let count = binary::u32be(data, 8) as i64;
     if version < 2 || version > 4 || count > data.len/42 ||
-       count > unix::document_limit()/bytes_of([IndexEntry {}]).len { return EIO; }
-    if checked && !valid_checksum(data, size) { return EIO; }
+       count > unix::document_limit()/bytes_of([IndexEntry {}]).len { return unix::EIO; }
+    if checked && !valid_checksum(data, size) { return unix::EIO; }
     var at = 12;
-    for _ in count { if !read_entry(index, data[..data.len-size], at, size, version) { return EIO; } }
+    for _ in count { if !read_entry(index, data[..data.len-size], at, size, version) { return unix::EIO; } }
     var found = Span {};
-    if !read_extensions(index, data[at..], size, found) { return EIO; }
+    if !read_extensions(index, data[at..], size, found) { return unix::EIO; }
     link.append(data[at+found.start..at+found.end]);
     0
 }
@@ -282,7 +282,7 @@ fn join_split(index: Index&, changes: Index&, link: const u8[:], size: i64) -> b
     true
 }
 
-// Read the index of a repository. Return ENOENT without one, or another
+// Read the index of a repository. Return unix::ENOENT without one, or another
 // error if it is damaged.
 fn read_index(repo: Repo&, config: const Config&, index: Index&) -> i64 {
     var name: u8[>..] = [];
@@ -297,7 +297,7 @@ fn read_index(repo: Repo&, config: const Config&, index: Index&) -> i64 {
     var link: u8[>..] = [];
     let status = read_index_file(index, name, repo.id_size, checked, link);
     if status < 0 || link.len == 0 { return status; }
-    if link.len < repo.id_size { return EIO; }
+    if link.len < repo.id_size { return unix::EIO; }
 
     var changes = Index {};
     changes.entries.append(index.entries);
@@ -311,6 +311,6 @@ fn read_index(repo: Repo&, config: const Config&, index: Index&) -> i64 {
     var none: u8[>..] = [];
     let shared = read_index_file(index, name, repo.id_size, checked, none);
     index.has_tree = false;
-    if shared < 0 || index.data[index.data.len-repo.id_size..] != link[..repo.id_size] { return EIO; }
-    if join_split(index, changes, link, repo.id_size) { 0 } else { EIO }
+    if shared < 0 || index.data[index.data.len-repo.id_size..] != link[..repo.id_size] { return unix::EIO; }
+    if join_split(index, changes, link, repo.id_size) { 0 } else { unix::EIO }
 }

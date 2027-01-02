@@ -38,6 +38,9 @@ fn compare(a: const u8[:], b: const u8[:]) -> i64 {
     a[at]-(b[at] as i64)
 }
 
+// The white space of ASCII without the vertical tab, as in HTML, CSS and Rust.
+fn blank(c: u8) -> bool { c == ' ' || c == '\t' || c == '\n' || c == 12 || c == '\r' }
+
 // The first position of a byte from START on, or the end of the text.
 fn next(text: const u8[:], start: i64, byte: u8) -> i64 {
     let wanted = (byte as u64)*0x0101010101010101;

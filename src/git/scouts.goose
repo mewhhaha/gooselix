@@ -60,8 +60,8 @@ fn await_scouts(s: Scouts&, index: const Index&) {
         while scout.pid > 0 {
             let size = unix::hx_receive(packet[..], scout.fd);
             if size > 0 { s.same.append(packet[..size]); }
-            else if size == -11 { let _ = unix::hx_poll(scout.fd, -1, 1, -1); }
-            else if size != -4 { break; }
+            else if size == unix::EAGAIN { let _ = unix::hx_poll(scout.fd, -1, 1, -1); }
+            else if size != unix::EINTR { break; }
         }
         s.same.resize(n*(i+1)/s.list.len, 0);
     }

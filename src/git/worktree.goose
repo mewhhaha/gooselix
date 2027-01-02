@@ -102,7 +102,7 @@ fn open_worktree(w: Worktree&, repo: Repo&, options: CheckOptions) -> bool {
     w.root.append(repo.work_dir);
     w.empty = blob_id("", repo.id_size);
     w.options = options;
-    let fd = unix::hx_open(w.root, 0x200000, 0); // O_PATH
+    let fd = unix::hx_open(w.root, unix::O_PATH, 0);
     if fd < 0 { return false; }
     w.steps.push(Step { fd: fd, length: 0 });
     path::directory(path::descriptor(fd))
@@ -131,7 +131,7 @@ fn enter_directory(w: Worktree&, dir: const u8[:]) -> i64 {
         let start = if w.dir.len == 0 { 0 } else { w.dir.len+1 };
         let slash = index(dir[start..], '/');
         let end = if slash < 0 { dir.len } else { start+slash };
-        let fd = if climbs(dir[start..end]) { EIO } else { unix::hx_enter_at(dir[start..end], w.steps[w.steps.len-1].fd) };
+        let fd = if climbs(dir[start..end]) { unix::EIO } else { unix::hx_enter_at(dir[start..end], w.steps[w.steps.len-1].fd) };
         if fd < 0 {
             w.missing.clear();
             w.missing.append(dir[..end]);
@@ -148,7 +148,7 @@ fn parent_dir(file: const u8[:]) -> const u8[:] { file[..max(0, path::last_separ
 fn file_name(file: const u8[:]) -> const u8[:] { file[path::last_separator(file, '/')+1..] }
 
 // A path that ends at a missing, replaced or linked directory.
-fn gone(status: i64) -> bool { status == ENOENT || status == ENOTDIR || status == ELOOP }
+fn gone(status: i64) -> bool { status == unix::ENOENT || status == unix::ENOTDIR || status == unix::ELOOP }
 
 fn unchanged(o: CheckOptions, e: IndexEntry, s: FileStat) -> bool {
     if e.mtime.seconds != s.mtime.seconds || e.size != s.size as! u32 { return false; }
@@ -268,7 +268,7 @@ fn compare_entry(w: Worktree&, f: Filters&, s: AttributeStack&, repo: Repo&, map
                  file: const u8[:], e: IndexEntry, written: i64) -> Check {
     let parent = enter_directory(w, parent_dir(file));
     var stat = FileStat {};
-    let status = if parent < 0 { parent } else if climbs(file_name(file)) { EIO } else { stat_file(parent, file_name(file), stat) };
+    let status = if parent < 0 { parent } else if climbs(file_name(file)) { unix::EIO } else { stat_file(parent, file_name(file), stat) };
     if status < 0 { return if gone(status) { Check.Removed } else { Check.Failed }; }
     let found = stat.mode & MODE_TYPE;
     if found == MODE_TREE { return if e.mode & MODE_TYPE == MODE_COMMIT { Check.Module } else { Check.Removed }; }

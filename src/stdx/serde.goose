@@ -115,7 +115,7 @@ fn bad_number(input: const u8[:], at: i64) -> i64 {
         p += 1;
         if p < input.len && (input[p] == '+' || input[p] == '-') { p += 1; }
     }
-    return p;
+    p
 }
 
 fn syntax_error(input: const u8[:], error: const u8[:], err: u8[>..]&, stream: bool = false) {

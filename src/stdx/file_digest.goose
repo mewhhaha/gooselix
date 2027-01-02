@@ -18,7 +18,7 @@ fn hash_length(state: wrt::Sha256&, size: i64) {
 // or changed file must not grant trust to a partial configuration.
 fn hash_file(state: wrt::Sha256&, name: const u8[:], framed: bool,
              keep: bool, snapshot: u8[>..]&) -> bool {
-    let fd = unix::hx_open(name, 0x800, 0);
+    let fd = unix::hx_open(name, unix::O_NONBLOCK, 0);
     if fd < 0 { return false; }
     defer { let _ = unix::hx_close(fd); }
     let meta = path::descriptor(fd);

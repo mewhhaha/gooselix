@@ -33,7 +33,7 @@ fn hex_color(digits: const u8[:]) -> Channels, bool {
     if n != 3 && n != 4 && n != 6 && n != 8 { return invalid(); }
     var color = 0;
     for digit in digits {
-        let v = tui::nibble(digit);
+        let v = ascii::hex_value(digit);
         if v < 0 { return invalid(); }
         color = if n <= 4 { color*256+v*17 } else { color*16+v };
     }

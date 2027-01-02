@@ -73,7 +73,7 @@ fn stream_decimal(token: const u8[:], nearest: f64) -> f64 {
         let factor = scan_number(power, 0).value;
         if scale > 0 { value *= factor; } else { value /= factor; }
     }
-    return if negative { -value } else { value };
+    if negative { -value } else { value }
 }
 
 // A container the parser is inside of: its node, its last child so far and
@@ -132,7 +132,7 @@ fn number_error_position(text: const u8[:], start: i64, end: i64) -> i64 {
         if value > 2147483647 { return p; }
         p += 1;
     }
-    return end-1;
+    end-1
 }
 
 fn stream_boundary(c: u8) -> bool {
@@ -147,7 +147,7 @@ fn stream_boundary(c: u8) -> bool {
 // as it is pushed.
 fn parse(text: u8[:], doc: WireNode[>..]&, decoded: u8[>..]&, strict: bool = false) -> WireNode?, WireError {
     var pos = 0;
-    return parse_wire(text, doc, decoded, pos, false, strict);
+    parse_wire(text, doc, decoded, pos, false, strict)
 }
 
 // StreamDeserializer stops after one complete value. Keep byte positions
@@ -303,7 +303,7 @@ fn member(n: WireNode?, key: u8[:]) -> WireNode? {
         if c.key == key { return c; }
         c .= c.next;
     }
-    return null;
+    null
 }
 
 // A number's value as an f64; false for anything else.

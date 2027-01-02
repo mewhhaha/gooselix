@@ -15,7 +15,7 @@ fn stream_flags(mode: Mode) -> i64 {
     if mode == Mode.Program { return 0; }
     if mode == Mode.Shell { return 2; }
     if mode == Mode.Filter { return 6; }
-    return if mode == Mode.Source { 18 } else { 22 };
+    if mode == Mode.Source { 18 } else { 22 }
 }
 
 const PIPE_SIZE = 65536;
@@ -30,14 +30,14 @@ var children: Child[>..] = [];
 // A later entry can still start. Remember a permission failure for the case
 // where no candidate starts.
 fn search<F>(program: const u8[:], launch: bool) -> i64 {
-    if program.len == 0 { return -2; }
+    if program.len == 0 { return unix::ENOENT; }
     var direct = false;
     for ch in program {
-        if ch == 0 { return -22; }
+        if ch == 0 { return unix::EINVAL; }
         if ch == '/' { direct = true; }
     }
     if direct {
-        if !launch && unix::hx_access(program, 1) != 0 { return -2; }
+        if !launch && unix::hx_access(program, 1) != 0 { return unix::ENOENT; }
         return F(program);
     }
     var path: u8[>..] = [];
@@ -45,7 +45,7 @@ fn search<F>(program: const u8[:], launch: bool) -> i64 {
         path.append(if launch { "/bin:/usr/bin" } else { "/usr/local/bin:/usr/bin:/bin" });
     }
     var candidate: u8[>..] = [];
-    var error = -2;
+    var error = unix::ENOENT;
     var start = 0;
     for i in path.len+1 {
         if i < path.len && path[i] != ':' { continue; }
@@ -64,11 +64,11 @@ fn search<F>(program: const u8[:], launch: bool) -> i64 {
         // Like posix_spawnp, skip missing components and stale mounts,
         // but surface errors such as ELOOP or ENOEXEC immediately.
         if status == -13 { error = status; }
-        else if status != -2 && status != -20 && status != -116 && status != -19 && status != -110 {
+        else if status != unix::ENOENT && status != unix::ENOTDIR && status != -116 && status != -19 && status != unix::ETIMEDOUT {
             return status;
         }
     }
-    return error;
+    error
 }
 
 fn which(program: const u8[:], out: u8[>..]&) -> bool {
@@ -76,7 +76,7 @@ fn which(program: const u8[:], out: u8[>..]&) -> bool {
         out.append(path);
         1
     };
-    return found == 1;
+    found == 1
 }
 
 fn spawn(program: const u8[:], arguments: const u8[:], cwd: const u8[:],
@@ -85,7 +85,7 @@ fn spawn(program: const u8[:], arguments: const u8[:], cwd: const u8[:],
     let launched = search(program, mode != Mode.Program) { path =>
         spawn_at(path, program, arguments, cwd, flags, variables)
     };
-    return launched;
+    launched
 }
 
 fn spawn_at(path: const u8[:], program: const u8[:], arguments: const u8[:],
@@ -108,7 +108,7 @@ fn spawn_at(path: const u8[:], program: const u8[:], arguments: const u8[:],
     let pid = unix::hx_spawn(cmd, cwd, fds[..], flags);
     if pid <= 0 { return pid; }
     let child = Child { pid: pid, io: fds[0], err: fds[1], input: fds[2], pipes: (flags & 2) != 0 };
-    return track(child);
+    track(child)
 }
 
 fn track(child: Child) -> i64 {
@@ -116,7 +116,7 @@ fn track(child: Child) -> i64 {
         if old.pid == 0 { children[i] = child; return i+1; }
     }
     children.push(child);
-    return children.len;
+    children.len
 }
 
 fn alive(handle: i64) -> bool {
@@ -130,11 +130,11 @@ fn drain(fd: i64, out: u8[>..]&, limit: i64 = 268435456, pipe: bool = false) -> 
     var buf: u8[32768] = [0;32768];
     let n = if pipe { unix::hx_read(buf[..], fd) } else { unix::hx_receive(buf[..], fd) };
     if n > 0 {
-        if n > min(limit, unix::document_limit())-out.len { return -27; }
+        if n > min(limit, unix::document_limit())-out.len { return unix::EFBIG; }
         out.append(buf[..n]);
         return n;
     }
-    return if n == -11 || n == -4 { 0 } else { -1 };
+    if n == unix::EAGAIN || n == unix::EINTR { 0 } else { -1 }
 }
 
 fn receive(handle: i64, out: u8[>..]&, limit: i64 = 268435456) -> i64 {
@@ -142,7 +142,7 @@ fn receive(handle: i64, out: u8[>..]&, limit: i64 = 268435456) -> i64 {
     let c = children[handle-1];
     var errors: u8[>..] = [];
     if c.err >= 0 { let _ = drain(c.err, errors); }
-    return drain(c.io, out, limit);
+    drain(c.io, out, limit)
 }
 
 // A worker can watch its requester while a child stalls on a full pipe.
@@ -156,13 +156,13 @@ fn send(handle: i64, data: const u8[:], cancel_fd: i64 = -1, limit_ns: i64 = 500
         // A forked child has a packet socket, and reads no more than this.
         let n = unix::hx_send(data[pos..min(pos+32768, data.len)], c.io);
         if n > 0 { pos += n; continue; }
-        if n != -11 || clock_ns() >= until { return false; }
+        if n != unix::EAGAIN || clock_ns() >= until { return false; }
         errors.clear();
         if c.err >= 0 { let _ = drain(c.err, errors); }
         let ready = unix::hx_poll(c.io, cancel_fd, 4, min(50, limit_ns/1000000));
         if cancel_fd >= 0 && ready > 0 && (ready & 2) != 0 { return false; }
     }
-    return true;
+    true
 }
 
 fn close_input(handle: i64) {
@@ -189,14 +189,14 @@ fn close_many(handles: const i64[:]) {
         if !alive(h) { continue; }
         let pid = children[h-1].pid;
         release(h);
-        if pid <= 0 || unix::hx_wait(pid, 0) != -11 { continue; }
+        if pid <= 0 || unix::hx_wait(pid, 0) != unix::EAGAIN { continue; }
         let _ = unix::hx_stop(pid, 0);
         pending.push(pid);
     }
     for _ in 20 {
         var count = 0;
         for pid in pending {
-            if unix::hx_wait(pid, 0) != -11 { continue; }
+            if unix::hx_wait(pid, 0) != unix::EAGAIN { continue; }
             pending[count] = pid;
             count += 1;
         }
@@ -242,7 +242,7 @@ fn run(program: const u8[:], arguments: const u8[:], cwd: const u8[:],
                 let n = if c.pipes { unix::hx_pipe_send(input[pos..], c.input) }
                         else { unix::hx_send(input[pos..], c.io) };
                 if n > 0 { pos += n; }
-                else if n != -11 {
+                else if n != unix::EAGAIN {
                     // Rust fills the pipe before such a program can end.
                     if mode == Mode.Sink && input.len > PIPE_SIZE { release(h); return n; }
                     pos = input.len;
@@ -252,11 +252,11 @@ fn run(program: const u8[:], arguments: const u8[:], cwd: const u8[:],
         }
         let stdout = if done { -1 } else { drain(c.io, out, 268435456, c.pipes) };
         let stderr = if err_done { -1 } else { drain(c.err, errors, 16777216, c.pipes) };
-        if stdout == -27 || stderr == -27 {
+        if stdout == unix::EFBIG || stderr == unix::EFBIG {
             out.pop_n(out.len-first);
             errors.pop_n(errors.len-error_first);
             close(h);
-            return -27;
+            return unix::EFBIG;
         }
         done = stdout < 0;
         err_done = stderr < 0;
@@ -269,13 +269,13 @@ fn run(program: const u8[:], arguments: const u8[:], cwd: const u8[:],
         if ready < 0 { close(h); return ready; }
     }
     release(h);
-    return unix::hx_wait(c.pid, if mode == Mode.Program { 1 } else { 1 | unix::WAIT_SIGNAL });
+    unix::hx_wait(c.pid, if mode == Mode.Program { 1 } else { 1 | unix::WAIT_SIGNAL })
 }
 
 fn run(program: const u8[:], arguments: const u8[:], cwd: const u8[:],
        input: const u8[:], out: u8[>..]&) -> i64 {
     var err: u8[>..] = [];
-    return run(program, arguments, cwd, input, out, err);
+    run(program, arguments, cwd, input, out, err)
 }
 
 // A transport that keeps its own queue can make progress without blocking.
@@ -283,7 +283,7 @@ fn run(program: const u8[:], arguments: const u8[:], cwd: const u8[:],
 fn try_send(handle: i64, data: const u8[:]) -> i64 {
     if !alive(handle) { return -9; }
     let n = unix::hx_send(data, children[handle-1].io);
-    return if n == -11 { 0 } else { n };
+    if n == unix::EAGAIN { 0 } else { n }
 }
 
 fn free_port() -> i64 { unix::hx_free_port() }
@@ -291,17 +291,17 @@ fn free_port() -> i64 { unix::hx_free_port() }
 fn tcp_begin(host: const u8[:], port: i64) -> i64 {
     var address: u8[..16] = [];
     let scope = net::address(host, address);
-    if scope < 0 { return -22; }
+    if scope < 0 { return unix::EINVAL; }
     let fd = unix::hx_tcp_begin(address, port, scope);
     if fd < 0 { return fd; }
-    return track(Child { pid: -1, io: fd, err: -1, .. });
+    track(Child { pid: -1, io: fd, err: -1, .. })
 }
 
 // Return zero when connected or -EINPROGRESS while waiting. After any
 // other negative errno the owner must close the handle before retrying.
 fn tcp_status(handle: i64) -> i64 {
     if !alive(handle) || children[handle-1].pid != -1 { return -9; }
-    return unix::hx_tcp_status(children[handle-1].io, 0);
+    unix::hx_tcp_status(children[handle-1].io, 0)
 }
 
 fn tcp(host: const u8[:], port: i64) -> i64 {
@@ -310,5 +310,5 @@ fn tcp(host: const u8[:], port: i64) -> i64 {
     let status = unix::hx_tcp_status(children[handle-1].io, 1500);
     if status == 0 { return handle; }
     close(handle);
-    return if status == -115 { -110 } else { status };
+    if status == unix::EINPROGRESS { unix::ETIMEDOUT } else { status }
 }

@@ -39,12 +39,12 @@ fn submit(name: const u8[:], data: const u8[:], expected: path::Metadata,
 // same file again. A completed writer owns no descriptor in the editor.
 fn finish(w: Writer, wait: bool, saved: path::Metadata&, err: u8[>..]&) -> bool {
     let code = unix::hx_wait(w.pid, if wait { 1 } else { 0 });
-    if code == -11 { return false; }
+    if code == unix::EAGAIN { return false; }
     var reply: u8[8192] = [0;8192];
     let n = unix::hx_receive(reply[..], w.fd);
     let _ = unix::hx_close(w.fd);
     if code == 0 && n == 256 { saved = path::stat_fields(reply[..n]); }
     else if code == 1 && n > 0 { err.append(reply[..n]); }
     else { err.append("File writer exited without reporting a result"); }
-    return true;
+    true
 }

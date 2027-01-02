@@ -35,8 +35,8 @@ fn read_loose(repo: Repo&, dir: const u8[:], id: Id, out: u8[>..]&) -> Kind {
     wrt::digest_hex(id.bytes[..1], name);
     name.push('/');
     wrt::digest_hex(id.bytes[1..repo.id_size], name);
-    let fd = unix::hx_open(name, 0x80800, 0);
-    if fd == ENOENT || fd == ENOTDIR { return Kind.Missing; }
+    let fd = unix::hx_open(name, unix::O_NONBLOCK, 0);
+    if fd == unix::ENOENT || fd == unix::ENOTDIR { return Kind.Missing; }
     if fd < 0 { return Kind.Broken; }
     defer { let _ = unix::hx_close(fd); }
     let file = path::descriptor(fd).size;

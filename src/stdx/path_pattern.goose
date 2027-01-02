@@ -16,7 +16,7 @@ fn compile_path_regex(re: hxre::Program&, single: bool, suffix: bool) -> bool {
     pattern.push(')');
     if suffix { pattern.push('$'); }
     var err: u8[>..] = [];
-    return hxre::compile(re, pattern, false, false, err);
+    hxre::compile(re, pattern, false, false, err)
 }
 
 var path_pattern = hxre::Program {};
@@ -36,5 +36,5 @@ fn path_at_cursor(text: const u8[:], pos: i64) -> const u8[:] {
         if hit.start < 0 || hit.start > pos+1 { break; }
         if pos <= hit.end { return text[hit.start..hit.end]; }
     }
-    return "";
+    ""
 }

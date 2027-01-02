@@ -86,7 +86,7 @@ fn add_ignore_patterns(s: IgnoreStack&, text: const u8[:], dir: const u8[:]) -> 
 fn load_ignore_file(s: IgnoreStack&, file: const u8[:]) -> bool {
     s.data.clear();
     let status = read_all(file, s.data);
-    return missing_file(status) || (status == 0 && add_ignore_patterns(s, s.data, ""));
+    missing_file(status) || (status == 0 && add_ignore_patterns(s, s.data, ""))
 }
 
 // Load the patterns that apply to the whole worktree.
@@ -110,7 +110,7 @@ fn open_ignores(s: IgnoreStack&, c: const Config&, common_dir: const u8[:]) -> b
 }
 
 fn list_globs(s: IgnoreStack&, list: i64) -> i64 {
-    return if list+1 < s.lists.len { s.lists[list+1].globs } else { s.globs.len };
+    if list+1 < s.lists.len { s.lists[list+1].globs } else { s.globs.len }
 }
 
 // Newer lists and later patterns come first.
@@ -190,5 +190,5 @@ fn ignored(s: IgnoreStack&, file: const u8[:], directory: bool) -> bool {
     }
     if parent >= 0 && !s.globs[parent].negative { return true; }
     let found = find_ignore(s, file, directory);
-    return found >= 0 && !s.globs[found].negative;
+    found >= 0 && !s.globs[found].negative
 }

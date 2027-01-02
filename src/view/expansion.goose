@@ -109,7 +109,7 @@ fn run_expansion(e: const editor::Editor&, command: const u8[:], out: u8[>..]&, 
     var errors: u8[>..] = [];
     let status = proc::run(e.config.shell, args, e.cwd, "", result, errors, proc::Mode.Shell);
     if status < 0 {
-        if status == -27 { err.append("Shell output exceeds size limit"); }
+        if status == unix::EFBIG { err.append("Shell output exceeds size limit"); }
         else { err.append("Failed to start shell: "); path::os_error(err, status); }
         return false;
     }

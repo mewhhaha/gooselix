@@ -20,7 +20,7 @@ fn list_alternates(repo: Repo&, dir: Span, seen: u8[>..]&, pending: Span[>..]&) 
     path::join(in_text(repo, dir), "info/alternates", name);
     var text: u8[>..] = [];
     let status = read_all(name, text);
-    if status < 0 { return status == ENOENT; }
+    if status < 0 { return status == unix::ENOENT; }
     for line in split(text, '\n') {
         if line.len == 0 || line[0] == '#' { continue; }
         var other: u8[>..] = [];

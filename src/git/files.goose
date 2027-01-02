@@ -7,13 +7,6 @@ import platform.linux;
 import stdx.fs;
 import stdx.path;
 
-let ENOENT: i64 = -2;
-let EIO: i64 = -5;
-let ENOTDIR: i64 = -20;
-let EISDIR: i64 = -21;
-let EFBIG: i64 = -27;
-let ELOOP: i64 = -40;
-
 // A link in a repository can lead to a device or a pipe without an end.
 let DEVICE_LIMIT = 1 << 20;
 
@@ -28,7 +21,7 @@ fn read_all(name: const u8[:], out: u8[>..]&, follow: bool = true, parent: i64 =
 }
 
 // io::ErrorKind::NotFound or a name whose type cannot be read as a file.
-fn missing_file(status: i64) -> bool { status == ENOENT || status == EISDIR || status == ENOTDIR }
+fn missing_file(status: i64) -> bool { status == unix::ENOENT || status == unix::EISDIR || status == unix::ENOTDIR }
 
 // unicode-bom 2.0 recognizes every registered mark, not only UTF-8.
 fn bom_length(text: const u8[:]) -> i64 {

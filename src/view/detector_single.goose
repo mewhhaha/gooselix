@@ -28,7 +28,7 @@ fn pair_score(m: const Model&, prev: i64, current: i64, arabic: bool) -> i64 {
        (side == 4 && letter < m.ascii) || (side == 5 && letter >= m.ascii) {
         return IMPLAUSIBLE;
     }
-    return 0;
+    0
 }
 
 enum Case { Space, Upper, Lower, Caps, Title, Mixed }
@@ -39,7 +39,7 @@ fn latin_case(state: Case&, letter: bool, upper: bool, ascii_pair: bool) -> i64 
     if !upper { state = Case.Lower; }
     else if state == Case.Upper || state == Case.Caps { state = Case.Caps; }
     else { state = Case.Upper; }
-    return if penalty { -180 } else { 0 };
+    if penalty { -180 } else { 0 }
 }
 
 fn cased_word(state: Case&, c: i64, letter: bool, upper: bool, length: i64, koi: bool) -> i64 {
@@ -59,7 +59,7 @@ fn cased_word(state: Case&, c: i64, letter: bool, upper: bool, length: i64, koi:
         else if state == Case.Upper { state = Case.Title; }
         else if state == Case.Caps { state = Case.Mixed; }
     }
-    return 0;
+    0
 }
 
 enum Ordinal {
@@ -106,7 +106,7 @@ fn ordinal(state: Ordinal&, b: u8, c: i64) -> i64 {
             return 300;
         }
     }
-    return 0;
+    0
 }
 
 fn latin_score(input: const u8[:], id: i64) -> i64 {
@@ -133,7 +133,7 @@ fn latin_score(input: const u8[:], id: i64) -> i64 {
         run = if ascii { 0 } else { run+1 };
         prev = c;
     }
-    return score;
+    score
 }
 
 fn punctuation(b: u8) -> bool {

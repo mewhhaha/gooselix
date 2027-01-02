@@ -66,7 +66,7 @@ fn cjk_unit(text: const u8[:], at: i64&, codec: i64) -> i64 {
         if id == encoding::BIG5 && (pointer == 1133 || pointer == 1135 ||
                                     pointer == 1164 || pointer == 1166) { return 0xca; }
     }
-    return if b < 128 { SINGLE } else { MALFORMED };
+    if b < 128 { SINGLE } else { MALFORMED }
 }
 
 fn frequency(u: i64, data: const u32[:]) -> i64 {
@@ -78,7 +78,7 @@ fn frequency(u: i64, data: const u32[:]) -> i64 {
         if entry>>4 == u { return entry&15; }
         if entry>>4 < u { lo = mid+1; } else { hi = mid; }
     }
-    return 0;
+    0
 }
 
 fn alphabetic(u: i64) -> bool {
@@ -88,7 +88,7 @@ fn alphabetic(u: i64) -> bool {
 fn problematic(b: i64, extra: bool = false) -> bool {
     if (b >= 0x91 && b <= 0x97) || b == 0x9a || b == 0x8a || b == 0x9b ||
        b == 0x8b || b == 0x9e || b == 0x8e || b == 0xb0 { return true; }
-    return extra && (b == 0x82 || b == 0x84 || b == 0x85 || b == 0xa0);
+    extra && (b == 0x82 || b == 0x84 || b == 0x85 || b == 0xa0)
 }
 
 fn ideograph(u: i64) -> bool {
@@ -97,7 +97,7 @@ fn ideograph(u: i64) -> bool {
 
 fn cj_punctuation(u: i64, chinese: bool) -> bool {
     if (u >= 0x3000 && u <= 0x3002) || u == 0xff08 || u == 0xff09 { return true; }
-    return chinese && (u == 0xff01 || u == 0xff0c || u == 0xff1b || u == 0xff1f);
+    chinese && (u == 0xff01 || u == 0xff0c || u == 0xff1b || u == 0xff1f)
 }
 
 enum Script { Other, Latin, Cjk, Hanja }
@@ -213,15 +213,15 @@ fn euc_extension(a: i64, b: i64, plane: bool) -> bool {
         return a != 0xa2 && a != 0xa6 && a != 0xa7 && a != 0xa9 && a != 0xaa &&
                a != 0xab && a != 0xed && !(a == 0xfe && b >= 0xf7);
     }
-    return !((a == 0xa8 && b >= 0xdf && b <= 0xe6) || (a == 0xac && b >= 0xf4 && b <= 0xfc) ||
-             (a == 0xad && b >= 0xd8 && b <= 0xde));
+    !((a == 0xa8 && b >= 0xdf && b <= 0xe6) || (a == 0xac && b >= 0xf4 && b <= 0xfc) ||
+      (a == 0xad && b >= 0xd8 && b <= 0xde))
 }
 
 fn shift_extension(a: i64, b: i64) -> bool {
     if encoding::pair_pointer(encoding::SHIFT_JIS, a, b) < 0 { return false; }
-    return !((a == 0x82 && b >= 0xfa) || (a == 0x84 && ((b >= 0xdd && b <= 0xe4) || b >= 0xfb)) ||
-             (a == 0x86 && b >= 0xf2 && b <= 0xfa) || (a == 0x87 && b >= 0x77 && b <= 0x7d) ||
-             (a == 0xfc && b >= 0xf5));
+    !((a == 0x82 && b >= 0xfa) || (a == 0x84 && ((b >= 0xdd && b <= 0xe4) || b >= 0xfb)) ||
+      (a == 0x86 && b >= 0xf2 && b <= 0xfa) || (a == 0x87 && b >= 0x77 && b <= 0x7d) ||
+      (a == 0xfc && b >= 0xf5))
 }
 
 // The detector accepts a few extensions that a strict WHATWG decoder
@@ -249,7 +249,7 @@ fn malformed(s: Cjk&, codec: i64, a: i64, b: i64, single: bool, plane: bool) -> 
         extension(s, b, -1640);
     } else if single && b == 0xff { other(s, -1640, false); }
     else { return false; }
-    return true;
+    true
 }
 
 fn cjk_score(text: const u8[:], codec: i64) -> i64 {
@@ -280,5 +280,5 @@ fn cjk_score(text: const u8[:], codec: i64) -> i64 {
             } else { other(s, if cj_punctuation(u, true) { 20 } else { 5 }); }
         } else { japanese(s, u, a, b, plane, codec == encoding::SHIFT_JIS); }
     }
-    return s.score;
+    s.score
 }

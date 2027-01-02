@@ -241,7 +241,9 @@ export fn hx_access(ptr: i64, len: i64, mode: i64) -> i64 {
 export fn hx_open(ptr: i64, len: i64, flags: i64, mode: i64) -> i64 {
     var path: u8[4096] = [0;4096];
     if !path_string(ptr,len,path[..]) { return -22; }
-    return call(sys::OPENAT,-100,host_address(path[..]),flags | 0x80000,mode & 0x1ff);
+    let kind = (if flags & 0x10000 != 0 { sys::DIR_NOFOLLOW-sys::NOFOLLOW } else { 0 }) |
+               (if flags & 0x20000 != 0 { sys::NOFOLLOW } else { 0 });
+    return call(sys::OPENAT,-100,host_address(path[..]),(flags & ~0x30000) | kind | 0x80000,mode & 0x1ff);
 }
 export fn hx_lock(fd: i64, flags: i64) -> i64 { call(sys::FLOCK,fd,flags) }
 export fn hx_fchmod(fd: i64, mode: i64) -> i64 { call(sys::FCHMOD,fd,mode & 0x1ff) }

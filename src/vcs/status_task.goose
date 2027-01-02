@@ -129,8 +129,8 @@ fn collect_status(task: StatusTask&, wait: bool = false) -> bool {
     while task.pid > 0 && (wait || budget > 0) {
         budget--;
         let n = unix::hx_receive(packet[..], task.fd);
-        if n == -4 { continue; }
-        if n == -11 {
+        if n == unix::EINTR { continue; }
+        if n == unix::EAGAIN {
             if !wait { return false; }
             let _ = unix::hx_poll(task.fd, -1, 1, 25);
             continue;
@@ -143,7 +143,7 @@ fn collect_status(task: StatusTask&, wait: bool = false) -> bool {
         }
         if n == 0 {
             let code = unix::wait_child(task.pid, wait);
-            if code == -11 { return false; }
+            if code == unix::EAGAIN { return false; }
             task.valid = code == 0;
             task.pid = -1;
         }

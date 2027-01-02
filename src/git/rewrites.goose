@@ -166,8 +166,8 @@ fn load_file(t: Tracker&, w: Worktree&, f: Filters&, s: AttributeStack&, repo: R
     if !ok { return false; }
     let parent = enter_directory(w, parent_dir(file));
     let status = if parent < 0 { parent } else { read_all(file_name(file), out, false, parent) };
-    if status == EFBIG { out.clear(); }
-    if status == ENOENT || status == EFBIG { return true; }
+    if status == unix::EFBIG { out.clear(); }
+    if status == unix::ENOENT || status == unix::EFBIG { return true; }
     if status < 0 { return open_failure(t, file); }
     raw(v) || to_git(f, repo, v, file, id, out, t.error)
 }

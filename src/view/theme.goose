@@ -259,7 +259,7 @@ fn visited(origins: const ThemeOrigin[:], name: const u8[:], dir: i64) -> bool {
 }
 
 fn read_theme(file: const u8[:], text: u8[>..]&, err: u8[>..]&) -> bool {
-    let fd = unix::hx_open(file, 0x800, 0);
+    let fd = unix::hx_open(file, unix::O_NONBLOCK, 0);
     if fd < 0 { path::os_error(err, fd); return false; }
     let _ = unix::hx_close(fd);
     let meta = path::metadata(file);

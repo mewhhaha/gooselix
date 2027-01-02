@@ -73,7 +73,7 @@ fn attribute_name(s: AttributeStack&, text: const u8[:]) -> i64 {
     s.words.append(text);
     s.names.push(AttributeName { start: start, end: s.words.len, next: s.buckets[slot] });
     s.buckets[slot] = s.names.len-1;
-    return s.names.len-1;
+    s.names.len-1
 }
 
 fn valid_attribute(name: const u8[:]) -> bool {
@@ -167,8 +167,8 @@ fn whitespace_length(text: const u8[:]) -> i64 {
 
 fn attribute_room(s: AttributeStack&, bytes: i64) -> bool {
     let limit = unix::document_limit();
-    return s.text.len+bytes <= limit && s.words.len+bytes*2 <= limit && s.names.len*96+bytes*96 <= limit &&
-           s.assignments.len*48+bytes*48 <= limit && s.macros.len*48+bytes*48 <= limit;
+    s.text.len+bytes <= limit && s.words.len+bytes*2 <= limit && s.names.len*96+bytes*96 <= limit &&
+    s.assignments.len*48+bytes*48 <= limit && s.macros.len*48+bytes*48 <= limit
 }
 
 fn add_attribute_patterns(s: AttributeStack&, text: const u8[:], dir: const u8[:], macros: bool) -> bool {
@@ -236,7 +236,7 @@ fn refresh_macros(s: AttributeStack&) {
 fn load_attribute_file(s: AttributeStack&, file: const u8[:]) -> bool {
     s.data.clear();
     let status = read_all(file, s.data);
-    return missing_file(status) || (status == 0 && add_attribute_patterns(s, s.data, "", true));
+    missing_file(status) || (status == 0 && add_attribute_patterns(s, s.data, "", true))
 }
 
 // Load the patterns outside the worktree. info/attributes comes later
@@ -264,7 +264,7 @@ fn open_attributes(s: AttributeStack&, c: const Config&, common_dir: const u8[:]
     file.clear();
     let configured, ok = config_path(c, "core.attributesFile", file);
     if !ok { return false; }
-    return !(configured || xdg_file("attributes", file)) || load_attribute_file(s, file);
+    !(configured || xdg_file("attributes", file)) || load_attribute_file(s, file)
 }
 
 fn push_attribute_directory(s: AttributeStack&, repo: Repo&, map: const BlobMap&, dir: const u8[:]) -> bool {
@@ -279,7 +279,7 @@ fn push_attribute_directory(s: AttributeStack&, repo: Repo&, map: const BlobMap&
     s.data.clear();
     // Git never follows a link here. The index has the file of a bare
     // repository and of a worktree without a copy.
-    let status = if repo.has_work_dir { read_all(file, s.data, false) } else { ENOENT };
+    let status = if repo.has_work_dir { read_all(file, s.data, false) } else { unix::ENOENT };
     if status != 0 {
         if !missing_file(status) { return false; }
         s.data.clear();
@@ -365,5 +365,5 @@ fn attribute_state(s: const AttributeStack&, name: i64) -> State { s.result[name
 fn attribute_value(s: const AttributeStack&, name: i64) -> const u8[:] {
     let a = s.result[name];
     if a.state != State.Value { return ""; }
-    return if a.macro { s.words[a.start..a.end] } else { s.text[a.start..a.end] };
+    if a.macro { s.words[a.start..a.end] } else { s.text[a.start..a.end] }
 }

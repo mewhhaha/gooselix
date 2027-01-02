@@ -38,7 +38,7 @@ fn compressed(name: const u8[:]) -> bool {
     for suffix in ["zip", "gz", "bz2", "zst", "lzo", "sz", "tgz", "tbz2", "lz", "lz4", "lzma", "z", "Z", "xz", "7z", "rar", "cab"] {
         if ext == suffix { return true; }
     }
-    return false;
+    false
 }
 
 // Directory entries are opaque Linux byte strings. Only NUL is safe as
@@ -52,7 +52,7 @@ fn add(out: u8[>..]&, path: const u8[:], directory: bool) {
 // WalkDir reports a followed link to a directory above it as an error.
 fn loops(stack: const Directory[:], meta: path::Metadata) -> bool {
     for frame in stack { if path::same_file(frame.meta, meta) { return true; } }
-    return false;
+    false
 }
 
 struct Entry { kind: u8, start: i64, past: i64 }
@@ -93,14 +93,14 @@ fn push_dir(r: Rules&, stack: Directory[>..]&, names: u8[>..]&, dir: const u8[:]
     let git = directory_rules(r, dir, parent_git, false, sources);
     stack.push(Directory { path_len: dir.len, meta: meta, names: start, pos: start, end: names.len, git: git,
                            rules: rules, patterns: patterns });
-    return true;
+    true
 }
 
 fn linked_inside(pathname: const u8[:], root: const u8[:]) -> bool {
     var absolute: u8[>..] = [];
     if !physical(pathname, absolute) { return true; }
-    return absolute == root || root == "/" ||
-           (absolute.len > root.len && starts_with(absolute, root) && absolute[root.len] == '/');
+    absolute == root || root == "/" ||
+    (absolute.len > root.len && starts_with(absolute, root) && absolute[root.len] == '/')
 }
 
 // Each stack frame owns its appended range in the name and pattern arenas.
@@ -142,7 +142,7 @@ fn flatten_step(w: Walker&) -> bool {
     w.full.append(w.listing);
     if path::directory(w.full) { return true; }
     w.full.pop_n(w.full.len - len);
-    return false;
+    false
 }
 
 fn resolve_root(w: Walker&, root: const u8[:], err: u8[>..]&) -> bool {
@@ -157,7 +157,7 @@ fn resolve_root(w: Walker&, root: const u8[:], err: u8[>..]&) -> bool {
     if w.original != w.base { w.logical.append(w.original); }
     w.full.append(w.base);
     w.offset = if w.base.len == 1 { 1 } else { w.base.len + 1 };
-    return true;
+    true
 }
 
 fn begin(w: Walker&, rules: Rules&, root: const u8[:], err: u8[>..]&) -> bool {
@@ -168,7 +168,7 @@ fn begin(w: Walker&, rules: Rules&, root: const u8[:], err: u8[>..]&) -> bool {
     // A picker beside a file in a missing directory opens without any files.
     let _ = push_dir(rules, w.stack, w.names, w.base, path::metadata(w.base), parent_git);
     w.parent_pending = rules.options.explorer && w.original.len > 1;
-    return true;
+    true
 }
 
 // Directory reads are sorted by name. Resume a depth-first traversal at
@@ -246,7 +246,7 @@ fn advance(w: Walker&, rules: Rules&, out: u8[>..]&, deadline_ns: i64) -> bool {
         }
     }
     if w.files_only.len > 0 { add(out, w.files_only, false); }
-    return false;
+    false
 }
 
 // The picker, explorer and search share one foreground walk. Blocking calls
@@ -276,14 +276,14 @@ fn begin_files(root: const u8[:], cfg: const editor::Config&, err: u8[>..]&,
     pending_walk.opts = options(cfg, explorer);
     pending_walk.opts.all_files = all_files;
     var rules = Rules { patterns: pending_patterns, list: pending_rules, options: pending_walk.opts };
-    return begin(pending_walk, rules, root, err);
+    begin(pending_walk, rules, root, err)
 }
 
 fn next_files(out: u8[>..]&, deadline_ns: i64) -> bool {
     var rules = Rules { patterns: pending_patterns, list: pending_rules, options: pending_walk.opts };
     let pending = advance(pending_walk, rules, out, deadline_ns);
     if !pending { cancel_files(); }
-    return pending;
+    pending
 }
 
 fn enumerate(root: const u8[:], opts: Options, out: u8[>..]&, err: u8[>..]&) -> bool {
@@ -293,7 +293,7 @@ fn enumerate(root: const u8[:], opts: Options, out: u8[>..]&, err: u8[>..]&) -> 
     var rules = Rules { patterns: patterns, list: list, options: opts };
     if !begin(w, rules, root, err) { return false; }
     let _ = advance(w, rules, out, -1);
-    return true;
+    true
 }
 
 // The command prompt walks a single directory. Directory entries already

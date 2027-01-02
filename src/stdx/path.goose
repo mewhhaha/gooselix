@@ -35,7 +35,7 @@ fn single_component(name: const u8[:]) -> bool {
     var at = 0;
     let first = next_component(name, at);
     let second = next_component(name, at);
-    return first == 0 && second == at && name.len > 0 && name[0] != '/';
+    first == 0 && second == at && name.len > 0 && name[0] != '/'
 }
 
 // PathBuf's BTreeMap order compares path components. A separator ends
@@ -55,7 +55,7 @@ fn last_separator(name: const u8[:], sep: u8) -> i64 {
         let i = name.len-1-n;
         if name[i] == sep { return i; }
     }
-    return -1;
+    -1
 }
 
 fn parent(name: const u8[:]) -> const u8[:] {
@@ -63,7 +63,7 @@ fn parent(name: const u8[:]) -> const u8[:] {
     while end > 1 && name[end-1] == '/' { end -= 1; }
     let i = last_separator(name[..end], '/');
     if i < 0 { return "."; }
-    return name[..max(1, i)];
+    name[..max(1, i)]
 }
 
 fn basename(name: const u8[:]) -> const u8[:] {
@@ -73,7 +73,7 @@ fn basename(name: const u8[:]) -> const u8[:] {
 fn extension(name: const u8[:]) -> const u8[:] {
     let file = basename(name);
     let dot = last_separator(file, '.');
-    return if dot < 1 { "" } else { file[dot+1..] };
+    if dot < 1 { "" } else { file[dot+1..] }
 }
 
 fn join(dir: const u8[:], name: const u8[:], out: u8[>..]&) {
@@ -102,7 +102,7 @@ fn home_dir(out: u8[>..]&) -> bool {
             field += 1;
         }
     }
-    return false;
+    false
 }
 
 // etcetera's Xdg strategy ignores a base directory that isn't absolute.
@@ -112,7 +112,7 @@ fn base_dir(variable: const u8[:], default: const u8[:], out: u8[>..]&) -> bool 
     dir.clear();
     if !home_dir(dir) { return false; }
     join(dir, default, out);
-    return true;
+    true
 }
 
 fn config_base(out: u8[>..]&) -> bool { base_dir("XDG_CONFIG_HOME", ".config", out) }
@@ -155,18 +155,18 @@ fn working_dir(out: u8[>..]&) -> bool {
         } else { logical_cwd.append(physical); }
     }
     out.append(logical_cwd);
-    return true;
+    true
 }
 
 // The command and argument parsers pass normalized absolute paths.
 fn set_working_dir(dir: const u8[:]) -> i64 {
-    if dir.len >= 4096 { return -36; }
-    if !starts_with(dir, "/") { return -22; }
+    if dir.len >= 4096 { return unix::ENAMETOOLONG; }
+    if !starts_with(dir, "/") { return unix::EINVAL; }
     let status = unix::hx_chdir(dir);
     if status < 0 { return status; }
     logical_cwd.clear();
     logical_cwd.append(dir);
-    return 0;
+    0
 }
 
 // Preserve symlink identity when normalizing file arguments. The last
@@ -196,15 +196,15 @@ fn canonicalize(name: const u8[:], out: u8[>..]&) -> bool {
     if result.len == 0 { result.push('/'); }
     if result.len >= 4096 { return false; }
     out.append(result);
-    return true;
+    true
 }
 
 // Both inputs are normalized paths. A prefix ending inside a path
 // component (such as /old in /old-sibling) never names a descendant.
 fn in_tree(name: const u8[:], root: const u8[:], directory: bool = true) -> bool {
     if name == root { return true; }
-    return directory && root.len > 0 && name.len > root.len && starts_with(name, root) &&
-           (root == "/" || name[root.len] == '/');
+    directory && root.len > 0 && name.len > root.len && starts_with(name, root) &&
+    (root == "/" || name[root.len] == '/')
 }
 
 fn relative(name: const u8[:], cwd: const u8[:]) -> const u8[:] {
@@ -212,7 +212,7 @@ fn relative(name: const u8[:], cwd: const u8[:]) -> const u8[:] {
     if cwd.len > 0 && name.len > cwd.len && starts_with(name, cwd) && name[cwd.len] == '/' {
         return name[cwd.len+1..];
     }
-    return name;
+    name
 }
 
 fn fold_home_dir(name: const u8[:], buf: u8[>..]&) -> const u8[:] {
@@ -224,7 +224,7 @@ fn fold_home_dir(name: const u8[:], buf: u8[>..]&) -> const u8[:] {
     buf.clear();
     buf.append("~/");
     if name != home { buf.append(rest); }
-    return buf[..];
+    buf[..]
 }
 
 // helix-stdx/src/path.rs::get_relative_path. Fold HOME only for display.
@@ -235,7 +235,7 @@ fn display(name: const u8[:], cwd: const u8[:], buf: u8[>..]&) -> const u8[:] {
     if name == cwd { return ""; }
     let local = relative(name, cwd);
     if local.len < name.len { return local; }
-    return fold_home_dir(name, buf);
+    fold_home_dir(name, buf)
 }
 
 // Writer children close inherited runtime descriptors, so create parents
@@ -244,8 +244,8 @@ fn display(name: const u8[:], cwd: const u8[:], buf: u8[>..]&) -> const u8[:] {
 fn ensure_directory(dir: const u8[:]) -> i64 {
     if directory(dir) { return 0; }
     let status = unix::hx_mkdir(dir);
-    if status == -17 && directory(dir) { return 0; }
-    return status;
+    if status == unix::EEXIST && directory(dir) { return 0; }
+    status
 }
 
 fn mkdir_all_result(dir: const u8[:]) -> i64 {
@@ -255,10 +255,10 @@ fn mkdir_all_result(dir: const u8[:]) -> i64 {
         let status = ensure_directory(dir[..i]);
         if status < 0 {
             // An existing non-directory blocks a deeper descendant.
-            return if status == -17 { -20 } else { status };
+            return if status == unix::EEXIST { unix::ENOTDIR } else { status };
         }
     }
-    return ensure_directory(dir);
+    ensure_directory(dir)
 }
 
 fn mkdir_all(dir: const u8[:]) -> bool { mkdir_all_result(dir) == 0 }
@@ -302,7 +302,7 @@ struct Metadata {
 fn number(data: const u8[:], start: i64, size: i64) -> i64 {
     var n = 0;
     for i in size { n = (n << 8) | data[start+size-i-1]; }
-    return n;
+    n
 }
 
 fn metadata_result(name: const u8[:], follow: bool = true) -> Metadata, i64 {
@@ -316,8 +316,7 @@ fn metadata_result(name: const u8[:], follow: bool = true) -> Metadata, i64 {
 // of an existing path, including .. after a symlink. O_PATH avoids
 // reading files, opening devices or waiting on named pipes.
 fn physical(name: const u8[:], out: u8[>..]&, directory_only: bool = false) -> bool {
-    let flags = if directory_only { 0x210000 } else { 0x200000 }; // O_PATH, optionally O_DIRECTORY
-    let fd = unix::hx_open(name, flags, 0);
+    let fd = unix::hx_open(name, unix::O_PATH | (if directory_only { unix::O_DIRECTORY } else { 0 }), 0);
     if fd < 0 { return false; }
     defer { let _ = unix::hx_close(fd); }
     var link: u8[>..] = [];
@@ -326,25 +325,25 @@ fn physical(name: const u8[:], out: u8[>..]&, directory_only: bool = false) -> b
     let len = unix::hx_readlink(link, dir[..]);
     if len <= 0 || len >= dir.len || dir[0] != '/' { return false; }
     out.append(dir[..len]);
-    return true;
+    true
 }
 
 fn metadata(name: const u8[:], follow: bool = true) -> Metadata {
     let result, _ = metadata_result(name, follow);
-    return result;
+    result
 }
 
 // Inspect an entry without following its final symlink.
 fn metadata_at(fd: i64, name: const u8[:]) -> Metadata {
     var data: u8[256] = [0;256];
     if unix::hx_stat_at(name, data[..], fd, 256) != 0 { return Metadata {}; }
-    return stat_fields(data);
+    stat_fields(data)
 }
 
 fn descriptor(fd: i64) -> Metadata {
     var data: u8[256] = [0;256];
     if unix::hx_fstat(fd, data[..]) < 0 { return Metadata {}; }
-    return stat_fields(data);
+    stat_fields(data)
 }
 
 fn stat_fields(data: const u8[:]) -> Metadata {
@@ -356,7 +355,7 @@ fn stat_fields(data: const u8[:]) -> Metadata {
 }
 
 fn same_file(a: Metadata, b: Metadata) -> bool {
-    return a.exists && b.exists && a.device == b.device && a.inode == b.inode;
+    a.exists && b.exists && a.device == b.device && a.inode == b.inode
 }
 
 // statx follows a directory symlink just like Path::is_dir.
@@ -380,18 +379,20 @@ fn os_error(out: u8[>..]&, status: i64) {
 // The derived Debug output of std::io::Error. Opening a file that exists
 // can return these kinds.
 fn debug_os_error(out: u8[>..]&, status: i64) {
-    let kind = if status == -1 || status == -13 { "PermissionDenied" }
-               else if status == -2 { "NotFound" }
-               else if status == -12 { "OutOfMemory" }
-               else if status == -16 { "ResourceBusy" }
-               else if status == -20 { "NotADirectory" }
-               else if status == -22 { "InvalidInput" }
-               else if status == -26 { "ExecutableFileBusy" }
-               else if status == -27 { "FileTooLarge" }
-               else if status == -40 { "FilesystemLoop" }
-               else if status == -110 { "TimedOut" }
-               else if status == -116 { "StaleNetworkFileHandle" }
-               else { "Uncategorized" };
+    let kind = match -status {
+        1, 13 => "PermissionDenied",
+        2 => "NotFound",
+        12 => "OutOfMemory",
+        16 => "ResourceBusy",
+        20 => "NotADirectory",
+        22 => "InvalidInput",
+        26 => "ExecutableFileBusy",
+        27 => "FileTooLarge",
+        40 => "FilesystemLoop",
+        110 => "TimedOut",
+        116 => "StaleNetworkFileHandle",
+        _ => "Uncategorized",
+    };
     format(out, "Os { code: ", -status, ", kind: ", kind, ", message: \"");
     os_message(out, status);
     out.append("\" }");
@@ -413,15 +414,18 @@ fn os_message(out: u8[>..]&, status: i64) {
         "Function not implemented", "Directory not empty", "Too many levels of symbolic links"
     ];
     let code = -status;
-    if code >= 1 && code <= names.len { out.append(names[code-1]); }
-    if code == 75 { out.append("Value too large for defined data type"); }
-    if code == 95 { out.append("Operation not supported"); }
-    if code == 110 { out.append("Connection timed out"); }
-    if code == 111 { out.append("Connection refused"); }
-    if code == 116 { out.append("Stale file handle"); }
-    if code == 117 { out.append("Structure needs cleaning"); }
-    if code == 121 { out.append("Remote I/O error"); }
-    if code == 122 { out.append("Disk quota exceeded"); }
+    if code >= 1 && code <= names.len { out.append(names[code-1]); return; }
+    out.append(match code {
+        75 => "Value too large for defined data type",
+        95 => "Operation not supported",
+        110 => "Connection timed out",
+        111 => "Connection refused",
+        116 => "Stale file handle",
+        117 => "Structure needs cleaning",
+        121 => "Remote I/O error",
+        122 => "Disk quota exceeded",
+        _ => "",
+    });
 }
 
 // The file functions of the standard library find a path only below a directory
@@ -431,7 +435,7 @@ fn os_message(out: u8[>..]&, status: i64) {
 fn load(name: const u8[:], out: u8[>..]&) -> bool { load_result(name, out) == 0 }
 
 fn load_result(name: const u8[:], out: u8[>..]&) -> i64 {
-    let fd = unix::hx_open(name, 0x80000, 0); // O_CLOEXEC. A pipe makes this wait.
+    let fd = unix::hx_open(name, unix::O_RDONLY, 0); // A pipe makes this wait.
     if fd < 0 { return fd; }
     let status = read_open(fd, out, unix::document_limit());
     let _ = unix::hx_close(fd);
@@ -447,7 +451,7 @@ fn read_open(fd: i64, out: u8[>..]&, limit: i64) -> i64 {
         let n = unix::hx_read(part[..], fd);
         if n == 0 { return 0; }
         let fits = n <= limit-out.len;
-        if n < 0 || !fits { out.pop_n(out.len-start); return if fits { n } else { -27 }; }
+        if n < 0 || !fits { out.pop_n(out.len-start); return if fits { n } else { unix::EFBIG }; }
         out.append(part[..n]);
     }
 }
@@ -469,7 +473,7 @@ fn regular(m: Metadata) -> bool { m.exists && (m.mode & 0xf000) == 0x8000 }
 
 fn resolve_target(name: const u8[:], out: u8[>..]&) -> bool {
     var count = 0;
-    return resolve_target(name, out, count);
+    resolve_target(name, out, count)
 }
 
 fn resolve_target(name: const u8[:], out: u8[>..]&, count: i64&) -> bool {
@@ -479,12 +483,12 @@ fn resolve_target(name: const u8[:], out: u8[>..]&, count: i64&) -> bool {
     var target: u8[>..] = [];
     for depth in 41 {
         let n = unix::hx_readlink(current, link[..]);
-        if n == -22 || n == -2 { count = depth; out.append(current); return true; }
+        if n == unix::EINVAL || n == unix::ENOENT { count = depth; out.append(current); return true; }
         if n <= 0 || n >= link.len { return false; }
         target.clear();
         join(parent(current), link[..n], target);
         current.clear();
         current.append(target);
     }
-    return false;
+    false
 }

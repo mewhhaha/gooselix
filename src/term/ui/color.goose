@@ -1,6 +1,7 @@
 // Port of helix-term/src/ui/color.rs. Color channels are stored as sRGB
 // floats until compositing, then rounded to a terminal's 8-bit components.
 namespace tui;
+import stdx.bytes;
 import std;
 import math;
 import tui.buffer;
@@ -103,8 +104,6 @@ fn color_overlays(f: Frame&, size: i64, first: i64, past: i64) {
     }
 }
 
-fn css_space(c: u8) -> bool { c == ' ' || c == 9 || c == 10 || c == 12 || c == 13 }
-
 fn lower_equal(word: const u8[:], name: const u8[:]) -> bool {
     if word.len != name.len { return false; }
     for ch, i in word {
@@ -134,9 +133,9 @@ fn parse_css_color(raw: const u8[:], background: i64 = INHERIT) -> i64 {
     var normalized: u8[>..] = [];
     for c, i in value {
         if c >= 128 { return INHERIT; }
-        if c >= 'A' && c <= 'Z' || (c != ' ' && css_space(c)) {
+        if c >= 'A' && c <= 'Z' || (c != ' ' && bytes::blank(c)) {
             if normalized.len == 0 { normalized.append(value[..i]); }
-            normalized.push(if css_space(c) { ' ' } else { c+32 });
+            normalized.push(if bytes::blank(c) { ' ' } else { c+32 });
         } else if normalized.len > 0 { normalized.push(c); }
     }
     let channels, ok = css::parse(if normalized.len > 0 { normalized } else { value });

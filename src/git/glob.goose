@@ -2,6 +2,7 @@
 // conditional configuration includes. See LICENSE-gitoxide.
 namespace git;
 import std;
+import stdx.bytes;
 
 // Limit the time spent on needlessly complex or hostile patterns.
 let GLOB_DEPTH: i64 = 64;
@@ -34,8 +35,6 @@ fn same_name(a: const u8[:], b: const u8[:], fold: bool = true) -> bool {
 
 fn glob_special(c: u8) -> bool { c == '*' || c == '?' || c == '[' || c == '\\' }
 
-fn ascii_blank(c: u8) -> bool { c == ' ' || c == '\t' || c == '\n' || c == 12 || c == '\r' }
-
 fn in_class(name: const u8[:], c: u8, fold: bool) -> bool, bool {
     let lower = c >= 'a' && c <= 'z';
     let upper = c >= 'A' && c <= 'Z';
@@ -43,7 +42,7 @@ fn in_class(name: const u8[:], c: u8, fold: bool) -> bool, bool {
     let graph = c > 32 && c < 127;
     if name == "alnum" { return lower || upper || digit, true; }
     if name == "alpha" { return lower || upper, true; }
-    if name == "blank" { return ascii_blank(c), true; }
+    if name == "blank" { return bytes::blank(c), true; }
     if name == "cntrl" { return c < 32 || c == 127, true; }
     if name == "digit" { return digit, true; }
     if name == "graph" { return graph, true; }
@@ -62,7 +61,7 @@ fn in_range(c: u8, low: u8, high: u8, fold: bool) -> bool {
     let up = c - 32;
     let a = if low >= 'a' && low <= 'z' { low - 32 } else { low };
     let b = if high >= 'a' && high <= 'z' { high - 32 } else { high };
-    return (up <= b && up >= a) || (up <= a && up >= b);
+    (up <= b && up >= a) || (up <= a && up >= b)
 }
 
 // A malformed [: restarts the pattern iterator at the bracket. Later
@@ -135,11 +134,11 @@ fn match_bracket(pattern: const u8[:], p: GlobCursor&, text: u8, path: bool, fol
         p.at++;
         if c == ']' { break; }
     }
-    return if matched == negated || (path && text == '/') { Wild.Miss } else { Wild.Match };
+    if matched == negated || (path && text == '/') { Wild.Miss } else { Wild.Match }
 }
 
 fn trailing_star(rest: const u8[:], cross: bool) -> Wild {
-    return if !cross && rest.index('/') >= 0 { Wild.Component } else { Wild.Match };
+    if !cross && rest.index('/') >= 0 { Wild.Component } else { Wild.Match }
 }
 
 fn index(text: const u8[:], c: u8) -> i64 {
@@ -219,7 +218,7 @@ recursive fn wild(pattern: const u8[:], text: const u8[:], path: bool, fold: boo
             t++;
         }
     }
-    return if t < text.len { Wild.Miss } else { Wild.Match };
+    if t < text.len { Wild.Miss } else { Wild.Match }
 }
 
 // path: stars and question marks stay within one path component.
@@ -241,7 +240,7 @@ fn parse_glob(line: const u8[:], negatable: bool = true) -> Glob, bool {
         else if line[0] == '\\' && line.len > 1 && (line[1] == '!' || line[1] == '#') { g.start = 1; }
     }
     var blank = true;
-    for c in line[g.start..] { if !ascii_blank(c) { blank = false; } }
+    for c in line[g.start..] { if !bytes::blank(c) { blank = false; } }
     if blank { return g, false; }
     if line[g.start] == '/' { g.absolute = true; g.start++; }
     if g.start < g.end && line[g.end-1] == '/' { g.directory = true; g.end--; }
@@ -263,5 +262,5 @@ fn glob_matches(g: Glob, text: const u8[:], file: const u8[:], base: i64, direct
         return value.len >= tail.len && same_name(tail, value[value.len-tail.len..], fold);
     }
     if value.len < g.wildcard || !same_name(text[..g.wildcard], value[..g.wildcard], fold) { return false; }
-    return wildmatch(text, value, true, fold);
+    wildmatch(text, value, true, fold)
 }

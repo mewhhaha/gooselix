@@ -139,7 +139,7 @@ fn drain(fd: i64, data: u8[>..]&, done: bool&, limit: i64) -> bool {
     if done { return false; }
     var tmp: u8[32768] = [0;32768];
     let n = unix::hx_receive(tmp[..], fd);
-    if n == -11 || n == -4 { return false; }
+    if n == unix::EAGAIN || n == unix::EINTR { return false; }
     if n <= 0 { done = true; return true; }
     if n > min(limit, unix::document_limit())-data.len {
         current().message.append("Formatter output exceeds size limit");
@@ -173,7 +173,7 @@ fn poll(wait: bool) -> bool {
         if !current().sent {
             let n = proc::try_send(current().handle, current().input[current().offset..]);
             if n > 0 { current().offset += n; progress = true; }
-            else if n < 0 && n != -4 { current().sent = true; }
+            else if n < 0 && n != unix::EINTR { current().sent = true; }
         }
         if drain(child.io, current().output, current().done, 268435456) { progress = true; }
         if drain(child.err, current().errors, current().err_done, 16777216) { progress = true; }
@@ -184,8 +184,8 @@ fn poll(wait: bool) -> bool {
         }
         if current().done && current().err_done {
             let rc = unix::hx_wait(child.pid, if wait { 1 } else { 0 });
-            if rc == -11 { return false; }
-            if rc == -4 { continue; }
+            if rc == unix::EAGAIN { return false; }
+            if rc == unix::EINTR { continue; }
             finish(rc);
             return true;
         }

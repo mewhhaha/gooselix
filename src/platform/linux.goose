@@ -4,6 +4,36 @@ namespace unix;
 
 extern fn hx_stack_limit() -> i64;
 
+// The errors that the editor handles by themselves.
+const ENOENT = -2;
+const EINTR = -4;
+const EIO = -5;
+const EAGAIN = -11;
+const EEXIST = -17;
+const ENOTDIR = -20;
+const EISDIR = -21;
+const EINVAL = -22;
+const EFBIG = -27;
+const ENAMETOOLONG = -36;
+const ELOOP = -40;
+const EOPNOTSUPP = -95;
+const ETIMEDOUT = -110;
+const EINPROGRESS = -115;
+
+// Flags of hx_open with their values on x86-64. The host translates them, and
+// adds O_CLOEXEC.
+const O_RDONLY = 0;
+const O_WRONLY = 1;
+const O_RDWR = 2;
+const O_CREAT = 0x40;
+const O_EXCL = 0x80;
+const O_TRUNC = 0x200;
+const O_APPEND = 0x400;
+const O_NONBLOCK = 0x800;
+const O_DIRECTORY = 0x10000;
+const O_NOFOLLOW = 0x20000;
+const O_PATH = 0x200000;
+
 // Leave one page available for small temporary values in the same region.
 fn document_limit() -> i64 { return max(0, hx_stack_limit()-65536); }
 
@@ -81,7 +111,7 @@ fn write_all(fd: i64, data: const u8[:]) -> bool {
         if n <= 0 { return false; }
         pos += n;
     }
-    return true;
+    true
 }
 
 fn cwd(out: u8[>..]&) -> bool {
@@ -89,7 +119,7 @@ fn cwd(out: u8[>..]&) -> bool {
     let n = hx_getcwd(buf[..]);
     if n <= 0 { return false; }
     out.append(buf[..n-1]);
-    return true;
+    true
 }
 
 extern fn hx_tcp_begin(address: const u8[:], port: i64, scope: i64) -> i64;

@@ -67,7 +67,7 @@ fn open_in_folder(s: WorkspaceScan&) -> i64 {
         leave_search_folder(s);
         s.folder.append(s.file[..slash]);
     } else if s.folder_fd < 0 { s.folder_fd = unix::hx_opendir_at(s.folder, -100); }
-    if s.folder_fd < 0 { return unix::hx_open(s.file, 2048, 0); }
+    if s.folder_fd < 0 { return unix::hx_open(s.file, unix::O_NONBLOCK, 0); }
     unix::hx_open_at(s.file[slash+1..], s.folder_fd, 1)
 }
 

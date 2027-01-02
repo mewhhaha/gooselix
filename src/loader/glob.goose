@@ -55,7 +55,7 @@ fn relative(pattern: const u8[:]) -> bool {
         if c == '[' { in_class = true; }
         else if c == ']' { in_class = false; }
     }
-    return false;
+    false
 }
 
 // globset constructs classes using scalar ranges, then escapes each
@@ -70,7 +70,7 @@ fn byte_range(g: Set&, low: const u8[:], high: const u8[:]) -> bool {
     for c in low[..low.len - 1] { g.intervals.push(Interval { low: c, high: c }); }
     g.intervals.push(Interval { low: a, high: b });
     for c in high[1..] { g.intervals.push(Interval { low: c, high: c }); }
-    return true;
+    true
 }
 
 // The range from the character at LOWER to the one at UPPER.
@@ -124,7 +124,7 @@ fn read_set_class(g: Set&, pattern: const u8[:], pos: i64&, unclosed: bool&, mod
     unclosed = true;
     g.intervals.pop_n(g.intervals.len-start);
     g.code.push(Instruction { op: Op.Literal, a: '[', .. });
-    return true;
+    true
 }
 
 fn compile_code(g: Set&, pattern: const u8[:], mode: Mode, fold_ascii: bool) -> bool {
@@ -183,7 +183,7 @@ fn compile_code(g: Set&, pattern: const u8[:], mode: Mode, fold_ascii: bool) -> 
             g.code.push(Instruction { op: Op.Literal, a: b, .. });
         }
     }
-    return braces.len == 0;
+    braces.len == 0
 }
 
 // The common byte globs need only literal comparisons. Inspect the
@@ -226,7 +226,7 @@ fn simplify(g: Set&, m: Mark, mode: Mode) -> Pattern {
         else if slash { return Pattern {}; }
         else { fast = Fast.Basename; }
     } else { fast = if across { Fast.Span } else { Fast.Component }; }
-    return Pattern { prefix: m.bytes, middle: middle, stop: g.bytes.len, fast: fast, mode: mode, .. };
+    Pattern { prefix: m.bytes, middle: middle, stop: g.bytes.len, fast: fast, mode: mode, .. }
 }
 
 // Relative language globs begin with */. For a pattern that still
@@ -254,7 +254,7 @@ fn literal_check(g: Set&, m: Mark) -> Check {
     // Bound the cost of the substring search on repetitive paths.
     if check == Check.Anywhere { last = min(first+16, last); }
     for i in first..last { g.bytes.push(g.code[i].a as u8); }
-    return check;
+    check
 }
 
 fn compile_set(g: Set&, pattern: const u8[:], mode: Mode, fold_ascii: bool = false) -> Pattern, bool {
@@ -287,12 +287,12 @@ fn in_class(g: const Set&, inst: Instruction, ch: i64) -> bool {
     for pair in g.intervals[inst.a..inst.b] {
         if ch >= pair.low && ch <= pair.high { return !inst.negated; }
     }
-    return inst.negated;
+    inst.negated
 }
 
 fn path_end(name: const u8[:], suffix: const u8[:]) -> bool {
     if !ends_with(name, suffix) { return false; }
-    return name.len == suffix.len || name[name.len-suffix.len-1] == '/';
+    name.len == suffix.len || name[name.len-suffix.len-1] == '/'
 }
 
 fn simple_match(bytes: const u8[:], pattern: Pattern, name: const u8[:]) -> bool {
@@ -387,5 +387,5 @@ fn run_program(g: Set&, pattern: Pattern, name: const u8[:]) -> bool {
         g.current.clear();
         g.current.append(g.next);
     }
-    return false;
+    false
 }

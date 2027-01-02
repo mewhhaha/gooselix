@@ -76,18 +76,11 @@ let INHERIT = -2;
 let RESET = -1;
 let INDEXED = 0x1000000;
 
-fn nibble(b: u8) -> i64 {
-    if 'a' <= b && b <= 'f' { return b - 'a' + 10; }
-    if 'A' <= b && b <= 'F' { return b - 'A' + 10; }
-    if '0' <= b && b <= '9' { return b - '0'; }
-    -1
-}
-
 fn from_hex(s: const u8[:]) -> i32 {
     if (s.len != 4 && s.len != 7) || s[0] != '#' { return INHERIT; }
     var color = 0;
     for i in 1..s.len {
-        let n = nibble(s[i]);
+        let n = ascii::hex_value(s[i]);
         if n < 0 { return INHERIT; }
         color = if s.len == 4 { color * 256 + n * 17 } else { color * 16 + n };
     }

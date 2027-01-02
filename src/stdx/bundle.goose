@@ -27,7 +27,7 @@ fn append_range(fd: i64, start: i64, size: i64, out: u8[>..]&) -> bool {
 
 // Opens the executable. The caller closes it.
 fn open_self() -> i64 {
-    let fd = unix::hx_open("/proc/self/exe", 0x80000, 0); // O_CLOEXEC
+    let fd = unix::hx_open("/proc/self/exe", unix::O_RDONLY, 0);
     assert(fd >= 0);
     fd
 }

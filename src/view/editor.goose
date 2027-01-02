@@ -582,7 +582,7 @@ fn new_buffer(e: Editor&, name: const u8[:], text: const u8[:], slot: i64 = -1,
     } else { store_text(e.docs[..], id, text); }
     // Only Editor::open tells the hooks about a document.
     if name.len > 0 { workspace_opened(e, id); }
-    return id;
+    id
 }
 
 // Helix initializes new documents with a single native line ending.

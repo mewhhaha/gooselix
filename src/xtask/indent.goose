@@ -23,7 +23,7 @@ fn content_start(text: const u8[:], start: i64, tokens: const u8[:]) -> i64 {
     let pos = hx::skip_space(text, start, end);
     if pos == end { return -1; }
     if comments::leader(text[pos..end], tokens) >= 0 { return -1; }
-    return pos;
+    pos
 }
 
 fn indent_file(file: const u8[:], revision: i64, report: IndentReport&) -> bool {

@@ -24,7 +24,7 @@ fn next_entry(data: const u8[:], offset: i64&) -> const u8[:] {
     var end = a+19;
     while end < offset && data[end] != 0 { end += 1; }
     if end == offset || end-a-19 > 255 { return ""; }
-    return data[a+19..end];
+    data[a+19..end]
 }
 
 // d_type is a display hint for clients such as path completion. A filesystem
@@ -105,17 +105,17 @@ fn remove_directory(file: const u8[:], recurse: bool) -> i64 {
 
         let start = base+stack[i].offset;
         let item = next_entry(records[base..base+stack[i].end], stack[i].offset);
-        if item.len == 0 { return -5; }
+        if item.len == 0 { return unix::EIO; }
         if item == "." || item == ".." { continue; }
         // Unlink symlinks themselves, including dangling links. EISDIR
         // is the Linux fallback for filesystems reporting DT_UNKNOWN.
         if records[start+18] != DT_DIR {
             let status = unix::hx_unlink_at(item, fd, 0);
-            if status == 0 || status == -2 { continue; }
-            if status != -21 { return status; }
+            if status == 0 || status == unix::ENOENT { continue; }
+            if status != unix::EISDIR { return status; }
         }
         let child = unix::hx_opendir_at(item, fd);
-        if child == -2 { continue; }
+        if child == unix::ENOENT { continue; }
         if child < 0 { return child; }
         var frame = Removal { fd: child };
         frame.name.append(item);

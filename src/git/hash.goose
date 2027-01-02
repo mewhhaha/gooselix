@@ -9,18 +9,11 @@ import stdx.wtime.digest;
 let ID_LIMIT = 32;
 struct Id { bytes: u8[ID_LIMIT] = [0;ID_LIMIT] }
 
-fn hex_value(c: u8) -> i64 {
-    if c >= '0' && c <= '9' { return c-'0'; }
-    if c >= 'a' && c <= 'f' { return c-'a'+10; }
-    if c >= 'A' && c <= 'F' { return c-'A'+10; }
-    -1
-}
-
 fn parse_id(text: const u8[:], size: i64) -> Id, bool {
     var id = Id {};
     if text.len != size*2 { return id, false; }
     for c, i in text {
-        let value = hex_value(c);
+        let value = ascii::hex_value(c);
         if value < 0 { return Id {}, false; }
         id.bytes[i/2] = id.bytes[i/2]*16+(value as u8);
     }

@@ -262,7 +262,7 @@ fn failed_status(error: u8[>..]&, status: i64) -> bool {
 fn existing_target(next: PendingOperation, file: const u8[:], error: u8[>..]&) -> i64 {
     if next.overwrite { return -1; }
     let _, status = path::metadata_result(file, false);
-    if status == -2 { return -1; }
+    if status == unix::ENOENT { return -1; }
     if status < 0 { path::os_error(error, status); return 0; }
     if next.ignore { return 1; }
     format(error, if next.op == svc::FileOperation.Create { "cannot create existing file " }
@@ -276,7 +276,7 @@ fn create_file(e: Editor&, next: PendingOperation, file: const u8[:], error: u8[
     let existed = next.overwrite && path::metadata(file).exists;
     let status = disk::create_empty(file, next.overwrite);
     // Another process created the file after the check for it.
-    if status == -17 && next.ignore { return true; }
+    if status == unix::EEXIST && next.ignore { return true; }
     if status < 0 { return failed_status(error, status); }
     if e.service_active { svc::did_create(file, false, existed); }
     true
@@ -309,7 +309,7 @@ fn move_path(e: Editor&, next: PendingOperation, old: const u8[:], new: const u8
     let on_disk = path::metadata(old, false).exists;
     if on_disk {
         let status = if next.overwrite { unix::hx_replace(old, new) } else { unix::hx_rename_new(old, new) };
-        if status == -17 && next.ignore { return true; }
+        if status == unix::EEXIST && next.ignore { return true; }
         if status < 0 { return failed_status(error, status); }
         hxlog::record(hxlog::INFO, "helix_view::editor", "Moved file to ", new);
     }

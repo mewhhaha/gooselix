@@ -20,7 +20,7 @@ fn storage(root: const u8[:], out: u8[>..]&) -> bool {
     if !path::base_dir("XDG_DATA_HOME", ".local/share", out) { return false; }
     out.append("/helix/workspace_trust/");
     wrt::sha256_hex(root, out);
-    return true;
+    true
 }
 
 // Only retain the inputs that the caller will parse. Status checks
@@ -99,7 +99,7 @@ fn hash(root: const u8[:], out: u8[>..]&, files: Files&) -> bool {
         out.append("sha256:");
         wrt::digest_hex(digest, out);
     }
-    return true;
+    true
 }
 
 // Use the bytes covered by the trust record for keymaps, language
@@ -126,7 +126,7 @@ fn snapshot_status(root: const u8[:], files: Files&) -> Status {
         clear(files);
         return Status.Stale;
     }
-    return Status.Trusted;
+    Status.Trusted
 }
 
 // The configuration reads its files as text. One that is not counts as absent.
@@ -153,7 +153,7 @@ fn read_implicit(root: const u8[:], files: Files&) {
 
 fn status(root: const u8[:]) -> Status {
     var unused = Files {};
-    return snapshot_status(root, unused);
+    snapshot_status(root, unused)
 }
 
 enum Change { Trust, Forget, Exclude }
@@ -170,7 +170,7 @@ fn change(root: const u8[:], to: Change) -> bool {
     format(contents, "path = ", root, "\n");
     if digest.len > 0 { format(contents, "hash = ", digest, "\n"); }
     format(contents, "excluded = ", if excluded { "true" } else { "false" }, "\n");
-    return path::mkdir_all(path::parent(file)) && disk::store(file, contents);
+    path::mkdir_all(path::parent(file)) && disk::store(file, contents)
 }
 
 fn local_config(root: const u8[:]) -> bool {
@@ -180,7 +180,7 @@ fn local_config(root: const u8[:]) -> bool {
         path::join(root, file, name);
         if path::metadata(name).exists { return true; }
     }
-    return false;
+    false
 }
 
 fn allowed(c: const editor::Config&, root: const u8[:], state: Status) -> bool, bool {

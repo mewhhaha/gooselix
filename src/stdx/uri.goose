@@ -10,7 +10,7 @@ fn scheme(input: const u8[:]) -> const u8[:] {
         if c == ':' { return input[..i]; }
         if !ascii::is_alpha(c) && !ascii::is_digit(c) && !contains("+-.", c) { return ""; }
     }
-    return "";
+    ""
 }
 
 fn path_part(input: const u8[:]) -> const u8[:] {
@@ -22,7 +22,7 @@ fn path_part(input: const u8[:]) -> const u8[:] {
     }
     var end = start;
     while end < input.len && input[end] != '?' && input[end] != '#' { end += 1; }
-    return input[start..end];
+    input[start..end]
 }
 
 fn from_file_path(path: const u8[:], out: u8[>..]&, directory: bool = false) -> bool {
@@ -39,14 +39,7 @@ fn from_file_path(path: const u8[:], out: u8[>..]&, directory: bool = false) -> 
         }
     }
     if directory && path[path.len-1] != '/' { out.push('/'); }
-    return true;
-}
-
-fn hex(c: u8) -> i64 {
-    if ascii::is_digit(c) { return c-'0'; }
-    if c >= 'A' && c <= 'F' { return c-'A'+10; }
-    if c >= 'a' && c <= 'f' { return c-'a'+10; }
-    return -1;
+    true
 }
 
 fn to_file_path(input: const u8[:], out: u8[>..]&) -> bool {
@@ -67,8 +60,8 @@ fn to_file_path(input: const u8[:], out: u8[>..]&) -> bool {
         if c == '#' || c == '?' { break; }
         if c == 0 { return false; }
         if c == '%' && i+2 < input.len {
-            let a = hex(input[i+1]);
-            let b = hex(input[i+2]);
+            let a = ascii::hex_value(input[i+1]);
+            let b = ascii::hex_value(input[i+2]);
             // Linux paths cannot contain NUL. Keep malformed percent
             // escapes literally, as percent_decode does.
             if a == 0 && b == 0 { return false; }
@@ -82,5 +75,5 @@ fn to_file_path(input: const u8[:], out: u8[>..]&) -> bool {
         i += 1;
     }
     out.append(decoded);
-    return true;
+    true
 }

@@ -13,6 +13,7 @@ import stdx.debug;
 import stdx.path;
 import xtask.path;
 import xtask.helpers;
+import stdx.bytes;
 
 struct Winning { start: i64, end: i64, mark: i64 }
 struct HighlightReport { errors: i64 = 0, checks: i64 = 0 }
@@ -87,7 +88,7 @@ fn check_assertions(report: HighlightReport&, file: const u8[:], text: const u8[
         for c in col..end {
             if base+c >= base_end { break; }
             let b = text[base+c];
-            if b == ' ' || b == '\t' || b == '\r' || b == '\n' || b == 12 { continue; }
+            if bytes::blank(b) { continue; }
             report.checks += 1;
             let index = winning_at(spans, base+c);
             let got = if index < 0 { "<unhighlighted>" } else { marks[index].name[..] };

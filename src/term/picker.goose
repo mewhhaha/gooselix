@@ -279,12 +279,12 @@ fn advance_picker(e: Editor&, drain: bool) -> bool {
     if e.picker_busy && (now < e.picker_refresh || e.picker_published == e.choices.len) { return false; }
     publish_rows(e, false, deadline);
     e.picker_refresh = now+50000000;
-    return true;
+    true
 }
 
 fn picker_index(e: const Editor&) -> i64 {
     if e.choice < 0 || e.choice >= e.candidates.len { return -1; }
-    return e.candidates[e.choice];
+    e.candidates[e.choice]
 }
 
 fn locate_choice(e: Editor&) {
@@ -318,7 +318,7 @@ fn picker_file(e: const Editor&, index: i64, out: u8[>..]&) {
 
 fn picker_document(e: const Editor&, id: i64) -> const u8[:] {
     if id == e.doc { return active_text(e)[..]; }
-    return stored_text(e.docs[id]);
+    stored_text(e.docs[id])
 }
 
 // Keep only the identity and revision across frames. Switching buffers
@@ -327,13 +327,13 @@ fn picker_preview_doc(e: const Editor&) -> i64 {
     let id = e.preview_doc;
     if e.preview_index < 0 || id < 0 || id >= e.docs.len || !e.docs[id].active ||
        e.docs[id].revision != e.preview_revision { return -1; }
-    return id;
+    id
 }
 
 fn picker_preview_text(e: const Editor&) -> const u8[:] {
     let id = picker_preview_doc(e);
     if id < 0 { return e.preview[..]; }
-    return picker_document(e, id);
+    picker_document(e, id)
 }
 
 // A file that no buffer holds shows its diagnostics as well.
@@ -354,7 +354,7 @@ fn picker_preview_options(e: const Editor&) -> tui::Options {
         opts.revision = -1;
         return opts;
     }
-    return display_options(e.config, e.docs[id]);
+    display_options(e.config, e.docs[id])
 }
 
 fn picker_preview(e: Editor&) {
@@ -456,7 +456,7 @@ fn buffer_line(e: const Editor&, id: i64) -> i64 {
             return hx::line_number(text, hx::cursor(text, stored_ranges(view)[view.primary]));
         }
     }
-    return -1;
+    -1
 }
 
 // Use the placeholder from encoding::path_label for control characters,
@@ -857,7 +857,7 @@ fn picker_tick(e: Editor&) -> bool {
         accept_choice(e, accept, unused);
         next_directory(e);
     }
-    return true;
+    true
 }
 
 fn picker_history(e: Editor&) -> bool {
@@ -872,7 +872,7 @@ fn picker_history(e: Editor&) -> bool {
     }
     e.picker_pos = e.query.len;
     query_edited(e, true);
-    return true;
+    true
 }
 
 enum PickerAction {

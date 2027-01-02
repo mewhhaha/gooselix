@@ -292,7 +292,7 @@ fn walk_untracked(w: Worktree&, repo: Repo&, index: const Index&, s: IgnoreStack
     var f = FoldedIndex {};
     if w.options.fold { fold_index(index, f); }
     defer { close_walk(walk); }
-    let root = unix::hx_open(w.root, 0x800, 0);
+    let root = unix::hx_open(w.root, unix::O_NONBLOCK, 0);
     if root < 0 || !enter_level(walk, root, 0, index.entries.len, true) { return read_failure(w, walk); }
     while walk.levels.len > 0 {
         if walk.levels[walk.levels.len-1].at == walk.names.len {
