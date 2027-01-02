@@ -39,6 +39,7 @@ root struct LiveText {
     limit: i64 = 0,
     // The piece behind the front is the last one.
     rest: Piece[>..] = [],
+    found: i64 = 0,                 // where piece_at() found a byte last
     spare: u8[>..] = [],
     // Bytes of SPARE that the pieces used when it was packed last.
     packed: i64 = 0,
@@ -329,18 +330,27 @@ fn pack_spare(d: LiveText&) {
     d.packed = kept.len;
 }
 
-fn piece_at(d: const LiveText&, pos: i64) -> i64 {
+// The piece with the byte at POS. Edits and cursors go through the text in
+// order, so it is often the one that was found last or the one behind that.
+fn piece_at(d: LiveText&, pos: i64) -> i64 {
     let left = d.size-pos;
+    for i in [d.found, d.found-1] {
+        if i >= 0 && i < d.rest.len && d.rest[i].left >= left && (i == 0 || d.rest[i-1].left < left) {
+            d.found = i;
+            return i;
+        }
+    }
     var low = 0;
     var high = d.rest.len-1;
     while low < high {
         let mid = (low+high)/2;
         if d.rest[mid].left < left { low = mid+1; } else { high = mid; }
     }
+    d.found = low;
     low
 }
 
-fn append_range(d: const LiveText&, a: i64, b: i64, out: u8[>..]&) {
+fn append_range(d: LiveText&, a: i64, b: i64, out: u8[>..]&) {
     if b <= d.front { out.append(front_text(d)[a..b]); return; }
     var at = a;
     if at < d.front { out.append(front_text(d)[at..]); at = d.front; }
@@ -380,25 +390,19 @@ fn lines_around(d: LiveText&, pos: i64) -> const u8[:], i64 {
     }
 }
 
-fn covers(d: LiveText&, r: Range) -> bool {
-    let text, base = lines_around(d, hi(r));
-    base == 0 || (lo(r) > base && text.len <= REACH)
-}
-
 // The same for all of a range. What lies far away is the whole text.
 fn text_around(d: LiveText&, r: Range) -> const u8[:], i64 {
-    if covers(d, r) { return lines_around(d, hi(r)); }
+    let text, base = lines_around(d, hi(r));
+    if base == 0 || (lo(r) > base && text.len <= REACH) { return text, base; }
     return whole_text(d), 0;
 }
 
 fn aligned_range(d: LiveText&, r: Range) -> Range {
-    let text, base = lines_around(d, lo(r));
+    var text, base = lines_around(d, hi(r));
+    let at = hi(r)-base;
+    let end = base+(if r.anchor == r.head { next_grapheme(text, at) } else { ceil_grapheme(text, at) });
+    if base > 0 && lo(r) <= base { text, base = lines_around(d, lo(r)); }
     let start = base+floor_grapheme(text, lo(r)-base);
-    var end = base+next_grapheme(text, lo(r)-base);
-    if r.anchor != r.head {
-        let text, base = lines_around(d, hi(r));
-        end = base+ceil_grapheme(text, hi(r)-base);
-    }
     var result = with_direction(range(start, end), r.head >= r.anchor);
     if result.anchor == r.anchor { result.old_col = r.old_col; result.old_row = r.old_row; }
     result

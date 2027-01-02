@@ -97,7 +97,7 @@ fn record(h: History&, branch: Branch&, text: const u8[:], ranges: const Range[:
     record(h, branch, ranges, primary, t) { a, b => h.data.append(text[a..b]); };
 }
 
-fn record(h: History&, branch: Branch&, d: const LiveText&, ranges: const Range[:],
+fn record(h: History&, branch: Branch&, d: LiveText&, ranges: const Range[:],
           primary: i64, t: const Transaction&) {
     record(h, branch, ranges, primary, t) { a, b => append_range(d, a, b, h.data); };
 }
