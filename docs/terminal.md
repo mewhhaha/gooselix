@@ -896,6 +896,12 @@ edits its previous tree and reads the new source through a gap buffer. A new
 worker, another document or an injection receives the full source and parses
 it from scratch.
 
+Comments that form one Markdown text, such as `///` in Rust, have to be found in
+the whole document before the first of them gets colors. The worker
+[marks](../src/tree_sitter/query_marks.goose) the parts of its tree that have any,
+as soon as the editor has asked for nothing for 20 ms. After an edit
+only new parts need this.
+
 Workers store compiled queries in `gooselix-queries` in Helix's cache directory,
 because compiling one takes up to 25 ms. [A file](../src/tree_sitter/query_cache.goose)
 serves only the same query, grammar file and executable.
