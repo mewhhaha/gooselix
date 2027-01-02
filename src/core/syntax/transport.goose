@@ -280,39 +280,27 @@ fn parser_for(language: i64, role: i64 = DOCUMENT, revision: i64 = -1) -> i64 {
     if source != revision && parser_delayed(language,DOCUMENT,document_for(source),source) { return -1; }
     var live = 0;
     var oldest = -1;
-    var oldest_preview = -1;
-    var recent_document = -1;
-    var id = -1;
+    var stopped = -1;
     var idle = -1;
     var failed = false;
     for &p,i in parsers {
-        if p.language == language && p.role == role {
-            if p.handle < 0 { failed = true; continue; }
-            if p.handle == 0 { id = i; continue; }
-            if p.document == document || (revision >= 0 && p.revision == revision) {
-                if document >= 0 { p.document = document; }
-                p.used = clock_ns();
-                return i;
-            }
-            if p.document < 0 || revision < 0 {
-                if idle < 0 || p.used > parsers[idle].used { idle = i; }
-            }
-        }
         if p.handle > 0 {
             live += 1;
             if oldest < 0 || p.used < parsers[oldest].used { oldest = i; }
-            if p.role >= TRANSIENT && (oldest_preview < 0 || p.used < parsers[oldest_preview].used) {
-                oldest_preview = i;
-            }
-            if p.role == DOCUMENT && (recent_document < 0 || p.used > parsers[recent_document].used) {
-                recent_document = i;
-            }
         }
+        if p.language != language || p.role != role { continue; }
+        if p.handle < 0 { failed = true; continue; }
+        if p.handle == 0 { stopped = i; continue; }
+        if p.document == document || (revision >= 0 && p.revision == revision) {
+            if document >= 0 { p.document = document; }
+            p.used = clock_ns();
+            return i;
+        }
+        if (p.document < 0 || revision < 0) && (idle < 0 || p.used > parsers[idle].used) { idle = i; }
     }
     // At capacity, keep a victim's compiled queries when it serves
     // the same grammar. The next request will supply the new source.
-    if idle < 0 && live >= MAX_PARSERS && oldest >= 0 &&
-       parsers[oldest].language == language && parsers[oldest].role == role {
+    if idle < 0 && live >= MAX_PARSERS && parsers[oldest].language == language && parsers[oldest].role == role {
         idle = oldest;
     }
     if idle >= 0 {
@@ -321,30 +309,46 @@ fn parser_for(language: i64, role: i64 = DOCUMENT, revision: i64 = -1) -> i64 {
         return idle;
     }
     if failed { return -1; }
+    if stopped >= 0 {
+        // What its language lacks is still known.
+        let lacking = parsers[stopped].unavailable;
+        parsers[stopped] = Parser { language: language, role: role, document: document, used: clock_ns(), unavailable: lacking, .. };
+        return stopped;
+    }
     var file: u8[>..] = [];
     let installed = grammar_path(resolve_grammar(language),file);
-    if id < 0 { id = parsers.len; parsers.push(Parser {}); }
-    if installed && live >= MAX_PARSERS && oldest >= 0 {
-        // A hover or picker can cycle through many unrelated languages.
-        // Recycle a preview before dropping another buffer's syntax tree.
-        if role >= TRANSIENT && oldest_preview >= 0 { oldest = oldest_preview; }
-        // A single Markdown viewport may contain more languages than
-        // our pool permits. Retain its host during that traversal.
-        if role != DOCUMENT && oldest == recent_document {
-            oldest = -1;
-            for &p,i in parsers {
-                if i == recent_document || p.handle <= 0 { continue; }
-                if oldest < 0 || p.used < parsers[oldest].used { oldest = i; }
-            }
-        }
-        retire(parsers[oldest].handle);
-        parsers[oldest].handle = 0;
-        parsers[oldest].asked = Question { .. };
-    }
     // The request that needs this parser starts its worker.
-    let handle = if installed { 0 } else { -1 };
-    parsers[id] = Parser { language: language, role: role, document: document, handle: handle, used: clock_ns(), .. };
-    return if installed { id } else { -1 };
+    parsers.push(Parser { language: language, role: role, document: document, handle: if installed { 0 } else { -1 }, used: clock_ns(), .. });
+    if installed { parsers.len-1 } else { -1 }
+}
+
+// Stop a worker if another one would be too many. A hover or picker can cycle
+// through many unrelated languages, so recycle a preview for one before
+// dropping another buffer's syntax tree. A single Markdown viewport may
+// contain more languages than the pool permits. Retain its host during that
+// traversal.
+fn make_room(role: i64) {
+    var live = 0;
+    var oldest = -1;
+    var oldest_preview = -1;
+    var host = -1;
+    for p,i in parsers {
+        if p.handle <= 0 { continue; }
+        live += 1;
+        if p.role >= TRANSIENT && (oldest_preview < 0 || p.used < parsers[oldest_preview].used) { oldest_preview = i; }
+        if p.role == DOCUMENT && (host < 0 || p.used > parsers[host].used) { host = i; }
+    }
+    if live < MAX_PARSERS { return; }
+    if role >= TRANSIENT { oldest = oldest_preview; }
+    if oldest < 0 {
+        for p,i in parsers {
+            if p.handle <= 0 || (role != DOCUMENT && i == host) { continue; }
+            if oldest < 0 || p.used < parsers[oldest].used { oldest = i; }
+        }
+    }
+    retire(parsers[oldest].handle);
+    parsers[oldest].handle = 0;
+    parsers[oldest].asked = Question { .. };
 }
 
 fn put_u32(data: u8[>..]&, value: i64) {
@@ -563,6 +567,7 @@ fn request(source: const Source&, ask: Ask, question: const u8[:] = "") -> bool 
     rest.append(payload);
     var ok = false;
     if p.handle == 0 {
+        make_room(p.role);
         p.handle = start_worker(source.language,header,text,rest);
         ok = p.handle > 0;
     } else {

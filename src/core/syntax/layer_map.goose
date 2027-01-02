@@ -11,8 +11,8 @@ import core.syntax.layers;
 import core.syntax.transport;
 import core.syntax.tree_sitter;
 
-// How far to look for injections around a position. A command that goes on to
-// other parts of a layer looks further ahead each time.
+// How far to look for injections around a position, after the first one of a
+// layer. A command that goes on looks further ahead each time.
 const NEAR = 512;
 const FAR = 65536;
 // More cursors than this share one search.
@@ -97,9 +97,14 @@ fn child_layers(text: const u8[:], layer: i64, pos: i64) -> const ts::Layer[:], 
     if i < 0 {
         let item = layer_map.layers[layer];
         let latest = layer_map.latest[layer];
-        var width = NEAR;
-        if latest >= 0 { width = min(FAR,layer_map.windows[latest].until-layer_map.windows[latest].from); }
-        i = search_layer(text,layer,max(item.start,pos-NEAR),min(item.end,pos+width));
+        var from = pos;
+        var until = pos+1;
+        if latest >= 0 {
+            let w = layer_map.windows[latest];
+            from = max(item.start,pos-NEAR);
+            until = pos+clamp(w.until-w.from,NEAR,FAR);
+        }
+        i = search_layer(text,layer,from,min(item.end,until));
     }
     let w = layer_map.windows[i];
     return layer_map.layers[w.first..w.past],w.first;
