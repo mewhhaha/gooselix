@@ -3,6 +3,7 @@
 namespace svc;
 
 import lsp.lib;
+import lsp.diagnostics;
 import core.live_text;
 import platform.linux;
 
