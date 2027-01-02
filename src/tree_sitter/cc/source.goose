@@ -5,12 +5,12 @@ namespace generated;
 import std;
 import os;
 import stdx.path;
+import tree_sitter.cc.characters;
 
 // What an identifier stands for.
-const CONSTANT = 0;
-const CHARACTER_SET = 1;
+enum Kind { Constant, CharacterSet }
 
-struct Name { hash: u64, at: i64, len: i64, kind: i64, value: i64 }
+struct Name { hash: u64, at: i64, len: i64, kind: Kind, value: i64 }
 
 root struct Source {
     text: u8[>..] = [],     // ends in a zero byte
@@ -18,19 +18,6 @@ root struct Source {
     names: Name[>..] = [],
     slots: i32[>..] = [],   // open addressing, -1 for a free slot
     error: u8[>..] = [],
-}
-
-const SPACE = 1;
-const WORD = 2;
-const DIGIT = 4;
-let CLASS: u8[256] = classes();
-
-fn classes() -> u8[256] {
-    var table: u8[256] = [0; 256];
-    for ch in " \t\r\n\x0b\x0c" { table[ch] = SPACE; }
-    for ch in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$" { table[ch] = WORD; }
-    for ch in "0123456789" { table[ch] = WORD|DIGIT; }
-    return table;
 }
 
 fn open(src: Source&, file: const u8[:]) -> bool {
@@ -94,10 +81,10 @@ fn define(src: Source&, word: const u8[:], value: i64) {
     let at = src.text.len;
     src.text.append(word);
     src.text.push(0);
-    define_at(src, at, word.len, CONSTANT, value);
+    define_at(src, at, word.len, Kind.Constant, value);
 }
 
-fn define_at(src: Source&, at: i64, len: i64, kind: i64, value: i64) {
+fn define_at(src: Source&, at: i64, len: i64, kind: Kind, value: i64) {
     if (src.names.len+1)*2 > src.slots.len { grow(src); }
     let hash = word_hash(src.text[at..at+len]);
     let slot = slot_of(src, hash, src.text[at..at+len]);
@@ -123,7 +110,7 @@ fn skip(src: Source&) {
     let text = src.text[..];
     var at = src.at;
     loop {
-        while CLASS[text[at]] == SPACE { at += 1; }
+        while cc::CLASS[text[at]] == cc::SPACE { at += 1; }
         if text[at] != '/' { break; }
         if text[at+1] == '/' {
             while text[at] != '\n' && text[at] != 0 { at += 1; }
@@ -151,14 +138,14 @@ fn expect(src: Source&, ch: u8) {
     fail(src, what);
 }
 
-fn at_word(src: Source&) -> bool { let c = CLASS[peek(src)]; c & WORD != 0 && c & DIGIT == 0 }
+fn at_word(src: Source&) -> bool { let c = cc::CLASS[peek(src)]; c & cc::WORD != 0 && c & cc::DIGIT == 0 }
 
 fn word(src: Source&) -> const u8[:] {
     if !at_word(src) { fail(src, "expected a name"); }
     let text = src.text[..];
     let first = src.at;
     var at = first;
-    while CLASS[text[at]] & WORD != 0 { at += 1; }
+    while cc::CLASS[text[at]] & cc::WORD != 0 { at += 1; }
     src.at = at;
     text[first..at]
 }
@@ -181,65 +168,38 @@ fn accept_text(src: Source&, wanted: const u8[:]) -> bool {
     true
 }
 
-fn hex_digit(ch: u8) -> i64 {
-    if ch >= '0' && ch <= '9' { return ch-'0'; }
-    let low = ch|32;
-    if low >= 'a' && low <= 'f' { return low-'a'+10; }
-    -1
-}
-
 fn number(src: Source&) -> i64 {
     let text = src.text[..];
     var at = src.at;
     var value = 0;
     if text[at] == '0' && text[at+1]|32 == 'x' {
         at += 2;
-        while hex_digit(text[at]) >= 0 { value = value*16+hex_digit(text[at]); at += 1; }
+        while cc::hex_value(text[at]) >= 0 { value = value*16+cc::hex_value(text[at]); at += 1; }
     } else {
-        while CLASS[text[at]] & DIGIT != 0 { value = value*10+(text[at]-'0'); at += 1; }
+        while cc::CLASS[text[at]] & cc::DIGIT != 0 { value = value*10+(text[at]-'0'); at += 1; }
     }
     while text[at]|32 == 'u' || text[at]|32 == 'l' { at += 1; }
     src.at = at;
     value
 }
 
-// The character of a literal, past its opening quote and up to the next
-// one. A string can put several in sequence.
-fn escaped(src: Source&) -> i64 {
-    let text = src.text[..];
-    let ch = text[src.at];
+// The next character of a literal, and whether its escape gave a code point.
+fn character(src: Source&) -> i64, bool {
+    let ch: i64 = src.text[src.at];
     src.at += 1;
-    if ch != '\\' { return ch; }
-    let kind = text[src.at];
-    src.at += 1;
-    if kind == 'x' {
-        var value = 0;
-        while hex_digit(text[src.at]) >= 0 { value = value*16+hex_digit(text[src.at]); src.at += 1; }
-        return value;
-    }
-    if kind >= '0' && kind <= '7' {
-        var value: i64 = kind-'0';
-        for _ in 2 {
-            let digit = text[src.at];
-            if digit < '0' || digit > '7' { break; }
-            value = value*8+(digit-'0');
-            src.at += 1;
-        }
-        return value;
-    }
-    match kind {
-        'n' => '\n', 't' => '\t', 'r' => '\r', 'a' => 7, 'b' => 8, 'v' => 11, 'f' => 12, 'e' => 27,
-        _ => kind,
-    }
+    if ch != '\\' { return ch, false; }
+    var universal = false;
+    let value = cc::decode_escape(src.text, src.at, universal);
+    return value, universal;
 }
 
+// Adjacent literals form one string.
 fn string(src: Source&, out: u8[>..]&) {
     expect(src, '"');
     loop {
         while src.text[src.at] != '"' {
             if src.text[src.at] == 0 { fail(src, "unterminated string"); }
-            let universal = src.text[src.at] == '\\' && src.text[src.at+1]|32 == 'u';
-            let ch = if universal { universal_character(src) } else { escaped(src) };
+            let ch, universal = character(src);
             if universal { push_utf8(out, ch); } else { out.push(ch as! u8); }
         }
         src.at += 1;
@@ -247,29 +207,16 @@ fn string(src: Source&, out: u8[>..]&) {
     }
 }
 
-fn universal_character(src: Source&) -> i64 {
-    let digits = if src.text[src.at+1] == 'u' { 4 } else { 8 };
-    src.at += 2;
-    var value = 0;
-    for _ in digits {
-        let digit = hex_digit(src.text[src.at]);
-        if digit < 0 { fail(src, "bad character escape"); }
-        value = value*16+digit;
-        src.at += 1;
-    }
-    value
-}
-
 // ---- constant expressions ------------------------------------------------
 
 recursive fn value(src: Source&) -> i64 {
     let ch = peek(src);
-    let class = CLASS[ch];
-    if class & DIGIT != 0 { return number(src); }
-    if class == WORD { return named_value(src, word(src)); }
+    let class = cc::CLASS[ch];
+    if class & cc::DIGIT != 0 { return number(src); }
+    if class == cc::WORD { return named_value(src, word(src)); }
     if ch == '\'' {
         src.at += 1;
-        let result = escaped(src);
+        let result, _ = character(src);
         expect(src, '\'');
         return result;
     }
@@ -302,7 +249,7 @@ recursive fn named_value(src: Source&, name: const u8[:]) -> i64 {
     }
     let found = find_name(src, name);
     guard found else { fail(src, "undefined name"); return 0; }
-    if found.kind != CONSTANT { fail(src, "expected a constant"); }
+    if found.kind != Kind.Constant { fail(src, "expected a constant"); }
     found.value
 }
 
@@ -334,9 +281,19 @@ fn each_item<F>(src: Source&) {
     }
 }
 
+// Calls F(field) at each value of a structure with these fields, which the
+// file may name or give in order.
+fn each_field<F>(src: Source&, fields: const u8[:][:]) {
+    each_member(src) { name, place =>
+        let field = if name.len == 0 { place } else { position(fields, name) };
+        if field < 0 || field >= fields.len { fail(src, "unknown field"); }
+        F(field);
+    };
+}
+
 // Calls F(name, position) at each value of a structure. The name is empty
 // without a designator.
-fn each_field<F>(src: Source&) {
+fn each_member<F>(src: Source&) {
     expect(src, '{');
     var position = 0;
     while !accept(src, '}') {

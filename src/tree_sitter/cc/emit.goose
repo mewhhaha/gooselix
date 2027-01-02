@@ -21,7 +21,8 @@ const MAX_REGISTERS = 4000;
 
 // `target` is a label here.
 fn put(u: Unit&, operation: i64, a: i64, b: i64 = 0, c: i64 = 0, imm: i64 = 0, target: i64 = 0, size: i64 = 0) {
-    u.code.push(code::Instruction { op: operation as u8, size: size as u8, a: a as u16, b: b as u16, c: c as u16, imm: imm as i32, target: target as i32 });
+    u.code.push(code::Instruction { op: operation as u8, size: size as u8, a: a as u16, b: b as u16, c: c as u16,
+                                    imm: imm as i32, target: target as i32 });
 }
 
 // With a constant as the second operand.
@@ -58,7 +59,7 @@ fn new_code_label(u: Unit&) -> i64 {
     u.label_at.len-1
 }
 
-fn place_label(u: Unit&, label: i64) { u.label_at[label] = u.code.len as i32; }
+fn place_label(u: Unit&, label: i64) { u.label_at[label] = u.code.len; }
 
 fn jump(u: Unit&, label: i64) { put(u, code::JUMP, 0, 0, 0, 0, label); }
 
@@ -72,34 +73,29 @@ fn body_label(u: const Unit&, label: i64) -> i64 { u.emit.first_label+label }
 // ---- constants -----------------------------------------------------------
 
 // Whether a type is a pointer to the TSLexer, of which there is one.
-fn is_lexer(u: const Unit&, ty: i64) -> bool {
-    if !is_pointer(u, ty) { return false; }
-    let word: i64 = u.types[base_of(u, ty)].word;
-    word >= 0 && u.words[word].len == 7 && word_text(u, word) == "TSLexer"
-}
+fn is_lexer(u: const Unit&, ty: i64) -> bool { is_pointer(u, ty) && u.types[base_of(u, ty)].word == KW_TS_LEXER }
 
 recursive fn known_value(u: const Unit&, node: i64) -> i64, bool {
     let entry = u.nodes[node];
     match entry.op {
-        NUMBER_NODE => { return entry.value, true; },
-        LOCAL => {
+        Number => { return entry.value, true; },
+        Local => {
             if is_lexer(u, entry.ty) { return code::LEXER_BASE, true; }
-            let home = u.homes[entry.a];
-            return home.value, home.kind == IS_CONSTANT;
+            match u.homes[entry.a] { Constant home => { return home.value, true; }, _ => {} }
         },
-        CAST_NODE => {
+        Cast => {
             let value, known = known_value(u, entry.a);
             let integers = is_integer(u, entry.ty) || is_pointer(u, entry.ty);
             return wrapped(kind_of(u, entry.ty), value), known && integers && !is_float_kind(kind_of(u, type_of(u, entry.a)));
         },
-        NOT => {
+        Not => {
             let value, known = known_value(u, entry.a);
             return if value == 0 { 1 } else { 0 }, known;
         },
-        ADDRESS_NODE => {
+        Address => {
             let target = u.nodes[entry.a];
-            if target.op == STATIC { return target.value, true; }
-            if target.op == GLOBAL && u.symbols[target.a].value > 0 { return u.symbols[target.a].value, true; }
+            if target.op == Op.Static { return target.value, true; }
+            if target.op == Op.Global && u.symbols[target.a].value > 0 { return u.symbols[target.a].value, true; }
         },
         _ => {},
     }
@@ -116,7 +112,7 @@ fn is_aggregate(u: const Unit&, ty: i64) -> bool { kind_of(u, ty) == RECORD || k
 // address.
 recursive fn value(u: Unit&, node: i64, wanted: i64 = -1) -> i64 {
     let entry = u.nodes[node];
-    if entry.op == NUMBER_NODE || entry.op == FLOAT_NODE {
+    if entry.op == Op.Number || entry.op == Op.Float {
         let d = target_register(u, wanted);
         set_register(u, d, entry.value);
         return d;
@@ -129,21 +125,22 @@ recursive fn value(u: Unit&, node: i64, wanted: i64 = -1) -> i64 {
         return d;
     }
     match entry.op {
-        LOCAL, GLOBAL, STATIC, DEREFERENCE, MEMBER => load(u, node, wanted),
-        FUNCTION_NODE, ADDRESS_NODE => address_value(u, entry.a, node, wanted),
-        CAST_NODE => conversion(u, entry, wanted),
-        NEGATE, COMPLEMENT => unary_value(u, entry, wanted),
-        COMMA => { effect(u, entry.a); value(u, entry.b, wanted) },
-        ASSIGN => assignment_value(u, entry, wanted, true),
-        UPDATE => update_value(u, entry, wanted, true),
-        OLD => into(u, u.emit.old, wanted),
-        CALL => call_value(u, node, wanted),
-        CONDITIONAL => conditional_value(u, entry, wanted),
-        NOT, AND_ALSO, OR_ELSE => truth_value(u, node, wanted),
-        STATEMENTS => statements_value(u, entry.a, wanted),
-        VARIABLE_ARGUMENTS => into(u, u.homes[u.functions[u.emit.function].rest].register, wanted),
+        Local, Global, Static, Dereference, Member => load(u, node, wanted),
+        Function, Address => address_value(u, entry.a, node, wanted),
+        Cast => conversion(u, entry, wanted),
+        Negate, Complement => unary_value(u, entry, wanted),
+        Comma => { effect(u, entry.a); value(u, entry.b, wanted) },
+        Assign => assignment_value(u, entry, wanted, true),
+        Update => update_value(u, entry, wanted, true),
+        Old => into(u, u.emit.old, wanted),
+        Call => call_value(u, node, wanted),
+        Conditional => conditional_value(u, entry, wanted),
+        Not, AndAlso, OrElse => truth_value(u, node, wanted),
+        Statements => statements_value(u, entry.a, wanted),
+        VariableArguments => variable_arguments(u, wanted),
         _ => {
-            let element = if entry.op == ADD && size_of(u, entry.ty) == 8 && !is_float(u, node) { element_address(u, node, wanted) } else { -1 };
+            let sums = entry.op == Op.Add && size_of(u, entry.ty) == 8 && !is_float(u, node);
+            let element = if sums { element_address(u, node, wanted) } else { -1 };
             if element >= 0 { element } else { operation_value(u, entry, wanted) }
         },
     }
@@ -156,7 +153,7 @@ fn into(u: Unit&, register: i64, wanted: i64) -> i64 {
 }
 
 recursive fn address_value(u: Unit&, target: i64, node: i64, wanted: i64) -> i64 {
-    let function = if op_of(u, node) == FUNCTION_NODE { target } else if op_of(u, target) == FUNCTION_NODE { u.nodes[target].a as i64 } else { -1 };
+    let function = if op_of(u, node) == Op.Function { target } else if op_of(u, target) == Op.Function { u.nodes[target].a } else { -1 };
     if function >= 0 {
         let d = target_register(u, wanted);
         set_register(u, d, function_address(u, function));
@@ -236,44 +233,44 @@ recursive fn unary_value(u: Unit&, entry: Node, wanted: i64) -> i64 {
         u.emit.top = max(mark, d+1);
         return d;
     }
-    put_constant(u, sized(code::SUB, kind), d, source, if entry.op == NEGATE { 0 } else { -1 });
+    put_constant(u, sized(code::SUB, kind), d, source, if entry.op == Op.Negate { 0 } else { -1 });
     d
 }
 
-fn machine_operation(op: i64, kind: i64) -> i64 {
+fn machine_operation(op: Op, kind: i64) -> i64 {
     let unsigned = is_unsigned_kind(kind);
     match op {
-        ADD => sized(code::ADD, kind), SUB => sized(code::SUB, kind), MUL => sized(code::MUL, kind),
-        SHL => sized(code::SHL, kind), SHR => if unsigned { code::SHR_U } else { code::SHR_S },
-        DIV => if unsigned { code::DIV_U } else { code::DIV_S },
-        MOD => if unsigned { code::MOD_U } else { code::MOD_S },
-        BIT_AND => code::AND, BIT_OR => code::OR, BIT_XOR => code::XOR, EQ => code::EQ, NE => code::NE,
-        LT => if unsigned { code::LT_U } else { code::LT_S }, _ => if unsigned { code::LE_U } else { code::LE_S },
+        Add => sized(code::ADD, kind), Sub => sized(code::SUB, kind), Mul => sized(code::MUL, kind),
+        ShiftLeft => sized(code::SHL, kind), ShiftRight => if unsigned { code::SHR_U } else { code::SHR_S },
+        Div => if unsigned { code::DIV_U } else { code::DIV_S },
+        Mod => if unsigned { code::MOD_U } else { code::MOD_S },
+        BitAnd => code::AND, BitOr => code::OR, BitXor => code::XOR, Equal => code::EQ, Different => code::NE,
+        Less => if unsigned { code::LT_U } else { code::LT_S }, _ => if unsigned { code::LE_U } else { code::LE_S },
     }
 }
 
 recursive fn operation_value(u: Unit&, entry: Node, wanted: i64) -> i64 {
     let kind = kind_of(u, type_of(u, entry.a));
     if is_float_kind(kind) { return float_operation(u, entry, kind, wanted); }
-    var left: i64 = entry.a;
-    var right: i64 = entry.b;
+    var left = entry.a;
+    var right = entry.b;
     var operation = machine_operation(entry.op, kind);
-    let commutes = entry.op == ADD || entry.op == MUL || (entry.op >= BIT_AND && entry.op <= NE);
+    let commutes = match entry.op { Add, Mul, BitAnd, BitOr, BitXor, Equal, Different => true, _ => false };
     let _, fixed = known_value(u, left);
     if fixed && commutes { left = entry.b; right = entry.a; }
     var constant, immediate = known_value(u, right);
-    if immediate && entry.op == SUB { operation = sized(code::ADD, kind); constant = 0-constant; }
+    if immediate && entry.op == Op.Sub { operation = sized(code::ADD, kind); constant = 0-constant; }
     let mark = u.emit.top;
     let a = value(u, left);
     if immediate && fits(constant, 32) {
         u.emit.top = mark;
         // Constant offsets can turn out to be zero.
-        if constant == 0 && (entry.op == ADD || entry.op == SUB) { u.emit.top = max(mark, a+1); return into(u, a, wanted); }
+        if constant == 0 && (entry.op == Op.Add || entry.op == Op.Sub) { u.emit.top = max(mark, a+1); return into(u, a, wanted); }
         let d = target_register(u, wanted);
         put_constant(u, operation, d, a, constant);
         return narrowed_quotient(u, entry.op, kind, d);
     }
-    if immediate && entry.op == SUB { operation = sized(code::SUB, kind); }
+    if immediate && entry.op == Op.Sub { operation = sized(code::SUB, kind); }
     let b = value(u, right);
     u.emit.top = mark;
     let d = target_register(u, wanted);
@@ -282,8 +279,8 @@ recursive fn operation_value(u: Unit&, entry: Node, wanted: i64) -> i64 {
 }
 
 // Only the least int divided by -1 leaves the range.
-fn narrowed_quotient(u: Unit&, op: i64, kind: i64, register: i64) -> i64 {
-    if op == DIV && kind == I32 { put(u, code::SIGN_32, register, register); }
+fn narrowed_quotient(u: Unit&, op: Op, kind: i64, register: i64) -> i64 {
+    if op == Op.Div && kind == I32 { put(u, code::SIGN_32, register, register); }
     register
 }
 
@@ -294,12 +291,12 @@ recursive fn float_operation(u: Unit&, entry: Node, kind: i64, wanted: i64) -> i
     u.emit.top = mark;
     let d = target_register(u, wanted);
     let operation = match entry.op {
-        ADD => code::FLOAT_ADD, SUB => code::FLOAT_SUB, MUL => code::FLOAT_MUL, DIV => code::FLOAT_DIV,
-        EQ, NE => code::FLOAT_EQ, LT => code::FLOAT_LT, _ => code::FLOAT_LE,
+        Add => code::FLOAT_ADD, Sub => code::FLOAT_SUB, Mul => code::FLOAT_MUL, Div => code::FLOAT_DIV,
+        Equal, Different => code::FLOAT_EQ, Less => code::FLOAT_LT, _ => code::FLOAT_LE,
     };
     put(u, operation, d, a, b);
-    if entry.op == NE { put_constant(u, code::XOR, d, d, 1); }
-    if entry.op < EQ && kind == F32 { put(u, code::FLOAT_ROUND, d, d); }
+    if entry.op == Op.Different { put_constant(u, code::XOR, d, d, 1); }
+    if !is_comparison(entry.op) && kind == F32 { put(u, code::FLOAT_ROUND, d, d); }
     d
 }
 
@@ -338,10 +335,10 @@ recursive fn statements_value(u: Unit&, list: i64, wanted: i64) -> i64 {
     let d = target_register(u, wanted);
     let mark = u.emit.top;
     let first = u.cleanups.len;
-    var i: i64 = u.nodes[list].a;
+    var i = u.nodes[list].a;
     while i >= 0 {
-        let next: i64 = u.nodes[i].next;
-        if next < 0 && op_of(u, i) == EXPRESSION { let _ = value(u, u.nodes[i].a, d); }
+        let next = u.nodes[i].next;
+        if next < 0 && op_of(u, i) == Op.Expression { let _ = value(u, u.nodes[i].a, d); }
         else { statement_code(u, i); }
         u.emit.top = mark;
         i = next;
@@ -358,20 +355,20 @@ recursive fn effect(u: Unit&, node: i64) {
     let entry = u.nodes[node];
     let mark = u.emit.top;
     match entry.op {
-        NUMBER_NODE, FLOAT_NODE, FUNCTION_NODE, LOCAL, GLOBAL, STATIC, OLD, VARIABLE_ARGUMENTS => {},
-        ADDRESS_NODE, CAST_NODE, NEGATE, COMPLEMENT, NOT, DEREFERENCE, MEMBER => { effect(u, entry.a); },
-        COMMA => { effect(u, entry.a); effect(u, entry.b); },
-        ASSIGN => { let _ = assignment_value(u, entry, -1, false); },
-        UPDATE => { let _ = update_value(u, entry, -1, false); },
-        CONDITIONAL => { choose(u, entry.a, entry.b, entry.c) { side => effect(u, side); }; },
-        AND_ALSO, OR_ELSE => {
+        Number, Float, Function, Local, Global, Static, Old, VariableArguments => {},
+        Address, Cast, Negate, Complement, Not, Dereference, Member => { effect(u, entry.a); },
+        Comma => { effect(u, entry.a); effect(u, entry.b); },
+        Assign => { let _ = assignment_value(u, entry, -1, false); },
+        Update => { let _ = update_value(u, entry, -1, false); },
+        Conditional => { choose(u, entry.a, entry.b, entry.c) { side => effect(u, side); }; },
+        AndAlso, OrElse => {
             let end = new_code_label(u);
-            branch(u, entry.a, end, entry.op == OR_ELSE);
+            branch(u, entry.a, end, entry.op == Op.OrElse);
             effect(u, entry.b);
             place_label(u, end);
         },
-        STATEMENTS => { statement_code(u, entry.a); },
-        CALL => { let _ = call_value(u, node, -1); },
+        Statements => { statement_code(u, entry.a); },
+        Call => { let _ = call_value(u, node, -1); },
         _ => { effect(u, entry.a); effect(u, entry.b); },
     }
     u.emit.top = mark;
@@ -409,10 +406,10 @@ recursive fn branch(u: Unit&, node: i64, label: i64, sense: bool) {
     }
     let entry = u.nodes[node];
     let mark = u.emit.top;
-    if entry.op == NOT { branch(u, entry.a, label, !sense); }
-    else if entry.op == AND_ALSO || entry.op == OR_ELSE {
+    if entry.op == Op.Not { branch(u, entry.a, label, !sense); }
+    else if entry.op == Op.AndAlso || entry.op == Op.OrElse {
         // The operand that decides alone has the truth `alone`.
-        let alone = entry.op == OR_ELSE;
+        let alone = entry.op == Op.OrElse;
         if sense == alone {
             branch(u, entry.a, label, sense);
             branch(u, entry.b, label, sense);
@@ -423,11 +420,11 @@ recursive fn branch(u: Unit&, node: i64, label: i64, sense: bool) {
             place_label(u, end);
         }
     }
-    else if entry.op == COMMA { effect(u, entry.a); branch(u, entry.b, label, sense); }
-    else if entry.op >= EQ && entry.op <= LE && !is_float(u, entry.a) { compare(u, entry, label, sense); }
-    else if entry.op == CAST_NODE && !is_float(u, node) && !is_float(u, entry.a) &&
+    else if entry.op == Op.Comma { effect(u, entry.a); branch(u, entry.b, label, sense); }
+    else if is_comparison(entry.op) && !is_float(u, entry.a) { compare(u, entry, label, sense); }
+    else if entry.op == Op.Cast && !is_float(u, node) && !is_float(u, entry.a) &&
             contains_kind(kind_of(u, entry.ty), kind_of(u, type_of(u, entry.a))) { branch(u, entry.a, label, sense); }
-    else if !(entry.op == CALL && branch_on_call(u, node, label, sense)) {
+    else if !(entry.op == Op.Call && branch_on_call(u, node, label, sense)) {
         put_test(u, if sense { code::JUMP_NE_I } else { code::JUMP_EQ_I }, value(u, node), 0, label);
     }
     u.emit.top = mark;
@@ -437,8 +434,8 @@ recursive fn compare(u: Unit&, entry: Node, label: i64, sense: bool) {
     let unsigned = is_unsigned_kind(kind_of(u, type_of(u, entry.a)));
     let least, on_left = known_value(u, entry.a);
     let most, on_right = known_value(u, entry.b);
-    if entry.op == EQ || entry.op == NE {
-        let equal = sense == (entry.op == EQ);
+    if entry.op == Op.Equal || entry.op == Op.Different {
+        let equal = sense == (entry.op == Op.Equal);
         let constant = if on_left { least } else { most };
         let other = if on_left { entry.b } else { entry.a };
         if (on_left || on_right) && constant == 0 { branch(u, other, label, !equal); return; }
@@ -452,17 +449,17 @@ recursive fn compare(u: Unit&, entry: Node, label: i64, sense: bool) {
         return;
     }
     // not a < b is b <= a.
-    let strict = (entry.op == LT) == sense;
+    let strict = (entry.op == Op.Less) == sense;
     let shift = if unsigned { code::JUMP_LT_U-code::JUMP_LT_S } else { 0 };
     // Against a constant there are only a < k and a >= k. An unsigned one
     // has no sign in 32 bits.
     if on_right && is_test_constant(unsigned, most) {
-        let bound = if entry.op == LE { most+1 } else { most };
+        let bound = if entry.op == Op.LessEqual { most+1 } else { most };
         put_test(u, shift+(if sense { code::JUMP_LT_S_I } else { code::JUMP_GE_S_I }), value(u, entry.a), bound, label);
         return;
     }
     if on_left && is_test_constant(unsigned, least) {
-        let bound = if entry.op == LT { least+1 } else { least };
+        let bound = if entry.op == Op.Less { least+1 } else { least };
         put_test(u, shift+(if sense { code::JUMP_GE_S_I } else { code::JUMP_LT_S_I }), value(u, entry.b), bound, label);
         return;
     }
@@ -481,25 +478,25 @@ recursive fn statement_code(u: Unit&, node: i64) {
     let mark = u.emit.top;
     let frame = u.emit.frame;
     match entry.op {
-        BLOCK => {
+        Block => {
             let first = u.cleanups.len;
-            var i: i64 = entry.a;
+            var i = entry.a;
             while i >= 0 { statement_code(u, i); i = u.nodes[i].next; }
             clean_up(u, first);
             u.cleanups.pop_n(u.cleanups.len-first);
         },
-        CLEANUP => { u.cleanups.push(Cleanup { node: entry.a, flag: entry.b }); },
-        EXPRESSION => { effect(u, entry.a); },
-        IF => { choose(u, entry.a, entry.b, entry.c) { side => statement_code(u, side); }; },
-        LOOP => { loop_code(u, entry.a, entry.b, entry.c, true); },
-        DO => { loop_code(u, entry.a, entry.b, -1, false); },
-        SWITCH => { switch_code(u, entry); },
-        BREAK => { clean_up(u, u.emit.loop_cleanup); jump(u, u.emit.break_label); },
-        CONTINUE => { clean_up(u, u.emit.continue_cleanup); jump(u, u.emit.continue_label); },
-        RETURN => { return_code(u, entry.a); },
-        GOTO => { clean_up(u, u.emit.first_cleanup+u.label_living[entry.a]); jump(u, body_label(u, entry.a)); },
-        LABEL => { place_label(u, body_label(u, entry.a)); },
-        ZERO => { clear_place(u, entry.a); },
+        Cleanup => { u.cleanups.push(Cleanup { node: entry.a, flag: entry.b }); },
+        Expression => { effect(u, entry.a); },
+        If => { choose(u, entry.a, entry.b, entry.c) { side => statement_code(u, side); }; },
+        Loop => { loop_code(u, entry.a, entry.b, entry.c, true); },
+        Do => { loop_code(u, entry.a, entry.b, -1, false); },
+        Switch => { switch_code(u, entry); },
+        Break => { clean_up(u, u.emit.loop_cleanup); jump(u, u.emit.break_label); },
+        Continue => { clean_up(u, u.emit.continue_cleanup); jump(u, u.emit.continue_label); },
+        Return => { return_code(u, entry.a); },
+        Goto => { clean_up(u, u.emit.first_cleanup+u.label_living[entry.a]); jump(u, body_label(u, entry.a)); },
+        Label => { place_label(u, body_label(u, entry.a)); },
+        Zero => { clear_place(u, entry.a); },
         _ => {},
     }
     u.emit.top = mark;
@@ -515,7 +512,7 @@ recursive fn clean_up(u: Unit&, first: i64) {
         if entry.flag < 0 { effect(u, entry.node); continue; }
         let mark = u.emit.top;
         let skip = new_code_label(u);
-        let flag = place(u, new_node(u, LOCAL, BOOL, entry.flag));
+        let flag = place(u, new_node(u, Op.Local, BOOL, entry.flag));
         put_test(u, code::JUMP_EQ_I, load_place(u, flag, BOOL, -1), 0, skip);
         u.emit.top = mark;
         effect(u, entry.node);
@@ -528,14 +525,14 @@ recursive fn clean_up(u: Unit&, first: i64) {
 recursive fn is_short(u: const Unit&, node: i64) -> bool {
     let entry = u.nodes[node];
     match entry.op {
-        NUMBER_NODE, FLOAT_NODE, FUNCTION_NODE, LOCAL, GLOBAL, STATIC => true,
-        ADDRESS_NODE, CAST_NODE, NEGATE, COMPLEMENT, NOT, DEREFERENCE, MEMBER => is_short(u, entry.a),
-        CALL => {
+        Number, Float, Function, Local, Global, Static => true,
+        Address, Cast, Negate, Complement, Not, Dereference, Member => is_short(u, entry.a),
+        Call => {
             let callee = u.nodes[entry.a];
-            callee.op == FUNCTION_NODE && u.functions[callee.a].body < 0 &&
+            callee.op == Op.Function && u.functions[callee.a].body < 0 &&
                 native_index(function_name(u, callee.a)) >= code::TOLOWER && is_short(u, entry.b)
         },
-        _ => (entry.op == AND_ALSO || entry.op == OR_ELSE || (entry.op >= ADD && entry.op <= LE)) &&
+        _ => (entry.op == Op.AndAlso || entry.op == Op.OrElse || is_arithmetic(entry.op) || is_comparison(entry.op)) &&
             is_short(u, entry.a) && is_short(u, entry.b),
     }
 }
@@ -576,7 +573,7 @@ recursive fn switch_code(u: Unit&, entry: Node) {
     u.emit.loop_cleanup = u.cleanups.len;
     let otherwise = if entry.value >= 0 { body_label(u, entry.value) } else { end };
     let first = u.cases.len;
-    var i: i64 = entry.c;
+    var i = entry.c;
     while i >= 0 {
         let case_node = u.nodes[i];
         u.cases.push(Case { low: case_node.value, high: u.nodes[case_node.b].value, label: body_label(u, case_node.a) });
@@ -605,10 +602,10 @@ recursive fn dispatch(u: Unit&, register: i64, unsigned: bool, first: i64, past:
         var next = low;
         for i in first..past {
             let entry = u.cases[i];
-            while next < entry.low { u.tables.push(otherwise as i32); next += 1; }
-            while next <= entry.high { u.tables.push(entry.label as i32); next += 1; }
+            while next < entry.low { u.tables.push(otherwise); next += 1; }
+            while next <= entry.high { u.tables.push(entry.label); next += 1; }
         }
-        u.tables.push(otherwise as i32);
+        u.tables.push(otherwise);
         return;
     }
     if count <= 3 {
@@ -637,7 +634,8 @@ fn case_jump(u: Unit&, register: i64, operation: i64, constant: i64, label: i64)
     let unsigned = operation == code::JUMP_LT_U || operation == code::JUMP_LE_U;
     if (operation == code::JUMP_EQ && fits(constant, 32)) || (operation != code::JUMP_EQ && is_test_constant(unsigned, constant)) {
         let test = if operation == code::JUMP_EQ { code::JUMP_EQ_I } else if unsigned { code::JUMP_LT_U_I } else { code::JUMP_LT_S_I };
-        put_test(u, test, register, if operation == code::JUMP_LE_S || operation == code::JUMP_LE_U { constant+1 } else { constant }, label);
+        let or_equal = operation == code::JUMP_LE_S || operation == code::JUMP_LE_U;
+        put_test(u, test, register, if or_equal { constant+1 } else { constant }, label);
         return;
     }
     let mark = u.emit.top;
@@ -650,7 +648,7 @@ fn case_jump(u: Unit&, register: i64, operation: i64, constant: i64, label: i64)
 recursive fn return_code(u: Unit&, node: i64) {
     let inlined = u.emit.return_label >= 0;
     if node >= 0 && is_record(u, type_of(u, node)) {
-        let to = u.homes[u.emit.result_home].register;
+        let to = home_place(u, u.emit.result_home).register;
         aggregate_at(u, node, to, true);
         clean_up(u, u.emit.first_cleanup);
         if !inlined { put(u, code::RETURN, to); }

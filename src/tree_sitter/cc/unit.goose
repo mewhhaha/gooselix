@@ -8,13 +8,10 @@ import tree_sitter.cc.keywords;
 
 // ---- tokens --------------------------------------------------------------
 
-const END = 0;
-const NAME = 1;
-const NUMBER = 2;
-const CHARACTER = 3;
-const STRING = 4;
-const PUNCTUATION = 5;
-const PLACEMARKER = 6;      // an empty operand of ##
+enum TokenKind {
+    End, Name, Number, Character, Text, Punctuator,
+    Placemarker,    // an empty operand of ##
+}
 
 const STARTS_LINE = 1;
 const AFTER_SPACE = 2;
@@ -23,9 +20,9 @@ const QUALIFIED = 8;        // a name after `namespace::`, which is left out
 
 // `word` is the interned name, or the characters of a punctuator with the
 // first one in the low byte.
-struct Token { kind: u8 = 0, flags: u8 = 0, file: u16 = 0, word: i32 = 0, at: i32 = 0, len: i32 = 0, line: i32 = 0 }
+struct Token { kind: TokenKind = TokenKind.End, flags: u8 = 0, file: u16 = 0, word: i64 = 0, at: i64 = 0, len: i64 = 0, line: i64 = 0 }
 
-struct Word { hash: u64, at: i32, len: i32 }
+struct Word { hash: u64, at: i64, len: i64 }
 
 struct Macro {
     word: i64,
@@ -48,120 +45,135 @@ struct Span { first: i64 = 0, past: i64 = 0 }
 struct FrameObject { first: i64, past: i64, ty: i64 }
 
 struct Type {
-    kind: i32,
-    size: i32 = 0,
-    align: i32 = 1,
-    base: i32 = 0,          // element, target or result
-    count: i32 = 0,         // array length, -1 while unknown
-    first: i32 = -1,        // members, or parameters in `parameters`
-    pointer: i32 = -1,      // the type of a pointer to this one
-    word: i32 = -1,         // tag
+    kind: i64,
+    size: i64 = 0,
+    align: i64 = 1,
+    base: i64 = 0,          // element, target or result
+    count: i64 = 0,         // array length, -1 while unknown
+    first: i64 = -1,        // members, or parameters in `parameters`
+    pointer: i64 = -1,      // the type of a pointer to this one
+    word: i64 = -1,         // tag
     variadic: bool = false,
     complete: bool = true,
-    class: i32 = -1,        // C++ class data
+    class: i64 = -1,        // C++ class data
     overlaps: bool = false, // a union
 }
 
 struct Member {
-    word: i32,
-    ty: i32,
-    offset: i32,
-    bits: i32 = 0,          // -1 for an unnamed field of width 0
-    shift: i32 = 0,
-    next: i32 = -1,
+    word: i64,
+    ty: i64,
+    offset: i64,
+    bits: i64 = 0,          // -1 for an unnamed field of width 0
+    shift: i64 = 0,
+    next: i64 = -1,
     base: bool = false,     // the C++ base class
     initial: i64 = -1,      // token of a C++ member's own initializer
 }
 
+enum SymbolKind {
+    Local,      // value: local
+    Global,     // value: address, -1 before its definition
+    Function,   // value: function
+    Type,
+    Constant,   // value
+    Tag,
+    Field,      // value: member of the class around this scope
+    Method,     // value: function
+    Template,   // value: template
+    Capture,    // value: member of the lambda around this scope
+}
+
 struct Symbol {
-    kind: i32,
-    word: i32,
-    ty: i32,
+    kind: SymbolKind,
+    word: i64,
+    ty: i64,
     value: i64 = 0,         // constant, local, address or function
-    previous: i32 = -1,     // the symbol this one hides
-    scope: i32 = 0,
+    previous: i64 = -1,     // the symbol this one hides
+    scope: i64 = 0,
 }
 
 // ---- C++ -----------------------------------------------------------------
 
 struct Class {
-    ty: i32,
-    word: i32,
-    methods: i32 = -1,          // first in `methods`
-    first_binding: i32 = 0,     // template arguments
-    bindings: i32 = 0,
-    first_nested: i32 = -1,
-    // Functions that the compiler writes, by SPECIAL_*. -1 if not yet.
-    special: i32[4] = [-1; 4],
+    ty: i64,
+    word: i64,
+    methods: i64 = -1,          // first in `methods`
+    first_binding: i64 = 0,     // template arguments
+    bindings: i64 = 0,
+    first_nested: i64 = -1,
 }
 
-struct Method { word: i32, function: i32, next: i32 = -1 }
+struct Method { word: i64, function: i64, next: i64 = -1 }
 
 // A name that belongs to a class: a type, a constant or a static object,
 // with the kind of its symbol.
-struct Nested { word: i32, ty: i32, kind: i32, value: i64 = 0, next: i32 = -1 }
+struct Nested { word: i64, ty: i64, kind: SymbolKind, value: i64 = 0, next: i64 = -1 }
 
 // What a template parameter stands for.
-struct Binding { word: i32, ty: i32, value: i64 = 0, constant: bool = false }
+struct Binding { word: i64, ty: i64, value: i64 = 0, constant: bool = false }
 
 // `parameters` has a word, whether it is a constant, and the token of the
 // default argument or -1, for each one.
-struct Template { word: i32, at: i64, first_parameter: i32, parameters: i32, function: bool }
+struct Template { word: i64, at: i64, first_parameter: i64, parameters: i64, function: bool }
 
-struct Instance { template: i32, first_binding: i32, result: i32 }  // a type or function
+struct Instance { template: i64, first_binding: i64, result: i64 }  // a type or function
 
 // An object without a name, which dies with the full expression.
-struct Temporary { local: i32, flag: i32 }
+struct Temporary { local: i64, flag: i64 }
 
-struct Cleanup { node: i32, flag: i32 }
+struct Cleanup { node: i64, flag: i64 }
 
-struct Local { ty: i32, word: i32 = -1, addressed: bool = false, writes: i32 = 0, reference: bool = false }
+struct Local { ty: i64, word: i64 = -1, addressed: bool = false, writes: i64 = 0, reference: bool = false }
+
+// Functions that a class gets from the compiler.
+enum Special { None, Default, Copy, Assign, Destroy }
 
 struct Function {
-    word: i32,
-    ty: i32,
-    body: i32 = -1,
-    first_local: i32 = 0,
-    locals: i32 = 0,
-    parameters: i32 = 0,
-    result: i32 = -1,       // local that holds the address for a returned structure
-    returned: i32 = -1,     // local of a structure that every return names, -2 if they differ
-    rest: i32 = -1,         // local that points at variable arguments
-    weight: i32 = 0,
-    calls: i32 = 0,         // in the source
+    word: i64,
+    ty: i64,
+    body: i64 = -1,
+    first_local: i64 = 0,
+    locals: i64 = 0,
+    parameters: i64 = 0,
+    result: i64 = -1,       // local that holds the address for a returned structure
+    returned: i64 = -1,     // local of a structure that every return names, -2 if they differ
+    rest: i64 = -1,         // local that points at variable arguments
+    weight: i64 = 0,
+    calls: i64 = 0,         // in the source
     searches: bool = false, // looks for its only argument in a loop, see answers.goose
     has_payload: bool = false,  // the machine calls it with a scanner's payload
     has_buffer: bool = false,   // and then with the serialization buffer
-    entry: i32 = -1,
+    entry: i64 = -1,
     needed: bool = false,
     active: bool = false,
-    first_label: i32 = 0,
-    label_total: i32 = 0,
+    first_label: i64 = 0,
+    label_total: i64 = 0,
     library: bool = false,  // from a system header, which users may redefine
-    overload: i32 = -1,     // next function of the same name
-    owner: i32 = -1,        // class of a method
+    overload: i64 = -1,     // next function of the same name
+    owner: i64 = -1,        // class of a method
     is_static: bool = false,
     body_at: i64 = -1,      // token where a body starts that waits to be parsed
     demanded: bool = false,
-    special: i32 = -1,      // SPECIAL_* if the compiler writes the body
+    special: Special = Special.None,    // if the compiler writes the body
     nested: bool = false,   // an initializer's function lies between its locals
-    first_binding: i32 = 0,
-    bindings: i32 = 0,
+    first_binding: i64 = 0,
+    bindings: i64 = 0,
 }
 
-struct Node { op: i32, ty: i32 = 0, a: i32 = -1, b: i32 = -1, c: i32 = -1, next: i32 = -1, value: i64 = 0, at: i32 = 0 }
+struct Node { op: Op, ty: i64 = 0, a: i64 = -1, b: i64 = -1, c: i64 = -1, next: i64 = -1, value: i64 = 0, at: i64 = 0 }
 
 struct Extent { first: i64, past: i64 }
 
 struct Label { word: i64, label: i64, placed: bool = false }
 
-const NO_HOME = 0;
-const IN_REGISTER = 1;
-const IN_FRAME = 2;         // at `offset` in the stack frame
-const AT_POINTER = 3;       // where a register points
-const IS_CONSTANT = 4;      // an argument of an inlined call
-
-struct Home { kind: i32 = 0, register: i32 = 0, value: i64 = 0 }
+// Where the code of a function finds a local variable.
+enum Home {
+    None,
+    Register { register: i64 },
+    Frame { offset: i64 },      // in the stack frame
+    Pointer { register: i64 },  // where a register points
+    Constant { value: i64 },    // an argument of an inlined call
+}
 
 struct Case { low: i64, high: i64, label: i64 }
 
@@ -197,10 +209,10 @@ root struct Unit {
     files: File[>..] = [],
     open_files: i64[>..<] = [],
     words: Word[>..] = [],
-    word_slots: i32[>..] = [],
-    macro_of: i32[>..] = [],
+    word_slots: i64[>..] = [],
+    macro_of: i64[>..] = [],
     macros: Macro[>..] = [],
-    parameter_words: i32[>..] = [],
+    parameter_words: i64[>..] = [],
     pool: Token[>..] = [],
     contexts: Context[>..<] = [],
     expanded: Token[>..<] = [],     // results that are still growing
@@ -213,11 +225,11 @@ root struct Unit {
 
     types: Type[>..] = [],
     members: Member[>..] = [],
-    parameters: i32[>..] = [],
+    parameters: i64[>..] = [],
     symbols: Symbol[>..] = [],
-    symbol_of: i32[>..] = [],
-    tag_of: i32[>..] = [],
-    visible: i32[>..<] = [],
+    symbol_of: i64[>..] = [],
+    tag_of: i64[>..] = [],
+    visible: i64[>..<] = [],
     scope: i64 = 0,
 
     nodes: Node[>..] = [],
@@ -227,7 +239,7 @@ root struct Unit {
     label_words: Label[>..<] = [],  // named labels
     first_label_word: i64 = 0,      // of the current function in `label_words`
     label_count: i64 = 0,
-    switches: i32[>..<] = [],
+    switches: i64[>..<] = [],
     data: u8[>..] = [],
     constant_data: Extent[>..] = [],        // what no code can change
     candidates: Candidate[>..] = [],        // see answers.goose
@@ -238,22 +250,22 @@ root struct Unit {
     nested: Nested[>..] = [],
     bindings: Binding[>..] = [],
     templates: Template[>..] = [],
-    template_words: i32[>..] = [],
+    template_words: i64[>..] = [],
     instances: Instance[>..] = [],
-    arguments: i32[>..<] = [],      // of the calls being parsed or generated
+    arguments: i64[>..<] = [],      // of the calls being parsed or generated
     temporaries: Temporary[>..<] = [],
     choices: i64 = 0,               // depth of code that may not run
     returned: i64 = -1,             // type of the first result of a lambda
-    demanded: i32[>..] = [],        // functions with a body to parse
-    startup: i32[>..] = [],         // initializers that need code
+    demanded: i64[>..] = [],        // functions with a body to parse
+    startup: i64[>..] = [],         // initializers that need code
     living: i64 = 0,                // cleanups at this point of a function
-    label_living: i32[>..] = [],
+    label_living: i64[>..] = [],
     enumeration: i64 = -1,          // class of the constants of the type that named_type read
     split: i64 = -1,                // a `>>` whose first half was used
 
     // The code of one function. Its jumps and tables have labels as targets.
     code: code::Instruction[>..<] = [],
-    tables: i32[>..<] = [],
+    tables: i64[>..<] = [],
     objects: FrameObject[>..<] = [],       // variables in its stack frame
     constants: i64[>..] = [],
     // All code. Calls have the number of a function as their target.
@@ -261,8 +273,8 @@ root struct Unit {
     output_tables: u32[>..] = [],
     homes: Home[>..] = [],          // of `locals`
     cleanups: Cleanup[>..<] = [],   // destructors to run on the way out
-    label_at: i32[>..] = [],
-    queue: i32[>..] = [],           // functions to generate
+    label_at: i64[>..] = [],
+    queue: i64[>..] = [],           // functions to generate
     cases: Case[>..<] = [],
 }
 
@@ -306,13 +318,13 @@ fn find_word(u: const Unit&, name: const u8[:], hash: u64) -> i64 {
 }
 
 // The number of a name that is already in `text`.
-fn intern(u: Unit&, at: i64, len: i64) -> i32 {
+fn intern(u: Unit&, at: i64, len: i64) -> i64 {
     let hash = name_hash(u.text[at..at+len]);
     let slot = find_word(u, u.text[at..at+len], hash);
     if u.word_slots[slot] >= 0 { return u.word_slots[slot]; }
-    let index = u.words.len as i32;
+    let index = u.words.len;
     u.word_slots[slot] = index;
-    u.words.push(Word { hash: hash, at: at as i32, len: len as i32 });
+    u.words.push(Word { hash: hash, at: at, len: len });
     u.macro_of.push(-1);
     u.symbol_of.push(-1);
     u.tag_of.push(-1);
@@ -327,11 +339,11 @@ fn grow_words(u: Unit&) {
     for word, i in u.words {
         var slot = (word.hash as! i64) & (size-1);
         while u.word_slots[slot] >= 0 { slot = (slot+1) & (size-1); }
-        u.word_slots[slot] = i as i32;
+        u.word_slots[slot] = i;
     }
 }
 
-fn intern_name(u: Unit&, name: const u8[:]) -> i32 {
+fn intern_name(u: Unit&, name: const u8[:]) -> i64 {
     let at = u.text.len;
     u.text.append(name);
     intern(u, at, name.len)

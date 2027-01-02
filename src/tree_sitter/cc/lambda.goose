@@ -17,8 +17,6 @@ import tree_sitter.cc.overloads;
 
 struct Capture { symbol: i64, copied: bool, value: i64 = -1 }
 
-let CLOSURE: const u8[:] = "__closure";
-
 // Past the opening bracket.
 recursive fn lambda(u: Unit&) -> i64 {
     var captures: Capture[..64] = [];
@@ -60,7 +58,7 @@ fn capture_list(u: Unit&, captures: Capture[..64]&) -> bool, bool {
 }
 
 fn is_variable(u: const Unit&, symbol: i64) -> bool {
-    symbol >= 0 && (u.symbols[symbol].kind == LOCAL_SYMBOL || u.symbols[symbol].kind == CAPTURE_SYMBOL)
+    symbol >= 0 && (u.symbols[symbol].kind == SymbolKind.Local || u.symbols[symbol].kind == SymbolKind.Capture)
 }
 
 fn add_capture(u: Unit&, captures: Capture[..64]&, symbol: i64, copied: bool) {
@@ -76,12 +74,12 @@ fn add_capture(u: Unit&, captures: Capture[..64]&, symbol: i64, copied: bool) {
 fn add_used(u: Unit&, captures: Capture[..64]&, start: i64, past: i64, copied: bool) {
     for i in start..past {
         let word = u.tokens[i].word;
-        if u.tokens[i].kind != NAME || is_punctuator(u.tokens[i-1], '.') || is_punctuator(u.tokens[i-1], ARROW) { continue; }
+        if u.tokens[i].kind != TokenKind.Name || is_punctuator(u.tokens[i-1], '.') || is_punctuator(u.tokens[i-1], ARROW) { continue; }
         let symbol = lookup(u, word);
         if symbol < 0 { continue; }
         if is_variable(u, symbol) { add_capture(u, captures, symbol, copied); continue; }
         let kind = u.symbols[symbol].kind;
-        if (kind == FIELD_SYMBOL || kind == METHOD_SYMBOL) && is_variable(u, lookup(u, KW_THIS)) {
+        if (kind == SymbolKind.Field || kind == SymbolKind.Method) && is_variable(u, lookup(u, KW_THIS)) {
             add_capture(u, captures, lookup(u, KW_THIS), true);
         }
     }
@@ -89,23 +87,22 @@ fn add_used(u: Unit&, captures: Capture[..64]&, start: i64, past: i64, copied: b
 
 // Lays out the class and fills in the object.
 recursive fn captured(u: Unit&, captures: Capture[..64]&, ty: i64, local: i64) -> i64 {
-    let word = intern_name(u, "__captured");
     var last = -1;
     for i in captures.len {
         let value = symbol_value(u, captures[i].symbol);
         let kept = if captures[i].copied { type_of(u, value) } else { pointer_to(u, type_of(u, value)) };
         captures[i].value = value;
-        last = link_member(u, ty, last, Member { word: word, ty: kept as i32, offset: 0, .. });
+        last = link_member(u, ty, last, Member { word: KW_CAPTURED, ty: kept, offset: 0, .. });
     }
     lay_out(u, ty, false, false);
     var list = list_block(u);
-    var member: i64 = u.types[ty].first;
+    var member = u.types[ty].first;
     for capture in captures {
         let entry = u.members[member];
-        let place = new_node(u, MEMBER, entry.ty, new_node(u, LOCAL, ty, local), member, -1, entry.offset);
+        let place = new_node(u, Op.Member, entry.ty, new_node(u, Op.Local, ty, local), member, -1, entry.offset);
         if capture.copied {
             let mark = u.arguments.len;
-            u.arguments.push(capture.value as i32);
+            u.arguments.push(capture.value);
             add_statement(u, list, construct(u, place, mark));
         } else {
             let address = address_of(u, capture.value);
@@ -119,25 +116,25 @@ recursive fn captured(u: Unit&, captures: Capture[..64]&, ty: i64, local: i64) -
 recursive fn call_operator(u: Unit&, captures: const Capture[..64]&, class: i64) {
     let unknown = new_type(u, Type { kind: DEPENDENT, .. });
     let plain = if at(u, '(') { function_suffix(u, unknown) }
-        else { new_type(u, Type { kind: FUNCTION, size: 1, base: unknown as i32, .. }) };
+        else { new_type(u, Type { kind: FUNCTION, size: 1, base: unknown, .. }) };
     let ty = method_type(u, class, plain);
     // `this` in the body is the one of the method around the lambda.
-    let parameters: i64 = u.types[ty].first;
-    u.parameters[parameters+1] = intern_name(u, CLOSURE);
+    let parameters = u.types[ty].first;
+    u.parameters[parameters+1] = KW_CLOSURE;
     for i in u.types[ty].count {
         if is_auto(u, u.parameters[parameters+i*PARAMETER]) { fail(u, "lambdas with auto parameters are not supported"); }
     }
     let function = new_method(u, class, operator_word(u, CALL_OPERATOR), ty);
     enter_scope(u);
-    var member: i64 = u.types[u.classes[class].ty].first;
+    var member = u.types[u.classes[class].ty].first;
     for capture in captures {
         let symbol = u.symbols[capture.symbol];
-        let _ = declare(u, CAPTURE_SYMBOL, symbol.word, type_of(u, capture.value), member);
+        let _ = declare(u, SymbolKind.Capture, symbol.word, type_of(u, capture.value), member);
         member = u.members[member].next;
     }
     if kind_of(u, u.types[ty].base) == DEPENDENT {
         let result = returned_type(u, function, ty);
-        u.types[ty].base = result as i32;
+        u.types[ty].base = result;
     }
     function_body(u, function, ty);
     leave_scope(u);
@@ -158,9 +155,9 @@ recursive fn returned_type(u: Unit&, function: i64, ty: i64) -> i64 {
 
 // The variable behind a name in a lambda.
 fn captured_value(u: Unit&, symbol: Symbol) -> i64 {
-    let closure = u.symbols[lookup(u, intern_name(u, CLOSURE))];
-    let object = dereference(u, new_node(u, LOCAL, closure.ty, closure.value));
+    let closure = u.symbols[lookup(u, KW_CLOSURE)];
+    let object = dereference(u, new_node(u, Op.Local, closure.ty, closure.value));
     let member = u.members[symbol.value];
-    let place = new_node(u, MEMBER, member.ty, object, symbol.value, -1, member.offset);
+    let place = new_node(u, Op.Member, member.ty, object, symbol.value, -1, member.offset);
     if member.ty == symbol.ty { place } else { dereference(u, place) }
 }

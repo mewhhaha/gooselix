@@ -18,40 +18,37 @@ struct Place {
 
 // ---- addresses -----------------------------------------------------------
 
+fn home_place(u: Unit&, local: i64) -> Place {
+    match u.homes[local] {
+        Register home => Place { direct: true, register: home.register, .. },
+        Frame home => Place { register: u.emit.frame_register, offset: home.offset, .. },
+        Pointer home => Place { register: home.register, .. },
+        _ => { fail(u, "object has no storage"); Place {} },
+    }
+}
+
 recursive fn place(u: Unit&, node: i64) -> Place {
     let entry = u.nodes[node];
     match entry.op {
-        LOCAL => {
-            let home = u.homes[entry.a];
-            match home.kind {
-                IN_REGISTER => Place { direct: true, register: home.register, .. },
-                IN_FRAME => Place { register: u.emit.frame_register, offset: home.value, .. },
-                AT_POINTER => Place { register: home.register, .. },
-                _ => { fail(u, "object has no storage"); Place {} },
-            }
-        },
-        GLOBAL => {
+        Local => home_place(u, entry.a),
+
+        Global => {
             let symbol = u.symbols[entry.a];
             if symbol.value < 0 { fail_undefined(u, symbol.word); }
             Place { offset: symbol.value, .. }
         },
-        STATIC => Place { offset: entry.value, .. },
-        DEREFERENCE => pointed(u, entry.a),
-        MEMBER => {
-            var at = if is_plain_place(u, entry.a) { place(u, entry.a) } else { Place { register: aggregate(u, entry.a), .. } };
+        Static => Place { offset: entry.value, .. },
+        Dereference => pointed(u, entry.a),
+        Member => {
+            var at = if is_plain_place(op_of(u, entry.a)) { place(u, entry.a) } else { Place { register: aggregate(u, entry.a), .. } };
             at.offset += entry.value;
             at.mixed = at.mixed || u.types[type_of(u, entry.a)].overlaps;
             if entry.b >= 0 && u.members[entry.b].bits > 0 { at.member = entry.b; }
             at
         },
-        COMMA => { effect(u, entry.a); place(u, entry.b) },
+        Comma => { effect(u, entry.a); place(u, entry.b) },
         _ => Place { register: aggregate(u, node), .. },
     }
-}
-
-fn is_plain_place(u: const Unit&, node: i64) -> bool {
-    let op = op_of(u, node);
-    op >= LOCAL && op <= MEMBER
 }
 
 fn fail_undefined(u: Unit&, word: i64) {
@@ -66,10 +63,10 @@ recursive fn pointed(u: Unit&, node: i64) -> Place {
     let address, known = known_value(u, node);
     if known && address >= 0 && fits(address, 32) { return Place { offset: address, .. }; }
     let entry = u.nodes[node];
-    if is_lexer(u, entry.ty) && is_plain_place(u, node) { return Place { offset: code::LEXER_BASE, .. }; }
-    if entry.op == ADDRESS_NODE && op_of(u, entry.a) != FUNCTION_NODE { return place(u, entry.a); }
-    if entry.op == CAST_NODE && size_of(u, type_of(u, entry.a)) == 8 && !is_float(u, entry.a) { return pointed(u, entry.a); }
-    if entry.op == ADD {
+    if is_lexer(u, entry.ty) && is_plain_place(entry.op) { return Place { offset: code::LEXER_BASE, .. }; }
+    if entry.op == Op.Address && op_of(u, entry.a) != Op.Function { return place(u, entry.a); }
+    if entry.op == Op.Cast && size_of(u, type_of(u, entry.a)) == 8 && !is_float(u, entry.a) { return pointed(u, entry.a); }
+    if entry.op == Op.Add {
         let offset, constant = known_value(u, entry.b);
         if constant && fits(offset, 31) {
             let base = pointed(u, entry.a);
@@ -87,11 +84,11 @@ recursive fn pointed(u: Unit&, node: i64) -> Place {
 recursive fn aggregate(u: Unit&, node: i64) -> i64 {
     let entry = u.nodes[node];
     match entry.op {
-        CALL => call_value(u, node, -1),
-        ASSIGN => assignment_value(u, entry, -1, true),
-        COMMA => { effect(u, entry.a); aggregate(u, entry.b) },
-        STATEMENTS => statements_value(u, entry.a, -1),
-        CONDITIONAL => conditional_value(u, entry, -1),
+        Call => call_value(u, node, -1),
+        Assign => assignment_value(u, entry, -1, true),
+        Comma => { effect(u, entry.a); aggregate(u, entry.b) },
+        Statements => statements_value(u, entry.a, -1),
+        Conditional => conditional_value(u, entry, -1),
         _ => {
             let element = element_address(u, node, -1);
             if element >= 0 { element } else { base_register(u, place(u, node)) }
@@ -103,13 +100,13 @@ recursive fn aggregate(u: Unit&, node: i64) -> i64 {
 // what computes its value, which then can be built in place.
 recursive fn aggregate_at(u: Unit&, node: i64, to: i64, is_new: bool) {
     let entry = u.nodes[node];
-    if entry.op == CALL && is_new { let _ = call_value(u, node, -1, to); return; }
-    if entry.op == COMMA && op_of(u, entry.a) == STATEMENTS && op_of(u, entry.b) == LOCAL {
-        let parts: i64 = u.nodes[entry.a].a;
+    if entry.op == Op.Call && is_new { let _ = call_value(u, node, -1, to); return; }
+    if entry.op == Op.Comma && op_of(u, entry.a) == Op.Statements && op_of(u, entry.b) == Op.Local {
+        let parts = u.nodes[entry.a].a;
         if is_new || is_constant_object(u, parts) {
-            let temporary: i64 = u.nodes[entry.b].a;
+            let temporary = u.nodes[entry.b].a;
             let home = u.homes[temporary];
-            u.homes[temporary] = Home { kind: AT_POINTER, register: to as i32, .. };
+            u.homes[temporary] = Home.Pointer { register: to };
             statement_code(u, parts);
             u.homes[temporary] = home;
             return;
@@ -179,7 +176,8 @@ fn access_class(u: const Unit&, ty: i64) -> i64 {
 fn put_memory(u: Unit&, operation: i64, register: i64, at: Place, class: i64) {
     let is_fixed = at.register < 0;
     let absolute = if operation >= code::STORE { code::STORE_AT-code::STORE } else { code::LOAD_AT-code::LOAD };
-    put(u, if is_fixed { operation+absolute } else { operation }, register, max(at.register, 0), 0, at.offset, if at.mixed { 0 } else { class });
+    let operation = if is_fixed { operation+absolute } else { operation };
+    put(u, operation, register, max(at.register, 0), 0, at.offset, if at.mixed { 0 } else { class });
 }
 
 fn load_place(u: Unit&, at: Place, ty: i64, wanted: i64) -> i64 {
@@ -207,15 +205,15 @@ fn element_sum(u: const Unit&, node: i64, mixed: bool&) -> i64, i64 {
     loop {
         let entry = u.nodes[i];
         match entry.op {
-            MEMBER => {
+            Member => {
                 if entry.b >= 0 && u.members[entry.b].bits > 0 { return -1, 0; }
                 offset += entry.value;
                 mixed = mixed || u.types[type_of(u, entry.a)].overlaps;
             },
-            DEREFERENCE => { is_address = true; },
-            ADDRESS_NODE => { is_address = false; },
-            CAST_NODE => { if !is_address || !is_pointer(u, type_of(u, entry.a)) { return -1, 0; } },
-            ADD => {
+            Dereference => { is_address = true; },
+            Address => { is_address = false; },
+            Cast => { if !is_address || !is_pointer(u, type_of(u, entry.a)) { return -1, 0; } },
+            Add => {
                 let step, constant = known_value(u, entry.b);
                 if !constant { return i, offset; }
                 offset += step;
@@ -238,7 +236,7 @@ recursive fn load_element(u: Unit&, node: i64, wanted: i64) -> i64 {
 recursive fn element_address(u: Unit&, node: i64, wanted: i64) -> i64 {
     var mixed = false;
     let at, _ = element_sum(u, node, mixed);
-    if at < 0 || op_of(u, u.nodes[at].b) != MUL { return -1; }
+    if at < 0 || op_of(u, u.nodes[at].b) != Op.Mul { return -1; }
     element(u, node, code::ADDRESS_TABLE, code::ADDRESS_INDEX, wanted)
 }
 
@@ -249,7 +247,7 @@ recursive fn element(u: Unit&, node: i64, table_operation: i64, index_operation:
     let sum = u.nodes[at];
     var index: i64 = sum.b;
     var size = 1;
-    let factor, scaled = if op_of(u, index) == MUL { known_value(u, u.nodes[index].b) } else { known_value(u, index) };
+    let factor, scaled = if op_of(u, index) == Op.Mul { known_value(u, u.nodes[index].b) } else { known_value(u, index) };
     if scaled && factor > 0 && factor < 256 { size = factor; index = u.nodes[index].a; }
     let table, static = known_value(u, sum.a);
     if static && (table+offset < 0 || !fits(table+offset, 32)) { return -1; }
@@ -297,7 +295,8 @@ fn store_field(u: Unit&, at: Place, ty: i64, register: i64) {
     let whole = grab(u);
     let part = grab(u);
     let mask = grab(u);
-    put_memory(u, code::LOAD_64-(if size_of(u, ty) == 8 { 0 } else if size_of(u, ty) == 4 { 1 } else if size_of(u, ty) == 2 { 3 } else { 5 }), whole, at, 0);
+    let load = match size_of(u, ty) { 1 => code::LOAD_U8, 2 => code::LOAD_U16, 4 => code::LOAD_U32, _ => code::LOAD_64 };
+    put_memory(u, load, whole, at, 0);
     set_register(u, mask, ~(ones << field.shift));
     put(u, code::AND, whole, whole, mask);
     set_register(u, mask, ones);
@@ -311,8 +310,8 @@ fn store_field(u: Unit&, at: Place, ty: i64, register: i64) {
 // needed before it.
 fn stored_value(u: const Unit&, node: i64, size: i64) -> i64 {
     var i = node;
-    while op_of(u, i) == CAST_NODE {
-        let inner: i64 = u.nodes[i].a;
+    while op_of(u, i) == Op.Cast {
+        let inner = u.nodes[i].a;
         let to = type_of(u, i);
         let from = type_of(u, inner);
         if !is_integer(u, to) || !is_integer(u, from) || size_of(u, to) < size || size_of(u, from) < size { break; }

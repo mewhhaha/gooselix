@@ -19,8 +19,8 @@ import tree_sitter.cc.overloads;
 // alone means the instance.
 fn find_template(u: const Unit&, token: Token) -> i64 {
     var i = lookup_token(u, token);
-    while i >= 0 && u.symbols[i].kind == TYPE_SYMBOL { i = u.symbols[i].previous; }
-    if i < 0 || u.symbols[i].kind != TEMPLATE_SYMBOL || u.templates[u.symbols[i].value].function { return -1; }
+    while i >= 0 && u.symbols[i].kind == SymbolKind.Type { i = u.symbols[i].previous; }
+    if i < 0 || u.symbols[i].kind != SymbolKind.Template || u.templates[u.symbols[i].value].function { return -1; }
     u.symbols[i].value
 }
 
@@ -48,19 +48,19 @@ fn starts_type_at(u: const Unit&, at: i64) -> bool {
     let t = u.tokens[min(at, u.tokens.len-1)];
     if !starts_type(u, t) { return false; }
     if !u.cplusplus { return true; }
-    let word: i64 = t.word;
+    let word = t.word;
     var next = at+1;
     if is_type_word(u, word) {
         let is_plain = (word >= KW_VOID && word <= KW_BOOL_1) || word == KW_WCHAR_T || word == KW_AUTO;
         return !is_plain || !is_made(u, next);
     }
     let symbol = lookup_token(u, t);
-    var ty: i64 = if u.symbols[symbol].kind == TYPE_SYMBOL { u.symbols[symbol].ty } else { -1 };
+    var ty: i64 = if u.symbols[symbol].kind == SymbolKind.Type { u.symbols[symbol].ty } else { -1 };
     if follows(u, next, '<') { next = past_angles(u, next); ty = -1; }
-    while follows(u, next, SCOPE) && u.tokens[next+1].kind == NAME {
+    while follows(u, next, SCOPE) && u.tokens[next+1].kind == TokenKind.Name {
         if ty >= 0 {
             let nested = find_nested(u, ty, u.tokens[next+1].word);
-            if nested < 0 || u.nested[nested].kind != TYPE_SYMBOL { return false; }
+            if nested < 0 || u.nested[nested].kind != SymbolKind.Type { return false; }
             ty = u.nested[nested].ty;
         }
         next += 2;
@@ -70,7 +70,8 @@ fn starts_type_at(u: const Unit&, at: i64) -> bool {
 
 // Whether brackets after a type make a value of it.
 fn is_made(u: const Unit&, at: i64) -> bool {
-    follows(u, at, '{') || (follows(u, at, '(') && !follows(u, at+1, '*') && !follows(u, at+1, '&') && !(follows(u, at+2, SCOPE) && follows(u, at+3, '*')))
+    follows(u, at, '{') || (follows(u, at, '(') && !follows(u, at+1, '*') && !follows(u, at+1, '&') &&
+        !(follows(u, at+2, SCOPE) && follows(u, at+3, '*')))
 }
 
 // Reads `name<...>::name`. The type of an enumeration is just an integer,
@@ -84,13 +85,13 @@ recursive fn named_type(u: Unit&) -> i64 {
     if template >= 0 { ty = template_type(u, template); }
     else {
         let symbol = lookup_token(u, name);
-        if symbol < 0 || u.symbols[symbol].kind != TYPE_SYMBOL { u.at -= 1; fail(u, "expected a type"); }
+        if symbol < 0 || u.symbols[symbol].kind != SymbolKind.Type { u.at -= 1; fail(u, "expected a type"); }
         ty = u.symbols[symbol].ty;
         u.enumeration = u.symbols[symbol].value-1;
     }
-    while at(u, SCOPE) && ahead(u, 1).kind == NAME {
+    while at(u, SCOPE) && ahead(u, 1).kind == TokenKind.Name {
         let nested = find_nested(u, ty, ahead(u, 1).word);
-        if nested < 0 || u.nested[nested].kind != TYPE_SYMBOL { break; }
+        if nested < 0 || u.nested[nested].kind != SymbolKind.Type { break; }
         ty = u.nested[nested].ty;
         u.enumeration = u.nested[nested].value-1;
         u.at += 2;
@@ -115,7 +116,7 @@ fn template_declaration(u: Unit&) {
         else { u.at += 1; if is_identifier(u, token(u)) { word = identifier(u); } }
         var default = -1;
         if accept(u, '=') { default = u.at; skip_default(u); }
-        for value in [word, if is_constant { 1 } else { 0 }, default] { u.template_words.push(value as i32); }
+        for value in [word, if is_constant { 1 } else { 0 }, default] { u.template_words.push(value); }
     }
     let count = (u.template_words.len-first)/TEMPLATE_PARAMETER;
     if count == 0 { fail(u, "template specializations are not supported"); }
@@ -123,7 +124,7 @@ fn template_declaration(u: Unit&) {
     let is_class = at_name(u, KW_CLASS) || at_name(u, KW_STRUCT);
     if is_class { u.at += 1; }
     else {
-        while !is_punctuator(ahead(u, 1), '(') { u.at += 1; if token(u).kind == END { fail(u, "unsupported template"); } }
+        while !is_punctuator(ahead(u, 1), '(') { u.at += 1; if token(u).kind == TokenKind.End { fail(u, "unsupported template"); } }
     }
     let word = identifier(u);
     let known = lookup(u, word);
@@ -132,17 +133,17 @@ fn template_declaration(u: Unit&) {
     if is_defined { skip_braces(u); }
     if is_class || !is_defined { expect(u, ';'); }
     // The definition replaces a declaration before it.
-    if known >= 0 && u.symbols[known].kind == TEMPLATE_SYMBOL {
-        if is_defined { u.templates[u.symbols[known].value].at = start; u.templates[u.symbols[known].value].first_parameter = first as i32; }
+    if known >= 0 && u.symbols[known].kind == SymbolKind.Template {
+        if is_defined { u.templates[u.symbols[known].value].at = start; u.templates[u.symbols[known].value].first_parameter = first; }
         return;
     }
-    let _ = declare(u, TEMPLATE_SYMBOL, word, VOID, u.templates.len);
-    u.templates.push(Template { word: word as i32, at: start, first_parameter: first as i32, parameters: count as i32, function: !is_class });
+    let _ = declare(u, SymbolKind.Template, word, VOID, u.templates.len);
+    u.templates.push(Template { word: word, at: start, first_parameter: first, parameters: count, function: !is_class });
 }
 
 fn skip_default(u: Unit&) {
     while !at(u, ',') && !at(u, '>') {
-        if token(u).kind == END { fail(u, "unbalanced brackets"); }
+        if token(u).kind == TokenKind.End { fail(u, "unbalanced brackets"); }
         u.at = if at(u, '<') { past_angles(u, u.at) } else { u.at+1 };
     }
 }
@@ -171,8 +172,10 @@ recursive fn template_arguments(u: Unit&, template: i64, all: bool) -> i64 {
     enter_scope(u);
     for i in given.len..(if all { entry.parameters } else { 0 }) {
         // A default can name the parameters before it.
-        for &known in given { let _ = declare(u, if known.constant { CONSTANT_SYMBOL } else { TYPE_SYMBOL }, known.word, known.ty, known.value); }
-        let default: i64 = u.template_words[entry.first_parameter+i*TEMPLATE_PARAMETER+2];
+        for &known in given {
+            let _ = declare(u, if known.constant { SymbolKind.Constant } else { SymbolKind.Type }, known.word, known.ty, known.value);
+        }
+        let default = u.template_words[entry.first_parameter+i*TEMPLATE_PARAMETER+2];
         if default < 0 { fail(u, "too few template arguments"); }
         u.at = default;
         given.push(template_argument(u, entry, i));
@@ -187,10 +190,10 @@ recursive fn template_arguments(u: Unit&, template: i64, all: bool) -> i64 {
 recursive fn template_argument(u: Unit&, template: Template, index: i64) -> Binding {
     let at: i64 = template.first_parameter+index*TEMPLATE_PARAMETER;
     let word = u.template_words[at];
-    if u.template_words[at+1] == 0 { return Binding { word: word, ty: type_name_here(u) as i32, .. }; }
+    if u.template_words[at+1] == 0 { return Binding { word: word, ty: type_name_here(u), .. }; }
     // Above the comparisons, so that `>` ends it.
     let value = binary_expression(u, ABOVE_SHIFTS);
-    Binding { word: word, ty: type_of(u, value) as i32, value: integer_constant(u, value), constant: true }
+    Binding { word: word, ty: type_of(u, value), value: integer_constant(u, value), constant: true }
 }
 
 fn same_bindings(u: const Unit&, a: i64, b: i64, count: i64) -> bool {
@@ -204,7 +207,9 @@ fn same_bindings(u: const Unit&, a: i64, b: i64, count: i64) -> bool {
 
 fn find_instance(u: const Unit&, template: i64, first: i64) -> i64 {
     for entry in u.instances {
-        if entry.template == template && same_bindings(u, entry.first_binding, first, u.templates[template].parameters) { return entry.result; }
+        if entry.template == template && same_bindings(u, entry.first_binding, first, u.templates[template].parameters) {
+            return entry.result;
+        }
     }
     -1
 }
@@ -216,7 +221,7 @@ const MAX_INSTANCES = 1024;
 
 fn add_instance(u: Unit&, template: i64, first: i64, result: i64) {
     if u.instances.len == MAX_INSTANCES { fail(u, "too many template instances"); }
-    u.instances.push(Instance { template: template as i32, first_binding: first as i32, result: result as i32 });
+    u.instances.push(Instance { template: template, first_binding: first, result: result });
 }
 
 recursive fn template_type(u: Unit&, template: i64) -> i64 {
@@ -228,7 +233,7 @@ recursive fn template_type(u: Unit&, template: i64) -> i64 {
     let ty = new_type(u, Type { kind: RECORD, word: entry.word, complete: false, .. });
     add_instance(u, template, first, ty);
     let class = new_class(u, ty, entry.word);
-    u.classes[class].first_binding = first as i32;
+    u.classes[class].first_binding = first;
     u.classes[class].bindings = entry.parameters;
     let past = u.at;
     let split = u.split;
@@ -252,7 +257,7 @@ recursive fn deduce(u: Unit&, pattern: i64, from: i64, first: i64) {
     }
     if kind != DEPENDENT { return; }
     let index: i64 = first+u.types[pattern].count;
-    if kind_of(u, u.bindings[index].ty) == DEPENDENT { u.bindings[index].ty = decayed(u, from) as i32; }
+    if kind_of(u, u.bindings[index].ty) == DEPENDENT { u.bindings[index].ty = decayed(u, from); }
 }
 
 // Reads the declaration of a function template with these arguments.
@@ -273,9 +278,9 @@ recursive fn template_call(u: Unit&, template: i64) -> i64 {
     let entry = u.templates[template];
     let first = if accept(u, '<') { template_arguments(u, template, false) } else { u.bindings.len };
     for i in u.bindings.len-first..entry.parameters {
-        let unknown = new_type(u, Type { kind: DEPENDENT, count: i as i32, .. });
+        let unknown = new_type(u, Type { kind: DEPENDENT, count: i, .. });
         let word = u.template_words[entry.first_parameter+i*TEMPLATE_PARAMETER];
-        u.bindings.push(Binding { word: word, ty: unknown as i32, .. });
+        u.bindings.push(Binding { word: word, ty: unknown, .. });
     }
     expect(u, '(');
     let mark = u.arguments.len;
@@ -300,7 +305,7 @@ recursive fn template_function(u: Unit&, template: i64, first: i64) -> i64 {
     let entry = u.templates[template];
     let ty = template_signature(u, template, first).ty;
     if !at(u, '{') { fail(u, "template is not defined"); }
-    u.functions.push(Function { word: entry.word, ty: ty as i32, body_at: u.at, first_binding: first as i32, bindings: entry.parameters, .. });
+    u.functions.push(Function { word: entry.word, ty: ty, body_at: u.at, first_binding: first, bindings: entry.parameters, .. });
     let function = u.functions.len-1;
     add_instance(u, template, first, function);
     function

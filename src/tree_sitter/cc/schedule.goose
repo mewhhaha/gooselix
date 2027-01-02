@@ -18,7 +18,7 @@ fn sink_into_branches(f: Flow&) {
     // What goes to the start of each block, last one first.
     f.sunk.clear();
     for k in f.ordered.len {
-        let here: i64 = f.ordered[f.ordered.len-1-k];
+        let here = f.ordered[f.ordered.len-1-k];
         let b = f.blocks[here];
         if b.past == b.first { continue; }
         let last .= f.code[b.past-1];
@@ -30,7 +30,7 @@ fn sink_into_branches(f: Flow&) {
     for here in f.blocks.len {
         begin_block(f);
         for k in f.sunk.len { if f.sunk[f.sunk.len-1-k].here == here { emit_copy(f, f.sunk[f.sunk.len-1-k].instruction); } }
-        for at in f.blocks[here].first as i64..f.blocks[here].past { emit_copy(f, f.code[at]); }
+        copy_block(f, here);
         end_block(f);
     }
     end_move(f);
@@ -47,7 +47,7 @@ fn sink_block(f: Flow&, here: i64, target: i64) {
     f.written.clear();
     f.written.resize(f.words, 0);
     var writes = false;
-    for k in (b.past-b.first) as i64 {
+    for k in b.past-b.first {
         let i .= f.code[b.past-1-k];
         if is_nothing(i) { continue; }
         let is_pure = has_shape(i, code::PURE) || (is_load(i.op) && !writes);
@@ -58,7 +58,7 @@ fn sink_block(f: Flow&, here: i64, target: i64) {
             var is_free = in_target != in_next && has_one_before(f, way);
             each_use(i) { register => if has_bit(f.written, register) { is_free = false; } };
             if is_free {
-                f.sunk.push(Early { here: way as i32, instruction: i });
+                f.sunk.push(Early { here: way, instruction: i });
                 clear_bit(live_at(f, way), i.a);
                 each_use(i) { register => set_bit(live_at(f, way), register); };
                 i = NOTHING;
@@ -80,7 +80,7 @@ fn delay_updates(f: Flow&) {
     find_live(f);
     for here in f.ordered {
         let b = f.blocks[here];
-        for at in b.first as i64..b.past {
+        for at in b.first..b.past {
             let i .= f.code[at];
             if i.op != code::MOVE || is_nothing(i) || f.definitions[i.a] != 1 { continue; }
             delay_update(f, here, at, i.a, i.b);
@@ -90,7 +90,7 @@ fn delay_updates(f: Flow&) {
 
 // `old` is a copy of `current` that is made at `copy`.
 fn delay_update(f: Flow&, here: i64, copy: i64, old: i64, current: i64) {
-    let past: i64 = f.blocks[here].past;
+    let past = f.blocks[here].past;
     var update = copy+1;
     while update < past && !(has_shape(f.code[update], code::DEFINES) && f.code[update].a == current) { update += 1; }
     if update == past || !has_shape(f.code[update], code::PURE) { return; }
@@ -127,7 +127,7 @@ fn join_zeros(f: Flow&) {
     f.now.resize(f.registers, 0);
     for i in f.code { if i.op == code::SET && i.imm == 0 && f.definitions[i.a] == 1 { f.now[i.a] = 1; } }
     for b in f.blocks {
-        for at in b.first as i64..b.past { while is_store(f.code[at].op) && f.now[f.code[at].a] == 1 && join_zero(f, at, b.past) {} }
+        for at in b.first..b.past { while is_store(f.code[at].op) && f.now[f.code[at].a] == 1 && join_zero(f, at, b.past) {} }
     }
 }
 
@@ -166,10 +166,10 @@ fn simplify_stores(f: Flow&) {
     f.names.resize(f.registers, -1);
     for i, at in f.code {
         each_use(i) { register => f.now[register] += 1; };
-        if i.op == code::SET && f.definitions[i.a] == 1 { f.names[i.a] = at as i32; }
+        if i.op == code::SET && f.definitions[i.a] == 1 { f.names[i.a] = at; }
     }
     for &i, at in f.code {
-        if i.op < code::STORE || i.op >= code::STORE_AT { continue; }
+        if !is_plain_store(i.op) { continue; }
         if f.names[i.a] >= 0 {
             i.op += code::STORE_CONSTANT-code::STORE;
             i.target = f.code[f.names[i.a]].imm;
@@ -183,7 +183,7 @@ fn add_to_memory(f: Flow&, at: i64) {
     let store = f.code[at];
     let add = f.code[at-1];
     let load = f.code[at-2];
-    if load.op < code::LOAD || load.op >= code::LOAD_AT || load.b != store.b || load.imm != store.imm || width_of(load.op) != width_of(store.op) { return; }
+    if !is_plain_load(load.op) || load.b != store.b || load.imm != store.imm || width_of(load.op) != width_of(store.op) { return; }
     if add.op < code::ADD_I || add.op > code::ADD_U32_I || add.b != load.a || add.a != store.a || store.op == code::STORE_8 { return; }
     if f.now[load.a] != 1 || f.now[add.a] != 1 { return; }
     f.code[at] = code::Instruction { op: (code::BUMP+store.op as i64-code::STORE) as! u8, b: store.b, imm: store.imm, target: add.imm, .. };
@@ -227,7 +227,7 @@ fn find_searches(f: Flow&) {
     begin_move(f);
     for here in f.blocks.len {
         begin_block(f);
-        for at in f.blocks[here].first as i64..f.blocks[here].past {
+        for at in f.blocks[here].first..f.blocks[here].past {
             if at == f.blocks[here].past-1 { for found in f.sunk { if found.here == here { emit_copy(f, found.instruction); } } }
             emit_copy(f, f.code[at]);
         }
@@ -298,7 +298,8 @@ fn has_step(f: const Flow&, s: Search&) -> bool {
 fn has_limit(f: const Flow&, s: const Search&) -> bool {
     let test .= f.code[f.blocks[s.bottom].past-1];
     match test.op {
-        code::JUMP_LT_S, code::JUMP_LT_U => !s.down && !moves(f, s, test.b, SEARCH_DEPTH) && (!s.is_shared || set_at(f, s, test.b) < 0 || set_at(f, s, test.b) >= f.blocks[s.bottom].first),
+        code::JUMP_LT_S, code::JUMP_LT_U => !s.down && !moves(f, s, test.b, SEARCH_DEPTH) &&
+            (!s.is_shared || set_at(f, s, test.b) < 0 || set_at(f, s, test.b) >= f.blocks[s.bottom].first),
         code::JUMP_LT_S_I, code::JUMP_LT_U_I => !s.down,
         code::JUMP_GE_S_I, code::JUMP_GE_U_I => s.down,
         code::JUMP_NE_I => s.down && test.imm == 0,
@@ -348,7 +349,8 @@ fn has_element(f: Flow&, s: Search&, skip: code::Instruction, is_taken: bool) ->
         b: if is_table { s.index as u16 } else { base },
         c: if is_fixed { s.index as u16 } else { other as u16 },
         imm: load.imm,
-        target: (relation(skip.op, on_left, is_taken) | (if is_table { code::SEEK_WITHOUT_BASE } else { 0 }) | (if s.down { code::SEEK_DOWN } else { 0 }) |
+        target: (relation(skip.op, on_left, is_taken) |
+            (if is_table { code::SEEK_WITHOUT_BASE } else { 0 }) | (if s.down { code::SEEK_DOWN } else { 0 }) |
             (if is_fixed { code::SEEK_CONSTANT | ((skip.imm as i64) << 8) } else { 0 })) as! i32,
     };
     true
@@ -364,8 +366,10 @@ fn relation(op: i64, on_left: bool, is_taken: bool) -> i64 {
     };
     // a < b is b > a, and not a < b is a >= b.
     let turned = if on_left { as_left } else {
-        [code::IS_EQUAL, code::IS_OTHER, code::IS_GREATER_S, code::IS_MOST_S, code::IS_LEAST_S, code::IS_LESS_S, code::IS_GREATER_U, code::IS_MOST_U, code::IS_LEAST_U, code::IS_LESS_U][as_left]
+        [code::IS_EQUAL, code::IS_OTHER, code::IS_GREATER_S, code::IS_MOST_S, code::IS_LEAST_S, code::IS_LESS_S, code::IS_GREATER_U,
+            code::IS_MOST_U, code::IS_LEAST_U, code::IS_LESS_U][as_left]
     };
     if is_taken { return turned; }
-    [code::IS_OTHER, code::IS_EQUAL, code::IS_LEAST_S, code::IS_LESS_S, code::IS_GREATER_S, code::IS_MOST_S, code::IS_LEAST_U, code::IS_LESS_U, code::IS_GREATER_U, code::IS_MOST_U][turned]
+    [code::IS_OTHER, code::IS_EQUAL, code::IS_LEAST_S, code::IS_LESS_S, code::IS_GREATER_S, code::IS_MOST_S, code::IS_LEAST_U,
+        code::IS_LESS_U, code::IS_GREATER_U, code::IS_MOST_U][turned]
 }

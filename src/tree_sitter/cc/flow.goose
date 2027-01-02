@@ -13,26 +13,26 @@ import tree_sitter.cc.unit;
 const MOST_WEBS = 0xe000;       // registers from here on have a special use
 
 struct Block {
-    first: i32 = 0,             // in `code`
-    past: i32 = 0,
-    first_before: i32 = 0,      // the blocks before it, in `before`
-    past_before: i32 = 0,
-    order: i32 = -1,            // place in `ordered`, -1 if it cannot be reached
-    dominator: i32 = -1,        // the last block that every way here passes
-    child: i32 = -1,            // the first block that has this one as its dominator
-    sibling: i32 = -1,
-    first_live: i32 = 0,        // in `live_webs`
-    past_live: i32 = 0,
+    first: i64 = 0,             // in `code`
+    past: i64 = 0,
+    first_before: i64 = 0,      // the blocks before it, in `before`
+    past_before: i64 = 0,
+    order: i64 = -1,            // place in `ordered`, -1 if it cannot be reached
+    dominator: i64 = -1,        // the last block that every way here passes
+    child: i64 = -1,            // the first block that has this one as its dominator
+    sibling: i64 = -1,
+    first_live: i64 = 0,        // in `live_webs`
+    past_live: i64 = 0,
     is_loop: bool = false,      // a later block goes back to it
-    visit: i32 = 0,
+    visit: i64 = 0,
 }
 
-struct LiveWeb { register: i32, node: i32 }
+struct LiveWeb { register: i64, node: i64 }
 
 root struct Flow {
     code: code::Instruction[>..<] = [],
     blocks: Block[>..<] = [],
-    tables: i32[>..<] = [],
+    tables: i64[>..<] = [],
     parameters: i64 = 0,        // these registers have a value from the start
     registers: i64 = 0,
     has_payload: bool = false,  // the first one, which points at the scanner
@@ -41,9 +41,9 @@ root struct Flow {
     uses: u8[>..<] = [],
     knows_escapes: bool = false,
 
-    before: i32[>..<] = [],
-    ordered: i32[>..<] = [],    // blocks, each one after its dominator
-    stack: i32[>..<] = [],
+    before: i64[>..<] = [],
+    ordered: i64[>..<] = [],    // blocks, each one after its dominator
+    stack: i64[>..<] = [],
 
     // Bits by register, in rows of `words`.
     words: i64 = 0,
@@ -52,18 +52,18 @@ root struct Flow {
     written: u64[>..<] = [],
     sunk: Early[>..<] = [],     // instructions that go to other blocks
 
-    definitions: i32[>..<] = [],    // number of them by register
-    parent: i32[>..<] = [],
+    definitions: i64[>..<] = [],    // number of them by register
+    parent: i64[>..<] = [],
     live_webs: LiveWeb[>..<] = [],
-    now: i32[>..<] = [],
-    names: i32[>..<] = [],
+    now: i64[>..<] = [],
+    names: i64[>..<] = [],
 
     // Where a pass that moves code puts it.
     next_code: code::Instruction[>..<] = [],
     next_blocks: Block[>..<] = [],
-    next_tables: i32[>..<] = [],
+    next_tables: i64[>..<] = [],
     in_chain: bool[>..<] = [],
-    renumbered: i32[>..<] = [],
+    renumbered: i64[>..<] = [],
 }
 
 let NOTHING: code::Instruction = code::Instruction { op: code::MOVE, .. };
@@ -94,6 +94,12 @@ fn each_target<F>(f: const Flow&, i: const code::Instruction&) {
     if i.op == code::SWITCH { for k in i.b as i64+1 { F(f.tables[i.target+k]); } }
 }
 
+// Changes the targets in the new code from old blocks to new ones.
+fn retarget<F>(f: Flow&) {
+    for &i in f.next_code { if has_shape(i, code::JUMPS) { i.target = F(i.target) as i32; } }
+    for &target in f.next_tables { target = F(target); }
+}
+
 // Whether the block goes on to the next one.
 fn falls_through(f: const Flow&, here: i64) -> bool {
     let b .= f.blocks[here];
@@ -103,7 +109,7 @@ fn falls_through(f: const Flow&, here: i64) -> bool {
 fn each_successor<F>(f: const Flow&, here: i64) {
     let b .= f.blocks[here];
     if b.past > b.first { each_target(f, f.code[b.past-1]) { target => F(target); }; }
-    if falls_through(f, here) { F(here+1); }
+    if falls_through(f, here) { F((here+1)); }
 }
 
 // ---- blocks --------------------------------------------------------------
@@ -124,11 +130,11 @@ fn open_flow(u: Unit&, f: Flow&) {
     for label in u.tables { f.renumbered[label_place(u, label)] = 0; }
     for &number, at in f.renumbered[..u.code.len] {
         if number < 0 { continue; }
-        number = f.blocks.len as i32;
-        if at > 0 { f.blocks[f.blocks.len-1].past = at as i32; }
-        f.blocks.push(Block { first: at as i32, past: u.code.len as i32, .. });
+        number = f.blocks.len;
+        if at > 0 { f.blocks[f.blocks.len-1].past = at; }
+        f.blocks.push(Block { first: at, past: u.code.len, .. });
     }
-    for &i in f.code { if has_shape(i, code::JUMPS) { i.target = f.renumbered[label_place(u, i.target)]; } }
+    for &i in f.code { if has_shape(i, code::JUMPS) { i.target = f.renumbered[label_place(u, i.target)] as i32; } }
     for label in u.tables { f.tables.push(f.renumbered[label_place(u, label)]); }
     f.registers = f.parameters;
     for i in f.code {
@@ -150,9 +156,9 @@ fn begin_move(f: Flow&) {
     f.next_tables.clear();
 }
 
-fn begin_block(f: Flow&) { f.next_blocks.push(Block { first: f.next_code.len as i32, .. }); }
+fn begin_block(f: Flow&) { f.next_blocks.push(Block { first: f.next_code.len, .. }); }
 
-fn end_block(f: Flow&) { f.next_blocks[f.next_blocks.len-1].past = f.next_code.len as i32; }
+fn end_block(f: Flow&) { f.next_blocks[f.next_blocks.len-1].past = f.next_code.len; }
 
 // Keeps the numbers of blocks.
 fn emit_copy(f: Flow&, i: code::Instruction) {
@@ -163,6 +169,10 @@ fn emit_copy(f: Flow&, i: code::Instruction) {
         for k in i.b as i64+1 { f.next_tables.push(f.tables[i.target+k]); }
     }
     f.next_code.push(out);
+}
+
+fn copy_block(f: Flow&, here: i64) {
+    for at in f.blocks[here].first..f.blocks[here].past { emit_copy(f, f.code[at]); }
 }
 
 fn end_move(f: Flow&) {
@@ -177,7 +187,7 @@ fn end_move(f: Flow&) {
 // ---- simpler jumps -------------------------------------------------------
 
 // Follows jumps to jumps, but not around a circle of them.
-fn final_block(f: const Flow&, here: i64) -> i32 {
+fn final_block(f: const Flow&, here: i64) -> i64 {
     var target = here;
     for _ in 8 {
         let b .= f.blocks[target];
@@ -185,7 +195,7 @@ fn final_block(f: const Flow&, here: i64) -> i32 {
         if f.code[b.first].op != code::JUMP { break; }
         target = f.code[b.first].target;
     }
-    target as i32
+    target
 }
 
 // The jump for the opposite condition, or -1.
@@ -218,7 +228,7 @@ fn thread_jumps(f: Flow&) {
         let b = f.blocks[here];
         if b.past == b.first { continue; }
         let i .= f.code[b.past-1];
-        if has_shape(i, code::JUMPS) { i.target = final_block(f, i.target); }
+        if has_shape(i, code::JUMPS) { i.target = final_block(f, i.target) as i32; }
         if i.op == code::SWITCH { for k in i.b as i64+1 { f.tables[i.target+k] = final_block(f, f.tables[i.target+k]); } }
     }
 }
@@ -253,7 +263,7 @@ fn tidy(f: Flow&) {
     begin_move(f);
     for here in f.blocks.len {
         begin_block(f);
-        for at in f.blocks[here].first as i64..f.blocks[here].past { emit_copy(f, f.code[at]); }
+        copy_block(f, here);
         end_block(f);
     }
     end_move(f);
@@ -275,12 +285,11 @@ fn tidy(f: Flow&) {
         if b.order < 0 { continue; }
         let is_joined = f.renumbered[here] < 0 && f.next_blocks.len > 0;
         if !is_joined || ends_with_jump(f) { begin_block(f); }
-        f.renumbered[here] = (f.next_blocks.len-1) as i32;
-        for at in b.first as i64..b.past { emit_copy(f, f.code[at]); }
+        f.renumbered[here] = f.next_blocks.len-1;
+        copy_block(f, here);
         end_block(f);
     }
-    for &i in f.next_code { if has_shape(i, code::JUMPS) { i.target = f.renumbered[i.target]; } }
-    for &target in f.next_tables { target = f.renumbered[target]; }
+    retarget(f) { f.renumbered[it] };
     end_move(f);
 }
 
@@ -313,31 +322,30 @@ fn copy_short_blocks(f: Flow&) {
     f.renumbered.resize(f.blocks.len, -1);
     begin_move(f);
     for here in f.blocks.len {
-        f.renumbered[here] = f.next_blocks.len as i32;
+        f.renumbered[here] = f.next_blocks.len;
         begin_block(f);
         let b = f.blocks[here];
-        for at in b.first as i64..b.past { emit_copy(f, f.code[at]); }
+        copy_block(f, here);
         if b.past > b.first && f.code[b.past-1].op == code::JUMP {
-            let target: i64 = f.code[b.past-1].target;
+            let target = f.code[b.past-1].target;
             if target != here && is_short(f, target) {
                 let _ = f.next_code.pop();
-                for at in f.blocks[target].first as i64..f.blocks[target].past { emit_copy(f, f.code[at]); }
+                copy_block(f, target);
                 if falls_through(f, target) {
                     end_block(f);
                     begin_block(f);
-                    emit_copy(f, code::Instruction { op: code::JUMP, target: (target+1) as i32, .. });
+                    emit_copy(f, code::Instruction { op: code::JUMP, target: target+1, .. });
                 }
             }
         }
         end_block(f);
     }
-    for &i in f.next_code { if has_shape(i, code::JUMPS) { i.target = f.renumbered[i.target]; } }
-    for &target in f.next_tables { target = f.renumbered[target]; }
+    retarget(f) { f.renumbered[it] };
     end_move(f);
 }
 
 // An instruction at the start of a loop that can come before it.
-struct Early { here: i32, instruction: code::Instruction }
+struct Early { here: i64, instruction: code::Instruction }
 
 // Puts instructions in front of loops. Those in the loop then find their
 // value and go away. Needs the dominators.
@@ -353,17 +361,17 @@ fn add_early(f: Flow&, list: const Early[>..<]&) {
     begin_move(f);
     for here in f.blocks.len {
         if f.names[here] == 0 { add_front(f, here, list); }
-        f.renumbered[here] = f.next_blocks.len as i32;
+        f.renumbered[here] = f.next_blocks.len;
         begin_block(f);
-        f.now.push(here as i32);
-        for at in f.blocks[here].first as i64..f.blocks[here].past { emit_copy(f, f.code[at]); }
+        f.now.push(here);
+        copy_block(f, here);
         end_block(f);
     }
     for b, at in f.next_blocks {
         if b.past == b.first { continue; }
         let i .= f.next_code[b.past-1];
-        let from: i64 = f.now[at];
-        if has_shape(i, code::JUMPS) { i.target = entrance(f, from, i.target); }
+        let from = f.now[at];
+        if has_shape(i, code::JUMPS) { i.target = entrance(f, from, i.target) as i32; }
         if i.op == code::SWITCH { for k in i.b as i64+1 { f.next_tables[i.target+k] = entrance(f, from, f.next_tables[i.target+k]); } }
     }
     end_move(f);
@@ -373,13 +381,13 @@ fn add_front(f: Flow&, here: i64, list: const Early[>..<]&) {
     // The loop itself must not run into the new block.
     if here > 0 && f.blocks[here-1].order >= 0 && falls_through(f, here-1) && dominates(f, here, here-1) {
         begin_block(f);
-        f.now.push((here-1) as i32);
+        f.now.push((here-1));
         emit_copy(f, code::Instruction { op: code::JUMP, target: here as i32, .. });
         end_block(f);
     }
-    f.names[here] = f.next_blocks.len as i32;
+    f.names[here] = f.next_blocks.len;
     begin_block(f);
-    f.now.push(here as i32);
+    f.now.push(here);
     for early in list {
         if early.here != here { continue; }
         var i = early.instruction;
@@ -391,7 +399,7 @@ fn add_front(f: Flow&, here: i64, list: const Early[>..<]&) {
 }
 
 // The new number of the target of a jump from the old block `from`.
-fn entrance(f: const Flow&, from: i64, target: i64) -> i32 {
+fn entrance(f: const Flow&, from: i64, target: i64) -> i64 {
     let is_inside = f.blocks[from].order < 0 || dominates(f, target, from);
     if f.names[target] >= 0 && !is_inside { f.names[target] } else { f.renumbered[target] }
 }
@@ -406,22 +414,22 @@ fn order_blocks(f: Flow&) {
     f.stack.clear();
     f.stack.push(0);
     while f.stack.len > 0 {
-        let here: i64 = f.stack.pop();
-        if here < 0 { f.ordered.push((-here-1) as i32); continue; }
+        let here = f.stack.pop();
+        if here < 0 { f.ordered.push(-here-1); continue; }
         if f.blocks[here].order >= 0 { continue; }
         f.blocks[here].order = 0;
-        f.stack.push((-here-1) as i32);
-        each_successor(f, here) { next => if f.blocks[next].order < 0 { f.stack.push(next as i32); } };
+        f.stack.push(-here-1);
+        each_successor(f, here) { next => if f.blocks[next].order < 0 { f.stack.push(next); } };
     }
     let count = f.ordered.len;
     for i in count/2 { swap(f.ordered[i], f.ordered[count-1-i]); }
-    for here, i in f.ordered { f.blocks[here].order = i as i32; }
+    for here, i in f.ordered { f.blocks[here].order = i; }
 }
 
 fn list_before(f: Flow&) {
     for &b in f.blocks { b.past_before = 0; }
     for here in f.ordered { each_successor(f, here) { next => f.blocks[next].past_before += 1; }; }
-    var at: i32 = 0;
+    var at: i64 = 0;
     for &b in f.blocks {
         b.first_before = at;
         at += b.past_before;
@@ -452,7 +460,7 @@ fn find_dominators(f: Flow&) {
                 if f.blocks[before].dominator < 0 { continue; }
                 known = if known < 0 { before } else { common_dominator(f, known, before) };
             }
-            if f.blocks[here].dominator != known { f.blocks[here].dominator = known as i32; changed = true; }
+            if f.blocks[here].dominator != known { f.blocks[here].dominator = known; changed = true; }
         }
     }
     for i in f.ordered.len-1 {
@@ -522,10 +530,10 @@ fn find_live(f: Flow&) {
     while changed {
         changed = false;
         for k in f.ordered.len {
-            let here: i64 = f.ordered[f.ordered.len-1-k];
+            let here = f.ordered[f.ordered.len-1-k];
             start_back(f, here);
             let b = f.blocks[here];
-            for i in (b.past-b.first) as i64 { step_back(f, f.code[b.past-1-i]); }
+            for i in b.past-b.first { step_back(f, f.code[b.past-1-i]); }
             let row = live_at(f, here);
             if row != f.seen[..] { row.move_from(f.seen); changed = true; }
         }
@@ -539,7 +547,7 @@ fn remove_dead(f: Flow&) {
     for here in f.ordered {
         start_back(f, here);
         let b = f.blocks[here];
-        for k in (b.past-b.first) as i64 {
+        for k in b.past-b.first {
             let i .= f.code[b.past-1-k];
             if has_shape(i, code::DEFINES) && !has_shape(i, code::WRITES|code::JUMPS) && !has_bit(f.seen, i.a) { i = NOTHING; }
             else if !is_nothing(i) { step_back(f, i); }
@@ -559,12 +567,12 @@ fn unite(f: Flow&, a: i64, b: i64) {
     let x = root_of(f, a);
     let y = root_of(f, b);
     // Smaller nodes stay roots, so that parameters keep their numbers.
-    if x < y { f.parent[y] = x as i32; } else { f.parent[x] = y as i32; }
+    if x < y { f.parent[y] = x; } else { f.parent[x] = y; }
 }
 
-fn new_web_node(f: Flow&) -> i32 {
-    f.parent.push(f.parent.len as i32);
-    (f.parent.len-1) as i32
+fn new_web_node(f: Flow&) -> i64 {
+    f.parent.push(f.parent.len);
+    f.parent.len-1
 }
 
 // Gives every value of a register that others do not flow together with a
@@ -576,17 +584,17 @@ fn split_registers(u: Unit&, f: Flow&) {
     f.live_webs.clear();
     for _ in f.parameters { let _ = new_web_node(f); }
     for here in f.ordered {
-        f.blocks[here].first_live = f.live_webs.len as i32;
+        f.blocks[here].first_live = f.live_webs.len;
         for word in f.words {
             var rest = f.live[here*f.words+word];
             while rest != 0 {
                 let register = word*64+ctz(rest);
                 rest &= rest-1;
-                let node = if here == 0 && register < f.parameters { register as i32 } else { new_web_node(f) };
-                f.live_webs.push(LiveWeb { register: register as i32, node: node });
+                let node = if here == 0 && register < f.parameters { register } else { new_web_node(f) };
+                f.live_webs.push(LiveWeb { register: register, node: node });
             }
         }
-        f.blocks[here].past_live = f.live_webs.len as i32;
+        f.blocks[here].past_live = f.live_webs.len;
     }
     f.now.clear();
     f.now.resize(f.registers, -1);
@@ -599,7 +607,7 @@ fn split_registers(u: Unit&, f: Flow&) {
     f.definitions.clear();
     f.definitions.resize(f.parameters, 1);
     f.registers = f.parameters;
-    for i in f.parameters { f.renumbered[i] = i as i32; }
+    for i in f.parameters { f.renumbered[i] = i; }
     for i, at in f.code {
         if f.names[at*5] >= 0 { f.code[at].a = web_number(f, f.names[at*5]) as u16; f.definitions[f.code[at].a] += 1; }
         var k = 0;
@@ -615,7 +623,7 @@ fn split_registers(u: Unit&, f: Flow&) {
 fn web_number(f: Flow&, node: i64) -> i64 {
     let root = root_of(f, node);
     if f.renumbered[root] < 0 {
-        f.renumbered[root] = f.registers as i32;
+        f.renumbered[root] = f.registers;
         f.registers += 1;
         f.definitions.push(0);
     }
@@ -626,7 +634,7 @@ fn web_number(f: Flow&, node: i64) -> i64 {
 fn name_block(f: Flow&, here: i64) {
     let b = f.blocks[here];
     for web in f.live_webs[b.first_live..b.past_live] { f.now[web.register] = web.node; }
-    for at in b.first as i64..b.past {
+    for at in b.first..b.past {
         var k = 0;
         each_use(f.code[at]) { register => k += 1; f.names[at*5+k] = f.now[register]; };
         if has_shape(f.code[at], code::DEFINES) {

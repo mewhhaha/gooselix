@@ -37,10 +37,10 @@ recursive fn object_value(u: Unit&, name: Token) -> i64 {
     if index < 0 { return -1; }
     let symbol = u.symbols[index];
     match symbol.kind {
-        FIELD_SYMBOL => select(u, this_object(u), name.word),
-        METHOD_SYMBOL => method_value(u, symbol.value),
-        TYPE_SYMBOL => qualified_value(u),
-        TEMPLATE_SYMBOL => if u.templates[symbol.value].function { template_call(u, symbol.value) } else { qualified_value(u) },
+        Field => select(u, this_object(u), name.word),
+        Method => method_value(u, symbol.value),
+        Type => qualified_value(u),
+        Template => if u.templates[symbol.value].function { template_call(u, symbol.value) } else { qualified_value(u) },
         _ => -1,
     }
 }
@@ -49,9 +49,9 @@ recursive fn object_value(u: Unit&, name: Token) -> i64 {
 fn method_value(u: Unit&, function: i64) -> i64 {
     if u.functions[function].is_static {
         demand(u, function);
-        return new_node(u, FUNCTION_NODE, u.functions[function].ty, function);
+        return new_node(u, Op.Function, u.functions[function].ty, function);
     }
-    new_node(u, METHOD_NODE, VOID, address_of(u, this_object(u)), function)
+    new_node(u, Op.Method, VOID, address_of(u, this_object(u)), function)
 }
 
 // At a type: T::name, T(x) or T{x}. An enumeration has its constants in a
@@ -64,7 +64,7 @@ recursive fn qualified_value(u: Unit&) -> i64 {
     u.at += 1;
     let word = member_name(u);
     if enumeration >= 0 {
-        var i: i64 = u.classes[enumeration].first_nested;
+        var i = u.classes[enumeration].first_nested;
         while i >= 0 && u.nested[i].word != word { i = u.nested[i].next; }
         if i < 0 { u.at -= 1; fail(u, "no such constant"); }
         return nested_value(u, i);
@@ -92,7 +92,7 @@ recursive fn method_address(u: Unit&) -> i64 {
         return address_of(u, nested_value(u, nested));
     }
     demand(u, function);
-    address_of(u, new_node(u, FUNCTION_NODE, u.functions[function].ty, function))
+    address_of(u, new_node(u, Op.Function, u.functions[function].ty, function))
 }
 
 // `object.*pointer`, past the star.
@@ -100,7 +100,7 @@ recursive fn method_pointer(u: Unit&, object: i64) -> i64 {
     let pointer = decay(u, unary(u));
     let ty = type_of(u, pointer);
     if !is_pointer(u, ty) || kind_of(u, base_of(u, ty)) != FUNCTION { fail(u, "expected a pointer to a method"); }
-    new_node(u, METHOD_NODE, VOID, address_of(u, object), pointer, -1, 1)
+    new_node(u, Op.Method, VOID, address_of(u, object), pointer, -1, 1)
 }
 
 // ---- casts ---------------------------------------------------------------
@@ -119,7 +119,7 @@ recursive fn named_cast(u: Unit&) -> i64 {
 recursive fn cast_object(u: Unit&, value: i64, ty: i64) -> i64 {
     if class_index(u, ty) < 0 { return cast(u, decay(u, value), ty); }
     let mark = u.arguments.len;
-    u.arguments.push(value as i32);
+    u.arguments.push(value);
     made(u, ty, mark)
 }
 
@@ -154,18 +154,18 @@ recursive fn object_choice(u: Unit&, test: i64, yes: i64, no: i64) -> i64 {
 // A call of a native function, whether or not its header is included.
 fn native(u: Unit&, name: const u8[:], result: i64, first: i64 = -1, second: i64 = -1) -> i64 {
     let count = if first < 0 { 0 } else if second < 0 { 1 } else { 2 };
-    let ty = new_type(u, Type { kind: FUNCTION, size: 1, base: result as i32, count: count as i32, .. });
+    let ty = new_type(u, Type { kind: FUNCTION, size: 1, base: result, count: count, .. });
     let word = intern_name(u, name);
-    u.functions.push(Function { word: word, ty: ty as i32, .. });
-    let callee = new_node(u, FUNCTION_NODE, ty, u.functions.len-1);
-    if second >= 0 { u.nodes[first].next = second as i32; }
-    new_node(u, CALL, result, callee, first, -1, count)
+    u.functions.push(Function { word: word, ty: ty, .. });
+    let callee = new_node(u, Op.Function, ty, u.functions.len-1);
+    if second >= 0 { u.nodes[first].next = second; }
+    new_node(u, Op.Call, result, callee, first, -1, count)
 }
 
 // Keeps a pointer in a local, so that using it twice evaluates it once.
 fn kept_pointer(u: Unit&, value: i64, list: Target&) -> i64 {
     let ty = type_of(u, value);
-    let place = new_node(u, LOCAL, ty, new_local(u, ty));
+    let place = new_node(u, Op.Local, ty, new_local(u, ty));
     add_statement(u, list, wrap_expression(u, assign(u, place, value)));
     place
 }
@@ -190,7 +190,7 @@ recursive fn new_object(u: Unit&) -> i64 {
     let object = dereference(u, pointer);
     if at(u, '(') || at(u, '{') { let make = initialized(u, object); add_statement(u, list, make); }
     else if needs_construction(u, ty) { add_statement(u, list, default_object(u, object)); }
-    new_node(u, COMMA, type_of(u, pointer), new_node(u, STATEMENTS, VOID, list.compound), pointer)
+    new_node(u, Op.Comma, type_of(u, pointer), new_node(u, Op.Statements, VOID, list.compound), pointer)
 }
 
 // `delete pointer` or `delete[] pointer`, past `delete`.
@@ -205,11 +205,11 @@ recursive fn deleted_object(u: Unit&) -> i64 {
     if needs_destruction(u, ty) {
         if is_array { fail(u, "arrays of objects need a container"); }
         let end = wrap_expression(u, destruction(u, dereference(u, pointer)));
-        add_statement(u, list, new_node(u, IF, VOID, pointer, end));
+        add_statement(u, list, new_node(u, Op.If, VOID, pointer, end));
     }
     let free = native(u, "free", VOID, cast(u, pointer, pointer_to(u, VOID)));
     add_statement(u, list, wrap_expression(u, free));
-    new_node(u, STATEMENTS, VOID, list.compound)
+    new_node(u, Op.Statements, VOID, list.compound)
 }
 
 // Nothing catches exceptions, so that one ends the scanner.

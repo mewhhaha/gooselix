@@ -21,6 +21,10 @@ fn load_group(op: i64) -> i64 { (op-code::LOAD)/7 }
 fn is_load(op: i64) -> bool { op >= code::LOAD && op < code::STORE }
 fn is_store(op: i64) -> bool { op >= code::STORE && op < code::STORE_CONSTANT }
 
+// Those at b+imm.
+fn is_plain_load(op: i64) -> bool { op >= code::LOAD && op < code::LOAD_AT }
+fn is_plain_store(op: i64) -> bool { op >= code::STORE && op < code::STORE_AT }
+
 // Bytes that a load or a store of one value touches.
 fn width_of(op: i64) -> i64 {
     if is_load(op) { 1 << (((op-code::LOAD)%7)>>1) } else { 1 << ((op-code::STORE) & 3) }
@@ -96,7 +100,11 @@ fn fold_index(u: Unit&, f: Flow&, n: Numbers&, p: Parts&) -> bool {
     let v = n.values[value];
     let b = home_of(f, n, v.b);
     if b < 0 { return false; }
-    if v.op == code::ADD_I && fits(p.offset+v.imm*p.size, 32) && (p.base < 0 || n.frame < 0 || value_in(f, n, p.base) != n.frame) { p.index = b; p.offset += v.imm*p.size; return true; }
+    if v.op == code::ADD_I && fits(p.offset+v.imm*p.size, 32) && (p.base < 0 || n.frame < 0 || value_in(f, n, p.base) != n.frame) {
+        p.index = b;
+        p.offset += v.imm*p.size;
+        return true;
+    }
     let factor = if v.op == code::MUL_I { v.imm } else if v.op == code::SHL_I && v.imm >= 0 && v.imm < 8 { 1 << v.imm } else { 0 };
     if factor <= 0 || factor*p.size > 255 { return false; }
     p.index = b;
@@ -133,17 +141,17 @@ fn fold_address(u: Unit&, f: Flow&, n: Numbers&, i: code::Instruction&) {
 }
 
 fn address_of_parts(u: Unit&, f: Flow&, n: Numbers&, p: Parts) -> Address {
-    if p.is_fixed { return Address { index: value_in(f, n, p.base) as i32, size: 1, offset: p.offset, class: p.class as i32, .. }; }
+    if p.is_fixed { return Address { index: value_in(f, n, p.base), size: 1, offset: p.offset, class: p.class, .. }; }
     if p.base >= 0 && p.index < 0 {
         let constant, known = constant_in(u, n, value_in(f, n, p.base));
-        if known { return Address { offset: p.offset+constant, class: p.class as i32, .. }; }
+        if known { return Address { offset: p.offset+constant, class: p.class, .. }; }
     }
     Address {
-        base: if p.base < 0 { -1 } else { value_in(f, n, p.base) as i32 },
-        index: if p.index < 0 { -1 } else { value_in(f, n, p.index) as i32 },
+        base: if p.base < 0 { -1 } else { value_in(f, n, p.base) },
+        index: if p.index < 0 { -1 } else { value_in(f, n, p.index) },
         size: if p.index < 0 { 0 } else { p.size },
         offset: p.offset,
-        class: p.class as i32,
+        class: p.class,
     }
 }
 
@@ -191,7 +199,7 @@ fn may_overlap(f: const Flow&, n: const Numbers&, a: Address, a_width: i64, b: A
 fn end_fact(n: Numbers&, i: i64) {
     if !n.facts[i].known { return; }
     n.facts[i].known = false;
-    n.changes.push(Change { kind: FACT_END, index: i as i32, .. });
+    n.changes.push(Change.Fact { index: i });
 }
 
 fn add_fact(n: Numbers&, fact: Fact) { n.facts.push(fact); }
@@ -201,10 +209,10 @@ fn forget_place(f: const Flow&, n: Numbers&, at: Address, width: i64) {
         let fact = n.facts[i];
         if !fact.known { continue; }
         let is_hit = may_overlap(f, n, fact.at, fact.width, at, width);
-        if !is_hit && (fact.kind != IN_PLACE || !may_overlap(f, n, fact.from, fact.width, at, width)) { continue; }
+        if !is_hit && (fact.content != Content.Place || !may_overlap(f, n, fact.from, fact.width, at, width)) { continue; }
         end_fact(n, i);
         // What is left of cleared memory.
-        if fact.kind != IS_ZERO || !same_base(fact.at, at) { continue; }
+        if fact.content != Content.Zero || !same_base(fact.at, at) { continue; }
         var before = fact;
         before.width = at.offset-fact.at.offset;
         if before.width > 0 { add_fact(n, before); }
@@ -219,7 +227,9 @@ fn forget_place(f: const Flow&, n: Numbers&, at: Address, width: i64) {
 fn forget_memory(f: const Flow&, n: Numbers&) {
     for i in n.facts.len {
         let fact = n.facts[i];
-        if fact.known && !(is_private(f, n, fact.at, fact.width) && (fact.kind != IN_PLACE || is_private(f, n, fact.from, fact.width))) { end_fact(n, i); }
+        let stays = is_private(f, n, fact.at, fact.width) &&
+            (fact.content != Content.Place || is_private(f, n, fact.from, fact.width));
+        if fact.known && !stays { end_fact(n, i); }
     }
 }
 
@@ -229,7 +239,7 @@ fn forget_lookahead(n: Numbers&) {
     for i in n.facts.len {
         let at = n.facts[i].at;
         if at.index >= 0 || (n.frame >= 0 && at.base == n.frame) { continue; }
-        if n.facts[i].kind == IN_VALUE && n.facts[i].width != 4 { continue; }
+        if n.facts[i].content == Content.Value && n.facts[i].width != 4 { continue; }
         if at.offset < (if at.base < 0 { code::LEXER_BASE+4 } else { 1 }) && at.offset+n.facts[i].width > 0 { end_fact(n, i); }
     }
 }
@@ -268,7 +278,7 @@ fn forget_between(u: Unit&, f: Flow&, n: Numbers&, here: i64) {
 fn is_loop(f: const Flow&, here: i64) -> bool { f.blocks[here].is_loop }
 
 fn forget_block(u: Unit&, f: Flow&, n: Numbers&, here: i64) {
-    for at in f.blocks[here].first as i64..f.blocks[here].past {
+    for at in f.blocks[here].first..f.blocks[here].past {
         let i .= f.code[at];
         if !has_shape(i, code::WRITES) { continue; }
         match i.op {
@@ -284,21 +294,21 @@ fn forget_block(u: Unit&, f: Flow&, n: Numbers&, here: i64) {
 // The address of an instruction that has not been numbered yet. Registers
 // that may change until then have an unknown value.
 fn address_ahead(u: Unit&, f: Flow&, n: Numbers&, p: Parts) -> Address {
-    if p.is_fixed { return Address { index: value_ahead(f, n, p.base), size: 1, offset: p.offset, class: p.class as i32, .. }; }
+    if p.is_fixed { return Address { index: value_ahead(f, n, p.base), size: 1, offset: p.offset, class: p.class, .. }; }
     if p.base >= 0 && p.index < 0 && is_settled(f, n, p.base) { return address_of_parts(u, f, n, p); }
     Address {
         base: if p.base < 0 { -1 } else { value_ahead(f, n, p.base) },
         index: if p.index < 0 { -1 } else { value_ahead(f, n, p.index) },
         size: if p.index < 0 { 0 } else { p.size },
         offset: p.offset,
-        class: p.class as i32,
+        class: p.class,
     }
 }
 
 fn is_settled(f: const Flow&, n: const Numbers&, register: i64) -> bool { f.definitions[register] <= 1 && n.held[register] >= 0 }
 
-fn value_ahead(f: const Flow&, n: Numbers&, register: i64) -> i32 {
-    if is_settled(f, n, register) { n.held[register] } else { new_value(n, Value {}) as i32 }
+fn value_ahead(f: const Flow&, n: Numbers&, register: i64) -> i64 {
+    if is_settled(f, n, register) { n.held[register] } else { new_value(n, Value {}) }
 }
 
 // Lists the loads that a loop starts with and that give the same value each
@@ -306,18 +316,21 @@ fn value_ahead(f: const Flow&, n: Numbers&, register: i64) -> i32 {
 fn find_loads(u: Unit&, f: Flow&, n: Numbers&, here: i64) {
     let facts = n.facts.len;
     let changes = n.changes.len;
-    for at in f.blocks[here].first as i64..f.blocks[here].past {
+    for at in f.blocks[here].first..f.blocks[here].past {
         let i = f.code[at];
         if has_shape(i, code::JUMPS|code::ENDS|code::WRITES) { break; }
         if !is_load(i.op) || i.op >= code::TABLE { continue; }
         if i.op < code::LOAD_AT && !is_settled(f, n, i.b) { continue; }
         let address = address_of_parts(u, f, n, parts_of(i));
         let width = width_of(i.op);
-        if find_fact(n, IN_VALUE, address, width) >= 0 || find_fact(n, IN_PLACE, address, width) >= 0 || find_fact(n, IS_ZERO, address, width) >= 0 { continue; }
+        if find_fact(n, Content.Value, address, width) >= 0 || find_fact(n, Content.Place, address, width) >= 0 ||
+            find_fact(n, Content.Zero, address, width) >= 0 {
+            continue;
+        }
         // It stays if the loop does not end a fact about it.
-        add_fact(n, Fact { kind: IS_ZERO, at: address, width: width, .. });
+        add_fact(n, Fact { content: Content.Zero, at: address, width: width, .. });
         for other in n.region { forget_block(u, f, n, other); }
-        if n.facts[facts].known && n.facts.len == facts+1 { n.early.push(Early { here: here as i32, instruction: i }); }
+        if n.facts[facts].known && n.facts.len == facts+1 { n.early.push(Early { here: here, instruction: i }); }
         while n.changes.len > changes { take_back(n, n.changes.pop()); }
         n.facts.pop_n(n.facts.len-facts);
     }
@@ -326,11 +339,11 @@ fn find_loads(u: Unit&, f: Flow&, n: Numbers&, here: i64) {
 // ---- loads and stores ----------------------------------------------------
 
 // The latest fact of a kind about all of these bytes, or -1.
-fn find_fact(n: const Numbers&, kind: i64, at: Address, width: i64) -> i64 {
+fn find_fact(n: const Numbers&, content: Content, at: Address, width: i64) -> i64 {
     for k in n.facts.len {
         let i = n.facts.len-1-k;
         let fact .= n.facts[i];
-        if fact.known && fact.kind == kind && same_base(fact.at, at) && at.offset >= fact.at.offset &&
+        if fact.known && fact.content == content && same_base(fact.at, at) && at.offset >= fact.at.offset &&
            at.offset+width <= fact.at.offset+fact.width { return i; }
     }
     -1
@@ -350,7 +363,7 @@ fn number_load(u: Unit&, f: Flow&, n: Numbers&, i: code::Instruction&) {
     let _ = use_parts(i, fold_parts(u, f, n, parts_of(i)));
     var at = address_of_parts(u, f, n, parts_of(i));
     for _ in 4 {
-        let copy = find_fact(n, IN_PLACE, at, width);
+        let copy = find_fact(n, Content.Place, at, width);
         if copy < 0 { break; }
         let from = n.facts[copy].from;
         let base = home_of(f, n, from.base);
@@ -359,29 +372,33 @@ fn number_load(u: Unit&, f: Flow&, n: Numbers&, i: code::Instruction&) {
         if !fits(offset, 32) || !use_parts(i, Parts { base: base, offset: offset, class: at.class, .. }) { break; }
         at = address_of_parts(u, f, n, parts_of(i));
     }
-    if find_fact(n, IS_ZERO, at, width) >= 0 {
+    if find_fact(n, Content.Zero, at, width) >= 0 {
         set_constant(u, i, 0);
         number_simple(u, f, n, i);
         return;
     }
-    let known = find_fact(n, IN_VALUE, at, width);
+    let known = find_fact(n, Content.Value, at, width);
     if known >= 0 && n.facts[known].at.offset == at.offset {
-        let value: i64 = n.facts[known].value;
+        let value = n.facts[known].value;
         let home = home_of(f, n, value);
         let constant, fixed = constant_in(u, n, value);
-        if fixed { set_constant(u, i, if kind == 6 { constant } else { extended(extension_of(kind), constant) }); number_simple(u, f, n, i); return; }
+        if fixed {
+            set_constant(u, i, if kind == 6 { constant } else { extended(extension_of(kind), constant) });
+            number_simple(u, f, n, i);
+            return;
+        }
         if home >= 0 {
             if kind == 6 || fits_kind(u, n, value, kind) { set_result(f, n, i, value); return; }
             i = code::Instruction { op: extension_of(kind) as! u8, a: i.a, b: home as u16, .. };
             set_result(f, n, i, number_of(n, i.op, 0, value, -1, 0));
             // The next load of this kind finds the extended value.
-            add_fact(n, Fact { kind: IN_VALUE, at: at, width: width, value: n.held[i.a], .. });
+            add_fact(n, Fact { content: Content.Value, at: at, width: width, value: n.held[i.a], .. });
             return;
         }
     }
     let value = new_value(n, Value { op: (code::LOAD+kind) as! u8, .. });
     hold(f, n, i.a, value);
-    add_fact(n, Fact { kind: IN_VALUE, at: at, width: width, value: value as i32, .. });
+    add_fact(n, Fact { content: Content.Value, at: at, width: width, value: value, .. });
 }
 
 fn number_store(u: Unit&, f: Flow&, n: Numbers&, i: code::Instruction&) {
@@ -396,11 +413,11 @@ fn number_store(u: Unit&, f: Flow&, n: Numbers&, i: code::Instruction&) {
         i.a = home_of(f, n, value) as u16;
     }
     let constant, fixed = constant_in(u, n, value);
-    let known = find_fact(n, IN_VALUE, at, width);
+    let known = find_fact(n, Content.Value, at, width);
     let is_there = known >= 0 && n.facts[known].value == value && n.facts[known].at.offset == at.offset;
-    if is_there || (fixed && constant == 0 && find_fact(n, IS_ZERO, at, width) >= 0) { i = NOTHING; return; }
+    if is_there || (fixed && constant == 0 && find_fact(n, Content.Zero, at, width) >= 0) { i = NOTHING; return; }
     forget_place(f, n, at, width);
-    add_fact(n, Fact { kind: IN_VALUE, at: at, width: width, value: value as i32, .. });
+    add_fact(n, Fact { content: Content.Value, at: at, width: width, value: value, .. });
 }
 
 // COPY and CLEAR.
@@ -411,24 +428,27 @@ fn number_copy(u: Unit&, f: Flow&, n: Numbers&, i: code::Instruction&) {
     i.imm = to.offset as i32;
     let at = address_of_parts(u, f, n, to);
     if i.op == code::CLEAR {
-        if find_fact(n, IS_ZERO, at, width) >= 0 { i = NOTHING; return; }
+        if find_fact(n, Content.Zero, at, width) >= 0 { i = NOTHING; return; }
         forget_place(f, n, at, width);
-        add_fact(n, Fact { kind: IS_ZERO, at: at, width: width, .. });
+        add_fact(n, Fact { content: Content.Zero, at: at, width: width, .. });
         return;
     }
     let source = plain_parts(u, f, n, i.b, i.target);
     i.b = source.base as u16;
     i.target = source.offset as i32;
     let from = address_of_parts(u, f, n, source);
-    let same = find_fact(n, IN_PLACE, at, width);
-    if same >= 0 && same_base(n.facts[same].from, from) && n.facts[same].at.offset == at.offset && n.facts[same].from.offset == from.offset {
+    let same = find_fact(n, Content.Place, at, width);
+    if same >= 0 && same_base(n.facts[same].from, from) && n.facts[same].at.offset == at.offset &&
+        n.facts[same].from.offset == from.offset {
         i = NOTHING;
         return;
     }
     // One value that a register has.
-    let whole = find_fact(n, IN_VALUE, from, width);
-    if whole >= 0 && n.facts[whole].at.offset == from.offset && home_of(f, n, n.facts[whole].value) >= 0 && (width == 8 || width == 4 || width == 2 || width == 1) {
-        i = code::Instruction { op: (code::STORE+ctz(width as! u64)) as! u8, a: home_of(f, n, n.facts[whole].value) as u16, b: i.a, imm: i.imm, .. };
+    let whole = find_fact(n, Content.Value, from, width);
+    if whole >= 0 && n.facts[whole].at.offset == from.offset && home_of(f, n, n.facts[whole].value) >= 0 &&
+        (width == 8 || width == 4 || width == 2 || width == 1) {
+        i = code::Instruction { op: (code::STORE+ctz(width as! u64)) as! u8, a: home_of(f, n, n.facts[whole].value) as u16, b: i.a,
+            imm: i.imm, .. };
         number_store(u, f, n, i);
         return;
     }
@@ -436,14 +456,14 @@ fn number_copy(u: Unit&, f: Flow&, n: Numbers&, i: code::Instruction&) {
     if !may_overlap(f, n, at, width, from, width) || !same_base(at, from) {
         for k in n.facts.len {
             let fact = n.facts[k];
-            if !fact.known || fact.kind != IN_VALUE || !same_base(fact.at, from) || fact.at.offset < from.offset ||
+            if !fact.known || fact.content != Content.Value || !same_base(fact.at, from) || fact.at.offset < from.offset ||
                fact.at.offset+fact.width > from.offset+width { continue; }
             var copied = fact;
             copied.at = at;
             copied.at.offset += fact.at.offset-from.offset;
             add_fact(n, copied);
         }
-        add_fact(n, Fact { kind: IN_PLACE, at: at, width: width, from: from, .. });
+        add_fact(n, Fact { content: Content.Place, at: at, width: width, from: from, .. });
     }
 }
 

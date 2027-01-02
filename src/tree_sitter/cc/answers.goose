@@ -22,7 +22,7 @@ const TRIAL_FRAME = 1 << 12;
 
 // A function that may be of this kind. `place` is its first instruction,
 // which is left free.
-struct Candidate { function: i32, place: i32, parameter: i32 }
+struct Candidate { function: i64, place: i64, parameter: i64 }
 
 root struct Trial {
     registers: i64[>..<] = [],
@@ -80,7 +80,7 @@ fn answers(u: const Unit&, t: Trial&, c: Candidate) -> u64[2], bool {
         fill(t.known[..], false);
         t.registers[c.parameter] = ch;
         t.known[c.parameter] = true;
-        let result, ok = trial(u, t, c.place as i64+1, 0, 0);
+        let result, ok = trial(u, t, c.place+1, 0, 0);
         if !ok || result < 0 || result > 1 { return set, false; }
         set[ch/64] |= (result as! u64) << (ch & 63);
     }
@@ -182,17 +182,17 @@ fn trial_value(u: const Unit&, t: Trial&, i: const code::Instruction&, window: i
     let b = t.registers[window+i.b];
     let c = t.registers[window+i.c];
     let op: i64 = i.op;
-    if op >= code::ADD && op < code::PAST_REGISTERS { return evaluate(op, b, c); }
-    if op >= code::SUB_I && op <= code::SUB_U32_I { return evaluate(op-code::IMMEDIATE, i.imm, b); }
-    if op >= code::ADD_I && op <= code::MOD_U_I { return evaluate(op-code::IMMEDIATE, b, i.imm); }
-    if op >= code::SIGN_8 && op <= code::ZERO_32 { return extended(op, b), true; }
-    if op >= code::LOAD_JUMP && op < code::INDEX_JUMP { return trial_load(u, t, (op-code::LOAD_JUMP)%7, b+i.c); }
-    if op >= code::INDEX_JUMP && op < code::STEP_S32 { return trial_load(u, t, (op-code::INDEX_JUMP)%7, b+c*i.size); }
-    if is_load(op) {
-        let at = [b, 0, b*i.size, b+c*i.size][load_group(op)]+i.imm;
-        return trial_load(u, t, (op-code::LOAD)%7, at);
-    }
     match op {
+        code::ADD..code::PAST_REGISTERS => { return evaluate(op, b, c); },
+        code::SUB_I..code::MUL_I => { return evaluate(op-code::IMMEDIATE, i.imm, b); },
+        code::ADD_I..code::SUB_I, code::MUL_I..code::ADD_U16_I => { return evaluate(op-code::IMMEDIATE, b, i.imm); },
+        code::SIGN_8..code::LOAD => { return extended(op, b), true; },
+        code::LOAD..code::STORE => {
+            let at = [b, 0, b*i.size, b+c*i.size][load_group(op)]+i.imm;
+            return trial_load(u, t, (op-code::LOAD)%7, at);
+        },
+        code::LOAD_JUMP..code::INDEX_JUMP => { return trial_load(u, t, (op-code::LOAD_JUMP)%7, b+i.c); },
+        code::INDEX_JUMP..code::STEP_S32 => { return trial_load(u, t, (op-code::INDEX_JUMP)%7, b+c*i.size); },
         code::MOVE => { return b, true; },
         code::SET => { return i.imm, true; },
         code::SET_WIDE => { return u.constants[i.imm], true; },
@@ -231,7 +231,8 @@ fn trial_load(u: const Unit&, t: const Trial&, kind: i64, at: i64) -> i64, bool 
         if !ok { return failed_trial(); }
         value |= byte << (k*8);
     }
-    return if kind == 6 { value } else { extended([code::SIGN_8, code::ZERO_8, code::SIGN_16, code::ZERO_16, code::SIGN_32, code::ZERO_32][kind], value) }, true;
+    return if kind == 6 { value }
+        else { extended([code::SIGN_8, code::ZERO_8, code::SIGN_16, code::ZERO_16, code::SIGN_32, code::ZERO_32][kind], value) }, true;
 }
 
 // Only to the frame of the function.

@@ -26,7 +26,7 @@ const DEPENDENT = 17;       // `auto` before its initializer is known
 
 fn open_types(u: Unit&) {
     let sizes = [1, 1, 1, 1, 2, 2, 4, 4, 8, 8, 4, 8];
-    for size, kind in sizes { u.types.push(Type { kind: kind as i32, size: size as i32, align: size as i32, .. }); }
+    for size, kind in sizes { u.types.push(Type { kind: kind, size: size, align: size, .. }); }
 }
 
 fn new_type(u: Unit&, ty: Type) -> i64 {
@@ -49,21 +49,21 @@ fn is_unsigned_kind(kind: i64) -> bool { kind == BOOL || kind == POINTER || (kin
 
 fn pointer_to(u: Unit&, ty: i64) -> i64 {
     if u.types[ty].pointer < 0 {
-        let pointer = new_type(u, Type { kind: POINTER, size: 8, align: 8, base: ty as i32, .. });
-        u.types[ty].pointer = pointer as i32;
+        let pointer = new_type(u, Type { kind: POINTER, size: 8, align: 8, base: ty, .. });
+        u.types[ty].pointer = pointer;
     }
     u.types[ty].pointer
 }
 
 fn reference_to(u: Unit&, ty: i64) -> i64 {
-    new_type(u, Type { kind: REFERENCE, size: 8, align: 8, base: ty as i32, .. })
+    new_type(u, Type { kind: REFERENCE, size: 8, align: 8, base: ty, .. })
 }
 
 fn array_of(u: Unit&, ty: i64, count: i64) -> i64 {
     let size = if count < 0 { 0 } else { count*size_of(u, ty) };
     if size > MAX_DATA { fail(u, "array is too large"); }
-    new_type(u, Type { kind: ARRAY, size: size as i32, align: u.types[ty].align, base: ty as i32,
-                      count: count as i32, complete: count >= 0, .. })
+    new_type(u, Type { kind: ARRAY, size: size, align: u.types[ty].align, base: ty,
+                      count: count, complete: count >= 0, .. })
 }
 
 // What a value of this type is in an expression.
@@ -95,7 +95,7 @@ struct Found { member: i64 = -1, offset: i64 = 0 }
 
 // Looks through anonymous members and C++ base classes.
 recursive fn find_member(u: const Unit&, record: i64, word: i64) -> Found {
-    var i: i64 = u.types[record].first;
+    var i = u.types[record].first;
     while i >= 0 {
         let member .= u.members[i];
         if member.word == word { return Found { member: i, offset: member.offset }; }
