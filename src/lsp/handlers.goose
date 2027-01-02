@@ -295,7 +295,7 @@ fn transport_timeout(timeout: i64) -> i64 {
 // diagnostic publications through the resumable comparison path in that
 // case, so unrelated short messages continue to dispatch immediately.
 fn large_predecessor(c: Connection, root: json::WireNode?) -> bool {
-    if report_counts.large == 0 && diagnostic_records().entries.len < 4096 { return false; }
+    if report_counts.large == 0 && live_diagnostics().entries.len < 4096 { return false; }
     let kind = rpc::classify(root);
     if kind == rpc::Kind.Notification {
         if rpc::string(root, "method") != lsp::wire_name(lsp::Notification.PublishDiagnostics) { return false; }

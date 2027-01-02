@@ -39,13 +39,24 @@ fn records_in(arena: i64) -> diagnostic::Diagnostics& {
     combined_records
 }
 
-fn diagnostic_records() -> diagnostic::Diagnostics& { records_in(arenas.current) }
+// Typing leaves the entries behind it where they were. Readers that know
+// diagnostic::Run can take them as they are.
+fn live_diagnostics() -> diagnostic::Diagnostics& { records_in(arenas.current) }
+
+fn diagnostic_records() -> diagnostic::Diagnostics& {
+    let records .= live_diagnostics();
+    diagnostic::settle(records);
+    records
+}
+
 fn pending_diagnostics() -> diagnostic::Diagnostics& { records_in(arenas.staged) }
 fn combined_diagnostics() -> diagnostic::Diagnostics& { records_in(arenas.merged) }
 
 fn edit_diagnostics() -> diagnostic::Diagnostics& {
     arenas.mapped++;
-    diagnostic_records()
+    let records .= diagnostic_records();
+    records.runs.clear();
+    records
 }
 
 struct ReportCounts {

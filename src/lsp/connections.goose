@@ -67,7 +67,7 @@ fn language_server(language: const u8[:], program: const u8[:], arguments: const
 }
 
 fn diagnostic_at(cursor: i64) -> const u8[:] {
-    let diagnostics .= diagnostic_records();
+    let diagnostics .= live_diagnostics();
     let i = diagnostic::at(diagnostics, buffer.path, cursor);
     if i < 0 { return ""; }
     diagnostic::field(diagnostics, diagnostics.entries[i].message)

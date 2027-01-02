@@ -7,6 +7,7 @@ import stdx.token_list;
 import dictionary;
 import platform.linux;
 import core.chars;
+import core.transaction;
 
 enum Severity { Hint, Info, Warning, Error }
 
@@ -41,9 +42,23 @@ struct Diagnostic {
     column: i64 = 0, // as sent, even past the end of the line
 }
 
+// The entries of one file, sorted by their starts. Typing moves all those
+// behind it: from MOVED on, they are BYTES and LINES further than they say.
+struct Run {
+    path: Field, first: i64, past: i64,
+    moved: i64, bytes: i64 = 0, lines: i64 = 0,
+    // No entry reaches further than this.
+    longest: i64 = 0, tallest: i64 = 0,
+    // Servers can send a range that ends before it starts.
+    rising: bool = true,
+    counts: i64[4] = [0; 4],
+}
+
+// RUNS is empty while the entries change, and run_of() fills it.
 root struct Diagnostics {
     entries: Diagnostic[>..] = [],
     data: u8[>..] = [],
+    runs: Run[>..] = [],
 }
 
 fn field(d: const Diagnostics&, value: Field) -> const u8[:] { d.data[value.a..value.b] }
@@ -73,7 +88,130 @@ fn store_until(d: Diagnostics&, value: const u8[:], at: i64&, dest: Field&, dead
     true
 }
 
-fn clear(d: Diagnostics&) { d.entries.clear(); d.data.clear(); }
+fn clear(d: Diagnostics&) {
+    d.entries.clear();
+    d.data.clear();
+    d.runs.clear();
+}
+
+fn find_runs(d: Diagnostics&) {
+    for entry, i in d.entries {
+        let last = d.runs.len-1;
+        if last < 0 || (entry.path != d.runs[last].path && field(d, entry.path) != field(d, d.runs[last].path)) {
+            d.runs.push(Run { path: entry.path, first: i, past: i, moved: i, .. });
+        }
+        let run .= d.runs[d.runs.len-1];
+        if i > run.first && entry.line < d.entries[i-1].line { run.rising = false; }
+        run.past = i+1;
+        run.moved = run.past;
+        note_size(run, entry);
+        run.counts[severity_slot(entry)]++;
+    }
+}
+
+fn severity_slot(entry: Diagnostic) -> i64 { if entry.level_present { clamp(entry.level, 1, 4)-1 } else { 3 } }
+
+fn note_size(run: Run&, entry: Diagnostic) {
+    run.longest = max(run.longest, entry.end-entry.start);
+    run.tallest = max(run.tallest, entry.last_line-entry.line);
+}
+
+fn run_of(d: Diagnostics&, path: const u8[:]) -> Run? {
+    if d.runs.len == 0 { find_runs(d); }
+    for &run in d.runs { if field(d, run.path) == path { return run; } }
+    null
+}
+
+fn located(d: const Diagnostics&, run: const Run&, i: i64) -> Diagnostic {
+    var entry = d.entries[i];
+    if i >= run.moved { shift(entry, run.bytes, run.lines); }
+    entry
+}
+
+fn shift(entry: Diagnostic&, bytes: i64, lines: i64) {
+    entry.start += bytes;
+    entry.end += bytes;
+    entry.line += lines;
+    entry.last_line += lines;
+}
+
+// Let only the entries from AT on wait for their moves.
+fn divide(d: Diagnostics&, run: Run&, at: i64) {
+    if run.bytes != 0 || run.lines != 0 {
+        for i in run.moved..at { shift(d.entries[i], run.bytes, run.lines); }
+        for i in at..run.moved { shift(d.entries[i], -run.bytes, -run.lines); }
+    }
+    run.moved = at;
+}
+
+fn settle(d: Diagnostics&) {
+    for &run in d.runs {
+        divide(d, run, run.past);
+        run.bytes = 0;
+        run.lines = 0;
+    }
+}
+
+// The first entry of RUN with REACHED(start, line), which must hold for all
+// the later ones as well.
+fn first_entry<REACHED>(d: const Diagnostics&, run: const Run&) -> i64 {
+    var a = run.first;
+    var b = run.past;
+    while a < b {
+        let mid = a+(b-a)/2;
+        let behind = mid >= run.moved;
+        let start = d.entries[mid].start+(if behind { run.bytes } else { 0 });
+        let line = d.entries[mid].line+(if behind { run.lines } else { 0 });
+        if REACHED(start, line) { b = mid; } else { a = mid+1; }
+    }
+    a
+}
+
+// Keep the ends of the entries attached to words through an edit. Only
+// those that it touches need a look.
+fn map_edits(d: Diagnostics&, run: Run&, old: const u8[:], t: const hx::Transaction&) {
+    if t.edits.len == 0 { return; }
+    let first = t.edits[0].start;
+    let last = t.edits[t.edits.len-1].end;
+    let from = first_entry(d, run) { start, _ => start >= first-run.longest };
+    let past = first_entry(d, run) { start, _ => start > last };
+    divide(d, run, past);
+    var mapping = hx::Mapping {};
+    var kept = from;
+    for i in from..past {
+        var entry = d.entries[i];
+        if entry.end >= first {
+            entry.start = hx::map_endpoint(old, t, mapping, entry.start,
+                if entry.starts_at_word { hx::Assoc.BeforeWord } else { hx::Assoc.After });
+            if entry.zero_width { entry.end = entry.start; }
+            else {
+                var right = mapping;
+                entry.end = hx::map_endpoint(old, t, right, entry.end,
+                    if entry.ends_at_word { hx::Assoc.AfterWord } else { hx::Assoc.Before });
+                if entry.start >= entry.end {
+                    run.counts[severity_slot(entry)]--;
+                    continue;
+                }
+            }
+            note_size(run, entry);
+        }
+        d.entries[kept] = entry;
+        kept++;
+    }
+    for e in t.edits { run.bytes += e.b-e.a-(e.end-e.start); }
+    let labels = d.data[..];
+    var state = ordering::Order {};
+    let _ = ordering::stable_until(d.entries[from..kept], state, -1) { a, b => precedes(a, b, labels, labels) };
+    let dropped = past-kept;
+    if dropped == 0 { return; }
+    d.entries[kept..d.entries.len-dropped].move_from(d.entries[past..]);
+    d.entries.pop_n(dropped);
+    for &other in d.runs {
+        if other.first >= past { other.first -= dropped; }
+        if other.moved >= past { other.moved -= dropped; }
+        if other.past >= past { other.past -= dropped; }
+    }
+}
 
 fn preserved(sources: const u8[:], d: const Diagnostics&, entry: Diagnostic) -> bool {
     entry.source_present && token_list::includes(sources, field(d, entry.source))
@@ -104,13 +242,6 @@ fn order_until(d: Diagnostics&, state: ordering::Order&, deadline_ns: i64) -> bo
     };
 }
 
-// An edit can only swap the entries whose own keys changed.
-fn order(d: Diagnostics&) {
-    let labels = d.data[..];
-    var state = ordering::Order {};
-    let _ = ordering::stable_until(d.entries, state, -1) { a, b => precedes(a, b, labels, labels) };
-}
-
 // Push and pull diagnostics must not clear one another. Keep the provider
 // (server and optional identifier) and document as separate namespaces.
 enum Publication { Pending, Fresh, Combined, Overflow }
@@ -128,7 +259,7 @@ fn reset(state: Merge&, combined: Diagnostics&) {
     clear(combined);
 }
 
-// Both lists are sorted. When old entries are retained, merge them with
+// Both lists are sorted, the old one by file first. When old entries are retained, merge them with
 // new entries in one pass, keeping old entries first for ties. If nothing
 // remains from the old list, the caller can directly exchange ownership.
 fn combine(d: const Diagnostics&, path: const u8[:], server: i64, identifier: const u8[:],
@@ -193,7 +324,8 @@ fn combine(d: const Diagnostics&, path: const u8[:], server: i64, identifier: co
         if j < fresh.entries.len {
             let entry = fresh.entries[j];
             if preserved(unchanged, fresh, entry) { state.incoming++; continue; }
-            if i >= d.entries.len || precedes(entry, d.entries[i], fresh.data, d.data) {
+            let by_file = if i < d.entries.len { compare(path, field(d, d.entries[i].path)) } else { -1 };
+            if by_file < 0 || (by_file == 0 && precedes(entry, d.entries[i], fresh.data, d.data)) {
                 let copied = copy(fresh, entry, 1);
                 if copied == Stored.Pending { return Publication.Pending; }
                 if copied == Stored.Overflow { return Publication.Overflow; }
@@ -213,7 +345,10 @@ fn replace_provider(d: Diagnostics&, path: const u8[:], server: i64, identifier:
                     fresh: Diagnostics&, unchanged: const u8[:] = "") {
     var retained = Diagnostics {};
     var state = Merge {};
-    order(fresh);
+    settle(d);
+    let labels = fresh.data[..];
+    var order = ordering::Order {};
+    let _ = ordering::stable_until(fresh.entries, order, -1) { a, b => precedes(a, b, labels, labels) };
     let status = combine(d, path, server, identifier, fresh, unchanged, state, retained, -1);
     if status == Publication.Overflow { return; }
     clear(d);
@@ -230,22 +365,26 @@ fn contains(entry: Diagnostic, cursor: i64) -> bool {
     cursor >= entry.start && (cursor < entry.end || (entry.zero_width && cursor == entry.start))
 }
 
-fn at(d: const Diagnostics&, path: const u8[:], cursor: i64) -> i64 {
+fn at(d: Diagnostics&, path: const u8[:], cursor: i64) -> i64 {
+    let run .= run_of(d, path);
+    guard run else { return -1; }
     var best = -1;
-    for entry, i in d.entries {
+    let first = first_entry(d, run) { start, _ => start >= cursor-run.longest };
+    for i in first..run.past {
+        let entry = located(d, run, i);
         if entry.start > cursor { break; }
-        if !contains(entry, cursor) || field(d, entry.path) != path { continue; }
-        if best < 0 || entry.level < d.entries[best].level { best = i; }
+        if contains(entry, cursor) && (best < 0 || entry.level < d.entries[best].level) { best = i; }
     }
     best
 }
 
-fn nearest(d: const Diagnostics&, path: const u8[:], cursor: i64, forward: bool) -> i64 {
-    for k in d.entries.len {
-        let i = if forward { k } else { d.entries.len - k - 1 };
-        let entry = d.entries[i];
-        if (if forward { entry.start > cursor } else { entry.start < cursor }) &&
-           field(d, entry.path) == path { return i; }
+fn nearest(d: Diagnostics&, path: const u8[:], cursor: i64, forward: bool) -> i64 {
+    let run .= run_of(d, path);
+    guard run else { return -1; }
+    if forward {
+        let next = first_entry(d, run) { start, _ => start > cursor };
+        return if next < run.past { next } else { -1 };
     }
-    -1
+    let next = first_entry(d, run) { start, _ => start >= cursor };
+    if next > run.first { next-1 } else { -1 }
 }

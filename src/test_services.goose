@@ -2426,8 +2426,26 @@ fn test_diagnostic_positions() {
     }
 }
 
-// Edits of the synced document only look up the lines of the diagnostics
-// that they touch. All of them must agree with a new index.
+// What an edit makes of the diagnostics, without the order that lets most of
+// them alone.
+fn map_simply(entries: diagnostic::Diagnostic[>..]&, text: const u8[:], t: const hx::Transaction&) {
+    var kept = 0;
+    for entry in entries {
+        var next = entry;
+        next.start = hx::map_pos(text, t, entry.start, if entry.starts_at_word { hx::Assoc.BeforeWord } else { hx::Assoc.After });
+        next.end = if entry.zero_width { next.start }
+                   else { hx::map_pos(text, t, entry.end, if entry.ends_at_word { hx::Assoc.AfterWord } else { hx::Assoc.Before }) };
+        if !entry.zero_width && next.start >= next.end { continue; }
+        entries[kept] = next;
+        kept++;
+    }
+    entries.pop_n(entries.len-kept);
+    sort(entries) { a, b => if a.start != b.start { a.start < b.start } else if a.end != b.end { a.end < b.end }
+                            else { a.server < b.server } };
+}
+
+// Edits of the synced document only look at the diagnostics that they
+// touch. All of them must agree with a new index and with mapping them all.
 fn test_diagnostic_lines() {
     var random = rng { 77 };
     var text: u8[>..] = [];
@@ -2436,32 +2454,44 @@ fn test_diagnostic_lines() {
     var revision = 5000;
     hx::load_text(hx::live, text, unix::document_limit());
     svc::sync("/rows.txt", hx::live_text(), "text", "/", "", revision, -1, -1, true);
-    diagnostic::clear(svc::diagnostic_records());
-    let path = diagnostic::store(svc::diagnostic_records(), "/rows.txt");
-    let other = diagnostic::store(svc::diagnostic_records(), "/other.txt");
+    let records .= svc::diagnostic_records();
+    diagnostic::clear(records);
+    let other = diagnostic::store(records, "/other.txt");
+    let path = diagnostic::store(records, "/rows.txt");
+    let third = diagnostic::store(records, "/third.txt");
     var starts: i64[>..] = [];
     lsp::index_document(text, starts);
     let doc = lsp::Document { text, starts, lsp::OffsetEncoding.Utf8 };
-    for at in text.len+1 {
-        let end = min(text.len, at+at%3);
-        svc::diagnostic_records().entries.push(diagnostic::Diagnostic {
-            start: at, end: end, line: lsp::pos_to_lsp_pos(doc, at).line,
-            last_line: lsp::pos_to_lsp_pos(doc, end).line, zero_width: at == end,
-            path: if at%7 == 6 { other } else { path }, ..
-        });
+    var model: diagnostic::Diagnostic[>..] = [];
+    for file in [other, path, third] {
+        for at in text.len+1 {
+            let end = min(text.len, at+(if at == 40 { 300 } else { at%4 }));
+            records.entries.push(diagnostic::Diagnostic {
+                start: at, end: end, line: lsp::pos_to_lsp_pos(doc, at).line,
+                last_line: lsp::pos_to_lsp_pos(doc, end).line,
+                starts_at_word: at != end && hx::char_is_word(text[at]),
+                ends_at_word: at != end && hx::char_is_word(text[end-1]), zero_width: at == end,
+                server: at, path: file, ..
+            });
+            if file == path { model.push(records.entries[records.entries.len-1]); }
+        }
     }
-    for round in 120 {
+    let elsewhere = records.entries.len-model.len;
+    var typing = 0;
+    for round in 500 {
         var t = hx::Transaction {};
-        var from = 0;
-        for i in 1+round%3 {
-            let start = from+rand_int(random, 1+text.len/(3+round%4));
-            let end = start+rand_int(random, 1+5);
+        var from = if round%4 == 0 { 0 } else { typing };
+        for i in 1+(if round%4 == 0 { round%3 } else { 0 }) {
+            let start = from+rand_int(random, if round%4 == 0 { 1+text.len/(3+round%5) } else { 3 });
+            let end = start+(if round%3 == 0 { rand_int(random, 1+5) } else { 0 });
             if end > text.len { break; }
             if !lsp::valid_boundary(text, start) || !lsp::valid_boundary(text, end) { continue; }
             hx::change(t, start, end, ["", "x", "\n", "a\r\nb", "\n\n\n", "yz\r"][rand_int(random, 6)]);
             from = end+1;
+            typing = end;
         }
         if t.edits.len == 0 { continue; }
+        map_simply(model, text, t);
         svc::record_change(t);
         hx::apply_text(text, t);
         hx::apply_text(hx::live, t);
@@ -2469,13 +2499,40 @@ fn test_diagnostic_lines() {
         svc::sync("/rows.txt", hx::live_text(), "text", "/", "", revision, -1, -1, true);
         lsp::index_document(text, starts);
         let edited = lsp::Document { text, starts, lsp::OffsetEncoding.Utf8 };
-        for &entry in svc::diagnostic_records().entries {
-            if diagnostic::field(svc::diagnostic_records(), entry.path) != "/rows.txt" { continue; }
+        let run .= diagnostic::run_of(records, "/rows.txt");
+        guard run else { assert(false); return; }
+        assert(run.past-run.first == model.len && records.entries.len == elsewhere+model.len);
+        for expected, i in model {
+            let entry = diagnostic::located(records, run, run.first+i);
+            assert(entry.start == expected.start && entry.end == expected.end && entry.server == expected.server);
             assert(entry.line == lsp::pos_to_lsp_pos(edited, entry.start).line);
             assert(entry.last_line == lsp::pos_to_lsp_pos(edited, entry.end).line);
         }
+        let cursor = rand_int(random, text.len+1);
+        var inside = -1;
+        var before = -1;
+        var after = -1;
+        for entry, i in model {
+            if inside < 0 && diagnostic::contains(entry, cursor) { inside = run.first+i; }
+            if entry.start < cursor { before = run.first+i; }
+            if after < 0 && entry.start > cursor { after = run.first+i; }
+        }
+        assert(diagnostic::at(records, "/rows.txt", cursor) == inside);
+        assert(diagnostic::nearest(records, "/rows.txt", cursor, false) == before);
+        assert(diagnostic::nearest(records, "/rows.txt", cursor, true) == after);
+        if round%16 == 0 { assert(svc::diagnostic_records().entries[run.past-1].start == model[model.len-1].start); }
+        // What the screen shows is the same as with a look at all of them.
+        let top = rand_int(random, 40);
+        var frame = tui::Frame {};
+        svc::decorate_diagnostics(frame, "/rows.txt", top, 5, top+2);
+        var visible = 0;
+        for entry in model {
+            let line = lsp::pos_to_lsp_pos(edited, entry.start).line;
+            if lsp::pos_to_lsp_pos(edited, entry.end).line >= top-5 && line <= top+10 { visible++; }
+        }
+        assert(frame.diagnostics.len == visible && frame.document_diagnostics[1] == model.len);
     }
-    assert(svc::diagnostic_records().entries.len > 200);
+    assert(model.len > 50);
     svc::stop();
     svc::set_enabled(true);
     svc::clear_result();
@@ -2486,7 +2543,9 @@ fn test_diagnostic_viewport() {
     let path = diagnostic::store(svc::diagnostic_records(), "/sample");
     let other = diagnostic::store(svc::diagnostic_records(), "/other");
     let message = diagnostic::store(svc::diagnostic_records(), "problem");
-    for i in 1001 {
+    // "/other" comes before "/sample".
+    for k in 1001 {
+        let i = (k+1000) % 1001;
         let last = if i == 1 { 110 } else { i };
         svc::diagnostic_records().entries.push(diagnostic::Diagnostic {
             start: i * 10, end: last * 10 + 3, line: i, last_line: last,
