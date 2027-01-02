@@ -39,15 +39,16 @@ import stdx.bytes;
 let IRREGULAR_FILE = "path must be a regular file, symlink, or directory";
 
 // On failure the status is the text of Helix's DocumentOpenError. Commands
-// add their own context to it.
+// add their own context to it. TEXT can be the bytes of a slot.
 fn read_document(e: Editor&, name: const u8[:], meta: path::Metadata, preferred: const u8[:],
-                 text: u8[>..]&, label: u8[>..]&, bom: bool&, active: bool = false) -> bool {
+                 text: u8[>..]&, label: u8[>..]&, bom: bool&, slot: i64 = -1) -> bool {
     if !path::regular(meta) { fail(e, IRREGULAR_FILE); return false; }
     if meta.size < 0 || meta.size > unix::document_limit() {
         fail(e, "File exceeds the document size limit for this build");
         return false;
     }
-    var start = if active { hx::head_room(meta.size, unix::document_limit()) } else { 0 };
+    let active = slot == hx::live_slot;
+    var start = if slot >= 0 { hx::head_room(meta.size, unix::document_limit()) } else { 0 };
     var valid = 0;
     let status = disk::read_prefixed(name, meta, text, start) { part =>
         valid += hx::valid_bytes(part[valid..]);
@@ -61,7 +62,7 @@ fn read_document(e: Editor&, name: const u8[:], meta: path::Metadata, preferred:
         fail(e, reason);
         return false;
     }
-    let decoded = if active { encoding::decode_window(text, preferred, label, bom, start, checked) }
+    let decoded = if slot >= 0 { encoding::decode_window(text, preferred, label, bom, start, checked) }
                   else { encoding::decode_in_place(text, preferred, label, bom, checked) };
     if active && (bom || !encoding::utf8(label)) { hx::invalidate_lines(); }
     if !decoded {
@@ -69,7 +70,7 @@ fn read_document(e: Editor&, name: const u8[:], meta: path::Metadata, preferred:
                else { "Could not decode file with the requested encoding" });
         return false;
     }
-    if active { hx::adopt_bytes(hx::live, start, unix::document_limit()); }
+    if slot >= 0 { hx::adopt_bytes(hx::slot(slot), start, unix::document_limit()); }
     true
 }
 
@@ -85,11 +86,13 @@ fn load_document(e: Editor&, file: const u8[:]) -> i64 {
     var bom = false;
     let settings = if e.config.editor_config { ec::lookup(name) } else { ec::Settings {} };
     let preferred = ec::charset(settings);
-    // At startup the editable array is still empty. Read the first
-    // file directly into it, bypassing the inactive document pool.
-    let first = e.docs.len == 0 && e.doc < 0 && meta.exists;
-    if first {
-        if !read_document(e, name, meta, preferred, hx::live.bytes, label, bom, true) { return -1; }
+    // Read the first file and large ones directly into the place where they
+    // are active later.
+    let slot = if !meta.exists { -1 } else if e.docs.len == 0 && e.doc < 0 { hx::live_slot }
+               else if meta.size >= hx::LARGE_TEXT { hx::free_slot() } else { -1 };
+    if slot >= 0 {
+        svc::keep_shared(slot);
+        if !read_document(e, name, meta, preferred, hx::slot(slot).bytes, label, bom, slot) { return -1; }
     } else if meta.exists {
         if !read_document(e, name, meta, preferred, text, label, bom) { return -1; }
     } else {
@@ -97,8 +100,7 @@ fn load_document(e: Editor&, file: const u8[:]) -> i64 {
         let crlf = if ending >= 0 { ending == 1 } else { e.config.line_ending == LineEnding.Crlf };
         text.append(if crlf { "\r\n" } else { "\n" });
     }
-    let id = if first { new_buffer(e, name, active_text(e), true, settings) }
-             else { new_buffer(e, name, text, false, settings) };
+    let id = new_buffer(e, name, if slot >= 0 { hx::whole_text(hx::slot(slot)) } else { text[..] }, slot, settings);
     if id < 0 { return -1; }
     hxlog::record(hxlog::INFO, "helix_view::document", if meta.exists { "Opened " } else { "New file " }, name);
     let doc .= e.docs[id];

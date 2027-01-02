@@ -27,7 +27,9 @@ fn equal_prefix(a: const u8[:], b: const u8[:]) -> i64 {
     at
 }
 
-fn same(a: const u8[:], b: const u8[:]) -> bool { a.len == b.len && equal_prefix(a, b) == a.len }
+fn same(a: const u8[:], b: const u8[:]) -> bool {
+    a.len == b.len && (a.len == 0 || a[0] .== b[0] || equal_prefix(a, b) == a.len)
+}
 
 // Negative if A comes first, and zero if the two are equal.
 fn compare(a: const u8[:], b: const u8[:]) -> i64 {

@@ -88,16 +88,13 @@ fn sync_services(e: Editor&) {
         svc::sync(doc.path, "", language, e.cwd, doc.encoding, doc.revision, e.doc, doc.version, true);
         e.synced_doc = e.doc;
         e.synced_revision = doc.revision;
-        var snapshot: u8[>..] = [];
         if hidden {
             for &d, id in e.docs {
                 if id == e.doc || !d.active { continue; }
                 language.clear();
                 language.append(syntax::language_name(d.language));
-                snapshot.clear();
-                snapshot.append(stored_text(d));
                 let local, servers, _ = document_trust(e, id);
-                svc::sync_hidden(d.path, snapshot, language, e.cwd, d.encoding, local, servers, id, d.version);
+                svc::sync_hidden(d.path, stored_text(d), language, e.cwd, d.encoding, local, servers, id, d.version);
             }
             e.hidden_changed = false;
         }

@@ -22,7 +22,8 @@ import core.diagnostic;
 import vcs.diff.worker;
 
 struct SavedSpan { a: i64 = 0, b: i64 = 0 }
-struct TextSpan { a: i64 = 0, b: i64 = 0 }
+// A part of DOCUMENT_TEXT, or the editor's text in one of its slots.
+struct TextSpan { a: i64 = 0, b: i64 = 0, slot: i64 = -1 }
 struct PullState {
     previous: SavedSpan = SavedSpan {}, has_previous: bool = false,
     deadline: i64 = -1, pending: i64 = 0,
@@ -226,7 +227,9 @@ fn release_bytes(span: SavedSpan) {
     if span.b > span.a { free_slice(document_bytes, document_bytes.items[span.a..span.b]); }
 }
 
-fn stored(span: TextSpan) -> const u8[:] { document_text.items[span.a..span.b] }
+fn stored(span: TextSpan) -> const u8[:] {
+    if span.slot >= 0 { hx::front_text(hx::slot(span.slot)) } else { document_text.items[span.a..span.b] }
+}
 
 fn release_bytes(span: TextSpan) {
     if span.b > span.a { free_slice(document_text, document_text.items[span.a..span.b]); }
@@ -236,7 +239,6 @@ fn release_bytes(span: TextSpan) {
 // budget. Retain the old snapshot intact if the incoming text would exceed
 // that budget. This can happen briefly during a multi-document operation.
 fn store_snapshot(index: i64, text: const u8[:], limit: i64 = unix::document_limit(), edited: bool = false) -> bool {
-    let old = documents[index].text;
     if text.len > limit { return false; }
     if text.len > limit - document_text.items.len {
         var available = limit - text.len;
@@ -245,15 +247,22 @@ fn store_snapshot(index: i64, text: const u8[:], limit: i64 = unix::document_lim
         }
         if available < 0 { return false; }
     }
+    let old = documents[index].text;
     if index != word_document() && (edited || documents[index].indexed) { track_words(index, stored(old), text); }
     release_bytes(old);
+    copy_text(index, text, limit);
+    true
+}
+
+// There is room for TEXT next to all others, and the old one is released.
+fn copy_text(index: i64, text: const u8[:], limit: i64) {
     documents[index].text = TextSpan {};
-    if text.len == 0 { return true; }
+    if text.len == 0 { return; }
     if pooled::fits(document_text, text.len, limit) {
         let span = alloc_copy(document_text, text);
         let at = document_text.items.range_index(span);
         documents[index].text = TextSpan { at, at + span.len };
-        return true;
+        return;
     }
 
     // All the documents fit, but no single free run is large enough.
@@ -262,6 +271,7 @@ fn store_snapshot(index: i64, text: const u8[:], limit: i64 = unix::document_lim
     for &doc, i in documents {
         let start = packed.len;
         if i == index { packed.append(text); }
+        else if doc.text.slot >= 0 { continue; }
         else { packed.append(stored(doc.text)); }
         doc.text = TextSpan { start, packed.len };
     }
@@ -269,7 +279,6 @@ fn store_snapshot(index: i64, text: const u8[:], limit: i64 = unix::document_lim
     let used = min(document_text.items.len, packed.len);
     if used > 0 { let _ = alloc_copy(document_text, packed[..used]); }
     if used < packed.len { let _ = alloc_copy(document_text, packed[used..]); }
-    true
 }
 
 fn document_index(path: const u8[:]) -> i64 {

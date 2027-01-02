@@ -69,7 +69,7 @@ fn batch(seed: rng&, sample: i64) {
             assert(hx::live_text() == text);
             if rand_int(seed, 8) == 0 { check_lines(old, sample); }
         }
-        if rand_int(seed, 16) == 0 { svc::detach_text(); }
+        if rand_int(seed, 16) == 0 { svc::detach_text(-1); }
         assert(svc::live_unchanged() == (text == old));
         svc::begin_transaction(false);
         var last = 0;

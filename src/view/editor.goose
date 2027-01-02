@@ -381,7 +381,7 @@ fn advance_revision(e: Editor&) { e.revision = fresh_revision(); }
 fn init(e: Editor&) {
     let _ = path::working_dir(e.cwd);
     path::workspace(e.cwd, e.root);
-    svc::detach_text();
+    svc::detach_text(-1);
     hx::load_text(hx::live, "", unix::document_limit());
     // Match the fork's TestBackend for commands run without a terminal.
     // The first real frame replaces this rectangle with the tty dimensions.
@@ -550,7 +550,8 @@ fn document_id(e: const Editor&, name: const u8[:]) -> i64 {
     -1
 }
 
-fn new_buffer(e: Editor&, name: const u8[:], text: const u8[:], in_editor: bool = false,
+// TEXT can already be in a slot.
+fn new_buffer(e: Editor&, name: const u8[:], text: const u8[:], slot: i64 = -1,
               settings: ec::Settings = ec::Settings {}) -> i64 {
     if text.len > unix::document_limit()-e.reserved_bytes {
         fail(e, "Open buffers exceed the document size limit for this build");
@@ -572,9 +573,12 @@ fn new_buffer(e: Editor&, name: const u8[:], text: const u8[:], in_editor: bool 
     doc.editor_config = settings;
     doc.crlf = e.config.line_ending == LineEnding.Crlf;
     detect(doc, text);
-    if in_editor {
+    if slot == hx::live_slot {
         assert(id == 0 && e.doc < 0);
         e.doc = id;
+    } else if slot >= 0 {
+        doc.slot = slot;
+        hx::hold_slot(slot);
     } else { store_text(e.docs[..], id, text); }
     // Only Editor::open tells the hooks about a document.
     if name.len > 0 { workspace_opened(e, id); }
@@ -674,13 +678,27 @@ fn mark_focused(e: Editor&, doc: i64) {
     e.docs[doc].last_access = e.serial;
 }
 
+// Keep the text of OLD, unless it is negative, and make the one of DOC active.
+fn switch_text(e: Editor&, old: i64, doc: i64) {
+    if old >= 0 && (old != e.synced_doc || e.docs[old].revision != e.synced_revision) { e.hidden_changed = true; }
+    let waiting = e.docs[doc].slot;
+    let next = if waiting >= 0 { waiting } else { hx::free_slot() };
+    let stays = old >= 0 && next >= 0 && hx::live.size >= hx::LARGE_TEXT;
+    if stays { e.docs[old].slot = hx::park_text(e.docs[old].revision); }
+    else if old >= 0 { store_text(e.docs[..], old, active_text(e)); }
+    svc::detach_text(if stays { hx::live_slot } else { -1 });
+    if stays || waiting >= 0 { hx::use_slot(next); }
+    if waiting < 0 {
+        svc::keep_shared(hx::live_slot);
+        hx::load_text(hx::live, pooled_text(e.docs[doc]), unix::document_limit());
+    }
+    release_text(e.docs[doc]);
+}
+
 fn activate(e: Editor&, view: i64, doc: i64) {
     let old = e.doc;
     if old != doc {
-        if old >= 0 && e.docs[old].active { store_text(e.docs[..], old, active_text(e)); }
-        svc::detach_text();
-        hx::load_text(hx::live, stored_text(e.docs[doc]), unix::document_limit());
-        release_text(e.docs[doc]);
+        switch_text(e, if old >= 0 && e.docs[old].active { old } else { -1 }, doc);
         e.restore_cursor = false;
     }
     e.tree.focus = view;

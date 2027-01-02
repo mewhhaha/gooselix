@@ -2,6 +2,7 @@
 // Version numbers are monotonic across file switches as well as local edits.
 namespace svc;
 
+import lsp.documents;
 import lsp.lib;
 import core.live_text;
 import platform.linux;
@@ -12,6 +13,8 @@ root struct Buffer {
     // While LIVE, the snapshot is the editor's own text without the
     // pending changes. COPY holds it otherwise, and once COPIED.
     live: bool = false, copied: bool = false, copy: u8[>..] = [],
+    // Where the snapshot still is after another text became the active one.
+    slot: i64 = -1,
     // There were too many pending changes to keep.
     lost: bool = false,
     // Something in the document follows the single steps of an edit.
@@ -55,6 +58,7 @@ var changed_to: i64 = -1;
 // Callers can hold this slice while they read the rows, so copying and
 // indexing may only extend the arrays.
 inline fn snapshot_text() -> const u8[:] {
+    if buffer.slot >= 0 { return hx::front_text(hx::slot(buffer.slot)); }
     if !buffer.live || buffer.copied { return buffer.copy[..]; }
     if pending_changes.len == 0 { return hx::live_text(); }
     copy_snapshot();
@@ -211,6 +215,7 @@ fn forget_steps() {
 // The editor calls this before every change of its text. A command can
 // make many of them before the next sync.
 fn record_change(t: const hx::Transaction&) {
+    if t.edits.len > 0 { keep_shared(hx::live_slot); }
     if !buffer.live || buffer.lost || t.edits.len == 0 { return; }
     var merged: diff::Change[>..] = [];
     compose_history(pending_changes, t.edits, merged);
@@ -227,11 +232,28 @@ fn record_change(t: const hx::Transaction&) {
     record_step(hx::live.size, t);
 }
 
-// The editor calls this before another document takes the place of its text.
-fn detach_text() {
+// The editor calls this before another document becomes active. The text of
+// this one stays in SLOT, unless that is negative.
+fn detach_text(slot: i64) {
     if !buffer.live { return; }
-    if !buffer.copied { copy_snapshot(); }
+    if slot >= 0 && !buffer.copied && pending_changes.len == 0 {
+        buffer.slot = slot;
+        hx::slot(slot).shared = true;
+    } else if !buffer.copied { copy_snapshot(); }
     buffer.live = false;
+}
+
+// Before the text in a slot changes, copy the snapshots that are still there.
+fn keep_shared(slot: i64) {
+    if !hx::slot(slot).shared { return; }
+    hx::slot(slot).shared = false;
+    let text = hx::front_text(hx::slot(slot));
+    if buffer.slot == slot {
+        buffer.copy.clear();
+        buffer.copy.append(text);
+        buffer.slot = -1;
+    }
+    for doc, i in documents { if doc.text.slot == slot { copy_text(i, text, unix::document_limit()); } }
 }
 
 // A protocol position cannot point into a CRLF. An edit that splits or
@@ -313,6 +335,7 @@ fn take_text(text: const u8[:], live: bool) {
     buffer.copy.clear();
     if !live { buffer.copy.append(text); }
     buffer.live = live;
+    buffer.slot = -1;
     buffer.copied = false;
     buffer.lost = false;
     buffer.length = if live { hx::live.size } else { text.len };

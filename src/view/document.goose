@@ -57,6 +57,9 @@ struct Document {
     reserved_bytes: i64 = 0,
     last_access: i64 = 0,
     modified_since_accessed: bool = false,
+    // An inactive document has its text in the pool or, if it is large, still
+    // in the slot where it was active.
+    slot: i64 = -1,
     start: i64 = 0,
     end: i64 = 0,
     editor_config: ec::Settings = ec::Settings {},
@@ -189,13 +192,16 @@ fn release_state(state: ViewState&) {
     state.view = -1;
 }
 
+fn pooled_text(doc: const Document&) -> const u8[:] { text_pool.items[doc.start..doc.end] }
+
 fn stored_text(doc: const Document&) -> const u8[:] {
-    text_pool.items[doc.start..doc.end]
+    if doc.slot >= 0 { hx::front_text(hx::slot(doc.slot)) } else { pooled_text(doc) }
 }
 
 fn release_text(doc: Document&) {
     if doc.start != doc.end { free_slice(text_pool, text_pool.items[doc.start..doc.end]); }
     doc.end = doc.start;
+    if doc.slot >= 0 { hx::slot(doc.slot).parked = false; doc.slot = -1; }
 }
 
 // A fragmented pool can run out of contiguous space even when all live

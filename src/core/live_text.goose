@@ -46,8 +46,56 @@ root struct LiveText {
     lines: u8[>..] = [],
     // Texts below this size stay in one run.
     divide_at: i64 = LARGE_TEXT,
+    // The line index of a parked text.
+    boundaries: LineBoundary[>..] = [],
+    revision: i64 = -1,
+    parked: bool = false,
+    // The services read this text as the snapshot of an inactive document.
+    shared: bool = false,
 }
-var live = LiveText {};
+
+// A large text stays where it is when another document becomes active.
+// There is room for a few of them. LIVE is the one of the active document.
+const SLOTS = 4;
+var first_slot = LiveText {};
+var second_slot = LiveText {};
+var third_slot = LiveText {};
+var last_slot = LiveText {};
+var live: LiveText& = first_slot;
+var live_slot = 0;
+
+fn slot(i: i64) -> LiveText& {
+    match i { 0 => first_slot, 1 => second_slot, 2 => third_slot, _ => last_slot }
+}
+
+// A slot that no document needs, or -1.
+fn free_slot() -> i64 {
+    for i in SLOTS { if i != live_slot && !slot(i).parked { return i; } }
+    -1
+}
+
+// Keep the active text in its slot, which is the result. Another one has to
+// become active next.
+fn park_text(revision: i64) -> i64 {
+    let _ = whole_text(live);
+    live.parked = true;
+    live.revision = copy_lines(live.boundaries, live.size, revision);
+    live_slot
+}
+
+// An inactive document has its text in this slot, without a line index.
+fn hold_slot(i: i64) {
+    slot(i).parked = true;
+    slot(i).revision = -1;
+}
+
+fn use_slot(i: i64) {
+    live .= slot(i);
+    live_slot = i;
+    if !live.parked { return; }
+    live.parked = false;
+    restore_lines(live.boundaries, live.size, live.revision);
+}
 
 fn head_room(size: i64, limit: i64) -> i64 {
     if size < LARGE_TEXT { 0 } else { min(HEAD_ROOM, max(0, limit-size)) }

@@ -126,7 +126,7 @@ fn prepare_word_index() -> bool {
     var bytes = if source < 0 { buffer.length } else { 0 };
     for doc, i in documents {
         if doc.version >= 0 && index_enabled(doc) {
-            bytes += if i == source { buffer.length } else { doc.text.b-doc.text.a };
+            bytes += if i == source { buffer.length } else { stored(doc.text).len };
         }
     }
     if background_completion && bytes >= 256*1024 {

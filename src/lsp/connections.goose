@@ -342,7 +342,10 @@ fn incremental() -> bool {
 fn suspend_current() -> bool {
     let index = word_document();
     if index >= 0 {
-        if !store_snapshot(index, snapshot_text()) { return false; }
+        if buffer.slot >= 0 {
+            release_bytes(documents[index].text);
+            documents[index].text = TextSpan { slot: buffer.slot, .. };
+        } else if !store_snapshot(index, snapshot_text()) { return false; }
         documents[index].version = buffer.version;
     }
     for c in connections {

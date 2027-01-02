@@ -17,6 +17,7 @@ import term.commands.transform;
 import term.commands.typed_files;
 import term.commands.windows;
 import view.files;
+import stdx.bytes;
 import stdx.fs;
 import view.encoding;
 import term.commands.search;
@@ -845,7 +846,73 @@ fn object_selection_tests() {
     editor::release(e);
 }
 
+const LARGE = hx::LARGE_TEXT+4096;
+
+// Large texts stay in place while others are active. There are more of them
+// than slots. The services see a change only once they are told.
+fn large_document_tests() {
+    var config = editor::Config { lsp: false, .. };
+    var history = hx::History {};
+    var registers = reg::Registers {};
+    var e = editor::Editor { config: config, history: history, registers: registers, .. };
+    editor::init(e);
+    var seed = rng { s: 7201 };
+    // The expected texts, one after another, in the editor and the services.
+    var texts: u8[>..] = [];
+    for i in 7 {
+        let size = if i == 6 { 5000 } else { LARGE };
+        for at in LARGE { if at < size { texts.push(if rand_int(seed, 30) == 0 { '\n' } else { 'a'+(at%26) as u8 }); } }
+        texts.resize(LARGE*(i+1), 0);
+        var name: u8[>..] = [];
+        format(name, "/nowhere/", i, ".txt");
+        assert(editor::new_buffer(e, name, texts[LARGE*i..LARGE*i+size]) == i);
+    }
+    editor::switch(e, 0);
+    editor::sync_services(e);
+    var known: u8[>..] = [];
+    known.append(texts);
+    fn text_of(all: const u8[:], i: i64) -> const u8[:] { all[LARGE*i..LARGE*i+(if i == 6 { 5000 } else { LARGE })] }
+    var synced = 0;
+    for _ in 400 {
+        let action = rand_int(seed, 6);
+        if action < 3 { editor::switch(e, if rand_int(seed, 2) == 0 { rand_int(seed, 7) } else { rand_int(seed, 3) }); }
+        else if action < 5 {
+            // Move a few bytes, so that the size stays the same.
+            let text = text_of(texts, e.doc);
+            let a = rand_int(seed, text.len-20);
+            let b = a+10+rand_int(seed, min(text.len-a-20, if rand_int(seed, 2) == 0 { 50 } else { text.len }));
+            var moved: u8[>..] = [];
+            moved.append(text[a..a+5]);
+            var t = hx::Transaction {};
+            hx::delete(t, a, a+5);
+            hx::change(t, b, b, moved);
+            assert(editor::apply(e, t));
+            let first = LARGE*e.doc+a;
+            texts[first..first+b-a-5].move_from(texts[first+5..first+b-a]);
+            texts[first+b-a-5..first+b-a].move_from(moved);
+        } else {
+            editor::sync_services(e);
+            known.clear();
+            known.append(texts);
+            synced = e.doc;
+        }
+        assert(bytes::same(svc::snapshot_text(), text_of(known, synced)));
+        for doc, i in svc::documents {
+            if i != synced { assert(bytes::same(svc::stored(doc.text), text_of(known, i))); }
+        }
+        for &doc, i in e.docs {
+            let text = if i == e.doc { editor::active_text(e)[..] } else { editor::stored_text(doc) };
+            assert(bytes::same(text, text_of(texts, i)));
+        }
+        let row = rand_int(seed, 20000);
+        let text = editor::active_text(e)[..];
+        assert(hx::line_pos(text, row, e.docs[e.doc].revision) == hx::line_pos(text, row));
+    }
+    svc::closed("/nowhere/2.txt");
+}
+
 fn main() {
+    large_document_tests();
     object_selection_tests();
     theme_config_tests();
     wrap_edit_tests();

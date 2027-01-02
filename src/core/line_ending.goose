@@ -183,6 +183,22 @@ fn index_lines(text: const u8[:], revision: i64) {
     line_size = text.len;
 }
 
+// Return the revision of the index, or -1 if there is none for this text.
+fn copy_lines(out: LineBoundary[>..]&, size: i64, revision: i64) -> i64 {
+    out.clear();
+    if !lines_indexed(size, revision) || size != line_size { return -1; }
+    for i in line_boundaries.len { out.push(line_boundary(i)); }
+    revision
+}
+
+fn restore_lines(boundaries: const LineBoundary[:], size: i64, revision: i64) {
+    invalidate_lines();
+    if revision < 0 { return; }
+    line_boundaries.append(boundaries);
+    line_revision = revision;
+    line_size = size;
+}
+
 // Index of the first chunk strictly past a byte gap. At EOF this is the
 // sentinel one past the last chunk, including in an empty document.
 fn chunk_at_byte(pos: i64) -> i64 {
