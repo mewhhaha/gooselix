@@ -28,12 +28,18 @@ fn grow<T>(pool: slice_pool<T>&, target: Span&, end: i64) {
     target.capacity = end;
 }
 
-fn capacity(target: Span, n: i64) -> i64 {
+// The last run of a pool grows in place. Others move, so they need room.
+fn last_run<T>(pool: const slice_pool<T>&, target: Span) -> bool {
+    target.capacity > 0 && target.at + target.capacity == pool.items.len
+}
+
+fn capacity<T>(pool: const slice_pool<T>&, target: Span, n: i64) -> i64 {
+    if last_run(pool, target) { return n; }
     max(n, target.capacity + max(1, target.capacity / 2))
 }
 
 fn resize<T>(pool: slice_pool<T>&, target: Span&, n: i64) {
-    if n > target.capacity { grow(pool, target, capacity(target, n)); }
+    if n > target.capacity { grow(pool, target, capacity(pool, target, n)); }
     target.len = n;
 }
 
@@ -42,7 +48,7 @@ fn resize<T>(pool: slice_pool<T>&, target: Span&, n: i64) {
 fn reserve<T>(pool: slice_pool<T>&, target: Span&, n: i64, limit: i64) -> bool {
     if n < 0 || n > limit { return false; }
     if n <= target.capacity { return true; }
-    var end = capacity(target, n);
+    var end = capacity(pool, target, n);
     if !pooled::fits(pool, end, limit, target.at, target.capacity) {
         if n == end || !pooled::fits(pool, n, limit, target.at, target.capacity) { return false; }
         end = n;
@@ -112,8 +118,25 @@ fn append<T>(pool: slice_pool<T>&, target: Span&, value: const T[:]) {
     if value.len == 0 { return; }
     if target.len == 0 { replace(pool, target, value); return; }
     let old = target.len;
+    if last_run(pool, target) {
+        // New elements need no defaults first.
+        let inside = min(value.len, target.capacity - old);
+        pool.items[target.at + old..target.at + old + inside].move_from(value[..inside]);
+        pool.items.append(value[inside..]);
+        target.len += value.len;
+        target.capacity = max(target.capacity, target.len);
+        return;
+    }
     resize(pool, target, old + value.len);
     view(pool, target)[old..].move_from(value);
+}
+
+fn append_within<T>(pool: slice_pool<T>&, target: Span&, value: const T[:], limit: i64) -> bool {
+    let n = target.len + value.len;
+    let fits = if last_run(pool, target) { pooled::fits(pool, n, limit, target.at, target.capacity) }
+               else { reserve(pool, target, n, limit) };
+    if fits { append(pool, target, value); }
+    fits
 }
 
 fn push<T>(pool: slice_pool<T>&, target: Span&, value: T) {

@@ -523,6 +523,7 @@ fn interactive(e: Editor&) -> bool {
     svc::defer_inlays(e.config.idle_timeout);
     var out: u8[>..] = [];
     var input = TerminalEvents {};
+    var waits: i64[>..] = [];
     var buf: u8[32768] = [0;32768];
     var signal: u8[128] = [0;128];
     var dirty = true;
@@ -587,10 +588,13 @@ fn interactive(e: Editor&) -> bool {
         let tick = tui::animation_timeout(frame);
         if tick >= 0 { timeout = min(timeout, tick); }
         let worker = if path_work::worker.socket >= 0 { path_work::worker.socket } else { search_socket(e) };
-        let ready = unix::hx_poll3(tty.input, tty.signals, worker, 1,
-                                   if input.pending { 0 } else { timeout });
+        waits.clear();
+        for fd in [tty.input, tty.signals, worker] { waits.push(unix::poll_item(fd, unix::POLL_IN)); }
+        svc::watch_servers(waits);
+        dap::watch_adapters(waits);
+        let ready = unix::hx_poll_all(waits, if input.pending { 0 } else { timeout });
         if ready < 0 { fail(e, "Input polling failed"); return false; }
-        if (ready & 2) != 0 && unix::hx_read(signal[..], tty.signals) == 128 {
+        if unix::poll_hit(waits[1]) && unix::hx_read(signal[..], tty.signals) == 128 {
             let code = path::number(signal, 0, 4);
             if code == 28 || code == 18 { geometry(e, tty); dirty = true; }
             else if code == 20 { e.suspended = true; continue; }
@@ -610,13 +614,13 @@ fn interactive(e: Editor&) -> bool {
             // hit targets. Present that layout before dispatching queued
             // events, then consume them in this same poll iteration even
             // if more resize notifications are waiting.
-            if dirty && (input.pending || (ready & 1) != 0) {
+            if dirty && (input.pending || unix::poll_hit(waits[0])) {
                 if !present_frame(e, tty, frame, out) { return false; }
                 dirty = false;
             }
         }
         var final = false;
-        if !input.pending && (ready & 1) != 0 {
+        if !input.pending && unix::poll_hit(waits[0]) {
             let n = unix::hx_read(buf[..], tty.input);
             if n <= 0 { break; }
             // The Escape key before it was the start of a report after all.

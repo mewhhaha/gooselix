@@ -329,6 +329,10 @@ fn poll() {
     bind_adapter(active_adapter);
 }
 
+fn watch_adapters(out: i64[>..]&) {
+    for &adapter in adapters { rpc::watch(adapter.transport, !svc::busy(), out); }
+}
+
 fn poll_adapter() {
     if !running() { return; }
     if session().launcher > 0 {

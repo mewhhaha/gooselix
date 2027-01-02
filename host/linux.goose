@@ -39,6 +39,16 @@ export fn hx_poll(fd: i64, other: i64, events: i64, timeout: i64) -> i64 {
     return hx_poll3(fd, other, -1, events, timeout);
 }
 
+// Each item is a pollfd: the descriptor in its low half, the events above
+// that and, on return, what happened in the highest 16 bits.
+export fn hx_poll_all(ptr: i64, len: i64, timeout: i64) -> i64 {
+    var ts: u8[16] = [0;16];
+    let t = host_address(ts[..]);
+    host_store64(t, timeout / 1000);
+    host_store64(t+8, timeout % 1000 * 1000000);
+    return call(sys::PPOLL, span(ptr, len*8), len, if timeout < 0 { 0 } else { t }, 0, 8);
+}
+
 // A third descriptor lets a worker wake a terminal already listening
 // for input and signals. A negative descriptor disables this slot.
 export fn hx_poll3(fd: i64, other: i64, worker: i64, events: i64, timeout: i64) -> i64 {

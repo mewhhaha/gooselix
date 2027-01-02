@@ -267,9 +267,12 @@ fn dispatch_parsed(c: Connection, root: json::WireNode?) {
     }
 }
 
-// Yield to the terminal frequently without sleeping between CPU slices or
-// short writes. A peer stalled partway through a frame falls back to the
-// normal wait once the initial burst has passed.
+// What the terminal waits for, so that an answer counts as soon as it is there.
+fn watch_servers(out: i64[>..]&) {
+    for c in connections { rpc::watch(c.wire, !busy(), out); }
+}
+
+// Yield to the terminal frequently without sleeping between CPU slices.
 fn transport_timeout(timeout: i64) -> i64 {
     if timeout <= 0 { return timeout; }
     let available = !busy();
@@ -281,12 +284,7 @@ fn transport_timeout(timeout: i64) -> i64 {
     }
     for c in connections {
         if c.wire.gone && c.wire.pending.len > 0 { return 0; }
-        if rpc::queued(c.wire) {
-            if c.wire.more_output { return 0; }
-            if c.wire.last_write >= 0 && now - c.wire.last_write < 80 { next = min(next, 1); }
-        }
-        if available && c.wire.input.len > c.wire.consumed && c.wire.last_read >= 0 &&
-           now - c.wire.last_read < 80 { next = min(next, 1); }
+        if rpc::queued(c.wire) && c.wire.more_output { return 0; }
     }
     next
 }

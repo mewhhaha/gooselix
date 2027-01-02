@@ -13,6 +13,15 @@ extern fn hx_pread(data: u8[:], fd: i64, offset: i64) -> i64;
 extern fn hx_write(data: const u8[:], fd: i64) -> i64;
 extern fn hx_poll3(fd: i64, other: i64, worker: i64, events: i64, timeout: i64) -> i64;
 extern fn hx_poll(fd: i64, other: i64, events: i64, timeout: i64) -> i64;
+extern fn hx_poll_all(fds: i64[:], timeout: i64) -> i64;
+
+const POLL_IN: i64 = 1;
+const POLL_OUT: i64 = 4;
+
+// hx_poll_all ignores a negative descriptor.
+fn poll_item(fd: i64, events: i64) -> i64 { (fd & 0xffffffff) | (events << 32) }
+fn poll_hit(item: i64) -> bool { ((item >> 48) & 0xffff) != 0 }
+
 extern fn hx_tty(data: u8[:], fd: i64, request: i64) -> i64;
 extern fn hx_tty_open() -> i64;
 extern fn hx_signals(on: i64) -> i64;

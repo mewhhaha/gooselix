@@ -91,9 +91,13 @@ fn push_row(projected: ProjectedRows&, c: Connection, location: lsp::Location,
     if projected.items.len >= limit / 128 || projected.paths.len + file.len > limit ||
        projected.labels.len + length > limit { return false; }
     var item = location_item(c, location);
-    item.a = projected.paths.len;
-    projected.paths.append(file);
-    item.b = projected.paths.len;
+    let last = if projected.items.len > 0 { projected.items[projected.items.len-1] } else { Item {} };
+    if projected.paths[last.a..last.b] == file { item.a = last.a; item.b = last.b; }
+    else {
+        item.a = projected.paths.len;
+        projected.paths.append(file);
+        item.b = projected.paths.len;
+    }
     if projected.items.len > 0 { projected.labels.push('\n'); }
     for field, i in columns {
         if i > 0 { projected.labels.push('\t'); }

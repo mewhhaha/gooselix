@@ -83,8 +83,6 @@ struct Transport {
     consumed: i64 = 0,
     decode_ticket: i64 = 0,
     reports: diagnostic_batch::Batch = diagnostic_batch::Batch {},
-    last_read: i64 = -1,
-    last_write: i64 = -1,
     more_output: bool = false,
     output_size: i64 = 0,
     packets: svc_pool::Span = svc_pool::Span {},
@@ -177,8 +175,6 @@ fn rewind_decode(t: Transport&) {
 fn disconnect(t: Transport&) {
     t.reports = diagnostic_batch::Batch {};
     rewind_decode(t);
-    t.last_read = -1;
-    t.last_write = -1;
     t.more_output = false;
     if t.handle > 0 { proc::close(t.handle); }
     t.handle = 0;
@@ -504,7 +500,6 @@ fn flush(t: Transport&, deadline_ns: i64 = -1) -> bool {
     if !queued(t) { return true; }
     let deadline = if deadline_ns >= 0 { deadline_ns } else { clock_ns() + 2500000 };
     var budget = 256 * 1024;
-    var wrote = false;
     while queued(t) && budget > 0 {
         let p .= rpc::packets(t)[t.next];
         if p.canceled { t.next++; continue; }
@@ -516,7 +511,6 @@ fn flush(t: Transport&, deadline_ns: i64 = -1) -> bool {
         let sent = proc::try_send(t.handle, packet_data(p)[p.pos..until]);
         if sent < 0 { t.failed = true; return false; }
         if sent == 0 { break; }
-        wrote = true;
         p.pos += sent;
         budget -= sent;
         if p.pos == p.data.len && !streaming(p) {
@@ -528,9 +522,15 @@ fn flush(t: Transport&, deadline_ns: i64 = -1) -> bool {
             break;
         }
     }
-    if wrote || t.more_output { t.last_write = now(); }
     compact(t);
     true
+}
+
+fn watch(t: const Transport&, reading: bool, out: i64[>..]&) {
+    if t.handle <= 0 || t.failed || t.eof { return; }
+    let events = (if reading { unix::POLL_IN } else { 0 }) | (if queued(t) { unix::POLL_OUT } else { 0 });
+    // A descriptor without events still reports that its other end is closed.
+    if events != 0 { out.push(unix::poll_item(proc::children[t.handle - 1].io, events)); }
 }
 
 // Read at most one packet at a time, retaining trailing bytes between frames.
@@ -584,12 +584,10 @@ fn frame_range(t: Transport&) -> i64, i64 {
         var bytes: u8[>..] = [];
         let count = proc::receive(t.handle, bytes);
         if count > 0 {
-            if !svc_pool::reserve(input_pool, t.input, t.input.len + count, unix::document_limit()) {
+            if !svc_pool::append_within(input_pool, t.input, bytes, unix::document_limit()) {
                 t.failed = true;
                 return -1, 0;
             }
-            svc_pool::append(input_pool, t.input, bytes);
-            if cycle == 0 { t.last_read = now(); }
         }
         if count == 0 { return -1, 0; }
         if count < 0 { t.eof = true; }
