@@ -22,7 +22,7 @@ fn motions(fields: const u8[:][:], out: u8[>..]&) {
     opts.max_indent_retain = number(fields[3]);
     var data: u8[>..] = [];
     var ignored: u8[>..] = [];
-    assert(tui::view_option(opts, data, tui::Setting.SoftWrapWrapIndicator, tui::Access.Set, fields[5], ignored));
+    assert(tui::view_option(opts, data, tui::Setting.SoftWrapWrapIndicator, tui::Access.Set { fields[5] }));
     tui::global_marker(opts, data);
     var frame = tui::Frame {};
     for hint in split(fields[7], '\x1e') {
@@ -77,7 +77,7 @@ fn main() {
         opts.max_indent_retain, _ = parse_int(fields[3]);
         var data: u8[>..] = [];
         var ignored: u8[>..] = [];
-        assert(tui::view_option(opts, data, tui::Setting.SoftWrapWrapIndicator, tui::Access.Set, fields[5], ignored));
+        assert(tui::view_option(opts, data, tui::Setting.SoftWrapWrapIndicator, tui::Access.Set { fields[5] }));
         tui::global_marker(opts, data);
         let pos, _ = parse_int(fields[6]);
         let text = fields[8];

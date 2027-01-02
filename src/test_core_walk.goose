@@ -93,8 +93,8 @@ fn main() {
         walk::cancel_files();
         assert(!walk::next_files(stream, -1) && stream.len == 0);
         assert(walk::begin_files(root, cfg, err, false, true));
-        cfg.explorer_flatten_dirs = !cfg.explorer_flatten_dirs;
-        cfg.explorer_hidden = !cfg.explorer_hidden;
+        cfg.explorer.flatten = !cfg.explorer.flatten;
+        cfg.explorer.hidden = !cfg.explorer.hidden;
         var attempts = 0;
         while walk::next_files(stream, clock_ns()+2500) {
             attempts += 1;
@@ -122,10 +122,10 @@ fn main() {
         assert(!walk::next_files(out, clock_ns()+1000000));
         err.clear();
         assert(walk::begin_files(root, cfg, err));
-        cfg.hidden = false;
-        cfg.ignore = false;
-        cfg.git_ignore = false;
-        cfg.max_depth = 1;
+        cfg.files.hidden = false;
+        cfg.files.ignore = false;
+        cfg.files.git_ignore = false;
+        cfg.files.depth = 1;
         var explorer: u8[>..] = [];
         assert(walk::entries(root, cfg, explorer, err));
         var complete: u8[>..] = [];
@@ -138,18 +138,18 @@ fn main() {
         }
         assert(attempts > 0);
         assert(!walk::next_files(out, clock_ns()+1000000));
-        cfg.max_depth = 0;
+        cfg.files.depth = 0;
         assert(walk::begin_files(root, cfg, err));
         assert(!walk::next_files(out, clock_ns()+1000000));
     } else {
-        if mode == "noignore" { cfg.git_ignore = false; cfg.ignore = false; cfg.hidden = false; }
-        if mode == "show" { cfg.hidden = false; }
-        if mode == "globalonly" { cfg.git_ignore = false; cfg.git_exclude = false; }
-        if mode == "gitonly" { cfg.ignore = false; cfg.git_global = false; cfg.git_exclude = false; }
-        if mode == "depth" { cfg.max_depth = 1; }
-        if mode == "links" { cfg.deduplicate_links = false; }
-        if mode == "parents" { cfg.parents = false; }
-        if mode == "nofollow" { cfg.follow_symlinks = false; }
+        if mode == "noignore" { cfg.files.git_ignore = false; cfg.files.ignore = false; cfg.files.hidden = false; }
+        if mode == "show" { cfg.files.hidden = false; }
+        if mode == "globalonly" { cfg.files.git_ignore = false; cfg.files.git_exclude = false; }
+        if mode == "gitonly" { cfg.files.ignore = false; cfg.files.git_global = false; cfg.files.git_exclude = false; }
+        if mode == "depth" { cfg.files.depth = 1; }
+        if mode == "links" { cfg.files.dedup = false; }
+        if mode == "parents" { cfg.files.parents = false; }
+        if mode == "nofollow" { cfg.files.follow = false; }
         assert(walk::files(root, cfg, out, err));
     }
     if mode != "trust" && (av.len < 4 || av[3] != "raw") {

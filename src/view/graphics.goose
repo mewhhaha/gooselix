@@ -304,7 +304,6 @@ struct Options {
     adaptive: AdaptiveTheme = AdaptiveTheme {},
     tab_width: i64 = 4,
     scrolloff: i64 = 5,
-    line_numbers: bool = true,
     gutters: u8[..64] = [0, 1, 2, 1, 3],
     min_line_width: i64 = 3,
     relative: bool = false,

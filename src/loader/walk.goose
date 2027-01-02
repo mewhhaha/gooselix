@@ -273,7 +273,7 @@ fn cancel_files() {
 fn begin_files(root: const u8[:], cfg: const editor::Config&, err: u8[>..]&,
                all_files: bool = false, explorer: bool = false) -> bool {
     cancel_files();
-    pending_walk.opts = options(cfg, explorer);
+    pending_walk.opts = if explorer { cfg.explorer } else { cfg.files };
     pending_walk.opts.all_files = all_files;
     var rules = Rules { patterns: pending_patterns, list: pending_rules, options: pending_walk.opts };
     begin(pending_walk, rules, root, err)
@@ -362,9 +362,9 @@ fn completion_names(root: const u8[:], directory: bool, out: u8[>..]&, kinds: En
 }
 
 fn files(root: const u8[:], cfg: const editor::Config&, out: u8[>..]&, err: u8[>..]&) -> bool {
-    enumerate(root, options(cfg, false), out, err)
+    enumerate(root, cfg.files, out, err)
 }
 
 fn entries(root: const u8[:], cfg: const editor::Config&, out: u8[>..]&, err: u8[>..]&) -> bool {
-    enumerate(root, options(cfg, true), out, err)
+    enumerate(root, cfg.explorer, out, err)
 }

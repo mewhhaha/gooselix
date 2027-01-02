@@ -17,7 +17,6 @@ fn last_line_empty(text: const u8[:], opts: const Options&) -> bool {
 }
 
 fn gutter_width(lines: i64, last_empty: bool, width: i64, opts: const Options&) -> i64 {
-    if !opts.line_numbers { return 0; }
     let numbered = if last_empty { lines - 1 } else { lines };
     let number_width = max(count_digits(numbered), opts.min_line_width);
     let size = layout_size(opts.layout, LAYOUT_GUTTERS);

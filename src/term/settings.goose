@@ -3,6 +3,7 @@ namespace editor;
 import view.graphics;
 import view.setting_names;
 import view.clipboard;
+import loader.ignore;
 import term.commands.command;
 
 struct Mapping {
@@ -69,23 +70,12 @@ root struct Config {
     trim_final: bool = false,
     editor_config: bool = true,
     buffer_previous: bool = false,
-    explorer_hidden: bool = false,
-    explorer_follow_symlinks: bool = false,
-    explorer_parents: bool = false,
-    explorer_ignore: bool = false,
-    explorer_git_ignore: bool = false,
-    explorer_git_global: bool = false,
-    explorer_git_exclude: bool = false,
-    explorer_flatten_dirs: bool = true,
-    hidden: bool = true,
-    git_ignore: bool = true,
-    follow_symlinks: bool = true,
-    deduplicate_links: bool = true,
-    parents: bool = true,
-    ignore: bool = true,
-    git_global: bool = true,
-    git_exclude: bool = true,
-    max_depth: i64 = -1,
+    // What the file explorer and the file picker leave out.
+    explorer: walk::Options = walk::Options { depth: 1, explorer: true, flatten: true, .. },
+    files: walk::Options = walk::Options {
+        hidden: true, follow: true, dedup: true, parents: true, ignore: true,
+        git_ignore: true, git_global: true, git_exclude: true, ..
+    },
     auto_info: bool = true,
     trust_level: TrustLevel = TrustLevel.Servers,
     trust_prompt: bool = true,

@@ -147,7 +147,7 @@ fn test_provider_order() {
     var f = tui::Frame {};
     var vp = tui::Viewport {};
     tui::begin_frame(f, 50, 6, "default");
-    let opts = tui::Options { line_numbers: false, color_swatches: true, color_values: true, .. };
+    let opts = tui::Options { gutters: "", color_swatches: true, color_values: true, .. };
     tui::document_color(f, 2, 7, 1.0, 0.0, 0.0, 1.0);
     tui::document_color(f, 2, 5, 0.0, 1.0, 0.0, 1.0);
     tui::document_color(f, 4, 8, 1.0, 1.0, 0.0, 1.0);
@@ -176,7 +176,7 @@ fn test_swatch_background() {
         tui::set_style(f.theme, "ui.selection.primary", selection);
         let selected = mode == 1 || mode == 2;
         let ranges = [if selected { hx::range(7, 11) } else { hx::point(0) }];
-        let opts = tui::Options { line_numbers: false, cursorline: true, color_values: mode == 3, .. };
+        let opts = tui::Options { gutters: "", cursorline: true, color_values: mode == 3, .. };
         tui::document_color(f, 7, 11, 1.0, 0.0, 0.0, 1.0);
         tui::draw_view(f, f.bounds, view, text, ranges, 0, "", editor::Mode.Normal, false, true, opts);
         let value = tui::cell_at(f, 9, 0);
@@ -239,7 +239,7 @@ fn test_display() {
     for swatches in [false, true] {
         for values in [false, true] {
             tui::begin_frame(f, 50, 5, "default");
-            let opts = tui::Options { line_numbers: false, color_swatches: swatches, color_values: values, .. };
+            let opts = tui::Options { gutters: "", color_swatches: swatches, color_values: values, .. };
             tui::document_color(f, 7, 10, 1.0, 0.0, 0.0, 1.0);
             tui::draw_view(f, tui::rect(0, 0, 50, 4), view, text, ranges, 0, "a.css", editor::Mode.Normal, false, true, opts);
             var row: u8[>..] = [];

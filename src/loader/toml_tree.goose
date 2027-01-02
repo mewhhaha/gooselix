@@ -3,6 +3,7 @@
 // e.g. a quoted dot is a key and can never become a table separator.
 namespace toml;
 import std;
+import dictionary;
 import platform.linux;
 import stdx.json_tree;
 

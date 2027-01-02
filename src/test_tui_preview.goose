@@ -689,8 +689,8 @@ fn preview_directories() {
     assert(write_file_atomic("build/tui_preview_cache/explorer/a", "visible"));
     assert(pick::load_preview(dir, out, -1, cfg) == pick::PREVIEW_DIRECTORY);
     assert(out == "../\nz/deeper/\n.dot\na");
-    cfg.explorer_flatten_dirs = false;
-    cfg.explorer_hidden = true;
+    cfg.explorer.flatten = false;
+    cfg.explorer.hidden = true;
     assert(pick::load_preview(dir, out, -1, cfg) == pick::PREVIEW_DIRECTORY);
     assert(out == "../\nz/\na");
     assert(pick::load_preview("build/tui_preview_cache/explorer/z/../", out, -1, cfg) == pick::PREVIEW_DIRECTORY);

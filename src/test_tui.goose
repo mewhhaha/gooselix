@@ -812,7 +812,7 @@ fn test_horizontal_clipping() {
     var f = tui::Frame {};
     var vp = tui::Viewport {};
     var out: u8[>..] = [];
-    var opts = tui::Options { scrolloff: 0, line_numbers: false, .. };
+    var opts = tui::Options { scrolloff: 0, gutters: "", .. };
     opts.whitespace = true;
     opts.rulers = [5];
     opts.revision = 8162;
@@ -854,7 +854,7 @@ fn test_guides_and_split_resize() {
     var vp = tui::Viewport {};
     var out: u8[>..] = [];
     let source = "    abcde abcdefgh ijklmno\n\n       \nx\n";
-    var opts = tui::Options { scrolloff: 0, line_numbers: false, soft_wrap: true,
+    var opts = tui::Options { scrolloff: 0, gutters: "", soft_wrap: true,
                               indent_guides: true, indent_width: 4, .. };
     tui::begin_frame(f, 16, 9, "default");
     tui::draw_view(f, f.bounds, vp, source, [hx::point(0)], 0, "a", editor::Mode.Normal, false, true, opts);
@@ -1442,7 +1442,7 @@ fn test_injection_aliases() {
 fn test_highlighting() {
     var f = tui::Frame {};
     var vp = tui::Viewport {};
-    let opts = tui::Options { scrolloff: 0, line_numbers: false, revision: 1, .. };
+    let opts = tui::Options { scrolloff: 0, gutters: "", revision: 1, .. };
     let text: const u8[:] = "fn main() {\n  let value = 42; /* hello\n  comment */\n}\n";
     var ranges = [hx::point(2)];
     tui::begin_frame(f, 50, 5, "default");
@@ -1489,8 +1489,8 @@ fn test_language_rulers() {
     var data: u8[>..] = [];
     var err: u8[>..] = [];
     var config = tui::Options {};
-    assert(tui::view_option(config, data, tui::Setting.GuttersLayout, tui::Access.Set, "[]", err));
-    assert(tui::view_option(config, data, tui::Setting.Rulers, tui::Access.Set, "[7]", err));
+    assert(tui::view_option(config, data, tui::Setting.GuttersLayout, tui::Access.Set { "[]" }));
+    assert(tui::view_option(config, data, tui::Setting.Rulers, tui::Access.Set { "[7]" }));
     let language = syntax::language_id("rust");
     let primary = [hx::point(0)];
     for pass in 3 {
@@ -1532,9 +1532,9 @@ fn test_large_indicator() {
     for _ in 128 { text.push('x'); }
     text.append("tail");
 
-    assert(tui::view_option(config, data, tui::Setting.GuttersLayout, tui::Access.Set, "[]", out));
-    assert(tui::view_option(config, data, tui::Setting.SoftWrapWrapIndicator, tui::Access.Set, global, out));
-    assert(tui::view_option(config, data, tui::Setting.SoftWrapWrapIndicator, tui::Access.Get, "", out));
+    assert(tui::view_option(config, data, tui::Setting.GuttersLayout, tui::Access.Set { "[]" }));
+    assert(tui::view_option(config, data, tui::Setting.SoftWrapWrapIndicator, tui::Access.Set { global }));
+    assert(tui::view_option(config, data, tui::Setting.SoftWrapWrapIndicator, tui::Access.Get { out }));
     assert(out == global);
     tui::frame_layout(f, config.layout, data);
     let primary = [hx::point(0)];
@@ -1584,11 +1584,11 @@ fn test_large_layout() {
     rulers.append("13]");
     normal.append("END");
     // Install in reverse offset order to exercise the neighboring spans.
-    assert(tui::view_option(opts, data, tui::Setting.Rulers, tui::Access.Set, rulers, out));
-    assert(tui::view_option(opts, data, tui::Setting.GuttersLayout, tui::Access.Set, gutters, out));
-    assert(tui::view_option(opts, data, tui::Setting.StatuslineModeNormal, tui::Access.Set, normal, out));
-    assert(tui::view_option(opts, data, tui::Setting.StatuslineLeft, tui::Access.Set, left, out));
-    assert(tui::view_option(opts, data, tui::Setting.StatuslineRight, tui::Access.Set, "[]", out));
+    assert(tui::view_option(opts, data, tui::Setting.Rulers, tui::Access.Set { rulers }));
+    assert(tui::view_option(opts, data, tui::Setting.GuttersLayout, tui::Access.Set { gutters }));
+    assert(tui::view_option(opts, data, tui::Setting.StatuslineModeNormal, tui::Access.Set { normal }));
+    assert(tui::view_option(opts, data, tui::Setting.StatuslineLeft, tui::Access.Set { left }));
+    assert(tui::view_option(opts, data, tui::Setting.StatuslineRight, tui::Access.Set { "[]" }));
     assert(tui::gutter_width(8, false, 80, opts) == 73);
     assert(tui::gutter_width(8, false, 70, opts) == 0);
     for pass in 3 {
@@ -1607,12 +1607,12 @@ fn test_large_layout() {
         let style = tui::patch(f.background, tui::get_style(f.theme, "ui.virtual.ruler"));
         assert(tui::cell_at(f, 85, 3).style == style);
         if pass == 1 {
-            assert(tui::view_option(opts, data, tui::Setting.StatuslineLeft, tui::Access.Set, "['mode']", out));
-            assert(tui::view_option(opts, data, tui::Setting.StatuslineModeNormal, tui::Access.Set, "NOR", out));
+            assert(tui::view_option(opts, data, tui::Setting.StatuslineLeft, tui::Access.Set { "['mode']" }));
+            assert(tui::view_option(opts, data, tui::Setting.StatuslineModeNormal, tui::Access.Set { "NOR" }));
         }
     }
-    assert(tui::view_option(opts, data, tui::Setting.Rulers, tui::Access.Set, "[]", out));
-    assert(tui::view_option(opts, data, tui::Setting.GuttersLayout, tui::Access.Set, "[]", out));
+    assert(tui::view_option(opts, data, tui::Setting.Rulers, tui::Access.Set { "[]" }));
+    assert(tui::view_option(opts, data, tui::Setting.GuttersLayout, tui::Access.Set { "[]" }));
     tui::frame_layout(f, opts.layout, data);
     assert(data.len == 0 && f.layout_bytes.len == 0);
 }
@@ -1667,16 +1667,16 @@ fn test_status_config() {
     var f = tui::Frame {};
     var opts = tui::Options { branch: "main", encoding: "UTF-16", crlf: true, language: syntax::language_id("rust"), .. };
     var out: u8[>..] = [];
-    assert(tui::view_option(opts, data, tui::Setting.StatuslineLeft, tui::Access.Get, "", out));
+    assert(tui::view_option(opts, data, tui::Setting.StatuslineLeft, tui::Access.Get { out }));
     assert(out == "[\"mode\", \"spinner\", \"file-name\", \"read-only-indicator\", \"file-modification-indicator\"]");
     out.clear();
-    assert(tui::view_option(opts, data, tui::Setting.StatuslineLeft, tui::Access.Set, "['mode','file-base-name','separator','version-control']", out));
-    assert(tui::view_option(opts, data, tui::Setting.StatuslineSeparator, tui::Access.Set, "╎", out));
-    assert(tui::view_option(opts, data, tui::Setting.StatuslineModeNormal, tui::Access.Set, "NORMAL", out));
-    assert(tui::view_option(opts, data, tui::Setting.StatuslineRight, tui::Access.Set, "['file-line-ending','file-type','file-encoding','position-percentage']", out));
-    assert(tui::view_option(opts, data, tui::Setting.StatuslineCenter, tui::Access.Set, "['primary-selection-length']", out));
-    assert(!tui::view_option(opts, data, tui::Setting.StatuslineRight, tui::Access.Set, "['invalid']", out));
-    assert(tui::view_option(opts, data, tui::Setting.StatuslineLeft, tui::Access.Get, "", out));
+    assert(tui::view_option(opts, data, tui::Setting.StatuslineLeft, tui::Access.Set { "['mode','file-base-name','separator','version-control']" }));
+    assert(tui::view_option(opts, data, tui::Setting.StatuslineSeparator, tui::Access.Set { "╎" }));
+    assert(tui::view_option(opts, data, tui::Setting.StatuslineModeNormal, tui::Access.Set { "NORMAL" }));
+    assert(tui::view_option(opts, data, tui::Setting.StatuslineRight, tui::Access.Set { "['file-line-ending','file-type','file-encoding','position-percentage']" }));
+    assert(tui::view_option(opts, data, tui::Setting.StatuslineCenter, tui::Access.Set { "['primary-selection-length']" }));
+    assert(!tui::view_option(opts, data, tui::Setting.StatuslineRight, tui::Access.Set { "['invalid']" }));
+    assert(tui::view_option(opts, data, tui::Setting.StatuslineLeft, tui::Access.Get { out }));
     assert(out == "[\"mode\", \"file-base-name\", \"separator\", \"version-control\"]");
     out.clear();
     tui::begin_frame(f, 90, 3, "default");
@@ -1689,7 +1689,7 @@ fn test_status_config() {
     tui::snapshot(f, tui::rect(0, 1, 35, 1), out);
     assert(find(out, "2 chars") < 0 && find(out, "NORMAL") < 0 && ends_with(out, " UTF-16 50%"));
     out.clear();
-    assert(tui::view_option(opts, data, tui::Setting.StatuslineLeft, tui::Access.Set, "['file-modification-indicator','version-control','spacer','spinner']", out));
+    assert(tui::view_option(opts, data, tui::Setting.StatuslineLeft, tui::Access.Set { "['file-modification-indicator','version-control','spacer','spinner']" }));
     opts.encoding = "utf-16le";
     opts.spinner_ms = 80;
     tui::statusline(f, length, tui::rect(0, 2, 90, 1), "src/lib.rs", editor::Mode.Normal, true, true, 2, 4, 1, 0, opts, 6, "猫a");
@@ -1699,7 +1699,7 @@ fn test_status_config() {
     // Visible diagnostics can be a short slice of a much larger report.
     // The following pane, with no supplied counts, must count its own.
     out.clear();
-    assert(tui::view_option(opts, data, tui::Setting.StatuslineLeft, tui::Access.Set, "['diagnostics']", out));
+    assert(tui::view_option(opts, data, tui::Setting.StatuslineLeft, tui::Access.Set { "['diagnostics']" }));
     tui::begin_frame(f, 90, 3, "default");
     tui::diagnostic(f, 0, 0, 1, 1);
     tui::diagnostic_counts(f, [416, 32, 8, 2]);
@@ -1907,17 +1907,17 @@ fn test_diagnostic_options() {
     var layout: u8[>..] = [];
     var opts = tui::Options {};
     var out: u8[>..] = [];
-    assert(tui::view_option(opts, layout, tui::Setting.InlineDiagnosticsCursorLine, tui::Access.Get, "", out));
+    assert(tui::view_option(opts, layout, tui::Setting.InlineDiagnosticsCursorLine, tui::Access.Get { out }));
     assert(out == "warning");
     out.clear();
-    assert(tui::view_option(opts, layout, tui::Setting.InlineDiagnosticsOtherLines, tui::Access.Get, "", out));
+    assert(tui::view_option(opts, layout, tui::Setting.InlineDiagnosticsOtherLines, tui::Access.Get { out }));
     assert(out == "disable");
-    assert(tui::view_option(opts, layout, tui::Setting.InlineDiagnosticsMinDiagnosticWidth, tui::Access.Set, "8", out));
-    assert(tui::view_option(opts, layout, tui::Setting.InlineDiagnosticsMaxWrap, tui::Access.Set, "7", out));
+    assert(tui::view_option(opts, layout, tui::Setting.InlineDiagnosticsMinDiagnosticWidth, tui::Access.Set { "8" }));
+    assert(tui::view_option(opts, layout, tui::Setting.InlineDiagnosticsMaxWrap, tui::Access.Set { "7" }));
     opts.diagnostics.max_diagnostics = 4;
-    assert(tui::view_option(opts, layout, tui::Setting.InlineDiagnosticsPrefixLen, tui::Access.Set, "3", out));
-    assert(tui::view_option(opts, layout, tui::Setting.EndOfLineDiagnostics, tui::Access.Set, "info", out));
-    assert(!tui::view_option(opts, layout, tui::Setting.InlineDiagnosticsCursorLine, tui::Access.Set, "note", out));
+    assert(tui::view_option(opts, layout, tui::Setting.InlineDiagnosticsPrefixLen, tui::Access.Set { "3" }));
+    assert(tui::view_option(opts, layout, tui::Setting.EndOfLineDiagnostics, tui::Access.Set { "info" }));
+    assert(!tui::view_option(opts, layout, tui::Setting.InlineDiagnosticsCursorLine, tui::Access.Set { "note" }));
     assert(opts.diagnostics.end_of_line == 3 && opts.diagnostics.min_diagnostic_width == 8);
     assert(opts.diagnostics.max_wrap == 7 && opts.diagnostics.max_diagnostics == 4);
     assert(opts.diagnostics.prefix_len == 3 && opts.diagnostics.cursor_line == 2);
@@ -1933,7 +1933,7 @@ fn test_diagnostic_delay() {
     assert(!tui::cursor_diagnostics(f, view, 20, 3, 800000000));
     assert(tui::diagnostic_timeout(f) == -1);
     var out: u8[>..] = [];
-    let opts = tui::Options { line_numbers: false, diagnostic_view: 21, revision: 621, .. };
+    let opts = tui::Options { gutters: "", diagnostic_view: 21, revision: 621, .. };
     let text = "a\nZ";
     let primary = [hx::point(0)];
     for pass in 4 {
@@ -1959,7 +1959,7 @@ fn test_split_diagnostic_delay() {
     var f = tui::Frame {};
     var left = tui::Viewport {};
     var right = tui::Viewport {};
-    var opts = tui::Options { line_numbers: false, revision: 620, .. };
+    var opts = tui::Options { gutters: "", revision: 620, .. };
     let first = clock_ns()+5000000000;
     let second = first+1000000000;
     left.diagnostic = tui::DiagnosticClock { view: 10, line: 0, due: first, .. };
@@ -1999,7 +1999,7 @@ fn test_annotated_motion() {
     let offsets = [0, 1, 0, 0, 1, 2, 0, 1, 0, 0];
     var f = tui::Frame {};
     var vp = tui::Viewport {};
-    var opts = tui::Options { scrolloff: 1, line_numbers: false, revision: 625, .. };
+    var opts = tui::Options { scrolloff: 1, gutters: "", revision: 625, .. };
     opts.diagnostics.min_diagnostic_width = 8;
     opts.diagnostics.other_lines = 2;
     tui::begin_frame(f, 50, 7, "default");
@@ -2040,7 +2040,7 @@ fn test_annotated_splits() {
     var f = tui::Frame {};
     var left = tui::Viewport {};
     var right = tui::Viewport {};
-    var opts = tui::Options { scrolloff: 0, line_numbers: false, revision: 434, .. };
+    var opts = tui::Options { scrolloff: 0, gutters: "", revision: 434, .. };
     opts.diagnostics.min_diagnostic_width = 8;
     opts.diagnostics.cursor_line = 2;
     opts.diagnostics.other_lines = 2;
@@ -2096,7 +2096,7 @@ fn test_jump_labels() {
     var f = tui::Frame {};
     var vp = tui::Viewport {};
     var out: u8[>..] = [];
-    var opts = tui::Options { scrolloff: 0, line_numbers: false, .. };
+    var opts = tui::Options { scrolloff: 0, gutters: "", .. };
     opts.revision = 8161;
     tui::begin_frame(f, 50, 5, "default");
     tui::set_style(f.theme, "ui.virtual.jump-label", tui::Style { fg: 0xaaffdd, .. });
@@ -2144,7 +2144,7 @@ fn test_inline_hints() {
     var f = tui::Frame {};
     var view = tui::Viewport {};
     var out: u8[>..] = [];
-    var opts = tui::Options { scrolloff: 0, line_numbers: false, .. };
+    var opts = tui::Options { scrolloff: 0, gutters: "", .. };
     opts.revision = 816;
     let text = "abcdEF\nZ";
     let primary = [hx::point(4)];
@@ -2374,7 +2374,7 @@ fn test_inline_diagnostics() {
     var out: u8[>..] = [];
     let text = "abcdefghijx\nZ";
     var primary = [hx::point(0)];
-    var opts = tui::Options { scrolloff: 0, line_numbers: false, .. };
+    var opts = tui::Options { scrolloff: 0, gutters: "", .. };
     opts.diagnostics.min_diagnostic_width = 7;
     opts.diagnostics.other_lines = 2;
     opts.max_wrap = 0;
@@ -2467,21 +2467,21 @@ fn test_display_options() {
     var view = tui::Viewport {};
     let primary = [hx::point(0)];
     let text = "a\tb   c\n        d";
-    assert(tui::view_option(opts, data, tui::Setting.GuttersLayout, tui::Access.Set, "['diff', 'diagnostics', 'code-action-hint']", out));
+    assert(tui::view_option(opts, data, tui::Setting.GuttersLayout, tui::Access.Set { "['diff', 'diagnostics', 'code-action-hint']" }));
     assert(tui::gutter_width(200, false, 40, opts) == 3);
-    assert(!tui::view_option(opts, data, tui::Setting.GuttersLayout, tui::Access.Set, "['unsupported']", out));
-    assert(tui::view_option(opts, data, tui::Setting.Rulers, tui::Access.Set, "[5, 12]", out));
-    assert(tui::view_option(opts, data, tui::Setting.Rulers, tui::Access.Get, "", out) && out == "[5, 12]");
-    assert(!tui::view_option(opts, data, tui::Setting.Rulers, tui::Access.Set, "[4, -2]", out));
-    assert(tui::view_option(opts, layout, tui::Setting.WhitespaceRender, tui::Access.Set, "all", out));
-    assert(tui::view_option(opts, layout, tui::Setting.WhitespaceRenderOne { 0 }, tui::Access.Set, "none", out));
-    assert(tui::view_option(opts, layout, tui::Setting.WhitespaceCharacter { 5 }, tui::Access.Set, "界", out));
-    assert(tui::view_option(opts, layout, tui::Setting.WhitespaceCharacter { 5 }, tui::Access.Set, "·", out));
-    assert(tui::view_option(opts, layout, tui::Setting.WhitespaceCharacter { 4 }, tui::Access.Set, "$", out));
-    assert(!tui::view_option(opts, layout, tui::Setting.WhitespaceCharacter { 5 }, tui::Access.Set, "é", out));
-    assert(tui::view_option(opts, layout, tui::Setting.WhitespaceRenderOne { 1 }, tui::Access.Set, "all", out));
-    assert(tui::view_option(opts, layout, tui::Setting.IndentGuidesCharacter, tui::Access.Set, ":", out));
-    assert(tui::view_option(opts, layout, tui::Setting.IndentGuidesSkipLevels, tui::Access.Set, "1", out));
+    assert(!tui::view_option(opts, data, tui::Setting.GuttersLayout, tui::Access.Set { "['unsupported']" }));
+    assert(tui::view_option(opts, data, tui::Setting.Rulers, tui::Access.Set { "[5, 12]" }));
+    assert(tui::view_option(opts, data, tui::Setting.Rulers, tui::Access.Get { out }) && out == "[5, 12]");
+    assert(!tui::view_option(opts, data, tui::Setting.Rulers, tui::Access.Set { "[4, -2]" }));
+    assert(tui::view_option(opts, layout, tui::Setting.WhitespaceRender, tui::Access.Set { "all" }));
+    assert(tui::view_option(opts, layout, tui::Setting.WhitespaceRenderOne { 0 }, tui::Access.Set { "none" }));
+    assert(tui::view_option(opts, layout, tui::Setting.WhitespaceCharacter { 5 }, tui::Access.Set { "界" }));
+    assert(tui::view_option(opts, layout, tui::Setting.WhitespaceCharacter { 5 }, tui::Access.Set { "·" }));
+    assert(tui::view_option(opts, layout, tui::Setting.WhitespaceCharacter { 4 }, tui::Access.Set { "$" }));
+    assert(!tui::view_option(opts, layout, tui::Setting.WhitespaceCharacter { 5 }, tui::Access.Set { "é" }));
+    assert(tui::view_option(opts, layout, tui::Setting.WhitespaceRenderOne { 1 }, tui::Access.Set { "all" }));
+    assert(tui::view_option(opts, layout, tui::Setting.IndentGuidesCharacter, tui::Access.Set { ":" }));
+    assert(tui::view_option(opts, layout, tui::Setting.IndentGuidesSkipLevels, tui::Access.Set { "1" }));
     opts.indent_guides = true;
     opts.code_action_hint = true;
     tui::begin_frame(f, 50, 12, "default");
@@ -2496,7 +2496,7 @@ fn test_display_options() {
     assert(tui::cell_at(f, 7, 5).style == ruler);
     assert(tui::cell_at(f, 14, 5).style == ruler);
     for marker in ["界", "́"] {
-        assert(tui::view_option(opts, layout, tui::Setting.IndentGuidesCharacter, tui::Access.Set, marker, out));
+        assert(tui::view_option(opts, layout, tui::Setting.IndentGuidesCharacter, tui::Access.Set { marker }));
         tui::begin_frame(f, 50, 12, "default");
         tui::draw_view(f, f.bounds, view, text, primary, 0, "a", editor::Mode.Normal, false, true, opts);
         if marker == "界" {
@@ -2505,10 +2505,10 @@ fn test_display_options() {
             assert(tui::cell_at(f, 7, 1).glyph == 32 && tui::cell_at(f, 8, 1).width == 1);
         }
     }
-    assert(tui::view_option(opts, data, tui::Setting.GuttersLayout, tui::Access.Set, "[]", out));
+    assert(tui::view_option(opts, data, tui::Setting.GuttersLayout, tui::Access.Set { "[]" }));
     assert(tui::gutter_width(200, false, 40, opts) == 0);
-    assert(tui::view_option(opts, data, tui::Setting.SoftWrapWrapIndicator, tui::Access.Set, "→", out));
-    assert(tui::view_option(opts, layout, tui::Setting.SoftWrapWrapAtTextWidth, tui::Access.Set, "true", out));
+    assert(tui::view_option(opts, data, tui::Setting.SoftWrapWrapIndicator, tui::Access.Set { "→" }));
+    assert(tui::view_option(opts, layout, tui::Setting.SoftWrapWrapAtTextWidth, tui::Access.Set { "true" }));
     opts.soft_wrap = true;
     opts.text_width = 12;
     tui::begin_frame(f, 50, 12, "default");
@@ -2737,7 +2737,7 @@ fn test_disjoint_views() {
         text.append(if i%2 == 0 { "\r\n" } else { "\n" });
     }
     var frame = tui::Frame {};
-    var opts = tui::Options { line_numbers: false, language: tui::GOOSE_LANGUAGE, revision: 1500, .. };
+    var opts = tui::Options { gutters: "", language: tui::GOOSE_LANGUAGE, revision: 1500, .. };
     hx::index_lines(text, opts.revision);
     var view = tui::Viewport {};
     var first = [hx::point(2)];
@@ -2834,9 +2834,9 @@ fn test_protocol() {
     out.clear();
     tui::ansi_style(out, style);
     assert(out == "\x1b[4m\x1b[91;48;5;196m");
-    assert(tui::view_option(v, layout, tui::Setting.TrueColor, tui::Access.Set, "true", out));
-    assert(tui::view_option(v, layout, tui::Setting.Undercurl, tui::Access.Set, "true", out));
-    assert(!tui::view_option(v, layout, tui::Setting.KittyKeyboardProtocol, tui::Access.Set, "unknown", out));
+    assert(tui::view_option(v, layout, tui::Setting.TrueColor, tui::Access.Set { "true" }));
+    assert(tui::view_option(v, layout, tui::Setting.Undercurl, tui::Access.Set { "true" }));
+    assert(!tui::view_option(v, layout, tui::Setting.KittyKeyboardProtocol, tui::Access.Set { "unknown" }));
     tui::terminal_options(v);
     assert(tui::true_color() && tui::extended_underlines());
     tui::begin_frame(f, 8, 2, theme);
@@ -2895,7 +2895,7 @@ fn test_protocol() {
     out.clear();
     tui::end_frame(f, out);
     assert(find(out, "\x1b[<u") >= 0 && find(out, "\x1b]11;#") >= 0);
-    assert(tui::view_option(v, layout, tui::Setting.KittyKeyboardProtocol, tui::Access.Set, "enabled", out));
+    assert(tui::view_option(v, layout, tui::Setting.KittyKeyboardProtocol, tui::Access.Set { "enabled" }));
     tui::terminal_options(v);
     out.clear();
     tui::update_protocol(out, f.base.bg);
@@ -2933,11 +2933,11 @@ fn test_lsp_popups() {
     var f = tui::Frame {};
     var opts = tui::Options {};
     var out: u8[>..] = [];
-    assert(!tui::view_option(opts, layout, tui::Setting.PopupBorder, tui::Access.Set, "rounded", out));
-    assert(tui::view_option(opts, layout, tui::Setting.PopupBorder, tui::Access.Get, "", out) && out == "none");
+    assert(!tui::view_option(opts, layout, tui::Setting.PopupBorder, tui::Access.Set { "rounded" }));
+    assert(tui::view_option(opts, layout, tui::Setting.PopupBorder, tui::Access.Get { out }) && out == "none");
     out.clear();
     for mode in ["none", "all", "menu", "popup"] {
-        assert(tui::view_option(opts, layout, tui::Setting.PopupBorder, tui::Access.Set, mode, out));
+        assert(tui::view_option(opts, layout, tui::Setting.PopupBorder, tui::Access.Set { mode }));
         tui::terminal_options(opts);
         let popup = mode == "all" || mode == "popup";
         let menu = mode == "all" || mode == "menu";
@@ -3016,7 +3016,7 @@ fn test_lsp_popups() {
         assert(find(out, "calculate(a, b)") >= 0 && find(out, "two") >= 0);
         out.clear();
     }
-    assert(tui::view_option(opts, layout, tui::Setting.PopupBorder, tui::Access.Set, "none", out));
+    assert(tui::view_option(opts, layout, tui::Setting.PopupBorder, tui::Access.Set { "none" }));
     tui::terminal_options(opts);
     tui::begin_frame(f, 30, 10, "default");
     tui::set_cursor(f, 0, 0, tui::CursorShape.Bar);
@@ -3135,15 +3135,15 @@ fn test_bufferline() {
     docs[1].active = false;
     docs[2].branch.pending = true;
     tui::begin_frame(f, 90, 10, "default");
-    assert(tui::view_option(opts, layout, tui::Setting.Bufferline, tui::Access.Get, "", out) && out == "never");
+    assert(tui::view_option(opts, layout, tui::Setting.Bufferline, tui::Access.Get { out }) && out == "never");
     out.clear();
     assert(tui::bufferline(f, docs, 2, opts.bufferline) == tui::screen(90, 10));
-    assert(tui::view_option(opts, layout, tui::Setting.Bufferline, tui::Access.Set, "multiple", out));
+    assert(tui::view_option(opts, layout, tui::Setting.Bufferline, tui::Access.Set { "multiple" }));
     assert(tui::bufferline(f, docs[..2], 0, opts.bufferline) == tui::screen(90, 10));
     assert(tui::bufferline(f, docs, 2, opts.bufferline) == tui::rect(0, 1, 90, 8));
     tui::snapshot(f, tui::rect(0, 0, 90, 1), out);
     assert(starts_with(out, " abc.goose  [scratch][+] "));
-    assert(tui::view_option(opts, layout, tui::Setting.Bufferline, tui::Access.Set, "always", out));
+    assert(tui::view_option(opts, layout, tui::Setting.Bufferline, tui::Access.Set { "always" }));
     assert(tui::bufferline(f, docs[..2], 0, opts.bufferline) == tui::rect(0, 1, 90, 8));
 }
 
@@ -3151,7 +3151,7 @@ fn test_completion_preview() {
     var f = tui::Frame {};
     var vp = tui::Viewport {};
     let original = vp;
-    let opts = tui::Options { scrolloff: 0, line_numbers: false, revision: 602, .. };
+    let opts = tui::Options { scrolloff: 0, gutters: "", revision: 602, .. };
     let text = "prin\nx = p\n";
     let ranges = [hx::point(4), hx::point(10)];
     let edits = [svc::Edit { start: 0, end: 4, a: 0, b: 7 }, svc::Edit { start: 9, end: 10, a: 0, b: 7 }];

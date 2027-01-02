@@ -12,7 +12,6 @@ import core.search.matcher;
 import core.search.program;
 import view.encoding;
 import stdx.path;
-import term.settings;
 
 const GLOBAL = 1;
 const EXCLUDE = 2;
@@ -34,18 +33,6 @@ struct Options {
     flatten: bool = false,
     all_files: bool = false,
     helix_ignore: bool = true,
-}
-
-fn options(c: const editor::Config&, explorer: bool) -> Options {
-    if explorer {
-        return Options { hidden: c.explorer_hidden, follow: c.explorer_follow_symlinks,
-                         dedup: false, parents: c.explorer_parents, ignore: c.explorer_ignore,
-                         git_ignore: c.explorer_git_ignore, git_global: c.explorer_git_global,
-                         git_exclude: c.explorer_git_exclude, depth: 1, explorer: true, flatten: c.explorer_flatten_dirs, .. };
-    }
-    Options { hidden: c.hidden, follow: c.follow_symlinks, dedup: c.deduplicate_links,
-              parents: c.parents, ignore: c.ignore, git_ignore: c.git_ignore, git_global: c.git_global,
-              git_exclude: c.git_exclude, depth: c.max_depth, explorer: false, flatten: false, .. }
 }
 
 struct Rule {

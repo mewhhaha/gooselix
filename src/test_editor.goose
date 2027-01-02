@@ -506,7 +506,7 @@ fn picker_start_tests() {
     var e = editor::Editor { config: config, history: history, registers: registers, .. };
     editor::init(e);
     editor::switch(e, editor::new_buffer(e, "", ""));
-    e.config.max_depth = 0;
+    e.config.files.depth = 0;
     e.headless = true;
     editor::open_picker(e, keys::Picker.Files { keys::Root.Buffer });
     assert(e.error && e.status == "Current buffer has no parent, opening file picker in current working directory");

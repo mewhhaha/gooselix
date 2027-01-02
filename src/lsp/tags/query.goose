@@ -14,7 +14,7 @@ var syntax_options = walk::Options { ignore: true, git_ignore: true, .. };
 var syntax_smart_case = true;
 
 fn syntax_settings(settings: const editor::Config&) {
-    syntax_options = walk::options(settings, false);
+    syntax_options = settings.files;
     syntax_options.all_files = true;
     syntax_smart_case = settings.smart_case;
 }

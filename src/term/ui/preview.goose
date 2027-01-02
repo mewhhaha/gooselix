@@ -213,7 +213,7 @@ fn load_preview(file: const u8[:], out: u8[>..]&, line: i64 = 0) -> i64 {
 }
 
 fn load_preview(file: const u8[:], out: u8[>..]&, line: i64, cfg: const editor::Config&) -> i64 {
-    cached_preview(file, out, line, walk::options(cfg, true))
+    cached_preview(file, out, line, cfg.explorer)
 }
 
 // Disk previews are debounced and loaded off the editor loop. A cache
@@ -231,7 +231,7 @@ fn request_preview(file: const u8[:], out: u8[>..]&, line: i64, cfg: const edito
     let id = syntax::detect(file, "");
     let setting = if id < 0 { -1 } else { syntax::language(id).rainbow_brackets };
     let rainbow = if setting < 0 { cfg.view.rainbow_brackets } else { setting == 1 };
-    var request = PreviewRequest { line: line, language: id, options: walk::options(cfg, true),
+    var request = PreviewRequest { line: line, language: id, options: cfg.explorer,
                                    syntax: cfg.view.syntax, rainbow: rainbow, generation: ts::generation, .. };
     request.file.append(file);
     if (preview_job.due >= 0 || (preview_job.child > 0 && !preview_job.cancelled)) &&
