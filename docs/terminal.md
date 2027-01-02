@@ -485,9 +485,10 @@ Without a grammar, a complete language ID
 or alias at the start of the label can still select lexical highlighting.
 
 The renderer caches signature help separately so scrolling through it
-can reuse the completion documentation. Each cache retains up to 4 MiB
-of content, styles and line breaks. Theme, syntax and color settings
-invalidate the cached content. A resize reflows it.
+can reuse the completion documentation. Hover and completion
+documentation keep the last page with its styles and line breaks, whatever
+its size. Signature help keeps up to 4 MiB. Theme, syntax and color
+settings invalidate the cached content. A resize reflows it.
 The `editor.popup-border` choices are `"none"`, `"all"`, `"menu"`, and
 `"popup"`. As in Helix, a popup in an area of up to three rows or columns
 has no border.
