@@ -1,4 +1,5 @@
 // Compare the runtime TOML reader to the Python-generated Rust data port.
+import stdx.bundle;
 import std;
 import os;
 import loader.toml_value;
@@ -8,7 +9,7 @@ import core.syntax;
 import core.syntax.languages;
 import core.syntax.config;
 
-let SOURCE = embed_file("../languages.toml");
+var source: u8[>..] = [];
 
 fn test_language_layers() {
     var t = toml::Tree {};
@@ -97,7 +98,7 @@ fn detection_cases(runtime: bool) {
         var p = syntax::Profiles {};
         var t = toml::Tree {};
         var err: u8[>..] = [];
-        if runtime { assert(langconfig::add(t,SOURCE,err)); }
+        if runtime { assert(langconfig::add(t,source,err)); }
         if starts_with(data,"c") {
             let config,_,present = split_once(data[1..],0);
             assert(present && langconfig::add(t,config,err));
@@ -121,6 +122,7 @@ fn detection_cases(runtime: bool) {
 }
 
 fn main() {
+    assert(bundle::read("languages.toml",source));
     if arg_count() > 1 {
         var mode: u8[>..] = [];
         arg(1,mode);
@@ -131,7 +133,7 @@ fn main() {
     test_service_options();
     var p = syntax::Profiles {};
     var err: u8[>..] = [];
-    assert(syntax::load_profiles(p,SOURCE,err));
+    assert(syntax::load_profiles(p,source,err));
     syntax::install_profiles(p);
     assert(syntax::language_count() == syntax::LANGUAGES.len);
     for expected,i in syntax::LANGUAGES {

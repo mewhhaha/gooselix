@@ -4,7 +4,7 @@
 // and are intentionally not treated as global token rules.
 namespace captures;
 import std;
-import core.syntax.query_sources;
+import core.syntax.query;
 
 struct Rule {
     language: i64,
@@ -14,24 +14,16 @@ struct Rule {
     next: i64,
 }
 
-struct Index {
-    loaded: bool[SOURCE_COUNT] = [false; SOURCE_COUNT],
+struct Language { name: u8[..255] = "", known: bool = false }
+
+root struct Index {
+    languages: Language[>..] = [],
     buckets: i32[4096] = [0; 4096],
     rules: Rule[>..] = [],
 }
 
-fn language_index(name: const u8[:]) -> i64 {
-    var lo = 0;
-    var hi = SOURCES.len;
-    while lo < hi {
-        let mid = (lo + hi) / 2;
-        let cmp = compare(SOURCES[mid].language,name);
-        if cmp < 0 { lo = mid + 1; }
-        else if cmp > 0 { hi = mid; }
-        else { return mid; }
-    }
-    -1
-}
+// What the editor has collected so far.
+var words = Index {};
 
 fn bucket(language: i64, word: const u8[:]) -> i64 {
     var h = language;
@@ -126,7 +118,7 @@ fn named_token(index: Index&, language: i64, node: const u8[:], name: const u8[:
     else if node == "true" || node == "false" || node == "null" ||
             node == "none" || node == "nil" || node == "self" || node == "this" ||
             node == "crate" || node == "super" || node == "undefined" {
-        if SOURCES[language].language == "python" {
+        if index.languages[language].name == "python" {
             if node == "true" { add(index,language,"True",name,rank); return; }
             if node == "false" { add(index,language,"False",name,rank); return; }
             if node == "none" { add(index,language,"None",name,rank); return; }
@@ -178,8 +170,8 @@ fn collect(index: Index&, language: i64, source: const u8[:], rank: i64) {
     }
 }
 
-fn parents(source: i64, queue: i64[>..]&, visited: bool[:]) {
-    let text = SOURCES[source].text;
+// Adds the languages that a query inherits from to those to read.
+fn parents(text: const u8[:], queue: const u8[:][>..]&) {
     for line in split(text,'\n') {
         let trimmed = trim(line);
         if trimmed.len == 0 { continue; }
@@ -187,27 +179,31 @@ fn parents(source: i64, queue: i64[>..]&, visited: bool[:]) {
         let directive = trim(trimmed[1..]);
         if starts_with(directive,"inherits:") {
             for parent in split(directive[9..],',') {
-                let id = language_index(trim(parent));
-                if id >= 0 && !visited[id] { visited[id] = true; queue.push(id); }
+                let name = trim(parent);
+                if position(queue,name) < 0 { queue.push(name); }
             }
         }
     }
 }
 
+// The place of a language, or -1 if it has no query.
 fn compile(index: Index&, name: const u8[:]) -> i64 {
-    let id = language_index(name);
-    if id >= 0 && !index.loaded[id] {
-        var visited: bool[SOURCE_COUNT] = [false; SOURCE_COUNT];
-        visited[id] = true;
-        var queue: i64[>..] = [id];
-        var i = 0;
-        while i < queue.len {
-            let source = queue[i];
-            parents(source,queue,visited);
-            collect(index,id,SOURCES[source].text,if id == source { 8 } else { 0 });
-            i += 1;
+    for &language,i in index.languages { if language.name == name { return if language.known { i } else { -1 }; } }
+    if !ts::query_directory(name) { return -1; }
+    let id = index.languages.len;
+    let language .= index.languages.push(Language {});
+    language.name.append(name);
+    var text: u8[>..] = [];
+    var queue: const u8[:][>..] = [name];
+    var i = 0;
+    while i < queue.len {
+        let start = text.len;
+        if ts::bundled_query(queue[i],"highlights",text) {
+            if i == 0 { language.known = true; }
+            parents(text[start..],queue);
+            collect(index,id,text[start..],if i == 0 { 8 } else { 0 });
         }
-        index.loaded[id] = true;
+        i += 1;
     }
-    id
+    if language.known { id } else { -1 }
 }

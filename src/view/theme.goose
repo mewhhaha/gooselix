@@ -18,7 +18,7 @@ import loader.toml_error;
 import loader.toml_tree;
 import loader.toml_value;
 import loader.runtime;
-import view.theme_data;
+import stdx.bundle;
 
 struct ThemeEntry {
     name: u8[..128] = "",
@@ -33,9 +33,19 @@ struct Theme {
     entries: ThemeEntry[>..] = [],
 }
 
-fn theme_index(name: const u8[:]) -> i64 {
-    for source, i in THEME_SOURCES { if source.name == name { return i; } }
-    -1
+fn bundled_theme(name: const u8[:], out: u8[>..]&) -> bool {
+    if name == "default" { return bundle::read("theme.toml",out); }
+    if name == "base16_default" { return bundle::read("base16_theme.toml",out); }
+    var file: u8[>..] = [];
+    format(file,"runtime/themes/",name,".toml");
+    bundle::read(file,out)
+}
+
+fn bundled_themes() -> const u8[:][>..] {
+    var names = bundle::names("runtime/themes/",".toml");
+    names.push("default");
+    names.push("base16_default");
+    return names;
 }
 
 struct ThemeDirectory { path: u8[..4096] = "" }
@@ -63,7 +73,7 @@ fn valid_theme(name: const u8[:]) -> bool {
 }
 
 fn has_theme(name: const u8[:]) -> bool {
-    if theme_index(name) >= 0 { return true; }
+    if position(bundled_themes(),name) >= 0 { return true; }
     var theme = Theme {};
     load_theme(theme,name)
 }
@@ -71,7 +81,7 @@ fn has_theme(name: const u8[:]) -> bool {
 fn theme_names(out: u8[>..]&) {
     var names = disk::DirectoryNames {};
     let room = unix::document_limit() - out.len;
-    for source in THEME_SOURCES { let _ = disk::remember_name(names,source.name,room); }
+    for name in bundled_themes() { let _ = disk::remember_name(names,name,room); }
     var dirs: ThemeDirectory[>..] = [];
     theme_directories(dirs);
     fn offer(file: const u8[:]) -> bool {
@@ -276,13 +286,8 @@ fn find_theme(name: const u8[:], dirs: const ThemeDirectory[:], origins: ThemeOr
             origins.push(origin);
             return read_theme(file,text,err);
         }
-        let index = theme_index(name);
-        if index >= 0 && visited(origins,name,-1) { cycle = true; }
-        else if index >= 0 {
-            origins.push(origin);
-            text.append(THEME_SOURCES[index].toml);
-            return true;
-        }
+        if visited(origins,name,-1) { cycle = true; }
+        else if bundled_theme(name,text) { origins.push(origin); return true; }
     }
     format(err,if cycle { "Cycle found in inheriting: " } else { "File not found for: " },name);
     false
@@ -297,7 +302,7 @@ fn theme_layers(t: toml::Tree&, name: const u8[:], src: const u8[:], provided: b
     loop {
         var text: u8[>..] = [];
         if provided && layers.len == 0 { text.append(src); }
-        else if key == "default" || key == "base16_default" { text.append(THEME_SOURCES[theme_index(key)].toml); }
+        else if key == "default" || key == "base16_default" { let _ = bundled_theme(key,text); }
         else if !find_theme(key,dirs,origins,text,err) { return false; }
         let root = toml::document(t,text);
         if root < 0 { toml::explain_fault(t,text,err); return false; }

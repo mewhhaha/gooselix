@@ -18,11 +18,10 @@ import view.workspace;
 import view.register;
 import term.args;
 import term.picker;
+import stdx.bundle;
 import term.commands.windows;
 import term.commands.options;
 import term.commands.movement;
-
-let TUTOR: const u8[:] = embed_file("../../../runtime/tutor");
 
 // Both --tutor and :tutor open the first runtime copy like an ordinary
 // document. Preserve its encoding, language, selection and any unsaved
@@ -30,7 +29,9 @@ let TUTOR: const u8[:] = embed_file("../../../runtime/tutor");
 fn open_tutor(e: Editor&, reason: u8[>..]&) -> bool {
     var file: u8[>..] = [];
     if !runtime::locate("tutor",file) {
-        let id = new_buffer(e,"",TUTOR);
+        var text: u8[>..] = [];
+        let _ = bundle::read("runtime/tutor",text);
+        let id = new_buffer(e,"",text);
         if id < 0 { return false; }
         switch(e,id);
         return true;

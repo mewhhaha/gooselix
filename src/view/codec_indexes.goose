@@ -2,9 +2,7 @@
 // WHATWG indexes. See LICENSE-encoding_rs.
 namespace encoding;
 
-// Dense decoder arrays use a 16-bit scalar, or 24 bits for Big5.
-// Sorted encoder records contain a scalar and two wire bytes.
-let MULTIBYTE: const u8[:] = embed_file("whatwg.bin");
+// The ranges of each encoding in whatwg.bin.
 struct CodecIndex { forward:i64, size:i64, reverse:i64, count:i64, width:i64 }
 
 const BIG5 = 0;

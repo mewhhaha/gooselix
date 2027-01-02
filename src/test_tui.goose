@@ -1,4 +1,5 @@
 import os;
+import stdx.bundle;
 import core.syntax;
 import loader.walk;
 import tui.queries;
@@ -404,11 +405,11 @@ fn test_themes() {
     assert(theme.name == "custom");
     assert(tui::load_theme(theme, "base16_default"));
     assert(tui::get_style(theme,"keyword").fg == tui::INDEXED + 5);
-    for source in tui::THEME_SOURCES {
-        assert(tui::load_theme(theme, source.name));
-        assert(theme.name == source.name && theme.rainbow_length > 0);
+    for name in tui::bundled_themes() {
+        assert(tui::load_theme(theme, name));
+        assert(theme.name == name && theme.rainbow_length > 0);
         assert(theme.entries.len > 10);
-        assert(find(names,source.name) >= 0);
+        assert(find(names,name) >= 0);
     }
 }
 
@@ -1357,7 +1358,8 @@ fn test_queries() {
     assert(captures::scope(idx,js,"return") == "keyword.control.return");
     let go = captures::compile(idx,"go");
     assert(captures::scope(idx,go,"uint64") == "type.builtin");
-    for src, i in captures::SOURCES { assert(captures::compile(idx,src.language) == i); }
+    for name in bundle::names("runtime/queries/","/highlights.scm") { assert(captures::compile(idx,name) >= 0); }
+    assert(captures::compile(idx,"no such language") == -1 && captures::compile(idx,"no such language") == -1);
     assert(idx.rules.len > 5000);
     print("Literal captures: ",idx.rules.len);
 }
@@ -2773,12 +2775,12 @@ fn dump_themes() {
     let none: tui::ThemeDirectory[0] = [];
     var warnings: u8[>..] = [];
     var err: u8[>..] = [];
-    for source in tui::THEME_SOURCES {
-        assert(tui::resolve_theme(theme,source.name,"",false,none,warnings,err));
+    for name in tui::bundled_themes() {
+        assert(tui::resolve_theme(theme,name,"",false,none,warnings,err));
         assert(warnings.len == 0);
         for &entry in theme.entries {
             let style = entry.style;
-            print(source.name,"|",entry.name,"|",style.fg,"|",style.bg,"|",
+            print(name,"|",entry.name,"|",style.fg,"|",style.bg,"|",
                   style.underline_color,"|",style.underline,"|",style.add);
         }
     }

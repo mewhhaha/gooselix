@@ -1,4 +1,5 @@
 import os;
+import stdx.bundle;
 import json;
 import lsp.jsonrpc;
 import loader.grammar_build;
@@ -66,7 +67,8 @@ fn main() {
     }
     var plan = grammar::Plan {};
     var tree = toml::Tree {};
-    assert(toml::document(tree,grammar::DEFAULTS) == 0);
+    var defaults: u8[>..] = [];
+    assert(bundle::read("languages.toml",defaults) && toml::document(tree,defaults) == 0);
     assert(grammar::configure(plan,tree));
     assert(plan.grammars.len == 303);
     assert(!grammar::selected(plan,"wren",""));

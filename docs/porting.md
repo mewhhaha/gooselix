@@ -192,11 +192,9 @@ From this checkout, with a matching read-only Helix source at `../helix`, run
 python3 scripts/port_tables.py ../helix
 python3 scripts/port_protocol.py ../helix
 python3 scripts/core_cases.py ../helix
-python3 scripts/import_highlights.py
-python3 scripts/import_themes.py
 ```
 
-The first command reads the source registries and `languages.toml`. Copy modified theme and query assets into `runtime` before rebuilding the indexes. `scripts/core_unicode.py` and `scripts/core_regex.py` separately regenerate Unicode data and require upstream data or a local cache.
+The first command reads the source registries and `languages.toml`. Copy modified theme and query assets into `runtime`. The next build picks them up. `scripts/core_unicode.py` and `scripts/core_regex.py` separately regenerate Unicode data and require upstream data or a local cache.
 
 The [encoding converter](../scripts/port_encodings.py) reads the labels, single-byte tables and multibyte WHATWG indexes from the `encoding_rs` crate. It verifies the archive against the Helix lockfile before writing Goose tables. A default Cargo cache after building the fork supplies the input.
 

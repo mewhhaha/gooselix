@@ -5,8 +5,14 @@ namespace encoding;
 import std;
 import platform.linux;
 import core.chars;
+import stdx.bundle;
 import view.codec_indexes;
 import view.transcode;
+
+// Dense decoder arrays use a 16-bit scalar, or 24 bits for Big5.
+// Sorted encoder records contain a scalar and two wire bytes. The first
+// index_char reads them.
+var multibyte: u8[>..] = [];
 
 fn codec(name: const u8[:]) -> i64 {
     if name == "Big5" { return BIG5; }
@@ -19,9 +25,10 @@ fn codec(name: const u8[:]) -> i64 {
 }
 
 fn index_char(offset: i64, width: i64) -> i64 {
-    let a: i64 = MULTIBYTE[offset];
-    let b: i64 = MULTIBYTE[offset+1];
-    let c: i64 = if width == 3 { MULTIBYTE[offset+2] } else { 0 };
+    if multibyte.len == 0 { let _ = bundle::read("src/view/whatwg.bin",multibyte); }
+    let a: i64 = multibyte[offset];
+    let b: i64 = multibyte[offset+1];
+    let c: i64 = if width == 3 { multibyte[offset+2] } else { 0 };
     return a+(b<<8)+(c<<16);
 }
 
@@ -53,8 +60,8 @@ fn pair_index(id: i64, ch: i64) -> i64 {
 }
 
 fn write_pair(out: u8[>..]&, at: i64) {
-    out.push(MULTIBYTE[at]);
-    out.push(MULTIBYTE[at+1]);
+    out.push(multibyte[at]);
+    out.push(multibyte[at+1]);
 }
 
 // The GB18030 range index advances both columns by one between rows.

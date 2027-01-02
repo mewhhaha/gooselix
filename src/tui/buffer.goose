@@ -8,7 +8,6 @@ import view.graphics;
 import tui.backend.protocol;
 import term.ui.cursor_graphics;
 import view.theme;
-import tui.queries;
 import term.ui.picker.table;
 
 struct TextLine { start: i64, end: i64, width: i64 = 0 }
@@ -274,7 +273,6 @@ root struct Frame {
     protocol_epoch: i64 = -1,
     background: Style = Style {},
     base: Style = Style {},
-    queries: captures::Index = captures::Index {},
     syntax_spans: Highlight[>..] = [],
     syntax_generation: i64 = -1,
     native_cache: HighlightCache = HighlightCache {},

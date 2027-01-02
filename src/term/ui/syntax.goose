@@ -351,7 +351,7 @@ fn lex_line(f: Frame&, text: const u8[:], start: i64, end: i64, lex: const Lexer
                 let after = next_nonspace(text,p,end);
                 let next: i64 = if after < end { text[after] } else { -1 };
                 let prev: i64 = if token > start { text[token - 1] } else { -1 };
-                let scope = word_scope(f.queries,lex,state,word,text[before_start..before_end],next,prev);
+                let scope = word_scope(captures::words,lex,state,word,text[before_start..before_end],next,prev);
                 token_style(f,token,p,scope);
             }
             before_start = token;
@@ -369,7 +369,7 @@ fn lex_line(f: Frame&, text: const u8[:], start: i64, end: i64, lex: const Lexer
                 format(rainbow,"rainbow.",state.bracket_depth % f.theme.rainbow_length);
                 token_style(f,token,p,rainbow);
             } else {
-                let scope = captures::scope(f.queries,lex.query,text[token..p]);
+                let scope = captures::scope(captures::words,lex.query,text[token..p]);
                 if scope.len != 0 { token_style(f,token,p,scope); }
                 else if open || close { token_style(f,token,p,"punctuation.bracket"); }
                 else if c == ',' || c == '.' || c == ';' || c == ':' { token_style(f,token,p,"punctuation.delimiter"); }
@@ -603,7 +603,7 @@ fn highlight_document(f: Frame&, path: const u8[:], text: const u8[:], first: i6
                       display_start: i64 = -1, remember: bool = true, pane: bool = false) {
     if !opts.syntax || first >= past || first >= text.len { return; }
     ensure_syntax_generation(f);
-    let lex = lexer(f.queries,path,text,opts.language,opts.rainbow_brackets);
+    let lex = lexer(captures::words,path,text,opts.language,opts.rainbow_brackets);
     let show_from = max(first,display_start);
     if remember && cached_highlights(f.native_cache,opts.revision,lex.id,show_from,past,
                          opts.rainbow_brackets,f.syntax_spans) { return; }
@@ -670,7 +670,7 @@ fn highlight_rows(f: Frame&, path: const u8[:], text: const u8[:],
         return;
     }
     ensure_syntax_generation(f);
-    let lex = lexer(f.queries,path,text,opts.language,opts.rainbow_brackets);
+    let lex = lexer(captures::words,path,text,opts.language,opts.rainbow_brackets);
     let save = f.inlays.len == 0 && !wraps(vp.width,opts) && opts.revision >= 0;
     let left = vp.left/1024*1024;
     if save && cached_highlights(f.native_cache,opts.revision,lex.id,first,past,
@@ -708,7 +708,7 @@ fn highlight_rows(f: Frame&, path: const u8[:], text: const u8[:],
 fn highlight_preview(f: Frame&, path: const u8[:], text: const u8[:],
                      rows: const VisualLine[:], opts: const Options&) {
     if !opts.syntax || rows.len == 0 { return; }
-    let lex = lexer(f.queries,path,text,opts.language,opts.rainbow_brackets);
+    let lex = lexer(captures::words,path,text,opts.language,opts.rainbow_brackets);
     if !has_colors(lex.id) { return; }
     var state = LexicalState {};
     let start = rows[0].line_start;

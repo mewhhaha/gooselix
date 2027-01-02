@@ -28,9 +28,17 @@ LINK_FLAGS = --backend $(BACKEND) --host $(BUILD)/host.wasm $(if $(TARGET_CPU),-
 # 7 seconds instead of 1. Test programs do without it.
 EDITOR_FLAGS = $(LINK_FLAGS) --whole-program
 SRC := $(BUILD)/host-src/entry.goose $(shell find src -name '*.goose' ! -name 'test_*.goose') \
-       theme.toml base16_theme.toml $(wildcard runtime/themes/*.toml) languages.toml \
-       $(wildcard runtime/queries/*/*.scm src/tree_sitter/cc/*.txt) \
-       runtime/tutor src/view/whatwg.bin src/view/chardetng.bin src/tui/goose_highlights.scm src/term/usage.txt Makefile
+       $(wildcard src/tree_sitter/cc/*.txt) src/view/chardetng.bin src/term/usage.txt Makefile
+# Files that the program reads from its own executable. See src/stdx/bundle.goose.
+BUNDLE := theme.toml base16_theme.toml languages.toml runtime/tutor src/view/whatwg.bin src/tui/goose_highlights.scm \
+          $(wildcard runtime/themes/*.toml runtime/queries/*/*.scm)
+PARTS := $(BUILD)/host.wasm scripts/bundle.sh $(BUNDLE)
+# Links the first prerequisite with the flags in $(1).
+define link
+	$(WTIME_AOT) $< $(1) -o "$@.tmp"
+	@scripts/bundle.sh "$@.tmp" $(BUNDLE)
+	mv "$@.tmp" "$@"
+endef
 # The start of the function that goosew adds for such results.
 PREFIX_LOOKUP := \x02\x40\x03\x40\x23\x0b\x21\x02\x03\x40\x20\x02\x50\x0d\x02\x20\x02\x29\x03\x18
 UNITS := platform encoding transaction history snapshot languages core core_lines core_command_line core_fuzzy core_loader core_syntax \
@@ -66,9 +74,8 @@ $(BUILD)/gooselix.wasm: src/main.goose $(SRC) | $(BUILD)
 	@! LC_ALL=C grep -aqP '$(PREFIX_LOOKUP)' $@ || { echo "A function returns a new T[>..] among other results, which slows down" \
 		"every memory access. See \"Results that slow down the program\" in docs/porting.md." >&2; exit 1; }
 
-$(BUILD)/gooselix: $(BUILD)/gooselix.wasm $(BUILD)/host.wasm
-	$(WTIME_AOT) $< $(EDITOR_FLAGS) -o $@.tmp
-	mv $@.tmp $@
+$(BUILD)/gooselix: $(BUILD)/gooselix.wasm $(PARTS)
+	$(call link,$(EDITOR_FLAGS))
 
 $(BUILD)/hx: $(BUILD)/gooselix
 	ln -sf gooselix $@
@@ -76,8 +83,8 @@ $(BUILD)/hx: $(BUILD)/gooselix
 $(BUILD)/xtask.wasm: src/xtask.goose $(SRC) | $(BUILD)
 	$(GOOSEW) $< $(GOOSE_FLAGS) -o $@
 
-$(BUILD)/xtask: $(BUILD)/xtask.wasm $(BUILD)/host.wasm
-	$(WTIME_AOT) $< $(LINK_FLAGS) -o $@
+$(BUILD)/xtask: $(BUILD)/xtask.wasm $(PARTS)
+	$(call link,$(LINK_FLAGS))
 
 xtask: $(BUILD)/xtask
 	$< $(RUN_FLAGS) $(ARGS)
@@ -88,8 +95,8 @@ docgen: $(BUILD)/xtask
 $(BUILD)/test_%.wasm: src/test_%.goose $(SRC) | $(BUILD)
 	$(GOOSEW) $< $(GOOSE_FLAGS) -o $@
 
-$(BUILD)/test_%: $(BUILD)/test_%.wasm $(BUILD)/host.wasm
-	$(WTIME_AOT) $< $(LINK_FLAGS) -o $@
+$(BUILD)/test_%: $(BUILD)/test_%.wasm $(PARTS)
+	$(call link,$(LINK_FLAGS))
 
 check:
 	$(GOOSEW) src/main.goose --check
@@ -241,22 +248,19 @@ pgo: $(PGO)/hx
 
 $(addsuffix /gooselix,$(VARIANTS)): private TARGET_CPU = native
 
-$(BUILD)/native/gooselix: $(BUILD)/gooselix.wasm $(BUILD)/host.wasm
+$(BUILD)/native/gooselix: $(BUILD)/gooselix.wasm $(PARTS)
 	mkdir -p "$(@D)"
-	$(WTIME_AOT) $< $(EDITOR_FLAGS) -o "$@.tmp"
-	mv "$@.tmp" "$@"
+	$(call link,$(EDITOR_FLAGS))
 
-$(PGO)/instrumented/gooselix: $(BUILD)/gooselix.wasm $(BUILD)/host.wasm
+$(PGO)/instrumented/gooselix: $(BUILD)/gooselix.wasm $(PARTS)
 	mkdir -p "$(@D)"
-	$(WTIME_AOT) $< $(EDITOR_FLAGS) --pgo-gen "$(abspath $(PGO)/session.wtpgo)" -o "$@.tmp"
-	mv "$@.tmp" "$@"
+	$(call link,$(EDITOR_FLAGS) --pgo-gen "$(abspath $(PGO)/session.wtpgo)")
 
 $(PGO)/merged.wtpgo: $(PGO)/instrumented/hx contrib/pgo.py
 	$(PYTHON) -B contrib/pgo.py train "$(PGO)"
 
-$(PGO)/gooselix: $(BUILD)/gooselix.wasm $(BUILD)/host.wasm $(PGO)/merged.wtpgo
-	$(WTIME_AOT) $< $(EDITOR_FLAGS) --pgo-use "$(PGO)/merged.wtpgo" -o "$@.tmp"
-	mv "$@.tmp" "$@"
+$(PGO)/gooselix: $(BUILD)/gooselix.wasm $(PARTS) $(PGO)/merged.wtpgo
+	$(call link,$(EDITOR_FLAGS) --pgo-use "$(PGO)/merged.wtpgo")
 
 $(addsuffix /hx,$(VARIANTS)): %/hx: %/gooselix
 	ln -sf gooselix "$@"

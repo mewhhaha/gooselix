@@ -180,7 +180,7 @@ fn first_character(e: Editor&, waiting: keys::Waiting, ch: i64) -> i64 {
 // Returns true if the register or the command waits for another key.
 fn character_callback(e: Editor&, key: const u8[:]) -> bool {
     let waiting = e.pending;
-    let command = keys::Command.Wait { waiting };
+    let command: keys::Command = keys::Command.Wait { waiting };
     e.pending = keys::Waiting.None;
     match waiting {
         InsertChar => { insert_waited(e,key); return false; },

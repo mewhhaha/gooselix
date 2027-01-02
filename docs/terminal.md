@@ -840,13 +840,14 @@ The editor checks each runtime file independently in the following order.
 3. `$XDG_CONFIG_HOME/helix/runtime`
 4. `HELIX_RUNTIME`
 5. The `runtime` directory beside the installed ELF
-6. Embedded queries
+6. The queries inside the executable
 
 To override just one query, place it at
 `queries/<language>/<kind>.scm`. A present empty file disables the lower
 copy. Each `; inherits:` directive uses the same lookup order for its parents.
-After adding or removing bundled files, run `python3 scripts/import_themes.py`
-and `python3 scripts/import_highlights.py` to refresh the embed lists.
+The build appends the themes, queries, `languages.toml`, the tutor and the tables
+of old encodings to the executable. [bundle](../src/stdx/bundle.goose) reads one
+from there when it is needed, so they cost nothing at start.
 
 The parser and query engine in [src/tree_sitter](../src/tree_sitter) are a
 port of Tree-sitter's C library as pinned by Helix (`tree-house-bindings`
