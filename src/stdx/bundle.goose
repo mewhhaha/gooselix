@@ -5,6 +5,7 @@
 namespace bundle;
 import std;
 import platform.linux;
+import stdx.bytes;
 import stdx.path;
 
 // A line for each file with its name, where it starts and its size, sorted
@@ -42,24 +43,33 @@ fn load_index() {
     assert(append_range(fd, start, end-start, index));
 }
 
-// Where a file is in the executable, or a size of -1.
-fn locate(name: const u8[:]) -> i64, i64 {
+// The name of the file whose line starts at a position, and where it is.
+fn entry(first: i64) -> const u8[:], const u8[:] {
+    let line = index[first..bytes::next(index, first, '\n')];
+    let space = bytes::next(line, 0, ' ');
+    return line[..space], line[min(space+1, line.len)..];
+}
+
+// The start of the first line that does not sort before a name.
+fn lower_line(name: const u8[:]) -> i64 {
     load_index();
     var lo = 0;
     var hi = index.len;
     while lo < hi {
         var first = (lo+hi)/2;
         while first > lo && index[first-1] != '\n' { first--; }
-        let line = index[first..first+position(index[first..], '\n')];
-        let file, place, _ = split_once(line, ' ');
-        let order = compare(file, name);
-        if order == 0 {
-            let start, size, _ = split_once(place, ' ');
-            return number(start), number(size);
-        }
-        if order < 0 { lo = first+line.len+1; } else { hi = first; }
+        let file, place = entry(first);
+        if bytes::compare(file, name) < 0 { lo = first+file.len+place.len+2; } else { hi = first; }
     }
-    return 0, -1;
+    lo
+}
+
+// Where a file is in the executable, or a size of -1.
+fn locate(name: const u8[:]) -> i64, i64 {
+    let file, place = entry(lower_line(name));
+    if file != name { return 0, -1; }
+    let start, size, _ = split_once(place, ' ');
+    return number(start), number(size);
 }
 
 fn number(digits: const u8[:]) -> i64 {
@@ -77,11 +87,13 @@ fn read(name: const u8[:], out: u8[>..]&) -> bool {
 
 // The names that start with folder and end with suffix, without both.
 fn names(folder: const u8[:], suffix: const u8[:]) -> const u8[:][>..] {
-    load_index();
     var out: const u8[:][>..] = [];
-    for line in split(index[..index.len-1], '\n') {
-        let name, _, _ = split_once(line, ' ');
-        if starts_with(name, folder) && ends_with(name, suffix) { out.push(name[folder.len..name.len-suffix.len]); }
+    var at = lower_line(folder);
+    while at < index.len {
+        let name, place = entry(at);
+        if !starts_with(name, folder) { break; }
+        if ends_with(name, suffix) { out.push(name[folder.len..name.len-suffix.len]); }
+        at += name.len+place.len+2;
     }
     out
 }
