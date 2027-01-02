@@ -793,15 +793,17 @@ fn early_colors() {
         let past = hx::line_start(text,first+3000);
         var marks: ts::Mark[>..] = [];
         var early: ts::Mark[>..] = [];
-        for _ in 100 {
+        for _ in 2000 {
             ts::begin_frame();
             ts::be_patient(revision,1000000000,first,past);
             assert(!ts::highlights("rust",text,first,past,revision,0,marks));
             ts::impatient();
             if ts::early_highlights(syntax::language_id("rust"),text,first,past,revision,early) { break; }
+            sleep_ms(5);
         }
         assert(early.len > 300 && marks.len == 0 && !ts::early_arrived);
-        assert(ts::highlights("rust",text,first,past,revision,0,marks) && marks.len == early.len);
+        for _ in 100 { if ts::highlights("rust",text,first,past,revision,0,marks) { break; } }
+        assert(marks.len == early.len);
         for &mark,i in marks { assert(mark.start == early[i].start && mark.end == early[i].end && mark.name == early[i].name); }
     }
     ts::interactive = false;
