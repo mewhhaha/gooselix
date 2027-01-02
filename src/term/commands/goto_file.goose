@@ -39,7 +39,7 @@ fn selection_path(text: const u8[:], r: hx::Range, single: bool) -> const u8[:] 
     }
     while a < b && hx::char_is_space(hx::char_at(text, a)) { a = hx::next_char(text, a); }
     while b > a && hx::char_is_space(hx::char_before(text, b)) { b = hx::prev_char(text, b); }
-    return text[a..b];
+    text[a..b]
 }
 
 fn goto_path(e: Editor&, file: const u8[:], layout: tui::Split, relative: bool = false) {

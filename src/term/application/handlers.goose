@@ -71,7 +71,7 @@ fn service_jump(e: Editor&, file: const u8[:], row: i64, col: i64) -> bool {
     let start = hx::line_pos(active_text(e), max(0, row), e.docs[e.doc].revision);
     let pos = clamp(start+col, start, hx::line_end(active_text(e), start));
     select(e, hx::point(hx::floor_grapheme(active_text(e), pos)));
-    return true;
+    true
 }
 
 // helix-term/src/application.rs::handle_show_document. A local
@@ -115,7 +115,7 @@ fn show_document(e: Editor&) -> bool {
         hx::ensure_invariants(stored_text(e.docs[id]), ranges, primary);
         store_selection(e.views[index], ranges, primary);
     }
-    return true;
+    true
 }
 
 fn service_result(e: Editor&, late: bool = false) {
@@ -290,7 +290,7 @@ fn service_tick(e: Editor&) -> bool {
     let changed = svc::poll();
     if changed { service_result(e, true); sync_services(e); }
     if save_tick(e) { sync_services(e); return true; }
-    return changed;
+    changed
 }
 
 fn dismiss_completion(e: Editor&) {
@@ -403,5 +403,5 @@ fn completion_input(e: Editor&, key: const u8[:]) -> bool {
     if idle || key_command(e, key) == (keys::Command.Ask { svc::Command.Complete { .. } }) { return true; }
     if bound && binding.action == keys::Action.Prefix { return false; }
     dismiss_completion(e);
-    return false;
+    false
 }

@@ -131,7 +131,7 @@ fn prompt_history(e: Editor&, direction: i64) -> bool {
     else if values.items.len > 0 { e.prompt.append(reg::get(values, e.prompt_history)); }
     else { e.prompt.append(reg::stored_value(entry, e.prompt_history)); }
     e.prompt_pos = e.prompt.len;
-    return true;
+    true
 }
 
 fn finish_prompt(e: Editor&, commit: bool) {
@@ -216,7 +216,7 @@ fn is_goto_command(input: const u8[:]) -> bool {
     let id = keys::typed(command);
     if id >= 0 { return keys::TYPABLE[id].command == keys::Typed.Goto; }
     let _, invalid = cmdline::unsigned_number(command);
-    return invalid.len == 0 && trim(tail).len == 0;
+    invalid.len == 0 && trim(tail).len == 0
 }
 
 fn preview_command(e: Editor&) {

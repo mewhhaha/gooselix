@@ -21,7 +21,7 @@ fn codec(name: const u8[:]) -> i64 {
     if name == "EUC-JP" { return JIS0208; }
     if name == "Shift_JIS" { return SHIFT_JIS; }
     if name == "ISO-2022-JP" { return ISO_2022_JP; }
-    return -1;
+    -1
 }
 
 fn index_char(offset: i64, width: i64) -> i64 {
@@ -29,7 +29,7 @@ fn index_char(offset: i64, width: i64) -> i64 {
     let a: i64 = multibyte[offset];
     let b: i64 = multibyte[offset+1];
     let c: i64 = if width == 3 { multibyte[offset+2] } else { 0 };
-    return a+(b<<8)+(c<<16);
+    a+(b<<8)+(c<<16)
 }
 
 fn mapped_scalar(id: i64, pointer: i64, out: u8[>..]&) -> bool {
@@ -42,7 +42,7 @@ fn mapped_scalar(id: i64, pointer: i64, out: u8[>..]&) -> bool {
         push_utf8(out, if pointer == 1133 || pointer == 1164 { 0x304 } else { 0x30c });
         return true;
     }
-    return false;
+    false
 }
 
 fn pair_index(id: i64, ch: i64) -> i64 {
@@ -56,7 +56,7 @@ fn pair_index(id: i64, ch: i64) -> i64 {
         if value == ch { return offset+table.width; }
         if value < ch { lo = mid+1; } else { hi = mid; }
     }
-    return -1;
+    -1
 }
 
 fn write_pair(out: u8[>..]&, at: i64) {
@@ -73,14 +73,14 @@ fn range_map(value: i64, source: const u16[:], target: const u16[:]) -> i64 {
         let mid = (lo+hi)/2;
         if source[mid] <= value { lo = mid; } else { hi = mid; }
     }
-    return value-source[lo]+target[lo];
+    value-source[lo]+target[lo]
 }
 
 fn gb18030_decode(pointer: i64) -> i64 {
     if pointer == 7457 { return 0xe7c7; }
     if pointer <= 39419 { return range_map(pointer, GB18030_RANGE_POINTERS, GB18030_RANGE_OFFSETS); }
     if pointer >= 189000 && pointer <= 1237575 { return pointer-189000+0x10000; }
-    return -1;
+    -1
 }
 
 fn gb18030_encode(ch: i64, out: u8[>..]&) {
@@ -109,7 +109,7 @@ fn pair_pointer(id: i64, a: i64, b: i64) -> i64 {
         if (a > 0x9f && a < 0xe0) || a > 0xfc || b > 0xfc { return -1; }
         return (a-(if a < 0xa0 { 0x81 } else { 0xc1 }))*188+trail;
     }
-    return -1;
+    -1
 }
 
 const ASCII_SET = 0;
@@ -167,7 +167,7 @@ fn decode_iso2022(src: const u8[:], out: u8[>..]&, replace: bool) -> bool {
         if !replace { return false; }
         push_utf8(out, 0xfffd);
     }
-    return out.len <= limit;
+    out.len <= limit
 }
 
 // Advance across exactly one non-ASCII sequence. A malformed trail
@@ -215,7 +215,7 @@ fn consume_sequence(src: const u8[:], id: i64, p: i64&, out: u8[>..]&) -> bool {
     }
     let valid = mapped_scalar(index, pair_pointer(index, a, b), out);
     if valid || b >= 128 { p += 1; }
-    return valid;
+    valid
 }
 
 fn decode_multibyte(src: const u8[:], name: const u8[:], out: u8[>..]&, replace: bool = false) -> bool {
@@ -232,7 +232,7 @@ fn decode_multibyte(src: const u8[:], name: const u8[:], out: u8[>..]&, replace:
             push_utf8(out, 0xfffd);
         }
     }
-    return out.len <= limit;
+    out.len <= limit
 }
 
 fn iso_state(state: i64&, target: i64, out: u8[>..]&) {
@@ -311,5 +311,5 @@ fn encode_multibyte(src: const u8[:], name: const u8[:], out: u8[>..]&, document
     // Helix passes an empty final chunk to Encoder::encode_from_utf8,
     // which returns before encoding_rs can emit a trailing escape.
     if !document && state != ASCII_SET { iso_state(state, ASCII_SET, out); }
-    return out.len <= limit;
+    out.len <= limit
 }

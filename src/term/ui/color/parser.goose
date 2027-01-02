@@ -52,7 +52,7 @@ fn named(name: const u8[:]) -> Channels, bool {
         else if cmp > 0 { hi = mid; }
         else { return from_bytes(tui::CSS_COLORS[mid].rgb, 255), true; }
     }
-    return invalid();
+    invalid()
 }
 
 fn parameter(s: const u8[:], at: i64&) -> const u8[:] {
@@ -65,7 +65,7 @@ fn parameter(s: const u8[:], at: i64&) -> const u8[:] {
         else if c == ')' { depth = max(0, depth-1); }
         at += 1;
     }
-    return s[start..at];
+    s[start..at]
 }
 
 fn angle(token: const u8[:]) -> f32, bool {
@@ -146,7 +146,7 @@ fn assemble(mode: Model, values: const f32[4]&, relative: bool) -> Channels {
     if mode == Model.Lch || mode == Model.Oklch {
         return lch_color(light, max(y, 0.0), z, mode == Model.Oklch, a);
     }
-    return lab_color(light, y, z, mode == Model.Oklab, a);
+    lab_color(light, y, z, mode == Model.Oklab, a)
 }
 
 fn relative_color(mode: Model, origin: Channels, params: const u8[:]) -> Channels, bool {

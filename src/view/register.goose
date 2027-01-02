@@ -26,7 +26,7 @@ fn add(v: Values&, text: const u8[:]) {
 fn get(v: const Values&, i: i64) -> const u8[:] {
     if v.items.len == 0 { return ""; }
     let item = v.items[clamp(i, 0, v.items.len-1)];
-    return v.data[item.start..item.end];
+    v.data[item.start..item.end]
 }
 
 fn join(v: const Values&, sep: const u8[:], out: u8[>..]&) {
@@ -80,7 +80,7 @@ fn clear(regs: Registers&, name: i64) {
 fn slot(regs: Registers&, name: i64) -> i64 {
     for entry, i in regs.list { if entry.name == name { return i; } }
     regs.list.push(Register { name:name, .. });
-    return regs.list.len-1;
+    regs.list.len-1
 }
 
 const SIZE_ERROR: const u8[:] = "Register exceeds the size limit for this build";
@@ -142,7 +142,7 @@ fn compact_registers<T>(pool: slice_pool<T>&, list: Register[:], index: i64, dat
     }
     let _ = alloc_copy(pool, packed[..reused]);
     if reused < count { let _ = alloc_copy(pool, packed[reused..]); }
-    return true;
+    true
 }
 
 fn reserve_run<T>(pool: slice_pool<T>&, list: Register[:], index: i64, data: bool,
@@ -160,7 +160,7 @@ fn reserve_run<T>(pool: slice_pool<T>&, list: Register[:], index: i64, data: boo
     let run = realloc_slice(pool, pool.items[base..base+old], capacity);
     if !data && used > 0 { run[capacity-used..].move_from(run[old-used..old]); }
     set_run(list[index], data, pool.items.range_index(run), used, capacity);
-    return true;
+    true
 }
 
 fn reserve_register(regs: Registers&, index: i64, size: i64, count: i64, grow: bool) -> bool {
@@ -209,18 +209,18 @@ fn write(regs: Registers&, name: i64, v: const Values&) -> bool {
     spans.items[end-v.items.len..end].move_from(v.items[..]);
     entry.data.end = start+v.data.len;
     entry.items.start = end-v.items.len;
-    return true;
+    true
 }
 
 fn set(regs: Registers&, name: i64, value: const u8[:]) -> bool {
     var v = Values {};
     add(v, value);
-    return write(regs, name, v);
+    write(regs, name, v)
 }
 
 fn stored(regs: const Registers&, name: i64) -> Register {
     for entry in regs.list { if entry.name == name { return entry; } }
-    return Register { name:name, .. };
+    Register { name:name, .. }
 }
 
 // A register written with an empty list of values is stored too.
@@ -239,7 +239,7 @@ fn exists(regs: const Registers&, name: i64) -> bool {
 fn stored_value(entry: Register, index: i64) -> const u8[:] {
     if index < 0 || index >= entry.items.end-entry.items.start { return ""; }
     let item = spans.items[entry.items.start+index];
-    return bytes.items[entry.data.start+item.start..entry.data.start+item.end];
+    bytes.items[entry.data.start+item.start..entry.data.start+item.end]
 }
 
 fn saved(regs: const Registers&, name: i64, out: Values&, limit: i64 = -1) {
@@ -321,7 +321,7 @@ fn push_value(regs: Registers&, index: i64, value: const u8[:], err: u8[>..]&) -
     entry.data.end += value.len;
     entry.items.start -= 1;
     spans.items[entry.items.start] = Span { start:used, end:used+value.len };
-    return true;
+    true
 }
 
 fn push(regs: Registers&, name: i64, value: const u8[:], err: u8[>..]&) -> bool {
@@ -358,10 +358,10 @@ fn push(regs: Registers&, name: i64, value: const u8[:], err: u8[>..]&) -> bool 
     let index = slot(regs, name);
     if push_value(regs, index, value, err) { return true; }
     drop_new_slot(regs, previous);
-    return false;
+    false
 }
 
 fn prepend(regs: Registers&, name: i64, value: const u8[:]) -> bool {
     var err: u8[>..] = [];
-    return push(regs, name, value, err);
+    push(regs, name, value, err)
 }

@@ -301,7 +301,7 @@ fn reset_group(c: editor::Config&, name: const u8[:]) -> bool {
         raw.clear();
         if !get(defaults, row.setting, raw) || !set(c, row.setting, raw) { return false; }
     }
-    return found;
+    found
 }
 
 fn user_dir(out: u8[>..]&) {

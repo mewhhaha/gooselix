@@ -197,5 +197,5 @@ fn next_replay(e: Editor&, key: u8[>..]&, check_stable: bool&) -> bool {
         e.replaying[i].pos = next;
         return true;
     }
-    return false;
+    false
 }

@@ -10,7 +10,7 @@ const MAX_DEPTH = 32;
 fn space(s: const u8[:], at: i64&) -> bool {
     let start = at;
     while at < s.len && s[at] == ' ' { at += 1; }
-    return start != at;
+    start != at
 }
 
 fn decimal(s: const u8[:]) -> f32, bool {
@@ -52,7 +52,7 @@ fn operand(s: const u8[:], at: i64&) -> const u8[:] {
         else if c == ')' { nesting = max(0, nesting-1); }
         at += 1;
     }
-    return s[start..at];
+    s[start..at]
 }
 
 recursive fn calc(s: const u8[:], names: const u8[:], vars: const f32[4]&, depth: i64) -> f32, bool {

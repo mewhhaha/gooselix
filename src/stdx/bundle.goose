@@ -83,5 +83,5 @@ fn names(folder: const u8[:], suffix: const u8[:]) -> const u8[:][>..] {
         let name, _, _ = split_once(line, ' ');
         if starts_with(name, folder) && ends_with(name, suffix) { out.push(name[folder.len..name.len-suffix.len]); }
     }
-    return out;
+    out
 }

@@ -243,7 +243,7 @@ fn configure(e: Editor&, reload: bool = false) -> bool {
         err.clear();
         if !publish(e, c, settings, project, state, reload, err, true) { return invalid_config(e, err, preserve); }
     }
-    return !e.error;
+    !e.error
 }
 
 fn refresh_config(e: Editor&) {

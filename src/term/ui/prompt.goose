@@ -27,13 +27,13 @@ fn display_grapheme(cell: const u8[:]) -> const u8[:] {
     // A control character is always its own cluster except for CRLF.
     let ch = hx::char_at(cell, 0);
     if ch < 32 || (ch >= 127 && ch < 160) { return "�"; }
-    return cell;
+    cell
 }
 
 fn prompt_width(cell: const u8[:]) -> i64 {
     let glyph = display_grapheme(cell);
     if glyph.len == 1 { return 1; }
-    return hx::unicode_span_width(glyph, 0, glyph.len);
+    hx::unicode_span_width(glyph, 0, glyph.len)
 }
 
 fn input_window(text: const u8[:], cursor: i64, width: i64) -> InputWindow {
@@ -77,7 +77,7 @@ fn prompt_highlights(f: const Frame&, text: const u8[:], window: InputWindow,
         spans.push(Highlight { start:m.start, end:m.end, style:get_style(f.theme, m.name), order:i });
     }
     sort(spans) { a, b => a.start < b.start };
-    return true;
+    true
 }
 
 fn prompt_line(f: Frame&, line: Rect, prefix: const u8[:], text: const u8[:],

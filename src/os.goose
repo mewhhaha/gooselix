@@ -73,7 +73,7 @@ fn args() -> u8[:][>..] {
         arg(i, argument_text);
         out.push(argument_text[start..]);
     }
-    return out;
+    out
 }
 
 extern fn arg_count() -> i64 = "gs_os_arg_count";
@@ -85,5 +85,5 @@ fn command_line() -> u8[:][>..] {
     var out: u8[:][>..] = [];
     var start = 0;
     for b, i in argument_text { if b == 0 { out.push(argument_text[start..i]); start = i+1; } }
-    return out;
+    out
 }

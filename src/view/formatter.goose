@@ -41,7 +41,7 @@ fn current() -> Session& {
     if selected == 0 { return first; }
     if selected == 1 { return second; }
     if selected == 2 { return third; }
-    return fourth;
+    fourth
 }
 
 fn available(language: i64) -> bool {
@@ -58,7 +58,7 @@ fn take() -> i64 {
         current().taken = true;
         return i;
     }
-    return -1;
+    -1
 }
 
 fn select(index: i64) { selected = index; }
@@ -146,7 +146,7 @@ fn drain(fd: i64, data: u8[>..]&, done: bool&, limit: i64) -> bool {
         return false;
     }
     data.append(tmp[..n]);
-    return true;
+    true
 }
 
 fn poll(wait: bool) -> bool {
@@ -186,5 +186,5 @@ fn poll(wait: bool) -> bool {
                                   if current().sent { 1 } else { 5 }, 25);
         }
     }
-    return true;
+    true
 }

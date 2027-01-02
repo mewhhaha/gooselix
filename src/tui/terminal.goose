@@ -17,7 +17,7 @@ fn invalidate(f: Frame&) {
 fn animation_timeout(f: const Frame&) -> i64 {
     if f.graphics.next_tick < 0 { return -1; }
     let remaining = f.graphics.next_tick-clock_ns();
-    return max(0, (remaining+999999)/1000000);
+    max(0, (remaining+999999)/1000000)
 }
 
 fn animate_at(f: Frame&, out: u8[>..]&, now: i64) {

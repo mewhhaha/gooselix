@@ -76,7 +76,7 @@ fn expand_register(e: const editor::Editor&, name: const u8[:], out: u8[>..]&, e
     var values = reg::Values {};
     editor::read_register(e, ch, values);
     reg::join(values, "", out);
-    return true;
+    true
 }
 
 fn expand_unicode(content: const u8[:], out: u8[>..]&, err: u8[>..]&) -> bool {
@@ -93,7 +93,7 @@ fn expand_unicode(content: const u8[:], out: u8[>..]&, err: u8[>..]&) -> bool {
         return false;
     }
     push_utf8(out, ch);
-    return true;
+    true
 }
 
 fn run_expansion(e: const editor::Editor&, command: const u8[:], out: u8[>..]&, err: u8[>..]&) -> bool {
@@ -123,7 +123,7 @@ fn run_expansion(e: const editor::Editor&, command: const u8[:], out: u8[>..]&, 
     if encoding::append_lossy_checked(result, out) { return true; }
     out.pop_n(out.len-first);
     err.append("Shell output exceeds size limit");
-    return false;
+    false
 }
 
 fn expand_atom(e: const editor::Editor&, kind: TokenKind, value: const u8[:],
@@ -132,7 +132,7 @@ fn expand_atom(e: const editor::Editor&, kind: TokenKind, value: const u8[:],
     if kind == TokenKind.Unicode { return expand_unicode(value, out, err); }
     if kind == TokenKind.Register { return expand_register(e, value, out, err); }
     out.append(value);
-    return true;
+    true
 }
 
 struct Frame {
@@ -182,7 +182,7 @@ fn expand(e: const editor::Editor&, text: const u8[:], out: u8[>..]&, err: u8[>.
             frame = Frame { start: start, pos: start, end: source.len, output: out.len };
         } else if !expand_atom(e, token.kind, content, out, err) { return false; }
     }
-    return true;
+    true
 }
 
 fn expand_token(e: const editor::Editor&, kind: TokenKind, value: const u8[:],
@@ -193,7 +193,7 @@ fn expand_token(e: const editor::Editor&, kind: TokenKind, value: const u8[:],
         if !expand(e, value, command, err) { return false; }
         return run_expansion(e, command, out, err);
     }
-    return expand_atom(e, kind, value, out, err);
+    expand_atom(e, kind, value, out, err)
 }
 
 fn parse(e: const editor::Editor&, line: const u8[:], arguments: reg::Values&, err: u8[>..]&,
@@ -209,9 +209,9 @@ fn parse(e: const editor::Editor&, line: const u8[:], arguments: reg::Values&, e
         if token.kind == TokenKind.Invalid || !expand_token(e, token.kind, content, value, err) { return false; }
         reg::add(arguments, value);
     }
-    return true;
+    true
 }
 
 fn parse(e: const editor::Editor&, line: const u8[:], arguments: reg::Values&, err: u8[>..]&) -> bool {
-    return parse(e, line, arguments, err, -1);
+    parse(e, line, arguments, err, -1)
 }

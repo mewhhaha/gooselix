@@ -31,7 +31,7 @@ fn utf8_prefix(bytes: const u8[:]) -> bool {
             p += 1;
         }
     }
-    return true;
+    true
 }
 
 fn iso2022_prefix(bytes: const u8[:]) -> bool {
@@ -70,7 +70,7 @@ fn iso2022_prefix(bytes: const u8[:]) -> bool {
             if index_char(table.forward+pointer*table.width, table.width) == 0 { return false; }
         } else if state == KATAKANA && (b < 0x21 || b > 0x5f) { return false; }
     }
-    return true;
+    true
 }
 
 // Keep candidate order stable. Equal scores retain the first encoding.
@@ -108,7 +108,7 @@ fn legacy_guess(bytes: const u8[:]) -> const u8[:] {
     if visual != detector::INVALID && (visual > best || winner == detector::WINDOWS_1255) &&
        marks > logical { return "ISO-8859-8"; }
     if winner < 0 { return CJK_NAMES[-winner-1]; }
-    return detector::MODELS[winner].name;
+    detector::MODELS[winner].name
 }
 
 fn detect(data: const u8[:]) -> const u8[:] {
@@ -125,5 +125,5 @@ fn detect(data: const u8[:]) -> const u8[:] {
     for _ in min(4, SAMPLE-end) { sample.push(0); }
     if data[first] == 27 && iso2022_prefix(sample) { return "ISO-2022-JP"; }
     if utf8_prefix(sample) { return "UTF-8"; }
-    return legacy_guess(sample);
+    legacy_guess(sample)
 }

@@ -160,12 +160,12 @@ fn typed(name: const u8[:]) -> i64 {
             }
         }
     }
-    return -1;
+    -1
 }
 
 fn static_id(name: const u8[:]) -> i64 {
     for c, i in COMMANDS { if c.name == name { return i; } }
-    return -1;
+    -1
 }
 
 // Other names of keys, and the names that the editor uses.
@@ -199,13 +199,13 @@ fn code(k: const u8[:]) -> const u8[:] {
         if prefix != 'C' && prefix != 'S' && prefix != 'A' && prefix != 'D' { break; }
         p += 2;
     }
-    return k[p..];
+    k[p..]
 }
 
 fn printable(k: const u8[:]) -> i64 {
     let base = code(k);
     if base == "tab" || base == "ret" { return -1; }
-    return character(base);
+    character(base)
 }
 
 // helix-view/src/input.rs, FromStr for KeyEvent. Translate modifier
@@ -291,12 +291,12 @@ fn parse_key(s: const u8[:], at: i64, key: u8[>..]&, err: u8[>..]&, extended: bo
     if s[at] == '>' { err.append("Unmatched '>'"); return -1; }
     let end = hx::next_char(s, at);
     key.append(alias(s[at..end]));
-    return end;
+    end
 }
 
 fn parse_macro(s: const u8[:], at: i64, key: u8[>..]&) -> i64 {
     var err: u8[>..] = [];
-    return parse_key(s, at, key, err, true);
+    parse_key(s, at, key, err, true)
 }
 
 // Shift, when present, ends the modifier prefix produced by parse_name.

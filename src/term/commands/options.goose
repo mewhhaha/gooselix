@@ -43,7 +43,7 @@ fn compact_json(value: const u8[:], out: u8[>..]&) -> bool {
     if err.len > 0 { return false; }
     json::order_objects(nodes);
     rpc::value(out, root);
-    return true;
+    true
 }
 
 recursive fn option_json(c: Config&, name: const u8[:], out: u8[>..]&) -> bool {
@@ -73,7 +73,7 @@ recursive fn option_json(c: Config&, name: const u8[:], out: u8[>..]&) -> bool {
     // An unset wrap indicator is null.
     let text = row.text && (row.setting != tui::Setting.SoftWrapWrapIndicator || config::wrap_is_set(c, row.setting));
     if text { json::format_string(out, raw); return true; }
-    return compact_json(raw, out);
+    compact_json(raw, out)
 }
 
 fn array_key(name: const u8[:]) -> i64, i64 {
@@ -106,7 +106,7 @@ fn indexed_option(c: Config&, key: const u8[:], split: i64, index: i64,
         child .= child.next;
     }
     if value.len > 0 { out.push(']'); }
-    return index < n;
+    index < n
 }
 
 fn apply_setting(c: Config&, name: const u8[:], value: const u8[:], message: u8[>..]&) -> bool {
@@ -123,7 +123,7 @@ fn apply_setting(c: Config&, name: const u8[:], value: const u8[:], message: u8[
         return false;
     }
     config::install(c, next);
-    return true;
+    true
 }
 
 fn setting_type(value: const u8[:]) -> const u8[:] {
@@ -132,7 +132,7 @@ fn setting_type(value: const u8[:]) -> const u8[:] {
     if starts_with(value, "{") { return "object"; }
     if value == "null" { return "null"; }
     if value == "true" || value == "false" { return "boolean"; }
-    return "number";
+    "number"
 }
 
 fn toggle_value(name: const u8[:], current: const u8[:], input: const u8[:],
@@ -179,7 +179,7 @@ fn toggle_value(name: const u8[:], current: const u8[:], input: const u8[:],
         }
     }
     out.append(reg::get(values, (found+1)%values.items.len));
-    return true;
+    true
 }
 
 // A setting as it is named on the command line, or one element of it.

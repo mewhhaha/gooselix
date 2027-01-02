@@ -143,7 +143,7 @@ fn raster_bounds(q: Quad, bounds: Rect) -> Rect {
     }
     let left = floor(x) as i64;
     let top = floor(y) as i64;
-    return intersection(rect(left, top, (ceil(r) as i64)-left, (ceil(b) as i64)-top), bounds);
+    intersection(rect(left, top, (ceil(r) as i64)-left, (ceil(b) as i64)-top), bounds)
 }
 
 // Bound the entire swept box once, including transparent pixels. A very
@@ -186,7 +186,7 @@ fn animation_end(g: const CursorGraphics&) -> i64 {
     if g.started < 0 { return -1; }
     var duration = 0;
     for value in g.durations { duration = max(duration, value); }
-    return g.started + duration;
+    g.started + duration
 }
 
 fn start_animation(g: CursorGraphics&, source: Quad, now: i64) {

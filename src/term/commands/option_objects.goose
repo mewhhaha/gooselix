@@ -81,7 +81,7 @@ fn update_pair(c: Config&, name: const u8[:], value: const u8[:]) -> bool {
         if pair.open == hx::char_at(name, 0) { c.pairs.append(value); found = true; }
         else { push_utf8(c.pairs, pair.close); }
     }
-    return found;
+    found
 }
 
 fn variant_json(c: const Config&, name: const u8[:], out: u8[>..]&) -> bool, bool {

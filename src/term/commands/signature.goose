@@ -19,7 +19,7 @@ fn flag_index(spec: const keys::Typable&, arg: const u8[:]) -> i64 {
             if arg[2..] == f.name { return i; }
         } else if arg.len > 1 && arg[0] == '-' && arg[1..] == f.alias { return i; }
     }
-    return -1;
+    -1
 }
 
 fn check_positionals(spec: const keys::Typable&, n: i64, err: u8[>..]&) -> bool {
@@ -33,7 +33,7 @@ fn check_positionals(spec: const keys::Typable&, n: i64, err: u8[>..]&) -> bool 
         format(err, expected, if expected == 1 { " argument" } else { " arguments" });
     }
     format(err, ", got ", n);
-    return false;
+    false
 }
 
 fn command_args(e: const Editor&, spec: const keys::Typable&, line: const u8[:],
@@ -63,7 +63,7 @@ fn command_args(e: const Editor&, spec: const keys::Typable&, line: const u8[:],
             flags |= 1<<i;
         } else { reg::add(args, value); }
     }
-    return check_positionals(spec, args.items.len, err);
+    check_positionals(spec, args.items.len, err)
 }
 
 fn flag_width(f: keys::Flag) -> i64 {

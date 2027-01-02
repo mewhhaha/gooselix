@@ -45,7 +45,7 @@ fn bundled_themes() -> const u8[:][>..] {
     var names = bundle::names("runtime/themes/", ".toml");
     names.push("default");
     names.push("base16_default");
-    return names;
+    names
 }
 
 struct ThemeDirectory { path: u8[..4096] = "" }

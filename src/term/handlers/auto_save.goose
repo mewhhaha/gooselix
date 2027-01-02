@@ -14,10 +14,10 @@ fn auto_save(e: Editor&, focus_lost: bool) -> bool {
     // Never force an overwrite, format on a timer or assign scratch paths.
     let ok = save_all(e, false, false, false, false, true);
     e.save_due = -1;
-    return !ok || e.saved_docs.len > 0;
+    !ok || e.saved_docs.len > 0
 }
 
 fn save_timeout(e: const Editor&, maximum: i64) -> i64 {
     if e.mode == Mode.Insert || e.save_due < 0 { return maximum; }
-    return clamp((e.save_due-clock_ns()+999999)/1000000, 0, maximum);
+    clamp((e.save_due-clock_ns()+999999)/1000000, 0, maximum)
 }

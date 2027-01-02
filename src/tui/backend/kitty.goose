@@ -36,7 +36,7 @@ fn supports_playback(term: const u8[:], program: const u8[:], version: const u8[
     if !a || !b || version_part(patch) < 0 { return false; }
     let major = version_part(first);
     let minor = version_part(second);
-    return minor >= 0 && (major > 1 || (major == 1 && minor >= 4));
+    minor >= 0 && (major > 1 || (major == 1 && minor >= 4))
 }
 
 fn initialize(g: tui::CursorGraphics&) {

@@ -36,7 +36,7 @@ fn init(file: const u8[:], verbosity: i64) -> bool {
     if file.len == 0 || !path::mkdir_all(path::parent(file)) { return false; }
     // O_WRONLY | O_APPEND | O_CREAT. Respect the user's existing log.
     sink = unix::hx_open(file, 1089, 384);
-    return sink >= 0;
+    sink >= 0
 }
 
 fn enabled(level: i64) -> bool { sink >= 0 && level <= threshold }

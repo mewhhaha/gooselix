@@ -140,7 +140,7 @@ fn parse_css_color(raw: const u8[:], background: i64 = INHERIT) -> i64 {
         } else if normalized.len > 0 { normalized.push(c); }
     }
     let channels, ok = css::parse(if normalized.len > 0 { normalized } else { value });
-    return if ok { css::composite(channels, background) } else { INHERIT };
+    if ok { css::composite(channels, background) } else { INHERIT }
 }
 
 struct CssColor { start: i64, end: i64, rgb: i64 }
@@ -167,7 +167,7 @@ fn css_quoted_end(text: const u8[:], start: i64) -> i64 {
 
 fn css_comment_end(text: const u8[:], start: i64) -> i64 {
     let end = find(text[start+2..], "*/");
-    return if end < 0 { text.len } else { start + end + 4 };
+    if end < 0 { text.len } else { start + end + 4 }
 }
 
 fn css_function_end(text: const u8[:], open: i64) -> i64 {

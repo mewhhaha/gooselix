@@ -31,7 +31,7 @@ fn field_type(name: const u8[:]) -> const u8[:] {
     let i = member_index(GROUPS[group].fields, name[p..]);
     let ty = member_at(GROUPS[group].types, i);
     if starts_with(ty, "Option<") { return ty[7..ty.len-1]; }
-    return ty;
+    ty
 }
 
 fn untagged(name: const u8[:], err: u8[>..]&) -> bool {
@@ -47,7 +47,7 @@ fn untagged(name: const u8[:], err: u8[>..]&) -> bool {
         err.append("data did not match any variant of untagged enum AutoPairConfig");
         return true;
     }
-    return false;
+    false
 }
 
 fn check_member(group: i64, name: const u8[:], key: const u8[:], err: u8[>..]&) -> bool {
@@ -59,7 +59,7 @@ fn check_member(group: i64, name: const u8[:], key: const u8[:], err: u8[>..]&) 
         format(err, "Invalid mode '", key, "'");
         return false;
     }
-    return true;
+    true
 }
 
 fn setting_error(name: const u8[:], node: json::WireNode?, err: u8[>..]&, from_toml: bool) {
@@ -167,5 +167,5 @@ fn setting_array(name: const u8[:], node: json::WireNode?, raw: u8[>..]&, err: u
         item .= item.next;
     }
     raw.push(']');
-    return true;
+    true
 }

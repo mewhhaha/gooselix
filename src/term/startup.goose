@@ -117,5 +117,5 @@ fn startup(e: Editor&, opts: const cli::Args&) -> bool {
         message(e, loaded);
     }
     if directory { file_picker(e, opts.files[0].path); }
-    return true;
+    true
 }

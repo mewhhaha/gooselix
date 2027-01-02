@@ -106,7 +106,7 @@ fn file_names(e: const Editor&, part: const u8[:], directory: bool, out: u8[>..]
     if slash == 0 { dir.append(e.cwd); } else { path::expand_tilde(part[..slash], dir); }
     walk::completion_names(dir, directory, out, styles);
     // Path::file_name returns None for a trailing parent component.
-    return if part[slash..] == ".." { part.len } else { slash };
+    if part[slash..] == ".." { part.len } else { slash }
 }
 
 fn finish_option(e: Editor&, offset: i64) {
@@ -196,7 +196,7 @@ fn expansions(e: Editor&, kind: cmdline::TokenKind, content: const u8[:], offset
     else if kind == cmdline::TokenKind.Unicode { return true; }
     else { return false; }
     offer_names(e, names, content, offset, 0, kind);
-    return true;
+    true
 }
 
 fn complete_expansion(e: Editor&, kind: cmdline::TokenKind, content: const u8[:], offset: i64) -> bool {
@@ -215,7 +215,7 @@ fn complete_expansion(e: Editor&, kind: cmdline::TokenKind, content: const u8[:]
             return expansions(e, tok.kind, atom, offset+tok.content_start);
         }
     }
-    return false;
+    false
 }
 
 // Blanks behind the last name belong to it.

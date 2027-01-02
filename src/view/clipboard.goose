@@ -26,13 +26,13 @@ var tty: i64 = -1;
 
 fn available(bin: const u8[:]) -> bool {
     var path: u8[>..] = [];
-    return proc::which(bin, path);
+    proc::which(bin, path)
 }
 
 // An empty variable counts as set, as in helix_stdx::env::env_var_is_set.
 fn variable(name: const u8[:]) -> bool {
     var value: u8[>..] = [];
-    return env(name, value);
+    env(name, value)
 }
 
 fn detect() -> const u8[:] {
@@ -47,7 +47,7 @@ fn detect() -> const u8[:] {
         if available("xsel") && proc::run("xsel", "-o\0-b", "", "", out) == 0 { return "x-sel"; }
     }
     if available("win32yank.exe") { return "win32-yank"; }
-    return "termcode";
+    "termcode"
 }
 
 fn install(options: Options, data: const u8[:]) {
@@ -141,7 +141,7 @@ fn valid(c: Options) -> bool {
 
 fn write_only() -> bool {
     let kind = provider();
-    return kind == "none" || kind == "termcode";
+    kind == "none" || kind == "termcode"
 }
 
 fn execute(program: const u8[:], args: const u8[:], src: const u8[:], out: u8[>..]&, err: u8[>..]&,
@@ -160,16 +160,16 @@ fn execute(program: const u8[:], args: const u8[:], src: const u8[:], out: u8[>.
         hxlog::record(hxlog::ERROR, "helix_view::clipboard::external", message);
         err.append("clipboard provider command failed");
     }
-    return status == 0;
+    status == 0
 }
 
 fn store(program: const u8[:], args: const u8[:], src: const u8[:], err: u8[>..]&) -> bool {
     var out: u8[>..] = [];
-    return execute(program, args, src, out, err, proc::Mode.Sink);
+    execute(program, args, src, out, err, proc::Mode.Sink)
 }
 
 fn fetch(program: const u8[:], args: const u8[:], out: u8[>..]&, err: u8[>..]&) -> bool {
-    return execute(program, args, "", out, err, proc::Mode.Source);
+    execute(program, args, "", out, err, proc::Mode.Source)
 }
 
 fn write(primary: bool, src: const u8[:], err: u8[>..]&) -> bool {
@@ -198,7 +198,7 @@ fn write(primary: bool, src: const u8[:], err: u8[>..]&) -> bool {
     if primary { return true; }
     if kind == "tmux" { return store("tmux", "load-buffer\0-w\0-", src, err); }
     if kind == "win32-yank" { return store("win32yank.exe", "-i\0--crlf", src, err); }
-    return store(if kind == "pasteboard" { "pbcopy" } else { "termux-clipboard-set" }, "", src, err);
+    store(if kind == "pasteboard" { "pbcopy" } else { "termux-clipboard-set" }, "", src, err)
 }
 
 fn read(primary: bool, out: u8[>..]&, err: u8[>..]&) -> bool {
@@ -209,7 +209,7 @@ fn read(primary: bool, out: u8[>..]&, err: u8[>..]&) -> bool {
     err.append("could not convert terminal output to UTF-8: ");
     encoding::describe_invalid(out[first..], at, err);
     out.pop_n(out.len-first);
-    return false;
+    false
 }
 
 fn read_command(primary: bool, out: u8[>..]&, err: u8[>..]&) -> bool {
@@ -231,7 +231,7 @@ fn read_command(primary: bool, out: u8[>..]&, err: u8[>..]&) -> bool {
     if primary { return true; }
     if kind == "tmux" { return fetch("tmux", "save-buffer\0-", out, err); }
     if kind == "win32-yank" { return fetch("win32yank.exe", "-o\0--lf", out, err); }
-    return fetch(if kind == "pasteboard" { "pbpaste" } else { "termux-clipboard-get" }, "", out, err);
+    fetch(if kind == "pasteboard" { "pbpaste" } else { "termux-clipboard-get" }, "", out, err)
 }
 
 fn clear(primary: bool) {

@@ -129,7 +129,7 @@ fn find_buffer(e: const Editor&, name: const u8[:]) -> i64 {
         var short: u8[>..] = [];
         if path::same_components(doc.path, name) || path::same_components(path::display(doc.path, e.cwd, short), name) { return i; }
     }
-    return -1;
+    -1
 }
 
 fn named_buffers(e: Editor&, args: const reg::Values&, out: i64[>..]&) {

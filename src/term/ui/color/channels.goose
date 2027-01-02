@@ -96,14 +96,14 @@ fn positive_power(x: f32, power: f64) -> f32 {
     let r = y-shift*ln2;
     var result = 1.0;
     for i in 14 { result = 1.0+r*result/(14-i); }
-    return (result*scale) as f32;
+    (result*scale) as f32
 }
 
 fn gamma_srgb(x: f32) -> f32 {
     if x < 0.0031308 { return 12.92*x; }
     // Even at x = 1, the final multiply and subtraction round to just
     // below one. This matters when compositing 50% white on black.
-    return 1.055*positive_power(x, (1.0/2.4) as f32)-0.055;
+    1.055*positive_power(x, (1.0/2.4) as f32)-0.055
 }
 
 fn cube(x: f32) -> f32 { x*x*x }

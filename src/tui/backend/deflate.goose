@@ -43,7 +43,7 @@ fn repeated_bytes(data: const u8[:], at: i64) -> i64 {
         i += 8;
     }
     while i < end && data[i] == data[i-4] { i += 1; }
-    return i-at;
+    i-at
 }
 
 fn compress_rgba(data: const u8[:], out: u8[>..]&) {

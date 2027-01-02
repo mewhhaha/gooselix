@@ -51,7 +51,7 @@ fn expected_file(e: const Editor&, id: i64, name: const u8[:]) -> path::Metadata
     for &entry in e.save_times {
         if entry.doc == id && entry.path == name { return path::Metadata { mtime:entry.mtime, .. }; }
     }
-    return path::Metadata { mtime:doc.last_disk.mtime, .. };
+    path::Metadata { mtime:doc.last_disk.mtime, .. }
 }
 
 // helix-term/src/application.rs::handle_document_write. Report the
@@ -116,14 +116,14 @@ fn collect_writes(e: Editor&, wait: bool, doc: i64 = -1, target: const u8[:] = "
     }
     if errors.len == 0 { return true; }
     fail(e, errors);
-    return false;
+    false
 }
 
 fn write_tick(e: Editor&) -> bool {
     let count = e.writes.len;
     if count == 0 { return false; }
     let _ = collect_writes(e, false);
-    return e.writes.len != count;
+    e.writes.len != count
 }
 
 fn write_snapshot(e: Editor&, id: i64, name: const u8[:], force: bool, background: bool) -> bool {
@@ -169,5 +169,5 @@ fn write_snapshot(e: Editor&, id: i64, name: const u8[:], force: bool, backgroun
         return false;
     }
     complete_write(e, job, path::metadata(name));
-    return true;
+    true
 }

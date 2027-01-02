@@ -207,7 +207,7 @@ fn shell_tick(e: Editor&) -> bool {
     let display = !e.ask_trust && !e.service_dialog && svc::questions.len == 0 && !picking(e) && !prompting(e);
     if !shell::poll(output, errors, display) { return false; }
     shell_result(e, output, errors);
-    return true;
+    true
 }
 
 fn run_shell_command(e: Editor&, line: const u8[:]) {

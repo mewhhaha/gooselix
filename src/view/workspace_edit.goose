@@ -73,7 +73,7 @@ fn service_workspace_edit(e: Editor&) -> bool {
         format(message, "Rename failed at change ", failed, ": ", error);
         fail(e, message);
     }
-    return false;
+    false
 }
 
 // Return the index of the outermost change that failed, or -1.
@@ -88,7 +88,7 @@ fn run_edits(e: Editor&, error: u8[>..]&) -> i64 {
         hxlog::record(hxlog::ERROR, "helix_view::editor", "failed to apply workspace edit: ", error);
         error.clear();
     }
-    return -1;
+    -1
 }
 
 fn run_changes(e: Editor&, error: u8[>..]&) -> bool {
@@ -114,13 +114,13 @@ fn run_changes(e: Editor&, error: u8[>..]&) -> bool {
         change .= change.next;
     }
     pop_edit();
-    return true;
+    true
 }
 
 fn resource_path(target: const u8[:], out: u8[>..]&, error: u8[>..]&) -> bool {
     if lsp::decode_uri(target, out) { return true; }
     svc::uri_error(target, error);
-    return false;
+    false
 }
 
 fn edit_document(e: Editor&, provider: i64, target: const u8[:], version: json::WireNode?, items: json::WireNode?,
@@ -155,7 +155,7 @@ fn edit_document(e: Editor&, provider: i64, target: const u8[:], version: json::
     let ok = apply_text_edits(e, svc::provider_encoding(provider), edits);
     if id != visit.current { finish_visit(e, visit); e.hidden_changed = true; }
     if !ok { error.append(e.status); }
-    return ok;
+    ok
 }
 
 fn apply_text_edits(e: Editor&, encoding: lsp::OffsetEncoding, edits: const lsp::TextEdit[:]) -> bool {
@@ -170,7 +170,7 @@ fn apply_text_edits(e: Editor&, encoding: lsp::OffsetEncoding, edits: const lsp:
     for c in changes { hx::change(t, c.start, c.end, text[c.a..c.b]); }
     if !apply(e, t) { return false; }
     checkpoint(e);
-    return true;
+    true
 }
 
 fn begin_operation(e: Editor&, change: json::WireNode?, error: u8[>..]&) -> bool {
@@ -194,7 +194,7 @@ fn begin_operation(e: Editor&, change: json::WireNode?, error: u8[>..]&) -> bool
         if answer >= 0 { return answer == 1; }
     }
     if origin == target { return true; }
-    return start_operation(e, next, target, origin, error);
+    start_operation(e, next, target, origin, error)
 }
 
 // Ask the interested servers first. Without any, act at once.
@@ -214,7 +214,7 @@ fn start_operation(e: Editor&, operation: PendingOperation, target: const u8[:],
     next.server = first;
     frame.pending = next;
     frame.waiting = true;
-    return true;
+    true
 }
 
 // Synchronize every document first. The servers compute their edits from
@@ -243,18 +243,18 @@ fn ask_server(e: Editor&, error: u8[>..]&) -> bool {
     frame.index += 1;
     // The :move command has an operation but no surrounding edit.
     if frame.start == frame.end { pop_edit(); }
-    return true;
+    true
 }
 
 fn perform(e: Editor&, next: PendingOperation, target: const u8[:], origin: const u8[:], error: u8[>..]&) -> bool {
     if next.op == svc::FileOperation.Create { return create_file(e, next, target, error); }
     if next.op == svc::FileOperation.Delete { return delete_path(e, next, target, error); }
-    return move_path(e, next, origin, target, error);
+    move_path(e, next, origin, target, error)
 }
 
 fn failed_status(error: u8[>..]&, status: i64) -> bool {
     path::os_error(error, status);
-    return false;
+    false
 }
 
 // An existing target ends an operation without "overwrite". The answer is
@@ -267,7 +267,7 @@ fn existing_target(next: PendingOperation, file: const u8[:], error: u8[>..]&) -
     if next.ignore { return 1; }
     format(error, if next.op == svc::FileOperation.Create { "cannot create existing file " }
                  else { "cannot rename to existing file " }, file);
-    return 0;
+    0
 }
 
 fn create_file(e: Editor&, next: PendingOperation, file: const u8[:], error: u8[>..]&) -> bool {
@@ -279,7 +279,7 @@ fn create_file(e: Editor&, next: PendingOperation, file: const u8[:], error: u8[
     if status == -17 && next.ignore { return true; }
     if status < 0 { return failed_status(error, status); }
     if e.service_active { svc::did_create(file, false, existed); }
-    return true;
+    true
 }
 
 fn delete_path(e: Editor&, next: PendingOperation, file: const u8[:], error: u8[>..]&) -> bool {
@@ -290,7 +290,7 @@ fn delete_path(e: Editor&, next: PendingOperation, file: const u8[:], error: u8[
         if doc.active && path::in_tree(doc.path, file, next.directory) { doc.last_disk = path::Metadata {}; }
     }
     if e.service_active { svc::did_delete(file, next.directory); }
-    return true;
+    true
 }
 
 fn move_path(e: Editor&, next: PendingOperation, old: const u8[:], new: const u8[:], error: u8[>..]&) -> bool {
@@ -324,7 +324,7 @@ fn move_path(e: Editor&, next: PendingOperation, old: const u8[:], new: const u8
     if !e.service_active { return true; }
     sync_services(e);
     svc::did_move(old, new, path::directory(new), on_disk);
-    return true;
+    true
 }
 
 // helix-term/src/commands/typed.rs::move_buffer_impl.
@@ -332,5 +332,5 @@ fn move_document(e: Editor&, old: const u8[:], new: const u8[:], error: u8[>..]&
     push_edit(0, "");
     let ok = start_operation(e, PendingOperation { op:svc::FileOperation.Rename, overwrite:true, .. }, new, old, error);
     if !ok || !edit_stack.frames[0].waiting { pop_edit(); return ok; }
-    return run_edits(e, error) < 0;
+    run_edits(e, error) < 0
 }

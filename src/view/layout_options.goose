@@ -36,7 +36,7 @@ fn layout_value(layout: const Layout&, data: const u8[:], slot: i64,
     let end = layout.ends[slot];
     let size = layout_size(layout, slot);
     if size > 0 && end <= data.len { return data[end-size..end]; }
-    return small;
+    small
 }
 
 fn replace_layout(layout: Layout&, data: u8[>..]&, slot: i64, value: const u8[:]) {

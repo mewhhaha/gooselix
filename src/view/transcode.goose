@@ -29,7 +29,7 @@ fn for_label(input: const u8[:]) -> const u8[:] {
         if cmp == 0 { return LABELS[mid].canonical; }
         if cmp < 0 { hi = mid; } else { lo = mid+1; }
     }
-    return "";
+    ""
 }
 
 fn decode_single(src: const u8[:], index: i64, out: u8[>..]&, replace: bool = false) -> bool {
@@ -41,7 +41,7 @@ fn decode_single(src: const u8[:], index: i64, out: u8[>..]&, replace: bool = fa
         if ch == 0 && !replace { return false; }
         push_utf8(out, if ch == 0 { 0xfffd } else { ch });
     }
-    return out.len <= limit;
+    out.len <= limit
 }
 
 fn numeric_reference(out: u8[>..]&, ch: i64) {
@@ -62,14 +62,14 @@ fn encode_single(src: const u8[:], index: i64, out: u8[>..]&, document: bool, un
         else { unmapped = ch; return false; }
         p = q;
     }
-    return out.len <= limit;
+    out.len <= limit
 }
 
 // The sign of the byte order of UTF-16, or zero for other encodings.
 fn utf16_order(name: const u8[:]) -> i64 {
     if name == "utf-16le" || name == "UTF-16LE" { return 1; }
     if name == "utf-16be" || name == "UTF-16BE" { return -1; }
-    return 0;
+    0
 }
 
 fn decode_utf16(src: const u8[:], little: bool, out: u8[>..]&, replace: bool = false) -> bool {
@@ -90,7 +90,7 @@ fn decode_utf16(src: const u8[:], little: bool, out: u8[>..]&, replace: bool = f
         if !replace { return false; }
         push_utf8(out, 0xfffd);
     }
-    return out.len <= limit;
+    out.len <= limit
 }
 
 fn push_unit(out: u8[>..]&, little: bool, unit: i64) {
@@ -111,5 +111,5 @@ fn encode_utf16(src: const u8[:], little: bool, out: u8[>..]&) -> bool {
         } else { push_unit(out, little, ch); }
         p = q;
     }
-    return out.len <= limit;
+    out.len <= limit
 }

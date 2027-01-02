@@ -34,7 +34,7 @@ fn pending() -> bool { jobs.len > 0 }
 
 fn running() -> bool {
     for job in jobs { if job.handle > 0 { return true; } }
-    return false;
+    false
 }
 
 fn start(e: const editor::Editor&, command: const u8[:], err: u8[>..]&) -> bool {
@@ -46,7 +46,7 @@ fn start(e: const editor::Editor&, command: const u8[:], err: u8[>..]&) -> bool 
         return editor::shell_output(h, "", "", empty, err);
     }
     jobs.push(Job { handle:h, .. });
-    return true;
+    true
 }
 
 let OPENERS: const u8[:][4] = ["xdg-open", "gio", "gnome-open", "kde-open"];
@@ -67,7 +67,7 @@ fn try_opener(job: Job&) -> bool {
         job.errors.done = false;
         return true;
     }
-    return false;
+    false
 }
 
 fn open_external(url: const u8[:]) -> bool {
@@ -80,7 +80,7 @@ fn open_external(url: const u8[:]) -> bool {
     });
     if try_opener(job) { return true; }
     remove(jobs.len-1);
-    return false;
+    false
 }
 
 fn pack(stream: Stream&, data: u8[>..]&) {
@@ -134,11 +134,11 @@ fn read(stream: Stream&, fd: i64, data: u8[>..]&, discard: bool, pipe: bool) -> 
     let offset = stream.start+stream.size;
     bytes.items[offset..offset+n].move_from(data[..]);
     stream.size += n;
-    return n;
+    n
 }
 
 fn content(stream: Stream) -> const u8[:] {
-    return bytes.items[stream.start..stream.start+stream.size];
+    bytes.items[stream.start..stream.start+stream.size]
 }
 
 fn remove(i: i64) {
@@ -209,7 +209,7 @@ fn check_job(job: Job&, data: u8[>..]&, output: u8[>..]&, err: u8[>..]&, display
     // Keep the result while a modal layer owns the title and input.
     if !display { return Ready.Pending; }
     let _ = editor::shell_output(job.status, content(job.output), content(job.errors), output, err);
-    return Ready.Display;
+    Ready.Display
 }
 
 fn poll(output: u8[>..]&, err: u8[>..]&, display: bool) -> bool {
@@ -222,5 +222,5 @@ fn poll(output: u8[>..]&, err: u8[>..]&, display: bool) -> bool {
         remove(i);
         if ready == Ready.Display { return true; }
     }
-    return false;
+    false
 }

@@ -31,14 +31,14 @@ fn word_left(s: const u8[:], pos: i64) -> i64 {
     // searches strictly before the preceding character for a separator.
     var p = hx::prev_char(s, if pos == s.len { hx::prev_char(s, pos) } else { pos });
     while p > 0 && !word_separator(hx::char_before(s, p)) { p = hx::prev_char(s, p); }
-    return p;
+    p
 }
 
 fn word_right(s: const u8[:], pos: i64) -> i64 {
     var p = pos;
     while p < s.len && !word_separator(hx::char_at(s, p)) { p = hx::next_char(s, p); }
     while p < s.len && word_separator(hx::char_at(s, p)) { p = hx::next_char(s, p); }
-    return p;
+    p
 }
 
 // A place to move to, or the end of the text to delete.
@@ -127,7 +127,7 @@ fn nth(s: const u8[:], index: i64, previous: i64 = -1, byte: i64 = -1) -> const 
     let start = if index == previous && byte >= 0 && byte <= s.len { byte } else { hx::nth_newline(s, index) };
     var past = start;
     while past < s.len && s[past] != '\n' { past += 1; }
-    return s[start..past];
+    s[start..past]
 }
 
 // Command completion retains the exclusive byte end of each label. The
@@ -153,7 +153,7 @@ fn index_labels(s: const u8[:], ends: i64[>..]&) -> i64 {
 
 fn count(s: const u8[:]) -> i64 {
     if s.len == 0 { return 0; }
-    return hx::line_count(s);
+    hx::line_count(s)
 }
 
 fn add(s: u8[>..]&, part: const u8[:]) {

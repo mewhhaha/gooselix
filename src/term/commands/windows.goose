@@ -37,7 +37,7 @@ fn unsaved(e: Editor&, cmd: const u8[:]) -> bool {
     var ids: i64[>..] = [];
     for doc, i in e.docs { if doc.active && hx::modified(doc.branch) { ids.push(i); } }
     report_unsaved(e, ids, cmd);
-    return ids.len > 0;
+    ids.len > 0
 }
 
 // helix-term/src/compositor.rs::block_try_flush_writes. A failed save ends the
@@ -50,7 +50,7 @@ fn flush_saves(e: Editor&, cmd: const u8[:], id: i64 = -1) -> bool {
     let error = e.error;
     if !wait_for_saves(e, id) { explain(e, cmd); return false; }
     if error { fail(e, status); } else { message(e, status); }
-    return true;
+    true
 }
 
 fn discard_view(e: Editor&, view: i64) {
@@ -117,7 +117,7 @@ fn close_buffer(e: Editor&, id: i64, force: bool) -> bool {
         mark_focused(e, next);
         e.mode = mode;
     } else if e.doc == id { activate_in_mode(e, mode); }
-    return true;
+    true
 }
 
 fn cycle_buffer(e: Editor&, delta: i64) {

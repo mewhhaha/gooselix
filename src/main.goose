@@ -26,14 +26,14 @@ fn report(msg: const u8[:]) -> i32 {
     write_stderr("gooselix: ");
     write_stderr(msg);
     write_stderr("\n");
-    return 1;
+    1
 }
 
 fn show_version() -> i32 {
     var banner: u8[>..] = [];
     format(banner, "gooselix ", version::NUMBER, " (Helix ", version::HELIX, ", ", version::COMMIT, ")\n");
     write_stdout(banner);
-    return 0;
+    0
 }
 
 fn edit(a: const cli::Args&) -> i32 {
@@ -65,7 +65,7 @@ fn edit(a: const cli::Args&) -> i32 {
     let code = session(e, a);
     editor::stop(e);
     hxlog::record(hxlog::INFO, "helix_term", "Session ended");
-    return code;
+    code
 }
 
 fn session(e: editor::Editor&, a: const cli::Args&) -> i32 {
@@ -86,7 +86,7 @@ fn session(e: editor::Editor&, a: const cli::Args&) -> i32 {
             write_stdout(editor::active_text(e));
         }
     } else if !editor::interactive(e) { return report(e.status); }
-    return e.exit_code;
+    e.exit_code
 }
 
 fn run() -> i32 {
@@ -100,7 +100,7 @@ fn run() -> i32 {
     var opts = cli::Args {};
     if !cli::parse(opts, argv) { return report(opts.error); }
     pick::enable_preview_worker();
-    return edit(opts);
+    edit(opts)
 }
 
 fn main() {

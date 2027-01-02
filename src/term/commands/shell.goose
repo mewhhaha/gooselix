@@ -19,7 +19,7 @@ fn shell_arguments(e: const Editor&, cmd: const u8[:], argv: u8[>..]&, err: u8[>
     argv.append(e.config.shell_args);
     argv.append(cmd);
     argv.push(0);
-    return true;
+    true
 }
 
 fn shell_output(status: i64, stdout: const u8[:], stderr: const u8[:],
@@ -41,7 +41,7 @@ fn shell_output(status: i64, stdout: const u8[:], stderr: const u8[:],
         err.append("Shell output exceeds size limit");
         return false;
     }
-    return true;
+    true
 }
 
 fn run_shell(e: const Editor&, cmd: const u8[:], input: const u8[:],
@@ -52,7 +52,7 @@ fn run_shell(e: const Editor&, cmd: const u8[:], input: const u8[:],
     var stderr: u8[>..] = [];
     let status = proc::run(e.config.shell, argv, e.cwd, input, stdout, stderr,
                              if pipe { proc::Mode.Filter } else { proc::Mode.Shell });
-    return shell_output(status, stdout, stderr, out, err);
+    shell_output(status, stdout, stderr, out, err)
 }
 
 fn shell_selections(e: Editor&, cmd: const u8[:], action: ShellAction) {
