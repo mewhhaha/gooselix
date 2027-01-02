@@ -303,44 +303,32 @@ edit.
 
 ### Large files
 
-The active document is [one array](../src/core/live_text.goose) instead of a rope,
-with free space before the first byte. An edit moves the shorter side of the text,
-so it is cheap at both ends of a file and dearest in the middle. Language
-servers, Git, the word index and debuggers read the same array. They only
-[copy it](../src/lsp/buffer.goose) when something asks for the text
-before an edit after that edit, and index its lines when something asks for a row.
+The active document is a plain array as long as it is smaller than 1 MiB. An edit in
+a larger one [divides it](../src/core/live_text.goose). The text up to 64 KiB behind
+the edit stays one slice, the front, and the rest stays where it is, in pieces. An
+edit therefore costs the same anywhere, and so do edits with cursors that are far apart.
+What runs after a key reads the front only as far as the lines on the screen, or the
+lines around a cursor. Language servers, Git, the word index and debuggers get the
+changed bytes and only [copy the text](../src/lsp/buffer.goose) when something asks for
+all of it. Undo steps of many cursors are combined while you type, so their memory
+depends on the number of cursors.
+
+Some commands need all of the text in one slice. They first move the bytes between the
+edits back together, which takes 4 to 7 ms in 75 MB. These are searches, `%`, saving, moving
+far behind an earlier edit, and every key in a document with a grammar, because the parser
+reads one slice. With more than 1,024 cursors, an edit moves the text between them in
+one pass.
+
+A file is checked for valid UTF-8 and its lines are counted in parts while it is read,
+when each part is still in the processor's cache. Switching between two documents copies
+both texts, which takes about 30 ms for 75 MB.
 
 `tests/large_keys.py` sends the same keys to both editors. These are medians in
-milliseconds on the machine above, with completion and the word index off. “Before” is commit
-`bae4be1`. The files have lines of 64 bytes. “All markers” has one cursor in
-every 32 KiB, which is 8,192 cursors in 256 MiB.
+milliseconds on a machine with 4 cores, with completion and the word index off. The files
+have lines of 64 bytes. “All markers” has one cursor in every 32 KiB, which is 8,192
+cursors in 256 MiB.
 
-| Step | 32 MiB: before | Gooselix | Helix | 128 MiB: before | Gooselix | Helix | 256 MiB: before | Gooselix | Helix |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Open | 127 | 61 | 66 | 447 | 168 | 152 | 834 | 303 | 260 |
-| Type at the start | 1.4 | 1.4 | 1.1 | 1.3 | 1.4 | 1.0 | 1.1 | 1.4 | 1.0 |
-| Paste a line at the start | 2.4 | 1.6 | 1.4 | 4.0 | 2.1 | 1.2 | 5.5 | 1.8 | 1.2 |
-| Type in the middle | 5.7 | 2.9 | 1.1 | 18 | 9.1 | 1.0 | 33 | 16 | 0.9 |
-| Undo in the middle | 6.6 | 2.9 | 0.9 | 21 | 10 | 1.1 | 38 | 19 | 1.0 |
-| Paste a line in the middle | 7.1 | 4.4 | 1.4 | 23 | 12 | 1.4 | 43 | 18 | 1.1 |
-| Type at the end | 1.5 | 1.5 | 1.1 | 1.5 | 1.7 | 1.0 | 1.5 | 1.4 | 1.0 |
-| Search to the end | 54 | 21 | 16 | 157 | 50 | 43 | 295 | 89 | 80 |
-| Search around the end | 12 | 9.3 | 13 | 10 | 9.5 | 37 | 11 | 10 | 71 |
-| `%` | 7.9 | 6.7 | 7.3 | 7.0 | 7.8 | 6.6 | 6.4 | 6.9 | 7.6 |
-| `%s` with all markers | 34 | 28 | 42 | 86 | 56 | 148 | 125 | 93 | 291 |
-| All markers: type | 36 | 7.4 | 5.2 | 138 | 26 | 21 | 262 | 49 | 47 |
-| All markers: undo | 35 | 5.8 | 6.2 | 133 | 36 | 20 | 259 | 45 | 46 |
-| All markers: delete lines | 36 | 7.7 | 7.1 | 177 | 25 | 28 | 262 | 50 | 66 |
-| `%s` with both ends | 33 | 28 | 36 | 76 | 53 | 122 | 129 | 91 | 241 |
-| Both ends: type | 1.4 | 1.3 | 1.1 | 1.3 | 1.3 | 1.2 | 1.2 | 1.2 | 0.9 |
-| Save | 107 | 61 | 177 | 399 | 226 | 682 | 767 | 423 | 1,318 |
-| Peak memory in MiB | 97 | 69 | 67 | 320 | 173 | 199 | 618 | 311 | 374 |
-
-At 8 MiB, no edit takes longer than 4 ms. An edit in the middle of a file of more than
-about 200 MiB can take longer than a frame of 16 ms, because it moves up to half of the bytes at
-the speed of the memory. The first one at a new place takes about twice as long. A
-gap in the array would avoid this. It would also split the text in two for everything that
-runs after a key, all of which reads one slice.
+@TABLE@
 
 ## Prompts and popups
 
