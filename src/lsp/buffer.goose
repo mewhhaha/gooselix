@@ -5,6 +5,7 @@ namespace svc;
 import lsp.lib;
 import core.live_text;
 import platform.linux;
+import stdx.bytes;
 
 root struct Buffer {
     path: u8[>..] = [], uri: u8[>..] = [], language: u8[>..] = [], cwd: u8[>..] = [],
@@ -245,18 +246,18 @@ fn valid_changes() -> bool {
 }
 
 fn unchanged(text: const u8[:]) -> bool {
-    buffer.length == text.len && hx::same_text(snapshot_text(), text)
+    buffer.length == text.len && bytes::same(snapshot_text(), text)
 }
 
 fn live_unchanged() -> bool {
     if buffer.length != hx::live.size { return false; }
     if buffer.live && pending_changes.len == 0 && !buffer.lost { return true; }
     let text = hx::live_text();
-    if !buffer.live || buffer.lost { return hx::same_text(snapshot_text(), text); }
+    if !buffer.live || buffer.lost { return bytes::same(snapshot_text(), text); }
     var at = 0;
     var shift = 0;
     for h, i in pending_changes {
-        if shift != 0 && !hx::same_text(text[at+shift..h.a], text[at..h.start]) { return false; }
+        if shift != 0 && !bytes::same(text[at+shift..h.a], text[at..h.start]) { return false; }
         if removed_bytes(i) != text[h.start..h.end] { return false; }
         at = h.end;
         shift = h.b-h.end;

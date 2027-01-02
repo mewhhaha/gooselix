@@ -5,6 +5,7 @@ import core.live_text;
 import core.selection;
 import core.transaction;
 import std;
+import stdx.bytes;
 
 fn rows(seed: rng&, size: i64, out: u8[>..]&) {
     out.clear();
@@ -34,7 +35,7 @@ fn random_edits(seed: rng&, source: const u8[:], text: const u8[:], at: i64, t: 
 
 fn check_pieces(d: const hx::LiveText&, text: const u8[:]) {
     assert(d.size == text.len);
-    assert(hx::same_text(hx::front_text(d), text[..d.front]));
+    assert(bytes::same(hx::front_text(d), text[..d.front]));
     assert(d.start+d.front <= d.bytes.len);
     if d.rest.len > 0 { assert(d.bytes[d.start+d.front-1] == '\n'); }
     var at = d.front;
@@ -42,7 +43,7 @@ fn check_pieces(d: const hx::LiveText&, text: const u8[:]) {
     for i in d.rest.len {
         let p = d.rest[d.rest.len-1-i];
         assert(p.len > 0 && p.left == d.size-at);
-        assert(hx::same_text(hx::piece_bytes(d, p), text[at..at+p.len]));
+        assert(bytes::same(hx::piece_bytes(d, p), text[at..at+p.len]));
         if !p.spare {
             assert(p.from >= past);
             past = p.from+p.len;
@@ -56,7 +57,7 @@ fn check_pieces(d: const hx::LiveText&, text: const u8[:]) {
 fn check_readers(d: hx::LiveText&, text: const u8[:], pos: i64, revision: i64) {
     let front = hx::front_text(d);
     let lines, base = hx::lines_around(d, pos);
-    assert(hx::same_text(lines, text[base..base+lines.len]) && (base == 0 || text[base-1] == '\n'));
+    assert(bytes::same(lines, text[base..base+lines.len]) && (base == 0 || text[base-1] == '\n'));
     assert(base == 0 || base <= hx::line_start(text, hx::line_start(text, pos)-1));
     assert(base+lines.len >= hx::next_line(text, hx::next_line(text, pos)) || lines.len == hx::front_text(d).len);
     let row = hx::line_number(text, pos);
@@ -67,7 +68,7 @@ fn check_readers(d: hx::LiveText&, text: const u8[:], pos: i64, revision: i64) {
     if pos%3 != 0 { return; }
     let through = hx::text_through(d, pos);
     assert(through.len == text.len || (through.len > pos && through[through.len-1] == '\n'));
-    assert(hx::same_text(through, text[..through.len]) && hx::same_text(front, text[..front.len]));
+    assert(bytes::same(through, text[..through.len]) && bytes::same(front, text[..front.len]));
 }
 
 fn random_steps(sample: i64) {
@@ -103,7 +104,7 @@ fn random_steps(sample: i64) {
         places[turn] = at+t.edits[0].b-t.edits[0].a;
         for _ in 3 { check_readers(d, text, rand_int(seed, text.len+1), step+1); }
         check_pieces(d, text);
-        if rand_int(seed, 40) == 0 { assert(hx::same_text(hx::whole_text(d), text)); check_pieces(d, text); }
+        if rand_int(seed, 40) == 0 { assert(bytes::same(hx::whole_text(d), text)); check_pieces(d, text); }
     }
     hx::checkpoint(h, b, ranges, primary);
     for delta in [-1, 1, -1] {

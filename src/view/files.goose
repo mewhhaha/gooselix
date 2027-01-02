@@ -34,6 +34,7 @@ import lsp.state;
 import lsp.result;
 import lsp.edits;
 import view.workspace_edit;
+import stdx.bytes;
 
 let IRREGULAR_FILE = "path must be a regular file, symlink, or directory";
 
@@ -133,7 +134,7 @@ fn open_resolved(e: Editor&, file: const u8[:], pos: hx::Position, split: tui::S
 }
 
 fn replace_document(e: Editor&, text: const u8[:]) -> bool {
-    if hx::same_text(active_text(e), text) { return true; }
+    if bytes::same(active_text(e), text) { return true; }
     var changes: diff::Change[>..] = [];
     diff::compare_ropes(active_text(e), text, changes);
     var t = hx::Transaction {};

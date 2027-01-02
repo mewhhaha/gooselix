@@ -17,27 +17,14 @@ let ELOOP: i64 = -40;
 // A link in a repository can lead to a device or a pipe without an end.
 let DEVICE_LIMIT = 1 << 20;
 
-// Append the whole file or return a negative Linux error. A caller sharing
-// one output buffer keeps what it appended before the failure.
+// Append the whole file or return a negative Linux error.
 fn read_all(name: const u8[:], out: u8[>..]&, follow: bool = true, parent: i64 = -100) -> i64 {
     let fd = unix::hx_open_at(name, parent, if follow { 1 } else { 0 });
     if fd < 0 { return fd; }
-    defer { let _ = unix::hx_close(fd); }
-    var limit = unix::document_limit();
-    let start = out.len;
-    var checked = false;
-    var chunk: u8[16384] = [0;16384];
-    loop {
-        if !checked && out.len-start >= DEVICE_LIMIT {
-            checked = true;
-            if !path::regular(path::descriptor(fd)) { limit = out.len; }
-        }
-        let n = unix::hx_read(chunk[..], fd);
-        if n == -4 { continue; }
-        if n <= 0 { return n; }
-        if n > limit - out.len { return EFBIG; }
-        out.append(chunk[..n]);
-    }
+    let limit = if path::regular(path::descriptor(fd)) { unix::document_limit() } else { out.len+DEVICE_LIMIT };
+    let status = path::read_open(fd, out, limit);
+    let _ = unix::hx_close(fd);
+    status
 }
 
 // io::ErrorKind::NotFound or a name whose type cannot be read as a file.

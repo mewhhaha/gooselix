@@ -5,6 +5,7 @@ namespace git;
 import std;
 import binary;
 import platform.linux;
+import stdx.bytes;
 import stdx.path;
 import git.config;
 import git.files;
@@ -74,7 +75,7 @@ fn path_number(data: const u8[:], at: i64&) -> i64 {
 fn follows_last(index: const Index&, path: Span, flags: i64) -> bool {
     if index.entries.len == 0 { return true; }
     let last = index.entries[index.entries.len-1];
-    let order = compare(entry_path(index, last), index.paths[path.start..path.end]);
+    let order = bytes::compare(entry_path(index, last), index.paths[path.start..path.end]);
     order < 0 || (order == 0 && (path.start == path.end || entry_stage(last) <= (flags >> 12) & 3))
 }
 
@@ -108,12 +109,12 @@ fn read_entry(index: Index&, data: const u8[:], at: i64&, size: i64, version: i6
         }
     }
     if version == 4 || length == 0xfff {
-        let end = find(data[at..], "\0");
-        if end < 0 { return false; }
-        index.paths.append(data[at..at+end]);
-        at += end+1;
+        let end = bytes::next(data, at, 0);
+        if end == data.len { return false; }
+        index.paths.append(data[at..end]);
+        at = end+1;
     } else {
-        if data.len-at < length || find(data[at..at+length], "\0") >= 0 { return false; }
+        if data.len-at < length || bytes::next(data[..at+length], at, 0) < at+length { return false; }
         index.paths.append(data[at..at+length]);
         at += length+1;
     }
@@ -275,7 +276,7 @@ fn join_split(index: Index&, changes: Index&, link: const u8[:], size: i64) -> b
     }
     let paths = index.paths[..];
     sort(index.entries) { a, b =>
-        let order = compare(paths[a.path.start..a.path.end], paths[b.path.start..b.path.end]);
+        let order = bytes::compare(paths[a.path.start..a.path.end], paths[b.path.start..b.path.end]);
         order < 0 || (order == 0 && entry_stage(a) < entry_stage(b))
     };
     true

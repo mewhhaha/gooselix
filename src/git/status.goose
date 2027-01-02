@@ -8,6 +8,7 @@ namespace git;
 
 import std;
 import platform.linux;
+import stdx.bytes;
 import stdx.path;
 import git.attributes;
 import git.changes;
@@ -129,7 +130,7 @@ fn tree_failure(tree: Id, size: i64, error: u8[>..]&) {
 fn compare_staged(index: const Index&, i: i64&, file: const u8[:], mode: i64, id: Id, out: Changes&) -> bool {
     while i < index.entries.len {
         let e = index.entries[i];
-        let order = compare(entry_path(index, e), file);
+        let order = bytes::compare(entry_path(index, e), file);
         if order > 0 { break; }
         i++;
         if order < 0 {
@@ -332,7 +333,7 @@ fn add_modules(q: const Requests&, out: Changes&, tracked: i64, error: u8[>..]&)
         if r.result == Scanned.Dirty && !add_change(out, file, Found.Modified) { error.append(FULL_LIST); return false; }
         if r.result != Scanned.Failed { continue; }
         for i in tracked {
-            if compare(change_path(out, i), file) >= 0 { out.list[i].kind = Found.Consumed; out.list[i].mode = 0; }
+            if bytes::compare(change_path(out, i), file) >= 0 { out.list[i].kind = Found.Consumed; out.list[i].mode = 0; }
         }
         module_failure(file, error);
         return false;

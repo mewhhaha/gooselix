@@ -7,6 +7,7 @@ import core.transaction;
 import core.graphemes;
 import core.position;
 import core.selection;
+import stdx.bytes;
 
 fn naive_row(text: const u8[:], pos: i64) -> i64 {
     var row = 0;
@@ -311,15 +312,32 @@ fn equality_tests() {
     for size in a.len+1 {
         var b: u8[>..] = [];
         b.append(a[..size]);
-        assert(hx::same_text(a[..size], b));
-        assert(size == 0 || !hx::same_text(a[..size-1], b));
+        assert(bytes::same(a[..size], b));
+        assert(size == 0 || !bytes::same(a[..size-1], b));
         for i in size {
             b[i] = '!';
-            assert(hx::equal_prefix(a[..size], b) == i && !hx::same_text(a[..size], b));
+            assert(bytes::equal_prefix(a[..size], b) == i && !bytes::same(a[..size], b));
             let prefix, suffix = diff::equal_edges(a[..size], b);
             assert(prefix == i && suffix == size-i-1);
             b[i] = a[i];
         }
+    }
+}
+
+// Few different bytes, so that searches and orders often turn late.
+fn byte_tests(seed: rng&) {
+    for _ in 20000 {
+        var a: u8[>..] = [];
+        for _ in rand_int(seed, 40) { a.push([0, 1, 127, 128, 129, 255][rand_int(seed, 6)] as u8); }
+        var b: u8[>..] = [];
+        b.append(a[..rand_int(seed, a.len+1)]);
+        for _ in rand_int(seed, 3) { b.push(rand_int(seed, 256) as u8); }
+        assert(bytes::compare(a, b).sign() == compare(a, b).sign());
+        let byte = [0, 1, 127, 128, 200][rand_int(seed, 5)] as u8;
+        let start = rand_int(seed, a.len+1);
+        var at = start;
+        while at < a.len && a[at] != byte { at++; }
+        assert(bytes::next(a, start, byte) == at);
     }
 }
 
@@ -329,6 +347,7 @@ fn main() {
     distant_columns();
     shifted_chunks();
     var seed = rng { s: 58954 };
+    byte_tests(seed);
     boundary_tests();
     cursor_tests();
     checkpoint_tests(seed);

@@ -3,6 +3,7 @@
 namespace git;
 
 import std;
+import stdx.bytes;
 import git.config;
 import git.hash;
 import git.index;
@@ -40,16 +41,11 @@ fn find_blob(map: const BlobMap&, file: const u8[:]) -> i64 {
     while low < high {
         let mid = (low+high)/2;
         let name = map.names[mid];
-        let order = compare_paths(map.text[name.start..name.end], file);
+        let order = bytes::compare(map.text[name.start..name.end], file);
         if order == 0 { return mid; }
         if order < 0 { low = mid+1; } else { high = mid; }
     }
     -1
-}
-
-fn compare_paths(a: const u8[:], b: const u8[:]) -> i64 {
-    for i in min(a.len, b.len) { if a[i] != b[i] { return a[i]-(b[i] as i64); } }
-    a.len-b.len
 }
 
 fn read_mapped(repo: Repo&, map: const BlobMap&, id: i64, out: u8[>..]&) -> bool {

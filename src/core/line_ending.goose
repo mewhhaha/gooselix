@@ -6,6 +6,7 @@ namespace hx;
 import std;
 import binary;
 import stdx.byte_lanes;
+import stdx.bytes;
 
 fn str_is_line_ending(s: const u8[:]) -> bool {
     s == "\n" || s == "\r\n"
@@ -17,17 +18,9 @@ fn get_line_ending(line: const u8[:]) -> const u8[:] {
     "\n"
 }
 
-// Find the nearest LF in eight-byte lanes. Checking the leading or
-// trailing bit picks the correct byte when several lines fit in one word.
+// The next LF, or the end of the text.
 fn next_lf(text: const u8[:], pos: i64) -> i64 {
-    var p = clamp(pos, 0, text.len);
-    while p+8 <= text.len {
-        let lanes = newline_mask(binary::u64le(text, p));
-        if lanes != 0 { return p+ctz(lanes)/8; }
-        p += 8;
-    }
-    while p < text.len && text[p] != '\n' { p++; }
-    p
+    bytes::next(text, clamp(pos, 0, text.len), '\n')
 }
 
 fn auto_detect_line_ending(text: const u8[:]) -> const u8[:] {

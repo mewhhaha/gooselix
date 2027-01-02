@@ -433,13 +433,21 @@ fn load(name: const u8[:], out: u8[>..]&) -> bool { load_result(name, out) == 0 
 fn load_result(name: const u8[:], out: u8[>..]&) -> i64 {
     let fd = unix::hx_open(name, 0x80000, 0); // O_CLOEXEC. A pipe makes this wait.
     if fd < 0 { return fd; }
-    defer { let _ = unix::hx_close(fd); }
+    let status = read_open(fd, out, unix::document_limit());
+    let _ = unix::hx_close(fd);
+    status
+}
+
+// Append what is left of an open file, unless OUT then exceeds the limit.
+// Return zero or a negative Linux error, which leaves OUT as it was.
+fn read_open(fd: i64, out: u8[>..]&, limit: i64) -> i64 {
     let start = out.len;
-    var part: u8[32768] = [0;32768];
+    var part: u8[65536] = [0;65536];
     loop {
         let n = unix::hx_read(part[..], fd);
         if n == 0 { return 0; }
-        if n < 0 { out.pop_n(out.len-start); return n; }
+        let fits = n <= limit-out.len;
+        if n < 0 || !fits { out.pop_n(out.len-start); return if fits { n } else { -27 }; }
         out.append(part[..n]);
     }
 }

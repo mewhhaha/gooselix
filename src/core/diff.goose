@@ -9,6 +9,7 @@ import core.chars;
 import core.line_ending;
 import core.diff.postprocess;
 import core.diff.myers;
+import stdx.bytes;
 
 let MAX_CHAR_DIFF_CHARS = 16 * 1024;
 
@@ -63,7 +64,7 @@ fn intern_lines(text: const u8[:], offsets: const i64[:], ids: i64[>..]&,
                     if side == 0 { table[at] = (i + 1) as u32; tokens++; }
                     break;
                 }
-                if line == text[offsets[found]..offsets[found + 1]] {
+                if bytes::same(line, text[offsets[found]..offsets[found + 1]]) {
                     id = ids[found];
                     break;
                 }
@@ -97,7 +98,7 @@ fn characters(text: const u8[:], ids: i64[>..]&, offsets: i64[>..]&, limit: i64)
 
 fn equal_edges(before: const u8[:], after: const u8[:]) -> i64, i64 {
     let n = min(before.len, after.len);
-    var prefix = hx::equal_prefix(before, after);
+    var prefix = bytes::equal_prefix(before, after);
     while prefix > 0 && ((prefix < before.len && continuation(before[prefix])) ||
                          (prefix < after.len && continuation(after[prefix]))) { prefix--; }
     var suffix = 0;
@@ -288,10 +289,10 @@ fn line_masks(before: const u8[:], after: const u8[:], old: const i64[:], new: c
     var a = old.len - 1;
     var b = new.len - 1;
     var start = 0;
-    while start < min(a, b) && before[old[start]..old[start + 1]] == after[new[start]..new[start + 1]] {
+    while start < min(a, b) && bytes::same(before[old[start]..old[start + 1]], after[new[start]..new[start + 1]]) {
         start++;
     }
-    while a > start && b > start && before[old[a - 1]..old[a]] == after[new[b - 1]..new[b]] {
+    while a > start && b > start && bytes::same(before[old[a - 1]..old[a]], after[new[b - 1]..new[b]]) {
         a--;
         b--;
     }
