@@ -27,10 +27,9 @@ HOST_FLAGS = --library --target wasm-direct --wasm-memory64 --wasm-max-pages 128
 # program would refuse to start on an older one. make native does choose them.
 TARGET_CPU ?= $(if $(filter x86_64,$(ARCH)),generic)
 LINK_FLAGS = --backend $(BACKEND) --host $(BUILD)/host.wasm $(if $(TARGET_CPU),--target-cpu $(TARGET_CPU))
-# wtime-aot --whole-program makes edits with many cursors 10 to 18 % faster. Add
-# it with the next release: up to v0.18.64 some functions with several results
-# then return a wrong one (https://github.com/mewhhaha/wtime/pull/184).
-EDITOR_FLAGS = $(LINK_FLAGS)
+# Inlines across all functions: most work in the editor gets 5 to 30 % faster, and
+# linking takes 7 seconds instead of 1. Test programs do without it.
+EDITOR_FLAGS = $(LINK_FLAGS) --whole-program
 SRC := $(BUILD)/host-src/entry.goose $(shell find src -name '*.goose' ! -name 'test_*.goose') \
        $(wildcard src/tree_sitter/cc/*.txt) src/view/chardetng.bin src/term/usage.txt Makefile
 # Files that the program reads from its own executable. See src/stdx/bundle.goose.
