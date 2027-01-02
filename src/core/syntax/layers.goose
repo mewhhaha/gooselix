@@ -342,16 +342,16 @@ fn belongs(index: const InjectionIndex&, root: Layer, revision: i64) -> bool {
         index.layers[0].language == root.language && index.layers[0].end == root.end
 }
 
-// Look up the children, unless they are known. A view that moves in an
-// unchanged document will move on, so look further ahead then.
+// Look up the children, unless they are known. A view that scrolls through an
+// unchanged document will go on, so look further ahead then.
 fn index_children(index: InjectionIndex&, root: Layer, text: const u8[:], first: i64, past: i64,
                   revision: i64) -> bool {
     var from = first;
     var until = past;
     if belongs(index,root,revision) {
         if index.first <= first && past <= index.past { return true; }
-        from = max(0,first-LOOK_AHEAD);
-        until = min(text.len,past+LOOK_AHEAD);
+        if past >= index.first && past < index.past { from = max(0,first-LOOK_AHEAD); }
+        if first <= index.past && first > index.first { until = min(text.len,past+LOOK_AHEAD); }
     }
     index.revision = -1;
     index.layers.clear();
