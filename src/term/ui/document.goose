@@ -197,7 +197,7 @@ fn draw_virtual(f: Frame&, text: const u8[:], x: i64, y: i64, line: Rect, source
 fn has_label(hints: const Inlay[:], p: i64) -> bool {
     for h in hints {
         if h.pos != p { break; }
-        if h.kind == JUMP_LABEL { return true; }
+        if h.kind == InlayKind.JumpLabel { return true; }
     }
     false
 }
@@ -452,16 +452,18 @@ fn draw_document(f: Frame&, text: const u8[:], selections: const hx::Range[:],
                         indent_level = col;
                         leading = false;
                     }
-                    if h.kind == JUMP_LABEL {
+                    if h.kind == InlayKind.JumpLabel {
                         replacement = hint;
                         hint += 1;
                         continue;
                     }
                     let hint_x = v.body.x + col - v.left;
-                    var hint_style = if h.kind < 0 { Style {} }
-                                     else if h.kind == 1 { v.paint.type_hint }
-                                     else if h.kind == 2 { v.paint.parameter_hint }
-                                     else { v.paint.inlay };
+                    var hint_style = match h.kind {
+                        Type => v.paint.type_hint,
+                        Parameter => v.paint.parameter_hint,
+                        Other => v.paint.inlay,
+                        Padding, JumpLabel => Style {},
+                    };
                     if h.color != INHERIT {
                         // Swatches and padding inherit the style at their
                         // reference byte, including selections and overlays.

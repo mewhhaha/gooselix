@@ -99,7 +99,7 @@ fn retained_indent(text: const u8[:], start: i64, end: i64, tab_width: i64, limi
             if h.newline { return 0; }
             if !h.whitespace { return col; }
             col += hint_width(h, col, tab_width);
-            if h.kind == JUMP_LABEL { p = hx::next_grapheme(text, p, true); }
+            if h.kind == InlayKind.JumpLabel { p = hx::next_grapheme(text, p, true); }
             i += 1;
         } else {
             if p >= end { return 0; }

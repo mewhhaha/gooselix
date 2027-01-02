@@ -283,8 +283,8 @@ fn push_attribute_directory(s: AttributeStack&, repo: Repo&, map: const BlobMap&
     if status != 0 {
         if !missing_file(status) { return false; }
         s.data.clear();
-        let mapped = find_blob(map, file[start..]);
-        if mapped >= 0 && !read_mapped(repo, map, mapped, s.data) { return false; }
+        let mapped .= find_blob(map, file[start..]);
+        if mapped && !read_mapped(repo, mapped, s.data) { return false; }
     }
     if !add_attribute_patterns(s, s.data, dir, root) { return false; }
     file.clear();

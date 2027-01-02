@@ -170,7 +170,7 @@ fn jump_labels(f: Frame&, text: const u8[:], targets: const hx::Range[:], alphab
             f.inlays.push(Inlay {
                 pos: if j == 0 { at } else { next }, start: start, end: f.labels.len,
                 columns: hx::grapheme_width(f.labels, start, 0, 4, f.labels.len),
-                kind: JUMP_LABEL, word: hx::char_is_word(ch), tab: ch == '\t',
+                kind: InlayKind.JumpLabel, word: hx::char_is_word(ch), tab: ch == '\t',
                 whitespace: hx::char_is_whitespace(ch), ..
             });
         }
@@ -179,7 +179,7 @@ fn jump_labels(f: Frame&, text: const u8[:], targets: const hx::Range[:], alphab
 
 fn hint_precedes(a: Inlay, b: Inlay) -> bool {
     if a.pos != b.pos { return a.pos < b.pos; }
-    if (a.kind == JUMP_LABEL) != (b.kind == JUMP_LABEL) { return b.kind == JUMP_LABEL; }
+    if (a.kind == InlayKind.JumpLabel) != (b.kind == InlayKind.JumpLabel) { return b.kind == InlayKind.JumpLabel; }
     a.start < b.start
 }
 

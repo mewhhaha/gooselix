@@ -55,16 +55,11 @@ fn scroll_inactive(e: Editor&, view: i64, amount: i64, forward: bool) {
     let node = e.tree.nodes[view];
     let doc = e.docs[node.doc];
     let opts = display_options(e.config, doc);
-    var index = state_index(e, view, node.doc);
-    if index < 0 {
-        index = e.views.len;
-        e.views.push(ViewState { view: view, doc: node.doc, .. });
-        store_selection(e.views[index], [hx::point(0)], 0);
-    }
+    let state .= own_state(e, view, node.doc);
+    if state.end == state.start { store_selection(state, [hx::point(0)], 0); }
     let text = if e.doc == node.doc { active_text(e)[..] } else { stored_text(doc) };
     let vp .= e.tree.nodes[view].vp;
     tui::measure_viewport(text, vp, opts, node.area);
-    let state .= e.views[index];
     let current = stored_ranges(state)[state.primary];
     let moved = scroll_range(text, vp, opts, amount, forward, current, e.mode == Mode.Select);
     state.vp = vp;
@@ -257,8 +252,8 @@ fn click(e: Editor&, f: tui::Frame&, event: tui::MouseEvent) -> bool {
     let fallback = margin || (left && pos < 0);
     let focused = e.tree.focus != view;
     if focused {
-        let index = state_index(e, view, node.doc);
-        if index >= 0 { e.views[index].vp = node.vp; }
+        let state .= view_state(e, view, node.doc);
+        if state { state.vp = node.vp; }
         focus(e, view);
         if !middle { ensure_cursor(e); }
         if right || fallback { pos = source_at(e, f, view, column, event.y, false); }

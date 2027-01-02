@@ -35,22 +35,22 @@ fn map_blobs(index: const Index&, fold: bool, attributes: BlobMap&, ignores: Blo
     }
 }
 
-fn find_blob(map: const BlobMap&, file: const u8[:]) -> i64 {
+fn find_blob(map: const BlobMap&, file: const u8[:]) -> const BlobName? {
     var low = 0;
     var high = map.names.len;
     while low < high {
         let mid = (low+high)/2;
-        let name = map.names[mid];
+        let name .= map.names[mid];
         let order = bytes::compare(map.text[name.start..name.end], file);
-        if order == 0 { return mid; }
+        if order == 0 { return name; }
         if order < 0 { low = mid+1; } else { high = mid; }
     }
-    -1
+    null
 }
 
-fn read_mapped(repo: Repo&, map: const BlobMap&, id: i64, out: u8[>..]&) -> bool {
+fn read_mapped(repo: Repo&, mapped: const BlobName&, out: u8[>..]&) -> bool {
     var blob: u8[>..] = [];
-    if read_object(repo, map.names[id].id, blob) != Kind.Blob { return false; }
+    if read_object(repo, mapped.id, blob) != Kind.Blob { return false; }
     out.append(blob);
     true
 }

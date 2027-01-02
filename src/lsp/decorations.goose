@@ -5,6 +5,11 @@ import lsp.language_options;
 import core.syntax;
 import tui.buffer;
 
+// InlayHintKind of the protocol.
+fn hint_kind(kind: i64) -> tui::InlayKind {
+    match kind { 1 => tui::InlayKind.Type, 2 => tui::InlayKind.Parameter, _ => tui::InlayKind.Other, }
+}
+
 // With inline diagnostics on every line, off-screen messages determine
 // vertical motion. Otherwise only the visible rows (including crossing
 // spans) and the destination of cursor-follow need complete labels.
@@ -130,9 +135,9 @@ fn decorate(frame: tui::Frame&, file: const u8[:], view: i64 = 0, top: i64 = 0, 
                 if layer == h.kind {
                     let a = if h.left { h.a + 1 } else { h.a };
                     let b = if h.right { h.b - 1 } else { h.b };
-                    tui::inlay(frame, h.pos, hints.labels[a..b], tui::INHERIT, h.kind);
+                    tui::inlay(frame, h.pos, hints.labels[a..b], tui::INHERIT, hint_kind(h.kind));
                 } else if (layer == -1 && h.left) || (layer == -2 && h.right) {
-                    tui::inlay(frame, h.pos, " ", tui::INHERIT, -1);
+                    tui::inlay(frame, h.pos, " ", tui::INHERIT, tui::InlayKind.Padding);
                 }
             }
         }

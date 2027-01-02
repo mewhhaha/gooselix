@@ -122,10 +122,10 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
         tui::draw_view(f, node.area, e.tree.nodes[view].vp, text, e.ranges, e.primary,
                        file, e.mode, modified, true, opts, doc.path);
     } else {
-        let index = state_index(e, view, id);
+        let state .= view_state(e, view, id);
         var fallback: hx::Range[1] = [hx::point(0)];
-        let own = if index < 0 { fallback[..] } else { stored_ranges(e.views[index]) };
-        let primary = if index < 0 { 0 } else { e.views[index].primary };
+        let own = if state { stored_ranges(state) } else { fallback[..] };
+        let primary = if state { state.primary } else { 0 };
         let here = e.doc == id;
         let text = if here && edits.len == 0 { view_text(e, node.vp, if own.len > 0 { hx::hi(own[clamp(primary, 0, own.len-1)]) } else { 0 }) }
                    else if here { active_text(e) } else { stored_text(doc) };
@@ -143,7 +143,7 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
         }
         // A geometry change can move an inactive viewport. Preserve that
         // actual offset when the user next focuses this view.
-        if index >= 0 { e.views[index].vp = e.tree.nodes[view].vp; }
+        if state { state.vp = e.tree.nodes[view].vp; }
     }
 }
 

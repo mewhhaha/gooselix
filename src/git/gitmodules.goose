@@ -104,8 +104,9 @@ fn override_modules(m: Modules&, c: const Config&) {
     for s in c.sections {
         if !has_subsection(s) || !same_name(section_name(c, s), "submodule") { continue; }
         let ignore, set = section_value(c, s, "ignore");
-        let i = if set { module_at(m, subsection_name(c, s), false) } else { -1 };
-        if i >= 0 { m.list[i].ignore = parse_ignore(ignore); }
+        if !set { continue; }
+        let module .= module_at(m, subsection_name(c, s), false);
+        if module { module.ignore = parse_ignore(ignore); }
     }
 }
 
@@ -133,9 +134,8 @@ fn load_modules(m: Modules&, repo: Repo&, c: const Config&, index: const Index&,
     true
 }
 
-// Return the position of the declaration with a path, or a name before
-// the list is sorted by path. Return -1 without one.
-fn module_at(m: const Modules&, text: const u8[:], by_path: bool = true) -> i64 {
+// The declaration with a path, or a name before the list is sorted by path.
+fn module_at(m: Modules&, text: const u8[:], by_path: bool = true) -> Module? {
     var low = 0;
     var high = m.list.len;
     while low < high {
@@ -144,9 +144,10 @@ fn module_at(m: const Modules&, text: const u8[:], by_path: bool = true) -> i64 
         let key = if by_path { module_path(m, module) } else { module_name(m, module) };
         if compare(key, text) < 0 { low = middle+1; } else { high = middle; }
     }
-    if low == m.list.len { return -1; }
-    let key = if by_path { module_path(m, m.list[low]) } else { module_name(m, m.list[low]) };
-    if key == text { low } else { -1 }
+    if low == m.list.len { return null; }
+    let module .= m.list[low];
+    let key = if by_path { module_path(m, module) } else { module_name(m, module) };
+    if key == text { module } else { null }
 }
 
 // gix refuses names that could lead out of the directory for modules.

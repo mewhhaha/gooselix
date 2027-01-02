@@ -103,17 +103,11 @@ fn show_document(e: Editor&) -> bool {
         select(e, r);
         if replace { center_jump(e); }
     } else {
-        let view = e.tree.focus;
-        var index = state_index(e, view, id);
-        if index < 0 {
-            index = e.views.len;
-            e.views.push(ViewState { view: view, doc: id, .. });
-        }
         var ranges: hx::Range[>..] = [];
         ranges.push(r);
         var primary = 0;
         hx::ensure_invariants(stored_text(e.docs[id]), ranges, primary);
-        store_selection(e.views[index], ranges, primary);
+        store_selection(own_state(e, e.tree.focus, id), ranges, primary);
     }
     true
 }

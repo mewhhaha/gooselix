@@ -172,7 +172,7 @@ fn staged_changes(repo: Repo&, index: const Index&, tree: Id, out: Changes&, err
 // Compare the entries of the index with their files, except for those that
 // scouts found to be the same. Checked-out submodules become requests that
 // follow after the scan.
-fn tracked_changes(co: Checkout, q: Requests&, k: i64, same: const u8[:], modules: const Modules&, out: Changes&) -> bool {
+fn tracked_changes(co: Checkout, q: Requests&, k: i64, same: const u8[:], modules: Modules&, out: Changes&) -> bool {
     var conflict = -1;
     for e, i in co.index.entries {
         if (i < same.len && same[i] == 1) || e.flags & (ENTRY_ASSUME_VALID | ENTRY_SKIP_WORKTREE) != 0 { continue; }
@@ -219,12 +219,12 @@ fn module_git_dir(repo: Repo&, name: const u8[:], link: const u8[:], strict: boo
 
 // Queue a scan of a submodule if its state matters. Return false if gix
 // cannot tell its state.
-fn request_module(q: Requests&, k: i64, repo: Repo&, modules: const Modules&, global: Ignore,
+fn request_module(q: Requests&, k: i64, repo: Repo&, modules: Modules&, global: Ignore,
                   file: const u8[:], id: Id) -> bool {
-    let at = module_at(modules, file);
-    if at < 0 { return true; }
-    let name = module_name(modules, modules.list[at]);
-    let ignore = if global == Ignore.Unset { modules.list[at].ignore } else { global };
+    let module .= module_at(modules, file);
+    guard module else { return true; }
+    let name = module_name(modules, module);
+    let ignore = if global == Ignore.Unset { module.ignore } else { global };
     if ignore == Ignore.Invalid || !valid_module_name(name) { return false; }
     var work: u8[>..] = [];
     var link: u8[>..] = [];

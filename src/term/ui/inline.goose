@@ -55,7 +55,7 @@ fn inlay_width(hints: const Inlay[:], index: i64&, pos: i64, column: i64 = 0,
                tab_width: i64 = 4) -> i64 {
     var width = 0;
     while index < hints.len && hints[index].pos <= pos {
-        if hints[index].pos == pos && hints[index].kind != JUMP_LABEL {
+        if hints[index].pos == pos && hints[index].kind != InlayKind.JumpLabel {
             width += hint_width(hints[index], column+width, tab_width);
         }
         index += 1;
@@ -70,7 +70,7 @@ fn source_width(text: const u8[:], pos: i64, col: i64, tab_width: i64, next: i64
                 hints: const Inlay[:], after_hints: i64) -> i64 {
     if after_hints > 0 {
         let last = hints[after_hints-1];
-        if last.pos == pos && last.kind == JUMP_LABEL { return hint_width(last, col, tab_width); }
+        if last.pos == pos && last.kind == InlayKind.JumpLabel { return hint_width(last, col, tab_width); }
     }
     hx::grapheme_width(text, pos, col, tab_width, next)
 }
@@ -179,7 +179,7 @@ fn wrap_gap(text: const u8[:], first: i64, end: i64, prefix: i64, available: i64
         var width_here = 1;
         var boundary = true;
         if virtual {
-            if hints[hint].kind != JUMP_LABEL { after = p; }
+            if hints[hint].kind != InlayKind.JumpLabel { after = p; }
             else if !ending { after = hx::next_grapheme(text, p, true); }
             width_here = hint_width(hints[hint], col, tab_width);
             boundary = !hints[hint].word;

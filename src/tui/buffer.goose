@@ -129,13 +129,14 @@ fn cache_highlights(cache: HighlightCache&, revision: i64, language: i64,
 struct LexicalCheckpoint { byte: i64, state: LexicalState }
 
 struct ColorSample { start: i64, end: i64, r: f64, g: f64, b: f64, a: f64, order: i64 }
-// An overlay follows all ordinary inlays at the same byte, replacing
-// one source grapheme instead of moving it to the right.
-const JUMP_LABEL = 3;
+
+// A jump label follows all other inlays at the same byte, replacing one
+// source grapheme instead of moving it to the right.
+enum InlayKind { Other, Type, Parameter, Padding, JumpLabel }
 
 struct Inlay {
     pos: i64, start: i64, end: i64, columns: i64 = 0, color: i64 = INHERIT,
-    kind: i64 = 0, // LSP InlayHintKind, 0 for other hints, -1 padding or JUMP_LABEL.
+    kind: InlayKind = InlayKind.Other,
     word: bool = false, tab: bool = false, newline: bool = false, whitespace: bool = false,
 }
 
@@ -407,7 +408,7 @@ fn document_color(f: Frame&, start: i64, end: i64, r: f64, g: f64, b: f64, a: f6
     f.colors.push(ColorSample { start: start, end: end, r: r, g: g, b: b, a: a, order: f.colors.len });
 }
 
-fn inlay(f: Frame&, pos: i64, label: const u8[:], color: i64 = INHERIT, kind: i64 = 0) {
+fn inlay(f: Frame&, pos: i64, label: const u8[:], color: i64 = INHERIT, kind: InlayKind = InlayKind.Other) {
     if label.len == 0 { return; }
     let start = f.labels.len;
     f.labels.append(label);

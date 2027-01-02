@@ -2152,9 +2152,9 @@ fn test_inline_hints() {
     tui::set_style(f.theme, "ui.virtual.inlay-hint.type", tui::Style { fg: 0x00eeff, .. });
     tui::set_style(f.theme, "ui.virtual.inlay-hint.parameter", tui::Style { fg: 0xfedcba, .. });
     tui::set_style(f.theme, "ui.virtual.inlay-hint", tui::Style { fg: 0x99cc33, .. });
-    tui::inlay(f, 4, " ", tui::INHERIT, -1);
-    tui::inlay(f, 4, "Ty", tui::INHERIT, 1);
-    tui::inlay(f, 4, "arg:", tui::INHERIT, 2);
+    tui::inlay(f, 4, " ", tui::INHERIT, tui::InlayKind.Padding);
+    tui::inlay(f, 4, "Ty", tui::INHERIT, tui::InlayKind.Type);
+    tui::inlay(f, 4, "arg:", tui::INHERIT, tui::InlayKind.Parameter);
     tui::inlay(f, 4, "etc");
     tui::draw_view(f, f.bounds, view, text, primary, 0, "", editor::Mode.Normal, false, true, opts);
     tui::snapshot(f, tui::rect(0, 0, 16, 1), out);

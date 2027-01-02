@@ -318,10 +318,10 @@ fn annotated_frames(wrapped: bool) {
         tui::begin_frame(f, 120, 40, "default");
         for n in count {
             let at = line.len*n;
-            tui::inlay(f, at+10, ": Result<Vec<f32>, Box<dyn std::error::Error>>", tui::INHERIT, 1);
-            tui::inlay(f, at+23, "input: ", tui::INHERIT, 2);
-            tui::inlay(f, at+31, "predicate: ", tui::INHERIT, 2);
-            tui::inlay(f, at+39, "config: ", tui::INHERIT, 2);
+            tui::inlay(f, at+10, ": Result<Vec<f32>, Box<dyn std::error::Error>>", tui::INHERIT, tui::InlayKind.Type);
+            tui::inlay(f, at+23, "input: ", tui::INHERIT, tui::InlayKind.Parameter);
+            tui::inlay(f, at+31, "predicate: ", tui::INHERIT, tui::InlayKind.Parameter);
+            tui::inlay(f, at+39, "config: ", tui::INHERIT, tui::InlayKind.Parameter);
             if n%4 == 0 { tui::diagnostic(f, n, at+4, at+10, 2, "Unused variable"); }
         }
         let at = 60*line.len+(i%36);

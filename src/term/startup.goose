@@ -37,18 +37,12 @@ fn place(e: Editor&, id: i64, opts: const cli::Args&, start: i64, split: tui::Sp
         normalize(e);
         return;
     }
-    let view = e.tree.focus;
-    var state = state_index(e, view, id);
-    if state < 0 {
-        state = e.views.len;
-        e.views.push(ViewState { view: view, doc: id, .. });
-    }
     let text = stored_text(e.docs[id]);
     var ranges: hx::Range[>..] = [];
     placements(text, -1, opts, start, ranges);
     var primary = 0;
     hx::ensure_invariants(text, ranges, primary);
-    store_selection(e.views[state], ranges, primary);
+    store_selection(own_state(e, e.tree.focus, id), ranges, primary);
 }
 
 fn startup(e: Editor&, opts: const cli::Args&) -> bool {

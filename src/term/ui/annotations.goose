@@ -135,7 +135,7 @@ fn remove_jump_labels(vp: Viewport&) {
     var at = e.hint;
     for j in e.hint..past {
         let hint = pane_notes.hints[j];
-        if hint.kind != JUMP_LABEL {
+        if hint.kind != InlayKind.JumpLabel {
             if j != at { pane_notes.hints[at] = hint; }
             at += 1;
         }

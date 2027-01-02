@@ -165,7 +165,7 @@ fn begin_visit(e: const Editor&) -> BufferVisit {
 
 fn visit_document(e: Editor&, visit: BufferVisit&, id: i64) {
     var view = visit.focus;
-    if id != visit.current && state_index(e, view, id) < 0 {
+    if id != visit.current && !view_state(e, view, id) {
         for s in e.views {
             if s.doc == id && tui::is_view(e.tree, s.view) { view = s.view; break; }
         }

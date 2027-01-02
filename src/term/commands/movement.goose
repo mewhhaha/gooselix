@@ -167,9 +167,8 @@ fn follow_cursor(text: const u8[:], vp: tui::Viewport&, opts: const tui::Options
 fn refresh_panes(e: Editor&) {
     for &node, id in e.tree.nodes {
         if id == e.tree.focus || !tui::is_view(e.tree, id) || node.vp.refresh != tui::ViewRefresh.Ensure { continue; }
-        let index = state_index(e, id, node.doc);
-        if index < 0 { continue; }
-        let state .= e.views[index];
+        let state .= view_state(e, id, node.doc);
+        guard state else { continue; }
         let doc = e.docs[node.doc];
         let text = if e.doc == node.doc { active_text(e)[..] } else { stored_text(doc) };
         let at = hx::cursor(text, stored_ranges(state)[state.primary]);

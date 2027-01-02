@@ -141,14 +141,14 @@ fn push_ignore_directory(s: IgnoreStack&, repo: Repo&, map: const BlobMap&, dir:
     file.push('/');
     let start = file.len;
     path::join(dir, ".gitignore", file);
-    let mapped = find_blob(map, file[start..]);
+    let mapped .= find_blob(map, file[start..]);
     s.data.clear();
     // Sparse checkouts read the committed file. Its name must not be a link.
-    let status = read_all(file, s.data, mapped < 0);
+    let status = read_all(file, s.data, !mapped);
     if status != 0 {
         if !missing_file(status) { return false; }
         s.data.clear();
-        if mapped >= 0 && !read_mapped(repo, map, mapped, s.data) { return false; }
+        if mapped && !read_mapped(repo, mapped, s.data) { return false; }
     }
     if !add_ignore_patterns(s, s.data, dir) { return false; }
     s.levels.push(IgnoreLevel { length: dir.len, matched: matched });

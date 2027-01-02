@@ -602,11 +602,15 @@ fn new_scratch(e: Editor&) -> i64 {
     new_buffer(e, "", if e.config.line_ending == LineEnding.Crlf { "\r\n" } else { "\n" })
 }
 
-fn state_index(e: const Editor&, view: i64, doc: i64) -> i64 {
-    for s, i in e.views {
-        if s.view == view && s.doc == doc { return i; }
-    }
-    -1
+// Where a view was in a document, if it has shown it.
+fn view_state(e: Editor&, view: i64, doc: i64) -> ViewState? {
+    for &s in e.views { if s.view == view && s.doc == doc { return s; } }
+    null
+}
+
+fn own_state(e: Editor&, view: i64, doc: i64) -> ViewState& {
+    let known .= view_state(e, view, doc);
+    if known { known } else { e.views.push(ViewState { view: view, doc: doc, .. }) }
 }
 
 // helix-view/src/editor.rs. Leaving Insert mode also finishes any
@@ -658,19 +662,14 @@ fn save_view(e: Editor&) {
     if e.doc < 0 || e.tree.count == 0 { return; }
     checkpoint(e);
     let view = e.tree.focus;
-    var index = state_index(e, view, e.doc);
-    if index < 0 {
-        index = e.views.len;
-        e.views.push(ViewState { view: view, doc: e.doc, .. });
-    }
-    store_selection(e.views[index], e.ranges, e.primary);
-    e.views[index].vp = e.tree.nodes[view].vp;
+    let state .= own_state(e, view, e.doc);
+    store_selection(state, e.ranges, e.primary);
+    state.vp = e.tree.nodes[view].vp;
 }
 
 fn restore_view(e: Editor&, source: i64) {
-    let index = state_index(e, source, e.doc);
-    if index >= 0 {
-        let s = e.views[index];
+    let s .= view_state(e, source, e.doc);
+    if s {
         e.tree.nodes[e.tree.focus].vp = s.vp;
         e.ranges.clear();
         e.ranges.append(stored_ranges(s));
