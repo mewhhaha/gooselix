@@ -79,10 +79,11 @@ fn check_query(kind: Kind, error: u8[>..]&) -> bool {
     var steps: Step[>..] = [];
     var r = Read {};
     if !metadata(r, names, patterns, steps) { return true; }
+    var valid = true;
     for &pattern in patterns {
         each_predicate(pattern, steps) { op, args =>
-            if !check_predicate(kind, op, args, error) { return false from check_query; }
+            valid = valid && check_predicate(kind, op, args, error);
         };
     }
-    true
+    valid
 }
