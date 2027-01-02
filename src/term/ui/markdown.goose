@@ -533,10 +533,6 @@ fn highlight_markdown(f: Frame&, doc: Markdown&) {
     sort(doc.spans) { a, b => a.start < b.start };
 }
 
-// Match the 8 MiB paragraph layout budget across two simultaneous cards.
-// Include the original source used for exact cache comparisons.
-const MAX_PAGE_BYTES = 4*1024*1024;
-
 fn markdown_rows(text: const u8[:], width: i64, rows: TextLine[>..]&) -> i64 {
     let widest = wrap_text(text, width, false, rows);
     // Text joins a vector of lines. A final separator represents an
@@ -545,50 +541,35 @@ fn markdown_rows(text: const u8[:], width: i64, rows: TextLine[>..]&) -> i64 {
     widest
 }
 
-// Cache styled text and wrapping independently. An edit, a different
-// completion item, a palette reload or new color settings invalidate
-// the styled text. Very large responses are rendered without retention.
+// Leave the styled text of BODY and its rows in F, which keeps them for the
+// next frame. An edit, a different completion item, a palette reload or new
+// color settings change the text, and another width only the rows.
 // Only a hover shows the colors that its text names.
-fn layout_markdown(f: Frame&, doc: Markdown&, body: const u8[:], width: i64,
-                   rows: TextLine[>..]&, colors: bool = false) -> i64 {
+fn layout_markdown(f: Frame&, body: const u8[:], width: i64, colors: bool = false) -> i64 {
     ensure_syntax_generation(f);
     let values = colors && f.color_values;
     let swatches = colors && f.color_swatches;
-    let hit = body.len > 0 && f.popup_source == body &&
-              f.popup_values == values && f.popup_swatches == swatches;
-    if hit {
-        doc.text.clear();
-        doc.spans.clear();
-        doc.text.append(f.popup_text);
-        doc.spans.append(f.popup_spans);
-        doc.measured_rows = f.popup_measured_rows;
-        if width == f.popup_width {
-            rows.clear();
-            rows.append(f.popup_rows);
-            return f.popup_measure;
-        }
-    } else { render_markdown(f, doc, body, colors); }
-    let _ = markdown_rows(doc.text, width, rows);
-    let measure, estimated = text_required_size(doc.text, max(0, width));
-    let height = if doc.text.len == 0 { doc.measured_rows }
-                 else if ends_with(doc.text, "\n") { estimated+1 } else { estimated };
-    doc.measured_rows = height;
-    if !doc.unfinished && body.len + doc.text.len + bytes_of(doc.spans).len + bytes_of(rows).len <= MAX_PAGE_BYTES {
-        if !hit {
-            f.popup_source.clear();
-            f.popup_text.clear();
-            f.popup_spans.clear();
-            f.popup_source.append(body);
-            f.popup_text.append(doc.text);
-            f.popup_spans.append(doc.spans);
-            f.popup_values = values;
-            f.popup_swatches = swatches;
-        }
-        f.popup_width = width;
-        f.popup_measure = measure;
-        f.popup_measured_rows = height;
-        f.popup_rows.clear();
-        f.popup_rows.append(rows);
+    let hit = body.len > 0 && f.popup_values == values && f.popup_swatches == swatches &&
+              hx::same_text(f.popup_source, body);
+    if hit && width == f.popup_width { return f.popup_measure; }
+    if !hit {
+        var doc = Markdown {};
+        render_markdown(f, doc, body, colors);
+        f.popup_source.clear();
+        // The next frame looks again for colors that are still to come.
+        if !doc.unfinished { f.popup_source.append(body); }
+        f.popup_text.clear();
+        f.popup_text.append(doc.text);
+        f.popup_spans.clear();
+        f.popup_spans.append(doc.spans);
+        f.popup_height = doc.measured_rows;
+        f.popup_values = values;
+        f.popup_swatches = swatches;
     }
+    let _ = markdown_rows(f.popup_text, width, f.popup_rows);
+    let measure, estimated = text_required_size(f.popup_text, max(0, width));
+    if f.popup_text.len > 0 { f.popup_height = if ends_with(f.popup_text, "\n") { estimated+1 } else { estimated }; }
+    f.popup_width = width;
+    f.popup_measure = measure;
     measure
 }

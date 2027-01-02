@@ -5,6 +5,9 @@ namespace tui;
 import std;
 import term.ui.popup;
 
+// Larger pages are laid out again for every frame.
+const MAX_PAGE_BYTES = 4*1024*1024;
+
 fn signature_layout(f: Frame&, body: const u8[:], language: const u8[:], key: SignatureKey,
                     sig: Markdown&, doc: Markdown&, label_rows: TextLine[>..]&,
                     doc_rows: TextLine[>..]&) -> i64 {
