@@ -437,7 +437,7 @@ fn finish(p: Parser&, arrival: Arrival) -> bool {
     frame.wasted_ns = 0;
     assemble(p.handle);
     let status = path::number(reply, 0, 4);
-    if status == 0 {
+    if status == tsworker::OK {
         let known = (p.loaded & flag) != 0;
         p.loaded |= flag;
         forget_failure(p, asked.source);
@@ -447,12 +447,12 @@ fn finish(p: Parser&, arrival: Arrival) -> bool {
         format(last_error, syntax::language_name(p.language), "/", kind_name(KINDS[asked.slot]), ".scm: ", error);
         return false;
     }
-    if status == 1 {
+    if status == tsworker::NO_TREE {
         // A timed-out tree would have to be reparsed for every query
         // slot. Allow the same recovery window as a closed pipe.
         discard(p, asked.source, if interactive { BACKGROUND_RETRY_NS } else { RETRY_NS });
         format(last_error, "Tree-sitter timed out parsing ", syntax::language_name(p.language));
-    } else if status == 2 {
+    } else if status == tsworker::BAD_QUERY {
         p.unavailable |= flag;
         var r = Read {};
         let code = number(r);

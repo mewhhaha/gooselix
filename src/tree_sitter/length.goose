@@ -70,8 +70,6 @@ fn length_saturating_sub(a: Length, b: Length) -> Length {
     if a.bytes > b.bytes { length_sub(a, b) } else { Length {} }
 }
 
-fn length_min(a: Length, b: Length) -> Length { if a.bytes < b.bytes { a } else { b } }
-
 fn edit_range(range: Range&, edit: InputEdit) {
     if range.end_byte >= edit.old_end_byte {
         if range.end_byte != MAX_BYTE {
