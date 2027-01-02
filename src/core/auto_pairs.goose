@@ -4,14 +4,12 @@
 namespace hx;
 
 import std;
-import core.syntax.layer_range;
 import core.chars;
 import core.graphemes;
 import core.selection;
 import core.syntax;
 import core.syntax.languages;
-import core.syntax.layers;
-import core.syntax.transport;
+import core.syntax.layer_map;
 
 struct Pair { open: i64, close: i64 }
 
@@ -207,15 +205,7 @@ fn pair_language(text: const u8[:], primary: Range, document: i64, revision: i64
         if ch != -1 && !char_is_space(ch) { return document; }
         if !multiple && !possible_pair(text,cursor(text,primary),ch,configured) { return document; }
     }
-    var layers: ts::Layer[>..] = [];
-    var spans: ts::Span[>..] = [];
-    let first = lo(primary);
-    // Any layer containing both ends necessarily contains this first byte.
-    // Combined layers return all their disjoint ranges for this query.
-    if !ts::layers(syntax::language_name(document),text,first,first+1,revision,layers,spans,true) {
-        return document;
-    }
-    let selected = layer_for_range(layers,spans,first,hi(primary));
-    if selected <= 0 { return document; }
-    return layers[selected].language;
+    map_layers(text,revision,document);
+    let layer = layer_at(text,lo(primary),hi(primary));
+    if layer < 0 { document } else { layer_map.layers[layer].language }
 }

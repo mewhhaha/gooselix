@@ -11,9 +11,10 @@ import core.syntax.layers;
 import core.syntax.transport;
 import core.syntax.tree_sitter;
 
-// Layers up to this size are searched for injections as a whole.
-const SMALL_LAYER = 65536;
-const LAYER_WINDOW = 4096;
+// How far to look for injections around a position. A command that goes on to
+// other parts of a layer looks further ahead each time.
+const NEAR = 512;
+const FAR = 65536;
 // More cursors than this share one search.
 const FEW_CURSORS = 8;
 
@@ -39,22 +40,22 @@ root struct LayerMap {
 var layer_map = LayerMap {};
 
 // Start over unless this is the same revision of the same document.
-fn map_layers(text: const u8[:], revision: i64) {
+fn map_layers(text: const u8[:], revision: i64, language: i64 = ts::active) {
     let m .= layer_map;
     if revision >= 0 && m.revision == revision && m.size == text.len && m.epoch == line_epoch &&
-       m.language == ts::active && m.generation == ts::generation { return; }
+       m.language == language && m.generation == ts::generation { return; }
     m.revision = revision;
     m.size = text.len;
     m.epoch = line_epoch;
-    m.language = ts::active;
+    m.language = language;
     m.generation = ts::generation;
     m.serial += 1;
     m.layers.clear();
     m.spans.clear();
     m.windows.clear();
     m.latest.clear();
-    guard ts::parser_for(ts::active,ts::parser_role(revision),revision) >= 0 else { return; }
-    ts::push_root(m.layers,ts::active,text,revision);
+    if text.len > ts::source_limit() || ts::parser_for(language,ts::parser_role(revision),revision) < 0 { return; }
+    ts::push_root(m.layers,language,text,revision);
     m.latest.push(-1);
 }
 
@@ -84,7 +85,7 @@ fn search_layer(text: const u8[:], layer: i64, from: i64, until: i64) -> i64 {
     let m .= layer_map;
     let first = m.layers.len;
     // Try again with the next command.
-    if !ts::find_children(m.layers,layer,m.spans,text,from,until,m.revision,true) { m.revision = -1; }
+    if !ts::find_children(m.layers,layer,m.spans,text,from,until,m.revision) { m.revision = -1; }
     m.latest.resize(m.layers.len,-1);
     m.windows.push(LayerWindow { from: from, until: until, first: first, past: m.layers.len, next: m.latest[layer] });
     m.latest[layer] = m.windows.len-1;
@@ -95,9 +96,10 @@ fn child_layers(text: const u8[:], layer: i64, pos: i64) -> const ts::Layer[:], 
     var i = window_at(layer,pos);
     if i < 0 {
         let item = layer_map.layers[layer];
-        let small = item.end-item.start <= SMALL_LAYER;
-        i = search_layer(text,layer,if small { item.start } else { max(item.start,pos-LAYER_WINDOW) },
-                         if small { item.end } else { min(item.end,pos+LAYER_WINDOW) });
+        let latest = layer_map.latest[layer];
+        var width = NEAR;
+        if latest >= 0 { width = min(FAR,layer_map.windows[latest].until-layer_map.windows[latest].from); }
+        i = search_layer(text,layer,max(item.start,pos-NEAR),min(item.end,pos+width));
     }
     let w = layer_map.windows[i];
     return layer_map.layers[w.first..w.past],w.first;

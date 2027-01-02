@@ -78,7 +78,7 @@ fn highlight_query(q: HighlightQuery&, language: const u8[:], text: const u8[:],
                    first: i64, past: i64, revision: i64, dump: bool = false) -> bool {
     var stack: Layer[>..] = [];
     var spans: Span[>..] = [];
-    if !layers(language,text,first,past,revision,stack,spans,true) { return false; }
+    if !layers(language,text,first,past,revision,stack,spans) { return false; }
     var next = 1;
     var parsed = false;
     var marks: Mark[>..] = [];

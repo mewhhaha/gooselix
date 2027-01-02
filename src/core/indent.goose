@@ -316,16 +316,13 @@ fn continued_comment_in(tree: IndentTree&, text: const u8[:], start: i64,
     let end = line_end(text,start);
     let first = skip_space(text,start,end);
     if first >= end || !prepare_indent_layers(tree,text,first) { return outer,found; }
-    var depth = 0;
-    var len = outer.len;
-    for layer in tree.layers {
-        if layer.depth <= depth || !layer_contains(layer,tree.spans,first) { continue; }
-        let id = layer.language;
-        if id < 0 { continue; }
-        let token,matched = comment_match(text,start,syntax::language(id).comment_tokens);
-        if matched { depth = layer.depth; len = token.len; }
+    var layer = layer_at(text,first,first);
+    while layer > 0 {
+        let token,matched = comment_match(text,start,syntax::language(layer_map.layers[layer].language).comment_tokens);
+        if matched { return text[first..first+token.len],true; }
+        layer = layer_map.layers[layer].parent;
     }
-    return text[first..first+len],found || depth > 0;
+    return outer,found;
 }
 
 fn continued_line_comment_token(text: const u8[:], start: i64, tokens: const u8[:],

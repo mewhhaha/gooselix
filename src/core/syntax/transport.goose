@@ -7,6 +7,7 @@ import core.syntax;
 import core.line_ending;
 import core.syntax.query;
 import core.syntax.query_check;
+import core.syntax.source_change;
 import platform.process;
 import platform.worker;
 import platform.linux;
@@ -141,16 +142,9 @@ fn parser_role(revision: i64, injected: bool = false) -> i64 {
 struct Span { start: i64, end: i64, named: bool = false, sequence: i64 = -1 }
 var no_ranges: Span[>..] = [];
 var children: Span[>..] = [];
-struct SourceChange {
-    revision: i64 = -1,
-    size: i64 = 0,
-    first: i64 = 0,
-    tail: i64 = 0,
-}
 
 struct Parser {
     source_size: i64 = -1,
-    change: SourceChange = SourceChange {},
     language: i64 = -1,
     role: i64 = DOCUMENT,
     document: i64 = -1,
@@ -186,10 +180,10 @@ fn invalidate() {
     bind_completion(-1,-1);
     documents.clear();
     edit_count = 0;
+    unparsed.revision = -1;
     parser_failures.clear();
     for &parser in parsers {
         parser.document = -1;
-        parser.change = SourceChange {};
         parser.source_size = -1;
         parser.revision = -1;
         parser.layer_id = -1;
@@ -478,72 +472,6 @@ fn discard(p: Parser&, revision: i64, delay_ns: i64 = RETRY_NS) {
     p.asked = Question { .. };
 }
 
-// Text revisions are unique within an editor session. Views retain
-// lexical and local-variable checkpoints independently of the parser
-// pool. Follow a short chain of transactions across skipped redraws,
-// even if transactions for another document are interleaved.
-const RECENT_EDITS = 128;
-struct SourceEdit {
-    before: i64, revision: i64, old_size: i64, size: i64, first: i64, tail: i64,
-}
-var recent_edits: SourceEdit[RECENT_EDITS] = [SourceEdit { .. }; RECENT_EDITS];
-var edit_count: i64 = 0;
-
-// Collect the edits between two revisions in order. Return false if some
-// of them are not known.
-fn edits_between(before: i64, revision: i64, size: i64, out: SourceEdit[>..]&) -> bool {
-    if before < 0 || revision < 0 { return false; }
-    let begin = out.len;
-    var wanted = revision;
-    var length = size;
-    for i in min(edit_count,RECENT_EDITS) {
-        let edit .= recent_edits[(edit_count-1-i)%RECENT_EDITS];
-        if edit.revision != wanted { continue; }
-        if edit.size != length { break; }
-        out.push(edit);
-        wanted = edit.before;
-        length = edit.old_size;
-        if wanted == before { reverse(out[begin..]); return true; }
-    }
-    out.pop_n(out.len-begin);
-    false
-}
-
-fn unchanged_prefix(before: i64, revision: i64, old_size: i64, size: i64) -> i64 {
-    var edits: SourceEdit[>..] = [];
-    if !edits_between(before,revision,size,edits) || edits[0].old_size != old_size { return -1; }
-    var keep = size;
-    for &edit in edits { keep = min(keep,edit.first); }
-    keep
-}
-
-fn record_edit(before: i64, revision: i64, old_size: i64, size: i64, first: i64, tail: i64) {
-    recent_edits[edit_count%RECENT_EDITS] = SourceEdit { before,revision,old_size,size,first,tail };
-    edit_count += 1;
-}
-
-// An editor transaction preserves every byte before the first edit
-// and after the last edit. Across a burst, intersect those regions.
-// The tree in the worker still belongs to p.revision until the next
-// query actually sends the changed span and receives a reply.
-fn advance_document(before: i64, revision: i64, old_size: i64, size: i64, first: i64, tail: i64) {
-    if before < 0 || revision < 0 || revision == before ||
-       first < 0 || tail < 0 || first+tail > min(old_size,size) { return; }
-    record_edit(before,revision,old_size,size,first,tail);
-    for &p in parsers {
-        if p.handle <= 0 || p.role != DOCUMENT || p.revision < 0 { continue; }
-        if p.change.revision == before && p.change.size == old_size {
-            p.change.first = min(p.change.first,first);
-            p.change.tail = min(p.change.tail,tail);
-        } else if p.revision == before && p.source_size == old_size {
-            p.change.first = first;
-            p.change.tail = tail;
-        } else { continue; }
-        p.change.size = size;
-        p.change.revision = revision;
-    }
-}
-
 // An idle worker reads at once, and only a broken one lets its socket fill up.
 fn post(handle: i64, bytes: const u8[:]) -> bool {
     proc::send(handle,bytes,cancel_fd,if interactive { SEND_NS } else { REPLY_NS })
@@ -601,7 +529,8 @@ fn request(source: const Source&, ask: Ask, question: const u8[:] = "") -> bool 
     }
     let flag = 1 << id;
     if (p.unavailable & flag) != 0 { return false; }
-    var delivery = delivery_to(p,source);
+    var changes: Replacement[>..] = [];
+    var delivery = delivery_to(p,source,changes);
     // A new worker does not know the old text and has no queries yet.
     if p.handle > 0 && delivery.size > MAX_SENT {
         retire(p.handle);
@@ -621,22 +550,11 @@ fn request(source: const Source&, ask: Ask, question: const u8[:] = "") -> bool 
     var header: u8[>..] = [];
     for n in [if early.past > 0 { HIGH_BIT+id } else { id },first,past] { put_u32(header,n); }
     var rest: u8[>..] = [];
-    var sent = text[..0];
+    var sent: u8[>..] = [];
     match delivery.mode {
         Kept => { for n in [KEEP_SOURCE,payload.len,0] { put_u32(header,n); } },
-        Change => {
-            let start = p.change.first;
-            sent = text[start..text.len-p.change.tail];
-            for n in [HIGH_BIT+sent.len,payload.len,0] { put_u32(header,n); }
-            // Tree-sitter counts LF rows and byte columns. Both points before
-            // the replacement are identical in the old and new snapshots.
-            let row = hx::line_number(text,start,source.revision);
-            let line = if hx::lines_indexed(text.len,source.revision) { hx::line_pos(text,row,source.revision) }
-                       else { hx::line_start(text,start) };
-            for n in [p.source_size,start,p.change.tail,row,start-line] { put_u32(header,n); }
-        },
+        Change => put_changes(header,sent,source,p.source_size,payload.len,changes),
         Whole => {
-            sent = text;
             for n in [text.len,payload.len] { put_u32(header,n); }
             if !put_ranges(header,rest,source) { return false; }
             if early.past > 0 { put_early_look(rest,source.language,early); }
@@ -647,7 +565,10 @@ fn request(source: const Source&, ask: Ask, question: const u8[:] = "") -> bool 
     if p.handle == 0 {
         p.handle = start_worker(source.language,header,text,rest);
         ok = p.handle > 0;
-    } else { ok = post(p.handle,header) && (sent.len == 0 || post(p.handle,sent)) && post(p.handle,rest); }
+    } else {
+        let given = if delivery.mode == Transfer.Whole { text } else { sent[..] };
+        ok = post(p.handle,header) && (given.len == 0 || post(p.handle,given)) && post(p.handle,rest);
+    }
     if !ok {
         discard(p,source.revision);
         format(last_error,"Unable to parse ",syntax::language_name(source.language)," with Tree-sitter");
@@ -657,7 +578,7 @@ fn request(source: const Source&, ask: Ask, question: const u8[:] = "") -> bool 
     // no longer waits for the reply.
     if delivery.mode != Transfer.Kept {
         p.source_size = text.len;
-        p.change = SourceChange {};
+        if p.role == DOCUMENT { forget_changes(source.revision,text.len); }
     }
     p.layer_id = source.layer;
     p.revision = if source.ranges.len == 0 { source.revision } else { -1 };
@@ -686,11 +607,11 @@ fn put_early_look(out: u8[>..]&, language: i64, early: Early) {
 }
 
 // What a worker needs to know about the text: nothing if it has parsed it
-// before, or the bytes between the unchanged ends.
+// before, or the parts that have changed.
 enum Transfer { Kept, Change, Whole }
 struct Delivery { mode: Transfer, size: i64 }
 
-fn delivery_to(p: const Parser&, source: const Source&) -> Delivery {
+fn delivery_to(p: const Parser&, source: const Source&, changes: Replacement[>..]&) -> Delivery {
     let size = source.text.len;
     // A single immutable injection layer can need highlights, locals,
     // rainbows, and indentation. The included ranges belong to the same
@@ -699,12 +620,35 @@ fn delivery_to(p: const Parser&, source: const Source&) -> Delivery {
                         (source.layer >= 0 && p.layer_id == source.layer)) {
         return Delivery { mode: Transfer.Kept, size: 0 };
     }
-    let change = p.change;
-    if p.handle > 0 && p.role == DOCUMENT && p.revision >= 0 && source.revision >= 0 &&
-       change.revision == source.revision && change.size == size && source.ranges.len == 0 && source.base == 0 {
-        return Delivery { mode: Transfer.Change, size: size-change.tail-change.first };
+    var runs: Run[>..] = [];
+    if p.handle > 0 && p.role == DOCUMENT && source.ranges.len == 0 && source.base == 0 &&
+       runs_between(p.revision,source.revision,p.source_size,size,runs) {
+        replacements(runs,p.source_size,size,changes);
+        var sent = 0;
+        for change in changes { sent += change.inserted+12; }
+        return Delivery { mode: Transfer.Change, size: sent };
     }
     Delivery { mode: Transfer.Whole, size: size+source.ranges.len*8 }
+}
+
+// Write the numbers of a request and the new text in all changed parts.
+fn put_changes(header: u8[>..]&, sent: u8[>..]&, source: const Source&, old_size: i64, query_size: i64,
+               changes: const Replacement[:]) {
+    let text = source.text;
+    for change in changes { sent.append(text[change.now..change.now+change.inserted]); }
+    for n in [HIGH_BIT+sent.len,query_size,changes.len-1] { put_u32(header,n); }
+    // Tree-sitter counts LF rows and byte columns. Both points before
+    // the first change are identical in the old and new snapshots.
+    let first = changes[0].now;
+    let last = changes[changes.len-1];
+    let row = hx::line_number(text,first,source.revision);
+    let line = if hx::lines_indexed(text.len,source.revision) { hx::line_pos(text,row,source.revision) }
+               else { hx::line_start(text,first) };
+    for n in [old_size,first,text.len-last.now-last.inserted,row,first-line] { put_u32(header,n); }
+    for change,i in changes[1..] {
+        let before = changes[i];
+        for n in [before.removed,before.inserted,change.now-before.now-before.inserted] { put_u32(header,n); }
+    }
 }
 
 // Give embedded parsers absolute document offsets without transmitting

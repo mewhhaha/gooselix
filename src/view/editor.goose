@@ -815,8 +815,7 @@ fn apply(e: Editor&, t: hx::Transaction&) -> bool {
     hx::apply_window(hx::live.bytes,hx::live.window,e.ranges,e.primary,t);
     if t.edits.len > 0 {
         hx::update_lines(active_text(e),t,before,e.docs[e.doc].revision);
-        ts::advance_document(before,e.docs[e.doc].revision,old_size,active_text(e).len,
-                             t.edits[0].start,old_size-t.edits[t.edits.len-1].end);
+        ts::advance_document(before,e.docs[e.doc].revision,old_size,active_text(e).len,t.edits);
         tui::advance_wraps(t.edits[0].start,before,e.docs[e.doc].revision);
         tui::advance_annotations(e.doc,before,e.docs[e.doc].revision);
         finish_view_positions(e.tree,e.views,e.doc,active_text(e),e.docs[e.doc].revision);
@@ -833,17 +832,14 @@ fn travel(e: Editor&, delta: i64, chronological: bool = false, by_time: bool = f
     }
     checkpoint(e);
     let old = e.docs[e.doc].revision;
-    let old_size = active_text(e).len;
-    var first = old_size;
-    var tail = old_size;
+    var first = active_text(e).len;
+    var size = first;
     var current = old;
     let moved,complete = hx::travel_window(e.history,e.docs[e.doc].branch,hx::live.bytes,hx::live.window,e.ranges,e.primary,delta,chronological,by_time) {
         src,t,before =>
             if before {
-                if t.edits.len > 0 {
-                    first = min(first,t.edits[0].start);
-                    tail = min(tail,src.len-t.edits[t.edits.len-1].end);
-                }
+                if t.edits.len > 0 { first = min(first,t.edits[0].start); }
+                size = src.len;
                 map_view_positions(e.tree,e.views,e.doc,src,t,current);
                 tui::map_annotations(e.doc,current,src,t);
                 svc::record_change(src,t);
@@ -853,6 +849,7 @@ fn travel(e: Editor&, delta: i64, chronological: bool = false, by_time: bool = f
                 let next = fresh_revision();
                 hx::update_lines(src,t,current,next);
                 tui::advance_annotations(e.doc,current,next);
+                ts::advance_document(current,next,size,src.len,t.edits);
                 current = next;
             }
             map_views(e.views,e.jumps,e.tree.focus,e.doc,src,t,before)
@@ -862,7 +859,6 @@ fn travel(e: Editor&, delta: i64, chronological: bool = false, by_time: bool = f
         if !moved { return; }
     }
     changed(e,current);
-    ts::advance_document(old,e.docs[e.doc].revision,old_size,active_text(e).len,first,tail);
     tui::advance_wraps(first,old,e.docs[e.doc].revision);
     finish_view_positions(e.tree,e.views,e.doc,active_text(e),e.docs[e.doc].revision);
 }

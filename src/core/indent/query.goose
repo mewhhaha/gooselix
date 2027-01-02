@@ -6,7 +6,7 @@ namespace hx;
 import std;
 import core.syntax;
 import core.syntax.node_range;
-import core.syntax.layer_range;
+import core.syntax.layer_map;
 import core.chars;
 import core.comment;
 import core.graphemes;
@@ -50,11 +50,9 @@ struct IndentMemo {
 root struct IndentTree {
     nodes: ts::Node[>..] = [],
     info: IndentNode[>..] = [],
-    layers: ts::Layer[>..] = [],
-    spans: ts::Span[>..] = [],
     captures: ts::Capture[>..] = [],
     changed: i64[>..] = [],
-    active: i64 = -1,
+    active: i64 = -1,           // index of a layer in the layer map
     first: i64 = -1,
     past: i64 = -1,
     ready: bool = false,
@@ -107,8 +105,8 @@ fn query_indents(tree: IndentTree&, text: const u8[:], first: i64, past: i64, ne
     }
     tree.changed.clear();
     tree.captures.clear();
-    let layer = tree.layers[tree.active];
-    if !ts::layer_query(layer,tree.spans,text,ts::Kind.Indents,first,past,tree.revision,tree.captures,newline) {
+    let layer = layer_map.layers[tree.active];
+    if !ts::layer_query(layer,layer_map.spans,text,ts::Kind.Indents,first,past,tree.revision,tree.captures,newline) {
         return false;
     }
     var i = 0;
@@ -127,9 +125,9 @@ fn query_indents(tree: IndentTree&, text: const u8[:], first: i64, past: i64, ne
     return true;
 }
 
-// Keep the layer map and node table for the duration of one command.
-// Dense multi-cursors share the same window and every hybrid baseline
-// resolves its own injection layer. No buffer slices escape the command.
+// Keep the node table for the duration of one command. Dense multi-cursors
+// share the same window and every hybrid baseline resolves its own injection
+// layer. No buffer slices escape the command.
 fn indent_window_start(text: const u8[:], pos: i64) -> i64 {
     var start = line_start(text,pos);
     var n = 0;
@@ -143,17 +141,15 @@ fn indent_window_start(text: const u8[:], pos: i64) -> i64 {
 
 fn select_indent_layer(tree: IndentTree&, text: const u8[:], pos: i64) -> bool {
     if !tree.ready { return false; }
-    var selected = 0;
-    for layer,i in tree.layers {
-        if layer_contains(layer,tree.spans,pos) &&
-           layer.depth > tree.layers[selected].depth { selected = i; }
-    }
+    // A known injection with no installed parser still owns its range.
+    // It makes Helix fall back to the root, bypassing older injections.
+    var selected = layer_at(text,pos,pos);
     // Same-language macros are accounted for by the host tree, even if a
     // different language is found between the host and the innermost layer.
-    if tree.layers[selected].language == ts::active { selected = 0; }
+    if layer_map.layers[selected].language == ts::active { selected = 0; }
     if selected == tree.active { return true; }
     if selected > 0 {
-        let language = tree.layers[selected].language;
+        let language = layer_map.layers[selected].language;
         var source: u8[>..] = [];
         if ts::parser_for(language) < 0 || !ts::read_query(syntax::language_name(language),ts::Kind.Indents,source) {
             selected = 0;
@@ -162,7 +158,7 @@ fn select_indent_layer(tree: IndentTree&, text: const u8[:], pos: i64) -> bool {
     if selected == tree.active { return true; }
     tree.active = -1;
     tree.nodes.clear();
-    if !ts::layer_nodes(tree.layers[selected],tree.spans,text,tree.nodes,tree.first,tree.past,tree.revision) {
+    if !ts::layer_nodes(layer_map.layers[selected],layer_map.spans,text,tree.nodes,tree.first,tree.past,tree.revision) {
         return false;
     }
     tree.active = selected;
@@ -192,14 +188,11 @@ fn prepare_indent_layers(tree: IndentTree&, text: const u8[:], pos: i64, whole: 
         let past = if whole { text.len } else { max(next_line(text,pos),min(text.len,pos+2048)) };
         tree.requested = if whole { 0 } else { pos };
         tree.recent = [IndentMemo {}; 5];
-        tree.layers.clear();
-        tree.spans.clear();
         tree.active = -1;
         tree.first = first;
         tree.past = past;
-        // A known injection with no installed parser still owns its range.
-        // It makes Helix fall back to the root, bypassing older injections.
-        tree.ready = ts::layers(ts::active,text,first,past,tree.revision,tree.layers,tree.spans,true);
+        map_layers(text,tree.revision);
+        tree.ready = layer_map.layers.len > 0;
     }
     return tree.ready;
 }
@@ -224,10 +217,10 @@ fn indent_line_level(text: const u8[:], pos: i64, tab_width: i64, unit: i64) -> 
 fn injection_base_level(tree: const IndentTree&, text: const u8[:], pos: i64,
                         tab_width: i64, unit: i64) -> i64 {
     if tree.active == 0 { return 0; }
-    let layer = tree.layers[tree.active];
+    let layer = layer_map.layers[tree.active];
     var start = layer.start;
     var end = layer.end;
-    for span in tree.spans[layer.first..layer.past] {
+    for span in layer_map.spans[layer.first..layer.past] {
         if span.start <= pos && pos < span.end { start = span.start; end = span.end; break; }
     }
     while start < end && char_is_space(char_at(text,start)) { start = next_char(text,start); }
@@ -308,14 +301,14 @@ fn split_indentation(tree: IndentTree&, text: const u8[:], line: LineCursor, pos
 // indentation itself, an embedded grammar cannot supply its own captures.
 fn is_outdent_token_at(text: const u8[:], pos: i64, revision: i64 = -1) -> bool {
     var tree = IndentTree { revision: revision, .. };
-    if !load_indent_tree(tree,text,pos) || tree.layers[tree.active].language != ts::active { return false; }
+    if !load_indent_tree(tree,text,pos) || layer_map.layers[tree.active].language != ts::active { return false; }
     if !query_indents(tree,text,pos,pos+1,-1) { return false; }
     return indent_scope_flags(tree,pos,DECREASE | OUTDENT_ALWAYS);
 }
 
 fn is_opaque_interior(text: const u8[:], pos: i64, revision: i64 = -1) -> bool {
     var tree = IndentTree { revision: revision, .. };
-    if !load_indent_tree(tree,text,pos) || tree.layers[tree.active].language != ts::active { return false; }
+    if !load_indent_tree(tree,text,pos) || layer_map.layers[tree.active].language != ts::active { return false; }
     if !query_indents(tree,text,pos,pos+1,-1) { return false; }
     let start = line_start(text,pos);
     for &capture in tree.captures {

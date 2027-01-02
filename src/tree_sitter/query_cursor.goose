@@ -8,7 +8,7 @@ import tree_sitter.query;
 import tree_sitter.query_state;
 
 const NO_OFFSET = 0x1_0000_0000;
-const CHECK_INTERVAL = 100;
+const CHECK_INTERVAL = 1024;
 
 // Start over at a node. The ranges, limits and deadline stay in force.
 fn begin(c: QueryCursor&, node: sitter::Node) {
@@ -65,16 +65,19 @@ fn intersects(a: sitter::Range, b: sitter::Range) -> bool {
 
 // Whether a range touches the included range, and one of the windows in it.
 fn in_windows(c: const QueryCursor&, range: sitter::Range) -> bool {
-    if !intersects(range, c.included) { return false; }
-    if c.windows.len == 0 { return true; }
+    intersects(range, c.included) && (c.windows.len == 0 || touches(range, c.windows))
+}
+
+// Whether a range touches one of several, which are sorted and disjoint.
+fn touches(range: sitter::Range, others: const sitter::Range[:]) -> bool {
     var a = 0;
-    var b = c.windows.len;
+    var b = others.len;
     while a < b {
         let mid = (a + b) / 2;
-        if c.windows[mid].end_byte < range.start_byte { a = mid + 1; } else { b = mid; }
+        if others[mid].end_byte < range.start_byte { a = mid + 1; } else { b = mid; }
     }
-    while a < c.windows.len && c.windows[a].start_byte <= range.end_byte {
-        if intersects(range, c.windows[a]) { return true; }
+    while a < others.len && others[a].start_byte <= range.end_byte {
+        if intersects(range, others[a]) { return true; }
         a += 1;
     }
     false
@@ -363,7 +366,7 @@ struct Visit {
     symbol: i64,
     named: bool,
     missing: bool,
-    in_range: bool,
+    can_start: bool,                // a pattern with a single root
     status: sitter::CursorStatus = sitter::CursorStatus {},
 }
 
@@ -383,15 +386,16 @@ fn start_patterns(c: QueryCursor&, q: const Query&, f: const sitter::Forest&, la
 // no error.
 fn siblings_allowed(c: const QueryCursor&, f: const sitter::Forest&, lang: const language::Language&) -> bool {
     let parent = sitter::cursor_parent_node(f, lang, c.tree);
-    sitter::is_null(parent) ||
-        (in_windows(c, node_range(f, parent)) && sitter::node_symbol(f, lang, parent) != language::ERROR)
+    if sitter::is_null(parent) { return c.searched.len == 0; }
+    let range = node_range(f, parent);
+    in_windows(c, range) && !touches(range, c.searched) && sitter::node_symbol(f, lang, parent) != language::ERROR
 }
 
 fn start_pattern(c: QueryCursor&, q: const Query&, f: const sitter::Forest&, lang: const language::Language&,
                  visit: const Visit&, entry: PatternEntry) {
     if c.only.len > 0 && !c.only[entry.pattern] { return; }
     let step .= q.steps[entry.step];
-    if !(if entry.rooted { visit.in_range } else { siblings_allowed(c, f, lang) }) { return; }
+    if !(if entry.rooted { visit.can_start } else { siblings_allowed(c, f, lang) }) { return; }
     if step.field != 0 && step.field != visit.status.field { return; }
     if step.symbol == WILDCARD && step.supertype != 0 && visit.status.supertypes.len == 0 { return; }
     if start_depth(c, step.depth) <= c.max_start_depth { add_state(c, q, entry); }
@@ -532,6 +536,15 @@ fn parent_in_range(c: const QueryCursor&, f: const sitter::Forest&, lang: const 
     sitter::is_null(parent) || in_windows(c, node_range(f, parent))
 }
 
+// Whether an earlier search of other windows has started the patterns at the
+// current node.
+fn was_searched(c: const QueryCursor&, f: const sitter::Forest&, lang: const language::Language&, range: sitter::Range) -> bool {
+    if c.searched.len == 0 || !touches(range, c.searched) { return false; }
+    if range.start_byte < range.end_byte { return true; }
+    let parent = sitter::cursor_parent_node(f, lang, c.tree);
+    sitter::is_null(parent) || touches(node_range(f, parent), c.searched)
+}
+
 fn enter_node(c: QueryCursor&, q: const Query&, f: const sitter::Forest&, lang: const language::Language&, stop_on_definite: bool) -> bool {
     let node = sitter::cursor_node(f, lang, c.tree);
     let range = node_range(f, node);
@@ -545,7 +558,7 @@ fn enter_node(c: QueryCursor&, q: const Query&, f: const sitter::Forest&, lang: 
         if c.states.len > 0 || found || q.wildcard_roots > 0 {
             var visit = Visit {
                 node: node, symbol: symbol, named: sitter::node_is_named(f, lang, node),
-                missing: sitter::node_is_missing(f, node), in_range: in_range, ..
+                missing: sitter::node_is_missing(f, node), can_start: in_range && !was_searched(c, f, lang, range), ..
             };
             sitter::cursor_status(f, lang, c.tree, visit.status);
             start_patterns(c, q, f, lang, visit, if found { first } else { q.pattern_map.len });

@@ -86,8 +86,8 @@ fn injection_shebang(text: const u8[:]) -> i64,bool {
     return -1,false;
 }
 
-fn candidates(text: const u8[:], group: const Capture[:], first: i64, out: Candidate[>..]&,
-              unavailable: bool) {
+// A language without a parser counts as well: its text belongs to no other.
+fn candidates(text: const u8[:], group: const Capture[:], first: i64, out: Candidate[>..]&) {
     var id = -1;
     var explicit = false;
     for &capture in group {
@@ -108,7 +108,7 @@ fn candidates(text: const u8[:], group: const Capture[:], first: i64, out: Candi
     for &capture,i in group {
         if capture.name != "injection.content" || capture.end <= capture.start { continue; }
         let language = if id >= 0 { id } else { capture.injection };
-        if language < 0 || (!unavailable && !available(language)) { continue; }
+        if language < 0 { continue; }
         out.push(Candidate { language: language, start: capture.start, end: capture.end,
                              index: first + i, pattern: capture.pattern, .. });
     }
@@ -259,13 +259,13 @@ fn prioritize(queue: Candidate[>..]&, results: const Capture[:], host: Layer,
 
 fn add_children(parent: i64, text: const u8[:], results: const Capture[:],
                 layers: Layer[>..]&, spans: Span[>..]&, view_start: i64, view_end: i64,
-                unavailable: bool, limits: LayerLimits, revision: i64 = -1) -> bool {
+                limits: LayerLimits, revision: i64 = -1) -> bool {
     var queue: Candidate[>..] = [];
     var first = 0;
     while first < results.len {
         var past = first + 1;
         while past < results.len && results[past].group == results[first].group { past += 1; }
-        candidates(text,results[first..past],first,queue,unavailable);
+        candidates(text,results[first..past],first,queue);
         first = past;
     }
     let host = layers[parent];
@@ -326,7 +326,7 @@ fn layer_identity(layer: Layer, spans: const Span[:], revision: i64) -> i64 {
 }
 
 // The children of a document that were found in a part of it, for the next
-// frames. Syntax commands also need those of languages without parsers.
+// frames.
 root struct InjectionIndex {
     generation: i64 = -1,
     revision: i64 = -1,
@@ -335,8 +335,7 @@ root struct InjectionIndex {
     layers: Layer[>..] = [],    // the document, and then its children
     spans: Span[>..] = [],
 }
-var display_index = InjectionIndex {};
-var metadata_index = InjectionIndex {};
+var injection_index = InjectionIndex {};
 
 fn belongs(index: const InjectionIndex&, root: Layer, revision: i64) -> bool {
     revision >= 0 && index.revision == revision && index.generation == generation &&
@@ -346,7 +345,7 @@ fn belongs(index: const InjectionIndex&, root: Layer, revision: i64) -> bool {
 // Look up the children, unless they are known. A view that moves in an
 // unchanged document will move on, so look further ahead then.
 fn index_children(index: InjectionIndex&, root: Layer, text: const u8[:], first: i64, past: i64,
-                  revision: i64, unavailable: bool) -> bool {
+                  revision: i64) -> bool {
     var from = first;
     var until = past;
     if belongs(index,root,revision) {
@@ -358,7 +357,7 @@ fn index_children(index: InjectionIndex&, root: Layer, text: const u8[:], first:
     index.layers.clear();
     index.spans.clear();
     index.layers.push(root);
-    if !find_children(index.layers,0,index.spans,text,from,until,revision,unavailable) { return false; }
+    if !find_children(index.layers,0,index.spans,text,from,until,revision) { return false; }
     index.first = from;
     index.past = until;
     index.revision = revision;
@@ -380,14 +379,25 @@ fn visible_children(index: const InjectionIndex&, first: i64, past: i64, layers:
 }
 
 fn layers(language: const u8[:], text: const u8[:], first: i64, past: i64, revision: i64,
-          out: Layer[>..]&, spans: Span[>..]&, unavailable: bool = false) -> bool {
-    layers(syntax::language_id(language),text,first,past,revision,out,spans,unavailable)
+          out: Layer[>..]&, spans: Span[>..]&) -> bool {
+    layers(syntax::language_id(language),text,first,past,revision,out,spans)
 }
 
 fn layers(language: i64, text: const u8[:], first: i64, past: i64, revision: i64,
-          out: Layer[>..]&, spans: Span[>..]&, unavailable: bool = false) -> bool {
-    if unavailable { return indexed_layers(metadata_index,language,text,first,past,revision,out,spans,true); }
-    indexed_layers(display_index,language,text,first,past,revision,out,spans,false)
+          out: Layer[>..]&, spans: Span[>..]&) -> bool {
+    if text.len > source_limit() { return false; }
+    if parser_for(language,parser_role(revision),revision) < 0 { return false; }
+    // Even callers without a persistent revision reuse the tree across
+    // related queries of this layer stack.
+    push_root(out,language,text,revision);
+    let index .= injection_index;
+    if index_children(index,out[0],text,first,past,revision) { visible_children(index,first,past,out,spans); }
+    var i = 1;
+    while i < out.len {
+        find_children(out,i,spans,text,first,past,revision);
+        i += 1;
+    }
+    true
 }
 
 fn push_root(out: Layer[>..]&, language: i64, text: const u8[:], revision: i64) {
@@ -398,25 +408,8 @@ fn push_root(out: Layer[>..]&, language: i64, text: const u8[:], revision: i64) 
 
 // Append the children of a layer that are visible in a part of it.
 fn find_children(stack: Layer[>..]&, parent: i64, spans: Span[>..]&, text: const u8[:], first: i64, past: i64,
-                 revision: i64, unavailable: bool) -> bool {
+                 revision: i64) -> bool {
     var results: Capture[>..] = [];
     layer_query(stack[parent],spans,text,Kind.Injections,max(first,stack[parent].start),min(past,stack[parent].end),revision,results) &&
-        add_children(parent,text,results,stack,spans,first,past,unavailable,layer_limits(),revision)
-}
-
-fn indexed_layers(index: InjectionIndex&, language: i64, text: const u8[:],
-                  first: i64, past: i64, revision: i64, out: Layer[>..]&, spans: Span[>..]&,
-                  unavailable: bool) -> bool {
-    if text.len > source_limit() { return false; }
-    if parser_for(language,parser_role(revision),revision) < 0 { return false; }
-    // Even callers without a persistent revision reuse the tree across
-    // related queries of this layer stack.
-    push_root(out,language,text,revision);
-    if index_children(index,out[0],text,first,past,revision,unavailable) { visible_children(index,first,past,out,spans); }
-    var i = 1;
-    while i < out.len {
-        find_children(out,i,spans,text,first,past,revision,unavailable);
-        i += 1;
-    }
-    true
+        add_children(parent,text,results,stack,spans,first,past,layer_limits(),revision)
 }

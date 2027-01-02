@@ -59,6 +59,9 @@ root struct QueryCursor {
     included: sitter::Range = whole(),
     // Disjoint parts of the first range to which matches are confined, if any.
     windows: sitter::Range[>..] = [],
+    // Parts that an earlier search had as its windows. No match that it could
+    // find starts again.
+    searched: sitter::Range[>..] = [],
     containing: sitter::Range = whole(),
     next_id: i64 = 0,
     next_order: i64 = 0,

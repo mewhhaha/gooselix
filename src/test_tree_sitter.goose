@@ -9,6 +9,7 @@ import view.register;
 import term.settings;
 import core.syntax.transport;
 import core.syntax.highlighter;
+import core.syntax.layer_map;
 import core.syntax.highlight_events;
 import core.syntax.tree_sitter;
 import core.object;
@@ -425,6 +426,7 @@ fn main() {
     partial_nodes();
     branch_nodes();
     session_reset();
+    source_changes();
     document_changes();
     parse_deadline();
     large_source();
@@ -914,7 +916,7 @@ fn interpreter_markers() {
             ts::Capture { start: 0, end: source.len, name: "injection.content", group: 0, injection: syntax::language_id("ruby"), .. },
         ];
         var queue: ts::Candidate[>..] = [];
-        ts::candidates(source,group,0,queue,true);
+        ts::candidates(source,group,0,queue);
         if expected[i].len == 0 { assert(queue.len == 0); }
         else { assert(queue.len == 1 && queue[0].language == syntax::language_id(expected[i])); }
     }
@@ -935,7 +937,7 @@ fn injection_precedence() {
         ts::Capture { start: 25, end: 29, name: "injection.content", group: 3, pattern: 8,
                       injection: syntax::language_id("html"), .. },
     ];
-    assert(ts::add_children(0,"012345678901234567890123456789",content,layers,spans,0,30,true,ts::layer_limits()));
+    assert(ts::add_children(0,"012345678901234567890123456789",content,layers,spans,0,30,ts::layer_limits()));
     assert(layers.len == 4 && layers[1].language == syntax::language_id("json"));
     assert(layers[2].start == 15 && layers[2].end == 22 && layers[2].past-layers[2].first == 2);
     assert(layers[3].start == 25 && layers[3].end == 29);
@@ -944,7 +946,7 @@ fn injection_precedence() {
     for limits in [ts::LayerLimits { layers: 2, spans: 9 },ts::LayerLimits { layers: 8, spans: 2 }] {
         layers.pop_n(layers.len-1);
         spans.clear();
-        assert(!ts::add_children(0,"012345678901234567890123456789",content,layers,spans,0,30,true,limits));
+        assert(!ts::add_children(0,"012345678901234567890123456789",content,layers,spans,0,30,limits));
         assert(layers.len == 2 && spans.len == 1 && spans[0].start == 3 && spans[0].end == 13);
     }
     // A chain of aliases injecting each other at the same offsets must
@@ -957,7 +959,7 @@ fn injection_precedence() {
         let same = [ts::Capture { start: 0, end: 30, name: "injection.content", group: 0,
                                   injection: lang, include_children: true, .. }];
         let parent = layers.len-1;
-        assert(ts::add_children(parent,"012345678901234567890123456789",same,layers,spans,0,30,true,ts::layer_limits()));
+        assert(ts::add_children(parent,"012345678901234567890123456789",same,layers,spans,0,30,ts::layer_limits()));
     }
     assert(layers.len == 2 && spans.len == 1 && layers[1].language == json);
     var adjacent: ts::Span[>..] = [
@@ -999,18 +1001,16 @@ fn many_injections() {
 
 fn format_injection() {
     let source = "fn f() { anyhow!(\"No debug adapter\"); Ok(json!(lsp::ApplyWorkspaceEditResponse { applied: true })) }";
-    var layers: ts::Layer[>..] = [];
-    var spans: ts::Span[>..] = [];
-    assert(ts::layers("rust",source,0,source.len,-1,layers,spans,true));
-    var json = false;
-    var format_args = false;
-    for layer in layers {
-        if layer.language == syntax::language_id("json") { json = source[layer.start..layer.end] == "{ applied: true }"; }
-        if layer.language == syntax::language_id("rust-format-args") {
-            format_args = layer.depth == 2 && layers[layer.parent].language == syntax::language_id("rust-format-args-macro");
-        }
-    }
-    assert(json && format_args);
+    hx::map_layers(source,-1,syntax::language_id("rust"));
+    let fields = find(source,"applied");
+    let json_layer = hx::layer_at(source,fields,fields);
+    let json = hx::layer_map.layers[json_layer];
+    assert(json.language == syntax::language_id("json") && source[json.start..json.end] == "{ applied: true }");
+    let message = find(source,"No debug");
+    let format_layer = hx::layer_at(source,message,message);
+    let format_args = hx::layer_map.layers[format_layer];
+    assert(format_args.language == syntax::language_id("rust-format-args") && format_args.depth == 2);
+    assert(hx::layer_map.layers[format_args.parent].language == syntax::language_id("rust-format-args-macro"));
 }
 
 fn branch_nodes() {
@@ -1055,18 +1055,67 @@ fn compare_document(e: const editor::Editor&, edited: bool) {
     let parser = ts::parser_for("python",ts::DOCUMENT,revision);
     assert(parser >= 0);
     if edited {
-        let change = ts::parsers[parser].change;
-        assert(change.revision == revision && change.size == source.len);
-        assert(change.first + change.tail > 20);
+        var runs: ts::Run[>..] = [];
+        let size = ts::parsers[parser].source_size;
+        assert(ts::runs_between(ts::parsers[parser].revision,revision,size,source.len,runs));
+        assert(runs[0].len+runs[runs.len-1].len > 20);
     }
     assert(request_nodes(source,source.len,revision));
     assert(ts::parsers[parser].source_size == source.len);
-    assert(ts::parsers[parser].change.revision == -1);
+    assert(ts::unparsed.runs.len == 1 && ts::unparsed.runs[0].len == source.len);
     var nodes: u8[>..] = [];
     nodes.append(ts::reply);
     assert(request_nodes("",0));
     assert(request_nodes(source,source.len));
     assert(nodes == ts::reply);
+}
+
+// Follow random transactions and rebuild the text from what stayed the same.
+fn source_changes() {
+    ts::invalidate();
+    var random = rng { s: 20270201 };
+    for round in 300 {
+        var old: u8[>..] = [];
+        for _ in rand_int(random,40) { old.push('a'+(rand_int(random,26)) as u8); }
+        var text: u8[>..] = [];
+        text.append(old);
+        let first = 1000000+round*100;
+        let steps = 1+rand_int(random,6);
+        for step in steps {
+            var t = hx::Transaction {};
+            var at = 0;
+            while at <= text.len && rand_int(random,5) > 0 {
+                let start = at+rand_int(random,12);
+                let end = start+rand_int(random,4);
+                if end > text.len { break; }
+                hx::change(t,start,end,"0123456789"[..rand_int(random,5)]);
+                at = end+rand_int(random,2);
+            }
+            if t.edits.len == 0 { hx::change(t,0,0,"x"); }
+            let size = text.len;
+            hx::apply_text(text,t);
+            ts::advance_document(first+step,first+step+1,size,text.len,t.edits);
+        }
+        for known in 2 {
+            // Without the parts, the hulls of the last transactions remain.
+            if known == 1 { ts::forget_changes(0,0); }
+            var runs: ts::Run[>..] = [];
+            assert(ts::runs_between(first,first+steps,old.len,text.len,runs));
+            var changes: ts::Replacement[>..] = [];
+            ts::replacements(runs,old.len,text.len,changes);
+            var built: u8[>..] = [];
+            var at = 0;
+            for change in changes {
+                built.append(old[at..change.old]);
+                assert(built.len == change.now);
+                built.append(text[change.now..change.now+change.inserted]);
+                at = change.old+change.removed;
+            }
+            built.append(old[at..]);
+            assert(built == text);
+        }
+    }
+    ts::invalidate();
 }
 
 fn document_changes() {
@@ -1110,6 +1159,26 @@ fn document_changes() {
     compare_document(e,true);
     editor::travel(e,2);
     compare_document(e,true);
+    // Each cursor is a change of its own.
+    extra.clear();
+    for i in 200 { format(extra,"def f",i,"(a):\n    return [a, ",i,"]\n"); }
+    hx::reset(t);
+    hx::change(t,0,editor::active_text(e).len,extra);
+    assert(editor::apply(e,t));
+    compare_document(e,false);
+    for text in ["é = a\n    return","return b or","yield"] {
+        hx::reset(t);
+        var at = 0;
+        loop {
+            let found = find(editor::active_text(e)[at..],"return");
+            if found < 0 { break; }
+            at += found+6;
+            hx::change(t,at-6,at,text);
+        }
+        assert(t.edits.len == 200 && editor::apply(e,t));
+        assert(ts::unparsed.runs.len == 201);
+        compare_document(e,false);
+    }
     // A replacement without a tracked transaction must send full text,
     // even if its length is unchanged.
     var replacement: u8[>..] = [];
