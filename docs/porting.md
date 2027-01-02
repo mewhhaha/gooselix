@@ -130,25 +130,10 @@ run took the best of ten parses on a shared x86-64 machine with four cores.
 | Python, 126 KB | 20.9 | 36.5 | 32.6 | 1.6 |
 | Haskell, 35 KB, whose scanner has no port | 3.2 | 9.5 | 9.2 | 2.9 |
 
-The binary for these had the linker settings of the editor. `make` links it
-with `--whole-program`, which inlines across all functions. This makes parsers
-about 10 % faster, and linking takes 7 seconds instead of 1.
-
-### Results that slow down the program
-
-Take a function with several results, one of which is a growing array that it
-creates in the `return`:
-
-```goose
-fn failed(pos: i64) -> Node?, u8[>..] { return null, str("bad byte ", pos); }
-```
-
-The caller then sees the array before it is complete. To support this, goosew
-v2026.6-35 makes the whole program look up addresses in a list before it uses
-them. A single such function tripled the time of most work in the editor and
-made parsers up to 20 times slower. Return an array with a fixed capacity
-such as `u8[..96]`, or fill an array of the caller. `make` checks the module
-of the editor and stops if it contains the lookup.
+The binary for these was linked with `wtime-aot --whole-program`, which inlines
+across all functions. This makes parsers about 10 % faster, and linking takes 7
+seconds instead of 1. The editor does without it until the next release of wtime,
+because v0.18.64 then gets the results of some functions wrong.
 
 Some behavior of the C code is not ported because it is undefined there. An
 alias that error recovery looks up past the last production does not exist
@@ -530,7 +515,7 @@ External formatters receive the UTF-8 snapshot on stdin and run in the directory
 
 ## Building and debugging
 
-`make check` is the quickest type check. `make` then runs `goosew` with `--target wasm-direct --wasm-memory64 --wasm-sparse-stacks` and passes both the editor module and a host module to `wtime-aot`. The two host entry points select the x86-64 or AArch64 Linux syscall ABI. Sparse stacks have a virtual stride of 1 GiB each on x86-64 and 256 MiB each on AArch64, whose kernels can offer less address space. Physical memory is committed as a stack grows. On x86-64, rebuild with `make STACK_RESERVE=64M` for a smaller address space, which also reduces the maximum size of a document or search result. More than `4G` is not possible, because the history stores offsets in 32 bits. Change `OPT`, `GOOSEW` or `WTIME_AOT` on the Make command line to experiment. Changing `STACK_RESERVE` regenerates the host’s size constant and rebuilds the guest. Clean first when changing other compiler flags.
+`make check` is the quickest type check. It uses the older of goosew's two compilers, while `make` only takes the newer one (`--compiler gosling-only`): goosew would otherwise switch without a word to the older one for code that the newer one refuses, and the editor would be several times slower. `make` then runs `goosew` with `--target wasm-direct --wasm-memory64 --wasm-sparse-stacks` and passes both the editor module and a host module to `wtime-aot`. The two host entry points select the x86-64 or AArch64 Linux syscall ABI. Sparse stacks have a virtual stride of 1 GiB each on x86-64 and 257 MiB each on AArch64, whose kernels can offer less address space. Physical memory is committed as a stack grows. On x86-64, rebuild with `make STACK_RESERVE=64M MAX_PAGES=8388608` for a smaller address space, which also reduces the maximum size of a document or search result. More than `4G` is not possible, because the history stores offsets in 32 bits. Change `OPT`, `GOOSEW` or `WTIME_AOT` on the Make command line to experiment. Changing `STACK_RESERVE` regenerates the host’s size constant and rebuilds the guest. Clean first when changing other compiler flags.
 
 The editor reads the first file directly into its UTF-8 editing array and writes valid, BOM-free UTF-8 without a second output buffer. JSON snapshots escape the document in chunks. The editor leaves two 64 KiB pages per region for the Wasm guard and temporary values. The combined open-buffer budget counts each document at its largest editable size so undo and redo have room to restore it. Closing a document releases its reservation. The undo byte arena has a separate budget of the same size, shared across documents. Commands that construct large intermediate results, language servers, syntax highlighting, search results and physical memory can impose smaller practical limits.
 

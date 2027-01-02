@@ -347,7 +347,7 @@ The four suites after the diagnostic sources run on [scripted peers](../tests/se
 To exercise transport streaming with a small Wasm stack, run the following loopback test. It sends a 3 MiB document that expands beyond 18 MiB when escaped, splits a UTF-8 scalar across two chunks and verifies cancellation after partial writes.
 
 ```sh
-make BUILD=build/small STACK_RESERVE=16M build/small/test_services
+make BUILD=build/small STACK_RESERVE=16M MAX_PAGES=8388608 build/small/test_services
 GOOSELIX_TEST_SERVICES=build/small/test_services python3 -B tests/services/transport.py
 ```
 

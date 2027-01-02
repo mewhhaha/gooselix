@@ -232,34 +232,34 @@ def prepare(path, runtime):
 
 def run(editor, task, root, env, limit):
     _, name, before, keys, end = task
-        target = root / name
-        cwd = target if target.is_dir() else root
-        start = time.monotonic()
-        session = Editor([str(editor)] + ([] if target.is_dir() else [str(target)]), cwd, env)
-        try:
-            if keys is None:
-                session.until(end, limit)
-                return (time.monotonic() - start) * 1000, session.usage(), session.memory()
-            session.until(b"NOR" if target.is_file() else b"~", limit)
-            session.idle()
-            if before:
-                session.send(before)
-                session.idle(0.4)
-            used, start = session.usage(), time.monotonic()
-            session.send(keys)
-            if end is None:
-                if keys.endswith(ESC):
-                    # A key right after it would be read as Alt.
-                    session.until(b"NOR", limit)
-                else:
-                    session.send(b":echo ZQXJKV\r")
-                    session.until(b"ZQXJKV", limit)
+    target = root / name
+    cwd = target if target.is_dir() else root
+    start = time.monotonic()
+    session = Editor([str(editor)] + ([] if target.is_dir() else [str(target)]), cwd, env)
+    try:
+        if keys is None:
+            session.until(end, limit)
+            return (time.monotonic() - start) * 1000, session.usage(), session.memory()
+        session.until(b"NOR" if target.is_file() else b"~", limit)
+        session.idle()
+        if before:
+            session.send(before)
+            session.idle(0.4)
+        used, start = session.usage(), time.monotonic()
+        session.send(keys)
+        if end is None:
+            if keys.endswith(ESC):
+                # A key right after it would be read as Alt.
+                session.until(b"NOR", limit)
             else:
-                session.until(end, limit, parts=True)
-            wall = (session.last - start) * 1000
-            return wall, session.usage() - used, session.memory()
-        finally:
-            session.close()
+                session.send(b":echo ZQXJKV\r")
+                session.until(b"ZQXJKV", limit)
+        else:
+            session.until(end, limit, parts=True)
+        wall = (session.last - start) * 1000
+        return wall, session.usage() - used, session.memory()
+    finally:
+        session.close()
 
 
 def main():

@@ -342,7 +342,7 @@ fn check_leader(root: const u8[:]) {
     var registers = reg::Registers {};
     var e = editor::Editor { config:config, history:history, registers:registers, .. };
     assert(path::canonicalize(root, e.picker_root));
-    e.picker.append("global_search");
+    e.picker = editor::Picker.Search;
     var name: u8[>..] = [];
     for id in 3 {
         tree_name(name, rand_int(seed, 40), rand_int(seed, 25));

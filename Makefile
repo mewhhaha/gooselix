@@ -16,17 +16,21 @@ $(error Unsupported Linux architecture $(ARCH))
 endif
 BUILD := $(if $(filter $(ARCH),$(NATIVE)),build,build/$(ARCH))
 OPT ?= -O2
-# Sparse regions reserve virtual address space. Pages are committed on use.
-STACK_RESERVE ?= $(if $(filter aarch64,$(ARCH)),256M,1G)
-GOOSE_FLAGS = --target wasm-direct --wasm-memory64 --wasm-max-pages 16384 --wasm-sparse-stacks --wasm-stack-reserve $(STACK_RESERVE) $(OPT)
+# Sparse regions reserve virtual address space. Pages are committed on use. With at
+# most 256M for each array, goosew gives all of them only 16 GiB together, unless
+# MAX_PAGES allows the 512 GiB that wtime-aot has room for.
+STACK_RESERVE ?= $(if $(filter aarch64,$(ARCH)),257M,1G)
+# goosew would otherwise compile what its new compiler refuses with the old one, into slower code.
+GOOSE_FLAGS = --compiler gosling-only --target wasm-direct --wasm-memory64 --wasm-sparse-stacks --wasm-stack-reserve $(STACK_RESERVE) $(MAX_PAGES:%=--wasm-max-pages %) $(OPT)
 HOST_FLAGS = --library --target wasm-direct --wasm-memory64 --wasm-max-pages 128 --wasm-fixed-regions --wasm-outline -O2
 # The linker would otherwise choose the instructions of this machine, and the
 # program would refuse to start on an older one. make native does choose them.
 TARGET_CPU ?= $(if $(filter x86_64,$(ARCH)),generic)
 LINK_FLAGS = --backend $(BACKEND) --host $(BUILD)/host.wasm $(if $(TARGET_CPU),--target-cpu $(TARGET_CPU))
-# Inlines across all functions: parsers run about 10 % faster, and linking takes
-# 7 seconds instead of 1. Test programs do without it.
-EDITOR_FLAGS = $(LINK_FLAGS) --whole-program
+# wtime-aot --whole-program makes edits with many cursors 10 to 18 % faster. Add
+# it with the next release: up to v0.18.64 some functions with several results
+# then return a wrong one (https://github.com/mewhhaha/wtime/pull/184).
+EDITOR_FLAGS = $(LINK_FLAGS)
 SRC := $(BUILD)/host-src/entry.goose $(shell find src -name '*.goose' ! -name 'test_*.goose') \
        $(wildcard src/tree_sitter/cc/*.txt) src/view/chardetng.bin src/term/usage.txt Makefile
 # Files that the program reads from its own executable. See src/stdx/bundle.goose.
@@ -39,8 +43,6 @@ define link
 	@scripts/bundle.sh "$@.tmp" $(BUNDLE)
 	mv "$@.tmp" "$@"
 endef
-# The start of the function that goosew adds for such results.
-PREFIX_LOOKUP := \x02\x40\x03\x40\x23\x0b\x21\x02\x03\x40\x20\x02\x50\x0d\x02\x20\x02\x29\x03\x18
 UNITS := platform encoding transaction live_text history snapshot languages core core_lines core_command_line core_fuzzy core_search core_loader core_syntax \
          editor tui tui_color tui_preview tui_cursor grammar tree_sitter
 TESTS := $(addprefix $(BUILD)/test_,$(UNITS) keys codecs detector paths core_walk core_parity core_workspace cases config language_config parser_core scanner query worker services words writer lsp_types dap_types store git)
@@ -71,8 +73,6 @@ $(BUILD)/host.wasm: $(BUILD)/host-src/entry.goose host/$(HOST)/sys.goose host/li
 
 $(BUILD)/gooselix.wasm: src/main.goose $(SRC) | $(BUILD)
 	$(GOOSEW) $< $(GOOSE_FLAGS) -o $@
-	@! LC_ALL=C grep -aqP '$(PREFIX_LOOKUP)' $@ || { echo "A function returns a new T[>..] among other results, which slows down" \
-		"every memory access. See \"Results that slow down the program\" in docs/porting.md." >&2; exit 1; }
 
 $(BUILD)/gooselix: $(BUILD)/gooselix.wasm $(PARTS)
 	$(call link,$(EDITOR_FLAGS))
@@ -172,14 +172,14 @@ test-registry: $(BUILD)/xtask
 # A build with small stacks must at least start. test-limits covers the rest.
 .PHONY: test-small
 test-small:
-	+$(MAKE) BUILD="$(BUILD)/small" STACK_RESERVE=16M all
+	+$(MAKE) BUILD="$(BUILD)/small" STACK_RESERVE=16M MAX_PAGES=8388608 all
 	$(BUILD)/small/hx --version
 
 test: check test-registry test-small $(UNIT_RUNS) $(SUITES)
 
 LARGE_MIB ?= 96
 test-limits:
-	$(MAKE) BUILD="$(BUILD)/small" STACK_RESERVE=16M all "$(BUILD)/small/test_services" "$(BUILD)/small/test_core_walk"
+	$(MAKE) BUILD="$(BUILD)/small" STACK_RESERVE=16M MAX_PAGES=8388608 all "$(BUILD)/small/test_services" "$(BUILD)/small/test_core_walk"
 	$(PYTHON) -B tests/workspace_trust.py --large --binary "$(BUILD)/small/test_core_walk"
 	GOOSELIX_TEST_BIN="$(abspath $(BUILD)/small/hx)" $(PYTHON) -B tests/grammars.py GrammarCLI.test_large_header
 	GOOSELIX_TEST_BIN="$(abspath $(BUILD)/small/hx)" $(PYTHON) -B tests/limits.py
