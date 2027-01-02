@@ -846,7 +846,36 @@ fn object_selection_tests() {
     editor::release(e);
 }
 
+// Compare the order of random keys, most of which start alike, with
+// that of the whole keys.
+fn sort_order_tests() {
+    var random = rng { s: 7 };
+    var text: u8[>..] = [];
+    var keys: hx::Range[>..] = [];
+    var order: editor::SortKey[>..] = [];
+    for round in 400 {
+        text.clear();
+        keys.clear();
+        for _ in rand_int(random, 20)+1 {
+            let start = text.len;
+            if round%3 == 0 { text.append("shared start"); }
+            for _ in rand_int(random, 12) { text.push(rand_int(random, 3) as! u8); }
+            keys.push(hx::range(start, text.len));
+        }
+        for reverse in [false, true] {
+            order.clear();
+            editor::sorted_keys(text, keys, reverse, order);
+            for entry, i in order {
+                if i == 0 { continue; }
+                let before = compare(hx::fragment(text, keys[order[i-1].index]), hx::fragment(text, keys[entry.index]));
+                assert(if before == 0 { order[i-1].index < entry.index } else { (before < 0) != reverse });
+            }
+        }
+    }
+}
+
 fn main() {
+    sort_order_tests();
     object_selection_tests();
     theme_config_tests();
     wrap_edit_tests();

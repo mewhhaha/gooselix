@@ -1,6 +1,7 @@
 // helix-term/src/commands/{typed.rs, ...} -- data transformations.
 namespace editor;
 import std;
+import binary;
 import stdx.debug;
 import core.chars;
 import core.case_conversion;
@@ -40,18 +41,42 @@ fn increment(e: Editor&, sign: i64) {
     }
 }
 
-fn sort_indices(text: const u8[:], keys: const hx::Range[:], order: i64[:], reverse: bool) {
-    sort(order) { a, b =>
-        let cmp = compare(hx::fragment(text, keys[a]), hx::fragment(text, keys[b]));
-        if cmp == 0 { a < b } else if reverse { cmp > 0 } else { cmp < 0 }
-    }
+// A key to sort by: eight of its bytes in an integer, which decide most
+// comparisons, and the index of the selection.
+struct SortKey { head: u64, index: i64 }
+
+// How many bytes all keys have in common at their start.
+fn common_start(text: const u8[:], keys: const hx::Range[:]) -> i64 {
+    var common = hx::fragment(text, keys[0]);
+    for r in keys { common = common[..hx::equal_prefix(common, hx::fragment(text, r))]; }
+    common.len
+}
+
+fn sort_head(key: const u8[:]) -> u64 {
+    if key.len >= 8 { return binary::u64be(key, 0); }
+    var head: u64 = 0;
+    for byte, i in key { head |= (byte as u64) << (56 - i * 8); }
+    head
+}
+
+fn sorted_keys(text: const u8[:], keys: const hx::Range[:], reverse: bool, out: SortKey[>..]&) {
+    let common = common_start(text, keys);
+    for r, i in keys { out.push(SortKey { head: sort_head(hx::fragment(text, r)[common..]), index: i }); }
+    sort(out) { a, b =>
+        if a.head != b.head { (a.head < b.head) != reverse }
+        else {
+            let order = compare(hx::fragment(text, keys[a.index]), hx::fragment(text, keys[b.index]));
+            if order == 0 { a.index < b.index } else { (order < 0) != reverse }
+        }
+    };
 }
 
 fn sort_selections(e: Editor&, insensitive: bool, reverse: bool) {
-    if e.ranges.len < 2 { fail(e,
-                               "'sort': Sorting requires multiple selections. Hint: split selection first"); return; }
-    var order: i64[>..] = [];
-    for i in e.ranges.len { order.push(i); }
+    if e.ranges.len < 2 {
+        fail(e, "'sort': Sorting requires multiple selections. Hint: split selection first");
+        return;
+    }
+    var order: SortKey[>..] = [];
     // Sort references to the original slices or their full lowercase
     // mappings. Equal keys retain selection order in either direction.
     if insensitive {
@@ -66,10 +91,10 @@ fn sort_selections(e: Editor&, insensitive: bool, reverse: bool) {
             }
             keys.push(hx::range(start, lowered.len));
         }
-        sort_indices(lowered, keys, order, reverse);
-    } else { sort_indices(active_text(e), e.ranges, order, reverse); }
+        sorted_keys(lowered, keys, reverse, order);
+    } else { sorted_keys(active_text(e), e.ranges, reverse, order); }
     var t = hx::Transaction {};
-    for r, i in e.ranges { hx::change(t, hx::lo(r), hx::hi(r), hx::fragment(active_text(e), e.ranges[order[i]])); }
+    for r, i in e.ranges { hx::change(t, hx::lo(r), hx::hi(r), hx::fragment(active_text(e), e.ranges[order[i].index])); }
     let _ = apply(e, t);
 }
 
