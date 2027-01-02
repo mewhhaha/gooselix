@@ -38,3 +38,10 @@ fn add_change(c: Changes&, file: const u8[:], kind: Found, mode: i64 = 0, id: Id
     c.list.push(Change { path: Span { start: start, end: c.text.len }, kind: kind, mode: mode, id: id, .. });
     true
 }
+
+fn append_changes(c: Changes&, more: const Changes&) -> bool {
+    for change, i in more.list {
+        if !add_change(c, change_path(more, i), change.kind, change.mode, change.id) { return false; }
+    }
+    true
+}

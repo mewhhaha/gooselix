@@ -27,6 +27,7 @@ import git.odb;
 import git.refs;
 import git.repository;
 import git.rewrites;
+import git.scouts;
 import git.store;
 import git.tree;
 import git.worktree;
@@ -168,13 +169,14 @@ fn staged_changes(repo: Repo&, index: const Index&, tree: Id, out: Changes&, err
     room
 }
 
-// Compare the entries of the index with their files. Checked-out
-// submodules become requests that follow after the scan.
+// Compare the entries of the index with their files, except for those that
+// scouts found to be the same. Checked-out submodules become requests that
+// follow after the scan.
 fn tracked_changes(q: Requests&, k: i64, w: Worktree&, f: Filters&, s: AttributeStack&, repo: Repo&, map: const BlobMap&,
-                   index: const Index&, modules: const Modules&, ignore: Ignore, out: Changes&) -> bool {
+                   index: const Index&, same: const u8[:], modules: const Modules&, ignore: Ignore, out: Changes&) -> bool {
     var conflict = -1;
     for e, i in index.entries {
-        if e.flags & (ENTRY_ASSUME_VALID | ENTRY_SKIP_WORKTREE) != 0 { continue; }
+        if (i < same.len && same[i] == 1) || e.flags & (ENTRY_ASSUME_VALID | ENTRY_SKIP_WORKTREE) != 0 { continue; }
         let file = entry_path(index, e);
         if entry_stage(e) != 0 {
             if conflict >= 0 && entry_path(index, index.entries[conflict]) == file { continue; }
@@ -301,7 +303,7 @@ fn scan_module(q: Requests&, k: i64) -> Scanned {
     if !found || (status < 0 && status != ENOENT) || !load_state(repo, c, index, tree, modules, blobs, ignores, skipped) ||
        !open_filters(f, s, repo, c, q.programs, w.error) || !open_worktree(w, repo, check_options(c)) { return Scanned.Failed; }
     if !staged_changes(repo, index, tree, out, w.error) ||
-       !tracked_changes(q, k, w, f, s, repo, blobs, index, modules, global_ignore(c), out) { return Scanned.Failed; }
+       !tracked_changes(q, k, w, f, s, repo, blobs, index, "", modules, global_ignore(c), out) { return Scanned.Failed; }
     let scope = if q.list[k].untracked { untracked_scope(c) } else { Scope.Nothing };
     if scope != Scope.Nothing && !walk_untracked(w, repo, index, ignores, skipped, s, blobs, scope, out) { return Scanned.Failed; }
     if out.list.len > 0 { Scanned.Dirty } else { moved }
@@ -424,12 +426,17 @@ fn scan_status(dir: const u8[:], trusted: bool, root: u8[>..]&, staged: Changes&
     }
 
     q.list.push(Request { git_dir: keep_text(q, repo.git_dir), work_dir: keep_text(q, repo.work_dir), .. });
-    let _ = tracked_changes(q, 0, w, f, s, repo, blobs, index, modules, global_ignore(c), working);
+    var scouts = Scouts {};
+    var loose = Changes {};
+    send_scouts(scouts, w, index);
+    let walked = untracked_scope(c) == Scope.Nothing || walk_untracked(w, repo, index, ignores, skipped, s, blobs, Scope.All, loose);
     var reason: u8[>..] = [];
-    reason.append(w.error);
+    if !walked { reason.append(w.error); w.error.clear(); }
+    await_scouts(scouts, index);
+    let compared = tracked_changes(q, 0, w, f, s, repo, blobs, index, scouts.same, modules, global_ignore(c), working);
+    if !compared && walked { reason.append(w.error); }
     let tracked = working.list.len;
-    let walked = untracked_scope(c) == Scope.Nothing || walk_untracked(w, repo, index, ignores, skipped, s, blobs, Scope.All, working);
-    if !walked { reason.clear(); reason.append(w.error); }
+    if !append_changes(working, loose) && walked { reason.clear(); reason.append(FULL_LIST); }
     scan_modules(q);
     w.error.clear();
     if !add_modules(q, working, tracked, w.error) && walked { reason.clear(); reason.append(w.error); }

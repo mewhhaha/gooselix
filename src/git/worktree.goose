@@ -256,6 +256,14 @@ fn compare_link(w: Worktree&, repo: Repo&, parent: i64, file: const u8[:], id: I
     if blob_id(w.data, repo.id_size) == id { Check.Same } else { Check.Modified }
 }
 
+// Whether the file alone shows that it is what the index has. A file from the
+// second in which the index was written can have changed since then without a
+// sign of it.
+fn settled(w: const Worktree&, e: IndexEntry, stat: FileStat, written: i64) -> bool {
+    stat.mode & MODE_TYPE != MODE_TREE && mode_change(w.options, e.mode, stat.mode) == ModeChange.None &&
+    unchanged(w.options, e, stat) && (e.size == 0 || e.id != w.empty) && written/1000000000 > e.mtime.seconds
+}
+
 fn compare_entry(w: Worktree&, f: Filters&, s: AttributeStack&, repo: Repo&, map: const BlobMap&,
                  file: const u8[:], e: IndexEntry, written: i64) -> Check {
     let parent = enter_directory(w, parent_dir(file));
@@ -267,13 +275,9 @@ fn compare_entry(w: Worktree&, f: Filters&, s: AttributeStack&, repo: Repo&, map
     if e.flags & ENTRY_INTENT_TO_ADD != 0 { return Check.Intent; }
     let mode = mode_change(w.options, e.mode, stat.mode);
     if mode == ModeChange.Type { return Check.Modified; }
-    let empty = e.id == w.empty;
-    // A file from the second in which the index was written can have
-    // changed since then without a sign of it.
-    if mode == ModeChange.None && unchanged(w.options, e, stat) && (e.size == 0 || !empty) &&
-       written/1000000000 > e.mtime.seconds { return Check.Same; }
+    if settled(w, e, stat, written) { return Check.Same; }
     // A size of zero can mean that Git wants the content to be compared.
-    if e.size != stat.size && (e.size != 0 || empty) { return Check.Modified; }
+    if e.size != stat.size && (e.size != 0 || e.id == w.empty) { return Check.Modified; }
     var result = Check.Same;
     if found != MODE_LINK { result = compare_file(w, f, s, repo, map, parent, file, e.id, stat.size); }
     else if e.mode & MODE_TYPE == MODE_LINK { result = compare_link(w, repo, parent, file, e.id); }
