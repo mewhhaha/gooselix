@@ -1,4 +1,6 @@
 import os;
+import stdx.bundle;
+import stdx.path;
 import core.editor_config;
 import loader.editorconfig;
 import loader.toml;
@@ -178,7 +180,22 @@ fn test_toml_merge() {
     assert(shallow.entries[toml::member(shallow,prior,"y")].value == 3);
 }
 
+// Every bundled file must read back as it is in the checkout.
+fn test_bundle() {
+    for name in bundle::names("","") {
+        var file: u8[>..] = [];
+        var bundled: u8[>..] = [];
+        assert(path::load(name,file) && bundle::read(name,bundled) && file == bundled);
+    }
+    var out: u8[>..] = [];
+    for name in ["","a","languages","runtime/themes/","runtime/themes/acid.tom","zz"] {
+        assert(!bundle::read(name,out) && out.len == 0);
+    }
+    assert(bundle::names("runtime/queries/","/highlights.scm").len > 300);
+}
+
 fn main() {
+    test_bundle();
     test_toml_integer();
     test_toml_strings();
     test_toml_tree();
