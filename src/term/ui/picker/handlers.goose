@@ -59,17 +59,17 @@ fn enable_preview_worker() {
     // When cross-running via QEMU, /proc/self/exe can be the emulator.
     // Test harnesses and other embedders don't opt in automatically.
     var name: u8[4096] = [0;4096];
-    let n = unix::hx_readlink("/proc/self/exe",name[..]);
+    let n = unix::hx_readlink("/proc/self/exe", name[..]);
     // QEMU may report the guest's path in readlink but expose the host
     // emulator's inode to execve. Verify the identity before spawning.
-    preview_job.enabled = n > 0 && n < name.len && !starts_with(path::basename(name[..n]),"qemu-") &&
-        path::same_file(path::metadata("/proc/self/exe"),path::metadata(name[..n]));
+    preview_job.enabled = n > 0 && n < name.len && !starts_with(path::basename(name[..n]), "qemu-") &&
+        path::same_file(path::metadata("/proc/self/exe"), path::metadata(name[..n]));
 }
 
 fn preview_timeout() -> i64 {
     if preview_job.child > 0 { return 3; }
     if preview_job.due < 0 { return -1; }
-    max(0,(preview_job.due-clock_ns()+999999)/1000000)
+    max(0, (preview_job.due-clock_ns()+999999)/1000000)
 }
 
 fn terminate_preview() {
@@ -77,7 +77,7 @@ fn terminate_preview() {
     preview_job.child = 0;
     if proc::alive(child) {
         // This job and its optional parser helpers have a private group.
-        let _ = unix::hx_stop_group(proc::children[child-1].pid,1);
+        let _ = unix::hx_stop_group(proc::children[child-1].pid, 1);
         proc::close(child);
     }
 }
@@ -92,7 +92,7 @@ fn cancel_preview(shutdown: bool = false) {
         // EOF wakes a worker waiting for its parser and lets it reap the
         // parser itself. At most one job runs and one request can wait.
         preview_job.cancelled = true;
-        preview_job.expires = min(preview_job.expires,clock_ns()+500000000);
+        preview_job.expires = min(preview_job.expires, clock_ns()+500000000);
         let _ = unix::hx_eof(proc::children[child-1].io);
     }
     if shutdown {
@@ -109,10 +109,10 @@ fn preview_uint(out: u8[>..]&, value: i64, size: i64 = 4) {
 
 fn preview_packet(request: const PreviewRequest&, out: u8[>..]&) {
     out.append("GPQ1");
-    preview_uint(out,request.line+1);
+    preview_uint(out, request.line+1);
     let o = request.options;
-    for flag in [o.hidden,o.follow,o.parents,o.ignore,o.git_ignore,o.git_global,
-                 o.git_exclude,o.flatten,request.syntax,request.rainbow] {
+    for flag in [o.hidden, o.follow, o.parents, o.ignore, o.git_ignore, o.git_global,
+                 o.git_exclude, o.flatten, request.syntax, request.rainbow] {
         out.push(if flag { 1 } else { 0 });
     }
     // Supply trusted language associations from the editor, without
@@ -133,30 +133,30 @@ fn worker_input(request: PreviewRequest&, name: u8[>..]&) -> bool {
     var buf: u8[8192] = [0;8192];
     var n = 0;
     for pass in 2 {
-        let size = if pass == 0 { 4 } else { path::number(buf,0,4) };
+        let size = if pass == 0 { 4 } else { path::number(buf, 0, 4) };
         if size > buf.len { return false; }
         n = 0;
         while n < size {
-            let amount = unix::hx_read(buf[n..size],0);
+            let amount = unix::hx_read(buf[n..size], 0);
             if amount <= 0 { return false; }
             n += amount;
         }
     }
     if n < 21 || n >= buf.len || buf[..4] != "GPQ1" { return false; }
-    let lang,rest,a = split_once(buf[18..n],0);
-    let alias,file,b = split_once(rest,0);
-    if !a || !b || file.len == 0 || file.len > request.file.cap || contains(file,0) { return false; }
+    let lang, rest, a = split_once(buf[18..n], 0);
+    let alias, file, b = split_once(rest, 0);
+    if !a || !b || file.len == 0 || file.len > request.file.cap || contains(file, 0) { return false; }
     if lang.len > 0 && !ts::query_directory(lang) { return false; }
     if alias.len > 0 && !grammar::identifier(alias) { return false; }
     if lang.len > 0 && (alias.len > 0 || syntax::language_id(lang) < 0) {
         var overrides = syntax::Profiles {};
-        let idx = syntax::profile_index(overrides,lang);
-        overrides.rows[idx].grammar = syntax::store_field(overrides.bytes,alias);
+        let idx = syntax::profile_index(overrides, lang);
+        overrides.rows[idx].grammar = syntax::store_field(overrides.bytes, alias);
         syntax::install_profiles(overrides);
     }
     name.append(lang);
     request.file.append(file);
-    request.line = path::number(buf,4,4)-1;
+    request.line = path::number(buf, 4, 4)-1;
     request.options = walk::Options {
         hidden: buf[8] != 0, follow: buf[9] != 0, parents: buf[10] != 0, ignore: buf[11] != 0,
         git_ignore: buf[12] != 0, git_global: buf[13] != 0, git_exclude: buf[14] != 0,
@@ -169,16 +169,16 @@ fn worker_input(request: PreviewRequest&, name: u8[>..]&) -> bool {
 
 fn start_preview() -> bool {
     var data: u8[>..] = [];
-    preview_packet(preview_job.request,data);
-    let child = proc::spawn("/proc/self/exe","--allow-files\0/\0--allow-env\0*\0--\0--gooselix-preview-worker","",true);
+    preview_packet(preview_job.request, data);
+    let child = proc::spawn("/proc/self/exe", "--allow-files\0/\0--allow-env\0*\0--\0--gooselix-preview-worker", "", true);
     if child <= 0 { return false; }
     preview_job.child = child;
     preview_job.cancelled = false;
     preview_job.due = -1;
     preview_job.expires = clock_ns()+15000000000;
     var size: u8[>..] = [];
-    preview_uint(size,data.len);
-    proc::try_send(child,size) == 4 && proc::try_send(child,data) == data.len
+    preview_uint(size, data.len);
+    proc::try_send(child, size) == 4 && proc::try_send(child, data) == data.len
 }
 
 // Read only a bounded burst per tick, then yield to pending keystrokes.
@@ -187,11 +187,11 @@ fn poll_preview() -> i64 {
     let child = preview_job.child;
     if clock_ns() >= preview_job.expires { return -1; }
     for _ in 16 {
-        let n = proc::receive(child,preview_job.reply);
+        let n = proc::receive(child, preview_job.reply);
         if n == -27 || preview_job.reply.len > MAX_PREVIEW_REPLY { return -1; }
         if n == 0 { return 0; }
         if n < 0 {
-            let code = unix::hx_wait(proc::children[child-1].pid,0);
+            let code = unix::hx_wait(proc::children[child-1].pid, 0);
             if code == -11 { return 0; }
             proc::release(child);
             preview_job.child = 0;
@@ -205,36 +205,36 @@ fn poll_preview() -> i64 {
 // parse context. Scope names cross the socket, never theme-dependent colors.
 fn worker_highlights(request: const PreviewRequest&, text: const u8[:], name: const u8[:],
                      out: u8[>..]&) -> PreviewSyntax {
-    let line = max(0,request.line);
-    let target = hx::line_pos(text,line);
+    let line = max(0, request.line);
+    let target = hx::line_pos(text, line);
     if target >= text.len { return PreviewSyntax {}; }
-    let from = max(0,line-128);
-    let first = max(hx::line_pos(text,from),hx::floor_char(text,max(0,target-32768)));
-    let past = min(target+hx::line_pos(text[target..],129),hx::floor_char(text,min(text.len,target+65536)));
-    let lang = if name.len > 0 { name } else { syntax::language_name(syntax::detect(request.file,text)) };
+    let from = max(0, line-128);
+    let first = max(hx::line_pos(text, from), hx::floor_char(text, max(0, target-32768)));
+    let past = min(target+hx::line_pos(text[target..], 129), hx::floor_char(text, min(text.len, target+65536)));
+    let lang = if name.len > 0 { name } else { syntax::language_name(syntax::detect(request.file, text)) };
     if lang.len == 0 || lang == "text" { return PreviewSyntax {}; }
     var marks: ts::Mark[>..] = [];
     let colors = if request.rainbow { 65536 } else { 0 };
-    if !ts::highlights(lang,text,first,past,ts::PREVIEW_REVISION_BASE,colors,marks) { return PreviewSyntax {}; }
+    if !ts::highlights(lang, text, first, past, ts::PREVIEW_REVISION_BASE, colors, marks) { return PreviewSyntax {}; }
     for &m in marks {
         if m.start >= past || m.end <= first { continue; }
         if out.len+9+m.name.len > PREVIEW_MARK_LIMIT {
             out.clear();
             return PreviewSyntax {};
         }
-        preview_uint(out,m.start);
-        preview_uint(out,m.end);
+        preview_uint(out, m.start);
+        preview_uint(out, m.end);
         out.push(m.name.len as u8);
         out.append(m.name);
     }
     // Reserve room on either side of the cursor for redraws as a user
     // steps through neighboring search results in the same file.
     return PreviewSyntax { parsed: true, first: first, past: past,
-                           from_line: max(0,line-64), through_line: line+64, .. };
+                           from_line: max(0, line-64), through_line: line+64, .. };
 }
 
 // DynamicQueryHandler::finish_debounce. An invalid pattern or a missing
 // directory leaves the list empty, and only the log tells why.
 fn query_failed(err: const u8[:]) {
-    hxlog::record(hxlog::INFO,"helix_term::ui::picker::handlers","Dynamic request failed: ",err);
+    hxlog::record(hxlog::INFO, "helix_term::ui::picker::handlers", "Dynamic request failed: ", err);
 }

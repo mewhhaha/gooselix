@@ -171,7 +171,7 @@ fn fail(p: Program&, message: const u8[:]) {
 fn fail_size(p: Program&) {
     if p.error.len == 0 {
         p.size_error = true;
-        fail(p,"compiled pattern too large");
+        fail(p, "compiled pattern too large");
     }
 }
 
@@ -181,23 +181,23 @@ fn fail_size(p: Program&) {
 fn has_room<T>(p: const Program&, items: const T[:]) -> bool {
     if items.len < 4096 { return true; }
     let most = (if p.workspace { 10 } else { 4 })*MAX_STATES;
-    return items.len < min(most,unix::document_limit()/bytes_of(items[..1]).len);
+    return items.len < min(most, unix::document_limit()/bytes_of(items[..1]).len);
 }
 
 fn add_node(p: Program&, node: Node) -> i64 {
-    if !has_room(p,p.nodes) { fail_size(p); return -1; }
+    if !has_room(p, p.nodes) { fail_size(p); return -1; }
     p.nodes.push(node);
     return p.nodes.len - 1;
 }
 
 fn member(p: Program&, item: Member) -> i64 {
-    if !has_room(p,p.members) { fail_size(p); return -1; }
+    if !has_room(p, p.members) { fail_size(p); return -1; }
     p.members.push(item);
     return p.members.len - 1;
 }
 
 fn emit(p: Program&, op: Op) -> i64 {
-    if !has_room(p,p.ops) { fail_size(p); return -1; }
+    if !has_room(p, p.ops) { fail_size(p); return -1; }
     p.ops.push(op);
     return p.ops.len - 1;
 }
@@ -253,25 +253,25 @@ fn group_slot(p: const Program&, name: const u8[:]) -> i64 {
 
 fn name_index(p: const Program&, name: const u8[:]) -> i64 {
     if name.len == 0 || p.named == 0 { return -1; }
-    let id = p.name_slots[group_slot(p,name)];
+    let id = p.name_slots[group_slot(p, name)];
     return if id == 0 { -1 } else { id };
 }
 
 fn add_group(p: Program&, name: const u8[:]) -> i64 {
-    if !has_room(p,p.groups) { fail_size(p); return -1; }
+    if !has_room(p, p.groups) { fail_size(p); return -1; }
     if name.len > 0 {
         if 2*(p.named+1) > p.name_slots.len {
-            let size = max(8,p.name_slots.len*2);
+            let size = max(8, p.name_slots.len*2);
             p.name_slots.clear();
-            p.name_slots.resize(size,0);
+            p.name_slots.resize(size, 0);
             for i in p.groups.len {
                 let g = p.groups[i];
                 if g.start == g.end { continue; }
-                let slot = group_slot(p,p.names[g.start..g.end]);
+                let slot = group_slot(p, p.names[g.start..g.end]);
                 p.name_slots[slot] = i;
             }
         }
-        let slot = group_slot(p,name);
+        let slot = group_slot(p, name);
         if p.name_slots[slot] != 0 { fail(p, "duplicate capture name"); return -1; }
         p.name_slots[slot] = p.groups.len;
         p.named += 1;

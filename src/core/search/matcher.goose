@@ -36,7 +36,7 @@ fn enqueue(p: const Program&, m: Machine&, text: const u8[:], at: i64,
                     m.pending.push(Thread { pc: op.value, start: thread.start, trail: thread.trail, .. });
                 }
             } else if op.kind == Kind.Look {
-                if !check_assertion(text,at,op.value,op.flags) { break; }
+                if !check_assertion(text, at, op.value, op.flags) { break; }
             } else if op.kind == Kind.Save {
                 if capture {
                     m.saved.push(Capture { slot: op.value, pos: at, prev: thread.trail });
@@ -65,7 +65,7 @@ fn capture_slots(m: Machine&, trail: i64, count: i64) {
 }
 
 fn compact_one(m: Machine&, trail: i64, count: i64) -> i64 {
-    capture_slots(m,trail,count);
+    capture_slots(m, trail, count);
     var next = -1;
     for value, slot in m.slots {
         if value < 0 { continue; }
@@ -89,10 +89,10 @@ fn mark_trail(m: Machine&, trail: i64) {
 // Only the first arrival survives. Reclaim discarded paths before they
 // accumulate, retaining the shared prefix once across all live threads.
 fn reclaim_trails(m: Machine&, best: Hit&) {
-    mark_trail(m,best.trail);
+    mark_trail(m, best.trail);
     for i in m.queue.len {
         let trail = m.queue[i].trail;
-        mark_trail(m,trail);
+        mark_trail(m, trail);
     }
     m.compact.clear();
     for i in m.saved.len {
@@ -100,7 +100,7 @@ fn reclaim_trails(m: Machine&, best: Hit&) {
         if c.slot >= 0 { continue; }
         let prev = if c.prev < 0 { -1 } else { m.saved[c.prev].prev };
         m.saved[i].prev = m.compact.len;
-        m.compact.push(Capture { slot:-c.slot,pos:c.pos,prev:prev });
+        m.compact.push(Capture { slot:-c.slot, pos:c.pos, prev:prev });
     }
     if best.trail >= 0 { best.trail = m.saved[best.trail].prev; }
     for &thread in m.queue {
@@ -108,7 +108,7 @@ fn reclaim_trails(m: Machine&, best: Hit&) {
     }
     m.saved.clear();
     m.saved.append(m.compact);
-    m.reclaim_at = max(32768,m.saved.len*2);
+    m.reclaim_at = max(32768, m.saved.len*2);
 }
 
 // Drop superseded capture writes on long repeats. A capture history then
@@ -116,14 +116,14 @@ fn reclaim_trails(m: Machine&, best: Hit&) {
 fn compact_captures(m: Machine&, best: Hit&, count: i64) {
     if m.saved.len <= 8192 { return; }
     if m.saved.len <= 4 * (m.queue.len + 1) * count {
-        if m.saved.len >= m.reclaim_at { reclaim_trails(m,best); }
+        if m.saved.len >= m.reclaim_at { reclaim_trails(m, best); }
         return;
     }
     m.compact.clear();
-    best.trail = compact_one(m,best.trail,count);
+    best.trail = compact_one(m, best.trail, count);
     for i in m.queue.len {
         let old = m.queue[i].trail;
-        let fresh = compact_one(m,old,count);
+        let fresh = compact_one(m, old, count);
         m.queue[i].trail = fresh;
     }
     m.saved.clear();
@@ -140,7 +140,7 @@ fn skip_to_prefix(p: const Program&, text: const u8[:], start: i64, limit: i64) 
         if !p.leading[text[at]] {
             if filter.count <= 2 {
                 while at+8 <= limit {
-                    let word = binary::u64le(text,at);
+                    let word = binary::u64le(text, at);
                     var hits = lanes::zero(word ^ filter.words[0]);
                     if filter.count == 2 { hits |= lanes::zero(word ^ filter.words[1]); }
                     if hits != 0 { at += ctz(hits)/8; break; }
@@ -158,7 +158,7 @@ fn skip_to_prefix(p: const Program&, text: const u8[:], start: i64, limit: i64) 
 fn skip_to_line(text: const u8[:], start: i64, limit: i64, crlf: bool) -> i64 {
     var at = start;
     while at+8 <= limit {
-        let word = binary::u64le(text,at-1);
+        let word = binary::u64le(text, at-1);
         var hits = lanes::zero(word ^ 0x0a0a0a0a0a0a0a0a);
         if crlf { hits |= lanes::zero(word ^ 0x0d0d0d0d0d0d0d0d); }
         if hits != 0 { return at + ctz(hits)/8; }
@@ -200,30 +200,30 @@ fn scan_run(p: const Program&, text: const u8[:], it: Iter&, end: i64, deadline_
             check = at+1024;
         }
         if sliding {
-            start = if byte { start+1 } else { hx::next_char(text,start) };
+            start = if byte { start+1 } else { hx::next_char(text, start) };
             count -= 1;
             sliding = count > 0 && run.before >= 0 &&
-                      !check_assertion(text,start,run.before,run.before_flags);
+                      !check_assertion(text, start, run.before, run.before_flags);
             // Advancing the left edge can traverse an entire bounded
             // window while the right edge is fixed. Count both edges.
             if deadline_ns > 0 { check -= 1; }
             continue;
         }
         if count == 0 {
-            let limit = min(check,end);
+            let limit = min(check, end);
             if p.anchored && at > 0 {
                 if !p.multiline { break; }
-                at = skip_to_line(text,at,limit,p.crlf);
+                at = skip_to_line(text, at, limit, p.crlf);
             } else if run.low > 0 && p.filter_start {
-                at = skip_to_prefix(p,text,at,limit);
+                at = skip_to_prefix(p, text, at, limit);
             }
             start = at;
             if at >= check { continue; }
         }
-        let eligible = count > 0 || run.before < 0 || check_assertion(text,at,run.before,run.before_flags);
+        let eligible = count > 0 || run.before < 0 || check_assertion(text, at, run.before, run.before_flags);
         if eligible && count >= run.low &&
-           (run.after < 0 || check_assertion(text,at,run.after,run.after_flags)) {
-            best = Hit { start:start,end:at, .. };
+           (run.after < 0 || check_assertion(text, at, run.after, run.after_flags)) {
+            best = Hit { start:start, end:at, .. };
             if !run.greedy { return best; }
         }
         if at == end { break; }
@@ -234,9 +234,9 @@ fn scan_run(p: const Program&, text: const u8[:], it: Iter&, end: i64, deadline_
         }
         var ch: i64 = text[at];
         var next = at+1;
-        if !byte && ch >= 128 { ch,next = hx::decode_char(text,at); }
+        if !byte && ch >= 128 { ch, next = hx::decode_char(text, at); }
         if next > end { break; }
-        if eligible && (byte || text[at] < 128 || next > at+1) && consumes(p,op,ch) {
+        if eligible && (byte || text[at] < 128 || next > at+1) && consumes(p, op, ch) {
             count += 1;
         } else {
             if best.start >= 0 { break; }
@@ -262,14 +262,14 @@ fn scan_nfa(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
         m.queue.clear();
         m.saved.clear();
         m.reclaim_at = 32768;
-        if m.seen.len < p.ops.len { m.seen.resize(p.ops.len,0); }
+        if m.seen.len < p.ops.len { m.seen.resize(p.ops.len, 0); }
         m.epoch += 1;
     }
     // Pause only between completed transitions. At that point m.seen and
     // m.queue describe precisely the threads at this byte, including ones
     // which could extend or supersede an earlier lower-priority acceptance.
     // Large alternations and bounded repeats need more frequent checks.
-    let stride = if deadline_ns > 0 { clamp(131072 / max(1,p.ops.len),1,4096) } else { 0 };
+    let stride = if deadline_ns > 0 { clamp(131072 / max(1, p.ops.len), 1, 4096) } else { 0 };
     var check = if deadline_ns > 0 { at + stride } else { end+1 };
     while at <= end {
         if at >= check {
@@ -283,7 +283,7 @@ fn scan_nfa(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
         if m.queue.len == 0 && at > last_start { break; }
         if best.start < 0 && at <= last_start && (!replay || at == it.span.start) {
             if !replay && m.queue.len == 0 && at < end {
-                let next,ready = next_start(p,text,it,at,end);
+                let next, ready = next_start(p, text, it, at, end);
                 if next < 0 { break; }
                 // Failed assertions may have marked this epoch even with
                 // no live threads. A skipped position is a new closure.
@@ -291,9 +291,9 @@ fn scan_nfa(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
                 if !ready { check = at; }
                 if at >= check { continue; }
             }
-            enqueue(p,m,text,at,Thread { pc: p.entry, start: at, .. },capture);
+            enqueue(p, m, text, at, Thread { pc: p.entry, start: at, .. }, capture);
         }
-        let ch, scalar_end = hx::decode_char(text,at);
+        let ch, scalar_end = hx::decode_char(text, at);
         let following = if p.byte_mode { at+1 } else { scalar_end };
         let active = m.queue.len;
         m.epoch += 1;
@@ -304,7 +304,7 @@ fn scan_nfa(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
             // while its scalar's remaining continuation bytes pass.
             if p.byte_mode && thread.until > at {
                 if thread.until > following { m.queue.push(thread); }
-                else { enqueue(p,m,text,following,thread,capture); }
+                else { enqueue(p, m, text, following, thread, capture); }
                 continue;
             }
             let op = p.ops[thread.pc];
@@ -317,11 +317,11 @@ fn scan_nfa(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
             if at >= end || following > end { continue; }
             let byte = (op.flags & BYTE_MATCH) != 0;
             if !byte && text[at] >= 128 && scalar_end == at+1 { continue; }
-            if consumes(p,op,if byte { text[at] } else { ch }) {
+            if consumes(p, op, if byte { text[at] } else { ch }) {
                 let target = if byte { following } else { scalar_end };
-                let next = Thread { pc:op.next,start:thread.start,trail:thread.trail,until:target };
+                let next = Thread { pc:op.next, start:thread.start, trail:thread.trail, until:target };
                 if target > following { m.queue.push(next); }
-                else { enqueue(p,m,text,following,next,capture); }
+                else { enqueue(p, m, text, following, next, capture); }
             }
         }
         if at == end || following <= at { break; }
@@ -329,7 +329,7 @@ fn scan_nfa(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
         if live == 0 && (best.start >= 0 || replay) { break; }
         for i in live { m.queue[i] = m.queue[active + i]; }
         m.queue.pop_n(active);
-        if capture { compact_captures(m,best,p.groups.len); }
+        if capture { compact_captures(m, best, p.groups.len); }
         at = following;
     }
     return best;
@@ -350,37 +350,37 @@ fn needle_of(p: const Program&, it: const Iter&) -> const Needle& {
 // is false if the search for a literal has to go on after a look at the clock.
 fn next_start(p: const Program&, text: const u8[:], it: Iter&, start: i64, end: i64) -> i64, bool {
     var at = start;
-    if p.anchored && !p.multiline && at > 0 { return -1,true; }
+    if p.anchored && !p.multiline && at > 0 { return -1, true; }
     if p.needles.len > 0 {
         if it.sought < 0 && end-at >= MEASURED {
-            measure_needles(p,text[at..end],it.needle);
+            measure_needles(p, text[at..end], it.needle);
             it.measured = true;
         }
-        let needle .= needle_of(p,it);
+        let needle .= needle_of(p, it);
         if it.sought < at { it.sought = at; it.sighted = false; }
         if !it.sighted {
             let past = end-(needle.past-needle.first)+1;
-            let stop = min(past,it.sought+LITERAL_QUANTUM);
+            let stop = min(past, it.sought+LITERAL_QUANTUM);
             if it.sought < stop {
-                it.sought = find_literal(p,needle,text,it.sought,stop);
+                it.sought = find_literal(p, needle, text, it.sought, stop);
                 it.sighted = it.sought < stop;
             }
-            if it.sought >= past { return -1,true; }
+            if it.sought >= past { return -1, true; }
             if needle.before.bytes >= 0 {
-                at = max(at,it.sought-needle.before.bytes);
+                at = max(at, it.sought-needle.before.bytes);
                 while !p.byte_mode && at < it.sought && (text[at] & 192) == 128 { at += 1; }
-            } else if !needle.before.breaks { at += hx::line_start(text[at..it.sought],it.sought-at); }
-            if !it.sighted { return at,false; }
+            } else if !needle.before.breaks { at += hx::line_start(text[at..it.sought], it.sought-at); }
+            if !it.sighted { return at, false; }
         }
     }
     if p.end_window >= 0 && at > 0 && at < text.len-p.end_window {
         let bound = text.len-p.end_window;
-        at = max(at,if p.byte_mode { bound } else { hx::floor_char(text,bound) });
+        at = max(at, if p.byte_mode { bound } else { hx::floor_char(text, bound) });
     }
-    let limit = min(end,at+QUANTUM);
-    if p.anchored { if at > 0 { at = skip_to_line(text,at,limit,p.crlf); } }
-    else if p.filter_start && p.needles.len == 0 { at = skip_to_prefix(p,text,at,limit); }
-    return (if at > end-p.min_bytes { -1 } else { at }),true;
+    let limit = min(end, at+QUANTUM);
+    if p.anchored { if at > 0 { at = skip_to_line(text, at, limit, p.crlf); } }
+    else if p.filter_start && p.needles.len == 0 { at = skip_to_prefix(p, text, at, limit); }
+    return (if at > end-p.min_bytes { -1 } else { at }), true;
 }
 
 // Follow rows while they need no attention. Returns the place, the row before
@@ -392,13 +392,13 @@ fn follow(table: const i32[:], classes: const u16[256]&, text: const u8[:],
     while at+4 <= stop {
         let bytes = text[at..at+4];
         let a = table[row+classes[bytes[0]]];
-        if a < 0 { return at,row,a; }
+        if a < 0 { return at, row, a; }
         let b = table[a+classes[bytes[1]]];
-        if b < 0 { return at+1,a,b; }
+        if b < 0 { return at+1, a, b; }
         let c = table[b+classes[bytes[2]]];
-        if c < 0 { return at+2,b,c; }
+        if c < 0 { return at+2, b, c; }
         let d = table[c+classes[bytes[3]]];
-        if d < 0 { return at+3,c,d; }
+        if d < 0 { return at+3, c, d; }
         at += 4;
         // The processor can predict that a row leads to itself. It then
         // need not wait for one lookup before the next.
@@ -409,11 +409,11 @@ fn follow(table: const i32[:], classes: const u16[256]&, text: const u8[:],
     }
     while at < stop {
         let next = table[row+classes[text[at]]];
-        if next < 0 { return at,row,next; }
+        if next < 0 { return at, row, next; }
         row = next;
         at += 1;
     }
-    return at,row,UNKNOWN;
+    return at, row, UNKNOWN;
 }
 
 fn suspend(it: Iter&, phase: Phase, at: i64, row: i64) {
@@ -425,7 +425,7 @@ fn suspend(it: Iter&, phase: Phase, at: i64, row: i64) {
 // A try reads text that the scan has to read again if it fails. That may
 // cost some part of the work, so count what it saves and loses in bytes.
 fn count_try(m: Machine&, from: i64, start: i64, read: i64) {
-    m.spare = min(m.spare+(start-from)/2-read,4096);
+    m.spare = min(m.spare+(start-from)/2-read, 4096);
 }
 
 fn is_idle(s: State) -> bool { s.first == s.past }
@@ -435,7 +435,7 @@ fn is_idle(s: State) -> bool { s.first == s.past }
 fn scan_forward(p: const Program&, m: Machine&, text: const u8[:], it: Iter&, end: i64, deadline_ns: i64) -> Hit {
     let resumed = it.phase == Phase.Forward;
     var at = if resumed { it.resume } else { it.at };
-    var row = if resumed { it.state } else { first_row(p,m,side_before(text,at,m.looks) as u8,Task.Search) };
+    var row = if resumed { it.state } else { first_row(p, m, side_before(text, at, m.looks) as u8, Task.Search) };
     // Where the try started that is under way.
     var origin = if resumed { it.best.start } else { -1 };
     var best = if resumed { it.best.end } else { -1 };
@@ -444,19 +444,19 @@ fn scan_forward(p: const Program&, m: Machine&, text: const u8[:], it: Iter&, en
     loop {
         if at >= check {
             if clock_ns() >= deadline_ns {
-                it.best = Hit { start:origin,end:best, .. };
-                suspend(it,Phase.Forward,at,row);
+                it.best = Hit { start:origin, end:best, .. };
+                suspend(it, Phase.Forward, at, row);
                 return Hit { start:-2, .. };
             }
             check = at+QUANTUM;
         }
-        let stop = min(end,check);
+        let stop = min(end, check);
         if idle && m.skips && at < end {
-            let next,ready = next_start(p,text,it,at,end);
+            let next, ready = next_start(p, text, it, at, end);
             if next < 0 { return Hit {}; }
             if next > at {
                 at = next;
-                row = first_row(p,m,side_before(text,at,m.looks) as u8,Task.Search);
+                row = first_row(p, m, side_before(text, at, m.looks) as u8, Task.Search);
             }
             if !ready || at >= check { if deadline_ns > 0 { check = at; } continue; }
         }
@@ -467,11 +467,11 @@ fn scan_forward(p: const Program&, m: Machine&, text: const u8[:], it: Iter&, en
             while at < stop && m.table[row+m.classes[text[at]]] == same { at += 1; }
             if at == stop && stop < end { continue; }
             if at < end {
-                let class,past = class_at(m,text,at);
+                let class, past = class_at(m, text, at);
                 m.position = at;
-                let next = step(p,m,row,class);
+                let next = step(p, m, row, class);
                 if m.failed { return Hit {}; }
-                let s = row_state(m,next);
+                let s = row_state(m, next);
                 if is_idle(s) && !s.matched {
                     if past > end { return Hit {}; }
                     at = past;
@@ -479,42 +479,42 @@ fn scan_forward(p: const Program&, m: Machine&, text: const u8[:], it: Iter&, en
                     continue;
                 }
                 origin = at;
-                row = first_row(p,m,side_before(text,at,m.looks) as u8,Task.Try);
+                row = first_row(p, m, side_before(text, at, m.looks) as u8, Task.Try);
                 idle = false;
             }
         }
         var next = UNKNOWN as i64;
-        at,row,next = follow(m.table,m.classes,text,at,stop,row);
+        at, row, next = follow(m.table, m.classes, text, at, stop, row);
         if at == stop && stop < end { continue; }
         var past = at+1;
         if next == UNKNOWN || next == WIDE {
-            let class,after = class_at(m,text,at);
+            let class, after = class_at(m, text, at);
             past = after;
             m.position = at;
-            next = step(p,m,row,class);
+            next = step(p, m, row, class);
             if m.effort > EFFORT && deadline_ns > 0 { check = at; m.effort = 0; }
         }
         if m.failed { return Hit {}; }
-        let s = row_state(m,next);
+        let s = row_state(m, next);
         if s.matched { best = at; }
         idle = is_idle(s);
         if past > end || (idle && !s.searching) {
             if origin < 0 || best >= 0 {
-                if best >= 0 { count_try(m,it.at,best,0); }
-                return Hit { start:origin,end:best, .. };
+                if best >= 0 { count_try(m, it.at, best, 0); }
+                return Hit { start:origin, end:best, .. };
             }
-            count_try(m,max(it.at,it.tried),origin,at-origin);
+            count_try(m, max(it.at, it.tried), origin, at-origin);
             it.tried = at+1;
             at = origin;
             origin = -1;
-            row = first_row(p,m,side_before(text,at,m.looks) as u8,Task.Search);
+            row = first_row(p, m, side_before(text, at, m.looks) as u8, Task.Search);
             idle = true;
             continue;
         }
         at = past;
         row = next & ROW_MASK;
         // The same marked row often follows, as in a run of letters.
-        let bound = if idle { min(stop,it.sought) } else { stop };
+        let bound = if idle { min(stop, it.sought) } else { stop };
         let from = at;
         while at < bound && m.table[row+m.classes[text[at]]] == next { at += 1; }
         if s.matched && at > from { best = at-1; }
@@ -528,7 +528,7 @@ fn scan_backward(p: const Program&, m: Machine&, text: const u8[:], it: Iter&, d
     var best = it.best.start;
     var check = if deadline_ns > 0 { at-QUANTUM } else { -1 };
     loop {
-        let stop = max(it.at,check);
+        let stop = max(it.at, check);
         while at > stop {
             let next = m.table[row+m.classes[text[at-1]]];
             if next < 0 { break; }
@@ -538,17 +538,17 @@ fn scan_backward(p: const Program&, m: Machine&, text: const u8[:], it: Iter&, d
         if at <= check {
             if clock_ns() >= deadline_ns {
                 it.best.start = best;
-                suspend(it,Phase.Backward,at,row);
+                suspend(it, Phase.Backward, at, row);
                 return -2;
             }
             check = at-QUANTUM;
         }
-        let class,before = class_before(m,text,at);
+        let class, before = class_before(m, text, at);
         m.position = at;
-        let next = step(p,m,row,class);
+        let next = step(p, m, row, class);
         if m.effort > EFFORT && deadline_ns > 0 { check = at; m.effort = 0; }
         if m.failed { return -1; }
-        let s = row_state(m,next);
+        let s = row_state(m, next);
         if s.matched { best = at; }
         if at == it.at || s.first == s.past { return best; }
         at = before;
@@ -561,12 +561,12 @@ fn scan_backward(p: const Program&, m: Machine&, text: const u8[:], it: Iter&, d
 
 fn scan_table(p: const Program&, m: Machine&, text: const u8[:], it: Iter&, end: i64, deadline_ns: i64) -> Hit {
     if it.phase != Phase.Backward {
-        let found = scan_forward(p,m,text,it,end,deadline_ns);
+        let found = scan_forward(p, m, text, it, end, deadline_ns);
         if found.start != -1 || found.end < 0 { return found; }
         it.best = found;
-        suspend(it,Phase.Backward,found.end,first_row(p,m,side_after(text,found.end,m.looks) as u8,Task.Retrace));
+        suspend(it, Phase.Backward, found.end, first_row(p, m, side_after(text, found.end, m.looks) as u8, Task.Retrace));
     }
-    let start = scan_backward(p,m,text,it,deadline_ns);
+    let start = scan_backward(p, m, text, it, deadline_ns);
     Hit { start:start, end:it.best.end, .. }
 }
 
@@ -580,15 +580,15 @@ fn scan_quickly(p: const Program&, m: Machine&, text: const u8[:], it: Iter&, en
     var from = at;
     while at < stop {
         if m.skips {
-            let next,ready = next_start(p,text,it,at,end);
-            if next < 0 { return Hit {},true; }
-            if !ready { return hit,false; }
+            let next, ready = next_start(p, text, it, at, end);
+            if next < 0 { return Hit {}, true; }
+            if !ready { return hit, false; }
             at = next;
         }
-        let side = if m.looks == 0 { 0 } else { side_before(text,at,m.looks) };
+        let side = if m.looks == 0 { 0 } else { side_before(text, at, m.looks) };
         let same: i64 = m.initial[side];
         var next: i64 = m.initial[64+side];
-        if same == UNKNOWN || next == UNKNOWN { return hit,false; }
+        if same == UNKNOWN || next == UNKNOWN { return hit, false; }
         let idle = same & ROW_MASK;
         while at < stop && m.table[idle+m.classes[text[at]]] == same { at += 1; }
         hit.start = at;
@@ -600,26 +600,26 @@ fn scan_quickly(p: const Program&, m: Machine&, text: const u8[:], it: Iter&, en
             if next == before { while at+1 < stop && m.table[row+m.classes[text[at+1]]] == next { at += 1; } }
             if next < 0 {
                 if next == STOP { break; }
-                if next == UNKNOWN || next == WIDE { return hit,false; }
+                if next == UNKNOWN || next == WIDE { return hit, false; }
                 hit.end = at;
-                if next == ended { return hit,true; }
+                if next == ended { return hit, true; }
             }
             at += 1;
         }
-        if next != STOP { return hit,false; }
-        if hit.end >= 0 { return hit,true; }
-        count_try(m,from,hit.start,at-hit.start);
-        if m.spare < 0 { return hit,false; }
+        if next != STOP { return hit, false; }
+        if hit.end >= 0 { return hit, true; }
+        count_try(m, from, hit.start, at-hit.start);
+        if m.spare < 0 { return hit, false; }
         from = hit.start;
         at = hit.start+1;
     }
-    return hit,false;
+    return hit, false;
 }
 
 // A pattern that is one literal has nothing to follow after a sighting.
 fn scan_literal(p: const Program&, text: const u8[:], it: Iter&, end: i64, deadline_ns: i64) -> Hit {
     loop {
-        let at,ready = next_start(p,text,it,it.at,end);
+        let at, ready = next_start(p, text, it, it.at, end);
         if at < 0 { return Hit {}; }
         if ready {
             it.sighted = false;
@@ -637,35 +637,35 @@ fn has_table(p: const Program&, m: Machine&, size: i64) -> bool {
         m.uses += 1;
         if size < 1024 && m.uses < 16 { return false; }
         m.uses = 16;
-        prepare_table(p,m);
+        prepare_table(p, m);
     }
     !m.failed
 }
 
 fn find_span(p: const Program&, m: Machine&, text: const u8[:], it: Iter&, end: i64, deadline_ns: i64) -> Hit {
-    if p.exact { return scan_literal(p,text,it,end,deadline_ns); }
+    if p.exact { return scan_literal(p, text, it, end, deadline_ns); }
     // A table would have a row for each length of a long repetition.
     let window = p.run.atom >= 0 && p.ops.len > 256;
     if it.phase == Phase.Forward || it.phase == Phase.Backward ||
-       (it.phase == Phase.Fresh && !window && has_table(p,m,end-it.at)) {
+       (it.phase == Phase.Fresh && !window && has_table(p, m, end-it.at)) {
         if it.phase == Phase.Fresh && m.spare >= 0 {
-            let hit,done = scan_quickly(p,m,text,it,end,if deadline_ns > 0 { min(end,it.at+QUANTUM) } else { end });
+            let hit, done = scan_quickly(p, m, text, it, end, if deadline_ns > 0 { min(end, it.at+QUANTUM) } else { end });
             if done { return hit; }
         }
-        let hit = scan_table(p,m,text,it,end,deadline_ns);
+        let hit = scan_table(p, m, text, it, end, deadline_ns);
         if !m.failed { return hit; }
         it.phase = Phase.Fresh;
         it.resume = -1;
     }
-    if p.run.atom >= 0 { return scan_run(p,text,it,end,deadline_ns); }
-    scan_nfa(p,m,text,it,end,false,deadline_ns)
+    if p.run.atom >= 0 { return scan_run(p, text, it, end, deadline_ns); }
+    scan_nfa(p, m, text, it, end, false, deadline_ns)
 }
 
 fn scan_match(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
               end: i64, capture: bool, deadline_ns: i64) -> Hit {
     if it.at < 0 || it.at > end || end > text.len || p.error.len > 0 { return Hit {}; }
     if it.phase != Phase.Captures {
-        let span = find_span(p,m,text,it,end,deadline_ns);
+        let span = find_span(p, m, text, it, end, deadline_ns);
         if span.start == -2 { return span; }
         it.phase = Phase.Fresh;
         it.resume = -1;
@@ -675,7 +675,7 @@ fn scan_match(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
     }
     // Searching from every possible starting point can create many
     // independent capture histories. Follow only the match that won.
-    let hit = scan_nfa(p,m,text,it,it.span.end,true,deadline_ns);
+    let hit = scan_nfa(p, m, text, it, it.span.end, true, deadline_ns);
     if hit.start != -2 { it.phase = Phase.Fresh; }
     return hit;
 }
@@ -683,7 +683,7 @@ fn scan_match(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
 fn find_match(p: const Program&, m: Machine&, text: const u8[:],
               start: i64, end: i64, capture: bool) -> Hit {
     var it = Iter { at:start, .. };
-    return scan_match(p,m,text,it,end,capture,0);
+    return scan_match(p, m, text, it, end, capture, 0);
 }
 
 // Suppress empty matches touching the preceding match. All empty matches
@@ -691,11 +691,11 @@ fn find_match(p: const Program&, m: Machine&, text: const u8[:],
 fn next_match(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
               end: i64, capture: bool, deadline_ns: i64 = 0) -> Hit {
     while it.at <= end {
-        let hit = scan_match(p,m,text,it,end,capture,deadline_ns);
+        let hit = scan_match(p, m, text, it, end, capture, deadline_ns);
         if hit.start == -2 { return hit; }
         if hit.start < 0 { break; }
         if hit.start == hit.end {
-            it.at = if hit.end >= end { end + 1 } else { hx::next_char(text,hit.end) };
+            it.at = if hit.end >= end { end + 1 } else { hx::next_char(text, hit.end) };
             if hit.end == it.last_end { continue; }
         } else { it.at = hit.end; }
         it.last_end = hit.end;
@@ -710,5 +710,5 @@ fn next_match(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
 // the next call. Reset the iterator to Iter {} to start a different file.
 fn resume_match(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
                 deadline_ns: i64) -> Hit {
-    return next_match(p,m,text,it,text.len,false,deadline_ns);
+    return next_match(p, m, text, it, text.len, false, deadline_ns);
 }

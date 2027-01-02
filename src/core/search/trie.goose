@@ -34,7 +34,7 @@ fn edge_slot(t: const Trie&, state: i64, symbol: i64) -> i64 {
 fn prefix_step(t: const Trie&, state: i64, symbol: i64) -> i64 {
     var at = state;
     loop {
-        let next = t.edges[edge_slot(t,at,symbol)];
+        let next = t.edges[edge_slot(t, at, symbol)];
         if next != 0 || at == 0 { return next; }
         at = t.prefixes[at].failure;
     }
@@ -47,11 +47,11 @@ fn begin_prefixes(t: Trie&, total: i64) {
     t.edges.clear();
     var slots = 8;
     while slots <= 2*total { slots *= 2; }
-    t.edges.resize(slots,0);
+    t.edges.resize(slots, 0);
 }
 
 fn extend_prefix(t: Trie&, state: i64, symbol: i64) -> i64 {
-    let slot = edge_slot(t,state,symbol);
+    let slot = edge_slot(t, state, symbol);
     if t.edges[slot] == 0 {
         t.edges[slot] = t.prefixes.len;
         t.prefixes.push(Prefix { parent:state, symbol:symbol, depth:t.prefixes[state].depth+1, .. });
@@ -64,7 +64,7 @@ fn extend_prefix(t: Trie&, state: i64, symbol: i64) -> i64 {
 fn prefix_links(t: Trie&) {
     var children: i64[>..] = [];
     var siblings: i64[>..] = [0];
-    children.resize(t.prefixes.len,0);
+    children.resize(t.prefixes.len, 0);
     for id in 1..t.prefixes.len {
         let parent = t.prefixes[id].parent;
         siblings.push(children[parent]);
@@ -78,7 +78,7 @@ fn prefix_links(t: Trie&) {
         var id = children[parent];
         while id != 0 {
             let state .= t.prefixes[id];
-            if parent != 0 { state.failure = prefix_step(t,t.prefixes[parent].failure,state.symbol); }
+            if parent != 0 { state.failure = prefix_step(t, t.prefixes[parent].failure, state.symbol); }
             state.output = if state.terminal >= 0 { id } else { t.prefixes[state.failure].output };
             order.push(id);
             id = siblings[id];

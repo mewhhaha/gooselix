@@ -38,14 +38,14 @@ struct Options {
 
 fn options(c: const editor::Config&, explorer: bool) -> Options {
     if explorer {
-        return Options { hidden:c.explorer_hidden,follow:c.explorer_follow_symlinks,
-                         dedup:false,parents:c.explorer_parents,ignore:c.explorer_ignore,
-                         git_ignore:c.explorer_git_ignore,git_global:c.explorer_git_global,
-                         git_exclude:c.explorer_git_exclude,depth:1,explorer:true,flatten:c.explorer_flatten_dirs, .. };
+        return Options { hidden:c.explorer_hidden, follow:c.explorer_follow_symlinks,
+                         dedup:false, parents:c.explorer_parents, ignore:c.explorer_ignore,
+                         git_ignore:c.explorer_git_ignore, git_global:c.explorer_git_global,
+                         git_exclude:c.explorer_git_exclude, depth:1, explorer:true, flatten:c.explorer_flatten_dirs, .. };
     }
-    return Options { hidden:c.hidden,follow:c.follow_symlinks,dedup:c.deduplicate_links,
-                     parents:c.parents,ignore:c.ignore,git_ignore:c.git_ignore,git_global:c.git_global,
-                     git_exclude:c.git_exclude,depth:c.max_depth,explorer:false,flatten:false, .. };
+    return Options { hidden:c.hidden, follow:c.follow_symlinks, dedup:c.deduplicate_links,
+                     parents:c.parents, ignore:c.ignore, git_ignore:c.git_ignore, git_global:c.git_global,
+                     git_exclude:c.git_exclude, depth:c.max_depth, explorer:false, flatten:false, .. };
 }
 
 struct Rule {
@@ -70,9 +70,9 @@ fn add_pattern(r: Rules&, raw: const u8[:], base: i64, source: i64) {
     var start = 0;
     var end = raw.len;
     if end > 0 && raw[end - 1] == '\r' { end -= 1; }
-    if !ends_with(raw[..end],"\\ ") {
-        while end > 0 && hx::char_is_space(hx::char_before(raw,end)) {
-            end = hx::prev_char(raw,end);
+    if !ends_with(raw[..end], "\\ ") {
+        while end > 0 && hx::char_is_space(hx::char_before(raw, end)) {
+            end = hx::prev_char(raw, end);
         }
     }
     if end == 0 || raw[0] == '#' { return; }
@@ -87,27 +87,27 @@ fn add_pattern(r: Rules&, raw: const u8[:], base: i64, source: i64) {
     }
     if start >= end { return; }
     let spec = raw[start..end];
-    let relative = !leading && !contains(spec,'/');
+    let relative = !leading && !contains(spec, '/');
     // GitignoreBuilder prefixes relative globs with "**/". Basename
     // matching is equivalent unless a character class can consume '/'.
-    let anchored = !relative || contains(spec,'[');
+    let anchored = !relative || contains(spec, '[');
     var actual: u8[>..] = [];
     if relative && anchored { actual.append("**/"); }
     actual.append(spec);
-    if ends_with(actual,"/**") { actual.append("/*"); }
-    let pattern,ok = glob::compile_set(r.patterns,actual,glob::Mode.Ignore);
+    if ends_with(actual, "/**") { actual.append("/*"); }
+    let pattern, ok = glob::compile_set(r.patterns, actual, glob::Mode.Ignore);
     if !ok { return; }
-    let first, last = glob::end_bytes(r.patterns,pattern);
+    let first, last = glob::end_bytes(r.patterns, pattern);
     // An anchored pattern starts with the path instead of the name.
-    r.list.push(Rule { pattern:pattern,base:base,source:source,directory:directory,
-                       anchored:anchored,negate:negate,first:if anchored { 0 } else { first },last:last });
+    r.list.push(Rule { pattern:pattern, base:base, source:source, directory:directory,
+                       anchored:anchored, negate:negate, first:if anchored { 0 } else { first }, last:last });
 }
 
 // Canonicalize every path component for WalkBuilder's symlink filter.
 // Merely reading the last link misses targets inside a linked directory.
 // The picker still emits names relative to the root supplied by its caller.
 fn physical(pathname: const u8[:], out: u8[>..]&) -> bool {
-    if !starts_with(pathname,"/") { return false; }
+    if !starts_with(pathname, "/") { return false; }
     var rest: u8[>..] = [];
     var target: u8[>..] = [];
     var link: u8[4096] = [0;4096];
@@ -129,7 +129,7 @@ fn physical(pathname: const u8[:], out: u8[>..]&) -> bool {
         let n = out.len;
         if out.len > 1 { out.push('/'); }
         out.append(piece);
-        let len = unix::hx_readlink(out,link[..]);
+        let len = unix::hx_readlink(out, link[..]);
         if len == -22 { p += 1; continue; }
         if len <= 0 || len >= link.len || links >= 40 { return false; }
         links += 1;
@@ -145,19 +145,19 @@ fn physical(pathname: const u8[:], out: u8[>..]&) -> bool {
 }
 
 fn read_rules_file(file: const u8[:], out: u8[>..]&) -> bool {
-    path::regular(file) && path::load(file,out)
+    path::regular(file) && path::load(file, out)
 }
 
 fn load_rules(r: Rules&, file: const u8[:], base: i64, source: i64) {
     var data: u8[>..] = [];
-    if !read_rules_file(file,data) { return; }
+    if !read_rules_file(file, data) { return; }
     // GitignoreBuilder reads UTF-8 lines. A malformed line terminates the
     // file without discarding earlier valid patterns.
     var start = 0;
-    while starts_with(data[start..],"\xef\xbb\xbf") { start += 3; }
-    for line in split(data[start..],'\n') {
+    while starts_with(data[start..], "\xef\xbb\xbf") { start += 3; }
+    for line in split(data[start..], '\n') {
         if !encoding::valid_utf8(line) { break; }
-        add_pattern(r,line,base,source);
+        add_pattern(r, line, base, source);
     }
 }
 
@@ -175,8 +175,8 @@ fn ignored(r: Rules&, full: const u8[:], name: const u8[:], directory: bool, git
         if rule.source <= GIT && (git_root < 0 || (rule.source > GLOBAL && rule.base < git_root)) { continue; }
         let start = if rule.base == 1 { 1 } else { rule.base + 1 };
         let path = if rule.source == GLOBAL && logical.len != 0 { logical } else { full };
-        let candidate = if rule.anchored { path[min(start,path.len)..] } else { name };
-        if glob::matches(r.patterns,rule.pattern,candidate) {
+        let candidate = if rule.anchored { path[min(start, path.len)..] } else { name };
+        if glob::matches(r.patterns, rule.pattern, candidate) {
             skip = !rule.negate;
             priority = rule.source;
             if priority == CUSTOM { break; }
@@ -187,13 +187,13 @@ fn ignored(r: Rules&, full: const u8[:], name: const u8[:], directory: bool, git
 }
 
 fn git_first_line(file: const u8[:], out: u8[>..]&) -> bool {
-    if !read_rules_file(file,out) || out.len == 0 { return false; }
-    let newline = find(out,"\n");
+    if !read_rules_file(file, out) || out.len == 0 { return false; }
+    let newline = find(out, "\n");
     if newline >= 0 {
         out.pop_n(out.len-newline);
-        if ends_with(out,"\r") { out.pop(); }
+        if ends_with(out, "\r") { out.pop(); }
     }
-    return !contains(out,0) && encoding::valid_utf8(out);
+    return !contains(out, 0) && encoding::valid_utf8(out);
 }
 
 // Match ignore::dir::resolve_git_commondir. A worktree's .git file
@@ -205,16 +205,16 @@ fn git_excludes(r: Rules&, dir: const u8[:], dot: const u8[:], file: bool) {
     if file {
         var contents: u8[>..] = [];
         var shared: u8[>..] = [];
-        if !git_first_line(dot,contents) || !starts_with(contents,"gitdir: ") { return; }
+        if !git_first_line(dot, contents) || !starts_with(contents, "gitdir: ") { return; }
         let private_dir = contents[8..];
-        path::join(private_dir,"commondir",temp);
-        if !git_first_line(temp,shared) { return; }
-        if starts_with(shared,".") { path::join(private_dir,shared,git); }
+        path::join(private_dir, "commondir", temp);
+        if !git_first_line(temp, shared) { return; }
+        if starts_with(shared, ".") { path::join(private_dir, shared, git); }
         else { git.append(shared); }
     } else { git.append(dot); }
     temp.clear();
-    path::join(git,"info/exclude",temp);
-    load_rules(r,temp,dir.len,EXCLUDE);
+    path::join(git, "info/exclude", temp);
+    load_rules(r, temp, dir.len, EXCLUDE);
 }
 
 // The files with rules that a directory may have. Its listing rules them out
@@ -242,16 +242,16 @@ fn directory_rules(r: Rules&, dir: const u8[:], parent_git: i64, ancestor: bool 
     var git = parent_git;
     var pathbuf: u8[>..] = [];
     if (sources.git || sources.jj) && (r.options.git_ignore || (r.options.git_exclude && !ancestor)) {
-        path::join(dir,".git",pathbuf);
+        path::join(dir, ".git", pathbuf);
         let meta = path::metadata(pathbuf);
         if meta.exists {
             git = dir.len;
             if r.options.git_exclude && (!ancestor || r.options.parents) {
-                git_excludes(r,dir,pathbuf,path::regular(meta));
+                git_excludes(r, dir, pathbuf, path::regular(meta));
             }
         } else {
             pathbuf.clear();
-            path::join(dir,".jj",pathbuf);
+            path::join(dir, ".jj", pathbuf);
             if path::metadata(pathbuf).exists { git = dir.len; }
         }
     }
@@ -260,13 +260,13 @@ fn directory_rules(r: Rules&, dir: const u8[:], parent_git: i64, ancestor: bool 
     if ancestor && !r.options.parents { return git; }
     if sources.gitignore && r.options.git_ignore && git >= 0 {
         pathbuf.clear();
-        path::join(dir,".gitignore",pathbuf);
-        load_rules(r,pathbuf,dir.len,GIT);
+        path::join(dir, ".gitignore", pathbuf);
+        load_rules(r, pathbuf, dir.len, GIT);
     }
     if sources.ignore && r.options.ignore {
         pathbuf.clear();
-        path::join(dir,".ignore",pathbuf);
-        load_rules(r,pathbuf,dir.len,IGNORE);
+        path::join(dir, ".ignore", pathbuf);
+        load_rules(r, pathbuf, dir.len, IGNORE);
     }
     if !r.options.helix_ignore { return git; }
     // WalkBuilder treats the absolute Helix ignore path as an extra
@@ -280,8 +280,8 @@ fn directory_rules(r: Rules&, dir: const u8[:], parent_git: i64, ancestor: bool 
     }
     if !sources.helix { return git; }
     pathbuf.clear();
-    path::join(dir,".helix/ignore",pathbuf);
-    load_rules(r,pathbuf,dir.len,CUSTOM);
+    path::join(dir, ".helix/ignore", pathbuf);
+    load_rules(r, pathbuf, dir.len, CUSTOM);
     return git;
 }
 
@@ -291,20 +291,20 @@ fn directory_rules(r: Rules&, dir: const u8[:], parent_git: i64, ancestor: bool 
 var excludes_expr = hxre::Program {};
 fn configured_excludes(config_file: const u8[:], home: const u8[:], out: u8[>..]&) -> bool {
     var contents: u8[>..] = [];
-    if !path::load(config_file,contents) { return false; }
+    if !path::load(config_file, contents) { return false; }
     if excludes_expr.ops.len == 0 {
         var err: u8[>..] = [];
         let pattern = "(?im-u)^\\s*excludesfile\\s*=\\s*\"?\\s*(\\S+?)\\s*\"?\\s*$";
-        if !hxre::compile(excludes_expr,pattern,false,false,err,true) { return false; }
+        if !hxre::compile(excludes_expr, pattern, false, false, err, true) { return false; }
     }
     var machine = hxre::Machine {};
-    let hit = hxre::find_match(excludes_expr,machine,contents,0,contents.len,true);
+    let hit = hxre::find_match(excludes_expr, machine, contents, 0, contents.len, true);
     if hit.start < 0 { return false; }
-    hxre::capture_slots(machine,hit.trail,excludes_expr.groups.len);
+    hxre::capture_slots(machine, hit.trail, excludes_expr.groups.len);
     let value = contents[machine.slots[2]..machine.slots[3]];
     if !encoding::valid_utf8(value) { return false; }
     if home.len == 0 { out.append(value); }
-    else { format_replaced(out,value,"~",home); }
+    else { format_replaced(out, value, "~", home); }
     return true;
 }
 
@@ -312,33 +312,33 @@ fn initial_rules(r: Rules&, root: const u8[:], original: const u8[:]) -> i64 {
     var home: u8[>..] = [];
     var xdg: u8[>..] = [];
     var file: u8[>..] = [];
-    let _ = env("HOME",home);
-    if !env("XDG_CONFIG_HOME",xdg) || xdg.len == 0 { path::join(home,".config",xdg); }
+    let _ = env("HOME", home);
+    if !env("XDG_CONFIG_HOME", xdg) || xdg.len == 0 { path::join(home, ".config", xdg); }
     if r.options.helix_ignore {
         let _ = path::config_base(file);
         file.append("/helix/ignore");
-        load_rules(r,file,-1,CUSTOM);
+        load_rules(r, file, -1, CUSTOM);
         file.clear();
     }
     if r.options.git_global {
         var excluded: u8[>..] = [];
-        path::join(home,".gitconfig",file);
-        if !configured_excludes(file,home,excluded) {
+        path::join(home, ".gitconfig", file);
+        if !configured_excludes(file, home, excluded) {
             file.clear();
-            path::join(xdg,"git/config",file);
-            if !configured_excludes(file,home,excluded) { path::join(xdg,"git/ignore",excluded); }
+            path::join(xdg, "git/config", file);
+            if !configured_excludes(file, home, excluded) { path::join(xdg, "git/ignore", excluded); }
         }
         var cwd: u8[>..] = [];
         if path::working_dir(cwd) {
-            let prefix = if starts_with(original,cwd) { cwd.len } else { -1 };
-            load_rules(r,excluded,prefix,GLOBAL);
+            let prefix = if starts_with(original, cwd) { cwd.len } else { -1 };
+            load_rules(r, excluded, prefix, GLOBAL);
         }
     }
     var git = -1;
     if (r.options.parents || r.options.git_ignore) && root.len > 1 {
-        git = directory_rules(r,"/",git,true);
+        git = directory_rules(r, "/", git, true);
         for i in 1..root.len {
-            if root[i] == '/' { git = directory_rules(r,root[..i],git,true); }
+            if root[i] == '/' { git = directory_rules(r, root[..i], git, true); }
         }
     }
     return git;

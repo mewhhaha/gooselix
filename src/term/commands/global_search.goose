@@ -41,7 +41,7 @@ fn cancel_scan() {
 }
 
 fn start_scan(e: Editor&) -> bool {
-    if !hgrep::compile(workspace_regex,e.picker_pattern,e.config.smart_case) {
+    if !hgrep::compile(workspace_regex, e.picker_pattern, e.config.smart_case) {
         pick::query_failed("Failed to compile regex");
         return false;
     }
@@ -53,7 +53,7 @@ fn start_scan(e: Editor&) -> bool {
     scan.multiline = hgrep::multiline(workspace_regex);
     scan.decoder = hgrep::Decoder {};
     var err: u8[>..] = [];
-    if !walk::begin_files(e.picker_root,e.config,err,true) { pick::query_failed(err); return false; }
+    if !walk::begin_files(e.picker_root, e.config, err, true) { pick::query_failed(err); return false; }
     scan.walking = true;
     scan_started = clock_ns();
     return true;
@@ -75,7 +75,7 @@ fn refresh_search_source(e: Editor&, s: WorkspaceScan&) {
             e.redraw = true;
         }
     }
-    bind_search_source(e,s);
+    bind_search_source(e, s);
 }
 
 fn record_match(e: Editor&, s: WorkspaceScan&, file: const u8[:], name: const u8[:], rows: hgrep::Rows) {

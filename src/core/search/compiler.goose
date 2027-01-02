@@ -21,13 +21,13 @@ recursive fn nullable(p: const Program&, seq: i64) -> bool {
     while id >= 0 {
         let n = p.nodes[id];
         if n.kind == Kind.Group {
-            if !nullable(p,n.value) { return false; }
+            if !nullable(p, n.value) { return false; }
         } else if n.kind == Kind.Choice {
             var choice = n.value;
-            while choice >= 0 && !nullable(p,p.nodes[choice].value) { choice = p.nodes[choice].next; }
+            while choice >= 0 && !nullable(p, p.nodes[choice].value) { choice = p.nodes[choice].next; }
             if choice < 0 { return false; }
         } else if n.kind == Kind.Repeat {
-            if n.low > 0 && !nullable(p,n.value) { return false; }
+            if n.low > 0 && !nullable(p, n.value) { return false; }
         } else if n.kind != Kind.Look { return false; }
         id = n.next;
     }
@@ -35,7 +35,7 @@ recursive fn nullable(p: const Program&, seq: i64) -> bool {
 }
 
 recursive fn compile_sequence(p: Program&, head: i64, target: i64, depth: i64 = 0) -> i64 {
-    if depth > MAX_DEPTH*3 { fail(p,"pattern too deeply nested"); return -1; }
+    if depth > MAX_DEPTH*3 { fail(p, "pattern too deeply nested"); return -1; }
     var id = head;
     var continuation = target;
     while id >= 0 && p.error.len == 0 {
@@ -46,7 +46,7 @@ recursive fn compile_sequence(p: Program&, head: i64, target: i64, depth: i64 = 
             if node.group > 0 {
                 continuation = emit(p, Op { kind: Kind.Save, value: node.group*2+1, next: continuation, .. });
             }
-            continuation = compile_sequence(p,node.value,continuation,depth+1);
+            continuation = compile_sequence(p, node.value, continuation, depth+1);
             if node.group > 0 {
                 continuation = emit(p, Op { kind: Kind.Save, value: node.group*2, next: continuation, .. });
             }
@@ -55,9 +55,9 @@ recursive fn compile_sequence(p: Program&, head: i64, target: i64, depth: i64 = 
             var combined = -1;
             while choice >= 0 && p.error.len == 0 {
                 let seq = p.nodes[choice];
-                let arm = compile_sequence(p,seq.value,continuation,depth+1);
+                let arm = compile_sequence(p, seq.value, continuation, depth+1);
                 if combined < 0 { combined = arm; }
-                else { combined = emit(p,branch(arm,combined,true)); }
+                else { combined = emit(p, branch(arm, combined, true)); }
                 choice = seq.next;
             }
             continuation = combined;
@@ -67,35 +67,35 @@ recursive fn compile_sequence(p: Program&, head: i64, target: i64, depth: i64 = 
             if node.high < 0 {
                 let loop_id = emit(p, Op { kind: Kind.Split, .. });
                 if loop_id < 0 { return -1; }
-                let body = compile_sequence(p,node.value,loop_id,depth+1);
+                let body = compile_sequence(p, node.value, loop_id, depth+1);
                 if p.error.len > 0 { return -1; }
-                p.ops[loop_id] = branch(body,stop,node.greedy);
+                p.ops[loop_id] = branch(body, stop, node.greedy);
                 // Reuse the final mandatory copy as the loop body. A
                 // separate optional entry for x* (= (x+)?) preserves
                 // capture priority when x can accept the empty string.
                 if required == 0 {
                     continuation = loop_id;
-                    if nullable(p,node.value) {
-                        continuation = emit(p,branch(body,stop,node.greedy));
+                    if nullable(p, node.value) {
+                        continuation = emit(p, branch(body, stop, node.greedy));
                     }
                 }
                 else { continuation = body; required -= 1; }
             } else {
                 for _ in node.low..node.high {
                     if p.error.len > 0 { return -1; }
-                    let body = compile_sequence(p,node.value,continuation,depth+1);
-                    continuation = emit(p,branch(body,stop,node.greedy));
+                    let body = compile_sequence(p, node.value, continuation, depth+1);
+                    continuation = emit(p, branch(body, stop, node.greedy));
                 }
             }
             for _ in required {
                 if p.error.len > 0 { return -1; }
-                continuation = compile_sequence(p,node.value,continuation,depth+1);
+                continuation = compile_sequence(p, node.value, continuation, depth+1);
             }
         } else {
             // Only build end-window metadata for patterns that can use it.
             if node.kind == Kind.Look && (node.value == END_TEXT ||
                 (node.value == END_LINE && (node.flags & MULTILINE) == 0)) { p.end_window = 0; }
-            let value = if node.kind == Kind.Literal { fold(node.value,node.flags) } else { node.value };
+            let value = if node.kind == Kind.Literal { fold(node.value, node.flags) } else { node.value };
             continuation = emit(p, Op { kind: node.kind, value: value, next: continuation, flags: node.flags });
         }
         id = node.next;
@@ -151,7 +151,7 @@ fn run_plan(p: Program&, expression: i64) -> bool {
         } else {
             if group != p.groups.len || (item.kind != Kind.Literal &&
                item.kind != Kind.Class && item.kind != Kind.Dot) { return false; }
-            for op,i in p.ops {
+            for op, i in p.ops {
                 if op.kind == item.kind {
                     run.atom = i;
                     p.run = run;
@@ -193,7 +193,7 @@ fn fixed_run_plan(p: Program&) {
             if run.after >= 0 { return; }
             if op.kind != Kind.Literal && op.kind != Kind.Class && op.kind != Kind.Dot { return; }
             if count == 0 { run.atom = pc; }
-            else if !same_atom(p,p.ops[run.atom],op) { return; }
+            else if !same_atom(p, p.ops[run.atom], op) { return; }
             count += 1;
         }
         pc = op.next;
@@ -240,9 +240,9 @@ fn add_leading(p: Program&, op: Op) {
     var ch = op.value;
     loop {
         if ch == op.value || (op.flags & ASCII) == 0 || ch < 128 {
-            mark_start(p,if (op.flags & BYTE_MATCH) != 0 { ch } else { leading_byte(ch) });
+            mark_start(p, if (op.flags & BYTE_MATCH) != 0 { ch } else { leading_byte(ch) });
             if p.prefix_filter.following != ANY_BYTE {
-                p.prefix_filter.following |= following_bytes(p,op,ch);
+                p.prefix_filter.following |= following_bytes(p, op, ch);
             }
         }
         if (op.flags & IGNORE_CASE) == 0 { break; }
@@ -257,12 +257,12 @@ fn add_leading(p: Program&, op: Op) {
 // character of an input shorter than a long mandatory prefix.
 fn minimum_bytes(p: const Program&) -> i64 {
     var widths: i64[>..] = [];
-    for op,i in p.ops {
+    for op, i in p.ops {
         if op.kind == Kind.Accept { widths.push(0); }
         else if op.kind == Kind.Split {
             if op.next >= i { widths.push(widths[op.value]); }
             else if op.value >= i { widths.push(widths[op.next]); }
-            else { widths.push(min(widths[op.next],widths[op.value])); }
+            else { widths.push(min(widths[op.next], widths[op.value])); }
         } else {
             var width = widths[op.next];
             if op.kind == Kind.Class {
@@ -286,14 +286,14 @@ fn minimum_bytes(p: const Program&) -> i64 {
 // assertion. A loop or any unanchored alternative disables the shortcut.
 fn end_window(p: const Program&) -> i64 {
     var widths: i32[>..] = [];
-    for op,i in p.ops {
+    for op, i in p.ops {
         var width: i32 = -1;
         if op.kind == Kind.Look && (op.value == BEGIN_TEXT || op.value == END_TEXT ||
             ((op.flags & MULTILINE) == 0 && (op.value == BEGIN_LINE || op.value == END_LINE))) {
             width = 0;
         } else if op.kind == Kind.Split {
             if op.next < i && op.value < i && widths[op.next] >= 0 && widths[op.value] >= 0 {
-                width = max(widths[op.next],widths[op.value]);
+                width = max(widths[op.next], widths[op.value]);
             }
         } else if op.kind != Kind.Accept {
             width = widths[op.next];
@@ -311,7 +311,7 @@ fn end_window(p: const Program&) -> i64 {
 // bracketed class each contribute a finite set of possible initial bytes.
 fn initial_bytes(p: Program&, op: Op) -> bool {
     if op.kind == Kind.Literal {
-        add_leading(p,op);
+        add_leading(p, op);
     } else if op.kind == Kind.Class {
         p.prefix_filter.following = ANY_BYTE;
         let set = p.sets[op.value];
@@ -319,7 +319,7 @@ fn initial_bytes(p: Program&, op: Op) -> bool {
         for span in p.ranges[set.first..set.past] {
             let first = if byte { span.low } else { leading_byte(span.low) };
             let last = if byte { span.high-1 } else { leading_byte(span.high-1) };
-            for i in first..last+1 { mark_start(p,i); }
+            for i in first..last+1 { mark_start(p, i); }
         }
     } else { return false; }
     true
@@ -331,7 +331,7 @@ fn initial_bytes(p: Program&, op: Op) -> bool {
 fn branched_start(p: Program&, entry: i64) -> bool {
     var seen: bool[>..] = [];
     var pending: i32[>..] = [];
-    seen.resize(p.ops.len,false);
+    seen.resize(p.ops.len, false);
     var pc = entry;
     loop {
         if !seen[pc] {
@@ -342,7 +342,7 @@ fn branched_start(p: Program&, entry: i64) -> bool {
                 pc = op.next;
                 continue;
             }
-            if !initial_bytes(p,op) { return false; }
+            if !initial_bytes(p, op) { return false; }
         }
         if pending.len == 0 { return true; }
         pc = pending.pop() as i64;
@@ -362,7 +362,7 @@ fn start_plan(p: Program&) {
         op = p.ops[pc];
     }
     p.leading = [false;256];
-    p.filter_start = if op.kind == Kind.Split { branched_start(p,pc) } else { initial_bytes(p,op) };
+    p.filter_start = if op.kind == Kind.Split { branched_start(p, pc) } else { initial_bytes(p, op) };
 }
 
 // grep-regex/src/ast.rs inspects literal scalars and both ends of each
@@ -415,14 +415,14 @@ fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[
     p.workspace = workspace;
     p.byte_mode = false;
     p.anchored = false;
-    let _ = add_group(p,"");
+    let _ = add_group(p, "");
     var flags = if multiline { MULTILINE } else { 0 };
     if smart_case && workspace { flags |= AUTO_CASE; }
     else if smart_case && !has_uppercase(src) { flags |= IGNORE_CASE; }
     if crlf { flags |= CRLF; }
-    let expression_id,nesting,_ = expression(p,src,flags,0);
-    if p.at != src.len { fail(p,"unopened group"); }
-    if nesting > MAX_DEPTH { fail(p,"pattern too deeply nested"); }
+    let expression_id, nesting, _ = expression(p, src, flags, 0);
+    if p.at != src.len { fail(p, "unopened group"); }
+    if nesting > MAX_DEPTH { fail(p, "pattern too deeply nested"); }
     if p.error.len == 0 && smart_case && workspace {
         let insensitive = smart_literals(p);
         for &node in p.nodes {
@@ -433,29 +433,29 @@ fn compile(p: Program&, src: const u8[:], smart_case: bool, crlf: bool, err: u8[
     }
     if p.error.len == 0 {
         // Ordinary short expressions do not justify allocating a table.
-        if p.members.len >= 64 { share_classes(p,src); }
-        if !pattern_fits(p,expression_id) { fail_size(p); }
+        if p.members.len >= 64 { share_classes(p, src); }
+        if !pattern_fits(p, expression_id) { fail_size(p); }
     }
     if p.error.len == 0 {
-        let accept = emit(p,Op { kind: Kind.Accept, .. });
-        p.entry = compile_sequence(p,expression_id,accept);
+        let accept = emit(p, Op { kind: Kind.Accept, .. });
+        p.entry = compile_sequence(p, expression_id, accept);
     }
     if p.error.len > 0 { err.append(p.error); return false; }
     // A zero-count repetition removes all captures inside its operand.
     // Keep holes in the numbering but trim unused trailing groups.
     if p.groups.len > 1 {
         var groups = 1;
-        for op in p.ops { if op.kind == Kind.Save { groups = max(groups,op.value/2+1); } }
+        for op in p.ops { if op.kind == Kind.Save { groups = max(groups, op.value/2+1); } }
         p.groups.pop_n(p.groups.len-groups);
     }
     if workspace {
         for op in p.ops { if (op.flags & BYTE_MATCH) != 0 { p.byte_mode = true; break; } }
     }
     if p.members.len > 0 && !compile_classes(p) { err.append(p.error); return false; }
-    if !run_plan(p,expression_id) { fixed_run_plan(p); }
+    if !run_plan(p, expression_id) { fixed_run_plan(p); }
     if p.run.atom < 0 && p.ops.len > 16 { p.min_bytes = minimum_bytes(p); }
     if p.end_window == 0 { p.end_window = end_window(p); }
     start_plan(p);
-    literal_plan(p,expression_id);
+    literal_plan(p, expression_id);
     return true;
 }

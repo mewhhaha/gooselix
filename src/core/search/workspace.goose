@@ -50,12 +50,12 @@ fn valid_match(text: const u8[:]) -> bool {
         // For ASCII lanes 0x7f + byte sets the high bit exactly for
         // nonzero bytes, with no carry between adjacent lanes.
         if p+8 <= text.len {
-            let word = binary::u64le(text,p);
+            let word = binary::u64le(text, p);
             if (word & HIGH) == 0 && ((word+LOW)&HIGH) == HIGH { p += 8; continue; }
         }
         if text[p] == 0 { return false; }
         if text[p] < 128 { p += 1; continue; }
-        let q = hx::next_char(text,p);
+        let q = hx::next_char(text, p);
         if q <= p+1 { return false; }
         p = q;
     }
@@ -70,7 +70,7 @@ fn publish_lines(d: Decoder&, text: const u8[:], limit: i64) {
     if !d.started {
         if d.encoding == Input.Utf8 {
             if limit < 3 { return; }
-            d.ready = if starts_with(text,"\xef\xbb\xbf") { 3 } else { hx::line_start(text,3) };
+            d.ready = if starts_with(text, "\xef\xbb\xbf") { 3 } else { hx::line_start(text, 3) };
             d.last = d.ready;
             d.searched = 3;
         }
@@ -78,8 +78,8 @@ fn publish_lines(d: Decoder&, text: const u8[:], limit: i64) {
     }
     while d.searched < limit {
         let boundary = d.ready+d.capacity;
-        let end = min(limit,boundary);
-        let last = hx::line_start(text[d.searched..end],end-d.searched);
+        let end = min(limit, boundary);
+        let last = hx::line_start(text[d.searched..end], end-d.searched);
         if last > 0 { d.last = d.searched+last; }
         d.searched = end;
         if end == boundary {
@@ -91,26 +91,26 @@ fn publish_lines(d: Decoder&, text: const u8[:], limit: i64) {
 
 // Return the byte limit imposed by a NUL in this block, or -1 to continue.
 fn binary_end(d: Decoder&, text: const u8[:], from: i64, multiple: bool) -> i64 {
-    let relative = find(text[from..],"\0");
+    let relative = find(text[from..], "\0");
     if multiple {
         if relative < 0 { return -1; }
-        let bom = if starts_with(text,"\xef\xbb\xbf") { 3 } else { 0 };
+        let bom = if starts_with(text, "\xef\xbb\xbf") { 3 } else { 0 };
         if from+relative < bom+BLOCK { return 0; }
         d.invalid = true;
         return -1;
     }
     if relative < 0 {
-        if d.encoding == Input.Utf8 && (d.started || text.len >= BLOCK) { publish_lines(d,text,text.len); }
+        if d.encoding == Input.Utf8 && (d.started || text.len >= BLOCK) { publish_lines(d, text, text.len); }
         return -1;
     }
     // A binary block ends the search. Earlier complete blocks still
     // produce results, including those already drained by the picker.
-    publish_lines(d,text,from+relative);
+    publish_lines(d, text, from+relative);
     return d.ready;
 }
 
 fn check_binary(d: Decoder&, text: u8[>..]&, from: i64, multiple: bool) -> bool {
-    let end = binary_end(d,text,from,multiple);
+    let end = binary_end(d, text, from, multiple);
     if end < 0 { return true; }
     if end == 0 { return false; }
     text.pop_n(text.len-end);
@@ -136,22 +136,22 @@ fn feed(d: Decoder&, data: const u8[:], out: u8[>..]&, multiple: bool, final: bo
             if d.odd < 0 { d.odd = byte; continue; }
             let unit = if d.encoding == Input.Utf16LE { d.odd + (byte as i64)*256 } else { d.odd*256 + byte };
             d.odd = -1;
-            let _ = hx::utf16_unit(d.lead,unit,out);
+            let _ = hx::utf16_unit(d.lead, unit, out);
             if !multiple {
                 d.units += 1;
                 if d.units == UTF16_BLOCK {
-                    if !check_binary(d,out,start,false) { return false; }
+                    if !check_binary(d, out, start, false) { return false; }
                     if d.done { return true; }
-                    publish_lines(d,out,out.len);
+                    publish_lines(d, out, out.len);
                     d.ready = d.last;
                     d.units = 0;
                     start = out.len;
                 }
             }
         }
-        if final && (d.lead >= 0 || d.odd >= 0) { push_utf8(out,0xfffd); }
+        if final && (d.lead >= 0 || d.odd >= 0) { push_utf8(out, 0xfffd); }
     }
-    if !check_binary(d,out,start,multiple) { return false; }
+    if !check_binary(d, out, start, multiple) { return false; }
     if d.done { return true; }
     if d.encoding == Input.Utf8 && !d.invalid {
         var end = out.len;
@@ -193,15 +193,15 @@ fn compile(p: hxre::Program&, pattern: const u8[:], smart_case: bool) -> bool {
     // grep-regex builds an alternation of noncapturing groups. The
     // closing delimiter matters when extended syntax ends in a comment.
     var wrapped: u8[>..] = [];
-    format(wrapped,"(?:",pattern,")");
-    return hxre::compile(p,wrapped,smart_case,false,err,true);
+    format(wrapped, "(?:", pattern, ")");
+    return hxre::compile(p, wrapped, smart_case, false, err, true);
 }
 
 fn multiline(p: const hxre::Program&) -> bool {
     for op in p.ops {
         // grep-regex reserves newline for both text and line anchors.
         if op.kind == hxre::Kind.Look && op.value <= hxre::END_LINE { return true; }
-        if hxre::consumes(p,op,'\n') { return true; }
+        if hxre::consumes(p, op, '\n') { return true; }
     }
     return false;
 }
@@ -210,8 +210,8 @@ fn multiline(p: const hxre::Program&) -> bool {
 // its postprocessing on the same budget as matching and file reads.
 fn count_to(s: Scan&, text: const u8[:], to: i64, deadline_ns: i64) -> bool {
     while s.pos < to {
-        let end = if deadline_ns > 0 { min(s.pos+BLOCK,to) } else { to };
-        s.row += hx::count_newlines(text[s.pos..],end-s.pos);
+        let end = if deadline_ns > 0 { min(s.pos+BLOCK, to) } else { to };
+        s.row += hx::count_newlines(text[s.pos..], end-s.pos);
         s.pos = end;
         if end < to && clock_ns() >= deadline_ns { return false; }
     }
@@ -222,22 +222,22 @@ fn count_to(s: Scan&, text: const u8[:], to: i64, deadline_ns: i64) -> bool {
 // line and split UTF-8 sequence stay in the buffer for the next read.
 fn drain(d: Decoder&, text: u8[>..]&, s: Scan&, deadline_ns: i64) -> bool {
     let n = d.ready;
-    if !count_to(s,text,n,deadline_ns) { return false; }
+    if !count_to(s, text, n, deadline_ns) { return false; }
     let rest = text.len-n;
     if rest > 0 { text[..rest].move_from(text[n..]); }
     text.pop_n(n);
-    d.checked = max(0,d.checked-n);
+    d.checked = max(0, d.checked-n);
     d.last -= n;
     d.searched -= n;
     d.ready = 0;
-    s = Scan { row:s.row,invalid:d.invalid,strip_bom:false, .. };
+    s = Scan { row:s.row, invalid:d.invalid, strip_bom:false, .. };
     return true;
 }
 
 fn finish_line(s: Scan&, text: const u8[:], deadline_ns: i64) -> bool {
     while s.tail < text.len {
-        let end = if deadline_ns > 0 { min(s.tail+BLOCK,text.len) } else { text.len };
-        s.tail += hx::nth_newline(text[s.tail..end],1);
+        let end = if deadline_ns > 0 { min(s.tail+BLOCK, text.len) } else { text.len };
+        s.tail += hx::nth_newline(text[s.tail..end], 1);
         if s.tail == text.len || text[s.tail-1] == '\n' { return true; }
         if clock_ns() >= deadline_ns { return false; }
     }
@@ -249,22 +249,22 @@ fn finish_line(s: Scan&, text: const u8[:], deadline_ns: i64) -> bool {
 // A validation chunk must never split a valid UTF-8 scalar.
 fn verify_lines(s: Scan&, text: const u8[:], deadline_ns: i64) -> bool, bool {
     while s.verify < 0 {
-        let begin = max(s.validated,s.head-BLOCK);
-        s.head = begin+hx::line_start(text[begin..s.head],s.head-begin);
+        let begin = max(s.validated, s.head-BLOCK);
+        s.head = begin+hx::line_start(text[begin..s.head], s.head-begin);
         if s.head == s.validated || text[s.head-1] == '\n' { s.verify = s.head; }
-        if deadline_ns > 0 && clock_ns() >= deadline_ns { return false,false; }
+        if deadline_ns > 0 && clock_ns() >= deadline_ns { return false, false; }
     }
     while s.verify < s.tail {
-        var end = min(s.verify+BLOCK,s.tail);
+        var end = min(s.verify+BLOCK, s.tail);
         if end < s.tail {
             while end+4 > s.verify+BLOCK && (text[end]&192) == 128 { end -= 1; }
         }
-        if !valid_match(text[s.verify..end]) { return true,false; }
+        if !valid_match(text[s.verify..end]) { return true, false; }
         s.verify = end;
-        if end < s.tail && deadline_ns > 0 && clock_ns() >= deadline_ns { return false,false; }
+        if end < s.tail && deadline_ns > 0 && clock_ns() >= deadline_ns { return false, false; }
     }
     s.validated = s.tail;
-    return true,true;
+    return true, true;
 }
 
 // A pending hit leaves the matcher and line counters intact. The caller
@@ -273,9 +273,9 @@ fn find_rows(p: const hxre::Program&, m: hxre::Machine&, text: const u8[:],
              s: Scan&, multiple: bool, deadline_ns: i64) -> Rows {
     let pending = Rows { first:-2, .. };
     if s.hit.start < 0 {
-        if s.strip_bom && s.offset == 0 && starts_with(text,"\xef\xbb\xbf") { s.offset = 3; }
+        if s.strip_bom && s.offset == 0 && starts_with(text, "\xef\xbb\xbf") { s.offset = 3; }
         if s.offset >= text.len { return Rows {}; }
-        var hit = hxre::resume_match(p,m,text[s.offset..],s.it,deadline_ns);
+        var hit = hxre::resume_match(p, m, text[s.offset..], s.it, deadline_ns);
         if hit.start < 0 { return Rows { first:hit.start, .. }; }
         hit.start += s.offset;
         hit.end += s.offset;
@@ -289,38 +289,38 @@ fn find_rows(p: const hxre::Program&, m: hxre::Machine&, text: const u8[:],
         if hit.start == text.len && text[text.len-1] == '\n' { return Rows {}; }
         s.hit = hit;
         s.first = -1;
-        s.tail = max(hit.start,hit.end-1);
+        s.tail = max(hit.start, hit.end-1);
         s.head = -1;
         s.verify = -1;
     }
     if s.first < 0 {
-        if !count_to(s,text,s.hit.start,deadline_ns) { return pending; }
+        if !count_to(s, text, s.hit.start, deadline_ns) { return pending; }
         s.first = s.row;
     }
-    let final_byte = max(s.hit.start,s.hit.end-1);
-    if multiple && !count_to(s,text,final_byte,deadline_ns) { return pending; }
+    let final_byte = max(s.hit.start, s.hit.end-1);
+    if multiple && !count_to(s, text, final_byte, deadline_ns) { return pending; }
     let check = s.invalid && s.validated <= final_byte;
     if (!multiple || check) && s.head < 0 {
-        if !finish_line(s,text,deadline_ns) { return pending; }
-        s.head = max(s.hit.start,s.validated);
+        if !finish_line(s, text, deadline_ns) { return pending; }
+        s.head = max(s.hit.start, s.validated);
     }
     let extend = s.last_row >= 0 && s.first <= s.last_row+(if multiple { 1 } else { 0 });
     if check {
-        let ready,valid = verify_lines(s,text,deadline_ns);
+        let ready, valid = verify_lines(s, text, deadline_ns);
         if !ready { return pending; }
-        if !valid { return Rows { first:-3,extend:extend, .. }; }
+        if !valid { return Rows { first:-3, extend:extend, .. }; }
     }
     s.hit.start = -1;
-    s.last_row = max(s.last_row,s.row);
+    s.last_row = max(s.last_row, s.row);
     if !multiple {
         // A single-line regex consumes no LF. Skip the rest of the line
         // once, keeping the matcher and row counter at the same boundary.
-        s.it.at = max(s.it.at,s.tail-s.offset);
+        s.it.at = max(s.it.at, s.tail-s.offset);
         s.pos = s.tail;
         if s.tail == text.len { s.it.at += 1; }
         if s.tail > 0 && text[s.tail-1] == '\n' { s.row += 1; }
     }
-    return Rows { first:s.first,last:s.last_row,extend:extend };
+    return Rows { first:s.first, last:s.last_row, extend:extend };
 }
 
 // The UTF8 sink checks matched lines only. If some input bytes are not
@@ -328,10 +328,10 @@ fn find_rows(p: const hxre::Program&, m: hxre::Machine&, text: const u8[:],
 // adjacent invalid line. Other valid lines still yield normal results.
 fn next_rows(p: const hxre::Program&, m: hxre::Machine&, text: const u8[:],
              s: Scan&, multiple: bool, deadline_ns: i64) -> Rows {
-    if !s.invalid { return find_rows(p,m,text,s,multiple,deadline_ns); }
+    if !s.invalid { return find_rows(p, m, text, s, multiple, deadline_ns); }
     if s.stopped { return Rows {}; }
     while true {
-        let rows = find_rows(p,m,text,s,multiple,deadline_ns);
+        let rows = find_rows(p, m, text, s, multiple, deadline_ns);
         if rows.first == -2 { return rows; }
         if rows.first < 0 {
             s.stopped = true;
@@ -353,13 +353,13 @@ fn next_rows(p: const hxre::Program&, m: hxre::Machine&, text: const u8[:],
 // input, including a cut in the middle of a decoded physical read.
 fn scan_block(p: const hxre::Program&, m: hxre::Machine&, d: Decoder&, text: u8[>..]&,
               s: Scan&, multiple: bool, deadline_ns: i64) -> Rows, bool {
-    if !d.done && d.ready == 0 { return Rows {},true; }
+    if !d.done && d.ready == 0 { return Rows {}, true; }
     let end = if d.done { text.len } else { d.ready };
     s.invalid = d.invalid;
-    let rows = next_rows(p,m,text[..end],s,multiple,deadline_ns);
-    if rows.first != -1 || d.done || s.rejected { return rows,false; }
-    if !drain(d,text,s,deadline_ns) { return Rows { first:-2, .. },false; }
-    return Rows {},true;
+    let rows = next_rows(p, m, text[..end], s, multiple, deadline_ns);
+    if rows.first != -1 || d.done || s.rejected { return rows, false; }
+    if !drain(d, text, s, deadline_ns) { return Rows { first:-2, .. }, false; }
+    return Rows {}, true;
 }
 
 // Open documents are already UTF-8. Borrow the current revision for each
@@ -372,14 +372,14 @@ fn view_rows(p: const hxre::Program&, m: hxre::Machine&, d: Decoder&, text: cons
         if d.done || d.ready > d.origin {
             let bytes = text[d.origin..d.ready];
             s.invalid = d.invalid;
-            let rows = next_rows(p,m,bytes,s,multiple,deadline_ns);
+            let rows = next_rows(p, m, bytes, s, multiple, deadline_ns);
             if rows.first != -1 || d.done || s.rejected { return rows; }
-            if !count_to(s,bytes,bytes.len,deadline_ns) { return Rows { first:-2, .. }; }
+            if !count_to(s, bytes, bytes.len, deadline_ns) { return Rows { first:-2, .. }; }
             d.origin = d.ready;
-            s = Scan { row:s.row,strip_bom:false, .. };
+            s = Scan { row:s.row, strip_bom:false, .. };
         }
-        let end = min(text.len,d.checked+BLOCK);
-        let limit = binary_end(d,text[..end],d.checked,multiple);
+        let end = min(text.len, d.checked+BLOCK);
+        let limit = binary_end(d, text[..end], d.checked, multiple);
         d.checked = end;
         if limit >= 0 || end == text.len {
             d.done = true;

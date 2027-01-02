@@ -37,7 +37,7 @@ struct RankState {
 }
 
 fn rank_counts(src: const Match[:], key: RankKey, shift: i64, counts: i64[:]) {
-    for item in src { counts[rank_byte(item,key,shift)] += 1; }
+    for item in src { counts[rank_byte(item, key, shift)] += 1; }
 }
 
 fn rank_starts(counts: i64[:]) {
@@ -51,7 +51,7 @@ fn rank_starts(counts: i64[:]) {
 
 fn rank_fill(src: const Match[:], dst: Match[:], key: RankKey, shift: i64, counts: i64[:]) {
     for item in src {
-        let digit = rank_byte(item,key,shift);
+        let digit = rank_byte(item, key, shift);
         dst[counts[digit]] = item;
         counts[digit] += 1;
     }
@@ -76,18 +76,18 @@ const RANK_SLICE = 8192;
 // buffers until the next round or cancellation.
 fn rank_step(matches: Match[>..]&, scratch: Match[>..]&, state: RankState&, deadline_ns: i64) -> bool {
     if matches.len < 512 {
-        sort(matches) { a,b => precedes(a,b) };
+        sort(matches) { a, b => precedes(a, b) };
         return false;
     }
     let size = matches.len;
     while true {
         let a = state.at;
-        let b = if deadline_ns > 0 { min(a+RANK_SLICE,size) } else { size };
+        let b = if deadline_ns > 0 { min(a+RANK_SLICE, size) } else { size };
         if state.phase == RankPhase.Inspect {
             let first = matches[0];
             for item in matches[a..b] {
                 if item.idx < 0 || item.score < 0 || item.length < 0 {
-                    sort(matches) { x,y => precedes(x,y) };
+                    sort(matches) { x, y => precedes(x, y) };
                     return false;
                 }
                 if item.idx < state.prior { state.ordered = false; }
@@ -108,16 +108,16 @@ fn rank_step(matches: Match[>..]&, scratch: Match[>..]&, state: RankState&, dead
                       else if state.digit < 16 { RankKey.Length } else { RankKey.Score };
             let shift = state.digit%8*8;
             if state.phase == RankPhase.Count {
-                if scratch.len < b { scratch.resize(b,matches[0]); }
-                if state.swapped { rank_counts(scratch[a..b],key,shift,state.counts[..]); }
-                else { rank_counts(matches[a..b],key,shift,state.counts[..]); }
+                if scratch.len < b { scratch.resize(b, matches[0]); }
+                if state.swapped { rank_counts(scratch[a..b], key, shift, state.counts[..]); }
+                else { rank_counts(matches[a..b], key, shift, state.counts[..]); }
                 if b == size {
                     rank_starts(state.counts[..]);
                     state.phase = RankPhase.Fill;
                 }
             } else {
-                if state.swapped { rank_fill(scratch[a..b],matches[..],key,shift,state.counts[..]); }
-                else { rank_fill(matches[a..b],scratch[..],key,shift,state.counts[..]); }
+                if state.swapped { rank_fill(scratch[a..b], matches[..], key, shift, state.counts[..]); }
+                else { rank_fill(matches[a..b], scratch[..], key, shift, state.counts[..]); }
                 if b == size {
                     state.swapped = !state.swapped;
                     next_digit(state);
@@ -133,7 +133,7 @@ fn rank_step(matches: Match[>..]&, scratch: Match[>..]&, state: RankState&, dead
 fn rank(matches: Match[>..]&) {
     var scratch: Match[>..] = [];
     var state = RankState {};
-    let _ = rank_step(matches,scratch,state,0);
+    let _ = rank_step(matches, scratch, state, 0);
 }
 
 // Return the next byte and source row. When the input ends in a complete
@@ -143,16 +143,16 @@ fn score_rows(matcher: fuzzy::Matcher&, choices: const u8[:], at: i64, row: i64,
     var start = at;
     var idx = row;
     while start < choices.len {
-        let end,possible = fuzzy::next_row(matcher,choices,start);
-        let score = if possible { fuzzy::score(matcher,choices[start..end],false,true) } else { -1 };
+        let end, possible = fuzzy::next_row(matcher, choices, start);
+        let score = if possible { fuzzy::score(matcher, choices[start..end], false, true) } else { -1 };
         if score >= 0 {
-            matches.push(Match { idx:idx,start:start,end:end,score:score,length:matcher.length });
+            matches.push(Match { idx:idx, start:start, end:end, score:score, length:matcher.length });
         }
         idx += 1;
         start = end + 1;
         if deadline_ns > 0 && (idx & 63) == 0 && clock_ns() >= deadline_ns { break; }
     }
-    return start,idx;
+    return start, idx;
 }
 
 fn publish(choices: const u8[:], matches: const Match[:], candidates: i64[>..]&, filtered: u8[>..]&) {
@@ -166,13 +166,13 @@ fn publish(choices: const u8[:], matches: const Match[:], candidates: i64[>..]&,
 fn filter(choices: const u8[:], query: const u8[:], candidates: i64[>..]&,
           filtered: u8[>..]&, sort: bool = true, paths: bool = false) {
     var matcher = fuzzy::Matcher {};
-    fuzzy::parse(matcher,query,paths);
+    fuzzy::parse(matcher, query, paths);
     var matches: Match[>..] = [];
-    let _,_ = score_rows(matcher,choices,0,0,matches);
+    let _, _ = score_rows(matcher, choices, 0, 0, matches);
     if sort && matcher.atoms.len > 0 { rank(matches); }
     candidates.clear();
     filtered.clear();
-    publish(choices,matches,candidates,filtered);
+    publish(choices, matches, candidates, filtered);
 }
 
 // The foreground picker owns the stream. Keep row numbers and byte
@@ -214,14 +214,14 @@ fn merge_rows(matches: Match[>..]&, added: const Match[:], state: MergeState&, d
         state.total = matches.len+added.len;
     }
     while matches.len < state.total {
-        let n = if deadline_ns > 0 { min(state.total,matches.len+RANK_SLICE) } else { state.total };
-        matches.resize(n,added[0]);
+        let n = if deadline_ns > 0 { min(state.total, matches.len+RANK_SLICE) } else { state.total };
+        matches.resize(n, added[0]);
         if deadline_ns > 0 && clock_ns() >= deadline_ns { return true; }
     }
     while state.incoming > 0 {
         let next = added[state.incoming-1];
         let pos = state.old+state.incoming-1;
-        if state.old > 0 && precedes(next,matches[state.old-1]) {
+        if state.old > 0 && precedes(next, matches[state.old-1]) {
             let item = matches[state.old-1];
             state.removed += item.end-item.start+1;
             matches[pos] = item;
@@ -258,7 +258,7 @@ fn scored_rows() -> i64 { streamed.row }
 // appended input, except when extending a negative atom could admit
 // previously rejected rows. A canceled pass requires a complete rescore.
 fn can_narrow(query: const u8[:]) -> bool {
-    if streamed.pending || !starts_with(query,streamed.query) { return false; }
+    if streamed.pending || !starts_with(query, streamed.query) { return false; }
     let atoms = streamed_matcher.atoms[..];
     return atoms.len > 0 && !atoms[atoms.len-1].invert;
 }
@@ -267,7 +267,7 @@ fn narrow_rows(rows: RankedRows&, matcher: fuzzy::Matcher&, choices: const u8[:]
                deadline_ns: i64) -> bool {
     while rows.rescore < rows.matches.len {
         var hit = rows.matches[rows.rescore];
-        hit.score = fuzzy::score(matcher,choices[hit.start..hit.end],false,true);
+        hit.score = fuzzy::score(matcher, choices[hit.start..hit.end], false, true);
         if hit.score >= 0 {
             rows.matches[rows.kept] = hit;
             rows.kept += 1;
@@ -286,8 +286,8 @@ fn narrow_rows(rows: RankedRows&, matcher: fuzzy::Matcher&, choices: const u8[:]
 fn publish_step(rows: RankedRows&, choices: const u8[:], candidates: i64[>..]&,
                 filtered: u8[>..]&, deadline_ns: i64, selected: i64) -> bool {
     while candidates.len < rows.matches.len {
-        let end = if deadline_ns > 0 { min(rows.matches.len,candidates.len+2048) } else { rows.matches.len };
-        publish(choices,rows.matches[candidates.len..end],candidates,filtered);
+        let end = if deadline_ns > 0 { min(rows.matches.len, candidates.len+2048) } else { rows.matches.len };
+        publish(choices, rows.matches[candidates.len..end], candidates, filtered);
         if deadline_ns > 0 && end > selected && end < rows.matches.len && clock_ns() >= deadline_ns {
             rows.publishing = true;
             rows.pending = true;
@@ -316,25 +316,25 @@ fn filter_step(choices: const u8[:], query: const u8[:], candidates: i64[>..]&,
         rows.query.append(query);
         rows.paths = paths;
         rows.valid = true;
-        fuzzy::parse(streamed_matcher,query,paths);
+        fuzzy::parse(streamed_matcher, query, paths);
         candidates.clear();
         filtered.clear();
     }
     rows.size = choices.len;
     if rows.publishing {
-        return publish_step(rows,choices,candidates,filtered,deadline_ns,selected);
+        return publish_step(rows, choices, candidates, filtered, deadline_ns, selected);
     }
-    if rows.rescore >= 0 && narrow_rows(rows,streamed_matcher,choices,deadline_ns) {
+    if rows.rescore >= 0 && narrow_rows(rows, streamed_matcher, choices, deadline_ns) {
         rows.pending = true;
         return true;
     }
     let first = candidates.len == 0;
     if first {
-        let at,row = score_rows(streamed_matcher,choices,rows.next_byte,rows.row,rows.matches,deadline_ns);
+        let at, row = score_rows(streamed_matcher, choices, rows.next_byte, rows.row, rows.matches, deadline_ns);
         rows.next_byte = at;
         rows.row = row;
     } else {
-        let at,row = score_rows(streamed_matcher,choices,rows.next_byte,rows.row,rows.added,deadline_ns);
+        let at, row = score_rows(streamed_matcher, choices, rows.next_byte, rows.row, rows.added, deadline_ns);
         rows.next_byte = at;
         rows.row = row;
     }
@@ -342,21 +342,21 @@ fn filter_step(choices: const u8[:], query: const u8[:], candidates: i64[>..]&,
     if rows.pending { return true; }
     if first {
         let until = if rows.matches.len > RANK_SLICE { deadline_ns } else { 0 };
-        if streamed_matcher.atoms.len > 0 && rank_step(rows.matches,rows.added,rows.ranker,until) {
+        if streamed_matcher.atoms.len > 0 && rank_step(rows.matches, rows.added, rows.ranker, until) {
             rows.pending = true;
             return true;
         }
         rows.ranker = RankState {};
-        return publish_step(rows,choices,candidates,filtered,until,selected);
+        return publish_step(rows, choices, candidates, filtered, until, selected);
     }
     if rows.added.len == 0 { return false; }
     let until = if rows.matches.len+rows.added.len > RANK_SLICE { deadline_ns } else { 0 };
     if streamed_matcher.atoms.len > 0 {
-        if rows.merge.old < 0 && rank_step(rows.added,rows.scratch,rows.ranker,until) {
+        if rows.merge.old < 0 && rank_step(rows.added, rows.scratch, rows.ranker, until) {
             rows.pending = true;
             return true;
         }
-        if merge_rows(rows.matches,rows.added,rows.merge,until) {
+        if merge_rows(rows.matches, rows.added, rows.merge, until) {
             rows.pending = true;
             return true;
         }
@@ -367,12 +367,12 @@ fn filter_step(choices: const u8[:], query: const u8[:], candidates: i64[>..]&,
         rows.merge = MergeState {};
     } else { rows.matches.append(rows.added); }
     rows.added.clear();
-    return publish_step(rows,choices,candidates,filtered,until,selected);
+    return publish_step(rows, choices, candidates, filtered, until, selected);
 }
 
 // Call with reset for a new source, and without reset for complete rows
 // appended to the same source. A changed query invalidates prior scores.
 fn filter_changes(choices: const u8[:], query: const u8[:], candidates: i64[>..]&,
                   filtered: u8[>..]&, reset: bool, paths: bool = true) {
-    let _ = filter_step(choices,query,candidates,filtered,reset,paths,0);
+    let _ = filter_step(choices, query, candidates, filtered, reset, paths, 0);
 }
