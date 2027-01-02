@@ -283,7 +283,7 @@ fn check_clipboard(cfg: const editor::Config&, out: u8[>..]&) {
         return;
     }
     clipboard::install(config.clipboard,config.clipboard_data);
-    if clipboard::provider() == "none" {
+    if clipboard::provider() == clipboard::Provider.None {
         let color = health_colors();
         health_item(out,color,"31","System clipboard provider: Not installed");
         out.append("\n    ");

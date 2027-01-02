@@ -19,12 +19,12 @@ fn begin_group(c: Config&, name: const u8[:], value: json::WireNode?, group: i64
                sequence: bool) -> bool {
     if name == "clipboard-provider.custom" {
         c.clipboard = clipboard::Options {};
-        c.clipboard.name.append("custom");
+        c.clipboard.provider = clipboard::Provider.Custom;
         c.clipboard_data.clear();
         return true;
     }
     if starts_with(name, "clipboard-provider.custom.") {
-        let index = clipboard::action_index(name[26..]);
+        let index = position(clipboard::ACTIONS, name[26..]);
         if group < 0 || index < 0 { return false; }
         c.clipboard.args[index] = clipboard::Span {};
         return true;

@@ -25,10 +25,9 @@ fn program_json(command: const u8[:], args: const u8[:], omit_empty: bool, out: 
 
 fn custom_clipboard_json(c: const Config&, out: u8[>..]&) {
     out.append("{\"custom\":{");
-    let names = ["yank", "paste", "yank-primary", "paste-primary"];
     for index, i in [1, 3, 0, 2] {
         if i > 0 { out.push(','); }
-        json::format_key(out, names[index]);
+        json::format_key(out, clipboard::ACTIONS[index]);
         let command = clipboard::bytes(c.clipboard_data, c.clipboard.commands[index]);
         if c.clipboard.commands[index].end < 0 { out.append("null"); }
         else { program_json(command, clipboard::bytes(c.clipboard_data, c.clipboard.args[index]), false, out); }
@@ -96,7 +95,7 @@ fn variant_json(c: const Config&, name: const u8[:], out: u8[>..]&) -> bool, boo
         if c.auto_pairs && c.pairs != "default" { pairs_json(c, data); }
         else { json::format_bool(data, c.auto_pairs); }
     } else if name == "clipboard-provider" || starts_with(name, "clipboard-provider.") {
-        if c.clipboard.name != "custom" { return name != "clipboard-provider", false; }
+        if c.clipboard.provider != clipboard::Provider.Custom { return name != "clipboard-provider", false; }
         prefix = "clipboard-provider".len;
         custom_clipboard_json(c, data);
     } else if name == "whitespace.render" || starts_with(name, "whitespace.render.") {
