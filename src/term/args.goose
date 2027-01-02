@@ -3,6 +3,7 @@ namespace cli;
 import os;
 import dictionary;
 import core.chars;
+import stdx.named;
 import stdx.path;
 import core.position;
 
@@ -81,93 +82,153 @@ fn add_file(a: Args&, paths: dictionary<u64,i64>&, name: const u8[:], pos: hx::P
     a.positions.push(Placement { pos:pos, .. });
 }
 
-fn missing_argument(item: const u8[:]) -> const u8[:] {
-    if item == "-g" || item == "--grammar" { return "--grammar must be followed by either 'fetch' or 'build'"; }
-    if item == "-c" || item == "--config" { return "--config must specify a path to read"; }
-    if item == "-w" || item == "--working-dir" { return "--working-dir must specify an initial working directory"; }
-    if item == "--log" { return "--log must specify a path to write"; }
-    return "--keys requires an argument";
+enum Flag {
+    EndOfFlags, Help, Version, Strict, Tutor, Headless, Json, Health,
+    Split { split: tui::Split }, Grammar, Config, WorkingDir, Log, Keys,
+}
+
+let FLAGS: Named<Flag>[18] = [
+    Named { "--", Flag.EndOfFlags },
+    Named { "--help", Flag.Help },
+    Named { "--version", Flag.Version },
+    Named { "--strict", Flag.Strict },
+    Named { "--tutor", Flag.Tutor },
+    Named { "--headless", Flag.Headless },
+    Named { "--json", Flag.Json },
+    Named { "--health", Flag.Health },
+    Named { "--vsplit", Flag.Split { tui::Split.Vertical } },
+    Named { "--hsplit", Flag.Split { tui::Split.Horizontal } },
+    Named { "-g", Flag.Grammar },
+    Named { "--grammar", Flag.Grammar },
+    Named { "-c", Flag.Config },
+    Named { "--config", Flag.Config },
+    Named { "-w", Flag.WorkingDir },
+    Named { "--working-dir", Flag.WorkingDir },
+    Named { "--log", Flag.Log },
+    Named { "--keys", Flag.Keys },
+];
+
+const GRAMMAR_USAGE = "--grammar must be followed by either 'fetch' or 'build'";
+
+// The value of a flag, the argument behind it.
+fn flag_value(a: Args&, argv: u8[:][:], i: i64&, missing: const u8[:]) -> const u8[:], bool {
+    if i == argv.len { a.error.append(missing); return "", false; }
+    i += 1;
+    return argv[i-1], true;
+}
+
+// Reads the flag in front of argument `i` and the value behind it, if any.
+fn read_flag(a: Args&, flag: Flag, argv: u8[:][:], i: i64&) -> bool {
+    match flag {
+        EndOfFlags => {},
+        Help => { a.help = true; },
+        Version => { a.version = true; },
+        Strict => { a.strict = true; },
+        Tutor => { a.tutor = true; },
+        Headless => { a.headless = true; },
+        Json => { a.json = true; a.headless = true; },
+        Health => {
+            a.health = true;
+            a.category.clear();
+            if i < argv.len && !starts_with(argv[i], "-") { a.category.append(argv[i]); i += 1; }
+        },
+        Split s => {
+            if a.split != tui::Split.Replace {
+                a.error.append("can only set a split once of a specific type");
+                return false;
+            }
+            a.split = s.split;
+        },
+        Grammar => {
+            let value, given = flag_value(a, argv, i, GRAMMAR_USAGE);
+            if !given { return false; }
+            if value != "fetch" && value != "build" { a.error.append(GRAMMAR_USAGE); return false; }
+            if a.grammar != "fetch" { a.grammar.clear(); a.grammar.append(value); }
+        },
+        // The initial working directory is applied before the config is
+        // opened with a relative path.
+        Config => {
+            let value, given = flag_value(a, argv, i, "--config must specify a path to read");
+            if !given { return false; }
+            a.config_given = true;
+            a.config_file.clear();
+            a.config_file.append(value);
+        },
+        WorkingDir => {
+            let value, given = flag_value(a, argv, i, "--working-dir must specify an initial working directory");
+            if !given { return false; }
+            a.working_dir.clear();
+            if !path::directory(value) || !path::canonicalize(value, a.working_dir) {
+                a.error.append("--working-dir specified does not exist or is not a directory");
+                return false;
+            }
+        },
+        Log => {
+            let value, given = flag_value(a, argv, i, "--log must specify a path to write");
+            if !given { return false; }
+            a.log_given = true;
+            a.log_file.clear();
+            a.log_file.append(value);
+        },
+        Keys => {
+            let value, given = flag_value(a, argv, i, "--keys requires an argument");
+            if !given { return false; }
+            a.headless = true;
+            a.keys.append(value);
+        },
+    }
+    true
+}
+
+fn read_short_flags(a: Args&, item: const u8[:]) -> bool {
+    for c, k in item {
+        match c {
+            'h' => { a.help = true; },
+            'V' => { a.version = true; },
+            'v' => { a.verbose += 1; },
+            _ => {
+                format(a.error, "unexpected short arg ", item[k..hx::next_char(item, k)]);
+                return false;
+            },
+        }
+    }
+    true
 }
 
 fn parse(a: Args&, argv: u8[:][:]) -> bool {
     var paths = dictionary<u64,i64> {};
-    var positional = false;
+    var flags = true;
     var row = 0;
     var i = 1;
     while i < argv.len {
         let item = argv[i];
         i += 1;
-        if !positional {
-            if item == "--" { positional = true; continue; }
-            if item == "--help" { a.help = true; continue; }
-            if item == "--version" { a.version = true; continue; }
-            if item == "--strict" { a.strict = true; continue; }
-            if item == "--tutor" { a.tutor = true; continue; }
-            if item == "--headless" { a.headless = true; continue; }
-            if item == "--json" { a.json = true; a.headless = true; continue; }
-            if item == "--health" {
-                a.health = true;
-                a.category.clear();
-                if i < argv.len && !starts_with(argv[i],"-") { a.category.append(argv[i]); i += 1; }
+        if flags {
+            let flag, known = FLAGS.named(item);
+            if known {
+                if !read_flag(a, flag, argv, i) { return false; }
+                if flag == Flag.EndOfFlags { flags = false; }
                 continue;
             }
-            if item == "--vsplit" || item == "--hsplit" {
-                if a.split != tui::Split.Replace { a.error.append("can only set a split once of a specific type"); return false; }
-                a.split = if item == "--vsplit" { tui::Split.Vertical } else { tui::Split.Horizontal };
-                continue;
-            }
-            if item == "-g" || item == "--grammar" || item == "-w" || item == "--working-dir" ||
-               item == "-c" || item == "--config" || item == "--log" || item == "--keys" {
-                if i == argv.len { a.error.append(missing_argument(item)); return false; }
-                let value = argv[i];
-                i += 1;
-                if item == "--keys" { a.headless = true; a.keys.append(value); }
-                else if item == "-g" || item == "--grammar" {
-                    if value != "fetch" && value != "build" {
-                        a.error.append("--grammar must be followed by either 'fetch' or 'build'");
-                        return false;
-                    }
-                    if a.grammar != "fetch" { a.grammar.clear(); a.grammar.append(value); }
-                } else if item == "-w" || item == "--working-dir" {
-                    a.working_dir.clear();
-                    if !path::directory(value) || !path::canonicalize(value,a.working_dir) {
-                        a.error.append("--working-dir specified does not exist or is not a directory");
-                        return false;
-                    }
-                } else if item == "--log" {
-                    a.log_given = true;
-                    a.log_file.clear();
-                    a.log_file.append(value);
-                } else {
-                    // The initial working directory is applied before
-                    // Config::load_default opens a relative path.
-                    a.config_given = true;
-                    a.config_file.clear();
-                    a.config_file.append(value);
-                }
-                continue;
-            }
-            if starts_with(item,"--") { format(a.error,"unexpected double dash argument: ",item); return false; }
-            if starts_with(item,"-") {
-                for c,k in item[1..] {
-                    if c == 'h' { a.help = true; }
-                    else if c == 'V' { a.version = true; }
-                    else if c == 'v' { a.verbose += 1; }
-                    else { format(a.error,"unexpected short arg ",item[1+k..hx::next_char(item,1+k)]); return false; }
-                }
+            if starts_with(item, "--") { format(a.error, "unexpected double dash argument: ", item); return false; }
+            if starts_with(item, "-") {
+                if !read_short_flags(a, item[1..]) { return false; }
                 continue;
             }
             if item == "+" { row = 0x7fffffffffffffff; continue; }
-            if starts_with(item,"+") {
-                let number,ok = coordinate(item[1..]);
+            if starts_with(item, "+") {
+                let number, ok = coordinate(item[1..]);
                 if ok { row = number; continue; }
             }
         }
-        let name,pos = parse_file(item);
+        let name, pos = parse_file(item);
         var full: u8[>..] = [];
-        if !path::canonicalize(if name.len > 0 { name } else { "." },full) { format(a.error,"invalid file path: ",name); return false; }
-        add_file(a,paths,full,pos);
+        if !path::canonicalize(if name.len > 0 { name } else { "." }, full) {
+            format(a.error, "invalid file path: ", name);
+            return false;
+        }
+        add_file(a, paths, full, pos);
     }
     if a.positions.len > 0 && row != 0 { a.positions[0].pos.row = row; }
-    return true;
+    true
 }

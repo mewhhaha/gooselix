@@ -14,7 +14,7 @@ fn pause_cursor(f: Frame&) {
     if f.cursor_target.rgb < 0 || f.cursor_target.paused { return; }
     f.cursor_target.paused = true;
     let kind = f.cursor_target.context.kind;
-    f.cursor.kind = if kind == BLOCK { NO_CURSOR } else { kind };
+    f.cursor.kind = if kind == CursorShape.Block { CursorShape.Hidden } else { kind };
     if !inside(f.bounds,f.cursor.x,f.cursor.y) { return; }
     let index = f.cursor.y*f.bounds.width+f.cursor.x;
     let past = min(f.cells.len,index+max(1,f.cells[index].width));

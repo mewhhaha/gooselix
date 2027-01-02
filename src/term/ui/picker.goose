@@ -50,7 +50,7 @@ fn path_header(f: Frame&, a: Rect, query: const u8[:], cursor: i64) {
 fn render_picker(f: Frame&, a: Rect, table: pick::Table, query: const u8[:],
                  items: const u8[:], selected: i64, total: i64, cursor: i64, matched: i64,
                  running: bool, path_query: const u8[:],
-                 suggestion: const u8[:], kind: i64, selected_byte: i64) {
+                 suggestion: const u8[:], kind: CursorShape, selected_byte: i64) {
     let tabular = tabular(table);
     let global_search = table == pick::Table.Search;
     let paths = global_search || table == pick::Table.Files;
@@ -303,7 +303,7 @@ fn render_preview(f: Frame&, a: Rect, path: const u8[:], text: const u8[:],
     let ctx = ViewContext { body: content, gutter: 0, left: 0, cursor: -1,
                             current_row: target, current_col: 0, matching: -1,
                             focused: false, primary: 0, insert: false,
-                            paint: document_paint(f,opts,"normal"), preview: true };
+                            paint: document_paint(f,opts,editor::Mode.Normal), preview: true };
     var empty: hx::Range[>..] = [];
     draw_document(f,text,empty,rows[first..last],ctx,opts);
     f.syntax_spans.clear();

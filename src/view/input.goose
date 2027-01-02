@@ -3,6 +3,7 @@
 // Keys are kept in the same spelling used by the command trie.
 namespace tui;
 import std;
+import stdx.named;
 import core.chars;
 import tui.backend.protocol;
 
@@ -192,23 +193,21 @@ enum Mouse {
 
 struct MouseEvent { mouse: Mouse = Mouse.Move, alt: bool = false, x: i64 = 0, y: i64 = 0 }
 
-struct MouseName { name: const u8[:], mouse: Mouse }
-
-let MOUSE_NAMES: MouseName[14] = [
-    MouseName { "left", Mouse.Down { Button.Left } },
-    MouseName { "middle", Mouse.Down { Button.Middle } },
-    MouseName { "right", Mouse.Down { Button.Right } },
-    MouseName { "release", Mouse.Up { Button.Left } },
-    MouseName { "release-middle", Mouse.Up { Button.Middle } },
-    MouseName { "release-right", Mouse.Up { Button.Right } },
-    MouseName { "drag", Mouse.Drag { Button.Left } },
-    MouseName { "drag-middle", Mouse.Drag { Button.Middle } },
-    MouseName { "drag-right", Mouse.Drag { Button.Right } },
-    MouseName { "scroll-up", Mouse.Scroll { Direction.Up } },
-    MouseName { "scroll-down", Mouse.Scroll { Direction.Down } },
-    MouseName { "scroll-left", Mouse.Scroll { Direction.Left } },
-    MouseName { "scroll-right", Mouse.Scroll { Direction.Right } },
-    MouseName { "move", Mouse.Move },
+let MOUSE_NAMES: Named<Mouse>[14] = [
+    Named { "left", Mouse.Down { Button.Left } },
+    Named { "middle", Mouse.Down { Button.Middle } },
+    Named { "right", Mouse.Down { Button.Right } },
+    Named { "release", Mouse.Up { Button.Left } },
+    Named { "release-middle", Mouse.Up { Button.Middle } },
+    Named { "release-right", Mouse.Up { Button.Right } },
+    Named { "drag", Mouse.Drag { Button.Left } },
+    Named { "drag-middle", Mouse.Drag { Button.Middle } },
+    Named { "drag-right", Mouse.Drag { Button.Right } },
+    Named { "scroll-up", Mouse.Scroll { Direction.Up } },
+    Named { "scroll-down", Mouse.Scroll { Direction.Down } },
+    Named { "scroll-left", Mouse.Scroll { Direction.Left } },
+    Named { "scroll-right", Mouse.Scroll { Direction.Right } },
+    Named { "move", Mouse.Move },
 ];
 
 fn parse_mouse(key: const u8[:]) -> MouseEvent, bool {
@@ -219,11 +218,8 @@ fn parse_mouse(key: const u8[:]) -> MouseEvent, bool {
     let y, valid_y = parse_int(ys);
     let alt = starts_with(text, "alt-");
     let name = if alt { text[4..] } else { text };
-    for known in MOUSE_NAMES {
-        if known.name != name { continue; }
-        return MouseEvent { mouse: known.mouse, alt: alt, x: x, y: y }, valid_x && valid_y && x >= 0 && y >= 0;
-    }
-    return MouseEvent {}, false;
+    let mouse, known = MOUSE_NAMES.named(name);
+    return MouseEvent { mouse: mouse, alt: alt, x: x, y: y }, known && valid_x && valid_y && x >= 0 && y >= 0;
 }
 
 // The keys that SS3 and CSI share. SS3 R is F3, and CSI R the cursor position.

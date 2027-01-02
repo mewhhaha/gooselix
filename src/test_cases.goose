@@ -30,7 +30,7 @@ fn fixture(s: const u8[:]) {
     // Match test_editor_config() and the integration terminal in the fork.
     cfg.lsp = false;
     cfg.word_completion = false;
-    cfg.trust_level = 2;
+    cfg.trust_level = editor::TrustLevel.Insecure;
     cfg.theme.clear(); cfg.theme.append("base16_default");
     cfg.auto_pairs = rpc::boolean(root,"pairs",true);
     var pair .= rpc::first(json::member(root,"pairs"));

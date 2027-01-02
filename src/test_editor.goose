@@ -570,11 +570,11 @@ fn picker_prompt_tests(e: editor::Editor&) {
     var frame = tui::Frame {};
     var screen: u8[>..] = [];
     let before = e.config.view.cursor_insert;
-    e.config.view.cursor_insert = tui::UNDERLINE;
+    e.config.view.cursor_insert = tui::CursorShape.Underline;
     editor::render(e,frame,96,24,screen);
     screen.clear();
     tui::snapshot(frame,frame.bounds,screen);
-    assert(find(screen,"100% charged") >= 0 && frame.cursor.kind == tui::UNDERLINE);
+    assert(find(screen,"100% charged") >= 0 && frame.cursor.kind == tui::CursorShape.Underline);
     e.config.view.cursor_insert = before;
     editor::picker_key(e,"ret",chosen);
     assert(e.query == "100\\% charged" && e.picker_pattern == "100% charged");

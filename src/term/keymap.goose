@@ -3,6 +3,7 @@
 // itself spelled "space". Select inherits normal, then replaces its leaves.
 namespace keys;
 import std;
+import stdx.named;
 import core.chars;
 import term.keymap.default;
 import term.keymap.codes;
@@ -167,29 +168,26 @@ fn static_id(name: const u8[:]) -> i64 {
     return -1;
 }
 
-fn alias(k: const u8[:]) -> const u8[:] {
-    if k == " " { return "space"; }
-    if k == "\n" || k == "\r" || k == "enter" || k == "return" { return "ret"; }
-    if k == "\t" { return "tab"; }
-    if k == "lt" { return "<"; }
-    if k == "gt" { return ">"; }
-    if k == "minus" { return "-"; }
-    if k == "A-minus" { return "A--"; }
-    if k == "semicolon" { return ";"; }
-    if k == "percent" { return "%"; }
-    if k == "plus" { return "+"; }
-    if k == "bar" { return "|"; }
-    if k == "bslash" { return "\\"; }
-    if k == "delete" { return "del"; }
-    return k;
+// Other names of keys, and the names that the editor uses.
+let KEY_ALIASES: Named<const u8[:]>[16] = [
+    Named { " ", "space" }, Named { "\n", "ret" }, Named { "\r", "ret" },
+    Named { "enter", "ret" }, Named { "return", "ret" }, Named { "\t", "tab" },
+    Named { "lt", "<" }, Named { "gt", ">" }, Named { "minus", "-" }, Named { "A-minus", "A--" },
+    Named { "semicolon", ";" }, Named { "percent", "%" }, Named { "plus", "+" }, Named { "bar", "|" },
+    Named { "bslash", "\\" }, Named { "delete", "del" },
+];
+
+fn alias(key: const u8[:]) -> const u8[:] {
+    let name, known = KEY_ALIASES.named(key);
+    if known { name } else { key }
 }
 
-fn character(k: const u8[:]) -> i64 {
-    if k == "space" { return ' '; }
-    if k == "ret" { return '\n'; }
-    if k == "tab" { return '\t'; }
-    if k.len > 0 && hx::next_char(k,0) == k.len { return hx::char_at(k,0); }
-    return -1;
+let KEY_CHARACTERS: Named<i64>[3] = [Named { "space", ' ' }, Named { "ret", '\n' }, Named { "tab", '\t' }];
+
+fn character(key: const u8[:]) -> i64 {
+    let ch, known = KEY_CHARACTERS.named(key);
+    if known { return ch; }
+    if key.len > 0 && hx::next_char(key, 0) == key.len { hx::char_at(key, 0) } else { -1 }
 }
 
 // KeyEvent::char returns the printable code independently of modifiers.

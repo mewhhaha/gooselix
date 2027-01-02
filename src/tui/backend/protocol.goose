@@ -6,6 +6,9 @@ import os;
 import stdx.path;
 import view.graphics;
 
+// The preference that the terminal reports.
+enum ThemeMode { Unknown, Dark, Light }
+
 struct TerminalProtocol {
     active: bool = false,
     rgb: bool = false,
@@ -18,10 +21,10 @@ struct TerminalProtocol {
     device_reported: bool = false,
     reply_deadline: i64 = 0,
     mouse_active: bool = false,
-    mode: i64 = 0,
+    mode: ThemeMode = ThemeMode.Unknown,
     mode_updates: bool = false,
-    keyboard: i64 = 0,
-    popup_border: i64 = 0,
+    keyboard: KeyboardProtocol = KeyboardProtocol.Auto,
+    popup_border: PopupBorder = PopupBorder.None,
     flags_reported: bool = false,
     flags_pushed: bool = false,
     flags_pending: bool = false,
@@ -55,7 +58,7 @@ fn terminal_options(v: const Options&) {
         protocol.flags_reported = false;
         protocol.flags_pending = false;
         protocol.flags_partial = false;
-        protocol.query_keyboard = protocol.keyboard == 0;
+        protocol.query_keyboard = protocol.keyboard == KeyboardProtocol.Auto;
     }
     protocol.popup_border = v.popup_border;
     protocol.adaptive = v.adaptive;
@@ -69,15 +72,15 @@ fn active_theme(name: const u8[:]) -> const u8[:] {
 fn requested_theme(name: const u8[:], preview: bool = false) -> const u8[:] {
     if preview || protocol.chosen { return name; }
     if protocol.adaptive.dark.len != 0 && protocol.adaptive.light.len != 0 {
-        if protocol.mode == 2 { return protocol.adaptive.light[..]; }
-        if protocol.mode == 1 || protocol.adaptive.fallback.len == 0 { return protocol.adaptive.dark[..]; }
+        if protocol.mode == ThemeMode.Light { return protocol.adaptive.light[..]; }
+        if protocol.mode == ThemeMode.Dark || protocol.adaptive.fallback.len == 0 { return protocol.adaptive.dark[..]; }
         return protocol.adaptive.fallback[..];
     }
     name
 }
 
-fn popup_border() -> bool { protocol.popup_border == 1 || protocol.popup_border == 2 }
-fn menu_border() -> bool { protocol.popup_border == 1 || protocol.popup_border == 3 }
+fn popup_border() -> bool { protocol.popup_border == PopupBorder.All || protocol.popup_border == PopupBorder.Popup }
+fn menu_border() -> bool { protocol.popup_border == PopupBorder.All || protocol.popup_border == PopupBorder.Menu }
 fn true_color() -> bool { !protocol.active || protocol.rgb || protocol.reported_rgb || protocol.force_rgb }
 fn extended_underlines() -> bool { !protocol.active || protocol.underlines || protocol.force_underlines }
 
@@ -157,12 +160,12 @@ fn detect_capabilities() {
     }
 }
 
-fn probe_terminal(out: u8[>..]&, keyboard: i64) {
+fn probe_terminal(out: u8[>..]&, keyboard: KeyboardProtocol) {
     protocol = TerminalProtocol { active: true, synchronized_output: true,
                                   reply_deadline: clock_ns()+100000000,
                                   keyboard: keyboard, epoch: protocol.epoch + 1, .. };
     detect_capabilities();
-    if keyboard == 0 { out.append("\x1b[?u"); }
+    if keyboard == KeyboardProtocol.Auto { out.append("\x1b[?u"); }
     out.append("\x1b[?2026$p\x1b[?996n");
     out.append("\x1b[48;2;59;34;76m\x1b[58;2;59;34;76m\x1bP$qm\x1b\\\x1b[0m");
     if protocol.dynamic_background { out.append("\x1b]11;?\x1b\\"); }
@@ -186,7 +189,7 @@ fn finish_probes() {
 // A private CSI response is never a user key, even when unexpected.
 fn private_report(body: const u8[:], last: u8) {
     if !protocol.active { return; }
-    if last == 'u' && protocol.keyboard == 0 {
+    if last == 'u' && protocol.keyboard == KeyboardProtocol.Auto {
         let flags,ok = parse_int(body);
         if !ok || flags < 0 { return; }
         protocol.flags_reported = true;
@@ -195,7 +198,7 @@ fn private_report(body: const u8[:], last: u8) {
             protocol.flags_pending = false;
         }
     } else if last == 'n' && (body == "997;1" || body == "997;2") {
-        let mode = if body == "997;2" { 2 } else { 1 };
+        let mode = if body == "997;2" { ThemeMode.Light } else { ThemeMode.Dark };
         if mode != protocol.mode && protocol.adaptive.dark.len != 0 {
             protocol.chosen = false;
             protocol.reread = true;
@@ -259,16 +262,16 @@ fn restore_background(out: u8[>..]&) {
 
 fn update_protocol(out: u8[>..]&, background: i64) {
     if !protocol.active { return; }
-    if protocol.mode != 0 && !protocol.mode_updates {
+    if protocol.mode != ThemeMode.Unknown && !protocol.mode_updates {
         out.append("\x1b[?2031h");
         protocol.mode_updates = true;
     }
-    let enable = protocol.keyboard == 2 ||
-        (protocol.keyboard == 0 && protocol.flags_reported && !protocol.flags_partial);
+    let enable = protocol.keyboard == KeyboardProtocol.Enabled ||
+        (protocol.keyboard == KeyboardProtocol.Auto && protocol.flags_reported && !protocol.flags_partial);
     if enable && !protocol.flags_pushed {
         out.append("\x1b[>5u");
         protocol.flags_pushed = true;
-        if protocol.keyboard == 0 {
+        if protocol.keyboard == KeyboardProtocol.Auto {
             protocol.flags_pending = true;
             out.append("\x1b[?u");
         }

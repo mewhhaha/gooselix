@@ -75,18 +75,24 @@ fn handle_request(e: Editor&) {
     }
 }
 
+enum MenuMove { Next, Previous, PageDown, PageUp }
+let MENU_MOVES: Named<MenuMove>[10] = [
+    Named { "down", MenuMove.Next }, Named { "C-n", MenuMove.Next }, Named { "tab", MenuMove.Next },
+    Named { "up", MenuMove.Previous }, Named { "C-p", MenuMove.Previous }, Named { "S-tab", MenuMove.Previous },
+    Named { "pagedown", MenuMove.PageDown }, Named { "C-d", MenuMove.PageDown },
+    Named { "pageup", MenuMove.PageUp }, Named { "C-u", MenuMove.PageUp },
+];
+
 // helix-term/src/ui/select.rs -- trust and server choices are menus,
 // without a filter. An unrelated key closes the menu and reaches the editor.
 fn select_move(key: const u8[:], selected: i64&, n: i64, lines: i64, supersede: bool) -> bool {
     if n <= 0 || (supersede && (key == "tab" || key == "S-tab")) { return false; }
-    var step = 0;
-    if key == "down" || key == "C-n" || key == "tab" { step = 1; }
-    else if key == "up" || key == "C-p" || key == "S-tab" { step = -1; }
-    else if key == "pageup" || key == "C-u" { step = -max(1,lines/2); }
-    else if key == "pagedown" || key == "C-d" { step = max(1,lines/2); }
-    else { return false; }
+    let move, known = MENU_MOVES.named(key);
+    if !known { return false; }
+    let half = max(1, lines/2);
+    let step = match move { Next => 1, Previous => -1, PageDown => half, PageUp => -half };
     selected = (selected+n+step%n)%n;
-    return true;
+    true
 }
 
 // The compositor records the original event, even when a menu, popup or

@@ -82,7 +82,7 @@ fn prompt_highlights(f: const Frame&, text: const u8[:], window: InputWindow,
 
 fn prompt_line(f: Frame&, line: Rect, prefix: const u8[:], text: const u8[:],
                cursor: i64, style: Style, suggestion: const u8[:] = "",
-               regex: bool = false, kind: i64 = BAR) {
+               regex: bool = false, kind: CursorShape = CursorShape.Bar) {
     if area(line) == 0 { f.cursor = Cursor {}; return; }
     fill(f,line,f.background);
     let _ = set_string(f,line.x,line.y,prefix,line.width,style);
@@ -122,7 +122,7 @@ fn prompt_line(f: Frame&, line: Rect, prefix: const u8[:], text: const u8[:],
 }
 
 fn prompt(f: Frame&, prefix: const u8[:], text: const u8[:], cursor: i64,
-          suggestion: const u8[:] = "", regex: bool = false, kind: i64 = BAR) {
+          suggestion: const u8[:] = "", regex: bool = false, kind: CursorShape = CursorShape.Bar) {
     if f.bounds.height == 0 { return; }
     prompt_line(f,rect(0,f.bounds.height-1,f.bounds.width,1),prefix,text,cursor,f.base,suggestion,regex,kind);
 }

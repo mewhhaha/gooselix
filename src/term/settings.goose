@@ -16,6 +16,11 @@ struct Mapping {
     replaces: bool = false,
 }
 
+enum LineEnding { Native, Lf, Crlf }
+
+// What an unknown workspace may run.
+enum TrustLevel { None, Servers, Insecure }
+
 // Exact setting values beyond the range used for document coordinates
 // and timer arithmetic. Ordinary configurations leave this list empty.
 struct LargeNumber { setting: tui::Setting, number: u64 }
@@ -44,7 +49,6 @@ root struct Config {
     mouse_yank: i64 = '*',
     idle_timeout: i64 = 250,
     workspace_roots: u8[>..] = [],
-    native_line_ending: bool = true,
     wrap_set: i64 = 16,
     whitespace_specific: bool = false,
     whitespace_default: bool = false,
@@ -59,7 +63,7 @@ root struct Config {
     save_timeout: i64 = 3000,
     auto_format: bool = true,
     atomic_save: bool = true,
-    default_crlf: bool = false,
+    line_ending: LineEnding = LineEnding.Native,
     insert_final_newline: bool = true,
     trim_trailing: bool = false,
     trim_final: bool = false,
@@ -83,7 +87,7 @@ root struct Config {
     git_exclude: bool = true,
     max_depth: i64 = -1,
     auto_info: bool = true,
-    trust_level: i64 = 1,
+    trust_level: TrustLevel = TrustLevel.Servers,
     trust_prompt: bool = true,
     trusted: u8[>..] = [],
     display_hints: bool = false,

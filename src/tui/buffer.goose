@@ -25,7 +25,7 @@ struct Cell {
 struct Cursor {
     x: i64 = -1,
     y: i64 = -1,
-    kind: i64 = NO_CURSOR,
+    kind: CursorShape = CursorShape.Hidden,
 }
 
 struct Diagnostic {
@@ -543,7 +543,7 @@ fn source_byte(f: const Frame&, x: i64, y: i64) -> i64 {
     source_offset(cell_at(f, x, y).source)
 }
 
-fn set_cursor(f: Frame&, x: i64, y: i64, kind: i64) {
+fn set_cursor(f: Frame&, x: i64, y: i64, kind: CursorShape) {
     if inside(f.bounds, x, y) {
         f.cursor = Cursor { x: x, y: y, kind: kind };
         f.cursor_target = CursorTarget {};

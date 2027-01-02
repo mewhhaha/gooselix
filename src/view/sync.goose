@@ -27,7 +27,7 @@ fn document_trust(e: Editor&, id: i64) -> bool, bool, bool {
         local = entry.local;
         servers = entry.servers;
     }
-    return local,servers,servers && (local || e.config.trust_level != 0);
+    return local,servers,servers && (local || e.config.trust_level != TrustLevel.None);
 }
 
 fn moved(e: const Editor&, view: i64, doc: i64) -> bool {

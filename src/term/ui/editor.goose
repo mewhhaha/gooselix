@@ -27,7 +27,7 @@ fn right_border(f: Frame&, a: Rect) {
 
 fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
              ranges: const hx::Range[:], primary: i64, path: const u8[:],
-             mode: const u8[:], modified: bool, focused: bool, opts: const Options&,
+             mode: editor::Mode, modified: bool, focused: bool, opts: const Options&,
              absolute_path: const u8[:] = "") {
     let a = intersection(area, f.bounds);
     if a.width <= 0 {
@@ -52,7 +52,7 @@ fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
     vp.height = body.height;
     if vp.width > 0 && vp.height > 0 {
         let expanded = cursor_diagnostics(f,vp,opts.diagnostic_view,vp.cache.row,clock_ns(),
-                                          opts.diagnostic_pause || mode == "insert",opts.diagnostic_report);
+                                          opts.diagnostic_pause || mode == editor::Mode.Insert,opts.diagnostic_report);
         // Cursor columns run through the blank status row. Keep that
         // underlay for the statusline's own styles on cache hits, too.
         let bounds = if focused && opts.cursorcolumn { a } else { clip_bottom(a,1) };
@@ -97,7 +97,7 @@ fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
                 body: body, gutter: vp.gutter, left: vp.left, cursor: cursor,
                 current_row: vp.cache.row, current_col: vp.cache.visual_column,
                 matching: if focused { document_match(f,path,text,cursor,opts) } else { -1 },
-                focused: focused, primary: index, insert: mode == "insert",
+                focused: focused, primary: index, insert: mode == editor::Mode.Insert,
                 paint: document_paint(f, opts, mode),
                 virtual_offset: if has_annotations(vp,opts) || vp.virtual_offset > 0 { vp.virtual_offset } else { -1 },
                 ..

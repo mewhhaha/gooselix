@@ -185,7 +185,7 @@ fn local_config(root: const u8[:]) -> bool {
 
 fn allowed(c: const editor::Config&, root: const u8[:], state: Status) -> bool, bool {
     if state == Status.Excluded { return false,false; }
-    if state == Status.Trusted || c.trust_level == 2 { return true,true; }
+    if state == Status.Trusted || c.trust_level == editor::TrustLevel.Insecure { return true,true; }
     var g = glob::Set {};
     var expanded: u8[>..] = [];
     for entry in split(c.trusted,0) {
@@ -195,5 +195,5 @@ fn allowed(c: const editor::Config&, root: const u8[:], state: Status) -> bool, 
         let pattern,ok = glob::compile_set(g,expanded,glob::Mode.Default);
         if ok && glob::matches(g,pattern,root) { return true,true; }
     }
-    return false,c.trust_level == 1 || state == Status.Stale;
+    return false,c.trust_level == editor::TrustLevel.Servers || state == Status.Stale;
 }

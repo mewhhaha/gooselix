@@ -1,6 +1,7 @@
 // Single-line editing shared by command prompts and picker queries.
 namespace line;
 import std;
+import stdx.named;
 import core.chars;
 import core.graphemes;
 import core.line_ending;
@@ -40,37 +41,61 @@ fn word_right(s: const u8[:], pos: i64) -> i64 {
     return p;
 }
 
+// A place to move to, or the end of the text to delete.
+enum Target { Previous, Next, Start, End, PreviousWord, NextWord }
+
+let MOVES: Named<Target>[12] = [
+    Named { "left", Target.Previous }, Named { "C-b", Target.Previous },
+    Named { "right", Target.Next }, Named { "C-f", Target.Next },
+    Named { "home", Target.Start }, Named { "C-a", Target.Start },
+    Named { "end", Target.End }, Named { "C-e", Target.End },
+    Named { "C-left", Target.PreviousWord }, Named { "A-b", Target.PreviousWord },
+    Named { "C-right", Target.NextWord }, Named { "A-f", Target.NextWord },
+];
+let DELETIONS: Named<Target>[13] = [
+    Named { "backspace", Target.Previous }, Named { "C-h", Target.Previous }, Named { "S-backspace", Target.Previous },
+    Named { "del", Target.Next }, Named { "C-d", Target.Next },
+    Named { "C-w", Target.PreviousWord }, Named { "A-backspace", Target.PreviousWord },
+    Named { "C-backspace", Target.PreviousWord },
+    Named { "A-d", Target.NextWord }, Named { "C-del", Target.NextWord }, Named { "A-del", Target.NextWord },
+    Named { "C-u", Target.Start }, Named { "C-k", Target.End },
+];
+
+fn target_place(s: const u8[:], pos: i64, target: Target) -> i64 {
+    match target {
+        Previous => hx::prev_grapheme(s, pos, false, false),
+        Next => hx::next_grapheme(s, pos, false, false),
+        Start => 0,
+        End => s.len,
+        PreviousWord => word_left(s, pos),
+        NextWord => word_right(s, pos),
+    }
+}
+
 // Only edits recalculate completions, even those that remove nothing.
 fn travel(s: const u8[:], pos: i64&, key: const u8[:]) -> bool {
-    if key == "left" || key == "C-b" { pos = hx::prev_grapheme(s,pos,false,false); }
-    else if key == "right" || key == "C-f" { pos = hx::next_grapheme(s,pos,false,false); }
-    else if key == "home" || key == "C-a" { pos = 0; }
-    else if key == "end" || key == "C-e" { pos = s.len; }
-    else if key == "C-left" || key == "A-b" { pos = word_left(s,pos); }
-    else if key == "C-right" || key == "A-f" { pos = word_right(s,pos); }
-    else { return false; }
-    true
+    let target, known = MOVES.named(key);
+    if known { pos = target_place(s, pos, target); }
+    known
 }
 
 fn edit(s: u8[>..]&, pos: i64&, key: const u8[:], insert: bool = true) -> bool {
-    if travel(s,pos,key) { return true; }
-    if key == "backspace" || key == "C-h" || key == "S-backspace" { replace(s,pos,hx::prev_grapheme(s,pos,false,false),pos,""); }
-    else if key == "del" || key == "C-d" { replace(s,pos,pos,hx::next_grapheme(s,pos,false,false),""); }
-    else if key == "C-w" || key == "A-backspace" || key == "C-backspace" { replace(s,pos,word_left(s,pos),pos,""); }
-    else if key == "A-d" || key == "C-del" || key == "A-del" { replace(s,pos,pos,word_right(s,pos),""); }
-    else if key == "C-u" { replace(s,pos,0,pos,""); }
-    else if key == "C-k" { replace(s,pos,pos,s.len,""); }
-    else {
-        if !insert { return false; }
-        let c = keys::printable(key);
-        if c < 0 { return false; }
-        var encoded: u8[>..] = [];
-        push_utf8(encoded,c);
-        let start = pos;
-        replace(s,pos,pos,pos,encoded);
-        pos = hx::next_grapheme(s,start,false,false);
+    if travel(s, pos, key) { return true; }
+    let target, known = DELETIONS.named(key);
+    if known {
+        let place = target_place(s, pos, target);
+        replace(s, pos, min(pos, place), max(pos, place), "");
+        return true;
     }
-    return true;
+    if !insert { return false; }
+    let c = keys::printable(key);
+    if c < 0 { return false; }
+    var encoded: u8[>..] = [];
+    push_utf8(encoded, c);
+    let start = pos;
+    replace(s, pos, pos, pos, encoded);
+    pos = hx::next_grapheme(s, start, false, false);
+    true
 }
 
 // A filtered picker snapshot knows both its row count and its last

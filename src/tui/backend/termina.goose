@@ -11,7 +11,7 @@ fn mouse_capture(out: u8[>..]&, enable: bool) {
     else { out.append("\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1015l\x1b[?1006l"); }
 }
 
-fn enter(out: u8[>..]&, mouse: bool, keyboard: i64 = 0) {
+fn enter(out: u8[>..]&, mouse: bool, keyboard: KeyboardProtocol = KeyboardProtocol.Auto) {
     // Alternate screen, bracketed paste, focus reporting.
     out.append("\x1b[?1049h\x1b[?25l\x1b[?2004h\x1b[?1004h\x1b[2J\x1b[H");
     probe_terminal(out,keyboard);

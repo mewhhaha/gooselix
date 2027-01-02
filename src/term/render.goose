@@ -70,13 +70,12 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
     opts.workspace_diagnostics = svc::workspace_diagnostics();
     if focused {
         let status = opts.status;
-        let hint = tui::STATUS_CODE_ACTION_HINT;
         let data = f.layout_bytes[..];
         opts.code_action_hint = svc::action_hint(
-            contains(tui::layout_value(opts.layout,data,tui::LAYOUT_GUTTERS,opts.gutters),tui::GUTTER_CODE_ACTION_HINT) ||
-            contains(tui::layout_value(opts.layout,data,tui::LAYOUT_LEFT,status.left),hint) ||
-            contains(tui::layout_value(opts.layout,data,tui::LAYOUT_RIGHT,status.right),hint) ||
-            contains(tui::layout_value(opts.layout,data,tui::LAYOUT_CENTER,status.center),hint));
+            tui::lists_hint(tui::layout_value(opts.layout, data, tui::LAYOUT_GUTTERS, opts.gutters), tui::GUTTERS) ||
+            tui::lists_hint(tui::layout_value(opts.layout, data, tui::LAYOUT_LEFT, status.left), tui::STATUS_ELEMENTS) ||
+            tui::lists_hint(tui::layout_value(opts.layout, data, tui::LAYOUT_RIGHT, status.right), tui::STATUS_ELEMENTS) ||
+            tui::lists_hint(tui::layout_value(opts.layout, data, tui::LAYOUT_CENTER, status.center), tui::STATUS_ELEMENTS));
     }
     opts.read_only = doc.readonly;
     opts.encoding = doc.encoding;
@@ -115,11 +114,11 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
             let from = if moved { e.menu_ranges[..] } else { e.ranges[..] };
             tui::draw_completion_view(f,node.area,e.tree.nodes[view].vp,active_text(e),from,
                                        if moved { e.menu_primary } else { e.primary },
-                                       file,mode_name(e.mode),true,true,opts,edits,replacement,ranges,selected,doc.path);
+                                       file,e.mode,true,true,opts,edits,replacement,ranges,selected,doc.path);
             return;
         }
         tui::draw_view(f,node.area,e.tree.nodes[view].vp,active_text(e),e.ranges,e.primary,
-                       file,mode_name(e.mode),modified,true,opts,doc.path);
+                       file,e.mode,modified,true,opts,doc.path);
     } else {
         let index = state_index(e,view,id);
         var fallback: hx::Range[1] = [hx::point(0)];
@@ -132,10 +131,10 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
         svc::decorate(f,doc.path,view,node.vp.top,height,row);
         if edits.len > 0 {
             tui::draw_completion_view(f,node.area,e.tree.nodes[view].vp,text,own,primary,file,
-                                       mode_name(e.mode),true,false,opts,edits,replacement,[],-1,doc.path);
+                                       e.mode,true,false,opts,edits,replacement,[],-1,doc.path);
         } else {
             tui::draw_view(f,node.area,e.tree.nodes[view].vp,text,own,primary,
-                           file,mode_name(e.mode),modified,false,opts,doc.path);
+                           file,e.mode,modified,false,opts,doc.path);
         }
         // A geometry change can move an inactive viewport. Preserve that
         // actual offset when the user next focuses this view.

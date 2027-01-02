@@ -32,7 +32,7 @@ fn measure(label: const u8[:], frames: i64, lines: i64, edit: bool, scroll: bool
         opts.revision = revision;
         let selection: hx::Range[1] = [hx::range(cursor,cursor+1)];
         tui::begin_frame(f,120,40,"default");
-        tui::draw_view(f,tui::rect(0,0,120,39),view,data,selection,0,"sample.rs","normal",edit,true,opts);
+        tui::draw_view(f,tui::rect(0,0,120,39),view,data,selection,0,"sample.rs",editor::Mode.Normal,edit,true,opts);
         out.clear();
         tui::end_frame(f,out);
         emitted += out.len;
@@ -92,7 +92,7 @@ fn selection_frames(count: i64, moving: bool, columns: bool, wrapped: bool = fal
         if wrapped {
             for j in 64 { tui::inlay(f,ranges[count-64+j].anchor+2,": usize "); }
         }
-        tui::draw_view(f,f.bounds,vp,text,ranges,primary,"a.txt","normal",false,true,opts);
+        tui::draw_view(f,f.bounds,vp,text,ranges,primary,"a.txt",editor::Mode.Normal,false,true,opts);
         out.clear();
         tui::end_frame(f,out);
         if i == 0 { start = clock_ns(); }
@@ -127,7 +127,7 @@ fn decoration_frames(kind: i64) {
             else { tui::document_color(f,at+5,at+12,1.0,0.2,0.3,1.0); }
         }
         let primary = (rows-4-i%5)*sample.len;
-        tui::draw_view(f,f.bounds,vp,text,[hx::point(primary)],0,"a.txt","normal",false,true,opts);
+        tui::draw_view(f,f.bounds,vp,text,[hx::point(primary)],0,"a.txt",editor::Mode.Normal,false,true,opts);
         out.clear();
         tui::end_frame(f,out);
         if i == 0 { start = clock_ns(); }
@@ -208,14 +208,14 @@ fn completion_previews() {
         var f = tui::Frame {};
         var vp = tui::Viewport {};
         tui::begin_frame(f,115,31,"default");
-        tui::draw_view(f,f.bounds,vp,text,ranges,0,"a.txt","insert",false,true,opts);
+        tui::draw_view(f,f.bounds,vp,text,ranges,0,"a.txt",editor::Mode.Insert,false,true,opts);
         var start = 0;
         var emitted = 0;
         for i in frames+1 {
             let label = if i%2 == 0 { "prefix" } else { alternative };
             edits[0].b = label.len;
             tui::begin_frame(f,115,31,"default");
-            tui::draw_completion_view(f,f.bounds,vp,text,ranges,0,"a.txt","insert",false,true,opts,edits,label);
+            tui::draw_completion_view(f,f.bounds,vp,text,ranges,0,"a.txt",editor::Mode.Insert,false,true,opts,edits,label);
             assert(f.provisional_text.len == text.len+label.len-2);
             assert(f.provisional_text[at..at+label.len] == label && f.provisional_view.cache.row == 179900);
             out.clear();
@@ -246,7 +246,7 @@ fn completion_frames(count: i64) {
         var emitted = 0;
         for i in frames+1 {
             tui::begin_frame(f,144,36,"default");
-            tui::set_cursor(f,14,6,tui::BAR);
+            tui::set_cursor(f,14,6,tui::CursorShape.Bar);
             let revision = if cached { 0 } else { i };
             tui::completion(f,labels,i+10,"",[],[28,10],revision);
             assert(f.list_count == count && f.list_offset == i+1);
@@ -280,7 +280,7 @@ fn popup_frames() {
         var emitted = 0;
         for i in frames+1 {
             tui::begin_frame(f,144,36,"default");
-            tui::set_cursor(f,14,17,tui::BAR);
+            tui::set_cursor(f,14,17,tui::CursorShape.Bar);
             if !cached { f.popup_source.clear(); f.signature.bytes.clear(); }
             tui::completion(f,"one\tword\ntwo\tword",0,doc[label.len..]);
             tui::signature_help(f,doc,"rust",3,6,0,1,i*10);
@@ -326,7 +326,7 @@ fn annotated_frames(wrapped: bool) {
         }
         let at = 60*line.len+(i%36);
         tui::draw_view(f,tui::rect(0,0,120,39),vp,text,[hx::range(at,at+1)],
-                       0,"a.rs","normal",false,true,opts);
+                       0,"a.rs",editor::Mode.Normal,false,true,opts);
         out.clear();
         tui::end_frame(f,out);
         if i == 0 { start = clock_ns(); }
@@ -355,7 +355,7 @@ fn annotated_line() {
             for n in 64 { tui::inlay(f,n*1000+5,": Result<Vec<f32>, Box<dyn std::error::Error>>"); }
             let at = data.len-40+j;
             tui::draw_view(f,tui::rect(0,0,120,39),view,data,[hx::range(at,at+1)],
-                           0,"a.txt","normal",false,true,opts);
+                           0,"a.txt",editor::Mode.Normal,false,true,opts);
             out.clear();
             tui::end_frame(f,out);
             emitted += out.len;
@@ -496,7 +496,7 @@ fn giant_line(wrapped: bool) {
             let at = data.len-40 + (if i == 2 { -j } else if i == 3 { j } else { 0 });
             let selection: hx::Range[1] = [hx::range(at,at+1)];
             tui::begin_frame(f,120,40,"default");
-            tui::draw_view(f,tui::rect(0,0,120,39),view,data,selection,0,"sample.goose","normal",false,true,opts);
+            tui::draw_view(f,tui::rect(0,0,120,39),view,data,selection,0,"sample.goose",editor::Mode.Normal,false,true,opts);
             out.clear();
             tui::end_frame(f,out);
         }
@@ -606,7 +606,7 @@ fn replay_frames(text: const u8[:], file: const u8[:], points: const i64[:],
             let at = points[if moving && i == count-1 { step%points.len } else { 0 }];
             let selection = [hx::point(at)];
             let pane = tui::rect(i*(160/count),0,160/count-1,49);
-            tui::draw_view(f,pane,views[i],text,selection,0,file,"normal",false,i == count-1,opts);
+            tui::draw_view(f,pane,views[i],text,selection,0,file,editor::Mode.Normal,false,i == count-1,opts);
         }
         out.clear();
         tui::end_frame(f,out);

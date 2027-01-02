@@ -3,6 +3,7 @@
 // Virtual text never shifts a diagnostic or selection range.
 namespace tui;
 import std;
+import view.document;
 import core.selection;
 import core.chars;
 import core.graphemes;
@@ -17,7 +18,7 @@ struct Paint {
     primary_selection: Style,
     cursor: Style,
     primary_cursor: Style,
-    cursor_kind: i64,
+    cursor_kind: CursorShape,
     match_bracket: Style,
     guide: Style,
     whitespace: Style,
@@ -35,19 +36,25 @@ fn cursor_style(theme: const Theme&, scope: const u8[:], fallback: Style) -> Sty
     theme.entries[index].style
 }
 
-fn document_paint(f: const Frame&, opts: const Options&, mode: const u8[:]) -> Paint {
-    let kind = if mode == "insert" { opts.cursor_insert }
-        else if mode == "select" { opts.cursor_select } else { opts.cursor_normal };
+// The shape of the cursor in a mode, and the scopes of the cursors.
+fn mode_cursor(opts: const Options&, mode: editor::Mode) -> CursorShape, const u8[:], const u8[:] {
+    match mode {
+        Normal => { return opts.cursor_normal, "ui.cursor.normal", "ui.cursor.primary.normal"; },
+        Select => { return opts.cursor_select, "ui.cursor.select", "ui.cursor.primary.select"; },
+        Insert => { return opts.cursor_insert, "ui.cursor.insert", "ui.cursor.primary.insert"; },
+    }
+}
+
+fn document_paint(f: const Frame&, opts: const Options&, mode: editor::Mode) -> Paint {
+    let kind, scope, primary_scope = mode_cursor(opts, mode);
     let selection = get_style(f.theme, "ui.selection");
     let primary_selection = cursor_style(f.theme,"ui.selection.primary",selection);
     let fallback = if scope_index(f.theme,"ui.selection") < 0 { Style { add: REVERSED, .. } } else { selection };
     let base_cursor = cursor_style(f.theme,"ui.cursor",fallback);
     let primary = scope_index(f.theme,"ui.cursor.primary");
     let base_primary = if primary >= 0 { f.theme.entries[primary].style } else { base_cursor };
-    let cursor = cursor_style(f.theme, if mode == "insert" { "ui.cursor.insert" }
-        else if mode == "select" { "ui.cursor.select" } else { "ui.cursor.normal" },base_cursor);
-    let primary_cursor = cursor_style(f.theme, if mode == "insert" { "ui.cursor.primary.insert" }
-        else if mode == "select" { "ui.cursor.primary.select" } else { "ui.cursor.primary.normal" },base_primary);
+    let cursor = cursor_style(f.theme, scope, base_cursor);
+    let primary_cursor = cursor_style(f.theme, primary_scope, base_primary);
     let text = get_style(f.theme, "ui.text");
     let whitespace = get_style(f.theme, "ui.virtual.whitespace");
     let guide = if scope_index(f.theme,"ui.virtual.indent-guide") >= 0 {
@@ -300,7 +307,7 @@ fn selection_at(text: const u8[:], ranges: const hx::Range[:], primary: i64, at:
         let cursor = hx::cursor(text,r,true);
         if pos == cursor {
             if !main { return paint.cursor, pos+1; }
-            if paint.cursor_kind == BLOCK {
+            if paint.cursor_kind == CursorShape.Block {
                 return if terminal_focused { paint.primary_cursor } else { Style {} }, pos+1;
             }
             // A terminal cursor has no selection to paint beyond EOF.

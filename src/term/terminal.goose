@@ -89,7 +89,7 @@ fn geometry(e: Editor&, tty: Terminal&) {
     e.redraw = true;
 }
 
-fn raw(tty: Terminal&, keyboard: i64) -> bool {
+fn raw(tty: Terminal&, keyboard: tui::KeyboardProtocol) -> bool {
     var term = tty.original;
     // cfmakeraw using the Linux kernel termios layout, VTIME=0, VMIN=1.
     term[0] = term[0] & 0x04;

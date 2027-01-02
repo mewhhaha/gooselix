@@ -346,19 +346,17 @@ fn completion_move(e: Editor&, key: const u8[:]) -> bool {
     // Navigation uses the full set of actions, including off-screen rows.
     let n = svc::menu_count();
     if n < 1 { dismiss_completion(e); return false; }
-    if key == "C-n" || key == "down" || (key == "tab" && !(e.config.tab_smart && e.config.tab_supersede)) {
-        select_preview(e,(e.completion_selected+1)%n);
-        return true;
-    }
-    if key == "C-p" || key == "up" || key == "S-tab" {
-        select_preview(e,if e.completion_selected <= 0 { n-1 } else { e.completion_selected-1 });
-        return true;
-    }
-    if key == "pageup" || key == "C-u" || key == "pagedown" || key == "C-d" {
-        let half = max(1,min(n,e.completion_height)/2);
-        let prev = key == "pageup" || key == "C-u";
-        let base = max(0,e.completion_selected);
-        select_preview(e,if prev { (base+n-half)%n } else if e.completion_selected < 0 { 0 } else { (base+half)%n });
+    let move, known = MENU_MOVES.named(key);
+    if known && !(key == "tab" && e.config.tab_smart && e.config.tab_supersede) {
+        let none = e.completion_selected < 0;
+        let base = max(0, e.completion_selected);
+        let half = max(1, min(n, e.completion_height)/2);
+        select_preview(e, match move {
+            Next => (e.completion_selected+1)%n,
+            Previous => if e.completion_selected <= 0 { n-1 } else { base-1 },
+            PageDown => if none { 0 } else { (base+half)%n },
+            PageUp => (base+n-half)%n,
+        });
         return true;
     }
     if key == "C-c" {

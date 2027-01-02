@@ -86,7 +86,7 @@ fn load_document(e: Editor&, file: const u8[:]) -> i64 {
         if !read_document(e,name,meta,preferred,text,label,bom) { return -1; }
     } else {
         let ending = settings.line_ending;
-        let crlf = if ending >= 0 { ending == 1 } else { e.config.default_crlf };
+        let crlf = if ending >= 0 { ending == 1 } else { e.config.line_ending == LineEnding.Crlf };
         text.append(if crlf { "\r\n" } else { "\n" });
     }
     let id = if first { new_buffer(e,name,active_text(e),true,settings) }

@@ -13,10 +13,10 @@ fn bufferline_style(f: const Frame&, scope: const u8[:], fallback: const u8[:]) 
 
 // Return the area left for the view tree. Filter closed document slots
 // before deciding whether the "multiple" mode should reserve a row.
-fn bufferline(f: Frame&, docs: const editor::Document[:], current: i64, mode: i64, previewing: bool = false) -> Rect {
+fn bufferline(f: Frame&, docs: const editor::Document[:], current: i64, mode: Bufferline, previewing: bool = false) -> Rect {
     let a = screen(f.bounds.width,f.bounds.height);
-    if mode == 0 || area(a) == 0 { return a; }
-    if mode == 1 {
+    if mode == Bufferline.Never || area(a) == 0 { return a; }
+    if mode == Bufferline.Multiple {
         var count = 0;
         for &doc in docs {
             if doc.active { count += 1; }

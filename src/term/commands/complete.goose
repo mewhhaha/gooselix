@@ -190,7 +190,7 @@ fn offer_names(e: Editor&, names: const u8[:], token: const u8[:], offset: i64, 
 fn expansions(e: Editor&, kind: cmdline::TokenKind, content: const u8[:], offset: i64) -> bool {
     var names: u8[>..] = [];
     if kind == cmdline::TokenKind.Variable {
-        for name in cmdline::VARIABLES { line::add(names,name); }
+        for variable in cmdline::VARIABLES { line::add(names, variable.name); }
     } else if kind == cmdline::TokenKind.Register { register_options(e,names,false); }
     else if kind == cmdline::TokenKind.ExpansionKind { names.append("u\nsh\nreg"); }
     else if kind == cmdline::TokenKind.Unicode { return true; }

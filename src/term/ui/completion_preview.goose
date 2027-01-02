@@ -169,7 +169,7 @@ fn preview_cache(source: LineCache, prefix: i64, change: PreviewEdit,
 // it scroll the view and takes the mouse.
 fn draw_completion_view(f: Frame&, pane: Rect, vp: Viewport&, text: const u8[:],
                          ranges: const hx::Range[:], primary: i64, path: const u8[:],
-                         mode: const u8[:], modified: bool, focused: bool, opts: const Options&,
+                         mode: editor::Mode, modified: bool, focused: bool, opts: const Options&,
                          edits: const svc::Edit[:], replacement: const u8[:],
                          selections: const hx::Range[:] = [], selected: i64 = -1,
                          absolute_path: const u8[:] = "") {

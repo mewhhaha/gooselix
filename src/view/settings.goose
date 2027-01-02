@@ -2,6 +2,7 @@
 // Values are read and written as the text of a command or a config file.
 namespace tui;
 import std;
+import stdx.named;
 import binary;
 import core.chars;
 import loader.toml;
@@ -43,24 +44,39 @@ fn integer(target: i64&, access: Access, value: const u8[:], out: u8[>..]&, lo: 
     true
 }
 
-// One of several names. The target holds its place.
-fn choice(target: i64&, names: const u8[:][:], access: Access, value: const u8[:], out: u8[>..]&) -> bool {
+// One of the values that have a name.
+fn choice<T>(target: T&, known: const Named<T>[:], access: Access, value: const u8[:], out: u8[>..]&) -> bool {
     match access {
-        Get => { out.append(names[target]); },
+        Get => { for item in known { if item.value == target { out.append(item.name); } } },
         Set => {
-            let i = position(names,value);
-            if i < 0 { return false; }
-            target = i;
+            let chosen, valid = known.named(value);
+            if !valid { return false; }
+            target = chosen;
         },
     }
     true
 }
 
-let DIAGNOSTIC_FILTERS: const u8[:][5] = ["disable","error","warning","info","hint"];
-let BUFFERLINES: const u8[:][3] = ["never","multiple","always"];
-let POPUP_BORDERS: const u8[:][4] = ["none","all","popup","menu"];
-let KEYBOARD_MODES: const u8[:][3] = ["auto","disabled","enabled"];
-let LINE_NUMBERS: const u8[:][2] = ["absolute","relative"];
+// The least severe level that is shown.
+let DIAGNOSTIC_FILTERS: Named<i64>[5] = [
+    Named { "disable", 0 }, Named { "error", 1 }, Named { "warning", 2 }, Named { "info", 3 }, Named { "hint", 4 },
+];
+let BUFFERLINES: Named<Bufferline>[3] = [
+    Named { "never", Bufferline.Never }, Named { "multiple", Bufferline.Multiple }, Named { "always", Bufferline.Always },
+];
+let POPUP_BORDERS: Named<PopupBorder>[4] = [
+    Named { "none", PopupBorder.None }, Named { "all", PopupBorder.All },
+    Named { "popup", PopupBorder.Popup }, Named { "menu", PopupBorder.Menu },
+];
+let KEYBOARD_PROTOCOLS: Named<KeyboardProtocol>[3] = [
+    Named { "auto", KeyboardProtocol.Auto }, Named { "disabled", KeyboardProtocol.Disabled },
+    Named { "enabled", KeyboardProtocol.Enabled },
+];
+let CURSOR_SHAPES: Named<CursorShape>[4] = [
+    Named { "block", CursorShape.Block }, Named { "bar", CursorShape.Bar },
+    Named { "underline", CursorShape.Underline }, Named { "hidden", CursorShape.Hidden },
+];
+let LINE_NUMBERS: Named<bool>[2] = [Named { "absolute", false }, Named { "relative", true }];
 
 // Whitespace and indent markers deserialize as a Rust char. A wide
 // scalar is valid, while a cluster made of several scalars is not.
@@ -75,14 +91,6 @@ fn character(target: u8[..16]&, access: Access, value: const u8[:], out: u8[>..]
             target.append(value);
         },
     }
-    true
-}
-
-fn cursor_shape(target: i64&, access: Access, value: const u8[:], out: u8[>..]&) -> bool {
-    let kinds = [BLOCK,BAR,UNDERLINE,NO_CURSOR];
-    var at = position(kinds,target);
-    if !choice(at,["block","bar","underline","hidden"],access,value,out) { return false; }
-    target = kinds[at];
     true
 }
 
@@ -149,7 +157,7 @@ fn view_option(v: Options&, data: u8[>..]&, setting: Setting, access: Access, va
         StatuslineModeInsert => layout_text(v.layout,data,LAYOUT_INSERT,status.insert,access,value,out),
         StatuslineModeSelect => layout_text(v.layout,data,LAYOUT_SELECT,status.select,access,value,out),
         GuttersLayout => {
-            if !layout_list(v.layout,data,LAYOUT_GUTTERS,v.gutters,GUTTER_NAMES,access,value,out) { return false; }
+            if !layout_list(v.layout,data,LAYOUT_GUTTERS,v.gutters,GUTTERS,access,value,out) { return false; }
             if access != Access.Get { v.line_numbers = true; }
             return true;
         },
@@ -179,15 +187,10 @@ fn view_option(v: Options&, data: u8[>..]&, setting: Setting, access: Access, va
         CursorSmearEnabled => flag(v.cursor_smear,access,value,out),
         CursorSmearMaxDistance => integer(v.smear_max_distance,access,value,out,0,65535),
         CursorSmearFrameRate => integer(v.smear_frame_rate,access,value,out,0,65535),
-        CursorShapeInsert => cursor_shape(v.cursor_insert,access,value,out),
-        CursorShapeNormal => cursor_shape(v.cursor_normal,access,value,out),
-        CursorShapeSelect => cursor_shape(v.cursor_select,access,value,out),
-        LineNumber => {
-            var at = if v.relative { 1 } else { 0 };
-            if !choice(at,LINE_NUMBERS,access,value,out) { return false; }
-            v.relative = at == 1;
-            return true;
-        },
+        CursorShapeInsert => choice(v.cursor_insert,CURSOR_SHAPES,access,value,out),
+        CursorShapeNormal => choice(v.cursor_normal,CURSOR_SHAPES,access,value,out),
+        CursorShapeSelect => choice(v.cursor_select,CURSOR_SHAPES,access,value,out),
+        LineNumber => choice(v.relative,LINE_NUMBERS,access,value,out),
         Cursorline => flag(v.cursorline,access,value,out),
         Cursorcolumn => flag(v.cursorcolumn,access,value,out),
         ColorModes => flag(v.color_modes,access,value,out),
@@ -198,7 +201,7 @@ fn view_option(v: Options&, data: u8[>..]&, setting: Setting, access: Access, va
         LspDisplayColorSwatches => flag(v.color_swatches,access,value,out),
         Bufferline => choice(v.bufferline,BUFFERLINES,access,value,out),
         PopupBorder => choice(v.popup_border,POPUP_BORDERS,access,value,out),
-        KittyKeyboardProtocol => choice(v.kitty_keyboard_protocol,KEYBOARD_MODES,access,value,out),
+        KittyKeyboardProtocol => choice(v.kitty_keyboard_protocol,KEYBOARD_PROTOCOLS,access,value,out),
         _ => false,
     }
 }

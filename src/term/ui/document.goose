@@ -298,10 +298,10 @@ fn graphical_cursor(f: Frame&, opts: const Options&, v: const ViewContext&, x: i
     }
     let target = cursor_target(opts,v.body,x,y,v.paint.cursor_kind,width,rgb);
     if target.rgb < 0 { return style; }
-    set_cursor(f,x,y,NO_CURSOR);
+    set_cursor(f,x,y,CursorShape.Hidden);
     f.cursor_target = target;
     var result = style;
-    if v.paint.cursor_kind == BLOCK {
+    if v.paint.cursor_kind == CursorShape.Block {
         // Kitty z=-1 places the image between the glyph and its cell background.
         if (style.add & REVERSED) != 0 { result.bg = foreground; }
         else { result.fg = foreground; }
@@ -533,10 +533,10 @@ fn draw_document(f: Frame&, text: const u8[:], selections: const hx::Range[:],
                     if p == v.matching { style = patch(style, v.paint.match_bracket); }
                     if p == v.cursor {
                         var kind = v.paint.cursor_kind;
-                        if kind == BLOCK { kind = if f.terminal_focused { NO_CURSOR } else { UNDERLINE }; }
+                        if kind == CursorShape.Block { kind = if f.terminal_focused { CursorShape.Hidden } else { CursorShape.Underline }; }
                         set_cursor(f, max(v.body.x, x), y, kind);
                         if opts.cursor_smear && f.terminal_focused {
-                            let under = patch(base,if v.paint.cursor_kind == BLOCK { original } else { style });
+                            let under = patch(base,if v.paint.cursor_kind == CursorShape.Block { original } else { style });
                             // Tabs are drawn as separate cells. A clipped
                             // wide grapheme is also replaced by spaces.
                             let cells = if (!newline && text[p] == '\t') || x < v.body.x ||

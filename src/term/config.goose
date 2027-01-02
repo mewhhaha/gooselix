@@ -7,6 +7,7 @@ import core.chars;
 import term.settings;
 import term.config.validation;
 import stdx.path;
+import stdx.named;
 import view.graphics;
 import view.settings;
 import view.setting_names;
@@ -95,13 +96,15 @@ fn shell(c: editor::Config&, access: tui::Access, value: const u8[:], out: u8[>.
     true
 }
 
-fn line_ending(c: editor::Config&, access: tui::Access, value: const u8[:], out: u8[>..]&) -> bool {
-    var kind = if c.native_line_ending { 0 } else if c.default_crlf { 2 } else { 1 };
-    if !tui::choice(kind,["native","lf","crlf"],access,value,out) { return false; }
-    c.native_line_ending = kind == 0;
-    c.default_crlf = kind == 2;
-    true
-}
+let LINE_ENDINGS: Named<editor::LineEnding>[3] = [
+    Named { "native", editor::LineEnding.Native }, Named { "lf", editor::LineEnding.Lf },
+    Named { "crlf", editor::LineEnding.Crlf },
+];
+let TRUST_LEVELS: Named<editor::TrustLevel>[3] = [
+    Named { "none", editor::TrustLevel.None }, Named { "servers", editor::TrustLevel.Servers },
+    Named { "insecure", editor::TrustLevel.Insecure },
+];
+let START_POSITIONS: Named<bool>[2] = [Named { "current", false }, Named { "previous", true }];
 
 fn hint_limit(c: editor::Config&, access: tui::Access, value: const u8[:], out: u8[>..]&) -> bool {
     match access {
@@ -178,12 +181,7 @@ fn option(c: editor::Config&, setting: tui::Setting, access: tui::Access, value:
         AutoSaveAfterDelayEnable => tui::flag(c.save_after_delay,access,value,out),
         AutoSaveAfterDelayTimeout => unsigned(c,setting,c.save_timeout,access,value,out,MAX_DELAY_MS),
         AutoSaveFocusLost => tui::flag(c.auto_save,access,value,out),
-        BufferPickerStartPosition => {
-            var at = if c.buffer_previous { 1 } else { 0 };
-            if !tui::choice(at,["current","previous"],access,value,out) { return false; }
-            c.buffer_previous = at == 1;
-            return true;
-        },
+        BufferPickerStartPosition => tui::choice(c.buffer_previous,START_POSITIONS,access,value,out),
         ClipboardArgs of => clipboard::arguments_option(c.clipboard,c.clipboard_data,of.at,access,value,out),
         ClipboardCommand of => clipboard::command_option(c.clipboard,c.clipboard_data,of.at,access,value,out),
         ClipboardProvider => clipboard::provider_option(c.clipboard,access,value,out),
@@ -192,7 +190,7 @@ fn option(c: editor::Config&, setting: tui::Setting, access: tui::Access, value:
         CompletionTriggerLen => tui::integer(c.trigger_len,access,value,out,0,255),
         ContinueComments => tui::flag(c.continue_comments,access,value,out),
         CursorSmearDuration => unsigned(c,setting,v.smear_duration,access,value,out,MAX_SIZE),
-        DefaultLineEnding => line_ending(c,access,value,out),
+        DefaultLineEnding => tui::choice(c.line_ending,LINE_ENDINGS,access,value,out),
         DefaultYankRegister => register(c.yank_register,access,value,out),
         EditorConfig => tui::flag(c.editor_config,access,value,out),
         FileExplorerFlattenDirs => tui::flag(c.explorer_flatten_dirs,access,value,out),
@@ -215,11 +213,14 @@ fn option(c: editor::Config&, setting: tui::Setting, access: tui::Access, value:
         GuttersLineNumbersMinWidth => unsigned(c,setting,v.min_line_width,access,value,out,MAX_SIZE),
         IdleTimeout => unsigned(c,setting,c.idle_timeout,access,value,out,MAX_DELAY_MS),
         IndentHeuristic => {
-            let names = ["hybrid","tree-sitter","simple"];
-            var at = position(names,c.indent_heuristic);
-            if !tui::choice(at,names,access,value,out) { return false; }
-            c.indent_heuristic.clear();
-            c.indent_heuristic.append(names[at]);
+            match access {
+                Get => { out.append(c.indent_heuristic); },
+                Set => {
+                    if !contains(["hybrid", "tree-sitter", "simple"], value) { return false; }
+                    c.indent_heuristic.clear();
+                    c.indent_heuristic.append(value);
+                },
+            }
             return true;
         },
         InlineDiagnosticsMaxDiagnostics => unsigned(c,setting,v.diagnostics.max_diagnostics,access,value,out,MAX_SIZE),
@@ -265,7 +266,7 @@ fn option(c: editor::Config&, setting: tui::Setting, access: tui::Access, value:
         WordCompletionEnable => tui::flag(c.word_completion,access,value,out),
         WordCompletionTriggerLength => tui::integer(c.word_trigger,access,value,out,1,255),
         WorkspaceLspRoots => arguments(c.workspace_roots,access,value,out),
-        WorkspaceTrustLevel => tui::choice(c.trust_level,["none","servers","insecure"],access,value,out),
+        WorkspaceTrustLevel => tui::choice(c.trust_level,TRUST_LEVELS,access,value,out),
         WorkspaceTrustPrompt => tui::flag(c.trust_prompt,access,value,out),
         WorkspaceTrustTrusted => arguments(c.trusted,access,value,out),
         _ => tui::view_option(v,c.layout_bytes,setting,access,value,out),
@@ -353,7 +354,6 @@ fn copy_settings(c: editor::Config&, src: const editor::Config&) {
     c.mouse_yank = src.mouse_yank;
     c.idle_timeout = src.idle_timeout;
     c.workspace_roots.clear(); c.workspace_roots.append(src.workspace_roots);
-    c.native_line_ending = src.native_line_ending;
     c.wrap_set = src.wrap_set;
     c.whitespace_specific = src.whitespace_specific;
     c.whitespace_default = src.whitespace_default;
@@ -368,7 +368,7 @@ fn copy_settings(c: editor::Config&, src: const editor::Config&) {
     c.save_timeout = src.save_timeout;
     c.auto_format = src.auto_format;
     c.atomic_save = src.atomic_save;
-    c.default_crlf = src.default_crlf;
+    c.line_ending = src.line_ending;
     c.insert_final_newline = src.insert_final_newline;
     c.trim_trailing = src.trim_trailing;
     c.trim_final = src.trim_final;

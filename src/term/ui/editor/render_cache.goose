@@ -39,19 +39,19 @@ fn render_key(f: const Frame&, bounds: Rect, vp: const Viewport&, primary: i64,
 // counters for annotations. Save their exact packed contents with lengths
 // so edits, reordering and replacement all invalidate the same way.
 fn render_inputs(f: const Frame&, key: const RenderKey&, ranges: const hx::Range[:],
-                 path: const u8[:], mode: const u8[:], state: u8[>..]&) -> bool {
+                 path: const u8[:], mode: editor::Mode, state: u8[>..]&) -> bool {
     if key.options.revision < 0 || key.options.diagnostic_view < 0 || f.breakpoints.len > 0 {
         return false;
     }
-    let counts = [ranges.len,path.len,mode.len,f.diagnostics.len,f.highlights.len,
+    let counts = [ranges.len,path.len,f.diagnostics.len,f.highlights.len,
                   f.inlays.len,f.colors.len,f.hunks.len,f.labels.len];
-    let bytes = bytes_of(counts).len+path.len+mode.len+
+    let bytes = bytes_of(counts).len+path.len+1+
                 bytes_of(f.diagnostics).len+bytes_of(f.highlights).len+bytes_of(f.inlays).len+
                 bytes_of(f.colors).len+bytes_of(f.hunks).len+f.labels.len;
     if bytes + render_cell_bytes(key.bounds) > MAX_RENDER_BYTES { return false; }
     state.append(bytes_of(counts));
     state.append(path);
-    state.append(mode);
+    state.append(bytes_of([mode]));
     state.append(bytes_of(f.diagnostics));
     state.append(bytes_of(f.highlights));
     state.append(bytes_of(f.inlays));

@@ -14,7 +14,7 @@ fn trust_globs(input: const u8[:], out: u8[>..]&) {
     let end = find(input,"\x1e");
     assert(end >= 0);
     var c = editor::Config {};
-    c.trust_level = 0;
+    c.trust_level = editor::TrustLevel.None;
     for patterns in split(input[end+1..],0) {
         c.trusted.clear();
         for ch in patterns { c.trusted.push(if ch == 31 { 0 } else { ch }); }

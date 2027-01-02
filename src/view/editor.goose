@@ -515,7 +515,7 @@ fn new_buffer(e: Editor&, name: const u8[:], text: const u8[:], in_editor: bool 
     advance_revision(e);
     doc.revision = e.revision;
     doc.editor_config = settings;
-    doc.crlf = e.config.default_crlf;
+    doc.crlf = e.config.line_ending == LineEnding.Crlf;
     detect(doc,text);
     if in_editor {
         assert(id == 0 && e.doc < 0);
@@ -529,7 +529,7 @@ fn new_buffer(e: Editor&, name: const u8[:], text: const u8[:], in_editor: bool 
 // Helix initializes new documents with a single native line ending.
 // An existing empty file and an empty stdin stream stay byte-for-byte empty.
 fn new_scratch(e: Editor&) -> i64 {
-    return new_buffer(e,"",if e.config.default_crlf { "\r\n" } else { "\n" });
+    return new_buffer(e,"",if e.config.line_ending == LineEnding.Crlf { "\r\n" } else { "\n" });
 }
 
 fn state_index(e: const Editor&, view: i64, doc: i64) -> i64 {

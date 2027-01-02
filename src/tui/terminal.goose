@@ -90,7 +90,12 @@ fn end_frame(f: Frame&, out: u8[>..]&) {
     out.append("\x1b[0m");
     if inside(f.bounds, f.cursor.x, f.cursor.y) {
         ansi_position(out, f.cursor.x, f.cursor.y);
-        if f.cursor.kind != NO_CURSOR { format(out, "\x1b[", f.cursor.kind, " q\x1b[?25h"); }
+        match f.cursor.kind {
+            Hidden => {},
+            Block => out.append("\x1b[2 q\x1b[?25h"),
+            Underline => out.append("\x1b[4 q\x1b[?25h"),
+            Bar => out.append("\x1b[6 q\x1b[?25h"),
+        }
     }
     if refresh { kitty::draw(f.graphics,out,now); }
     if protocol.synchronized_output { out.append("\x1b[?2026l"); }

@@ -113,7 +113,7 @@ const GUTTER_NAME = "Gutter type can only be \x60diagnostics\x60, \x60spacer\x60
 const GUTTER_CONFIG = "an array of gutter names or a detailed gutter configuration";
 
 fn gutter_name(name: const u8[:]) -> bool {
-    for known in tui::GUTTER_NAMES { if name == known { return true; } }
+    for gutter in tui::GUTTERS { if name == gutter.name { return true; } }
     false
 }
 
@@ -131,7 +131,7 @@ fn setting_array(name: const u8[:], node: json::WireNode?, raw: u8[>..]&, err: u
     if ty == "Vec<StatusLineElement>" {
         for variant,i in tui::STATUS_ELEMENTS {
             if i > 0 { list.push(' '); }
-            list.append(variant);
+            list.append(variant.name);
         }
     } else if ty == "Vec<Severity>" { list.append("hint info warning error"); }
     else if ty == "Vec<GutterType>" { list.append("diagnostics line-numbers spacer diff code-action-hint"); }

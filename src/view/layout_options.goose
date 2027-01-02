@@ -61,25 +61,31 @@ fn save_layout(layout: Layout&, data: u8[>..]&, slot: i64, small: u8[..64]&, val
     } else { replace_layout(layout,data,slot,value); }
     if slot == LAYOUT_GUTTERS {
         layout.gutter_numbers = 0;
-        for id in value { if id == 2 { layout.gutter_numbers += 1; } }
+        for id in value { if GUTTERS[id].value == Gutter.LineNumbers { layout.gutter_numbers += 1; } }
     }
 }
 
-fn list_entry(item: const u8[:], names: const u8[:][:], ids: u8[>..]&) -> bool {
-    for name,i in names {
-        if item == name { ids.push(i as u8); return true; }
+fn list_entry<T>(name: const u8[:], known: const Named<T>[:], ids: u8[>..]&) -> bool {
+    for item, i in known {
+        if item.name == name { ids.push(i as u8); return true; }
     }
     false
 }
 
-fn layout_list(layout: Layout&, data: u8[>..]&, slot: i64, small: u8[..64]&,
-               names: const u8[:][:], access: Access, value: const u8[:], out: u8[>..]&) -> bool {
+// Whether the gutters or a part of the statusline show the code action hint.
+fn lists_hint<T>(ids: const u8[:], known: const Named<T>[:]) -> bool {
+    for id in ids { if known[id].name == "code-action-hint" { return true; } }
+    false
+}
+
+fn layout_list<T>(layout: Layout&, data: u8[>..]&, slot: i64, small: u8[..64]&,
+               known: const Named<T>[:], access: Access, value: const u8[:], out: u8[>..]&) -> bool {
     match access {
         Get => {
             out.push('[');
             for id,i in layout_value(layout,data,slot,small) {
                 if i > 0 { out.append(", "); }
-                format(out,"\"",names[id],"\"");
+                format(out,"\"",known[id].name,"\"");
             }
             out.push(']');
         },
@@ -88,7 +94,7 @@ fn layout_list(layout: Layout&, data: u8[>..]&, slot: i64, small: u8[..64]&,
             var text: u8[>..] = [];
             for part in toml::elements(value) {
                 text.clear();
-                if !toml::decode(part,text) || !list_entry(text,names,items) { return false; }
+                if !toml::decode(part,text) || !list_entry(text, known, items) { return false; }
             }
             save_layout(layout,data,slot,small,items);
         },

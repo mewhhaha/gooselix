@@ -1,6 +1,7 @@
 // Port of helix-view/src/graphics.rs. All coordinates are terminal cells.
 // Rectangles are half-open. An empty intersection is a valid drawing area.
 namespace tui;
+import stdx.named;
 import std;
 import loader.toml;
 import binary;
@@ -129,10 +130,7 @@ fn base_style() -> Style {
     Style { fg: RESET, bg: RESET, underline_color: RESET, underline: 0, .. }
 }
 
-const BLOCK = 2;
-const UNDERLINE = 4;
-const BAR = 6;
-const NO_CURSOR = 0;
+enum CursorShape { Hidden, Block, Underline, Bar }
 
 // Per-view checkpoints are valid only for a particular document revision.
 // A negative revision opts out when the caller has no stable version ID.
@@ -217,17 +215,43 @@ struct Viewport {
     anchor: WrapAnchor = WrapAnchor {},
 }
 
-// Encoded element lists keep per-view options small and allocation-free.
-// The names are the statusline keys from helix-view/src/editor.rs.
-let STATUS_ELEMENTS: const u8[:][24] = [
-    "mode","spinner","file-base-name","file-name","file-absolute-path",
-    "file-modification-indicator","read-only-indicator","file-encoding","file-line-ending",
-    "file-indent-style","file-type","diagnostics","workspace-diagnostics","selections",
-    "primary-selection-length","position","separator","position-percentage","total-line-numbers",
-    "spacer","version-control","register","current-working-directory","code-action-hint",
+enum StatusElement {
+    Mode, Spinner, FileBaseName, FileName, FileAbsolutePath, FileModificationIndicator,
+    ReadOnlyIndicator, FileEncoding, FileLineEnding, FileIndentStyle, FileType, Diagnostics,
+    WorkspaceDiagnostics, Selections, PrimarySelectionLength, Position, Separator,
+    PositionPercentage, TotalLineNumbers, Spacer, VersionControl, Register,
+    CurrentWorkingDirectory, CodeActionHint,
+}
+
+// Lists of elements are kept as places in these tables, one byte each, so
+// that the options of a view stay small and need no allocation.
+let STATUS_ELEMENTS: Named<StatusElement>[24] = [
+    Named { "mode", StatusElement.Mode },
+    Named { "spinner", StatusElement.Spinner },
+    Named { "file-base-name", StatusElement.FileBaseName },
+    Named { "file-name", StatusElement.FileName },
+    Named { "file-absolute-path", StatusElement.FileAbsolutePath },
+    Named { "file-modification-indicator", StatusElement.FileModificationIndicator },
+    Named { "read-only-indicator", StatusElement.ReadOnlyIndicator },
+    Named { "file-encoding", StatusElement.FileEncoding },
+    Named { "file-line-ending", StatusElement.FileLineEnding },
+    Named { "file-indent-style", StatusElement.FileIndentStyle },
+    Named { "file-type", StatusElement.FileType },
+    Named { "diagnostics", StatusElement.Diagnostics },
+    Named { "workspace-diagnostics", StatusElement.WorkspaceDiagnostics },
+    Named { "selections", StatusElement.Selections },
+    Named { "primary-selection-length", StatusElement.PrimarySelectionLength },
+    Named { "position", StatusElement.Position },
+    Named { "separator", StatusElement.Separator },
+    Named { "position-percentage", StatusElement.PositionPercentage },
+    Named { "total-line-numbers", StatusElement.TotalLineNumbers },
+    Named { "spacer", StatusElement.Spacer },
+    Named { "version-control", StatusElement.VersionControl },
+    Named { "register", StatusElement.Register },
+    Named { "current-working-directory", StatusElement.CurrentWorkingDirectory },
+    Named { "code-action-hint", StatusElement.CodeActionHint },
 ];
-let STATUS_CODE_ACTION_HINT: u8 = 23;
-let STATUS_SEVERITIES: const u8[:][4] = ["error","warning","info","hint"];
+let STATUS_SEVERITIES: Named<i64>[4] = [Named { "error", 0 }, Named { "warning", 1 }, Named { "info", 2 }, Named { "hint", 3 }];
 
 struct StatusConfig {
     left: u8[..64] = [0,1,3,6,5],
@@ -253,8 +277,12 @@ struct InlineDiagnostics {
     max_diagnostics: i64 = 10,
 }
 
-let GUTTER_NAMES: const u8[:][5] = ["diagnostics","spacer","line-numbers","diff","code-action-hint"];
-let GUTTER_CODE_ACTION_HINT: u8 = 4;
+enum Gutter { Diagnostics, Spacer, LineNumbers, Diff, CodeActionHint }
+let GUTTERS: Named<Gutter>[5] = [
+    Named { "diagnostics", Gutter.Diagnostics }, Named { "spacer", Gutter.Spacer },
+    Named { "line-numbers", Gutter.LineNumbers }, Named { "diff", Gutter.Diff },
+    Named { "code-action-hint", Gutter.CodeActionHint },
+];
 let WHITESPACE_NAMES: const u8[:][6] = ["space","nbsp","nnbsp","tab","newline","tabpad"];
 
 struct AdaptiveTheme {
@@ -269,14 +297,18 @@ const AUTO_LANGUAGE = -2;
 const GOOSE_LANGUAGE = -3;
 const PICKER_LANGUAGE = -4; // Highlight spans from a preview worker.
 
+enum KeyboardProtocol { Auto, Disabled, Enabled }
+enum PopupBorder { None, All, Popup, Menu }
+enum Bufferline { Never, Multiple, Always }
+
 struct Options {
     layout: Layout = Layout {},
     ruler_language: i64 = -1,
     true_color: bool = false,
     undercurl: bool = false,
-    kitty_keyboard_protocol: i64 = 0,
-    popup_border: i64 = 0,
-    bufferline: i64 = 0,
+    kitty_keyboard_protocol: KeyboardProtocol = KeyboardProtocol.Auto,
+    popup_border: PopupBorder = PopupBorder.None,
+    bufferline: Bufferline = Bufferline.Never,
     adaptive: AdaptiveTheme = AdaptiveTheme {},
     tab_width: i64 = 4,
     scrolloff: i64 = 5,
@@ -287,9 +319,9 @@ struct Options {
     cursorline: bool = false,
     cursorcolumn: bool = false,
     color_modes: bool = false,
-    cursor_normal: i64 = BLOCK,
-    cursor_insert: i64 = BLOCK,
-    cursor_select: i64 = BLOCK,
+    cursor_normal: CursorShape = CursorShape.Block,
+    cursor_insert: CursorShape = CursorShape.Block,
+    cursor_select: CursorShape = CursorShape.Block,
     cursor_smear: bool = false,
     cursor_identity: i64 = 0,
     diagnostic_view: i64 = -1,

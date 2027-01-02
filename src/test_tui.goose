@@ -429,8 +429,8 @@ fn test_surface_styles() {
     tui::set_style(f.theme,"ui.bufferline.active",tui::Style { fg: 0xaabbcc, .. });
     tui::set_style(f.theme,"ui.text.info",tui::Style { bg: 0xbbccdd, .. });
     tui::begin_frame(f,80,10,"default");
-    let a = tui::bufferline(f,docs,0,2);
-    tui::draw_view(f,a,vp,"abc",[hx::point(0)],0,"a.txt","normal",false,true,opts);
+    let a = tui::bufferline(f,docs,0,tui::Bufferline.Always);
+    tui::draw_view(f,a,vp,"abc",[hx::point(0)],0,"a.txt",editor::Mode.Normal,false,true,opts);
     let tab = tui::cell_at(f,1,0).style;
     assert(tab.fg == 0xaabbcc && tab.bg == 0x99aabb);
     assert(tui::cell_at(f,40,0).style.fg == tui::RESET);
@@ -452,7 +452,7 @@ fn test_terminal() {
     for i in 3 {
         tui::begin_frame(f,8,3,"default");
         assert(tui::set_string(f,0,0,"a界é",8,f.base) == 4);
-        tui::set_cursor(f,1,0,tui::BAR);
+        tui::set_cursor(f,1,0,tui::CursorShape.Bar);
         tui::end_frame(f,out);
         if i == 0 {
             assert(find(out,"a界\x1b[1;4Hé") >= 0 && find(out,"\x1b[6 q") >= 0);
@@ -464,7 +464,7 @@ fn test_terminal() {
     for ch, i in ["aé界","aê界","a漢é","a界é"] {
         tui::begin_frame(f,8,3,"default");
         assert(tui::set_string(f,0,0,ch,8,f.base) == 4);
-        tui::set_cursor(f,1,0,tui::BAR);
+        tui::set_cursor(f,1,0,tui::CursorShape.Bar);
         if i == 1 { assert(f.cells == f.previous && f.glyphs != f.prev_glyphs); }
         tui::end_frame(f,out);
         assert(find(out,ch[1..4]) >= 0);
@@ -487,7 +487,7 @@ fn test_terminal() {
     tui::end_frame(f,out);
     assert(find(out," |") >= 0 && find(out,"a界") < 0);
     out.clear();
-    tui::set_cursor(f,3,1,tui::UNDERLINE);
+    tui::set_cursor(f,3,1,tui::CursorShape.Underline);
     tui::end_frame(f,out);
     assert(find(out,"\x1b[2;4H") >= 0 && find(out,"\x1b[4 q") >= 0);
     out.clear();
@@ -621,7 +621,7 @@ fn test_chrome() {
     assert(out == "●   2 ▍");
     assert(tui::cell_at(f,0,0).style.fg == tui::get_style(f.theme,"error").fg);
     out.clear();
-    tui::statusline(f,length,tui::rect(0,3,50,1),"hello.txt","insert",true,true,13,16,2,1,opts);
+    tui::statusline(f,length,tui::rect(0,3,50,1),"hello.txt",editor::Mode.Insert,true,true,13,16,2,1,opts);
     tui::snapshot(f,tui::rect(0,3,50,1),out);
     assert(starts_with(out," INS   hello.txt [+]") && ends_with(out," 2/2 sels  14:17 "));
     out.clear();
@@ -683,8 +683,8 @@ fn test_prompt_window() {
     tui::snapshot(f,tui::rect(0,3,11,1),out);
     assert(out == ":a    b↵c↵�");
     assert(f.cursor.x == 2);
-    tui::prompt(f,":","",0,"write",false,tui::UNDERLINE);
-    assert(f.cursor.x == 1 && f.cursor.kind == tui::UNDERLINE);
+    tui::prompt(f,":","",0,"write",false,tui::CursorShape.Underline);
+    assert(f.cursor.x == 1 && f.cursor.kind == tui::CursorShape.Underline);
     assert(tui::cell_at(f,1,3).glyph == 'w');
     assert(tui::cell_at(f,1,3).style == tui::themed(f,"ui.text.inactive"));
     tui::prompt(f,":","aि",1);
@@ -806,14 +806,14 @@ fn test_horizontal_clipping() {
     opts.tab_width = 4;
     tui::begin_frame(f,13,6,"default");
     tui::set_style(f.theme,"ui.virtual.ruler",tui::Style {});
-    tui::draw_view(f,f.bounds,vp,"abcdefghijkl\tmore\n",[hx::point(12)],0,"","normal",false,true,opts);
+    tui::draw_view(f,f.bounds,vp,"abcdefghijkl\tmore\n",[hx::point(12)],0,"",editor::Mode.Normal,false,true,opts);
     assert(vp.left == 0 && f.cursor.x == 12);
     assert(tui::cell_at(f,4,0).style.bg == tui::cell_at(f,3,0).style.bg);
     tui::snapshot(f,tui::rect(12,0,1,1),out);
     assert(out == "→" && tui::source_byte(f,12,0) == 12);
     opts.revision += 1;
     tui::begin_frame(f,13,6,"default");
-    tui::draw_view(f,f.bounds,vp,"abcdefghijkl界more\n",[hx::point(12)],0,"","normal",false,true,opts);
+    tui::draw_view(f,f.bounds,vp,"abcdefghijkl界more\n",[hx::point(12)],0,"",editor::Mode.Normal,false,true,opts);
     assert(vp.left == 0 && f.cursor.x == 12);
     assert(tui::source_byte(f,12,0) == 12 && tui::cell_at(f,12,0).style == tui::cell_at(f,12,2).style);
 
@@ -824,13 +824,13 @@ fn test_horizontal_clipping() {
     opts.indent_width = 4;
     opts.revision += 1;
     tui::begin_frame(f,13,7,"default");
-    tui::draw_view(f,f.bounds,vp,rows,[hx::point(0)],0,"","normal",false,true,opts);
+    tui::draw_view(f,f.bounds,vp,rows,[hx::point(0)],0,"",editor::Mode.Normal,false,true,opts);
     out.clear();
     tui::snapshot(f,tui::rect(0,1,13,3),out);
     assert(out == "│   →   →   →\n│···│···│····\n│···│···│···│");
     opts.soft_wrap = true;
     tui::begin_frame(f,13,8,"default");
-    tui::draw_view(f,f.bounds,vp,rows,[hx::point(0)],0,"","normal",false,true,opts);
+    tui::draw_view(f,f.bounds,vp,rows,[hx::point(0)],0,"",editor::Mode.Normal,false,true,opts);
     out.clear();
     tui::snapshot(f,tui::rect(0,1,13,1),out);
     assert(out == "│   →   →   →");
@@ -844,7 +844,7 @@ fn test_guides_and_split_resize() {
     var opts = tui::Options { scrolloff: 0, line_numbers: false, soft_wrap: true,
                               indent_guides: true, indent_width: 4, .. };
     tui::begin_frame(f,16,9,"default");
-    tui::draw_view(f,f.bounds,vp,source,[hx::point(0)],0,"a","normal",false,true,opts);
+    tui::draw_view(f,f.bounds,vp,source,[hx::point(0)],0,"a",editor::Mode.Normal,false,true,opts);
     tui::snapshot(f,f.bounds,out);
     assert(find(out,"│   abcde") == 0 && find(out,"│   ↪ ") >= 0);
     // Empty and whitespace-only rows inherit the last visible level.
@@ -867,18 +867,18 @@ fn test_guides_and_split_resize() {
     opts.scrolloff = 1;
     vp = tui::Viewport { width: 16, height: 8, .. };
     // A non-focused pane keeps its manual scroll offset until resized.
-    tui::draw_view(f,f.bounds,vp,lines,cursor,0,"a","normal",false,false,opts);
+    tui::draw_view(f,f.bounds,vp,lines,cursor,0,"a",editor::Mode.Normal,false,false,opts);
     assert(vp.top == 0);
-    tui::draw_view(f,tui::rect(0,0,16,5),vp,lines,cursor,0,"a","normal",false,false,opts);
+    tui::draw_view(f,tui::rect(0,0,16,5),vp,lines,cursor,0,"a",editor::Mode.Normal,false,false,opts);
     assert(vp.top == 4 && vp.height == 4);
     // Swapping into a wider inactive split preserves the offset even if
     // soft wrap becomes available. Closing a sibling refreshes every view.
     opts.soft_wrap = true;
     vp = tui::Viewport { top: 0, left: 3, refresh: tui::ViewRefresh.Preserve, width: 7, height: 4, .. };
-    tui::draw_view(f,tui::rect(0,0,16,5),vp,lines,cursor,0,"a","normal",false,false,opts);
+    tui::draw_view(f,tui::rect(0,0,16,5),vp,lines,cursor,0,"a",editor::Mode.Normal,false,false,opts);
     assert(vp.top == 0 && vp.left == 3 && vp.refresh == tui::ViewRefresh.Automatic);
     vp.refresh = tui::ViewRefresh.Ensure;
-    tui::draw_view(f,tui::rect(0,0,16,5),vp,lines,cursor,0,"a","normal",false,false,opts);
+    tui::draw_view(f,tui::rect(0,0,16,5),vp,lines,cursor,0,"a",editor::Mode.Normal,false,false,opts);
     assert(vp.top == 4 && vp.left == 0);
 }
 
@@ -894,9 +894,9 @@ fn test_document() {
     tui::hunk(f,1,1,"delete");
     tui::highlight(f,0,1,"keyword");
     tui::inlay(f,10,"abc ");
-    tui::draw_view(f,tui::screen(50,8),vp,text,ranges,0,"file.txt","normal",false,true,opts);
+    tui::draw_view(f,tui::screen(50,8),vp,text,ranges,0,"file.txt",editor::Mode.Normal,false,true,opts);
     assert(vp.gutter == 7 && vp.width == 43 && vp.height == 6);
-    assert(f.cursor.x == 11 && f.cursor.y == 0 && f.cursor.kind == tui::NO_CURSOR);
+    assert(f.cursor.x == 11 && f.cursor.y == 0 && f.cursor.kind == tui::CursorShape.Hidden);
     assert(tui::source_byte(f,12,0) == 2);
     assert(tui::source_byte(f,14,0) == 8);
     assert(tui::cell_at(f,7,0).style.bg == 0x540099);
@@ -909,24 +909,24 @@ fn test_document() {
     assert(find(out," NOR   file.txt") >= 0);
     assert(find(out,"1/2 sels  1:3") >= 0);
     tui::begin_frame(f,50,8,"default");
-    opts.cursor_insert = tui::BAR;
-    tui::draw_view(f,tui::screen(50,8),vp,text,ranges,1,"file.txt","insert",true,true,opts);
-    assert(f.cursor.x == 7 && f.cursor.y == 1 && f.cursor.kind == tui::BAR);
+    opts.cursor_insert = tui::CursorShape.Bar;
+    tui::draw_view(f,tui::screen(50,8),vp,text,ranges,1,"file.txt",editor::Mode.Insert,true,true,opts);
+    assert(f.cursor.x == 7 && f.cursor.y == 1 && f.cursor.kind == tui::CursorShape.Bar);
     assert(vp.cache.row == 1 && vp.cache.raw_column == 0);
     // Lexical colors do not know which brackets belong together.
     assert(tui::cell_at(f,12,1).style.bg == f.base.bg);
     tui::begin_frame(f,50,8,"default");
-    tui::draw_view(f,tui::screen(50,8),vp,text,ranges,1,"file.goose","insert",true,true,opts);
+    tui::draw_view(f,tui::screen(50,8),vp,text,ranges,1,"file.goose",editor::Mode.Insert,true,true,opts);
     assert(tui::cell_at(f,12,1).style.bg == f.base.bg);
     tui::begin_frame(f,8,2,"default");
-    tui::draw_view(f,tui::screen(8,2),vp,text,ranges,0,"","normal",false,true,opts);
+    tui::draw_view(f,tui::screen(8,2),vp,text,ranges,0,"",editor::Mode.Normal,false,true,opts);
     assert(vp.height == 0);
     tui::begin_frame(f,5,4,"default");
     ranges[0] = hx::point(8);
-    tui::draw_view(f,tui::screen(5,4),vp,text,ranges,0,"","normal",false,true,opts);
+    tui::draw_view(f,tui::screen(5,4),vp,text,ranges,0,"",editor::Mode.Normal,false,true,opts);
     assert(vp.gutter == 0 && f.cursor.x < 5 && vp.cache.row == 0 && vp.cache.raw_column == 4);
     tui::begin_frame(f,0,0,"default");
-    tui::draw_view(f,tui::screen(0,0),vp,text,ranges,0,"","normal",false,true,opts);
+    tui::draw_view(f,tui::screen(0,0),vp,text,ranges,0,"",editor::Mode.Normal,false,true,opts);
 }
 
 // Every cell of a row must have the styles of all layers that cover it.
@@ -953,9 +953,9 @@ fn test_random_layers() {
         }
         var selected = hx::range(rand_int(seed,text.len-1),rand_int(seed,text.len-1));
         selected = hx::range(hx::floor_grapheme(text,hx::lo(selected)),hx::floor_grapheme(text,hx::hi(selected)));
-        let paint = tui::document_paint(f,opts,"normal");
+        let paint = tui::document_paint(f,opts,editor::Mode.Normal);
         let base = f.background;
-        tui::draw_view(f,tui::screen(120,4),vp,text,[selected],0,"a.txt","normal",false,true,opts);
+        tui::draw_view(f,tui::screen(120,4),vp,text,[selected],0,"a.txt",editor::Mode.Normal,false,true,opts);
         let cursor = hx::cursor(text,selected,true);
         for x in vp.gutter..120 {
             let cell = tui::cell_at(f,x,0);
@@ -983,7 +983,7 @@ fn test_cursor_styles() {
     tui::begin_frame(f,48,9,"default");
     let custom = "'ui.cursorline.primary' = { bg = '#123456' }\n'ui.cursorline.secondary' = { bg = '#456789' }\n'ui.virtual.whitespace' = '#abcabc'";
     assert(tui::load_theme_source(f.theme,"cursor-test",custom));
-    tui::draw_view(f,f.bounds,vp,text,ranges,0,"","normal",false,true,opts);
+    tui::draw_view(f,f.bounds,vp,text,ranges,0,"",editor::Mode.Normal,false,true,opts);
     // The line reaches the left edge. Without an explicit cursorcolumn
     // style, primary and secondary columns inherit their line styles.
     assert(tui::cell_at(f,0,0).style.bg == 0x123456);
@@ -997,7 +997,7 @@ fn test_cursor_styles() {
     let wrapped = "0123456789abCDE\n123456789\n";
     let single = [hx::point(13)];
     tui::set_style(f.theme,"ui.cursorcolumn",tui::Style { bg: 0x012345, .. });
-    tui::draw_view(f,f.bounds,vp,wrapped,single,0,"","normal",false,true,opts);
+    tui::draw_view(f,f.bounds,vp,wrapped,single,0,"",editor::Mode.Normal,false,true,opts);
     assert(f.cursor.x == vp.gutter+3 && tui::cell_at(f,f.cursor.x,2).style.bg == 0x012345);
 
     // Equal columns on nonadjacent lines: a later secondary must patch
@@ -1009,7 +1009,7 @@ fn test_cursor_styles() {
     let tabbed = "a\t界x\n界xy\n  a\n\t  b\n";
     let many = [hx::point(1),hx::point(2),hx::point(5),hx::point(10),
                 hx::point(11),hx::point(15),hx::point(20)];
-    tui::draw_view(f,f.bounds,vp,tabbed,many,2,"","normal",false,true,opts);
+    tui::draw_view(f,f.bounds,vp,tabbed,many,2,"",editor::Mode.Normal,false,true,opts);
     for col in [1,2,3,4,6] { assert(tui::cell_at(f,vp.gutter+col,4).style.bg == 0x456789); }
 
     // Text overlays a cursorline's foreground. A tab still observes
@@ -1022,7 +1022,7 @@ fn test_cursor_styles() {
         tui::begin_frame(columns_frame,46,6,"default");
         tui::set_style(columns_frame.theme,"ui.cursorline.primary",tui::Style { fg: 0x223344, .. });
         tui::set_style(columns_frame.theme,"ui.cursorcolumn.primary",tui::Style { bg: 0x112233, add: tui::ITALIC, .. });
-        tui::draw_view(columns_frame,columns_frame.bounds,vp,"abc\n\tword\n",[hx::point(2)],0,"a.txt","normal",false,true,opts);
+        tui::draw_view(columns_frame,columns_frame.bounds,vp,"abc\n\tword\n",[hx::point(2)],0,"a.txt",editor::Mode.Normal,false,true,opts);
         assert(tui::cell_at(columns_frame,vp.gutter,0).style.fg == columns_frame.base.fg);
         assert(tui::cell_at(columns_frame,vp.gutter+1,1).style.bg == columns_frame.base.bg);
         assert(tui::cell_at(columns_frame,vp.gutter+2,1).style.bg == 0x112233);
@@ -1044,21 +1044,21 @@ fn test_selection_cursor_spans() {
     tui::begin_frame(f,48,9,"default");
     let theme = "'ui.selection'={bg='#112233'}\n'ui.selection.primary'={bg='#445566'}\n'ui.cursor.insert'={bg='#778899'}";
     assert(tui::load_theme_source(f.theme,"cursor-fallback",theme));
-    let paint = tui::document_paint(f,opts,"insert");
+    let paint = tui::document_paint(f,opts,editor::Mode.Insert);
     assert(paint.cursor.bg == 0x778899 && paint.primary_cursor.bg == 0x112233);
     tui::set_style(f.theme,"ui.cursor.primary",tui::Style {});
-    assert(tui::document_paint(f,opts,"insert").primary_cursor.bg == tui::INHERIT);
+    assert(tui::document_paint(f,opts,editor::Mode.Insert).primary_cursor.bg == tui::INHERIT);
     tui::set_style(f.theme,"ui.cursor.primary.insert",tui::Style { bg: 0xabcdef, .. });
-    assert(tui::document_paint(f,opts,"insert").primary_cursor.bg == 0xabcdef);
+    assert(tui::document_paint(f,opts,editor::Mode.Insert).primary_cursor.bg == 0xabcdef);
 
     // The leading grapheme is included in a backward insert selection
     // only when it spans more than one grapheme, regardless of byte width.
     let text = "é界";
     let end = text.len;
-    for kind in [tui::BAR,tui::UNDERLINE,tui::NO_CURSOR] {
+    for kind in [tui::CursorShape.Bar,tui::CursorShape.Underline,tui::CursorShape.Hidden] {
         opts.cursor_insert = kind;
         var index = 0;
-        let visible = tui::document_paint(f,opts,"insert");
+        let visible = tui::document_paint(f,opts,editor::Mode.Insert);
         assert(selected_bg(text,[hx::range(end,0)],0,index,0,true,true,visible) == 0x445566);
         assert(selected_bg(text,[hx::range(3,0)],0,index,0,true,true,visible) == tui::INHERIT);
         assert(selected_bg(text,[hx::range(0,end)],0,index,3,true,true,visible) == tui::INHERIT);
@@ -1096,7 +1096,7 @@ fn test_selection_window() {
         if step == 6 { opts.cursorcolumn = true; }
         if step == 7 { ranges[ranges.len-1] = hx::point(text.len-2); }
         tui::begin_frame(f,52,10,"default");
-        tui::draw_view(f,f.bounds,vp,text,ranges,primary,"","normal",false,true,opts);
+        tui::draw_view(f,f.bounds,vp,text,ranges,primary,"",editor::Mode.Normal,false,true,opts);
         assert(vp.top == 0 || step < 4);
         if step < 4 { assert(vp.top >= 1990); }
         if step < 6 { assert(f.render_bytes.len < 4096); }
@@ -1153,10 +1153,10 @@ fn test_cursor_column_cache() {
                 if step == 17 { tui::document_color(f,1,4,0.3,0.6,1.0,1.0); }
             }
             let focused = step != 22;
-            tui::draw_view(cached,cached.bounds,vp,text,ranges,primary,"","normal",false,focused,opts);
+            tui::draw_view(cached,cached.bounds,vp,text,ranges,primary,"",editor::Mode.Normal,false,focused,opts);
             var baseline = opts;
             baseline.revision = -1;
-            tui::draw_view(fresh,fresh.bounds,plain,text,ranges,primary,"","normal",false,focused,baseline);
+            tui::draw_view(fresh,fresh.bounds,plain,text,ranges,primary,"",editor::Mode.Normal,false,focused,baseline);
             assert(cached.cells == fresh.cells && cached.glyphs == fresh.glyphs);
             assert(cached.cursor == fresh.cursor && vp.left == plain.left && vp.top == plain.top);
             if tick == 1 { assert(cached.render_hits > hits); }
@@ -1259,7 +1259,7 @@ fn test_popup() {
     var f = tui::Frame {};
     var out: u8[>..] = [];
     tui::begin_frame(f,80,24,"default");
-    tui::set_cursor(f,10,4,tui::BAR);
+    tui::set_cursor(f,10,4,tui::CursorShape.Bar);
     tui::completion(f,"foo\tfn\nbar\tvar\nbaz\tfn",1,"# Type\nUses **bar** and `foo`");
     assert(tui::item_at(f,11,6) == 1);
     tui::snapshot(f,f.bounds,out);
@@ -1282,7 +1282,7 @@ fn test_popup() {
     tui::completion(f,styled_items,-1);
     assert(f.list_area.width == 14);
     out.clear();
-    tui::set_cursor(f,70,21,tui::BAR);
+    tui::set_cursor(f,70,21,tui::CursorShape.Bar);
     let a = tui::popup_area(f,100,10,false);
     assert(tui::bottom(a) == 21 && tui::right(a) <= 80);
     tui::hover(f,"cat\n- one\n- two\n[link](https://example.com)\n***\n```goose\nfn main()\n```");
@@ -1291,7 +1291,7 @@ fn test_popup() {
     assert(find(out,"link") >= 0 && find(out,"example.com") < 0);
     assert(find(out,"fn main()") >= 0);
     tui::begin_frame(f,40,14,"default");
-    tui::set_cursor(f,7,0,tui::BAR);
+    tui::set_cursor(f,7,0,tui::CursorShape.Bar);
     let room = tui::popup_area(f,120,26,false);
     assert(tui::bottom(room) == 14 && room.width == 38);
     assert(tui::popup_scroll(f,28,21,5) == 7 && f.popup_pages == 1);
@@ -1299,7 +1299,7 @@ fn test_popup() {
     assert(tui::popup_scroll(f,32,19,4) == 13 && f.popup_pages == 2);
     assert(tui::popup_scroll(f,32,19,f.popup_pages-1) == 9 && f.popup_pages == 1);
     let previous = tui::protocol.popup_border;
-    tui::protocol.popup_border = 1;
+    tui::protocol.popup_border = tui::PopupBorder.All;
     var text: u8[>..] = [];
     for i in 12 { format(text,i+1,". paragraph\n\n"); }
     tui::hover(f,text);
@@ -1309,7 +1309,7 @@ fn test_popup() {
     assert(f.popup_rows.len == 24);
     tui::protocol.popup_border = previous;
     tui::begin_frame(f,70,14,"default");
-    tui::set_cursor(f,52,10,tui::BAR);
+    tui::set_cursor(f,52,10,tui::CursorShape.Bar);
     tui::shell_popup(f,"  a\tb\n**literal**\n$HOME",0);
     out.clear();
     tui::snapshot(f,f.popup_area,out);
@@ -1319,12 +1319,12 @@ fn test_popup() {
     assert(find(out,"shell") < 0 && find(out,"$HOME") >= 0);
     for y,i in [10,9,9] {
         tui::begin_frame(f,70,14,"default");
-        tui::set_cursor(f,15+i,y,tui::BAR);
+        tui::set_cursor(f,15+i,y,tui::CursorShape.Bar);
         tui::shell_popup(f,"  a\tb\n**literal**\n$HOME",0);
         assert(f.popup_area.x == (if i == 0 { 2 } else { 16 }));
     }
     tui::begin_frame(f,30,9,"default");
-    tui::set_cursor(f,15,0,tui::BAR);
+    tui::set_cursor(f,15,0,tui::CursorShape.Bar);
     tui::shell_popup(f,"one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine",3);
     out.clear();
     tui::snapshot(f,f.popup_area,out);
@@ -1433,14 +1433,14 @@ fn test_highlighting() {
     let text: const u8[:] = "fn main() {\n  let value = 42; /* hello\n  comment */\n}\n";
     var ranges = [hx::point(2)];
     tui::begin_frame(f,50,5,"default");
-    tui::draw_view(f,tui::screen(50,5),vp,text,ranges,0,"sample.rs","normal",false,true,opts);
+    tui::draw_view(f,tui::screen(50,5),vp,text,ranges,0,"sample.rs",editor::Mode.Normal,false,true,opts);
     assert(tui::cell_at(f,0,0).style.fg == tui::get_style(f.theme,"keyword").fg);
     assert(tui::cell_at(f,3,0).style.fg == tui::get_style(f.theme,"function").fg);
     assert(tui::cell_at(f,14,1).style.fg == tui::get_style(f.theme,"constant.numeric").fg);
     assert(tui::cell_at(f,5,2).style.fg == tui::get_style(f.theme,"comment").fg);
     ranges[0] = hx::point(text.len);
     tui::begin_frame(f,50,5,"default");
-    tui::draw_view(f,tui::screen(50,5),vp,text,ranges,0,"sample.rs","normal",false,true,opts);
+    tui::draw_view(f,tui::screen(50,5),vp,text,ranges,0,"sample.rs",editor::Mode.Normal,false,true,opts);
     assert(vp.top == 2 && tui::cell_at(f,5,0).style.fg == tui::get_style(f.theme,"comment").fg);
 }
 
@@ -1497,7 +1497,7 @@ fn test_language_rulers() {
         editor::language_options(opts,language,data);
         var view = tui::Viewport {};
         tui::begin_frame(f,280,6,"default");
-        tui::draw_view(f,f.bounds,view,"text",primary,0,"a","normal",false,true,opts);
+        tui::draw_view(f,f.bounds,view,"text",primary,0,"a",editor::Mode.Normal,false,true,opts);
         let style = tui::patch(f.background,tui::get_style(f.theme,"ui.virtual.ruler"));
         assert((tui::cell_at(f,15,2).style == style) == (pass == 0));
         assert((tui::cell_at(f,256,2).style == style) == (pass == 0));
@@ -1543,7 +1543,7 @@ fn test_large_indicator() {
         let marker = if i == 1 || i == 2 { local[..] } else { global[..] };
         assert(tui::marker_width(opts,0) == marker.len);
         tui::begin_frame(f,128,6,"default");
-        tui::draw_view(f,f.bounds,view,text,primary,0,"a","normal",false,true,opts);
+        tui::draw_view(f,f.bounds,view,text,primary,0,"a",editor::Mode.Normal,false,true,opts);
         out.clear();
         tui::snapshot(f,tui::rect(0,1,128,1),out);
         assert(starts_with(out,marker) && find(out,"tail") == marker.len);
@@ -1583,7 +1583,7 @@ fn test_large_layout() {
         tui::begin_frame(f,140,6,"default");
         var view = tui::Viewport {};
         let primary = [hx::point(0)];
-        tui::draw_view(f,f.bounds,view,"First\nSecond",primary,0,"a","normal",false,true,opts);
+        tui::draw_view(f,f.bounds,view,"First\nSecond",primary,0,"a",editor::Mode.Normal,false,true,opts);
         out.clear();
         tui::snapshot(f,tui::rect(0,0,140,1),out);
         assert(find(out,"First") == 73);
@@ -1639,7 +1639,7 @@ fn test_selection_length() {
         opts.revision = if i < 2 { 83000+i } else { -1 };
         let r = if i%2 == 0 { hx::range(0,4) } else { hx::range(4,0) };
         tui::begin_frame(f,50,5,"default");
-        tui::draw_view(f,f.bounds,vp,sample,[r],0,"","normal",false,true,opts);
+        tui::draw_view(f,f.bounds,vp,sample,[r],0,"",editor::Mode.Normal,false,true,opts);
         out.clear();
         tui::snapshot(f,tui::rect(0,4,50,1),out);
         if i == 1 { assert(starts_with(out," 4 chars  4 chars ")); }
@@ -1667,19 +1667,19 @@ fn test_status_config() {
     assert(out == "[\"mode\", \"file-base-name\", \"separator\", \"version-control\"]");
     out.clear();
     tui::begin_frame(f,90,3,"default");
-    tui::statusline(f,length,tui::rect(0,0,90,1),"src/lib.rs","normal",false,true,2,4,1,0,opts,6,"猫a");
+    tui::statusline(f,length,tui::rect(0,0,90,1),"src/lib.rs",editor::Mode.Normal,false,true,2,4,1,0,opts,6,"猫a");
     tui::snapshot(f,tui::rect(0,0,90,1),out);
     assert(starts_with(out," NORMAL  lib.rs ╎main"));
     assert(find(out,"2 chars") > 30 && ends_with(out," CRLF  rust  UTF-16 50%"));
     out.clear();
-    tui::statusline(f,length,tui::rect(0,1,35,1),"src/lib.rs","normal",false,false,2,4,1,0,opts,6,"猫a");
+    tui::statusline(f,length,tui::rect(0,1,35,1),"src/lib.rs",editor::Mode.Normal,false,false,2,4,1,0,opts,6,"猫a");
     tui::snapshot(f,tui::rect(0,1,35,1),out);
     assert(find(out,"2 chars") < 0 && find(out,"NORMAL") < 0 && ends_with(out," UTF-16 50%"));
     out.clear();
     assert(tui::view_option(opts,data,tui::Setting.StatuslineLeft,tui::Access.Set,"['file-modification-indicator','version-control','spacer','spinner']",out));
     opts.encoding = "utf-16le";
     opts.spinner_ms = 80;
-    tui::statusline(f,length,tui::rect(0,2,90,1),"src/lib.rs","normal",true,true,2,4,1,0,opts,6,"猫a");
+    tui::statusline(f,length,tui::rect(0,2,90,1),"src/lib.rs",editor::Mode.Normal,true,true,2,4,1,0,opts,6,"猫a");
     tui::snapshot(f,tui::rect(0,2,90,1),out);
     assert(starts_with(out,"[+]main ⣽") && ends_with(out," UTF-16LE 50%"));
 
@@ -1690,13 +1690,13 @@ fn test_status_config() {
     tui::begin_frame(f,90,3,"default");
     tui::diagnostic(f,0,0,1,1);
     tui::diagnostic_counts(f,[416,32,8,2]);
-    tui::statusline(f,length,tui::rect(0,0,90,1),"a","normal",false,true,0,0,1,0,opts);
+    tui::statusline(f,length,tui::rect(0,0,90,1),"a",editor::Mode.Normal,false,true,0,0,1,0,opts);
     tui::snapshot(f,tui::rect(0,0,90,1),out);
     assert(starts_with(out,"● 32 ● 416 "));
     out.clear();
     tui::begin_frame(f,90,3,"default");
     tui::diagnostic(f,0,0,1,2);
-    tui::statusline(f,length,tui::rect(0,0,90,1),"b","normal",false,false,0,0,1,0,opts);
+    tui::statusline(f,length,tui::rect(0,0,90,1),"b",editor::Mode.Normal,false,false,0,0,1,0,opts);
     tui::snapshot(f,tui::rect(0,0,90,1),out);
     assert(starts_with(out,"● 1    "));
 }
@@ -1747,7 +1747,7 @@ fn test_long_lines() {
         let pos = at+offset;
         let selection: hx::Range[1] = [hx::range(pos,pos)];
         tui::begin_frame(f,80,8,"default");
-        tui::draw_view(f,f.bounds,view,text,selection,0,"giant.goose","normal",false,true,opts);
+        tui::draw_view(f,f.bounds,view,text,selection,0,"giant.goose",editor::Mode.Normal,false,true,opts);
         assert(view.cache.horizontal.byte > 0 && view.cache.end == at+5);
         assert(view.cache.visual_column == hx::visual_col(text,pos,4));
         assert(view.cache.raw_column == hx::raw_col(text,pos));
@@ -1926,7 +1926,7 @@ fn test_diagnostic_delay() {
     for pass in 4 {
         tui::begin_frame(f,70,12,"default");
         tui::diagnostic(f,0,0,1,2,"warning");
-        tui::draw_view(f,f.bounds,view,text,primary,0,"a","normal",false,true,opts);
+        tui::draw_view(f,f.bounds,view,text,primary,0,"a",editor::Mode.Normal,false,true,opts);
         out.clear();
         tui::snapshot(f,f.bounds,out);
         assert(f.render_hits == (pass+1)/2);
@@ -1958,10 +1958,10 @@ fn test_split_diagnostic_delay() {
         opts.diagnostic_pause = pass == 3;
         opts.diagnostic_view = 10;
         tui::diagnostic(f,0,0,1,2,"left report");
-        tui::draw_view(f,tui::rect(0,0,62,8),left,text,primary,0,"a","normal",false,false,opts);
+        tui::draw_view(f,tui::rect(0,0,62,8),left,text,primary,0,"a",editor::Mode.Normal,false,false,opts);
         opts.diagnostic_view = 20;
         tui::diagnostic(f,0,0,1,2,"right report");
-        tui::draw_view(f,tui::rect(63,0,63,8),right,text,primary,0,"a","normal",false,true,opts);
+        tui::draw_view(f,tui::rect(63,0,63,8),right,text,primary,0,"a",editor::Mode.Normal,false,true,opts);
         // A replayed inactive pane must also contribute its own deadline.
         if pass == 1 { assert(f.render_hits == 2); }
         assert(f.diagnostic_tick == (if pass < 2 { first } else if pass == 2 { second } else { -1 }));
@@ -1993,7 +1993,7 @@ fn test_annotated_motion() {
     tui::diagnostic(f,0,0,1,1,"first");
     tui::diagnostic(f,2,4,5,2,"second\ncontinued");
     tui::diagnostic(f,3,6,7,1,"last");
-    tui::draw_view(f,f.bounds,vp,text,[hx::point(0)],0,"a","normal",false,true,opts);
+    tui::draw_view(f,f.bounds,vp,text,[hx::point(0)],0,"a",editor::Mode.Normal,false,true,opts);
     assert(tui::has_annotations(vp,opts));
     for byte,i in bytes {
         var top = vp;
@@ -2037,12 +2037,12 @@ fn test_annotated_splits() {
         opts.follow_cursor = false;
         tui::diagnostic(f,0,0,1,1,"first");
         tui::inlay(f,1,if pass < 2 { "label:" } else { "x" });
-        tui::draw_view(f,tui::rect(0,0,39,8),left,text,primary,0,"a","normal",false,false,opts);
+        tui::draw_view(f,tui::rect(0,0,39,8),left,text,primary,0,"a",editor::Mode.Normal,false,false,opts);
         opts.diagnostic_view = 2;
         opts.follow_cursor = true;
         tui::diagnostic(f,1,5,6,1,"second\ncontinued");
         tui::inlay(f,2,"type");
-        tui::draw_view(f,tui::rect(40,0,40,8),right,text,primary,0,"a","normal",false,true,opts);
+        tui::draw_view(f,tui::rect(40,0,40,8),right,text,primary,0,"a",editor::Mode.Normal,false,true,opts);
         if pass == 1 { assert(f.render_hits == 2); }
         // The panes share a revision but have different hints and reports.
         // Batched drag and release events resolve without a fresh frame.
@@ -2092,7 +2092,7 @@ fn test_jump_labels() {
     // Both inline hints and labels exist at byte 3. The label replaces
     // the original grapheme, after all ordinary hints at that byte.
     tui::inlay(f,3,"+");
-    tui::draw_view(f,f.bounds,vp,text,[hx::range(3,14)],0,"","normal",false,true,opts);
+    tui::draw_view(f,f.bounds,vp,text,[hx::range(3,14)],0,"",editor::Mode.Normal,false,true,opts);
     tui::snapshot(f,tui::rect(0,0,17,1),out);
     assert(out == "os +甲甲 甲乙 end");
     assert(tui::cell_at(f,4,0).style.fg == 0xaaffdd);
@@ -2114,7 +2114,7 @@ fn test_jump_labels() {
     for pass in 2 {
         tui::begin_frame(f,12,6,"default");
         if pass == 0 { tui::jump_labels(f,wide,[hx::range(3,9)],['q']); }
-        tui::draw_view(f,f.bounds,vp,wide,[hx::point(14)],0,"","normal",false,true,opts);
+        tui::draw_view(f,f.bounds,vp,wide,[hx::point(14)],0,"",editor::Mode.Normal,false,true,opts);
         assert(f.cursor.y == pass);
         if pass == 0 {
             out.clear();
@@ -2143,7 +2143,7 @@ fn test_inline_hints() {
     tui::inlay(f,4,"Ty",tui::INHERIT,1);
     tui::inlay(f,4,"arg:",tui::INHERIT,2);
     tui::inlay(f,4,"etc");
-    tui::draw_view(f,f.bounds,view,text,primary,0,"","normal",false,true,opts);
+    tui::draw_view(f,f.bounds,view,text,primary,0,"",editor::Mode.Normal,false,true,opts);
     tui::snapshot(f,tui::rect(0,0,16,1),out);
     assert(out == "abcd Tyarg:etcEF");
     assert(tui::cell_at(f,5,0).style.fg == 0x00eeff);
@@ -2155,7 +2155,7 @@ fn test_inline_hints() {
     assert(tui::viewport_line(text,view,opts,0,14) == 4);
     tui::begin_frame(f,36,7,"default");
     tui::inlay(f,4,"first\nsecond");
-    tui::draw_view(f,f.bounds,view,text,primary,0,"","normal",false,true,opts);
+    tui::draw_view(f,f.bounds,view,text,primary,0,"",editor::Mode.Normal,false,true,opts);
     assert(f.cursor.x == 6 && f.cursor.y == 1);
     assert(tui::viewport_line(text,view,opts,1,0) == 4);
     assert(tui::viewport_line(text,view,opts,2,0) == 7);
@@ -2163,7 +2163,7 @@ fn test_inline_hints() {
     opts.max_wrap = 0;
     tui::begin_frame(f,11,7,"default");
     tui::inlay(f,4,"12345678901234567890");
-    tui::draw_view(f,f.bounds,view,text,primary,0,"","normal",false,true,opts);
+    tui::draw_view(f,f.bounds,view,text,primary,0,"",editor::Mode.Normal,false,true,opts);
     assert(f.cursor.x == 6 && f.cursor.y == 2);
     assert(tui::virtual_row(f,4,1) && !tui::virtual_row(f,4,2));
     assert(tui::source_byte(f,4,0) == 3 && tui::source_byte(f,4,2) == 4);
@@ -2188,7 +2188,7 @@ fn test_inline_hints() {
     opts.revision += 1;
     tui::begin_frame(f,11,7,"default");
     tui::inlay(f,2,label);
-    tui::draw_view(f,f.bounds,view,lines,[hx::point(2)],0,"","normal",false,true,opts);
+    tui::draw_view(f,f.bounds,view,lines,[hx::point(2)],0,"",editor::Mode.Normal,false,true,opts);
     assert(f.cursor.x == 7 && f.cursor.y == 3);
     assert(tui::viewport_line(lines,view,opts,1) == 1);
     assert(tui::scroll_boundary(lines,view,opts,1,true) == 2);
@@ -2204,7 +2204,7 @@ fn test_inline_hints() {
     opts.follow_cursor = false;
     tui::begin_frame(f,11,7,"default");
     tui::inlay(f,2,label);
-    tui::draw_view(f,f.bounds,view,lines,[hx::point(4)],0,"","normal",false,true,opts);
+    tui::draw_view(f,f.bounds,view,lines,[hx::point(4)],0,"",editor::Mode.Normal,false,true,opts);
     assert(f.cursor.x == 0 && f.cursor.y == 0);
     assert(tui::source_byte(f,0,0) == 4 && tui::source_byte(f,0,4) == 12);
 
@@ -2217,7 +2217,7 @@ fn test_inline_hints() {
     tui::begin_frame(f,11,8,"default");
     tui::inlay(f,2,label);
     tui::diagnostic(f,0,0,1,1,"a");
-    tui::draw_view(f,f.bounds,view,lines,[hx::point(2)],0,"","normal",false,true,opts);
+    tui::draw_view(f,f.bounds,view,lines,[hx::point(2)],0,"",editor::Mode.Normal,false,true,opts);
     let note = tui::visual_offset(lines,view,opts,1);
     assert(note.byte == 1 && note.virtual_offset == 1);
     let leading = tui::visual_offset(lines,view,opts,2);
@@ -2385,7 +2385,7 @@ fn test_inline_diagnostics() {
         tui::begin_frame(f,11,8,"default");
         tui::inlay(f,10,"■");
         tui::diagnostic(f,0,10,11,2,"!");
-        tui::draw_view(f,f.bounds,view,text,primary,0,"a","normal",false,true,opts);
+        tui::draw_view(f,f.bounds,view,text,primary,0,"a",editor::Mode.Normal,false,true,opts);
         let source_y = if wrapped { 1 } else { 0 };
         // The swatch fits at the physical right edge. Its source byte and
         // diagnostic anchor start on the next row after the wrap prefix.
@@ -2406,7 +2406,7 @@ fn test_inline_diagnostics() {
     tui::diagnostic(f,0,1,2,2,"warning");
     tui::diagnostic(f,0,1,2,1,"failure");
     tui::diagnostic(f,1,12,13,1,"below");
-    tui::draw_view(f,f.bounds,view,text,primary,0,"a","normal",false,true,opts);
+    tui::draw_view(f,f.bounds,view,text,primary,0,"a",editor::Mode.Normal,false,true,opts);
     tui::snapshot(f,f.bounds,out);
     assert(find(out,"lower  hint") >= 0);
     assert(find(out,"├─") >= 0 && find(out,"└─") >= 0);
@@ -2417,7 +2417,7 @@ fn test_inline_diagnostics() {
     opts.diagnostics.min_diagnostic_width = 11;
     tui::diagnostic(f,0,9,10,1,"branch");
     tui::diagnostic(f,0,10,11,2,"second");
-    tui::draw_view(f,f.bounds,view,text,primary,0,"a","normal",false,true,opts);
+    tui::draw_view(f,f.bounds,view,text,primary,0,"a",editor::Mode.Normal,false,true,opts);
     tui::snapshot(f,f.bounds,out);
     assert(find(out,"┌──┴┘") >= 0 && find(out,"branch") >= 0 && find(out,"second") >= 0);
     for row in 1..4 {
@@ -2430,7 +2430,7 @@ fn test_inline_diagnostics() {
     opts.diagnostics.other_lines = 2;
     tui::begin_frame(f,18,5,"default");
     tui::diagnostic(f,0,1,2,1,"first\nsecond\nthird\nfourth\nfifth\nlast");
-    tui::draw_view(f,f.bounds,view,text,primary,0,"a","insert",false,true,opts);
+    tui::draw_view(f,f.bounds,view,text,primary,0,"a",editor::Mode.Insert,false,true,opts);
     assert(f.cursor.x == 0 && f.cursor.y == 3 && tui::cell_at(f,0,3).glyph == 'Z');
     assert(tui::source_byte(f,5,0) == 1);
     for row in 3 { assert(tui::virtual_row(f,0,row)); }
@@ -2440,7 +2440,7 @@ fn test_inline_diagnostics() {
         tui::begin_frame(f,45,9,"default");
         tui::diagnostic(f,0,4,5,1,"界\nlong detail\nseveral lines");
         tui::diagnostic(f,0,9,10,3,"a rather long end-of-line message");
-        tui::draw_view(f,tui::rect(2,0,width,9),view,text,primary,0,"a","insert",false,true,opts);
+        tui::draw_view(f,tui::rect(2,0,width,9),view,text,primary,0,"a",editor::Mode.Insert,false,true,opts);
         assert(tui::cell_at(f,3+width,1).glyph == ' ');
     }
 }
@@ -2474,7 +2474,7 @@ fn test_display_options() {
     tui::begin_frame(f,50,12,"default");
     tui::diagnostic(f,0,1,2,2);
     tui::hunk(f,0,1,"add");
-    tui::draw_view(f,f.bounds,view,text,primary,0,"a","normal",false,true,opts);
+    tui::draw_view(f,f.bounds,view,text,primary,0,"a",editor::Mode.Normal,false,true,opts);
     out.clear();
     tui::snapshot(f,f.bounds,out);
     assert(find(out,"▍●⋮a→··b ⍽␣c$") == 0);
@@ -2485,7 +2485,7 @@ fn test_display_options() {
     for marker in ["界","́"] {
         assert(tui::view_option(opts,layout,tui::Setting.IndentGuidesCharacter,tui::Access.Set,marker,out));
         tui::begin_frame(f,50,12,"default");
-        tui::draw_view(f,f.bounds,view,text,primary,0,"a","normal",false,true,opts);
+        tui::draw_view(f,f.bounds,view,text,primary,0,"a",editor::Mode.Normal,false,true,opts);
         if marker == "界" {
             assert(tui::cell_at(f,7,1).width == 2 && tui::cell_at(f,8,1).width == 0);
         } else {
@@ -2499,7 +2499,7 @@ fn test_display_options() {
     opts.soft_wrap = true;
     opts.text_width = 12;
     tui::begin_frame(f,50,12,"default");
-    tui::draw_view(f,f.bounds,view,"0123456789abcdefgh",primary,0,"a","normal",false,true,opts);
+    tui::draw_view(f,f.bounds,view,"0123456789abcdefgh",primary,0,"a",editor::Mode.Normal,false,true,opts);
     out.clear();
     tui::snapshot(f,f.bounds,out);
     assert(find(out,"0123456789ab") == 0 && find(out,"→cdefgh") > 0);
@@ -2619,7 +2619,7 @@ fn test_wrap_indentation() {
     var vp = tui::Viewport {};
     let cursor = [hx::point(0)];
     tui::begin_frame(f,20,10,"default");
-    tui::draw_view(f,f.bounds,vp,text,cursor,0,"a","normal",false,true,opts);
+    tui::draw_view(f,f.bounds,vp,text,cursor,0,"a",editor::Mode.Normal,false,true,opts);
     var out: u8[>..] = [];
     tui::snapshot(f,tui::rect(vp.gutter,1,vp.width,1),out);
     assert(starts_with(out,"    >"));
@@ -2729,7 +2729,7 @@ fn test_disjoint_views() {
     var view = tui::Viewport {};
     var first = [hx::point(2)];
     tui::begin_frame(frame,90,16,"default");
-    tui::draw_view(frame,frame.bounds,view,text,first,0,"min.goose","normal",false,true,opts);
+    tui::draw_view(frame,frame.bounds,view,text,first,0,"min.goose",editor::Mode.Normal,false,true,opts);
     assert(frame.native_cache.entries[0].left == 0);
     assert(frame.native_cache.spans.len < 16000);
     for i in 6 {
@@ -2738,11 +2738,11 @@ fn test_disjoint_views() {
     }
     let initial = frame.native_cache.clock;
     tui::begin_frame(frame,90,16,"default");
-    tui::draw_view(frame,frame.bounds,view,text,first,0,"min.goose","normal",false,true,opts);
+    tui::draw_view(frame,frame.bounds,view,text,first,0,"min.goose",editor::Mode.Normal,false,true,opts);
     assert(frame.native_cache.clock == initial+1);
     first[0] = hx::point(19802);
     tui::begin_frame(frame,90,16,"default");
-    tui::draw_view(frame,frame.bounds,view,text,first,0,"min.goose","normal",false,true,opts);
+    tui::draw_view(frame,frame.bounds,view,text,first,0,"min.goose",editor::Mode.Normal,false,true,opts);
     assert(frame.native_cache.entries[1].left > 0);
     for i in 6 {
         assert(tui::source_byte(frame,frame.cursor.x,i) == hx::line_pos(text,i,1500)+19802);
@@ -2760,7 +2760,7 @@ fn test_disjoint_views() {
             opts.revision = 1700+i;
             let x = i%2*48;
             let y = i/2*9;
-            tui::draw_view(frame,tui::rect(x,y,47,9),panes[i],doc,first,0,"x.goose","normal",false,i==3,opts);
+            tui::draw_view(frame,tui::rect(x,y,47,9),panes[i],doc,first,0,"x.goose",editor::Mode.Normal,false,i==3,opts);
             assert(tui::cell_at(frame,x+3,y).glyph == doc[3]);
             assert(tui::cell_at(frame,x,y).style != frame.base);
         }
@@ -2895,7 +2895,7 @@ fn test_protocol() {
     assert(find(out,"\x1b[?2031l") >= 0 && find(out,"\x1b[<u") >= 0);
     assert(find(out,"\x1b]11;rgb:0/f06B/AAAA\x1b\\") >= 0);
     assert(!tui::protocol.active && tui::active_theme(theme) == theme);
-    for keyboard in [1,2] {
+    for keyboard in [tui::KeyboardProtocol.Disabled,tui::KeyboardProtocol.Enabled] {
         out.clear();
         tui::enter(out,false,keyboard);
         assert(find(out,"\x1b[?u") < 0 && find(out,"\x1b[?1000h") < 0);
@@ -2907,11 +2907,11 @@ fn test_protocol() {
         assert(tui::protocol.synchronized_output);
         tui::update_protocol(out,0x896745);
         assert(find(out,"\x1b]11;#896745\x1b\\") >= 0);
-        assert((find(out,"\x1b[>5u") >= 0) == (keyboard == 2));
+        assert((find(out,"\x1b[>5u") >= 0) == (keyboard == tui::KeyboardProtocol.Enabled));
         out.clear();
         tui::leave(out);
         assert(find(out,"\x1b]111\x1b\\") >= 0 && find(out,"\x1b[?1000l") < 0);
-        assert((find(out,"\x1b[<u") >= 0) == (keyboard == 2));
+        assert((find(out,"\x1b[<u") >= 0) == (keyboard == tui::KeyboardProtocol.Enabled));
     }
 }
 
@@ -2930,7 +2930,7 @@ fn test_lsp_popups() {
         let menu = mode == "all" || mode == "menu";
         assert(tui::popup_border() == popup && tui::menu_border() == menu);
         tui::begin_frame(f,90,25,"default");
-        tui::set_cursor(f,5,14,tui::BAR);
+        tui::set_cursor(f,5,14,tui::CursorShape.Bar);
         tui::signature_help(f,"fn hello(π: i32)\n\n**Example** here","rust",9,16,1,3);
         tui::snapshot(f,f.bounds,out);
         assert(find(out,"fn hello(π: i32)") >= 0);
@@ -2944,7 +2944,7 @@ fn test_lsp_popups() {
         assert(tui::cell_at(f,x+6,y).style.bg != tui::get_style(f.theme,"ui.selection").bg);
         out.clear();
         tui::begin_frame(f,90,25,"default");
-        tui::set_cursor(f,3,2,tui::BAR);
+        tui::set_cursor(f,3,2,tui::CursorShape.Bar);
         tui::hover(f,"**Hello** world");
         tui::snapshot(f,f.bounds,out);
         assert(!f.popup_scrollable && tui::inside(f.popup_area,3,3));
@@ -2953,14 +2953,14 @@ fn test_lsp_popups() {
         assert(find(out,"Hover") < 0);
         out.clear();
         tui::begin_frame(f,90,25,"default");
-        tui::set_cursor(f,3,2,tui::BAR);
+        tui::set_cursor(f,3,2,tui::CursorShape.Bar);
         tui::hover(f,"Another response",0,"analyzer",1,2);
         tui::snapshot(f,f.bounds,out);
         assert(find(out,"[2/2] analyzer") >= 0 && find(out,"Another response") >= 0);
         assert(find(out,"────────────────") >= 0);
         out.clear();
         tui::begin_frame(f,90,25,"default");
-        tui::set_cursor(f,3,2,tui::BAR);
+        tui::set_cursor(f,3,2,tui::CursorShape.Bar);
         tui::text_popup(f,"▸ Locals\nfoo: text = **literal**\nbar = 42",tui::PopupKind.Variables);
         tui::snapshot(f,f.bounds,out);
         assert(find(out,"▸ Locals") >= 0 && find(out,"foo: text = **literal**") >= 0);
@@ -2971,14 +2971,14 @@ fn test_lsp_popups() {
         assert(scope == tui::patch(tui::themed(f,"ui.popup"),tui::get_style(f.theme,"ui.linenr.selected")));
         out.clear();
         tui::begin_frame(f,90,25,"default");
-        tui::set_cursor(f,5,3,tui::BAR);
+        tui::set_cursor(f,5,3,tui::CursorShape.Bar);
         tui::text_popup(f,"error parsing pattern 0",tui::PopupKind.InvalidRegex);
         tui::snapshot(f,f.bounds,out);
         assert(find(out,"error parsing pattern 0") >= 0 && find(out,"Invalid regex") < 0);
         assert(f.popup_area.x == 5 && f.popup_area.y == 4 && f.popup_area.height == (if popup { 3 } else { 1 }));
         out.clear();
         tui::begin_frame(f,90,25,"default");
-        tui::set_cursor(f,3,2,tui::BAR);
+        tui::set_cursor(f,3,2,tui::CursorShape.Bar);
         tui::completion(f,"one\ntwo",0,"**hello**");
         assert(tui::area(f.popup_area) == 0 && !f.popup_scrollable);
         assert(tui::item_at(f,4,if menu { 4 } else { 3 }) == 0);
@@ -2990,12 +2990,12 @@ fn test_lsp_popups() {
         assert(find(out,"hello") >= 0 && find(out,"two") >= 0 && find(out,"calculate") < 0);
         out.clear();
         tui::begin_frame(f,90,25,"default");
-        tui::set_cursor(f,15,2,tui::BAR);
+        tui::set_cursor(f,15,2,tui::CursorShape.Bar);
         tui::completion(f,"one\ntwo",1);
         assert(first == f.list_area.x && f.cursor.x == 15);
         // Away from the edge the signature fits above the menu.
         tui::begin_frame(f,90,25,"default");
-        tui::set_cursor(f,3,12,tui::BAR);
+        tui::set_cursor(f,3,12,tui::CursorShape.Bar);
         tui::completion(f,"one\ntwo",1);
         tui::signature_help(f,"calculate(a, b)","");
         assert(f.popup_attached && !tui::intersects(f.popup_area,f.completion_area));
@@ -3006,19 +3006,19 @@ fn test_lsp_popups() {
     assert(tui::view_option(opts,layout,tui::Setting.PopupBorder,tui::Access.Set,"none",out));
     tui::terminal_options(opts);
     tui::begin_frame(f,30,10,"default");
-    tui::set_cursor(f,0,0,tui::BAR);
+    tui::set_cursor(f,0,0,tui::CursorShape.Bar);
     tui::signature_help(f,"f()\n\none\ntwo\nthree\nfour\nfive\nsix\nseven","",0,1,0,1,999);
     tui::snapshot(f,f.bounds,out);
     assert(find(out,"f()") < 0 && find(out,"seven") >= 0 && f.popup_scrollable);
     assert(tui::inside(f.popup_area,0,1) && f.popup_pages == 1);
     tui::begin_frame(f,30,10,"default");
-    tui::set_cursor(f,2,1,tui::BAR);
+    tui::set_cursor(f,2,1,tui::CursorShape.Bar);
     tui::hover(f,"one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine",1);
     assert(f.popup_scrollable && tui::inside(f.popup_area,2,2) && f.popup_pages == 1);
     // Hover measures at least ten columns even when the visible paragraph
     // only has six. Preserve the measured height and reflow at six.
     tui::begin_frame(f,10,12,"default");
-    tui::set_cursor(f,7,0,tui::BAR);
+    tui::set_cursor(f,7,0,tui::CursorShape.Bar);
     tui::hover(f,"a short example of text over two lines");
     assert(f.popup_area == tui::rect(0,1,8,6) && !f.popup_scrollable);
     out.clear();
@@ -3027,7 +3027,7 @@ fn test_lsp_popups() {
     // With just two rows below the cursor the signature's padding fills
     // the card. Only the scrollbar remains visible.
     tui::begin_frame(f,24,8,"default");
-    tui::set_cursor(f,7,5,tui::BAR);
+    tui::set_cursor(f,7,5,tui::CursorShape.Bar);
     tui::signature_help(f,"fn name(x: i32)\n\nDocumentation","rust");
     assert(f.popup_area.y == 6 && f.popup_area.height == 2 && f.popup_scrollable);
     out.clear();
@@ -3039,7 +3039,7 @@ fn test_signature_layout() {
     var f = tui::Frame {};
     let words = "f(x: i32)\n\nOverlapping counterexample. Reading std values is an important thing to regularly measure; underlying buffers are dynamic.";
     tui::begin_frame(f,52,22,"default");
-    tui::set_cursor(f,7,11,tui::BAR);
+    tui::set_cursor(f,7,11,tui::CursorShape.Bar);
     tui::signature_help(f,words,"rust");
     // The fork sizes this card from the widest wrapped row, 46 columns.
     assert(f.popup_area == tui::rect(2,4,48,7));
@@ -3047,7 +3047,7 @@ fn test_signature_layout() {
     let completion = "**Other** documentation";
     for pass in 3 {
         tui::begin_frame(f,90,25,"default");
-        tui::set_cursor(f,7,12,tui::BAR);
+        tui::set_cursor(f,7,12,tui::CursorShape.Bar);
         tui::completion(f,"one\ntwo",0,completion);
         tui::signature_help(f,tabbed,"rust",if pass == 2 { -1 } else { 5 },11);
         assert(f.popup_source == completion);
@@ -3145,7 +3145,7 @@ fn test_completion_preview() {
     var out: u8[>..] = [];
     tui::begin_frame(f,40,9,"default");
     tui::highlight_style(f,5,6,tui::Style { bg: 0x123456, .. });
-    tui::draw_completion_view(f,tui::screen(40,9),vp,text,ranges,1,"","insert",true,true,opts,
+    tui::draw_completion_view(f,tui::screen(40,9),vp,text,ranges,1,"",editor::Mode.Insert,true,true,opts,
                               edits,"println");
     assert(vp == original && ranges[1].head == 10);
     assert(tui::cell_at(f,0,1).style.bg == 0x123456);
@@ -3156,12 +3156,12 @@ fn test_completion_preview() {
     tui::begin_frame(f,40,9,"default");
     let snippet = [svc::Edit { start: 0, end: 4, a: 0, b: 8 }];
     let active = [hx::range(6,7)];
-    tui::draw_completion_view(f,tui::screen(40,9),vp,text,ranges[..1],0,"","insert",true,true,
+    tui::draw_completion_view(f,tui::screen(40,9),vp,text,ranges[..1],0,"",editor::Mode.Insert,true,true,
                               opts,snippet,"fn\nfoo()",active,0);
     assert(f.cursor.x == 3 && f.cursor.y == 1 && tui::source_byte(f,0,2) == 5);
     tui::begin_frame(f,40,9,"default");
     let stale = [svc::Edit { start: 9, end: 88, a: 0, b: 6 }];
-    tui::draw_completion_view(f,tui::screen(40,9),vp,text,ranges,1,"","insert",true,true,opts,
+    tui::draw_completion_view(f,tui::screen(40,9),vp,text,ranges,1,"",editor::Mode.Insert,true,true,opts,
                               stale,"stale!");
     out.clear();
     tui::snapshot(f,f.bounds,out);
@@ -3194,7 +3194,7 @@ fn test_preview_revisions() {
             expected.append(label);
             expected.append(text[second+2..]);
             tui::begin_frame(f,50,12,"default");
-            tui::draw_completion_view(f,f.bounds,vp,text,ranges,1,"a","insert",true,true,opts,edits,label);
+            tui::draw_completion_view(f,f.bounds,vp,text,ranges,1,"a",editor::Mode.Insert,true,true,opts,edits,label);
             assert((last == f.provisional_snapshot) == (i == 1 || i == 4));
             last = f.provisional_snapshot;
             assert(f.provisional_text == expected);
@@ -3324,7 +3324,7 @@ fn test_modal_select() {
     }
     assert(f.menu_source == choices && f.menu_items.len == 13 && f.menu_columns.len == 1);
     tui::begin_frame(f,96,24,"default");
-    tui::set_cursor(f,15,2,tui::BLOCK);
+    tui::set_cursor(f,15,2,tui::CursorShape.Block);
     let _ = tui::menu(f,"Apply changes\nExtract function",1);
     assert(f.list_count == 2 && f.list_area == tui::rect(15,3,18,2));
     assert(tui::item_at(f,16,4) == 1 && tui::cell_at(f,16,4).glyph == 'E');
@@ -3350,8 +3350,8 @@ fn test_completion_pages() {
             for selected in [-1,0,1,total-1,total-2,3,7,8,2,1,0] {
                 tui::begin_frame(full,93,height,"default");
                 tui::begin_frame(page,93,height,"default");
-                tui::set_cursor(full,5,1,tui::BLOCK);
-                tui::set_cursor(page,5,1,tui::BLOCK);
+                tui::set_cursor(full,5,1,tui::CursorShape.Block);
+                tui::set_cursor(page,5,1,tui::CursorShape.Block);
                 let first,end = tui::menu_page(page,total,selected);
                 let visible = items[offsets[first]..offsets[end]-1];
                 tui::completion(full,items[..offsets[total]-1],selected,"help",styles[..total],[25,10],rev);
@@ -3376,7 +3376,7 @@ fn test_menu_metrics() {
     // Moving the cursor should only reformat the ten displayed entries.
     for selected in [0,2499,2498,1] {
         tui::begin_frame(f,92,24,"default");
-        tui::set_cursor(f,5,0,tui::BLOCK);
+        tui::set_cursor(f,5,0,tui::CursorShape.Block);
         tui::completion(f,items,selected,"",[],[26,10],100);
         assert(f.list_count == 2500 && f.list_area.width == 40 && f.list_area.height == 10);
         assert(f.menu_source.len == 0 && f.menu_revision == 100);
@@ -3387,7 +3387,7 @@ fn test_menu_metrics() {
     // A replacement from the server invalidates the original offsets.
     // Completion items with no reported kind retain an empty second cell.
     tui::begin_frame(f,92,24,"default");
-    tui::set_cursor(f,5,0,tui::BLOCK);
+    tui::set_cursor(f,5,0,tui::CursorShape.Block);
     tui::completion(f,"foo\nfood",1,"",[],[0;2],101);
     assert(f.list_count == 2 && f.list_area.width == 7 && f.list_offset == 0);
     assert(tui::item_at(f,6,2) == 1 && tui::cell_at(f,9,2).glyph == 'd');
@@ -3489,7 +3489,7 @@ fn cache_scene(f: tui::Frame&, vp: tui::Viewport&, step: i64, tick: i64, fresh: 
     let defaults = tui::Options {};
     let other = if tick == 0 { "🚦" } else { "新しいテキスト" };
     tui::draw_view(f,tui::rect(0,0,38,14),left,other,[hx::point(0)],0,
-                   "side","normal",false,false,defaults);
+                   "side",editor::Mode.Normal,false,false,defaults);
     let text = if step < 8 { "alpha 界 beta\n\tbar()\nlast\n" }
                else { "alpha 界 BETA\n\tbar()\nlast\n" };
     var opts = tui::Options { diagnostic_view: 23, soft_wrap: true,
@@ -3507,12 +3507,12 @@ fn cache_scene(f: tui::Frame&, vp: tui::Viewport&, step: i64, tick: i64, fresh: 
     if step >= 16 { opts.cursor_smear = true; opts.cell_width = 10; opts.cell_height = 20; }
     if step >= 17 { opts.follow_cursor = false; vp.top = 1; }
     if step >= 18 { opts.code_action_hint = true; opts.gutters = [0,4,1,2,1,3]; }
-    if step >= 19 { opts.cursor_normal = tui::BAR; }
+    if step >= 19 { opts.cursor_normal = tui::CursorShape.Bar; }
     let ranges = [hx::point(0),hx::range(6,if step < 11 { 9 } else { 14 })];
     let path = if step == 13 { "file.txt" } else { "file.goose" };
     tui::draw_view(f,tui::rect(39,0,if step == 20 { 60 } else { 75 },14),
                    vp,text,ranges,if step >= 21 { 0 } else { 1 },path,
-                   if step == 22 { "insert" } else { "normal" },tick > 0,step != 23,opts);
+                   if step == 22 { editor::Mode.Insert } else { editor::Mode.Normal },tick > 0,step != 23,opts);
 }
 
 fn test_render_cache() {
@@ -3541,7 +3541,7 @@ fn test_render_cache() {
     for view in [0,1,2,3,4,5,6,7,0,8,0] {
         let opts = tui::Options { diagnostic_view: view, revision: 9999, .. };
         tui::begin_frame(cached,42,8,"default");
-        tui::draw_view(cached,cached.bounds,vp,"αβ",[hx::point(0)],0,"a","normal",false,true,opts);
+        tui::draw_view(cached,cached.bounds,vp,"αβ",[hx::point(0)],0,"a",editor::Mode.Normal,false,true,opts);
         assert(cached.render_entries.len <= 8);
         assert(cached.render_cells.len == cached.render_entries.len*42*7);
     }
@@ -3552,12 +3552,12 @@ fn test_render_cache() {
     for view in 10..14 {
         let opts = tui::Options { diagnostic_view: view, revision: 9999, .. };
         tui::begin_frame(cached,800,100,"default");
-        tui::draw_view(cached,cached.bounds,vp,"αβ",[hx::point(0)],0,"a","normal",false,true,opts);
+        tui::draw_view(cached,cached.bounds,vp,"αβ",[hx::point(0)],0,"a",editor::Mode.Normal,false,true,opts);
     }
     assert(cached.render_entries.len == 3);
     let oversize = tui::Options { diagnostic_view: 16, revision: 9999, .. };
     tui::begin_frame(cached,1300,210,"default");
-    tui::draw_view(cached,cached.bounds,vp,"αβ",[hx::point(0)],0,"a","normal",false,true,oversize);
+    tui::draw_view(cached,cached.bounds,vp,"αβ",[hx::point(0)],0,"a",editor::Mode.Normal,false,true,oversize);
     assert(cached.render_entries.len == 3);
     assert(bytes_of(cached.render_cells).len+cached.render_bytes.len <= 8*1024*1024);
 }

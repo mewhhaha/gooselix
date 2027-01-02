@@ -2,6 +2,7 @@
 // bytes so typed commands can subsequently modify the editor safely.
 namespace cmdline;
 import std;
+import stdx.named;
 import stdx.string_list;
 import core.command_line;
 import core.chars;
@@ -16,31 +17,49 @@ import view.editor;
 import view.register;
 import view.encoding;
 
-let VARIABLES: const u8[:][11] = [
-    "cursor_line", "cursor_column", "buffer_name", "file_path_absolute",
-    "line_ending", "current_working_directory", "workspace_directory",
-    "language", "selection", "selection_line_start", "selection_line_end",
+enum Variable {
+    CursorLine, CursorColumn, BufferName, FilePathAbsolute, LineEnding,
+    CurrentWorkingDirectory, WorkspaceDirectory, Language,
+    Selection, SelectionLineStart, SelectionLineEnd,
+}
+
+let VARIABLES: Named<Variable>[11] = [
+    Named { "cursor_line", Variable.CursorLine },
+    Named { "cursor_column", Variable.CursorColumn },
+    Named { "buffer_name", Variable.BufferName },
+    Named { "file_path_absolute", Variable.FilePathAbsolute },
+    Named { "line_ending", Variable.LineEnding },
+    Named { "current_working_directory", Variable.CurrentWorkingDirectory },
+    Named { "workspace_directory", Variable.WorkspaceDirectory },
+    Named { "language", Variable.Language },
+    Named { "selection", Variable.Selection },
+    Named { "selection_line_start", Variable.SelectionLineStart },
+    Named { "selection_line_end", Variable.SelectionLineEnd },
 ];
 
 fn expand_variable(e: const editor::Editor&, name: const u8[:], out: u8[>..]&, err: u8[>..]&) -> bool {
-    let r = e.ranges[e.primary];
-    if name == "cursor_line" { format(out,hx::line_number(editor::active_text(e),editor::cursor(e),e.docs[e.doc].revision) + 1); }
-    else if name == "cursor_column" { format(out,hx::raw_col(editor::active_text(e),editor::cursor(e),e.docs[e.doc].revision) + 1); }
-    else if name == "selection" { out.append(hx::fragment(editor::active_text(e),r)); }
-    else if name == "selection_line_start" || name == "selection_line_end" {
-        let a,b = hx::line_range(editor::active_text(e),r,e.docs[e.doc].revision);
-        format(out,if name == "selection_line_start" { a + 1 } else { b + 1 });
-    } else if name == "current_working_directory" { encoding::append_lossy(e.cwd,out); }
-    else if name == "workspace_directory" { encoding::append_lossy(e.root,out); }
-    else if name == "buffer_name" {
-        if e.docs[e.doc].path.len == 0 { out.append("[scratch]"); }
-        else { var short: u8[>..] = []; encoding::append_lossy(path::display(e.docs[e.doc].path,e.cwd,short),out); }
-    } else if name == "file_path_absolute" {
-        encoding::append_lossy(if e.docs[e.doc].path.len == 0 { e.cwd[..] } else { e.docs[e.doc].path[..] },out);
-    } else if name == "language" { out.append(syntax::language_name(e.docs[e.doc].language)); }
-    else if name == "line_ending" { out.append(editor::eol(e.docs[e.doc])); }
-    else { format(err,"unknown variable '",name,"'"); return false; }
-    return true;
+    let variable, known = VARIABLES.named(name);
+    if !known { format(err, "unknown variable '", name, "'"); return false; }
+    let doc .= e.docs[e.doc];
+    let text = editor::active_text(e);
+    let range = e.ranges[e.primary];
+    match variable {
+        CursorLine => format(out, hx::line_number(text, editor::cursor(e), doc.revision)+1),
+        CursorColumn => format(out, hx::raw_col(text, editor::cursor(e), doc.revision)+1),
+        BufferName => if doc.path.len == 0 { out.append("[scratch]"); } else {
+            var short: u8[>..] = [];
+            encoding::append_lossy(path::display(doc.path, e.cwd, short), out);
+        },
+        FilePathAbsolute => encoding::append_lossy(if doc.path.len == 0 { e.cwd[..] } else { doc.path[..] }, out),
+        LineEnding => out.append(editor::eol(doc)),
+        CurrentWorkingDirectory => encoding::append_lossy(e.cwd, out),
+        WorkspaceDirectory => encoding::append_lossy(e.root, out),
+        Language => out.append(syntax::language_name(doc.language)),
+        Selection => out.append(hx::fragment(text, range)),
+        SelectionLineStart => { let first, _ = hx::line_range(text, range, doc.revision); format(out, first+1); },
+        SelectionLineEnd => { let _, last = hx::line_range(text, range, doc.revision); format(out, last+1); },
+    }
+    true
 }
 
 fn expand_register(e: const editor::Editor&, name: const u8[:], out: u8[>..]&, err: u8[>..]&) -> bool {

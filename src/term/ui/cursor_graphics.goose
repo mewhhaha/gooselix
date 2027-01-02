@@ -20,7 +20,7 @@ struct CursorContext {
     bounds: Rect = Rect {},
     cell_width: i64 = 0,
     cell_height: i64 = 0,
-    kind: i64 = NO_CURSOR,
+    kind: CursorShape = CursorShape.Hidden,
     duration_ms: i64 = 120,
     frame_rate: i64 = 60,
     max_distance: i64 = 40,
@@ -72,16 +72,16 @@ fn color_rgb(color: i64) -> i64 {
     INHERIT
 }
 
-fn cursor_target(opts: const Options&, bounds: Rect, x: i64, y: i64, kind: i64,
+fn cursor_target(opts: const Options&, bounds: Rect, x: i64, y: i64, kind: CursorShape,
                  cells: i64, color: i64) -> CursorTarget {
     let w = opts.cell_width;
     let h = opts.cell_height;
     let rgb = color_rgb(color);
-    if !opts.cursor_smear || kind == NO_CURSOR || !inside(bounds,x,y) || rgb < 0 ||
+    if !opts.cursor_smear || kind == CursorShape.Hidden || !inside(bounds,x,y) || rgb < 0 ||
        w <= 0 || w > MAX_CELL_PIXELS || h <= 0 || h > MAX_CELL_PIXELS { return CursorTarget {}; }
     var pixels = rect(x*w,y*h,min(clamp(cells,1,16),right(bounds)-x)*w,h);
-    if kind == BAR { pixels.width = max(1,(w*15+50)/100); }
-    else if kind == UNDERLINE {
+    if kind == CursorShape.Bar { pixels.width = max(1,(w*15+50)/100); }
+    else if kind == CursorShape.Underline {
         pixels.height = max(1,(h+5)/10);
         pixels.y += h - pixels.height;
     }
