@@ -259,7 +259,7 @@ fn moved_line(doc: lsp::Document, line: i64, at: i64, first: i64, past: i64, mov
 struct Annotated { links: bool, colors: bool, inlays: bool, highlights: bool, diagnostics: bool }
 
 fn annotations_of(file: const u8[:]) -> Annotated {
-    let index = if links.len > 0 || colors.len > 0 || hints.items.len > 0 || highlight_windows.len > 0 {
+    let index = if link_cache.rows.len > 0 || colors.len > 0 || hints.items.len > 0 || highlight_windows.len > 0 {
         document_index(file)
     } else { -1 };
     Annotated { links: index >= 0 && ordered_links(index).len > 0, colors: has_colors(index), inlays: has_inlays(index),
@@ -280,7 +280,7 @@ fn move_annotations(file: const u8[:], old: const u8[:], t: const hx::Transactio
     if has.inlays { map_inlays(index, old, t); }
     if has.highlights { map_highlights(index, old, t, length); }
     if !has.diagnostics { return false; }
-    mapped_revision++;
+    arenas.mapped++;
     var count = 0;
     var mapping = hx::Mapping {};
     for entry in diagnostics.entries {

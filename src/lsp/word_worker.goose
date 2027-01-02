@@ -24,17 +24,20 @@ struct Worker {
     count: i64 = 0,
 }
 
-var workers: Worker[>..] = [];
+root struct Searchers {
+    workers: Worker[>..] = [],
+    invalid: bool = false,
+    sequence: i64 = 0,
+    pending: i64 = 0,
+    answer: u8[>..] = [],
+    found: Found[>..] = [],
+    exited: i64[>..] = [],
+}
+var pool = Searchers {};
 var responses = slice_pool<u8> {};
-var invalid = false;
-var sequence: i64 = 0;
-var pending: i64 = 0;
-var answer: u8[>..] = [];
 struct Found { raw: i64, a: i64, b: i64 }
-var found: Found[>..] = [];
-var exited: i64[>..] = [];
 
-fn active() -> bool { workers.len > 0 }
+fn active() -> bool { pool.workers.len > 0 }
 
 fn put_id(out: u8[>..]&, value: i64) {
     for i in 8 { out.push(((value >> (i*8)) & 255) as u8); }
@@ -91,7 +94,7 @@ fn run(socket: i64) {
             let label = word_index::label(item.slot);
             put_id(batch, item.score);
             put_id(batch, item.provider_score);
-            put_id(batch, word_index::occurrences[item.slot]);
+            put_id(batch, word_index::words.occurrences[item.slot]);
             batch.push(label.len as u8);
             batch.append(label);
         };
@@ -101,17 +104,17 @@ fn run(socket: i64) {
 }
 
 fn stop(wait: bool = false) {
-    for &worker in workers {
+    for &worker in pool.workers {
         let _ = unix::hx_close(worker.fd);
         svc_pool::release(responses, worker.data);
-        unix::retire_child(exited, worker.pid);
+        unix::retire_child(pool.exited, worker.pid);
     }
-    unix::reap_children(exited, wait || exited.len >= 8);
-    workers.clear();
-    invalid = false;
-    pending = 0;
-    answer.clear();
-    found.clear();
+    unix::reap_children(pool.exited, wait || pool.exited.len >= 8);
+    pool.workers.clear();
+    pool.invalid = false;
+    pool.pending = 0;
+    pool.answer.clear();
+    pool.found.clear();
 }
 
 // Dropping a change would leave a stale dictionary. Restart from the
@@ -119,7 +122,7 @@ fn stop(wait: bool = false) {
 // is too large for a packet. No waiting for a slow worker on input.
 fn discard() {
     stop();
-    invalid = true;
+    pool.invalid = true;
 }
 
 fn start<F>(count: i64 = 1) -> bool {
@@ -133,16 +136,16 @@ fn start<F>(count: i64 = 1) -> bool {
             if child < 0 { break; }
             if child == 0 {
                 let _ = unix::hx_worker_isolate(channel[0]);
-                word_index::partitions = total;
-                word_index::partition = part;
+                word_index::words.partitions = total;
+                word_index::words.partition = part;
                 F();
                 run(channel[0]);
                 unix::hx_writer_exit(0);
                 abort("word worker did not exit");
             }
-            workers.push(Worker { pid: child, fd: channel[0], .. });
+            pool.workers.push(Worker { pid: child, fd: channel[0], .. });
         }
-        if workers.len == total { return true; }
+        if pool.workers.len == total { return true; }
         stop();
         if total == 1 { break; }
     }
@@ -150,11 +153,11 @@ fn start<F>(count: i64 = 1) -> bool {
 }
 
 fn submit(packet: const u8[:]) -> bool {
-    pending = 0;
-    answer.clear();
-    found.clear();
+    pool.pending = 0;
+    pool.answer.clear();
+    pool.found.clear();
     if !active() { return false; }
-    for &worker in workers {
+    for &worker in pool.workers {
         if packet.len > MAX_PACKET || unix::hx_send(packet, worker.fd) != packet.len {
             discard();
             return false;
@@ -168,19 +171,19 @@ fn submit(packet: const u8[:]) -> bool {
 }
 
 fn cancel() {
-    if pending > 0 { let _ = submit("C"); }
+    if pool.pending > 0 { let _ = submit("C"); }
 }
 
 fn request(query: const u8[:], divisor: i64) -> bool {
     if query.len > MAX_PACKET-10 { cancel(); return false; }
-    sequence++;
+    pool.sequence++;
     var packet: u8[>..] = [];
     packet.push('Q');
-    put_id(packet, sequence);
+    put_id(packet, pool.sequence);
     packet.push(divisor as u8);
     packet.append(query);
     if !submit(packet) { return false; }
-    pending = sequence;
+    pool.pending = pool.sequence;
     true
 }
 
@@ -197,13 +200,13 @@ fn send_delta(old: const u8[:], fresh: const u8[:]) {
 }
 
 fn update(old: const u8[:], fresh: const u8[:], edits: const diff::Change[:] = []) {
-    if invalid { return; }
+    if pool.invalid { return; }
     if !active() { word_index::update(old, fresh, edits); return; }
     word_index::edited_windows(old, fresh, edits) { removed, inserted => send_delta(removed, inserted); };
 }
 
 fn adjust(text: const u8[:], delta: i64) {
-    if invalid { return; }
+    if pool.invalid { return; }
     if !active() { word_index::adjust(text, delta); }
     else if delta > 0 { send_delta("", text); }
     else { send_delta(text, ""); }
@@ -228,15 +231,15 @@ fn first(i: i64, a: Entry, j: i64, b: Entry) -> bool {
     if a.score != b.score { return a.score > b.score; }
     if a.raw != b.raw { return a.raw < b.raw; }
     if a.frequency != b.frequency { return a.frequency > b.frequency; }
-    word_index::alphabetic(svc_pool::view(responses, workers[i].data)[a.a..a.b],
-                           svc_pool::view(responses, workers[j].data)[b.a..b.b])
+    word_index::alphabetic(svc_pool::view(responses, pool.workers[i].data)[a.a..a.b],
+                           svc_pool::view(responses, pool.workers[j].data)[b.a..b.b])
 }
 
 fn merge() -> bool {
     var heads: Entry[4] = [Entry {0, 0, 0, 0, 0};4];
     for _ in word_index::PAGE {
         var next = -1;
-        for &worker, i in workers {
+        for &worker, i in pool.workers {
             if worker.offset == worker.data.len { continue; }
             if heads[i].b <= worker.offset {
                 let item, ok = front(worker);
@@ -246,11 +249,11 @@ fn merge() -> bool {
             if next < 0 || first(i, heads[i], next, heads[next]) { next = i; }
         }
         if next < 0 { break; }
-        let worker .= workers[next];
+        let worker .= pool.workers[next];
         let item = heads[next];
-        found.push(Found { item.raw, answer.len, answer.len+item.b-item.a });
-        answer.append(svc_pool::view(responses, worker.data)[item.a..item.b]);
-        answer.push(0);
+        pool.found.push(Found { item.raw, pool.answer.len, pool.answer.len+item.b-item.a });
+        pool.answer.append(svc_pool::view(responses, worker.data)[item.a..item.b]);
+        pool.answer.push(0);
         worker.offset = item.b;
         worker.count++;
     }
@@ -260,8 +263,8 @@ fn merge() -> bool {
 // The menu ranks each filter again and breaks ties by the order of the
 // provider, which sorts by its own score.
 fn provider_order(out: u8[>..]&) {
-    sort(found) { x, y => if x.raw != y.raw { x.raw < y.raw } else { x.a < y.a } };
-    for item in found { out.append(answer[item.a..item.b]); out.push(0); }
+    sort(pool.found) { x, y => if x.raw != y.raw { x.raw < y.raw } else { x.a < y.a } };
+    for item in pool.found { out.append(pool.answer[item.a..item.b]); out.push(0); }
 }
 
 // Bound every polling turn, including responses superseded by later requests.
@@ -272,7 +275,7 @@ fn drain(worker: Worker&) -> bool {
         let n = unix::hx_receive(packet[..], worker.fd);
         if n == -11 { break; }
         if n < 9 { return false; }
-        if pending == 0 || read_id(packet[..8]) != pending { continue; }
+        if pool.pending == 0 || read_id(packet[..8]) != pool.pending { continue; }
         if worker.ready || !svc_pool::reserve(responses, worker.data, worker.data.len+n-9, unix::document_limit()) {
             return false;
         }
@@ -283,15 +286,15 @@ fn drain(worker: Worker&) -> bool {
 }
 
 fn receive() -> bool {
-    unix::reap_children(exited);
+    unix::reap_children(pool.exited);
     if !active() { return false; }
-    var complete = pending > 0;
-    for &worker in workers {
+    var complete = pool.pending > 0;
+    for &worker in pool.workers {
         if !drain(worker) { discard(); return false; }
         if !worker.ready { complete = false; }
     }
     if !complete { return false; }
     if !merge() { discard(); return false; }
-    pending = 0;
+    pool.pending = 0;
     true
 }

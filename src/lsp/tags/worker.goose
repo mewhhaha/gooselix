@@ -8,10 +8,13 @@ import platform.worker;
 
 var tag_walk = walk::Walker {};
 var tag_patterns = glob::Set {};
-var tag_rules: walk::Rule[>..] = [];
+root struct TagSearch {
+    rules: walk::Rule[>..] = [],
+    retiring: RetiringScan[>..] = [],
+}
+var tag_search = TagSearch {};
 
 struct RetiringScan { pid: i64, deadline: i64 }
-var retiring_scans: RetiringScan[>..] = [];
 
 fn reset_tag_scan() {
     scan.running = false;
@@ -35,12 +38,12 @@ fn reset_tag_scan() {
     tag_walk.listing.clear();
     tag_walk.flattening = false;
     tag_walk.parent_pending = false;
-    tag_rules.clear();
+    tag_search.rules.clear();
     glob::restore(tag_patterns, glob::Mark { code: 0, intervals: 0, bytes: 0 });
 }
 
 fn begin_tag_walk(err: u8[>..]&) {
-    var rules = walk::Rules { patterns: tag_patterns, list: tag_rules, options: syntax_options };
+    var rules = walk::Rules { patterns: tag_patterns, list: tag_search.rules, options: syntax_options };
     scan.done = scan.workspace == buffer.path || !walk::begin(tag_walk, rules, scan.workspace, err);
     scan.running = true;
 }
@@ -66,7 +69,7 @@ fn advance_tag_walk(until: i64) -> bool {
         else {
             scan.files.clear();
             scan.pos = 0;
-            var rules = walk::Rules { patterns: tag_patterns, list: tag_rules, options: syntax_options };
+            var rules = walk::Rules { patterns: tag_patterns, list: tag_search.rules, options: syntax_options };
             scan.done = !walk::advance(tag_walk, rules, scan.files, min(until, clock_ns() + 1000000));
         }
     }
@@ -133,7 +136,7 @@ fn tag_worker_main(fd: i64, pattern: const u8[:]) {
 // children. Normal keyboard input never waits for this cleanup.
 fn reap_tags(wait: bool) {
     var keep = 0;
-    for job in retiring_scans {
+    for job in tag_search.retiring {
         while unix::wait_child(job.pid, false) == -11 {
             if clock_ns() >= job.deadline {
                 let _ = unix::hx_stop(job.pid, 1);
@@ -141,20 +144,20 @@ fn reap_tags(wait: bool) {
                 break;
             }
             if !wait {
-                retiring_scans[keep] = job;
+                tag_search.retiring[keep] = job;
                 keep++;
                 break;
             }
             sleep_ms(2);
         }
     }
-    retiring_scans.pop_n(retiring_scans.len - keep);
+    tag_search.retiring.pop_n(tag_search.retiring.len - keep);
 }
 
 fn release_tag_worker() {
     if tag_channel.fd >= 0 { let _ = unix::hx_close(tag_channel.fd); }
     if tag_channel.pid > 0 {
-        retiring_scans.push(RetiringScan { tag_channel.pid, clock_ns() + 8000000000 });
+        tag_search.retiring.push(RetiringScan { tag_channel.pid, clock_ns() + 8000000000 });
     }
     tag_channel.pid = -1;
     tag_channel.fd = -1;

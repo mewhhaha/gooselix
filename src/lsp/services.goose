@@ -15,24 +15,24 @@ fn lsp_options(snippets: bool = true, include_declaration: bool = true, highligh
                display_messages: bool = true, display_progress: bool = false, hint_limit: i64 = 0) {
     // A running server keeps what it was told when it was initialized.
     lsp::snippets_enabled = snippets;
-    include_declarations = include_declaration;
-    if highlight != auto_highlight {
-        auto_highlight = highlight;
-        let at = view_cursor(foreground, focus_view);
+    preferences.declarations = include_declaration;
+    if highlight != preferences.highlights {
+        preferences.highlights = highlight;
+        let at = view_cursor(foreground, viewpoint.view);
         if highlight && at >= 0 { view_cursors[at].highlight = true; }
         if !highlight { clear_highlights(); }
     }
-    show_messages = display_messages;
-    show_progress = display_progress;
-    if inlay_limit != hint_limit {
-        inlay_limit = clamp(hint_limit, 0, 255);
+    preferences.messages = display_messages;
+    preferences.progress = display_progress;
+    if preferences.inlay_limit != hint_limit {
+        preferences.inlay_limit = clamp(hint_limit, 0, 255);
         reset_inlays();
     }
 }
 
 fn color_options(enabled: bool) {
-    if show_colors == enabled { return; }
-    show_colors = enabled;
+    if preferences.colors == enabled { return; }
+    preferences.colors = enabled;
     if !enabled { colors.clear(); }
     for c in connections { refresh_colors(c.client, c.wire); }
     event::request_redraw(redraw);
@@ -40,11 +40,11 @@ fn color_options(enabled: bool) {
 
 // lsp.enable decides if servers start. Those that run keep running.
 fn set_enabled(enable: bool, display_hints: bool = false) {
-    lsp_enabled = enable;
-    if inlay_hints == display_hints { return; }
-    inlay_hints = display_hints;
+    preferences.servers = enable;
+    if preferences.inlay_hints == display_hints { return; }
+    preferences.inlay_hints = display_hints;
     reset_inlays();
-    if !inlay_hints { inlay_windows.clear(); }
+    if !preferences.inlay_hints { inlay_windows.clear(); }
 }
 
 fn closed(file: const u8[:], revoke: bool = false) {
@@ -152,13 +152,13 @@ fn sync(file: const u8[:], given: const u8[:], language: const u8[:], cwd: const
         buffer.cwd.append(cwd);
         change_directory(foreground, cwd);
     }
-    let revoked = file == buffer.path && policy_changed(foreground, trusted, servers_allowed);
+    let revoked = file == buffer.path && policy_changed(foreground, trusted.files, trusted.servers);
     let switched = revoked || buffer.version == 0 || file != buffer.path || language != buffer.language ||
                      (foreground < 0 && file.len > 0) ||
                      (file.len == 0 && owner != scratch_owner());
     if switched && (word_document() < 0 || (file.len == 0 && owner < 0)) { stop_word_index(); publish_words(-1); }
     if !switched {
-        ensure_git(foreground, encoding_name, trusted);
+        ensure_git(foreground, encoding_name, trusted.files);
         if reconfiguring && foreground >= 0 { change_language(foreground, language, snapshot_text()); }
     }
     // An edit that leaves the text alone still counts for the servers.
@@ -187,7 +187,7 @@ fn sync(file: const u8[:], given: const u8[:], language: const u8[:], cwd: const
         }
         begin_transaction(true);
         let index = document_index(file);
-        let policy = policy_changed(index, trusted, servers_allowed);
+        let policy = policy_changed(index, trusted.files, trusted.servers);
         if policy { closed(file, true); } else { change_directory(index, cwd); }
     } else {
         if tracks_words(word_document()) { track_edit(word_document(), text); }
@@ -217,9 +217,9 @@ fn sync(file: const u8[:], given: const u8[:], language: const u8[:], cwd: const
             foreground = document_index(file);
             let fresh = foreground < 0;
             if fresh {
-                lsp::language_config(cwd, file, trusted, user);
+                lsp::language_config(cwd, file, trusted.files, user);
                 let scratch = scratch_index(owner);
-                foreground = new_document(file, cwd, language, user, buffer.version, trusted, servers_allowed, scratch);
+                foreground = new_document(file, cwd, language, user, buffer.version, trusted.files, trusted.servers, scratch);
                 if scratch >= 0 && !hx::same_text(stored(documents[scratch].text), text) {
                     track_words(scratch, stored(documents[scratch].text), text);
                 }
@@ -232,7 +232,7 @@ fn sync(file: const u8[:], given: const u8[:], language: const u8[:], cwd: const
                 }
             }
             documents[foreground].number = if number < 0 { buffer.version } else { number };
-            ensure_git(foreground, encoding_name, trusted);
+            ensure_git(foreground, encoding_name, trusted.files);
             if fresh { bind_document(foreground, user); restore_diagnostics(foreground, text); }
             else {
                 focus_providers(foreground);
@@ -244,7 +244,7 @@ fn sync(file: const u8[:], given: const u8[:], language: const u8[:], cwd: const
             documents[foreground].text = TextSpan {};
         } else if owner >= 0 {
             let existing = scratch_index(owner);
-            active_scratch = open_scratch(owner, language, cwd, trusted, buffer.version);
+            active_scratch = open_scratch(owner, language, cwd, trusted.files, buffer.version);
             let snapshot = documents[active_scratch].text;
             if existing >= 0 && !hx::same_text(stored(snapshot), text) { track_words(active_scratch, stored(snapshot), text); }
             release_bytes(snapshot);
@@ -273,10 +273,10 @@ fn sync(file: const u8[:], given: const u8[:], language: const u8[:], cwd: const
 // the decoded text itself is unchanged. Notify registered LSP watchers too.
 fn reload_git(file: const u8[:], encoding_name: const u8[:]) {
     if file.len == 0 { return; }
-    file_event(file, 2);
+    file_event(file, lsp::FileChange.Changed);
     let index = document_index(file);
     if index < 0 { return; }
-    ensure_git(index, encoding_name, if index == foreground { trusted } else { documents[index].git.trusted }, true);
+    ensure_git(index, encoding_name, if index == foreground { trusted.files } else { documents[index].git.trusted }, true);
 }
 
 fn stop() {
@@ -286,7 +286,7 @@ fn stop() {
     discard_notices();
     stop_git();
     view_cursors.clear();
-    hints_enabled = false;
+    preferences.action_hints = false;
     cancel_symbol_query();
     stop_tags();
     reap_tags(true);

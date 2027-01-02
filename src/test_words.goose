@@ -40,7 +40,7 @@ fn test_word_windows() {
         word_index::adjust(old, 1);
         assert(word_index::count("hello") == 1);
         word_index::update(old, fresh, [diff::Change {0, 4, 0, 1}]);
-        assert(word_index::distinct == 0);
+        assert(word_index::words.distinct == 0);
     }
 
     // Distant changes on the same long line should not cause a full scan.
@@ -68,7 +68,7 @@ fn test_word_windows() {
     assert(word_index::count("word") == 0 && word_index::count("世界語") == 16);
     assert(word_index::count("another") == 16384);
     word_index::adjust(fresh, -1);
-    assert(word_index::distinct == 0);
+    assert(word_index::words.distinct == 0);
 }
 
 // The index may already exist, or it may be built from the current
@@ -81,31 +81,31 @@ fn test_word_delay() {
     assert(word_delay::significant(text, "X", [diff::Change {0, text.len, 0, 1}]));
     text.append("x");
     assert(!word_delay::defer_change(3, "", text, [], 0));
-    assert(word_delay::deadline < 0);
+    assert(word_delay::waiting.deadline < 0);
     assert(word_delay::defer_change(1, "alpha shared", "bravo shared", [], 100));
-    assert(word_delay::deadline == 1100);
+    assert(word_delay::waiting.deadline == 1100);
     assert(word_delay::defer_change(1, "bravo shared", "charlie shared", [], 900));
-    assert(word_delay::deadline == 1900 && word_delay::windows.len == 1);
+    assert(word_delay::waiting.deadline == 1900 && word_delay::waiting.windows.len == 1);
     assert(word_delay::defer_change(2, "shared", "delta", [], 1500));
     assert(word_delay::defer_change(2, "delta", text, [], 2000));
-    assert(word_delay::deadline == 3000 && word_delay::windows.len == 2);
+    assert(word_delay::waiting.deadline == 3000 && word_delay::waiting.windows.len == 2);
     // Construct the latest view before reversing each document.
     word_index::adjust("charlie shared", 1);
     word_index::adjust(text, 1);
     word_delay::rewind(2);
     word_delay::rewind(1);
     assert(word_index::count("shared") == 2 && word_index::count("alpha") == 1);
-    assert(word_index::distinct == 2);
+    assert(word_index::words.distinct == 2);
     // Removing document 2 before the deadline cannot remove document 1.
     word_delay::publish(2) { id => id == 2 };
     word_index::adjust(text, -1);
     assert(!word_delay::contains(2) && word_delay::contains(1));
-    assert(word_index::count("shared") == 1 && word_delay::deadline == 3000);
+    assert(word_index::count("shared") == 1 && word_delay::waiting.deadline == 3000);
     word_delay::publish() { id => id == 1 };
     assert(word_index::count("alpha") == 0 && word_index::count("charlie") == 1);
-    assert(word_delay::deadline < 0 && word_delay::data.len == 0);
+    assert(word_delay::waiting.deadline < 0 && word_delay::waiting.data.len == 0);
     word_index::adjust("charlie shared", -1);
-    assert(word_index::distinct == 0);
+    assert(word_index::words.distinct == 0);
 
     // Check an overlapping change while another document is being edited.
     assert(word_delay::defer_change(-1, "abc", "abc abc", [], 0));
@@ -113,7 +113,7 @@ fn test_word_delay() {
     assert(word_delay::defer_change(-1, "abc abc", "new abc", [], 2));
     word_index::adjust("new abc", 1);
     word_delay::rewind(-1);
-    assert(word_index::count("abc") == 1 && word_index::distinct == 1);
+    assert(word_index::count("abc") == 1 && word_index::words.distinct == 1);
     word_delay::replay(-1);
     assert(word_index::count("abc") == 1 && word_index::count("new") == 1);
     word_index::adjust("new abc", -1);
@@ -123,17 +123,17 @@ fn test_word_delay() {
     assert(!word_delay::defer_change(5, "xyz", text, [], 3));
     word_index::adjust("abc", 1);
     word_delay::publish() { id => id == 5 };
-    assert(word_index::count("xyz") == 1 && word_index::distinct == 1);
+    assert(word_index::count("xyz") == 1 && word_index::words.distinct == 1);
     word_index::adjust("xyz", -1);
-    assert(word_index::distinct == 0 && word_delay::data.len == 0);
+    assert(word_index::words.distinct == 0 && word_delay::waiting.data.len == 0);
 }
 
 fn wait_for_words() {
     let end = clock_ns()+10000000000;
     while clock_ns() < end {
         if word_work::receive() { return; }
-        assert(word_work::pending > 0 && word_work::active());
-        let _ = unix::hx_poll(word_work::workers[0].fd, -1, 1, 2);
+        assert(word_work::pool.pending > 0 && word_work::active());
+        let _ = unix::hx_poll(word_work::pool.workers[0].fd, -1, 1, 2);
     }
     abort("word worker timeout");
 }
@@ -151,9 +151,9 @@ fn test_word_worker() {
     assert(started && word_work::active());
     assert(word_work::request("can", 3));
     wait_for_words();
-    assert(word_work::answer.len > word_work::MAX_PACKET);
+    assert(word_work::pool.answer.len > word_work::MAX_PACKET);
     var n = 0;
-    for label in split(word_work::answer, 0) {
+    for label in split(word_work::pool.answer, 0) {
         if label.len == 0 { continue; }
         assert(starts_with(label, "candidate"));
         n++;
@@ -165,15 +165,15 @@ fn test_word_worker() {
     for _ in 12 { assert(word_work::request("ca", 3)); }
     assert(word_work::request("rena", 2));
     wait_for_words();
-    assert(word_work::answer == "renamed\x00");
+    assert(word_work::pool.answer == "renamed\x00");
     assert(word_work::request("seco", 3));
     wait_for_words();
-    assert(word_work::answer.len == 0);
+    assert(word_work::pool.answer.len == 0);
     word_work::adjust(words, -1);
-    assert(word_work::invalid && !word_work::active());
+    assert(word_work::pool.invalid && !word_work::active());
     word_work::stop(true);
-    assert(word_work::exited.len == 0 && !word_work::invalid);
-    assert(word_index::distinct == 0);
+    assert(word_work::pool.exited.len == 0 && !word_work::pool.invalid);
+    assert(word_index::words.distinct == 0);
 }
 
 // Compare the bounded ranking to a full sort, including frequency and
@@ -187,7 +187,7 @@ fn test_word_ranking() {
         if i%7 == 0 { format(words, prefix, n, "Word "); }
     }
     word_index::adjust(words, 1);
-    assert(word_index::distinct == 4099);
+    assert(word_index::words.distinct == 4099);
     for query in ["can", "cand", "C", "CW", "cw", "β", "βc", "ab", "Word", "12", "none"] {
         for divisor in [2, 3] {
             var ranked: word_index::Candidate[>..] = [];
@@ -195,7 +195,7 @@ fn test_word_ranking() {
             var menu = fuzzy::Matcher {};
             fuzzy::parse(matcher, query, false, false);
             completion::prepare_filter(menu, query);
-            for count, i in word_index::occurrences {
+            for count, i in word_index::words.occurrences {
                 if count == 0 { continue; }
                 let word = word_index::label(i);
                 let raw = fuzzy::score(matcher, word);
@@ -227,7 +227,7 @@ fn check_page(q: const u8[:], divisor: i64) {
     assert(word_work::request(q, divisor));
     word_index::suggestions(q, divisor) { word => expected.append(word); expected.push(0); };
     wait_for_words();
-    assert(word_work::answer == expected);
+    assert(word_work::pool.answer == expected);
 }
 
 fn test_partitioned_words() {
@@ -244,7 +244,7 @@ fn test_partitioned_words() {
             word_index::clear();
             word_index::adjust(text, 1);
         };
-        assert(started && word_work::workers.len == total);
+        assert(started && word_work::pool.workers.len == total);
         for query in ["name", "naMe", "Nama", "N", "β", "nameβ", "n9s", "123", "missing"] {
             check_page(query, 2);
         }
@@ -259,15 +259,15 @@ fn test_partitioned_words() {
         word_index::adjust("nameExtra nameExtra", -1);
         check_page("nameEx", 3);
         // Retiring one partition makes the whole result unusable.
-        let _ = unix::hx_stop(word_work::workers[1].pid, 1);
+        let _ = unix::hx_stop(word_work::pool.workers[1].pid, 1);
         let deadline = clock_ns()+10000000000;
         while word_work::active() && clock_ns() < deadline {
             assert(!word_work::receive());
             if word_work::active() { sleep_ms(1); }
         }
-        assert(!word_work::active() && word_work::invalid && word_work::answer.len == 0);
+        assert(!word_work::active() && word_work::pool.invalid && word_work::pool.answer.len == 0);
         word_work::stop(true);
-        assert(word_work::exited.len == 0);
+        assert(word_work::pool.exited.len == 0);
     }
     word_index::clear();
 }
@@ -293,7 +293,7 @@ fn main() {
         out.clear();
         format(out, completion::word_edit(text, text.len).anchor);
         out.push(1);
-        for count, i in word_index::occurrences {
+        for count, i in word_index::words.occurrences {
             if count == 0 { continue; }
             let word = word_index::label(i);
             for _ in count { out.append(word); out.push(2); }
@@ -306,5 +306,5 @@ fn main() {
         write_stdout(out);
     }
     word_index::adjust(previous, -1);
-    assert(word_index::distinct == 0);
+    assert(word_index::words.distinct == 0);
 }

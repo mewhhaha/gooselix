@@ -1123,7 +1123,7 @@ fn test_incoming_transport() {
     rpc::frame(frames, message);
     rpc::frame(frames, tail);
     rpc::restore_input(c.wire, frames);
-    let revision = svc::report_revision;
+    let revision = svc::report_counts.revision;
     assert(!svc::next_frame(c, 0));
     let ticket = c.wire.decode_ticket;
     assert(ticket != 0 && svc::transport_timeout(40) == 0 && c.wire.consumed == 0);
@@ -1145,11 +1145,11 @@ fn test_incoming_transport() {
     rpc::frame(frames, raw);
     rpc::restore_input(c.wire, frames);
     assert(!svc::next_frame(c, 0) && c.wire.decode_ticket != ticket);
-    while svc::work.ticket != c.wire.decode_ticket {
+    while svc::staging.work.ticket != c.wire.decode_ticket {
         let _ = svc::next_frame(c, 0);
-        assert(c.wire.decode_ticket > 0 && c.wire.consumed == 0 && svc::report_revision == revision);
+        assert(c.wire.decode_ticket > 0 && c.wire.consumed == 0 && svc::report_counts.revision == revision);
     }
-    assert(svc::work.next > 0 && svc::diagnostic_records().entries.len == 0);
+    assert(svc::staging.work.next > 0 && svc::diagnostic_records().entries.len == 0);
     // Unversioned reports restart on the latest document. A UTF-16 offset
     // inside the newly shifted surrogate pair maps to the leading byte.
     var changed: u8[>..] = [];
@@ -1169,15 +1169,15 @@ fn test_incoming_transport() {
     format(message, prefix, "\"version\":", svc::buffer.version, ",\"diagnostics\":", items, "}}");
     rpc::frame(frames, message);
     rpc::restore_input(c.wire, frames);
-    let old = svc::report_revision;
+    let old = svc::report_counts.revision;
     assert(!svc::next_frame(c, 0));
-    while svc::work.ticket != c.wire.decode_ticket {
+    while svc::staging.work.ticket != c.wire.decode_ticket {
         let _ = svc::next_frame(c, 0);
         assert(c.wire.decode_ticket > 0);
     }
     svc::sync("/large.rs", text, "rust", "/");
     assert(!svc::next_frame(c, 0));
-    assert(c.wire.decode_ticket == 0 && svc::report_revision == old);
+    assert(c.wire.decode_ticket == 0 && svc::report_counts.revision == old);
 
     // Pull publication preserves resultId and the normal cancellation guard.
     let index = svc::foreground;
@@ -1262,9 +1262,9 @@ fn test_ready_reports() {
     report("a", "newer", "2");
     report("a", "");
     rpc::restore_input(c.wire, packet);
-    let initial = svc::report_revision;
+    let initial = svc::report_counts.revision;
     step();
-    assert(svc::report_revision == initial && c.wire.reports.remaining == 3);
+    assert(svc::report_counts.revision == initial && c.wire.reports.remaining == 3);
     step();
     assert(svc::reports.len == 1 && contains_report("/b", "other"));
     step();
@@ -1311,8 +1311,8 @@ fn test_ready_reports() {
     report("a", "last");
     report("a", "next batch");
     rpc::restore_input(c.wire, packet);
-    let before = svc::report_revision;
-    for _ in 63 { step(); assert(svc::report_revision == before); }
+    let before = svc::report_counts.revision;
+    for _ in 63 { step(); assert(svc::report_counts.revision == before); }
     step();
     assert(contains_report("/a", "last"));
     step();
@@ -1341,9 +1341,9 @@ fn test_ready_reports() {
     report("open", "obsolete", "", 65536);
     report("open", "latest", "");
     rpc::restore_input(c.wire, packet);
-    let start = svc::report_revision;
+    let start = svc::report_counts.revision;
     finish_large(c);
-    assert(svc::report_revision == start && svc::diagnostic_at(0) == "");
+    assert(svc::report_counts.revision == start && svc::diagnostic_at(0) == "");
     step();
     assert(svc::diagnostic_at(0) == "latest" && c.wire.consumed == c.wire.input.len);
     c.wire.handle = 0;
@@ -1488,15 +1488,15 @@ fn test_large_diagnostic_label() {
     var packet: u8[>..] = [];
     rpc::frame(packet, body);
     rpc::restore_input(c.wire, packet);
-    let version = svc::report_revision;
+    let version = svc::report_counts.revision;
     for part in [svc::LabelPart.Source, svc::LabelPart.Code, svc::LabelPart.Message] {
         for _ in 100 {
             let _ = svc::next_frame(c, 0);
-            assert(c.wire.decode_ticket > 0 && svc::report_revision == version);
+            assert(c.wire.decode_ticket > 0 && svc::report_counts.revision == version);
             if svc::staged_table.label.part == part { break; }
         }
         assert(svc::staged_table.label.part == part && svc::staged_table.label.pos == incoming::QUANTUM);
-        assert(svc::staged_table.rows.len == 0 && svc::work.counts[1] == 0);
+        assert(svc::staged_table.rows.len == 0 && svc::staging.work.counts[1] == 0);
         rpc::rewind_decode(c.wire);
         assert(svc::staged_table.label.part == svc::LabelPart.Start && svc::staged_table.data.len == 0);
     }
@@ -1504,17 +1504,17 @@ fn test_large_diagnostic_label() {
     // label. Its partial copy must not increment the warning total twice.
     for _ in 100 {
         let _ = svc::next_frame(c, 0);
-        assert(c.wire.decode_ticket > 0 && svc::report_revision == version);
-        if svc::work.ticket == c.wire.decode_ticket && svc::work.partial >= 0 { break; }
+        assert(c.wire.decode_ticket > 0 && svc::report_counts.revision == version);
+        if svc::staging.work.ticket == c.wire.decode_ticket && svc::staging.work.partial >= 0 { break; }
     }
-    assert(svc::work.partial >= 0 && svc::work.counts[1] == 1);
+    assert(svc::staging.work.partial >= 0 && svc::staging.work.counts[1] == 1);
     assert(svc::pending_diagnostics().entries.len == 0 && svc::staged_table.rows.len == 1);
-    assert(svc::pending_diagnostics().data.len == svc::work.partial + diagnostic::COPY_BYTES);
+    assert(svc::pending_diagnostics().data.len == svc::staging.work.partial + diagnostic::COPY_BYTES);
     rpc::rewind_decode(c.wire);
     // A canceled partially copied frame must not leak its wire allocation.
     for _ in 100 {
         let _ = svc::next_frame(c, 0);
-        assert(c.wire.decode_ticket > 0 && svc::report_revision == version);
+        assert(c.wire.decode_ticket > 0 && svc::report_counts.revision == version);
         if svc::staged_table.raw.len > 131072 { break; }
     }
     assert(svc::staged_table.raw.len > 131072 && svc::staged_table.raw.len < body.len);
@@ -1522,7 +1522,7 @@ fn test_large_diagnostic_label() {
     assert(svc::staged_table.raw.capacity == 0);
     assert_reusable(svc::report_bytes);
     finish_large(c);
-    assert(svc::report_revision == version + 1 && svc::diagnostic_at(0) == raw);
+    assert(svc::report_counts.revision == version + 1 && svc::diagnostic_at(0) == raw);
     let index = svc::report_for("/label.txt", c.client.id, "");
     assert(index >= 0 && svc::reports[index].counts[1] == 1);
     let table = svc::reports[index].table;
@@ -1574,22 +1574,22 @@ fn test_large_diagnostic_metadata() {
     queue("old", 3, false, false);
     finish_large(c);
     assert(svc::diagnostic_at(0) == "old");
-    let version = svc::report_revision;
+    let version = svc::report_counts.revision;
     queue("bad tag", 512, true, false);
     finish_large(c);
     queue("bad location", 3, false, true);
     finish_large(c);
-    assert(svc::report_revision == version && svc::diagnostic_at(0) == "old");
+    assert(svc::report_counts.revision == version && svc::diagnostic_at(0) == "old");
     queue("new", 99003, false, false);
     for pause in 3 {
         var reached = false;
         for _ in 3000 {
             let _ = svc::next_frame(c, 0);
-            assert(c.wire.decode_ticket > 0 && svc::report_revision == version);
-            if svc::work.ticket != c.wire.decode_ticket || !svc::work.metadata.started { continue; }
-            let scan = svc::work.metadata;
+            assert(c.wire.decode_ticket > 0 && svc::report_counts.revision == version);
+            if svc::staging.work.ticket != c.wire.decode_ticket || !svc::staging.work.metadata.started { continue; }
+            let scan = svc::staging.work.metadata;
             if (pause == 0 && scan.tag >= 0) || (pause == 1 && scan.tag < 0 && scan.note >= 0) ||
-               (pause == 2 && svc::work.partial >= 0) {
+               (pause == 2 && svc::staging.work.partial >= 0) {
                 reached = true;
                 break;
             }
@@ -1598,7 +1598,7 @@ fn test_large_diagnostic_metadata() {
         rpc::rewind_decode(c.wire);
     }
     finish_large(c);
-    assert(svc::report_revision == version + 1 && svc::diagnostic_at(0) == "new");
+    assert(svc::report_counts.revision == version + 1 && svc::diagnostic_at(0) == "new");
     let records .= svc::diagnostic_records();
     let row = records.entries[0];
     let tags = diagnostic::field(records, row.tags);
@@ -1649,16 +1649,16 @@ fn test_persistent_metadata_replay() {
     queue(false, false);
     finish_large(c);
     svc::sync(file, "new row\nabc xyz\n", "rust", "/");
-    let version = svc::report_revision;
+    let version = svc::report_counts.revision;
     queue(true, false);
     for phase in [report_values::Phase.Array, report_values::Phase.Keys,
                   report_values::Phase.Values, report_values::Phase.Text] {
         var reached = false;
         for _ in 3000 {
             let _ = svc::next_frame(c, 0);
-            assert(c.wire.decode_ticket > 0 && svc::report_revision == version);
-            if svc::comparison.ticket == c.wire.decode_ticket && svc::comparison.comparing >= 0 &&
-               report_values::walk.phase == phase {
+            assert(c.wire.decode_ticket > 0 && svc::report_counts.revision == version);
+            if svc::comparing.state.ticket == c.wire.decode_ticket && svc::comparing.state.comparing >= 0 &&
+               report_values::values.walk.phase == phase {
                 reached = true;
                 break;
             }
@@ -1667,7 +1667,7 @@ fn test_persistent_metadata_replay() {
         rpc::rewind_decode(c.wire);
     }
     finish_large(c);
-    assert(svc::report_revision == version + 1 && svc::diagnostic_at(8) == "compiler");
+    assert(svc::report_counts.revision == version + 1 && svc::diagnostic_at(8) == "compiler");
     assert(svc::diagnostic_at(0) == "" && svc::diagnostic_at(12) == "lint");
     queue(false, true);
     finish_large(c);
@@ -1718,16 +1718,16 @@ fn test_large_persistent_value() {
     finish_large(c);
     assert(svc::diagnostic_at(0) == expected && svc::diagnostic_at(4) == "lint");
     svc::sync(file, "new row\nabc xyz\n", "rust", "/");
-    let version = svc::report_revision;
+    let version = svc::report_counts.revision;
     // The aligned first item is identical including the array separator.
     // Abort and retry after comparing only a prefix of its raw bytes.
     queue(true, false, "changed");
     for _ in 300 {
         let _ = svc::next_frame(c, 0);
-        assert(c.wire.decode_ticket > 0 && svc::report_revision == version);
-        if svc::comparison.ticket == c.wire.decode_ticket && svc::comparison.checked > 0 { break; }
+        assert(c.wire.decode_ticket > 0 && svc::report_counts.revision == version);
+        if svc::comparing.state.ticket == c.wire.decode_ticket && svc::comparing.state.checked > 0 { break; }
     }
-    assert(svc::comparison.checked == incoming::QUANTUM);
+    assert(svc::comparing.state.checked == incoming::QUANTUM);
     rpc::rewind_decode(c.wire);
     finish_large(c);
     assert(svc::diagnostic_at(8) == expected && svc::diagnostic_at(4) == "changed");
@@ -1737,11 +1737,11 @@ fn test_large_persistent_value() {
     for _ in 300 {
         let _ = svc::next_frame(c, 0);
         assert(c.wire.decode_ticket > 0);
-        if svc::comparison.ticket == c.wire.decode_ticket && svc::comparison.reading &&
+        if svc::comparing.state.ticket == c.wire.decode_ticket && svc::comparing.state.reading &&
            incoming::prior.state.pos > incoming::QUANTUM { break; }
     }
     assert(incoming::prior.state.pos < message.len && incoming::prior.state.status == incoming::Result.Pending);
-    assert(svc::diagnostic_at(8) == expected && svc::report_revision == version + 1);
+    assert(svc::diagnostic_at(8) == expected && svc::report_counts.revision == version + 1);
     rpc::rewind_decode(c.wire);
     finish_large(c);
     assert(svc::diagnostic_at(0) == "" && svc::diagnostic_at(8) == expected && svc::diagnostic_at(4) == "changed");
@@ -1791,7 +1791,7 @@ fn diagnostic_source_case(line: const u8[:]) {
     for source in names {
         out.push(if svc::same_source(left, right, source) { '1' } else { '0' });
     }
-    for source in svc::compared_sources {
+    for source in svc::comparing.sources {
         out.push(if !source.changed && source.missing == 0 { '1' } else { '0' });
     }
     print(out);
@@ -1842,7 +1842,7 @@ fn test_persistent_batches() {
     }
     start_report(count, false, false);
     finish_large(c);
-    assert(svc::large_reports == 1 && svc::diagnostic_at(0) == "error0" && svc::diagnostic_at(4) == "lint0");
+    assert(svc::report_counts.large == 1 && svc::diagnostic_at(0) == "error0" && svc::diagnostic_at(4) == "lint0");
     var shifted: u8[>..] = [];
     shifted.append("new row\n");
     shifted.append(text);
@@ -1851,14 +1851,14 @@ fn test_persistent_batches() {
     // Reordering different source positions preserves the entire mapped
     // list. Cancellation midway through comparison cannot publish it.
     start_report(count, true, false);
-    let version = svc::report_revision;
+    let version = svc::report_counts.revision;
     loop {
         let _ = svc::next_frame(c, 0);
-        assert(c.wire.decode_ticket > 0 && svc::report_revision == version);
-        if svc::comparison.ticket == c.wire.decode_ticket && svc::comparison.cursor > 5000 { break; }
+        assert(c.wire.decode_ticket > 0 && svc::report_counts.revision == version);
+        if svc::comparing.state.ticket == c.wire.decode_ticket && svc::comparing.state.cursor > 5000 { break; }
     }
     rpc::rewind_decode(c.wire);
-    assert(svc::report_revision == version && svc::diagnostic_at(12) == "lint0");
+    assert(svc::report_counts.revision == version && svc::diagnostic_at(12) == "lint0");
     finish_large(c);
     assert(svc::diagnostic_at(0) == "" && svc::diagnostic_at(8) == "error0" && svc::diagnostic_at(12) == "lint0");
     // Cancel with an incomplete copy of a sorted report. No unpublished
@@ -1877,13 +1877,13 @@ fn test_persistent_batches() {
     svc::clear_result();
     rpc::rewind_decode(c.wire);
     assert(svc::staged_table.ticket == 0 && svc::staged_table.pending.rows.capacity == 0);
-    assert(svc::staged_table.pending.data.capacity == 0 && svc::report_revision == version + 1);
+    assert(svc::staged_table.pending.data.capacity == 0 && svc::report_counts.revision == version + 1);
     // Changing only one data field remaps the whole Clippy group. Replace
     // a different provider during the merge to force a generation restart.
     loop {
         let _ = svc::next_frame(c, 0);
         assert(c.wire.decode_ticket > 0);
-        if svc::work.ticket == c.wire.decode_ticket && svc::work.mapped >= 0 &&
+        if svc::staging.work.ticket == c.wire.decode_ticket && svc::staging.work.mapped >= 0 &&
            svc::staged_merge.previous > 0 { break; }
     }
     let extra = "[{\"range\":{\"start\":{\"line\":0,\"character\":3},\"end\":{\"line\":0,\"character\":4}},\"message\":\"other\"}]";
@@ -1897,13 +1897,13 @@ fn test_persistent_batches() {
     // checking the old data, and removes only its own provider.
     start_report(1, false, false);
     finish_large(c);
-    assert(svc::large_reports == 0 && svc::diagnostic_records().entries.len == 3);
+    assert(svc::report_counts.large == 0 && svc::diagnostic_records().entries.len == 3);
     assert(svc::diagnostic_at(0) == "error0" && svc::diagnostic_at(4) == "lint0");
     start_report(count, true, false);
     finish_large(c);
     start_report(0, false, false);
     finish_large(c);
-    assert(svc::large_reports == 0 && svc::diagnostic_records().entries.len == 1);
+    assert(svc::report_counts.large == 0 && svc::diagnostic_records().entries.len == 1);
     assert(svc::workspace_diagnostics() == [0, 0, 0, 1] && svc::diagnostic_at(3) == "other");
     c.wire.handle = 0;
     rpc::disconnect(c.wire);
@@ -2187,8 +2187,8 @@ fn test_large_annotations() {
     let index = svc::foreground;
     svc::sync("/work/elsewhere.rs", "x", "rust", "/work");
     assert(index >= 0 && svc::foreground != index);
-    svc::show_colors = true;
-    svc::inlay_hints = true;
+    svc::preferences.colors = true;
+    svc::preferences.inlay_hints = true;
     while svc::connections.len < 2 { let _ = svc::allocate_connection(); }
     for i in 2 {
         let c = svc::connections[i];
@@ -2209,7 +2209,7 @@ fn test_large_annotations() {
             svc::inlay_windows.clear();
             svc::inlay_windows.push(svc::InlayWindow {
                 view: index, document: index, top: 0, height: 1, provider: source.client.id,
-                limit: svc::inlay_limit, lines: 1, pending: id, requested_first: 0, requested_last: 1, ..
+                limit: svc::preferences.inlay_limit, lines: 1, pending: id, requested_first: 0, requested_last: 1, ..
             });
         } else if color { svc::providers(svc::documents[index])[slot].details.colors = id; }
         else { svc::providers(svc::documents[index])[slot].details.links = id; }
@@ -2240,9 +2240,9 @@ fn test_large_annotations() {
         loop {
             let _ = svc::next_frame(c, 0);
             assert(c.wire.decode_ticket > 0);
-            if svc::annotations.ticket == c.wire.decode_ticket { break; }
+            if svc::staged_notes.batch.ticket == c.wire.decode_ticket { break; }
         }
-        assert(svc::annotations.ordinal == 64 && !svc::annotations.ready);
+        assert(svc::staged_notes.batch.ordinal == 64 && !svc::staged_notes.batch.ready);
     }
     packet(c, lsp::Method.DocumentColor, count);
     begin_projection();
@@ -2257,11 +2257,11 @@ fn test_large_annotations() {
 
     packet(c, lsp::Method.DocumentLink, count);
     finish_large(c);
-    assert(svc::links.len == count);
+    assert(svc::link_cache.rows.len == count);
     for i in svc::ordered_links(index) {
-        let item = svc::links[i];
+        let item = svc::link_cache.rows[i];
         assert(item.start == i * 10 + 4 && item.end == i * 10 + 7);
-        let data = svc::link_data[item.a..item.b];
+        let data = svc::link_cache.data[item.a..item.b];
         if i == 35 { assert(!item.resolved && find(data, "\"data\": [\"\\u00e9\", 3]") > 0); }
         else { assert(item.resolved && starts_with(data, "https://example.com/")); }
     }
@@ -2279,7 +2279,7 @@ fn test_large_annotations() {
         assert(svc::hints.labels[item.a..item.b] == "X💡 ");
     }
     svc::reset_inlays();
-    svc::inlay_hints = false;
+    svc::preferences.inlay_hints = false;
     for i in 2 {
         let source = svc::connections[i];
         source.wire.handle = 0;
@@ -2308,8 +2308,8 @@ fn test_highlight_views() {
     c.client.offers = lsp::offer_bit(lsp::Method.DocumentHighlight);
     c.client.version = svc::buffer.version;
     svc::associate(index, c.client.id);
-    svc::lsp_enabled = true;
-    svc::auto_highlight = true;
+    svc::preferences.servers = true;
+    svc::preferences.highlights = true;
     fn request(view: i64, pos: i64) -> i64 {
         svc::focus(pos, pos, pos, view);
         svc::poll_highlights();
@@ -2871,23 +2871,23 @@ fn test_file_events() {
     lsp::register(watchers, "a", root);
     lsp::register(watchers, "b", root);
     lsp::unregister(watchers, "a");
-    assert(lsp::watched(watchers, "/src/main.rs", 1));
-    assert(lsp::watched(watchers, "/src/main/Cargo.toml", 2));
-    assert(!lsp::watched(watchers, "/src/main.rs", 3));
-    assert(!lsp::watched(watchers, "/other/main.rs", 2));
+    assert(lsp::watched(watchers, "/src/main.rs", lsp::FileChange.Created));
+    assert(lsp::watched(watchers, "/src/main/Cargo.toml", lsp::FileChange.Changed));
+    assert(!lsp::watched(watchers, "/src/main.rs", lsp::FileChange.Deleted));
+    assert(!lsp::watched(watchers, "/other/main.rs", lsp::FileChange.Changed));
     var wire = rpc::Transport {};
     wire.handle = 1;
-    lsp::file_event(wire, watchers, "/src/foo.rs", 2);
+    lsp::file_event(wire, watchers, "/src/foo.rs", lsp::FileChange.Changed);
     assert(queued_contains(wire, "workspace/didChangeWatchedFiles"));
     lsp::unregister(watchers, "b");
     assert(watchers.watchers.len == 0 && watchers.bytes.len == 0);
     wire.handle = 0;
     rpc::disconnect(wire);
     lsp::register(watchers, "main", root);
-    assert(lsp::watched(watchers, "/src/foo.rs", 1));
-    let count = lsp::watch_patterns.len;
-    for _ in 100 { assert(lsp::watched(watchers, "//src/./bar.rs", 2)); }
-    assert(count > 0 && lsp::watch_patterns.len == count);
+    assert(lsp::watched(watchers, "/src/foo.rs", lsp::FileChange.Created));
+    let count = lsp::watch_rules.patterns.len;
+    for _ in 100 { assert(lsp::watched(watchers, "//src/./bar.rs", lsp::FileChange.Changed)); }
+    assert(count > 0 && lsp::watch_rules.patterns.len == count);
 
     // Invalidate a different server's matcher and reuse the arena.
     // The old ticket for /src/*.rs must not point at the new rule.
@@ -2895,15 +2895,15 @@ fn test_file_events() {
     let query, err2 = json::parse("{\"watchers\":[{\"globPattern\":\"**/*.txt\"}]}", doc, decoded);
     assert(err2.len == 0);
     lsp::register(other, "other", query);
-    assert(lsp::watched(other, "/src/foo.txt", 2));
+    assert(lsp::watched(other, "/src/foo.txt", lsp::FileChange.Changed));
     lsp::unregister(other, "other");
     lsp::register(other, "other", query);
-    assert(lsp::watched(other, "/src/test.txt", 2));
-    assert(!lsp::watched(watchers, "/src/test.txt", 2));
-    assert(lsp::watched(watchers, "/src/saved.rs", 1));
+    assert(lsp::watched(other, "/src/test.txt", lsp::FileChange.Changed));
+    assert(!lsp::watched(watchers, "/src/test.txt", lsp::FileChange.Changed));
+    assert(lsp::watched(watchers, "/src/saved.rs", lsp::FileChange.Created));
     lsp::reset(other);
     lsp::reset(watchers);
-    assert(lsp::watch_patterns.len == 0 && lsp::watch_cost == 0);
+    assert(lsp::watch_rules.patterns.len == 0 && lsp::watch_rules.cost == 0);
 }
 
 fn test_progress() {
@@ -2950,7 +2950,7 @@ fn test_work_done() {
     notify_work(second, "{\"token\":5}");
     assert(svc::progress.len == 3 && svc::progress[1].started == started);
     assert(svc::spinner_ms("/lib.rs") >= 0);
-    svc::show_progress = true;
+    svc::preferences.progress = true;
     notify_work(first, "{\"token\":5,\"value\":{\"kind\":\"begin\",\"title\":\"Analysis\",\"message\":\"Checking\",\"percentage\":7}}");
     assert(svc::present() && svc::result.status == "rust:  7% Analysis ⋅ Checking");
     svc::clear_result();
@@ -2965,7 +2965,7 @@ fn test_work_done() {
     notify_work(first, "{\"token\":\"5\",\"value\":{\"kind\":\"end\"}}");
     svc::prompt_active(false);
     assert(svc::progress.len == 2 && event::pending(svc::messages) == 0);
-    svc::show_progress = false;
+    svc::preferences.progress = false;
     notify_work(first, "{\"token\":\"5\",\"value\":{\"kind\":\"end\"}}");
     assert(svc::present() && svc::result.clear_status && svc::result.status.len == 0);
     svc::clear_result();
@@ -3060,7 +3060,7 @@ fn wait_service(kind: const u8[:], timeout: i64 = 3000) {
         if kind == "response" && svc::busy() { return; }
         if kind == "saved" && svc::result.status == "Saved" { return; }
         if kind == "diagnostics" && svc::diagnostic_records().entries.len == 2 &&
-           svc::hints.items.len == 1 && svc::links.len == 7 { return; }
+           svc::hints.items.len == 1 && svc::link_cache.rows.len == 7 { return; }
         if svc::result.status.len > 0 {
             print("service status: ", svc::result.status);
             svc::result.status.clear();
@@ -3142,13 +3142,13 @@ fn test_language_server(root: const u8[:]) {
                         tui::Split.Horizontal, matched, urls);
     assert(matched.len == 5 && !matched[0] && matched[1] && !matched[2] && matched[3] && matched[4]);
     assert(ends_with(urls, "/second.rs\x00https://example.invalid/\x00"));
-    assert(svc::link_requests.len == 3);
+    assert(svc::resolution.requests.len == 3);
     wait_service("response");
     assert(svc::result.url == svc::buffer.uri && svc::result.split == tui::Split.Horizontal);
     svc::clear_result();
     wait_service("response");
     assert(ends_with(svc::result.url, "/second.rs") && svc::result.split == tui::Split.Horizontal);
-    assert(svc::link_requests.len == 0);
+    assert(svc::resolution.requests.len == 0);
     issue(svc::Command.SignatureHelp);
     assert(svc::result.popup == "pr(input)\n\nShow input");
     issue(svc::Command.Goto { svc::Place.Definition });
@@ -4172,14 +4172,14 @@ fn test_language_options() {
     svc::lsp_options(false, false, false, false, true, 3);
     assert(lsp::initialize(client, wire));
     assert(queued_contains(wire, "\"snippetSupport\":false"));
-    assert(svc::show_progress && !svc::show_messages && !svc::include_declarations);
+    assert(svc::preferences.progress && !svc::preferences.messages && !svc::preferences.declarations);
     var nodes: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse("[{\"position\":{\"line\":0,\"character\":1},\"label\":[{\"value\":\"a\"},{\"value\":\"💡b\"}],\"paddingLeft\":true,\"paddingRight\":true}]", nodes, decoded);
     assert(err.len == 0);
     svc::update_buffer("", "x́", "text", "/", true);
     lsp::remove_hints(svc::hints, 1);
-    lsp::append_inlay_hints(svc::document(), root, 1, svc::hints, svc::inlay_limit);
+    lsp::append_inlay_hints(svc::document(), root, 1, svc::hints, svc::preferences.inlay_limit);
     assert(svc::hints.labels == " a💡… " && svc::hints.items[0].pos == 0);
     lsp::remove_hints(svc::hints, 1);
     lsp::append_inlay_hints(svc::document(), root, 1, svc::hints, 2);
@@ -4223,7 +4223,7 @@ fn test_word_context() {
         svc::refresh_snapshot(hx::live_text(), svc::current_changes, 0, true);
         if round % 10 == 9 {
             word_index::adjust(text, -1);
-            assert(word_index::distinct == 0);
+            assert(word_index::words.distinct == 0);
             word_index::adjust(text, 1);
         }
     }
@@ -4242,7 +4242,7 @@ fn test_word_index() {
     word_index::matches("al") { word => out.append(word); };
     assert(out == "alpha");
     word_index::adjust(after, -1);
-    assert(word_index::distinct == 0);
+    assert(word_index::words.distinct == 0);
     // Alternating holes require a repack when longer words replace them.
     var word: u8[>..] = [];
     for i in 40 {
@@ -4260,7 +4260,7 @@ fn test_word_index() {
         format(word, "other", i + 100);
         word_index::adjust_word(word, 1, 256);
     }
-    assert(word_index::distinct == 36 && word_index::labels.len == 248);
+    assert(word_index::words.distinct == 36 && word_index::words.labels.len == 248);
     for i in 40 {
         word.clear();
         format(word, "old", i + 100);
@@ -4273,7 +4273,7 @@ fn test_word_index() {
         assert(word_index::count(word) == 1);
         word_index::adjust_word(word, -1, 256);
     }
-    assert(word_index::distinct == 0 && word_index::labels.len == 0);
+    assert(word_index::words.distinct == 0 && word_index::words.labels.len == 0);
 }
 
 fn test_scratch_words() {
@@ -4294,7 +4294,7 @@ fn test_scratch_words() {
     svc::sync_hidden("/saved.name", "sharedFirst\n", "text", "/", "", false, false, 21);
     assert(svc::scratch_index(21) == -1 && svc::document_index("/saved.name") == first);
     assert(word_index::count("sharedFirst") == 0);
-    svc::expire_words(word_delay::deadline);
+    svc::expire_words(word_delay::waiting.deadline);
     assert(word_index::count("sharedFirst") == 1);
     svc::complete(null, 4);
     assert(svc::result.menu == "sharedFirst\tword");
@@ -4310,7 +4310,7 @@ fn test_scratch_words() {
     svc::sync("", "sharedLast\n", "text", "/", "", -1, 23);
     assert(word_index::count("sharedNext") == 1 && word_index::count("sharedLast") == 0);
     svc::prune_scratches() { id => id == 22 };
-    assert(svc::scratch_owner() == -1 && word_delay::deadline < 0);
+    assert(svc::scratch_owner() == -1 && word_delay::waiting.deadline < 0);
     assert(word_index::count("sharedNext") == 0 && word_index::count("sharedLast") == 0);
     svc::sync("", "shar", "text", "/", "", -1, 22);
     assert(svc::active_scratch == second && word_index::count("shar") == 1);
@@ -4319,7 +4319,7 @@ fn test_scratch_words() {
     svc::stop();
     svc::set_enabled(true);
     svc::set_completion(true);
-    assert(word_index::distinct == 0);
+    assert(word_index::words.distinct == 0);
 }
 
 fn test_document_words() {
@@ -4349,7 +4349,7 @@ fn test_document_words() {
     assert(svc::result.menu.len == 0 && word_index::count("sharedsecond") == 0);
     svc::stop();
     svc::set_enabled(true);
-    assert(word_index::distinct == 0);
+    assert(word_index::words.distinct == 0);
     var config = toml::Tree {};
     service_source(config, "[[language]]\nname='custom'\npath-completion=false\n[language.word-completion]\nenable=true\ntrigger-length=6\n");
     let w, p, k = svc::completion_options(config, "custom");
@@ -5064,18 +5064,18 @@ fn test_completion_widths() {
     let root, err = json::parse("[{\"label\":\"pr1\",\"kind\":16,\"documentation\":\"#112233\"}]", nodes, decoded);
     assert(err.len == 0);
     svc::cache_completions([svc::Response { 1, root }], 2);
-    svc::have_word_options = true;
-    svc::partial_words = false;
-    svc::word_options.clear();
-    svc::word_options.append("pr候選列表\x00");
+    svc::word_list.ready = true;
+    svc::word_list.partial = false;
+    svc::word_list.options.clear();
+    svc::word_list.options.append("pr候選列表\x00");
     svc::filter_word(2);
     svc::render_completions(2, false);
     assert(svc::menu.items.len == 2 && tui::completion_columns() == [10, 7]);
-    svc::word_options.clear();
+    svc::word_list.options.clear();
     svc::filter_word(2);
     svc::render_completions(2, false);
     assert(svc::menu.items.len == 1 && tui::completion_columns() == [3, 7]);
-    svc::have_word_options = false;
+    svc::word_list.ready = false;
     svc::set_completion(false, false);
     svc::clear_result();
     svc::dismiss();
@@ -5126,9 +5126,9 @@ fn test_completion_pages() {
     svc::update_buffer("", "pr", "text", "/", false);
     svc::selections([hx::point(2)], 0, false, 1);
     svc::set_completion(true, false);
-    svc::have_word_options = true;
-    svc::partial_words = false;
-    svc::word_options.append("prlocal\x00");
+    svc::word_list.ready = true;
+    svc::word_list.partial = false;
+    svc::word_list.options.append("prlocal\x00");
     svc::filter_word(2);
     svc::render_completions(2, false);
     assert(svc::menu.paged && svc::menu_count() == 4097 && svc::menu.items.len == 1);
@@ -5250,11 +5250,11 @@ fn test_path_worker(directory: const u8[:]) {
     svc::selections([hx::point(at)], 0, false, 1);
     svc::focus(at, at, at);
     svc::complete(null, at);
-    let child = path_work::pid;
-    assert(child > 0 && svc::awaiting_local_completion() && svc::path_count == 0);
-    svc::have_word_options = true;
-    svc::partial_words = false;
-    for i in 4096 { format(svc::word_options, "bluWord", 10000+i, "\x00"); }
+    let child = path_work::worker.pid;
+    assert(child > 0 && svc::awaiting_local_completion() && svc::listing.count == 0);
+    svc::word_list.ready = true;
+    svc::word_list.partial = false;
+    for i in 4096 { format(svc::word_list.options, "bluWord", 10000+i, "\x00"); }
     svc::filter_word(at);
     svc::render_completions(at, false);
     assert(svc::menu.paged && svc::menu_count() == 4096);
@@ -5263,16 +5263,16 @@ fn test_path_worker(directory: const u8[:]) {
     let original = svc::menu.revision;
     var partial = false;
     while path_work::active() && rpc::now() < deadline {
-        assert(unix::hx_poll(path_work::socket, -1, 1, 1000) >= 0);
+        assert(unix::hx_poll(path_work::worker.socket, -1, 1, 1000) >= 0);
         svc::poll_local_completions();
         if path_work::active() {
-            if svc::path_options.len > 0 { partial = true; }
-            assert(svc::menu.revision == original && svc::path_count == 0);
+            if svc::listing.options.len > 0 { partial = true; }
+            assert(svc::menu.revision == original && svc::listing.count == 0);
             let first = svc::menu_item(0);
             assert(first.row == 1 && svc::completion_payload(first) == "bluWord10000");
         }
     }
-    assert(partial && unix::hx_wait(child, 0) == -10 && svc::path_count == 4354);
+    assert(partial && unix::hx_wait(child, 0) == -10 && svc::listing.count == 4354);
     assert(svc::result.refresh_menu && svc::menu_count() == 4354+4096);
     var paths = 0;
     var words = 0;
@@ -5294,17 +5294,17 @@ fn test_path_worker(directory: const u8[:]) {
     svc::clear_result();
     svc::set_completion(false, true, 7, true);
     svc::complete(null, at);
-    let canceled = path_work::pid;
-    assert(canceled > 0 && unix::hx_poll(path_work::socket, -1, 1, 5000) > 0);
+    let canceled = path_work::worker.pid;
+    assert(canceled > 0 && unix::hx_poll(path_work::worker.socket, -1, 1, 5000) > 0);
     svc::poll_local_completions();
-    assert(svc::path_options.len > 0 && svc::path_count == 0);
+    assert(svc::listing.options.len > 0 && svc::listing.count == 0);
     svc::cancel_completion();
     assert(!path_work::active() && !svc::menu_ready());
     svc::complete(null, at);
-    let failed = path_work::pid;
+    let failed = path_work::worker.pid;
     assert(failed > 0 && unix::hx_stop(failed, 1) == 0);
     while path_work::active() && rpc::now() < deadline { svc::poll_local_completions(); sleep_ms(1); }
-    assert(!path_work::active() && svc::path_count == 0 && !svc::menu_ready());
+    assert(!path_work::active() && svc::listing.count == 0 && !svc::menu_ready());
     // A held language server and the directory run concurrently. Once
     // the path response arrives, its grace period starts exactly once.
     let index = svc::allocate_connection();
@@ -5319,10 +5319,10 @@ fn test_path_worker(directory: const u8[:]) {
     svc::start_completion_group(group, at, rpc::Purpose.Command, false, true);
     assert(path_work::active() && svc::holding_paths() && svc::completion_window.local_due == -1);
     while path_work::active() && rpc::now() < deadline {
-        assert(unix::hx_poll(path_work::socket, -1, 1, 1000) >= 0);
+        assert(unix::hx_poll(path_work::worker.socket, -1, 1, 1000) >= 0);
         svc::resume_group();
     }
-    assert(svc::holding_paths() && svc::path_count == 4354 && !svc::menu_ready());
+    assert(svc::holding_paths() && svc::listing.count == 4354 && !svc::menu_ready());
     assert(svc::completion_window.local_due > 0);
     svc::completion_window.local_due = 0;
     svc::resume_group();
@@ -5333,10 +5333,10 @@ fn test_path_worker(directory: const u8[:]) {
     rpc::disconnect(c.wire);
     lsp::reset(c.client);
     svc::complete(null, at);
-    let last = path_work::pid;
+    let last = path_work::worker.pid;
     assert(last > 0);
     svc::stop();
-    assert(!path_work::active() && path_work::exited.len == 0);
+    assert(!path_work::active() && path_work::worker.exited.len == 0);
     for pid in [canceled, failed, last] { assert(unix::hx_wait(pid, 0) == -10); }
 }
 
@@ -5350,7 +5350,7 @@ fn test_path_scores() {
     svc::update_buffer("", "./", "text", "/tmp", true);
     svc::cache_paths(0, false, false);
     var file: u8[>..] = [];
-    assert(svc::path_at_cursor(2, svc::path_source, file) == 2);
+    assert(svc::path_at_cursor(2, svc::listing.source, file) == 2);
     for i in 4321 {
         file.clear();
         let stem = if i % 53 == 0 { "Blueberry" }
@@ -5363,14 +5363,14 @@ fn test_path_scores() {
     for label in ["βlu", "Blüe", "b\tlu", "b\nlue", "蓝色", "b́lue", "B_lu", "B2"] {
         svc::add_path(label, 0x8000);
     }
-    svc::path_count = svc::path_options.len;
+    svc::listing.count = svc::listing.options.len;
     var expected: svc::Ranked[>..] = [];
     var matcher = fuzzy::Matcher {};
     var text: u8[>..] = [];
     var display: u8[>..] = [];
     for query in ["", "b", "bl", "blu", "blue", "blue", "blu", "bl", "b", "b2",
                   "b", "b_", "b_l", "B", "Bl", "Blü", "β", "βl", "蓝", "blue", "q", "q", "b"] {
-        let incremental = query.len > svc::filter_text.len && starts_with(query, svc::filter_text);
+        let incremental = query.len > svc::filter.text.len && starts_with(query, svc::filter.text);
         text.clear();
         format(text, "./", query);
         svc::update_buffer("", text, "text", "/tmp", false);
@@ -5382,8 +5382,8 @@ fn test_path_scores() {
         var widths: i64[2] = [0;2];
         var offset = 0;
         expected.clear();
-        for option, i in svc::path_options {
-            let label = svc::path_names[offset..option.end];
+        for option, i in svc::listing.options {
+            let label = svc::listing.names[offset..option.end];
             offset = option.end;
             display.clear();
             svc::write_label(display, label);
@@ -5399,7 +5399,7 @@ fn test_path_scores() {
         for entry, i in expected {
             let item = svc::menu_item(i);
             assert(item.row == 2 && item.start == 2 && item.end == text.len);
-            assert(item.b == svc::path_options[entry.order].end);
+            assert(item.b == svc::listing.options[entry.order].end);
         }
     }
     assert(svc::path_hits.len > 0 && svc::path_filters.len > 0);
@@ -5423,8 +5423,8 @@ fn test_path_edits() {
     let item = svc::Item { kind: svc::ItemKind.Completion, start: 6, end: 8, row: 2, col: 0x81a0, index: 8, .. };
     svc::begin_menu(pick::Table.Menu, svc::buffer.version, true);
     svc::add_item("foo", item, "foo");
-    svc::path_directory.clear();
-    svc::path_directory.append("/work");
+    svc::listing.directory.clear();
+    svc::listing.directory.append("/work");
     var info: u8[>..] = [];
     assert(svc::completion_documentation(0, info));
     assert(info == "type: \x60file\x60\npermissions: \x60[rw-r-----]\x60\nfull path: \x60/work/foo\x60");
@@ -5477,9 +5477,9 @@ fn test_completion_shifts() {
         }
     }
     verify(false);
-    svc::filter_version = svc::buffer.version;
+    svc::filter.version = svc::buffer.version;
     svc::menu.version = svc::buffer.version;
-    svc::filter_text.append("pr");
+    svc::filter.text.append("pr");
     svc::update_buffer("", after, "text", "/", false);
     svc::selections([hx::point(8), hx::point(17), hx::point(after.len)], 1, false, 1);
     // Failing at the last cursor must leave earlier positions intact.
@@ -5711,7 +5711,7 @@ fn test_tag_worker() {
     assert(svc::scan.data[beta.a..beta.b] == "Beta");
     svc::stop_tags();
     svc::reap_tags(true);
-    assert(svc::retiring_scans.len == 0 && unix::hx_wait(pid, 0) == -10);
+    assert(svc::tag_search.retiring.len == 0 && unix::hx_wait(pid, 0) == -10);
     svc::clear_result();
 }
 
@@ -5726,17 +5726,17 @@ fn test_dynamic_symbols() {
     svc::sync("/work/main.rs", "one\ntwo\n", "rust", "/work");
     svc::start_workspace_symbols();
     assert(svc::result.dynamic_symbols && svc::result.empty_menu && !svc::result.refresh_menu);
-    let stale = svc::symbol_generation;
+    let stale = svc::symbol_search.generation;
     svc::clear_result();
     svc::workspace_query("two");
-    assert(svc::symbol_generation != stale && svc::symbol_due.deadline > 0);
+    assert(svc::symbol_search.generation != stale && svc::symbol_search.due.deadline > 0);
     var nodes: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse("[{\"name\":\"two\",\"kind\":12,\"location\":{\"uri\":\"file:///work/main.rs\",\"range\":{\"start\":{\"line\":1,\"character\":0},\"end\":{\"line\":1,\"character\":3}}}},{\"name\":\"second\",\"kind\":16,\"location\":{\"uri\":\"file:///work/second.rs\",\"range\":{\"start\":{\"line\":2,\"character\":1},\"end\":{\"line\":4,\"character\":0}}}}]", nodes, decoded);
     assert(err.len == 0);
     receive_symbols(root, stale);
     assert(!svc::busy());
-    receive_symbols(root, svc::symbol_generation);
+    receive_symbols(root, svc::symbol_search.generation);
     assert(svc::result.dynamic_symbols && svc::result.preview && svc::result.refresh_menu);
     svc::clear_result();
     var path: u8[>..] = [];
@@ -5748,7 +5748,7 @@ fn test_dynamic_symbols() {
     svc::accept(0);
     assert(svc::result.selections[0] == hx::range(7, 4));
     svc::clear_result();
-    receive_symbols(root, svc::symbol_generation);
+    receive_symbols(root, svc::symbol_search.generation);
     assert(!svc::busy() && svc::menu.items.len == 0);
     svc::closed("/work/main.rs");
     svc::set_enabled(true);
@@ -6169,11 +6169,11 @@ fn test_background_diffs() {
 fn test_link_ranges() {
     svc::clear_links();
     for span, i in [hx::range(6, 8), hx::range(1, 4), hx::range(3, 6), hx::point(9)] {
-        let start = svc::link_data.len;
-        format(svc::link_data, "file:///", i);
-        svc::links.push(svc::DocumentLink { 1 + i % 2, 0, span.anchor, span.head, start, svc::link_data.len, true });
+        let start = svc::link_cache.data.len;
+        format(svc::link_cache.data, "file:///", i);
+        svc::link_cache.rows.push(svc::DocumentLink { 1 + i % 2, 0, span.anchor, span.head, start, svc::link_cache.data.len, true });
     }
-    svc::link_dirty = true;
+    svc::link_cache.dirty = true;
     var snapshot: hx::Range[>..] = [];
     var current: hx::Range[>..] = [];
     svc::document_link_ranges(0, snapshot);
@@ -6187,7 +6187,7 @@ fn test_link_ranges() {
     svc::clear_links(1, 0);
     svc::document_link_ranges(0, current);
     assert(current.len == 1 && current[0] == hx::range(2, 5));
-    assert(svc::link_data == "file:///1file:///3");
+    assert(svc::link_cache.data == "file:///1file:///3");
     svc::clear_links();
     svc::document_link_ranges(0, current);
     assert(current.len == 0);
@@ -6790,7 +6790,7 @@ fn client_request_cases() {
     c.client.id = 1;
     c.client.offers = lsp::offer_bit(lsp::Method.DocumentDiagnostic);
     svc_pool::set(c.client.settings, "{\"a\":{\"b\":42,\"\":false},\"\":1,\"b\":[1,2],\"x.y\":8,\"λ\":null}");
-    svc::show_messages = true;
+    svc::preferences.messages = true;
     c.wire.handle = 1;
     for line in split(input, '\n') {
         if line.len == 0 { continue; }
@@ -6868,7 +6868,7 @@ fn lsp_progress_cases() {
         c.client.id = rpc::integer(root, "server");
         svc_pool::set(c.client.name, if c.client.id == 1 { "rust" } else { "lint" });
         svc::prompt_active(rpc::boolean(root, "prompt"));
-        svc::show_progress = rpc::boolean(root, "show");
+        svc::preferences.progress = rpc::boolean(root, "show");
         let params .= json::member(root, "params");
         var reply: i64 = 0;
         if rpc::boolean(root, "create") {
@@ -7213,6 +7213,8 @@ fn progress_cases() {
     assert_reusable(dap::progress_bytes);
 }
 
+let FILE_CHANGES = [lsp::FileChange.Created, lsp::FileChange.Changed, lsp::FileChange.Deleted];
+
 fn file_interest_cases() {
     var input: u8[>..] = [];
     read_stdin(input);
@@ -7230,7 +7232,7 @@ fn file_interest_cases() {
             else { lsp::unregister(watchers, id); }
             entry .= entry.next;
             if entry {
-                for kind in 1..4 { let _ = lsp::watched(watchers, "/src/bin/__missing__.test", kind); }
+                for change in FILE_CHANGES { let _ = lsp::watched(watchers, "/src/bin/__missing__.test", change); }
             }
         }
         var outputs: u8[>..] = [];
@@ -7240,8 +7242,8 @@ fn file_interest_cases() {
             for directory in [false, true] {
                 outputs.push(if lsp::has_interest(root, name, directory) { '1' } else { '0' });
             }
-            for typ in 1..4 {
-                outputs.push(if lsp::watched(watchers, name, typ) { '1' } else { '0' });
+            for change in FILE_CHANGES {
+                outputs.push(if lsp::watched(watchers, name, change) { '1' } else { '0' });
             }
             path .= path.next;
         }

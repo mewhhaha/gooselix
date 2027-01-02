@@ -11,7 +11,7 @@ fn launch_picker() {
     cancel_parameters();
     if commandable() { svc::status("Debugger is already running", event::Severity.Error); return; }
     var config = Config {};
-    read_config(config, svc::buffer.language, svc::buffer.cwd, svc::buffer.path, svc::trusted);
+    read_config(config, svc::buffer.language, svc::buffer.cwd, svc::buffer.path, svc::trusted.files);
     if config.program.len == 0 && config.name.len == 0 {
         svc::status("No debug adapter available for language", event::Severity.Error);
         return;

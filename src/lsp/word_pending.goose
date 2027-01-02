@@ -12,14 +12,17 @@ let MAX_BYTES: i64 = 2*1024*1024;
 let MAX_WINDOWS: i64 = 8192;
 
 struct Window { document: i64, start: i64, split_at: i64, end: i64 }
-var windows: Window[>..] = [];
-var data: u8[>..] = [];
-var deadline: i64 = -1;
+root struct Waiting {
+    windows: Window[>..] = [],
+    data: u8[>..] = [],
+    deadline: i64 = -1,
+}
+var waiting = Waiting {};
 
 fn clear() {
-    windows.clear();
-    data.clear();
-    deadline = -1;
+    waiting.windows.clear();
+    waiting.data.clear();
+    waiting.deadline = -1;
 }
 
 fn scalars(text: const u8[:]) -> i64 {
@@ -43,7 +46,7 @@ fn significant(old: const u8[:], fresh: const u8[:], edits: const diff::Change[:
 }
 
 fn contains(document: i64) -> bool {
-    for window in windows { if window.document == document { return true; } }
+    for window in waiting.windows { if window.document == document { return true; } }
     false
 }
 
@@ -51,40 +54,40 @@ fn contains(document: i64) -> bool {
 // even a large edit to that document restarts the shared timer.
 fn defer_change(document: i64, old: const u8[:], fresh: const u8[:], edits: const diff::Change[:], now: i64) -> bool {
     if significant(old, fresh, edits) && !contains(document) { return false; }
-    let count = windows.len;
-    let length = data.len;
+    let count = waiting.windows.len;
+    let length = waiting.data.len;
     var fits = true;
     word_index::edited_windows(old, fresh, edits) { removed, inserted =>
         if fits && removed != inserted {
-            if windows.len >= MAX_WINDOWS || removed.len+inserted.len > MAX_BYTES-data.len { fits = false; }
+            if waiting.windows.len >= MAX_WINDOWS || removed.len+inserted.len > MAX_BYTES-waiting.data.len { fits = false; }
             else {
-                let start = data.len;
-                data.append(removed);
-                let split_at = data.len;
-                data.append(inserted);
-                windows.push(Window {document, start, split_at, data.len});
+                let start = waiting.data.len;
+                waiting.data.append(removed);
+                let split_at = waiting.data.len;
+                waiting.data.append(inserted);
+                waiting.windows.push(Window {document, start, split_at, waiting.data.len});
             }
         }
     };
     if !fits {
         // A pathological grapheme or a large paste after typing can
         // exceed the budget. The caller publishes this edit immediately.
-        windows.pop_n(windows.len-count);
-        data.pop_n(data.len-length);
+        waiting.windows.pop_n(waiting.windows.len-count);
+        waiting.data.pop_n(waiting.data.len-length);
         return false;
     }
-    if windows.len > count {
-        deadline = now+DEBOUNCE_MS;
+    if waiting.windows.len > count {
+        waiting.deadline = now+DEBOUNCE_MS;
         // Collapse consecutive replacements of the very same window.
-        if count > 0 && windows.len == count+1 {
-            let a = windows[count-1];
-            let b = windows[count];
-            if a.document == document && data[a.split_at..a.end] == data[b.start..b.split_at] {
+        if count > 0 && waiting.windows.len == count+1 {
+            let a = waiting.windows[count-1];
+            let b = waiting.windows[count];
+            if a.document == document && waiting.data[a.split_at..a.end] == waiting.data[b.start..b.split_at] {
                 let end = a.split_at+b.end-b.split_at;
-                data[a.split_at..end].move_from(data[b.split_at..b.end]);
-                data.pop_n(data.len-end);
-                windows[count-1].end = end;
-                windows.pop();
+                waiting.data[a.split_at..end].move_from(waiting.data[b.split_at..b.end]);
+                waiting.data.pop_n(waiting.data.len-end);
+                waiting.windows[count-1].end = end;
+                waiting.windows.pop();
             }
         }
     }
@@ -92,8 +95,8 @@ fn defer_change(document: i64, old: const u8[:], fresh: const u8[:], edits: cons
 }
 
 fn apply(window: Window, reverse: bool, local: bool) {
-    let removed = data[window.start..window.split_at];
-    let inserted = data[window.split_at..window.end];
+    let removed = waiting.data[window.start..window.split_at];
+    let inserted = waiting.data[window.split_at..window.end];
     if local {
         if reverse { word_index::adjust(inserted, -1); word_index::adjust(removed, 1); }
         else { word_index::adjust(removed, -1); word_index::adjust(inserted, 1); }
@@ -104,24 +107,24 @@ fn apply(window: Window, reverse: bool, local: bool) {
 // A newly forked worker inherits the latest text. Roll back only its
 // dictionary, including changes made before the first completion request.
 fn rewind(document: i64, local: bool = true) {
-    var i = windows.len;
+    var i = waiting.windows.len;
     while i > 0 {
         i--;
-        if windows[i].document == document { apply(windows[i], true, local); }
+        if waiting.windows[i].document == document { apply(waiting.windows[i], true, local); }
     }
 }
 
 fn replay(document: i64, local: bool = true) {
-    for window in windows {
+    for window in waiting.windows {
         if window.document == document { apply(window, false, local); }
     }
 }
 
 fn publish<F>(document: i64 = ALL) {
-    if deadline < 0 { return; }
+    if waiting.deadline < 0 { return; }
     let local = !word_work::active();
     var retained = 0;
-    for &window in windows {
+    for &window in waiting.windows {
         if window.document == ALL { continue; }
         if document != ALL && window.document != document { retained++; continue; }
         if F(window.document) { apply(window, false, local); }

@@ -28,8 +28,11 @@ root struct ProjectedRows {
 // answer belongs to the file it was asked for even when another one has the
 // focus by then. The context of a request is the offset of its file here.
 var outlined: u8[>..] = [];
-var rows = RowBatch {};
-var row_parents: i64[>..] = [];
+root struct StagedRows {
+    batch: RowBatch = RowBatch {},
+    parents: i64[>..] = [],
+}
+var staged_answer = StagedRows {};
 var staged_rows = ProjectedRows {};
 var waiting_items = slice_pool<Item> {};
 var waiting_paths = slice_pool<u8> {};
@@ -135,8 +138,7 @@ fn project_row(projected: ProjectedRows&, c: Connection, form: lsp::Listing, out
 // A short answer can arrive on another connection between polls of a
 // large frame, so its rows need an arena of their own.
 fn build_rows(projected: ProjectedRows&, c: Connection, r: rpc::Request, value: json::WireNode?) {
-    let workspace = r.method == lsp::Method.WorkspaceSymbol;
-    let single = rpc::object(value) && !workspace && r.method != lsp::Method.DocumentSymbol && r.method != lsp::Method.References;
+    let single = rpc::object(value) && locates(r.method) && r.method != lsp::Method.References;
     let head .= if single { value } else { rpc::first(value) };
     let form = lsp::listing(r.method, head);
     let outline = outline_file(r);
@@ -165,7 +167,7 @@ fn build_rows(projected: ProjectedRows&, c: Connection, r: rpc::Request, value: 
 
 fn collect_rows(c: Connection, r: rpc::Request, value: json::WireNode?, storage: RowStorage&) {
     if has_rows(c, r) {
-        rows.ready = false;
+        staged_answer.batch.ready = false;
         retain_rows(storage, staged_rows);
         return;
     }
@@ -178,52 +180,51 @@ fn project_rows(c: Connection, r: rpc::Request, array: i64, deadline_ns: i64) ->
     let projected .= staged_rows;
     let workspace = r.method == lsp::Method.WorkspaceSymbol;
     let symbols = workspace || r.method == lsp::Method.DocumentSymbol;
-    if !symbols && r.method != lsp::Method.References && r.method != lsp::Method.GotoDefinition &&
-       r.method != lsp::Method.GotoDeclaration && r.method != lsp::Method.GotoImplementation &&
-       r.method != lsp::Method.GotoTypeDefinition { return true; }
+    if !symbols && !locates(r.method) { return true; }
     if workspace && !current_symbols(r) { return true; }
-    if rows.ticket != c.wire.decode_ticket {
+    if staged_answer.batch.ticket != c.wire.decode_ticket {
         projected.overflow = false;
         projected.malformed = false;
         projected.items.clear();
         projected.paths.clear();
         projected.labels.clear();
-        row_parents.clear();
+        staged_answer.parents.clear();
         let head = incoming::first(array);
-        rows = RowBatch { ticket: c.wire.decode_ticket, provider: c.client.id, id: r.id, next: head,
+        staged_answer.batch = RowBatch { ticket: c.wire.decode_ticket, provider: c.client.id, id: r.id, next: head,
                           form: if head >= 0 { lsp::listing(r.method, incoming::node(head)) } else { lsp::Listing.Locations }, .. };
     }
     var count = 0;
-    while rows.next >= 0 {
-        let node .= incoming::node(rows.next);
-        if !project_row(projected, c, rows.form, outline_file(r), node) {
+    while staged_answer.batch.next >= 0 {
+        let node .= incoming::node(staged_answer.batch.next);
+        if !project_row(projected, c, staged_answer.batch.form, outline_file(r), node) {
             projected.overflow = !projected.malformed;
             break;
         }
-        let children = if rows.form == lsp::Listing.Outline { incoming::member(rows.next, "children") } else { -1 };
-        let next = incoming::following(rows.next);
+        let children = if staged_answer.batch.form == lsp::Listing.Outline { incoming::member(staged_answer.batch.next, "children") } else { -1 };
+        let next = incoming::following(staged_answer.batch.next);
         let child = incoming::first(children);
         if child >= 0 {
-            if next >= 0 { row_parents.push(next); }
-            rows.next = child;
-        } else if next < 0 && row_parents.len > 0 { rows.next = row_parents.pop(); }
-        else { rows.next = next; }
+            if next >= 0 { staged_answer.parents.push(next); }
+            staged_answer.batch.next = child;
+        } else if next < 0 && staged_answer.parents.len > 0 { staged_answer.batch.next = staged_answer.parents.pop(); }
+        else { staged_answer.batch.next = next; }
         count++;
         if count == 64 {
             if clock_ns() >= deadline_ns { return false; }
             count = 0;
         }
     }
-    rows.ready = true;
+    staged_answer.batch.ready = true;
     true
 }
 
 fn has_rows(c: Connection, r: rpc::Request) -> bool {
-    rows.ready && rows.ticket == c.wire.decode_ticket && rows.provider == c.client.id && rows.id == r.id
+    let batch = staged_answer.batch;
+    batch.ready && batch.ticket == c.wire.decode_ticket && batch.provider == c.client.id && batch.id == r.id
 }
 
 fn display_rows(r: rpc::Request) {
-    rows.ready = false;
+    staged_answer.batch.ready = false;
     show_rows(r, staged_rows);
 }
 

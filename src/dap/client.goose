@@ -117,7 +117,8 @@ fn answer_parent(success: bool, reason: const u8[:]) {
     if session().parent < 0 || session().reverse_seq < 0 { return; }
     let slot .= adapters[session().parent];
     if slot.state.stage != Stage.Offline {
-        let _ = reply_to(slot.transport, session().reverse_seq, dap_types::wire_name(dap_types::Command.StartDebugging), success,
+        let command = dap_types::wire_name(dap_types::Command.StartDebugging);
+        let _ = reply_to(slot.transport, session().reverse_seq, command, success,
                          if success { "{\"success\":true}" } else { reason });
     }
     session().reverse_seq = -1;
@@ -145,7 +146,8 @@ fn start_child(incoming: json::WireNode?) {
     // to redirect the client or name a new executable.
     svc_pool::add(child.host, svc_pool::bytes(session().host));
     child.port = session().port;
-    child.request = if rpc::string(args, "request") == "attach" { dap_types::Command.Attach } else { dap_types::Command.Launch };
+    let attaches = rpc::string(args, "request") == "attach";
+    child.request = if attaches { dap_types::Command.Attach } else { dap_types::Command.Launch };
     var params: u8[>..] = [];
     rpc::value(params, config);
     svc_pool::set(child.params, params);

@@ -11,45 +11,43 @@ import lsp.connections;
 import lsp_types.completion;
 import lsp.resolve;
 
-var word_options: u8[>..] = [];
-var have_word_options = false;
-var partial_words = false;
-var word_pattern: u8[>..] = [];
-var filter_incremental = false;
-var path_completion = true;
-var word_minimum: i64 = 7;
-var replace_completion = false;
-var preview_completion = true;
+root struct WordList {
+    options: u8[>..] = [],
+    ready: bool = false,
+    partial: bool = false,
+    pattern: u8[>..] = [],
+}
+var word_list = WordList {};
 
 fn completion_options(replace: bool, preview: bool) {
-    replace_completion = replace;
-    preview_completion = preview;
+    preferences.replace = replace;
+    preferences.preview = preview;
 }
 
 fn set_completion(allow_words: bool, allow_paths: bool = true, word_trigger: i64 = 7, asynchronous: bool = false) {
-    if background_completion != asynchronous || word_completion != allow_words { publish_words(); }
-    background_completion = asynchronous;
-    word_minimum = clamp(word_trigger, 1, 255);
-    word_completion = allow_words;
-    path_completion = allow_paths;
+    if preferences.background != asynchronous || preferences.words != allow_words { publish_words(); }
+    preferences.background = asynchronous;
+    preferences.word_minimum = clamp(word_trigger, 1, 255);
+    preferences.words = allow_words;
+    preferences.paths = allow_paths;
 }
 
 fn words_enabled() -> bool {
     let source = word_document();
     if source >= 0 { return index_enabled(documents[source]); }
-    word_completion
+    preferences.words
 }
 
 fn paths_enabled() -> bool {
     let source = word_document();
     if source >= 0 && documents[source].paths >= 0 { return documents[source].paths == 1; }
-    path_completion
+    preferences.paths
 }
 
 fn word_threshold() -> i64 {
     let source = word_document();
     if source >= 0 && documents[source].trigger > 0 { return documents[source].trigger; }
-    word_minimum
+    preferences.word_minimum
 }
 
 // helix-term/src/handlers/completion.rs::trigger_auto_completion. The
@@ -93,7 +91,7 @@ fn local_item(items: LocalItems&, label: const u8[:], start: i64, cursor: i64) {
 // The parent retains membership flags while the worker owns the dictionary.
 // After cancellation or a dropped update, rebuild from the next snapshots.
 fn stop_word_index(wait: bool = false) {
-    if word_work::active() || word_work::invalid {
+    if word_work::active() || word_work::pool.invalid {
         for &doc in documents { doc.indexed = false; }
         word_index::clear();
     }
@@ -101,10 +99,10 @@ fn stop_word_index(wait: bool = false) {
 }
 
 fn local_completion_pending() -> bool {
-    word_work::pending > 0 || word_work::exited.len > 0 || path_work::exited.len > 0
+    word_work::pool.pending > 0 || word_work::pool.exited.len > 0 || path_work::worker.exited.len > 0
 }
 
-fn awaiting_local_completion() -> bool { word_work::pending > 0 || path_work::active() }
+fn awaiting_local_completion() -> bool { word_work::pool.pending > 0 || path_work::active() }
 fn cancel_word_request() { word_work::cancel(); }
 fn cancel_local_completion() {
     cancel_word_request();
@@ -114,10 +112,10 @@ fn cancel_local_completion() {
 fn prepare_word_index() -> bool {
     let source = word_document();
     expire_words(rpc::now());
-    if word_work::invalid || (!background_completion && word_work::active()) { stop_word_index(); }
+    if word_work::pool.invalid || (!preferences.background && word_work::active()) { stop_word_index(); }
     if word_work::active() {
         for doc, i in documents { index_document_words(i, index_enabled(doc)); }
-        if !word_work::invalid { return true; }
+        if !word_work::pool.invalid { return true; }
         stop_word_index();
     }
     var bytes = if source < 0 { buffer.length } else { 0 };
@@ -126,7 +124,7 @@ fn prepare_word_index() -> bool {
             bytes += if i == source { buffer.length } else { doc.text.b-doc.text.a };
         }
     }
-    if background_completion && bytes >= 256*1024 {
+    if preferences.background && bytes >= 256*1024 {
         // A 1 MiB snapshot holds roughly the fork's parallel threshold
         // of 32,768 ordinary labels at 32 bytes per candidate.
         let count = if bytes >= 1024*1024 { cpu::workers(cpu::parallelism()) } else { 1 };
@@ -153,9 +151,9 @@ fn prepare_word_index() -> bool {
 // Helix asks for words once, when it opens the menu. Later letters only
 // filter that list, so a request without a word never offers any.
 fn request_words(cursor: i64, auto: bool) {
-    word_options.clear();
-    partial_words = false;
-    have_word_options = true;
+    word_list.options.clear();
+    word_list.partial = false;
+    word_list.ready = true;
     let edit = completion::word_edit(snapshot_through(cursor), cursor);
     if !words_enabled() || edit.anchor >= cursor { return; }
     if auto && !long_word(snapshot_through(cursor), cursor, word_threshold()) { return; }
@@ -163,22 +161,22 @@ fn request_words(cursor: i64, auto: bool) {
 }
 
 fn find_words(query: const u8[:], divisor: i64) {
-    word_pattern.clear();
-    word_pattern.append(query);
-    have_word_options = false;
+    word_list.pattern.clear();
+    word_list.pattern.append(query);
+    word_list.ready = false;
     if prepare_word_index() {
-        if word_work::request(query, divisor) || !word_work::invalid { return; }
+        if word_work::request(query, divisor) || !word_work::pool.invalid { return; }
         stop_word_index();
         for doc, i in documents { index_document_words(i, index_enabled(doc)); }
     }
     let untracked = word_document() < 0;
     if untracked { word_index::adjust(snapshot_text(), 1); word_delay::rewind(-1); }
-    word_options.clear();
+    word_list.options.clear();
     word_index::matches(query) { word =>
-        if word != query { word_options.append(word); word_options.push(0); }
+        if word != query { word_list.options.append(word); word_list.options.push(0); }
     };
-    partial_words = false;
-    have_word_options = true;
+    word_list.partial = false;
+    word_list.ready = true;
     if untracked { word_delay::replay(-1); word_index::adjust(snapshot_text(), -1); }
 }
 
@@ -187,10 +185,10 @@ fn word_items(items: LocalItems&, cursor: i64, divisor: i64) {
     let query = snapshot_through(cursor)[edit.anchor..cursor];
     // An edit discards an unanswered lookup. A full page alone cannot rule
     // out a better match, so show its matches while the worker looks again.
-    let stale = if have_word_options { partial_words && query != word_pattern }
-                else { word_work::pending == 0 || query != word_pattern };
+    let stale = if word_list.ready { word_list.partial && query != word_list.pattern }
+                else { word_work::pool.pending == 0 || query != word_list.pattern };
     if stale && query.len > 0 { find_words(query, divisor); }
-    for label in split(word_options, 0) {
+    for label in split(word_list.options, 0) {
         if label.len > 0 { local_item(items, label, edit.anchor, cursor); }
     }
 }
@@ -199,17 +197,17 @@ fn poll_local_completions() {
     let words = word_work::receive();
     let paths = receive_paths();
     if !words && !paths { return; }
-    if filter_version != buffer.version || menu.version != filter_version || filter_cursor != focus_cursor ||
+    if filter.version != buffer.version || menu.version != filter.version || filter.cursor != viewpoint.cursor ||
        (menu_count() > 0 && menu_item(0).kind != ItemKind.Completion) { return; }
     let visible = menu_count() > 0;
     if words {
-        word_options.clear();
-        partial_words = word_work::found.len == word_index::PAGE;
-        word_work::provider_order(word_options);
-        have_word_options = true;
+        word_list.options.clear();
+        word_list.partial = word_work::pool.found.len == word_index::PAGE;
+        word_work::provider_order(word_list.options);
+        word_list.ready = true;
     }
-    if paths { path_count = path_options.len; }
-    render_completions(filter_cursor, filter_incremental);
+    if paths { listing.count = listing.options.len; }
+    render_completions(filter.cursor, filter.incremental);
     result.refresh_menu = visible;
 }
 
@@ -217,13 +215,13 @@ fn poll_local_completions() {
 // replacement still covers the full filename, including punctuation.
 fn score_paths(cursor: i64, matcher: fuzzy::Matcher&, divisor: i64, cutoff: i64,
                incremental: bool, candidates: Ranked[>..]&) {
-    if path_count == 0 || !paths_enabled() { return; }
+    if listing.count == 0 || !paths_enabled() { return; }
     var dir: u8[>..] = [];
     var file: u8[>..] = [];
     let start = path_at_cursor(cursor, dir, file);
-    if start < 0 || dir != path_source { return; }
-    path_start = start;
-    local_columns = path_columns;
+    if start < 0 || dir != listing.source { return; }
+    listing.start = start;
+    local_columns = listing.columns;
     inline fn include(index: i64, raw: i64) {
         let score = raw / divisor;
         candidates.push(Ranked { score, score <= cutoff, false, 1, index as u32, .. });
@@ -231,32 +229,32 @@ fn score_paths(cursor: i64, matcher: fuzzy::Matcher&, divisor: i64, cutoff: i64,
     // Reserve room for a complete match set. An oversized directory
     // uses just the previous match bit in each option.
     let capacity = min(unix::document_limit(), 8388608) / bytes_of([PathHit { 0, 0 }]).len;
-    let cached = path_count >= 1024 && path_count <= capacity;
+    let cached = listing.count >= 1024 && listing.count <= capacity;
     var prior = -1;
     if cached {
         for &entry, slot in path_filters {
-            if entry.query == filter_text {
+            if entry.query == filter.text {
                 for hit in path_hits[entry.first..entry.past] { include(hit.index, hit.raw); }
                 return;
             }
-            if incremental && starts_with(filter_text, entry.query) &&
+            if incremental && starts_with(filter.text, entry.query) &&
                (prior < 0 || entry.query.len > path_filters[prior].query.len) { prior = slot; }
         }
-        if path_filters.len == 8 || path_hits.len+path_count > capacity {
+        if path_filters.len == 8 || path_hits.len+listing.count > capacity {
             path_filters.clear();
             path_hits.clear();
             prior = -1;
         }
     }
-    let save = cached && filter_text.len <= 256;
-    let letters = path_letters(filter_text);
+    let save = cached && filter.text.len <= 256;
+    let letters = path_letters(filter.text);
     let first = path_hits.len;
     fn check(i: i64) {
-        let option .= path_options[i];
+        let option .= listing.options[i];
         if !cached && incremental && !option.matched { return; }
         if letters != 0xffffffff && (option.letters & letters) != letters { option.matched = false; return; }
-        let offset = if i == 0 { 0 } else { path_options[i-1].end as i64 };
-        let label = path_names[offset..option.end];
+        let offset = if i == 0 { 0 } else { listing.options[i-1].end as i64 };
+        let label = listing.names[offset..option.end];
         let raw = completion::filter_score(matcher, label);
         option.matched = raw >= 0;
         if raw < 0 { return; }
@@ -265,14 +263,14 @@ fn score_paths(cursor: i64, matcher: fuzzy::Matcher&, divisor: i64, cutoff: i64,
     }
     // A longer prefix only needs to examine the earlier hits. The order
     // is still directory order, even after displaying a ranked page.
-    if prior >= 0 && path_filters[prior].past-path_filters[prior].first < path_count {
+    if prior >= 0 && path_filters[prior].past-path_filters[prior].first < listing.count {
         for p in path_filters[prior].first..path_filters[prior].past { check(path_hits[p].index); }
     } else {
-        for i in path_count { check(i); }
+        for i in listing.count { check(i); }
     }
     if save {
         var entry = PathFilter { first: first, past: path_hits.len, .. };
-        entry.query.append(filter_text);
+        entry.query.append(filter.text);
         path_filters.push(entry);
     }
 }
@@ -342,10 +340,10 @@ fn completions(sources: const Response[:], cursor: i64, auto: bool) {
 fn show_completions(cursor: i64, auto: bool, prepared: bool = false) {
     cancel_word_request();
     request_words(cursor, auto);
-    if !prepared { cache_paths(cursor, paths_enabled(), background_completion); }
+    if !prepared { cache_paths(cursor, paths_enabled(), preferences.background); }
     filter_word(cursor);
     render_completions(cursor, false);
-    if !background_completion && menu_count() == 0 && !auto { status("No completions available"); }
+    if !preferences.background && menu_count() == 0 && !auto { status("No completions available"); }
 }
 
 // -1 normal, -2 deprecated, otherwise an RGB swatch and an optional
@@ -429,12 +427,12 @@ fn completion_page(first: i64, end: i64, rows: u8[>..]&, styles: i64[>..]&) {
 fn render_completions(cursor: i64, incremental: bool) {
     begin_menu(pick::Table.Menu, buffer.version, true);
     local_columns = [0;2];
-    filter_version = buffer.version;
-    filter_cursor = cursor;
-    filter_incremental = incremental;
+    filter.version = buffer.version;
+    filter.cursor = cursor;
+    filter.incremental = incremental;
     let divisor = if incremental { 2 } else { 3 };
     var matcher = fuzzy::Matcher {};
-    completion::prepare_filter(matcher, filter_text);
+    completion::prepare_filter(matcher, filter.text);
     let cutoff = (7 + matcher.needle.len * 14) / 3;
     let candidates .= menu.ranked;
     // Start in provider priority order. A common prefix produces
@@ -456,7 +454,7 @@ fn render_completions(cursor: i64, incremental: bool) {
         let raw = completion::filter_score(matcher, text);
         if raw < 0 { continue; }
         let score = raw / divisor;
-        candidates.push(Ranked { score, score <= cutoff, false, 1, (path_count + i) as u32, .. });
+        candidates.push(Ranked { score, score <= cutoff, false, 1, (listing.count + i) as u32, .. });
     }
     if candidates.len == 0 { return; }
     order_matches(candidates, menu.order);
@@ -475,7 +473,7 @@ fn render_completions(cursor: i64, incremental: bool) {
 }
 
 fn replace_incomplete(provider: i64, cursor: i64, value: json::WireNode?) {
-    if !filter_active() || filter_version != buffer.version || filter_cursor != cursor { return; }
+    if !filter_active() || filter.version != buffer.version || filter.cursor != cursor { return; }
     for &queue in completion_queues {
         if queue.provider != provider || !queue.incomplete { continue; }
         reset_queue(queue);
@@ -567,8 +565,8 @@ fn completion_ranges(cursor: i64, target: hx::Range, out: hx::Range[>..]&, row: 
     for r, i in buffer.ranges {
         let at = hx::cursor(snapshot_text(), r);
         let candidate = if i == buffer.primary { target }
-                        else if !located { lsp::find_completion_range(snapshot_text(), replace_completion, at) } else {
-            lsp::completion_range(snapshot_text(), cursor, target, replace_completion, at)
+                        else if !located { lsp::find_completion_range(snapshot_text(), preferences.replace, at) } else {
+            lsp::completion_range(snapshot_text(), cursor, target, preferences.replace, at)
         };
         if candidate.anchor < last {
             if i == buffer.primary && out.len > 0 {
@@ -633,7 +631,7 @@ fn render_preview(ranges: const hx::Range[:], text: const u8[:], is_snippet: boo
 
 fn completion_preview(index: i64, out: u8[>..]&, edits: Edit[>..]&, selections: hx::Range[>..]&,
                       select_stops: bool = true) -> i64 {
-    if !preview_completion || index < 0 || index >= menu_count() ||
+    if !preferences.preview || index < 0 || index >= menu_count() ||
        (menu.version >= 0 && menu.version != buffer.version) { return -1; }
     let item = menu_item(index);
     if item.kind != ItemKind.Completion { return -1; }
@@ -651,7 +649,7 @@ fn completion_preview(index: i64, out: u8[>..]&, edits: Edit[>..]&, selections: 
     for c in connections {
         if c.client.id == item.provider && c.client.initialized { doc.encoding = c.client.encoding; break; }
     }
-    let edit = lsp::completion_edit(doc, value, item.index, replace_completion, completion_offsets(item.provider));
+    let edit = lsp::completion_edit(doc, value, item.index, preferences.replace, completion_offsets(item.provider));
     if edit.range.anchor < 0 { return -1; }
     let primary = completion_ranges(item.index, edit.range, ranges, 0, false, edit.located);
     render_preview(ranges, edit.text, edit.snippet, primary, out, edits, selections, select_stops)
@@ -791,7 +789,7 @@ fn insert_completion(cursor: i64, target: hx::Range, text: const u8[:], is_snipp
         if count > budget.selections { failure = hx::EditFailure.History; return; }
     }
     failure = hx::EditFailure.None;
-    placeholder_pending = false;
+    snippet_state.pending = false;
     if inserted.stops.len > 0 {
         if snippet::running(active) {
             var changes: diff::Change[>..] = [];
@@ -805,16 +803,16 @@ fn insert_completion(cursor: i64, target: hx::Range, text: const u8[:], is_snipp
         snippet::selections(active, result.selections, primary_forward());
         if !snippet::running(active) { snippet::clear(active); }
         else {
-            inserted_version = buffer.version;
-            placeholder_pending = true;
-            snippet_boundary = true;
+            snippet_state.version = buffer.version;
+            snippet_state.pending = true;
+            snippet_state.boundary = true;
         }
     }
 }
 
 fn apply_completion(item: json::WireNode?, cursor: i64, provider: i64 = -1,
                     budget: hx::EditBudget = hx::EditBudget {}) {
-    let edit = lsp::completion_edit(document(), item, cursor, replace_completion, completion_offsets(provider));
+    let edit = lsp::completion_edit(document(), item, cursor, preferences.replace, completion_offsets(provider));
     insert_completion(cursor, edit.range, edit.text, edit.snippet, edit.located,
                       json::member(item, "additionalTextEdits"), 0, provider, budget);
 }

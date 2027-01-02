@@ -25,10 +25,13 @@ var reports: Report[>..] = [];
 var primary_records = diagnostic::Diagnostics {};
 var pending_records = diagnostic::Diagnostics {};
 var combined_records = diagnostic::Diagnostics {};
-var current_arena = 0;
-var staged_arena = 1;
-var merged_arena = 2;
-var mapped_revision = 0;
+struct ReportArenas {
+    current: i64 = 0,
+    staged: i64 = 1,
+    merged: i64 = 2,
+    mapped: i64 = 0,
+}
+var arenas = ReportArenas {};
 
 fn records_in(arena: i64) -> diagnostic::Diagnostics& {
     if arena == 0 { return primary_records; }
@@ -36,20 +39,23 @@ fn records_in(arena: i64) -> diagnostic::Diagnostics& {
     combined_records
 }
 
-fn diagnostic_records() -> diagnostic::Diagnostics& { records_in(current_arena) }
-fn pending_diagnostics() -> diagnostic::Diagnostics& { records_in(staged_arena) }
-fn combined_diagnostics() -> diagnostic::Diagnostics& { records_in(merged_arena) }
+fn diagnostic_records() -> diagnostic::Diagnostics& { records_in(arenas.current) }
+fn pending_diagnostics() -> diagnostic::Diagnostics& { records_in(arenas.staged) }
+fn combined_diagnostics() -> diagnostic::Diagnostics& { records_in(arenas.merged) }
 
 fn edit_diagnostics() -> diagnostic::Diagnostics& {
-    mapped_revision++;
+    arenas.mapped++;
     diagnostic_records()
 }
 
-var report_totals: i64[4] = [0; 4];
-var report_revision: i64 = 0;
-var large_reports = 0;
+struct ReportCounts {
+    totals: i64[4] = [0; 4],
+    revision: i64 = 0,
+    large: i64 = 0,
+}
+var report_counts = ReportCounts {};
 
-fn workspace_diagnostics() -> i64[4] { report_totals }
+fn workspace_diagnostics() -> i64[4] { report_counts.totals }
 
 fn report_file(d: Report) -> const u8[:] { report_bytes.items[d.file..d.identifier] }
 fn report_identifier(d: Report) -> const u8[:] { report_bytes.items[d.identifier..d.body] }
@@ -63,9 +69,9 @@ fn report_for(file: const u8[:], server: i64, identifier: const u8[:]) -> i64 {
 }
 
 fn release_report(d: Report) {
-    if d.end - d.body >= incoming::THRESHOLD { large_reports--; }
-    for count, i in d.counts { report_totals[i] -= count; }
-    report_revision++;
+    if d.end - d.body >= incoming::THRESHOLD { report_counts.large--; }
+    for count, i in d.counts { report_counts.totals[i] -= count; }
+    report_counts.revision++;
     var table = d.table;
     release_report_rows(table);
     free_slice(report_bytes, report_bytes.items[d.file..d.end]);
@@ -314,14 +320,14 @@ fn install_report(file: const u8[:], server: i64, identifier: const u8[:], encod
         if offset < 0 { return false; }
     }
     if index >= 0 {
-        if reports[index].end - reports[index].body >= incoming::THRESHOLD { large_reports--; }
-        for count, i in reports[index].counts { report_totals[i] -= count; }
+        if reports[index].end - reports[index].body >= incoming::THRESHOLD { report_counts.large--; }
+        for count, i in reports[index].counts { report_counts.totals[i] -= count; }
     }
-    for count, i in counts { report_totals[i] += count; }
-    report_revision++;
-    if body.len >= incoming::THRESHOLD { large_reports++; }
+    for count, i in counts { report_counts.totals[i] += count; }
+    report_counts.revision++;
+    if body.len >= incoming::THRESHOLD { report_counts.large++; }
     let d = Report { server, encoding, offset, offset + file.len, offset + prefix, offset + size,
-                     counts, report_revision, publish_rows(table, old_rows) };
+                     counts, report_counts.revision, publish_rows(table, old_rows) };
     if index < 0 { reports.push(d); } else { reports[index] = d; }
     true
 }

@@ -586,7 +586,7 @@ fn interactive(e: Editor&) -> bool {
         if diagnostics >= 0 { timeout = min(timeout, diagnostics); }
         let tick = tui::animation_timeout(frame);
         if tick >= 0 { timeout = min(timeout, tick); }
-        let worker = if path_work::socket >= 0 { path_work::socket } else { search_socket(e) };
+        let worker = if path_work::worker.socket >= 0 { path_work::worker.socket } else { search_socket(e) };
         let ready = unix::hx_poll3(tty.input, tty.signals, worker, 1,
                                    if input.pending { 0 } else { timeout });
         if ready < 0 { fail(e, "Input polling failed"); return false; }

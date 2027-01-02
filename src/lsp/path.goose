@@ -31,18 +31,21 @@ var path_filters: PathFilter[..8] = [];
 var path_hits: PathHit[>..] = [];
 
 const PATH_QUEUE: i64 = -2;
-var path_options: PathOption[>..] = [];
-var path_names: u8[>..] = [];
-var path_directory: u8[>..] = [];
-// The directory of the text before the cursor, which later keys keep.
-var path_source: u8[>..] = [];
-// Column widths cover the whole directory, including filtered names.
-var path_columns: i64[2] = [0;2];
-var path_start: i64 = -1;
+root struct PathListing {
+    options: PathOption[>..] = [],
+    names: u8[>..] = [],
+    directory: u8[>..] = [],
+    // The directory of the text before the cursor, which later keys keep.
+    source: u8[>..] = [],
+    // Column widths cover the whole directory, including filtered names.
+    columns: i64[2] = [0;2],
+    start: i64 = -1,
+    // Word rows in a paged menu follow the path rows in provider order.
+    // New packets must never shift those indices until the menu is rebuilt.
+    count: i64 = 0,
+}
+var listing = PathListing {};
 
-// Word rows in a paged menu follow the path rows in provider order.
-// New packets must never shift those indices until the menu is rebuilt.
-var path_count = 0;
 
 // An ASCII letter must occur in every matching ASCII path. Uppercase
 // and lowercase share the same low five bits. Extra bits cause only a
@@ -57,11 +60,11 @@ fn path_letters(text: const u8[:]) -> u32 {
 }
 
 fn add_path(entry: const u8[:], mode: u16) {
-    path_names.append(entry);
-    path_options.push(PathOption { end: path_names.len as u32, letters: path_letters(entry), mode: mode, .. });
+    listing.names.append(entry);
+    listing.options.push(PathOption { end: listing.names.len as u32, letters: path_letters(entry), mode: mode, .. });
     var label: u8[>..] = [];
-    if entry.len > path_columns[0] { write_label(label, entry); }
-    measure_local(label, path_kind(mode), path_columns);
+    if entry.len > listing.columns[0] { write_label(label, entry); }
+    measure_local(label, path_kind(mode), listing.columns);
 }
 
 fn receive_paths() -> bool {
@@ -81,35 +84,35 @@ fn cache_paths(cursor: i64, enabled: bool, asynchronous: bool) {
     path_work::cancel();
     path_filters.clear();
     path_hits.clear();
-    path_options.clear();
-    path_names.clear();
-    path_directory.clear();
-    path_source.clear();
-    path_columns = [0;2];
-    path_count = 0;
-    path_start = -1;
+    listing.options.clear();
+    listing.names.clear();
+    listing.directory.clear();
+    listing.source.clear();
+    listing.columns = [0;2];
+    listing.count = 0;
+    listing.start = -1;
     if !enabled { return; }
     var file: u8[>..] = [];
-    path_start = path_at_cursor(cursor, path_source, file);
-    if path_start < 0 { return; }
-    path_directory.append(path_source);
-    let dot = path_start < cursor && (file.len == 0 || file == ".");
-    if dot && !above_dot(path_directory) { return; }
+    listing.start = path_at_cursor(cursor, listing.source, file);
+    if listing.start < 0 { return; }
+    listing.directory.append(listing.source);
+    let dot = listing.start < cursor && (file.len == 0 || file == ".");
+    if dot && !above_dot(listing.directory) { return; }
     let capacity = unix::document_limit() / bytes_of([Ranked { 0, false, false, 1, 0, .. }]).len;
-    if asynchronous && path_work::start(path_directory, capacity) { return; }
+    if asynchronous && path_work::start(listing.directory, capacity) { return; }
     // Scripted input needs the entire result before the next key.
-    let ok = path_work::collect(path_directory, capacity) { entry, mode =>
+    let ok = path_work::collect(listing.directory, capacity) { entry, mode =>
         add_path(entry, mode);
         true
     };
-    if ok { path_count = path_options.len; }
+    if ok { listing.count = listing.options.len; }
 }
 
 inline fn path_item(index: i64, cursor: i64) -> Item {
-    let option = path_options[index];
-    let start = if index > 0 { path_options[index-1].end as i64 } else { 0 };
+    let option = listing.options[index];
+    let start = if index > 0 { listing.options[index-1].end as i64 } else { 0 };
     Item {
-        kind: ItemKind.Completion, a: start, b: option.end, start: path_start, end: cursor,
+        kind: ItemKind.Completion, a: start, b: option.end, start: listing.start, end: cursor,
         row: 2, col: option.mode, index: cursor, completion_queue: PATH_QUEUE, ..
     }
 }
@@ -173,7 +176,7 @@ fn path_kind(mode: i64) -> const u8[:] {
 fn path_documentation(item: Item, label: const u8[:], out: u8[>..]&) -> bool {
     var full: u8[>..] = [];
     var home: u8[>..] = [];
-    path::join(path_directory, label, full);
+    path::join(listing.directory, label, full);
     format(out, "type: \x60", path_kind(item.col), "\x60\npermissions: \x60[");
     let masks = "rwxrwxrwx";
     for ch, i in masks {

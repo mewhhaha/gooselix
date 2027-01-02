@@ -189,35 +189,38 @@ fn poll_git(flush: bool) {
 // Reuse the active line index when applying large sets of hunks. LSP also
 // treats standalone CR as a line ending. Materialize absolute offsets
 // only when we need to filter CRs or apply a shared offset adjustment.
-var git_lines_version: i64 = -1;
-var git_lines: i64[>..] = [];
+root struct ChangedLines {
+    version: i64 = -1,
+    rows: i64[>..] = [],
+}
+var git_lines = ChangedLines {};
 
 fn git_line_starts() -> const i64[:] {
-    if git_lines_version != buffer.version {
-        git_lines_version = buffer.version;
-        git_lines.clear();
+    if git_lines.version != buffer.version {
+        git_lines.version = buffer.version;
+        git_lines.rows.clear();
         let text = snapshot_text();
         let starts = snapshot_rows();
         if starts.len > 0 && starts[0] < 0 {
             // A sampled LSP index can have many standalone CRs but few
             // Git lines. Valid diffs always fit in the full LF-only index.
             let bound = unix::document_limit() / 8;
-            git_lines.push(0);
+            git_lines.rows.push(0);
             for c, i in text {
-                if c == '\n' && git_lines.len < bound { git_lines.push(i + 1); }
+                if c == '\n' && git_lines.rows.len < bound { git_lines.rows.push(i + 1); }
             }
-            return git_lines[..];
+            return git_lines.rows[..];
         }
         let bias = lsp::row_shift(starts);
-        if bias != 0 { git_lines.push(0); }
+        if bias != 0 { git_lines.rows.push(0); }
         for i in 1..starts.len {
             let p = starts[i]+bias;
             if p > 0 && text[p - 1] != '\n' {
-                if git_lines.len == 0 { git_lines.append(starts[..i]); }
-            } else if git_lines.len > 0 { git_lines.push(p); }
+                if git_lines.rows.len == 0 { git_lines.rows.append(starts[..i]); }
+            } else if git_lines.rows.len > 0 { git_lines.rows.push(p); }
         }
     }
-    if git_lines.len > 0 { return git_lines[..]; }
+    if git_lines.rows.len > 0 { return git_lines.rows[..]; }
     snapshot_rows()
 }
 
@@ -315,7 +318,7 @@ fn changed_file_picker() {
             return;
         }
     }
-    vcs::start_status(status_task, buffer.cwd, workspace_trusted);
+    vcs::start_status(status_task, buffer.cwd, trusted.workspace);
 }
 
 fn changed_file_row(change: vcs::FileChange) -> bool {

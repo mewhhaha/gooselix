@@ -39,7 +39,7 @@ fn launch(arg: const u8[:], remote: bool, command: const u8[:] = "") {
     let pos = endpoint(config, arg, remote);
     if pos >= 0 {
         if permitted {
-            read_config(config, svc::buffer.language, svc::buffer.cwd, svc::buffer.path, svc::trusted);
+            read_config(config, svc::buffer.language, svc::buffer.cwd, svc::buffer.path, svc::trusted.files);
             if launch_params(config, arg[pos..], svc::buffer.path, svc::buffer.cwd) {
                 start_adapter(config, svc::buffer.cwd);
                 return;

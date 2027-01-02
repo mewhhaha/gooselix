@@ -24,9 +24,9 @@ fn hint_pending(request: i64, cancel: bool) -> bool {
 }
 
 fn action_hint(enabled: bool) -> bool {
-    let at = view_cursor(foreground, focus_view);
-    if enabled != hints_enabled {
-        hints_enabled = enabled;
+    let at = view_cursor(foreground, viewpoint.view);
+    if enabled != preferences.action_hints {
+        preferences.action_hints = enabled;
         if enabled && at >= 0 { queue_hint(view_cursors[at]); }
         if !enabled { for &v in view_cursors { v.hint = false; v.actions = false; } }
     }
@@ -86,7 +86,7 @@ fn request_action_hint(v: ViewCursor&) {
 }
 
 fn poll_action_hints() {
-    if !hints_enabled { return; }
+    if !preferences.action_hints { return; }
     for &v in view_cursors {
         if v.request == 0 || hint_pending(v.request, false) { continue; }
         v.request = 0;

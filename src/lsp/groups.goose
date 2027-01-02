@@ -43,7 +43,7 @@ fn start_completion_group(group: i64, cursor: i64, purpose: rpc::Purpose, words:
     completion_window = CompletionWindow {
         meta: rpc::Request { method: lsp::Method.Completion, generation: group, cursor: cursor,
                              version: buffer.version, purpose: purpose, .. },
-        local_due: if words || (prepare && path_count > 0) { rpc::now() + 100 } else { -1 },
+        local_due: if words || (prepare && listing.count > 0) { rpc::now() + 100 } else { -1 },
         paths: prepare, ..
     };
 }
@@ -56,11 +56,10 @@ fn completion_timeout(limit: i64, now: i64) -> i64 {
 }
 
 fn multiple(method: lsp::Method) -> bool {
-    method == lsp::Method.GotoDefinition || method == lsp::Method.GotoDeclaration ||
-    method == lsp::Method.GotoImplementation || method == lsp::Method.GotoTypeDefinition ||
-    method == lsp::Method.References || method == lsp::Method.Hover || method == lsp::Method.Completion ||
-    method == lsp::Method.CodeAction || method == lsp::Method.DocumentSymbol ||
-    method == lsp::Method.WorkspaceSymbol
+    match method {
+        Hover => true, Completion => true, CodeAction => true, DocumentSymbol => true, WorkspaceSymbol => true,
+        _ => locates(method),
+    }
 }
 
 fn clear_groups() {
@@ -192,7 +191,7 @@ fn display_group(r: rpc::Request) {
         clear_completion_cache();
         completion_queues.append(queues);
         if append {
-            if filter_version != buffer.version || filter_cursor != r.cursor { filter_word(r.cursor); }
+            if filter.version != buffer.version || filter.cursor != r.cursor { filter_word(r.cursor); }
             render_completions(r.cursor, false);
             result.refresh_menu = true;
         } else { show_completions(r.cursor, r.purpose == rpc::Purpose.Automatic, completion_window.paths); }
@@ -215,8 +214,8 @@ fn resume_completions() -> bool {
     let r = completion_window.meta;
     if r.generation == 0 { return false; }
     if holding_paths() && receive_paths() {
-        path_count = path_options.len;
-        if path_count > 0 && completion_window.local_due < 0 { completion_window.local_due = rpc::now() + 100; }
+        listing.count = listing.options.len;
+        if listing.count > 0 && completion_window.local_due < 0 { completion_window.local_due = rpc::now() + 100; }
     }
     let more = pending(r.generation);
     let waiting = more || (holding_paths() && path_work::active());

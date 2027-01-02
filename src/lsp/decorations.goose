@@ -49,7 +49,7 @@ var preview_marks = PreviewMarks {};
 var preview_records = diagnostic::Diagnostics {};
 
 fn preview_diagnostics(file: const u8[:], text: const u8[:], language: i64, cwd: const u8[:], local: bool) {
-    let asked = PreviewMarks { language, text.len, report_revision };
+    let asked = PreviewMarks { language, text.len, report_counts.revision };
     if preview_file == file && preview_marks == asked { return; }
     preview_file.clear();
     preview_file.append(file);
@@ -115,12 +115,12 @@ fn decorate(frame: tui::Frame&, file: const u8[:], view: i64 = 0, top: i64 = 0, 
             tui::document_color(frame, color.start, color.end, color.r, color.g, color.b, color.a);
         }
     }
-    if index >= 0 && links.len > 0 {
+    if index >= 0 && link_cache.rows.len > 0 {
         var ranges: hx::Range[>..] = [];
         document_link_ranges(index, ranges);
         for r in ranges { tui::highlight(frame, r.anchor, r.head, "markup.link.url"); }
     }
-    if inlay_hints && index >= 0 {
+    if preferences.inlay_hints && index >= 0 {
         track_view(view, index, top, height);
         // Keep padding outside the three label layers, even where several
         // hints attach to exactly the same grapheme.
@@ -137,7 +137,7 @@ fn decorate(frame: tui::Frame&, file: const u8[:], view: i64 = 0, top: i64 = 0, 
             }
         }
     }
-    if auto_highlight {
+    if preferences.highlights {
         for &win in highlight_windows { if win.view == view { win.visible = true; } }
         for r in document_highlights(index, view) { tui::highlight(frame, r.anchor, r.head, "ui.highlight"); }
     }

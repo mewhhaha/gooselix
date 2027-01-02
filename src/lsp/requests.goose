@@ -77,7 +77,7 @@ fn show_message(c: Connection, id: json::WireNode?, params: json::WireNode?) -> 
         event::request_redraw(redraw);
         return true;
     }
-    if !show_messages { return false; }
+    if !preferences.messages { return false; }
     let title = rpc::text(rpc::field(params, "message", 1));
     let level = rpc::number(rpc::field(params, "type", 0));
     if level == 1 { status(title, event::Severity.Error); }
@@ -219,7 +219,7 @@ fn language_notification(c: Connection, name: const u8[:], params: json::WireNod
             let version, valid = diagnostic_batch::version(params);
             if !valid { return; }
             let items .= json::member(params, "diagnostics");
-            let prepared = work.ready && work.ticket == c.wire.decode_ticket;
+            let prepared = staging.work.ready && staging.work.ticket == c.wire.decode_ticket;
             if !prepared && !diagnostic_batch::valid_items(items) { return; }
             receive_diagnostics(c, rpc::string(params, "uri"), version, "", items);
         },

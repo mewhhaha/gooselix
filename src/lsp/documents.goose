@@ -4,6 +4,7 @@
 namespace svc;
 
 import loader.toml_tree;
+import lsp.preferences;
 import lsp.language_options;
 
 import slice_pool;
@@ -86,11 +87,9 @@ fn prune_scratches<F>() {
     }
 }
 
-var word_completion = true;
-var background_completion = false;
 fn index_enabled(doc: OpenDocument) -> bool {
     if doc.words >= 0 { return doc.words == 1; }
-    word_completion
+    preferences.words
 }
 
 fn indexed_words(index: i64) -> bool {
@@ -103,21 +102,21 @@ fn publish_words(index: i64 = word_delay::ALL) {
 }
 
 fn expire_words(now: i64) {
-    if word_delay::deadline >= 0 && now >= word_delay::deadline { publish_words(); }
+    if word_delay::waiting.deadline >= 0 && now >= word_delay::waiting.deadline { publish_words(); }
 }
 
 // Most documents have no index until the first completion. Callers that
 // must first produce the old text can ask whether anything reads it.
 fn tracks_words(index: i64) -> bool {
-    indexed_words(index) || (background_completion &&
-        (if index < 0 { word_completion } else { index_enabled(documents[index]) }))
+    indexed_words(index) || (preferences.background &&
+        (if index < 0 { preferences.words } else { index_enabled(documents[index]) }))
 }
 
 fn track_words(index: i64, old: const u8[:], fresh: const u8[:], edits: const diff::Change[:] = []) {
-    if background_completion {
+    if preferences.background {
         let now = rpc::now();
         expire_words(now);
-        let enabled = if index < 0 { word_completion } else { index_enabled(documents[index]) };
+        let enabled = if index < 0 { preferences.words } else { index_enabled(documents[index]) };
         if enabled && word_delay::defer_change(index, old, fresh, edits, now) { return; }
         publish_words(index);
     }

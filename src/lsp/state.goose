@@ -20,43 +20,54 @@ fn focused(cursor: i64, start: i64, end: i64) -> bool {
     rename_target.start == start && rename_target.end == end
 }
 
-var focus_view: i64 = -1;
-var focus_cursor: i64 = 0;
-var focus_start: i64 = 0;
-var focus_end: i64 = 0;
+struct Viewpoint {
+    view: i64 = -1,
+    cursor: i64 = 0,
+    start: i64 = 0,
+    end: i64 = 0,
+}
+var viewpoint = Viewpoint {};
 
 fn focus(cursor: i64, start: i64, end: i64, view: i64 = -1, moved: bool = false) {
     // Another view of the same document ends a snippet as well.
-    if view >= 0 && focus_view >= 0 && view != focus_view { leave_snippet(); }
-    focus_view = max(-1, view);
-    place_cursor(foreground, focus_view, cursor, start, end, true, moved);
-    focus_cursor = cursor;
-    focus_start = start;
-    focus_end = end;
+    if view >= 0 && viewpoint.view >= 0 && view != viewpoint.view { leave_snippet(); }
+    viewpoint.view = max(-1, view);
+    place_cursor(foreground, viewpoint.view, cursor, start, end, true, moved);
+    viewpoint.cursor = cursor;
+    viewpoint.start = start;
+    viewpoint.end = end;
     if rename_target.pending && !focused(cursor, start, end) {
         rename_target = RenameTarget {};
     }
 }
 // These two values describe the next foreground snapshot only. Hidden
 // documents retain their own workspace decisions when focus changes.
-var trusted = false;
-var servers_allowed = true;
+struct Trust {
+    // These two values describe the next foreground snapshot only. Hidden
+    // documents retain their own workspace decisions when focus changes.
+    files: bool = false,
+    servers: bool = true,
+    // The decision for the workspace of the current directory.
+    workspace: bool = false,
+}
+var trusted = Trust {};
 // Helix reads the configuration of open documents again on :config-reload
 // without starting or stopping any server.
 var reconfiguring = false;
-// The decision for the workspace of the current directory.
-var workspace_trusted = false;
 
-fn trust_workspace(allow: bool) { workspace_trusted = allow; }
+fn trust_workspace(allow: bool) { trusted.workspace = allow; }
 
 fn trust(allow: bool, servers: bool = true) {
-    trusted = allow;
-    servers_allowed = servers;
+    trusted.files = allow;
+    trusted.servers = servers;
 }
 var active = snippet::Active {};
-var inserted_version: i64 = -1;
-var placeholder_pending = false;
-var snippet_boundary = false;
+struct SnippetState {
+    version: i64 = -1,
+    pending: bool = false,
+    boundary: bool = false,
+}
+var snippet_state = SnippetState {};
 
 // SelectionDidChange in helix-term/src/handlers/snippet.rs. Installing a
 // tabstop itself runs before the snippet becomes active. In particular,
@@ -64,8 +75,8 @@ var snippet_boundary = false;
 // user moves the selection or changes the document.
 fn snippet_selection(ranges: const hx::Range[:]) {
     if !snippet::running(active) { return; }
-    if snippet::valid_selection(active, ranges) { snippet_boundary = false; return; }
-    if snippet_boundary {
+    if snippet::valid_selection(active, ranges) { snippet_state.boundary = false; return; }
+    if snippet_state.boundary {
         var expected: hx::Range[>..] = [];
         snippet::selections(active, expected);
         var primary = 0;
@@ -84,15 +95,15 @@ fn snippet_selection(ranges: const hx::Range[:]) {
 fn leave_snippet() {
     if snippet::running(active) { event::request_redraw(redraw); }
     snippet::clear(active);
-    placeholder_pending = false;
-    snippet_boundary = false;
+    snippet_state.pending = false;
+    snippet_state.boundary = false;
 }
 
 // Only the first literal key after entering a placeholder replaces its
 // default. Motion or an unrelated selection change leaves the text intact.
 fn before_insert(ranges: const hx::Range[:], primary: i64, printable: bool) -> bool {
-    if !placeholder_pending { return false; }
-    placeholder_pending = false;
+    if !snippet_state.pending { return false; }
+    snippet_state.pending = false;
     if !printable || !snippet::running(active) || busy() { return false; }
     var stops: hx::Range[>..] = [];
     snippet::selections(active, stops);
@@ -136,7 +147,7 @@ fn update_buffer(pathname: const u8[:], text: const u8[:], language: const u8[:]
                  live: bool = false) {
     if switched {
         snippet::clear(active);
-        placeholder_pending = false;
+        snippet_state.pending = false;
         dismiss();
         buffer.path.clear();
         buffer.path.append(pathname);
@@ -149,9 +160,9 @@ fn update_buffer(pathname: const u8[:], text: const u8[:], language: const u8[:]
         let spec = lsp::language(language);
         buffer.tab_width = spec.tab_width;
         buffer.spaces = spec.spaces;
-    } else if snippet::running(active) && inserted_version != buffer.version {
-        placeholder_pending = false;
-        snippet_boundary = false;
+    } else if snippet::running(active) && snippet_state.version != buffer.version {
+        snippet_state.pending = false;
+        snippet_state.boundary = false;
         if edits.len > 0 { snippet::map_changes(active, buffer.length, edits, text); }
         else {
             var changes: diff::Change[>..] = [];
@@ -159,7 +170,7 @@ fn update_buffer(pathname: const u8[:], text: const u8[:], language: const u8[:]
             snippet::map_changes(active, buffer.length, changes, text);
         }
     }
-    inserted_version = -1;
+    snippet_state.version = -1;
     buffer.ranges.clear();
     buffer.primary = 0;
     buffer.selecting = false;
@@ -172,21 +183,21 @@ fn update_buffer(pathname: const u8[:], text: const u8[:], language: const u8[:]
 fn tabstop(forward: bool, cursor: i64) -> bool {
     if !snippet::running(active) || !snippet::valid(active, cursor) {
         snippet::clear(active);
-        placeholder_pending = false;
+        snippet_state.pending = false;
         return false;
     }
     if !snippet::advance(active, forward) {
         // Moving backwards from the first stop ends the session.
         snippet::clear(active);
-        placeholder_pending = false;
+        snippet_state.pending = false;
         event::request_redraw(redraw);
         return true;
     }
     result.primary = snippet::primary(active, cursor);
     snippet::selections(active, result.selections);
-    placeholder_pending = snippet::running(active);
-    snippet_boundary = placeholder_pending;
-    if !placeholder_pending { snippet::clear(active); }
+    snippet_state.pending = snippet::running(active);
+    snippet_state.boundary = snippet_state.pending;
+    if !snippet_state.pending { snippet::clear(active); }
     event::request_redraw(redraw);
     true
 }

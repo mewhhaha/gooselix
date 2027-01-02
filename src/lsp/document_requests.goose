@@ -4,7 +4,6 @@ namespace svc;
 
 import lsp.pull;
 
-var show_colors = true;
 
 fn cancel_details(client: const lsp::Client&, wire: rpc::Transport&, index: i64) {
     let slot = pull_slot(index, client.id);
@@ -24,7 +23,7 @@ fn schedule_details(client: lsp::Client&, wire: rpc::Transport&, index: i64, del
     if slot < 0 { return; }
     let features = providers(documents[index])[slot].features;
     let links = lsp::supports_document(client, lsp::Method.DocumentLink, features);
-    let colored = show_colors && lsp::supports_document(client, lsp::Method.DocumentColor, features);
+    let colored = preferences.colors && lsp::supports_document(client, lsp::Method.DocumentColor, features);
     if !links && !colored { return; }
     cancel_details(client, wire, index);
     let at = rpc::now() + delay;
@@ -43,8 +42,8 @@ fn refresh_colors(client: lsp::Client&, wire: rpc::Transport&, only: i64 = -1) {
         let query .= providers(documents[i])[slot].details;
         if query.colors > 0 { let _ = rpc::cancel(wire, query.colors); }
         query.colors = 0;
-        query.need_colors = show_colors;
-        if show_colors && query.deadline < 0 { query.deadline = now; wake_details(client, now); }
+        query.need_colors = preferences.colors;
+        if preferences.colors && query.deadline < 0 { query.deadline = now; wake_details(client, now); }
     }
 }
 

@@ -75,5 +75,5 @@ fn discard_notices(index: i64 = -1) {
 // An editor save produces one watcher event. didCreateFiles is
 // reserved for explicit resource operations in the workspace.
 fn file_written(path: const u8[:], created: bool = false) {
-    file_event(path, if created { 1 } else { 2 });
+    file_event(path, if created { lsp::FileChange.Created } else { lsp::FileChange.Changed });
 }

@@ -20,7 +20,8 @@ fn interested(c: Connection, op: FileOperation, target: const u8[:], origin: con
               params: u8[>..]&) -> bool {
     if !c.client.initialized || c.wire.handle <= 0 { return false; }
     let key, _ = operation_request(op);
-    lsp::operation_params(svc_pool::bytes(c.client.capabilities), key, target, origin, if op == FileOperation.Rename { origin } else { target }, directory, params)
+    let matched = if op == FileOperation.Rename { origin } else { target };
+    lsp::operation_params(svc_pool::bytes(c.client.capabilities), key, target, origin, matched, directory, params)
 }
 
 // Nested edits can open documents and reorder the connections. Visit the

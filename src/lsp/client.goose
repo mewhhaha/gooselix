@@ -541,7 +541,8 @@ fn notify_save(client: const Client&, wire: rpc::Transport&, uri: const u8[:], t
     if client.save_text {
         p.append(",\"text\":");
         if text.len >= rpc::STREAM_THRESHOLD {
-            return rpc::text_notification(wire, rpc::Snapshot.Save, Notification.DidSaveTextDocument, p, text, 0, retained);
+            return rpc::text_notification(wire, rpc::Snapshot.Save, Notification.DidSaveTextDocument, p, text, 0,
+                                          retained);
         }
         rpc::write_string(p, text);
     }

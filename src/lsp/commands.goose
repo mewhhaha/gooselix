@@ -33,7 +33,8 @@ fn cancel_completion() {
         var i = 0;
         while i < c.wire.pending.len {
             let r = rpc::pending(c.wire)[i];
-            if r.method == lsp::Method.Completion || (r.method == lsp::Method.ResolveCompletionItem && r.purpose == rpc::Purpose.Automatic) {
+            let preview = r.method == lsp::Method.ResolveCompletionItem && r.purpose == rpc::Purpose.Automatic;
+            if preview || r.method == lsp::Method.Completion {
                 let _ = rpc::cancel(c.wire, r.id);
             } else { i++; }
         }
@@ -132,7 +133,7 @@ fn continue_completion() {
 
 fn completion_context(enabled: bool) {
     if completion_request.version >= 0 && (!enabled || completion_request.version != buffer.version ||
-       completion_request.view != focus_view || completion_request.cursor != focus_cursor) {
+       completion_request.view != viewpoint.view || completion_request.cursor != viewpoint.cursor) {
         cancel_completion();
     }
 }
@@ -146,7 +147,6 @@ struct Signature {
     pending: bool = false, visible: bool = false, timer: event::Debounce = event::Debounce {},
 }
 var signature = Signature {};
-var signature_docs = true;
 
 fn signature_trigger(c: Connection, cursor: i64) -> const u8[:] {
     for ch in split(svc_pool::bytes(c.client.signature_triggers), '\x00') {
@@ -164,7 +164,7 @@ fn cancel_signature() {
 }
 
 fn signature_context(cursor: i64, enabled: bool, show_docs: bool = true, visible: bool = false) {
-    signature_docs = show_docs;
+    preferences.signature_docs = show_docs;
     if !enabled || cursor < 0 || cursor > buffer.length { cancel_signature(); return; }
     for c in connections {
         if !lsp::supports(c.client, lsp::Method.SignatureHelp) { continue; }
@@ -215,7 +215,8 @@ fn trigger_character(c: Connection, cursor: i64) -> const u8[:] {
 fn completion_character(cursor: i64) -> bool {
     if cursor <= 0 || cursor > buffer.length { return false; }
     for c in connections {
-        if !c.client.focused || !c.client.initialized || !lsp::has_feature(c.client.features, lsp::Feature.Completion) { continue; }
+        if !c.client.focused || !c.client.initialized ||
+           !lsp::has_feature(c.client.features, lsp::Feature.Completion) { continue; }
         if trigger_character(c, cursor).len > 0 { return true; }
     }
     snapshot_through(cursor)[cursor-1] == '/' && paths_enabled()
@@ -232,62 +233,79 @@ fn request_params(c: Connection, method: lsp::Method, arg: const u8[:],
     let doc = current_document(c);
     lsp::text_document(p, buffer.uri);
     p.push('}');
-    if method == lsp::Method.RangeFormatting || method == lsp::Method.CodeAction || method == lsp::Method.InlayHint {
-        p.append(",\"range\":");
-        lsp::write_range(p, lsp::range_to_lsp_range(doc, hx::range(start, end)));
+    match method {
+        DocumentSymbol => {},
+        CodeAction => {
+            write_span(p, doc, start, end);
+            p.append(",\"context\":{\"triggerKind\":1,\"diagnostics\":[");
+            diagnostic_context(c, start, end, p);
+            p.append("]}");
+        },
+        Formatting => { write_formatting(c, p); },
+        RangeFormatting => {
+            write_span(p, doc, start, end);
+            write_formatting(c, p);
+        },
+        _ => {
+            p.append(",\"position\":");
+            lsp::write_position(p, lsp::pos_to_lsp_pos(doc, cursor));
+        },
     }
-    if method == lsp::Method.Formatting || method == lsp::Method.RangeFormatting {
-        p.append(",\"options\":");
-        lsp::formatting_options(c.client, buffer.tab_width, buffer.spaces, p);
-    } else if method == lsp::Method.CodeAction {
-        p.append(",\"context\":{\"triggerKind\":1,\"diagnostics\":[");
-        diagnostic_context(c, start, end, p);
-        p.append("]}");
-    } else if method != lsp::Method.DocumentSymbol && method != lsp::Method.InlayHint &&
-              method != lsp::Method.DocumentColor && method != lsp::Method.DocumentLink {
-        p.append(",\"position\":");
-        lsp::write_position(p, lsp::pos_to_lsp_pos(doc, cursor));
-        if method == lsp::Method.References {
+    match method {
+        References => {
             p.append(",\"context\":{\"includeDeclaration\":");
-            json::format_bool(p, include_declarations);
+            json::format_bool(p, preferences.declarations);
             p.push('}');
-        }
-        if method == lsp::Method.Completion {
-            let trigger = trigger_character(c, cursor);
-            if purpose == rpc::Purpose.Refill { p.append(",\"context\":{\"triggerKind\":3}"); }
-            else if purpose == rpc::Purpose.Automatic && trigger.len > 0 {
-                p.append(",\"context\":{\"triggerKind\":2,\"triggerCharacter\":");
-                json::format_string(p, trigger);
-                p.push('}');
-            } else { p.append(",\"context\":{\"triggerKind\":1}"); }
-        }
-        if method == lsp::Method.Rename {
+        },
+        Completion => { write_completion_context(p, trigger_character(c, cursor), purpose); },
+        Rename => {
             p.append(",\"newName\":");
             json::format_string(p, arg);
-        }
+        },
+        _ => {},
     }
     p.push('}');
+}
+
+fn write_span(p: u8[>..]&, doc: lsp::Document, start: i64, end: i64) {
+    p.append(",\"range\":");
+    lsp::write_range(p, lsp::range_to_lsp_range(doc, hx::range(start, end)));
+}
+
+fn write_formatting(c: Connection, p: u8[>..]&) {
+    p.append(",\"options\":");
+    lsp::formatting_options(c.client, buffer.tab_width, buffer.spaces, p);
+}
+
+fn write_completion_context(p: u8[>..]&, trigger: const u8[:], purpose: rpc::Purpose) {
+    if purpose == rpc::Purpose.Refill { p.append(",\"context\":{\"triggerKind\":3}"); }
+    else if purpose == rpc::Purpose.Automatic && trigger.len > 0 {
+        p.append(",\"context\":{\"triggerKind\":2,\"triggerCharacter\":");
+        json::format_string(p, trigger);
+        p.push('}');
+    } else { p.append(",\"context\":{\"triggerKind\":1}"); }
 }
 
 fn send_request(c: Connection, method: lsp::Method, arg: const u8[:],
                 cursor: i64, start: i64, end: i64, purpose: rpc::Purpose = rpc::Purpose.Command, group: i64 = 0) -> bool {
     var params: u8[>..] = [];
-    if method == lsp::Method.DocumentHighlight { focus(cursor, start, end, focus_view); }
+    if method == lsp::Method.DocumentHighlight { focus(cursor, start, end, viewpoint.view); }
     request_params(c, method, arg, cursor, start, end, params, purpose);
     send_changes(c);
     let formatting = method == lsp::Method.Formatting || method == lsp::Method.RangeFormatting;
     let target = if formatting || method == lsp::Method.Rename { foreground } else { -1 };
     // As in Helix, the answers to most commands are all used, in the order
     // in which they arrive. These three only keep their latest request.
-    let latest = method == lsp::Method.Completion || method == lsp::Method.SignatureHelp || method == lsp::Method.WorkspaceSymbol;
+    let latest = match method { Completion => true, SignatureHelp => true, WorkspaceSymbol => true, _ => false };
     var i = 0;
     while latest && i < c.wire.pending.len {
         let r = rpc::pending(c.wire)[i];
         if r.method != method || r.save { i++; continue; }
-        if method == lsp::Method.Completion && purpose != rpc::Purpose.Command && r.purpose == rpc::Purpose.Command { return false; }
+        let typing = method == lsp::Method.Completion && purpose != rpc::Purpose.Command;
+        if typing && r.purpose == rpc::Purpose.Command { return false; }
         let _ = rpc::cancel(c.wire, r.id);
     }
-    let subject = if method == lsp::Method.WorkspaceSymbol { symbol_generation }
+    let subject = if method == lsp::Method.WorkspaceSymbol { symbol_search.generation }
                   else if method == lsp::Method.DocumentSymbol { remember_outline(buffer.uri) } else { 0 };
     let meta = rpc::Request { purpose: purpose, subject: subject, version: buffer.version, cursor: cursor,
                               generation: group, target: target, .. };
@@ -299,12 +317,12 @@ fn send_request(c: Connection, method: lsp::Method, arg: const u8[:],
 // and none does if the edit left the filter alone.
 fn refilter_completion(cursor: i64, waiting: bool = false) -> bool {
     var before: u8[>..] = [];
-    before.append(filter_text);
+    before.append(filter.text);
     if !change_filter(cursor, waiting) { return false; }
-    if !awaiting_completion() { completion_request = CompletionTrigger { buffer.version, focus_view, cursor, cursor }; }
-    render_completions(cursor, filter_text.len > before.len);
+    if !awaiting_completion() { completion_request = CompletionTrigger { buffer.version, viewpoint.view, cursor, cursor }; }
+    render_completions(cursor, filter.text.len > before.len);
     if menu_count() == 0 && !awaiting_local_completion() { return false; }
-    if filter_text == before { return true; }
+    if filter.text == before { return true; }
     for queue in completion_queues {
         if !queue.incomplete { continue; }
         let provider = queue.provider;
@@ -323,29 +341,29 @@ fn refilter_completion(cursor: i64, waiting: bool = false) -> bool {
 fn hold_completion(cursor: i64) -> bool {
     if !filter_active() || cursor <= 0 || cursor > buffer.length || !advance_shifts(cursor) { return false; }
     for &item in menu.items {
-        if item.end == filter_cursor { item.end = cursor; }
+        if item.end == filter.cursor { item.end = cursor; }
         item.index = cursor;
     }
-    filter_cursor = cursor;
-    filter_version = buffer.version;
+    filter.cursor = cursor;
+    filter.version = buffer.version;
     menu.version = buffer.version;
     true
 }
 
 fn workspace_query(pattern: const u8[:], paste: bool = false) {
-    if !menu.dynamic_symbols || menu.version != buffer.version || pattern == symbol_query { return; }
-    symbol_generation++;
-    symbol_query.clear();
-    symbol_query.append(pattern);
+    if !menu.dynamic_symbols || menu.version != buffer.version || pattern == symbol_search.query { return; }
+    symbol_search.generation++;
+    symbol_search.query.clear();
+    symbol_search.query.append(pattern);
     cancel_symbol_query();
-    event::schedule(symbol_due, rpc::now(), if paste { 0 } else if menu.syntax_search { 275 } else { 100 });
+    event::schedule(symbol_search.due, rpc::now(), if paste { 0 } else if menu.syntax_search { 275 } else { 100 });
 }
 
 fn cancel_symbol_query() {
     if scan.running { cancel_tag_query(); }
-    event::dismiss(symbol_due);
-    if !symbol_pending { return; }
-    symbol_pending = false;
+    event::dismiss(symbol_search.due);
+    if !symbol_search.pending { return; }
+    symbol_search.pending = false;
     discard_group(lsp::Method.WorkspaceSymbol);
     for c in connections {
         var i = 0;
@@ -361,30 +379,30 @@ fn suspend_tags() {
     let restart = scan.running;
     stop_tags();
     reap_tags(true);
-    if restart { event::schedule(symbol_due, rpc::now(), 0); }
+    if restart { event::schedule(symbol_search.due, rpc::now(), 0); }
 }
 
 fn poll_symbols() {
-    if retiring_scans.len > 0 { reap_tags(false); }
+    if tag_search.retiring.len > 0 { reap_tags(false); }
     let current = querying_symbols();
     if (!current || !menu.syntax_search) && (scan.workspace.len > 0 || tag_channel.pid > 0) { stop_tags(); }
     if !current { cancel_symbol_query(); return; }
     if busy() { return; }
     if menu.syntax_search {
-        if event::due(symbol_due, rpc::now()) { start_tags(symbol_query); }
+        if event::due(symbol_search.due, rpc::now()) { start_tags(symbol_search.query); }
         if scan.running { advance_tags(); }
         return;
     }
-    if !event::due(symbol_due, rpc::now()) { return; }
+    if !event::due(symbol_search.due, rpc::now()) { return; }
     var providers: Connection[>..] = [];
     for c in connections {
         if lsp::supports(c.client, lsp::Method.WorkspaceSymbol) { providers.push(c); }
     }
     var group = 0;
     if providers.len > 1 { group = next_group; next_group++; }
-    symbol_pending = true;
+    symbol_search.pending = true;
     var query: u8[>..] = [];
-    query.append(symbol_query);
+    query.append(symbol_search.query);
     var sent = 0;
     for c in providers {
         if send_request(c, lsp::Method.WorkspaceSymbol, query, 0, 0, 0, rpc::Purpose.Query, group) { sent++; }
@@ -556,7 +574,8 @@ fn workspace_commands(arg: const u8[:]) {
     var provider = -1;
     var duplicates = false;
     for c, i in connections {
-        if !c.client.focused || !c.client.initialized || !lsp::has_feature(c.client.features, lsp::Feature.WorkspaceCommand) { continue; }
+        if !c.client.focused || !c.client.initialized ||
+           !lsp::has_feature(c.client.features, lsp::Feature.WorkspaceCommand) { continue; }
         var parsed: json::WireNode[>..] = [];
         var decoded: u8[>..] = [];
         let caps, _ = json::parse(svc_pool::bytes(c.client.capabilities), parsed, decoded);
@@ -656,7 +675,7 @@ fn poll_highlights() {
     for &v in view_cursors {
         if !v.highlight { continue; }
         v.highlight = false;
-        if auto_highlight { request_highlights(v); }
+        if preferences.highlights { request_highlights(v); }
     }
 }
 
@@ -678,7 +697,7 @@ fn restart_named_servers(arg: const u8[:]) {
     if !select_servers(arg, true, selected) || selected.len == 0 { return; }
     var at = 0;
     while at < selected.len { unblock_provider(token_list::next(selected, at)); }
-    drop_servers(selected, if lsp_enabled { Leftover.Marks } else { Leftover.Server });
+    drop_servers(selected, if preferences.servers { Leftover.Marks } else { Leftover.Server });
     restart_servers(selected, arg.len > 0);
 }
 
@@ -711,15 +730,15 @@ fn ask_servers(method: lsp::Method, missing: const u8[:], cursor: i64, start: i6
 
 fn request_completion(cursor: i64, start: i64, end: i64, auto: bool) {
     cancel_completion();
-    completion_request = CompletionTrigger { buffer.version, focus_view, cursor, cursor };
+    completion_request = CompletionTrigger { buffer.version, viewpoint.view, cursor, cursor };
     var providers: Connection[>..] = [];
     providers_of(lsp::Method.Completion, providers);
     if providers.len == 0 { complete(null, cursor, auto); return; }
     discard_group(lsp::Method.Completion);
-    let words = background_completion && words_enabled() && (if auto {
+    let words = preferences.background && words_enabled() && (if auto {
         long_word(snapshot_through(cursor), cursor, word_threshold())
     } else { cursor > 0 && typed_letters(snapshot_through(cursor), cursor, 1) });
-    let paths = background_completion && paths_enabled() &&
+    let paths = preferences.background && paths_enabled() &&
                 find(completion::path_prefix(snapshot_through(cursor), cursor), "/") >= 0;
     var group = 0;
     if providers.len > 1 || words || paths { group = next_group; next_group++; }

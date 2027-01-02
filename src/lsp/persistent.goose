@@ -25,20 +25,23 @@ struct Comparison {
     cursor: i64 = 1, paired: bool = true, done: bool = false, remap: bool = false,
     checked: i64 = 0, base: i64 = -1, reading: bool = false, comparing: i64 = -1,
 }
-var comparison = Comparison {};
-var compared_sources: SourceCount[>..] = [];
-var compared_items = dictionary<SourceKey, ItemList> {};
-var source_links: SourceLink[>..] = [];
-var kept_sources: u8[>..] = [];
+root struct ComparedReports {
+    state: Comparison = Comparison {},
+    sources: SourceCount[>..] = [],
+    items: dictionary<SourceKey, ItemList> = dictionary<SourceKey, ItemList> {},
+    links: SourceLink[>..] = [],
+    kept: u8[>..] = [],
+}
+var comparing = ComparedReports {};
 
 fn track_source(item: json::WireNode?, persistent: const u8[:]) -> i64 {
     let source, present = json::as_string(json::member(item, "source"));
     if present {
-        for &name, i in compared_sources {
+        for &name, i in comparing.sources {
             if source == persistent[name.a..name.b] { name.present = true; return i; }
         }
     }
-    comparison.remap = true;
+    comparing.state.remap = true;
     -1
 }
 
@@ -51,14 +54,14 @@ fn source_key(item: json::WireNode?, persistent: const u8[:]) -> SourceKey {
 
 fn add_source_item(index: i64, persistent: const u8[:]) {
     let key = source_key(incoming::node(index), persistent);
-    if key.source < 0 || compared_sources[key.source].changed { return; }
-    let queue .= compared_items.get_or_insert(key, ItemList {});
-    let next = source_links.len as i32;
-    if queue.tail >= 0 { source_links[queue.tail].next = next; }
+    if key.source < 0 || comparing.sources[key.source].changed { return; }
+    let queue .= comparing.items.get_or_insert(key, ItemList {});
+    let next = comparing.links.len as i32;
+    if queue.tail >= 0 { comparing.links[queue.tail].next = next; }
     else { queue.head = next; }
     queue.tail = next;
-    source_links.push(SourceLink { node: index as i32, .. });
-    compared_sources[key.source].missing++;
+    comparing.links.push(SourceLink { node: index as i32, .. });
+    comparing.sources[key.source].missing++;
 }
 
 enum Compared { Pending, Next, Reorder }
@@ -67,33 +70,33 @@ enum Compared { Pending, Next, Reorder }
 // takes several turns. Both decoder arenas belong to this ticket until
 // the comparison finishes or the frame is restarted.
 fn compare_item(item: json::WireNode?, persistent: const u8[:], deadline_ns: i64) -> Compared {
-    if comparison.comparing < 0 {
+    if comparing.state.comparing < 0 {
         let key = source_key(item, persistent);
-        var index = comparison.next;
-        if comparison.paired && key != source_key(incoming::node(index), persistent) { return Compared.Reorder; }
-        if key.source < 0 || compared_sources[key.source].changed { return Compared.Next; }
-        if !comparison.paired {
-            let queue .= compared_items.get(key);
+        var index = comparing.state.next;
+        if comparing.state.paired && key != source_key(incoming::node(index), persistent) { return Compared.Reorder; }
+        if key.source < 0 || comparing.sources[key.source].changed { return Compared.Next; }
+        if !comparing.state.paired {
+            let queue .= comparing.items.get(key);
             if !(queue && queue.head >= 0) {
-                compared_sources[key.source].changed = true;
+                comparing.sources[key.source].changed = true;
                 return Compared.Next;
             }
-            let row = source_links[queue.head];
+            let row = comparing.links[queue.head];
             queue.head = row.next;
             index = row.node;
         }
         if !report_values::begin(item, incoming::node(index)) {
-            compared_sources[key.source].changed = true;
+            comparing.sources[key.source].changed = true;
             return Compared.Next;
         }
-        comparison.comparing = key.source;
+        comparing.state.comparing = key.source;
     }
     let result = report_values::resume(deadline_ns);
     if result == report_values::Result.Pending { return Compared.Pending; }
-    let source .= compared_sources[comparison.comparing];
+    let source .= comparing.sources[comparing.state.comparing];
     if result == report_values::Result.Different { source.changed = true; }
-    else if !comparison.paired { source.missing--; }
-    comparison.comparing = -1;
+    else if !comparing.state.paired { source.missing--; }
+    comparing.state.comparing = -1;
     Compared.Next
 }
 
@@ -102,112 +105,112 @@ fn compare_item(item: json::WireNode?, persistent: const u8[:], deadline_ns: i64
 // never a borrowed slice, survives the end of a poll.
 fn compare_previous(old: const u8[:], body: const u8[:], persistent: const u8[:],
                     deadline_ns: i64) -> Compared {
-    while comparison.cursor < old.len {
-        let start = comparison.cursor;
+    while comparing.state.cursor < old.len {
+        let start = comparing.state.cursor;
         let end = min(start + incoming::QUANTUM, old.len);
         let next = json::skip_space(old[..end], start);
-        if next < end && old[next] == ',' { comparison.cursor = next + 1; continue; }
-        comparison.cursor = next;
+        if next < end && old[next] == ',' { comparing.state.cursor = next + 1; continue; }
+        comparing.state.cursor = next;
         if next < end { break; }
         if clock_ns() >= deadline_ns { return Compared.Pending; }
     }
-    let at = comparison.cursor;
+    let at = comparing.state.cursor;
     if at == old.len || old[at] == ']' {
-        comparison.cursor = old.len;
+        comparing.state.cursor = old.len;
         return Compared.Reorder;
     }
-    if comparison.paired && !comparison.reading {
+    if comparing.state.paired && !comparing.state.reading {
         let offsets = incoming::packet.report_offsets[..];
-        let i = comparison.ordinal;
+        let i = comparing.state.ordinal;
         let a = offsets[i] as i64;
         let b = if i + 1 == offsets.len { body.len } else { offsets[i + 1] as i64 };
         if at + b - a <= old.len {
-            while comparison.checked < b - a {
-                let p = comparison.checked;
+            while comparing.state.checked < b - a {
+                let p = comparing.state.checked;
                 let end = min(p + incoming::QUANTUM, b - a);
                 if body[a + p..a + end] != old[at + p..at + end] { break; }
-                comparison.checked = end;
+                comparing.state.checked = end;
                 if end < b - a && clock_ns() >= deadline_ns { return Compared.Pending; }
             }
-            if comparison.checked == b - a {
-                let _ = track_source(incoming::node(comparison.next), persistent);
-                comparison.cursor = at + b - a;
-                comparison.checked = 0;
+            if comparing.state.checked == b - a {
+                let _ = track_source(incoming::node(comparing.state.next), persistent);
+                comparing.state.cursor = at + b - a;
+                comparing.state.checked = 0;
                 return Compared.Next;
             }
         }
     }
-    if !comparison.reading {
-        comparison.base = incoming::begin_item(comparison.base, at, old.len);
-        comparison.reading = true;
-        comparison.checked = 0;
+    if !comparing.state.reading {
+        comparing.state.base = incoming::begin_item(comparing.state.base, at, old.len);
+        comparing.state.reading = true;
+        comparing.state.checked = 0;
     }
-    let result = incoming::decode(incoming::prior, old[comparison.base..], deadline_ns);
+    let result = incoming::decode(incoming::prior, old[comparing.state.base..], deadline_ns);
     if result == incoming::Result.Pending { return Compared.Pending; }
     if result != incoming::Result.Ready || incoming::prior_nodes.len == 0 {
-        for &source in compared_sources { source.changed = true; }
-        comparison.cursor = old.len;
+        for &source in comparing.sources { source.changed = true; }
+        comparing.state.cursor = old.len;
         return Compared.Reorder;
     }
     // A changed sort key switches to per-source queues. Keep this item
     // decoded until the remaining incoming items have been indexed.
     let compared = compare_item(incoming::prior_nodes[0], persistent, deadline_ns);
     if compared != Compared.Next { return compared; }
-    comparison.cursor = comparison.base + incoming::prior.state.pos;
-    comparison.reading = false;
+    comparing.state.cursor = comparing.state.base + incoming::prior.state.pos;
+    comparing.state.reading = false;
     Compared.Next
 }
 
 fn compare_reports(d: Report, body: const u8[:], persistent: const u8[:], deadline_ns: i64) -> bool {
-    if comparison.ticket != incoming::packet.state.ticket || comparison.generation != d.generation {
-        comparison = Comparison { ticket: incoming::packet.state.ticket, generation: d.generation,
+    if comparing.state.ticket != incoming::packet.state.ticket || comparing.state.generation != d.generation {
+        comparing.state = Comparison { ticket: incoming::packet.state.ticket, generation: d.generation,
                                   next: incoming::first(incoming::packet.state.report), .. };
-        source_links.clear();
-        if compared_items.count != 0 { compared_items.clear(); }
-        compared_sources.clear();
-        kept_sources.clear();
+        comparing.links.clear();
+        if comparing.items.count != 0 { comparing.items.clear(); }
+        comparing.sources.clear();
+        comparing.kept.clear();
         var offset = 0;
         while offset < persistent.len {
             let start = offset;
             let name = token_list::next(persistent, offset);
-            compared_sources.push(SourceCount { a: start, b: start + name.len, .. });
+            comparing.sources.push(SourceCount { a: start, b: start + name.len, .. });
         }
     }
-    if comparison.done { return true; }
+    if comparing.state.done { return true; }
     let old = report_body(d);
     var step = 0;
-    var start = comparison.cursor;
-    while comparison.next >= 0 {
-        if comparison.paired {
+    var start = comparing.state.cursor;
+    while comparing.state.next >= 0 {
+        if comparing.state.paired {
             let status = compare_previous(old, body, persistent, deadline_ns);
             if status == Compared.Pending { return false; }
-            if status == Compared.Reorder { comparison.paired = false; }
+            if status == Compared.Reorder { comparing.state.paired = false; }
         }
-        if !comparison.paired { add_source_item(comparison.next, persistent); }
-        comparison.next = incoming::following(comparison.next);
-        comparison.ordinal++;
+        if !comparing.state.paired { add_source_item(comparing.state.next, persistent); }
+        comparing.state.next = incoming::following(comparing.state.next);
+        comparing.state.ordinal++;
         step++;
-        if step == 32 || comparison.cursor - start >= incoming::QUANTUM {
+        if step == 32 || comparing.state.cursor - start >= incoming::QUANTUM {
             if clock_ns() >= deadline_ns { return false; }
             step = 0;
-            start = comparison.cursor;
+            start = comparing.state.cursor;
         }
     }
-    comparison.paired = false;
-    while comparison.cursor < old.len {
+    comparing.state.paired = false;
+    while comparing.state.cursor < old.len {
         if compare_previous(old, body, persistent, deadline_ns) == Compared.Pending { return false; }
         step++;
-        if step == 32 || comparison.cursor - start >= incoming::QUANTUM {
+        if step == 32 || comparing.state.cursor - start >= incoming::QUANTUM {
             if clock_ns() >= deadline_ns { return false; }
             step = 0;
-            start = comparison.cursor;
+            start = comparing.state.cursor;
         }
     }
-    for source in compared_sources {
-        if source.changed || source.missing != 0 { comparison.remap = true; continue; }
+    for source in comparing.sources {
+        if source.changed || source.missing != 0 { comparing.state.remap = true; continue; }
         if !source.present { continue; }
-        token_list::add(kept_sources, persistent[source.a..source.b]);
+        token_list::add(comparing.kept, persistent[source.a..source.b]);
     }
-    comparison.done = true;
+    comparing.state.done = true;
     true
 }

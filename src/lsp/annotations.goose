@@ -14,8 +14,7 @@ struct AnnotationTarget {
 }
 
 fn annotation_request(method: lsp::Method) -> bool {
-    method == lsp::Method.DocumentColor || method == lsp::Method.DocumentLink ||
-    method == lsp::Method.InlayHint || method == lsp::Method.DocumentHighlight
+    match method { DocumentColor => true, DocumentLink => true, InlayHint => true, DocumentHighlight => true, _ => false }
 }
 
 fn highlight_target(client: const lsp::Client&, r: rpc::Request, consume: bool) -> AnnotationTarget {
@@ -23,7 +22,7 @@ fn highlight_target(client: const lsp::Client&, r: rpc::Request, consume: bool) 
         if stale_request(r) { return AnnotationTarget {}; }
         return AnnotationTarget { index: foreground, .. };
     }
-    if !auto_highlight || r.target < 0 || pull_slot(r.target, client.id) < 0 { return AnnotationTarget {}; }
+    if !preferences.highlights || r.target < 0 || pull_slot(r.target, client.id) < 0 { return AnnotationTarget {}; }
     let index = highlight_window(r.target, r.subject);
     if index < 0 { return AnnotationTarget {}; }
     let win .= highlight_windows[index];
@@ -39,7 +38,7 @@ fn publish_highlights(window: i64, ranges: hx::Range[:]) {
         // Explicit selection follows the current primary cursor, which
         // may have moved during the request. Preserve the server order.
         for r in ranges {
-            if focus_cursor >= r.anchor && focus_cursor < r.head { result.primary = result.selections.len; }
+            if viewpoint.cursor >= r.anchor && viewpoint.cursor < r.head { result.primary = result.selections.len; }
             result.selections.push(r);
         }
     }
@@ -50,12 +49,12 @@ fn annotation_target(client: const lsp::Client&, r: rpc::Request, consume: bool,
     if r.id <= 0 { return AnnotationTarget {}; }
     if r.method == lsp::Method.DocumentHighlight { return highlight_target(client, r, consume); }
     if r.method == lsp::Method.InlayHint {
-        if !inlay_hints { return AnnotationTarget {}; }
+        if !preferences.inlay_hints { return AnnotationTarget {}; }
         for win, i in inlay_windows {
             if win.view != r.subject || win.provider != client.id || win.pending != r.id { continue; }
             if consume { inlay_windows[i].pending = 0; }
             if pull_slot(win.document, client.id) < 0 || documents[win.document].version != r.version ||
-               win.limit != inlay_limit || !covers(win, win.requested_first, win.requested_last) {
+               win.limit != preferences.inlay_limit || !covers(win, win.requested_first, win.requested_last) {
                 return AnnotationTarget {};
             }
             if consume && !failed {
@@ -72,7 +71,7 @@ fn annotation_target(client: const lsp::Client&, r: rpc::Request, consume: bool,
     if slot < 0 || documents[index].version != r.version { return AnnotationTarget {}; }
     let info .= providers(documents[index])[slot];
     if r.method == lsp::Method.DocumentColor {
-        if !show_colors || info.details.colors != r.id { return AnnotationTarget {}; }
+        if !preferences.colors || info.details.colors != r.id { return AnnotationTarget {}; }
         if consume { info.details.colors = 0; }
     } else {
         if info.details.links != r.id { return AnnotationTarget {}; }
@@ -85,93 +84,92 @@ struct AnnotationBatch {
     ticket: i64 = 0, provider: i64 = 0, id: i64 = 0, next: i64 = -1,
     ordinal: i64 = 0, ready: bool = false, malformed: bool = false,
 }
-var annotations = AnnotationBatch {};
+root struct StagedAnnotations {
+    batch: AnnotationBatch = AnnotationBatch {},
+    starts: i64[>..] = [],
+    highlights: hx::Range[>..] = [],
+    colors: lsp::DocumentColor[>..] = [],
+    links: DocumentLink[>..] = [],
+    targets: u8[>..] = [],
+}
+var staged_notes = StagedAnnotations {};
 var annotation_cursor = lsp::PositionCursor {};
-var annotation_starts: i64[>..] = [];
 var annotation_order = ordering::Order {};
-var staged_highlights: hx::Range[>..] = [];
-var staged_colors: lsp::DocumentColor[>..] = [];
-var staged_links: DocumentLink[>..] = [];
-var staged_targets: u8[>..] = [];
 var staged_hints = lsp::Inlays {};
 
 fn annotation_document(index: i64, encoding: lsp::OffsetEncoding) -> lsp::Document {
     if index == foreground { return lsp::Document { snapshot_text(), snapshot_rows(), encoding }; }
     let text = stored(documents[index].text);
-    if annotation_starts.len == 0 { lsp::index_document(text, annotation_starts); }
-    lsp::Document { text, annotation_starts, encoding }
+    if staged_notes.starts.len == 0 { lsp::index_document(text, staged_notes.starts); }
+    lsp::Document { text, staged_notes.starts, encoding }
 }
 
 fn prepare_annotations(c: Connection, r: rpc::Request, array: i64, payload: const u8[:], deadline_ns: i64) -> bool {
     let target = annotation_target(c.client, r, false);
     if target.index < 0 { return true; }
-    if annotations.ticket != c.wire.decode_ticket {
-        annotations = AnnotationBatch {
+    if staged_notes.batch.ticket != c.wire.decode_ticket {
+        staged_notes.batch = AnnotationBatch {
             ticket: c.wire.decode_ticket, provider: c.client.id, id: r.id,
             next: incoming::first(array), ..
         };
         lsp::reset_positions(annotation_cursor);
         ordering::reset(annotation_order);
-        annotation_starts.clear();
-        staged_colors.clear();
-        staged_highlights.clear();
-        staged_links.clear();
-        staged_targets.clear();
+        staged_notes.starts.clear();
+        staged_notes.colors.clear();
+        staged_notes.highlights.clear();
+        staged_notes.links.clear();
+        staged_notes.targets.clear();
         staged_hints.items.clear();
         staged_hints.labels.clear();
     }
-    let highlight = r.method == lsp::Method.DocumentHighlight;
-    let color = r.method == lsp::Method.DocumentColor;
-    let inlay = r.method == lsp::Method.InlayHint;
     let doc = annotation_document(target.index, c.client.encoding);
-    while annotations.next >= 0 {
-        let item .= incoming::node(annotations.next);
+    while staged_notes.batch.next >= 0 {
+        let item .= incoming::node(staged_notes.batch.next);
         if !lsp::annotation(r.method, item) {
-            annotations.malformed = true;
-            annotations.ready = true;
+            staged_notes.batch.malformed = true;
+            staged_notes.batch.ready = true;
             return true;
         }
-        if highlight {
-            append_highlight(doc, item, annotation_cursor, target.window >= 0, staged_highlights);
-        } else if color {
-            lsp::append_color(doc, item, c.client.id, target.index, target.priority, staged_colors.len,
-                              annotation_cursor, staged_colors);
-        } else if inlay {
-            lsp::append_inlay(doc, item, c.client.id, staged_hints, inlay_limit, annotation_cursor);
-        } else {
-            let raw = incoming::array_item(payload, annotations.ordinal);
-            append_link(doc, item, c.client.id, target.index, annotation_cursor, staged_links, staged_targets, raw);
+        match r.method {
+            DocumentHighlight => {
+                append_highlight(doc, item, annotation_cursor, target.window >= 0, staged_notes.highlights);
+            },
+            DocumentColor => {
+                lsp::append_color(doc, item, c.client.id, target.index, target.priority, staged_notes.colors.len,
+                                  annotation_cursor, staged_notes.colors);
+            },
+            InlayHint => {
+                lsp::append_inlay(doc, item, c.client.id, staged_hints, preferences.inlay_limit, annotation_cursor);
+            },
+            _ => {
+                let raw = incoming::array_item(payload, staged_notes.batch.ordinal);
+                append_link(doc, item, c.client.id, target.index, annotation_cursor,
+                            staged_notes.links, staged_notes.targets, raw);
+            },
         }
-        annotations.next = incoming::following(annotations.next);
-        annotations.ordinal++;
-        if (annotations.ordinal & 63) == 0 && clock_ns() >= deadline_ns { return false; }
+        staged_notes.batch.next = incoming::following(staged_notes.batch.next);
+        staged_notes.batch.ordinal++;
+        if (staged_notes.batch.ordinal & 63) == 0 && clock_ns() >= deadline_ns { return false; }
     }
-    if highlight {
-        if target.window < 0 { annotations.ready = true; }
-        else {
-            annotations.ready = ordering::stable_until(staged_highlights, annotation_order, deadline_ns) { a, b =>
-                before_highlight(a, b)
-            };
-        }
-    } else if color {
-        annotations.ready = ordering::stable_until(staged_colors, annotation_order, deadline_ns) { a, b =>
+    staged_notes.batch.ready = match r.method {
+        DocumentHighlight => target.window < 0 ||
+            ordering::stable_until(staged_notes.highlights, annotation_order, deadline_ns) { a, b => before_highlight(a, b) },
+        DocumentColor => ordering::stable_until(staged_notes.colors, annotation_order, deadline_ns) { a, b =>
             lsp::before_color(a, b)
-        };
-    } else if inlay {
-        annotations.ready = ordering::stable_until(staged_hints.items, annotation_order, deadline_ns) { a, b =>
+        },
+        InlayHint => ordering::stable_until(staged_hints.items, annotation_order, deadline_ns) { a, b =>
             a.original < b.original
-        };
-    } else {
-        annotations.ready = ordering::stable_until(staged_links, annotation_order, deadline_ns) { a, b =>
+        },
+        _ => ordering::stable_until(staged_notes.links, annotation_order, deadline_ns) { a, b =>
             a.start < b.start || (a.start == b.start && a.end < b.end)
-        };
-    }
-    annotations.ready
+        },
+    };
+    staged_notes.batch.ready
 }
 
 fn prepared_annotations(c: Connection, r: rpc::Request) -> bool {
-    annotations.ready && annotations.ticket == c.wire.decode_ticket &&
-    annotations.provider == c.client.id && annotations.id == r.id
+    staged_notes.batch.ready && staged_notes.batch.ticket == c.wire.decode_ticket &&
+    staged_notes.batch.provider == c.client.id && staged_notes.batch.id == r.id
 }
 
 // Small packets on another connection can arrive during an unfinished
@@ -184,42 +182,49 @@ fn receive_annotations(c: Connection, r: rpc::Request, value: json::WireNode?, f
     if target.index < 0 || (failed && kept) { return; }
     let provider = c.client.id;
     if !failed && prepared_annotations(c, r) {
-        annotations.ready = false;
-        if r.method == lsp::Method.DocumentHighlight { publish_highlights(target.window, staged_highlights); }
-        else if r.method == lsp::Method.DocumentColor { cache_colors(target.index, provider, staged_colors); }
-        else if r.method == lsp::Method.InlayHint { cache_inlays(inlay_windows[target.window], staged_hints, true); }
-        else { cache_links(target.index, provider, staged_links, staged_targets); }
+        staged_notes.batch.ready = false;
+        match r.method {
+            DocumentHighlight => { publish_highlights(target.window, staged_notes.highlights); },
+            DocumentColor => { cache_colors(target.index, provider, staged_notes.colors); },
+            InlayHint => { cache_inlays(inlay_windows[target.window], staged_hints, true); },
+            _ => { cache_links(target.index, provider, staged_notes.links, staged_notes.targets); },
+        }
         return;
     }
     var starts: i64[>..] = [];
     let doc = document_snapshot(target.index, c.client.encoding, starts);
-    if r.method == lsp::Method.DocumentHighlight {
-        var ranges: hx::Range[>..] = [];
-        var cursor = lsp::PositionCursor {};
-        var item .= rpc::first(value);
-        while item {
-            append_highlight(doc, item, cursor, target.window >= 0, ranges);
-            item .= item.next;
-        }
-        if target.window >= 0 { sort(ranges) { a, b => before_highlight(a, b) }; }
-        publish_highlights(target.window, ranges);
-    } else if r.method == lsp::Method.DocumentColor {
-        var fresh: lsp::DocumentColor[>..] = [];
-        lsp::document_colors(doc, value, provider, fresh, target.index, target.priority);
-        cache_colors(target.index, provider, fresh);
-    } else if r.method == lsp::Method.InlayHint {
-        var parsed = lsp::Inlays {};
-        lsp::append_inlay_hints(doc, value, provider, parsed, inlay_limit);
-        cache_inlays(inlay_windows[target.window], parsed);
-    } else {
-        var rows: DocumentLink[>..] = [];
-        var data: u8[>..] = [];
-        var cursor = lsp::PositionCursor {};
-        var item .= rpc::first(value);
-        while item {
-            append_link(doc, item, provider, target.index, cursor, rows, data);
-            item .= item.next;
-        }
-        cache_links(target.index, provider, rows, data);
+    match r.method {
+        DocumentHighlight => {
+            var ranges: hx::Range[>..] = [];
+            var cursor = lsp::PositionCursor {};
+            var item .= rpc::first(value);
+            while item {
+                append_highlight(doc, item, cursor, target.window >= 0, ranges);
+                item .= item.next;
+            }
+            if target.window >= 0 { sort(ranges) { a, b => before_highlight(a, b) }; }
+            publish_highlights(target.window, ranges);
+        },
+        DocumentColor => {
+            var fresh: lsp::DocumentColor[>..] = [];
+            lsp::document_colors(doc, value, provider, fresh, target.index, target.priority);
+            cache_colors(target.index, provider, fresh);
+        },
+        InlayHint => {
+            var parsed = lsp::Inlays {};
+            lsp::append_inlay_hints(doc, value, provider, parsed, preferences.inlay_limit);
+            cache_inlays(inlay_windows[target.window], parsed);
+        },
+        _ => {
+            var rows: DocumentLink[>..] = [];
+            var data: u8[>..] = [];
+            var cursor = lsp::PositionCursor {};
+            var item .= rpc::first(value);
+            while item {
+                append_link(doc, item, provider, target.index, cursor, rows, data);
+                item .= item.next;
+            }
+            cache_links(target.index, provider, rows, data);
+        },
     }
 }
