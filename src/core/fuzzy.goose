@@ -749,23 +749,34 @@ fn ascii_atom(m: Matcher&, label: const u8[:], atom: Atom) -> i64 {
     return optimal(m, m.normalized, m.bonus, needle, false, span.first);
 }
 
-// Most paths are ASCII and lack a letter of some atom. Return -2 if the
-// label needs the grapheme path: it is not plain, or it has the letters
-// of an atom that is not fuzzy.
-fn ascii_score(m: Matcher&, label: const u8[:], single_line: bool) -> i64 {
-    if !plain(label, single_line) { return -2; }
+// The score of any other atom, whose letters the plain label has.
+fn ascii_literal(m: Matcher&, label: const u8[:], atom: Atom) -> i64 {
+    m.chars.clear();
+    m.normalized.clear();
+    m.bonus.clear();
+    m.classified.clear();
+    for byte, i in label {
+        m.chars.push(byte);
+        m.normalized.push(if atom.fold && byte >= 'A' && byte <= 'Z' { byte+32 } else { byte });
+        m.bonus.push(weight(label, i, m.paths));
+    }
+    literal_score(m, atom, m.needle[atom.start..atom.end], true, false)
+}
+
+// Most paths are ASCII and lack a letter of some atom. The second result
+// is false if the label needs the grapheme path.
+fn ascii_score(m: Matcher&, label: const u8[:], single_line: bool) -> i64, bool {
+    if !plain(label, single_line) { return -1, false; }
     m.length = label.len;
     var total = 0;
-    var unsure = false;
     for atom in m.atoms {
-        if atom.kind == Kind.Fuzzy {
-            let value = ascii_atom(m, label, atom);
-            if value < 0 { return -1; }
-            total += value;
-        } else if locate(label, m.letters[atom.start..atom.end]).matched >= 0 { unsure = true; }
-        else if !atom.invert { return -1; }
+        var value = -1;
+        if atom.kind == Kind.Fuzzy { value = ascii_atom(m, label, atom); }
+        else if locate(label, m.letters[atom.start..atom.end]).matched >= 0 { value = ascii_literal(m, label, atom); }
+        if atom.invert == (value >= 0) { return -1, true; }
+        total += max(0, value);
     }
-    if unsure { -2 } else { total }
+    return total, true;
 }
 
 // The completion menu constructs Utf32Str directly. If all graphemes
@@ -792,8 +803,8 @@ fn score(m: Matcher&, label: const u8[:], trace: bool = false, single_line: bool
     if trace { m.positions.clear(); }
     if m.atoms.len == 0 { return 0; }
     if !trace {
-        let value = ascii_score(m, label, single_line);
-        if value != -2 { return value; }
+        let value, scored = ascii_score(m, label, single_line);
+        if scored { return value; }
     }
     // Utf32Str::new falls back to ASCII when every grapheme starts
     // with an ASCII scalar. Utf32String retains the original pattern
