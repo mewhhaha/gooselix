@@ -13,7 +13,7 @@ import tree_sitter.vm;
 
 const MAX_VERSIONS = 6;
 const MAX_COST_DIFFERENCE: u32 = 1800;
-const OPERATIONS_PER_CHECK = 100;
+const OPERATIONS_PER_CHECK = 1000;
 
 struct ReduceAction { symbol: i64, count: i64, dynamic_precedence: i32, production_id: i64 }
 

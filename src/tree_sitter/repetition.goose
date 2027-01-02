@@ -22,64 +22,75 @@ inline fn begins_in(f: const Forest&, t: u64, state: i64) -> bool {
 
 // A part of a repetition is a parent of parts itself or a single item. Most
 // items have no parent of this kind, but lead to the same state as one.
-fn is_part(f: const Forest&, lang: const language::Language&, t: u64, repetition: i64, state: i64) -> bool {
+fn is_part(f: const Forest&, lang: const language::Language&, t: u64, repetition: i64, state: i64, after: i64) -> bool {
     let symbol = subtree_symbol(f,t);
-    symbol == repetition || language::next_state(lang,state,symbol) == language::next_state(lang,state,repetition)
+    symbol == repetition || language::next_state(lang,state,symbol) == after
 }
 
 fn joins_parts(f: const Forest&, lang: const language::Language&, t: u64) -> bool {
-    let children = subtree_children(f,t);
-    if children.len < 2 || has(f,t,VISIBLE) { return false; }
-    for child in children[1..children.len-1] { if !has(f,child,EXTRA) { return false; } }
+    if subtree_child_count(f,t) < 2 || has(f,t,VISIBLE) { return false; }
     let symbol = subtree_symbol(f,t);
     let begin: i64 = f.nodes[t >> 1].begin_state;
     let middle = language::next_state(lang,begin,symbol);
-    middle != 0 && is_part(f,lang,children[0],symbol,begin) && is_part(f,lang,children[children.len-1],symbol,middle)
+    joins_parts(f,lang,t,begin,middle,language::next_state(lang,middle,symbol))
+}
+
+// Whether a parent from the first state to the third joins two parts that
+// meet in the second one.
+fn joins_parts(f: const Forest&, lang: const language::Language&, t: u64, begin: i64, middle: i64, end: i64) -> bool {
+    let children = subtree_children(f,t);
+    if middle == 0 || children.len < 2 || has(f,t,VISIBLE) { return false; }
+    for child in children[1..children.len-1] { if !has(f,child,EXTRA) { return false; } }
+    let symbol = subtree_symbol(f,t);
+    is_part(f,lang,children[0],symbol,begin,middle) && is_part(f,lang,children[children.len-1],symbol,middle,end)
 }
 
 // Whether a parent comes out the same if its children are reused one by one
-// instead, and then reduced in the state `end`.
-fn is_stable(f: const Forest&, lang: const language::Language&, t: u64, end: i64) -> bool {
+// instead, and then reduced in the state `end`. It leads to the state `next`.
+fn is_stable(f: const Forest&, lang: const language::Language&, t: u64, next: i64, end: i64) -> bool {
     let children = subtree_children(f,t);
     if children.len == 0 { return true; }
-    let first = children[0];
     let last = children[children.len-1];
-    if !is_whole(f,first) || !is_whole(f,last) { return false; }
-    let joins = joins_parts(f,lang,t);
+    if !is_whole(f,children[0]) || !is_whole(f,last) { return false; }
     // The form of an error can depend on what is around it.
-    if subtree_error_cost(f,t) > 0 && (joins || any(children) { is_error(f,it) }) { return false; }
+    if subtree_error_cost(f,t) > 0 && (joins_parts(f,lang,t) || any(children) { is_error(f,it) }) { return false; }
     // A token that was read for a state with other tokens is read again. So
     // the next token has to find the same ones before and after the
     // reduction, and the second part has to follow the first like any other.
-    let next = language::next_state(lang,f.nodes[t >> 1].begin_state,subtree_symbol(f,t));
     let mode = language::lex_mode_for_state(lang,next);
-    if language::lex_mode_for_state(lang,end) != mode { return false; }
-    if !joins { return true; }
+    if end != next && language::lex_mode_for_state(lang,end) != mode { return false; }
     let leaf_state = subtree_leaf_parse_state(f,last);
-    leaf_state != NO_STATE && language::lex_mode_for_state(lang,leaf_state) == mode
+    (leaf_state != NO_STATE && language::lex_mode_for_state(lang,leaf_state) == mode) || !joins_parts(f,lang,t)
 }
 
 // Note where the parser began with a parent, and whether it may reuse it in
 // spite of its flags.
-fn mark_whole(f: Forest&, lang: const language::Language&, t: u64, begin: i64, end: i64, whole: bool) {
+fn mark_whole(f: Forest&, lang: const language::Language&, t: u64, begin: i64, next: i64, end: i64, whole: bool) {
     let n .= f.nodes[t >> 1];
     n.begin_state = begin as! u16;
-    if whole && is_fragile(f,t) && is_stable(f,lang,t,end) { n.flags |= WHOLE; } else { n.flags &= ~WHOLE; }
+    if whole && is_fragile(f,t) && is_stable(f,lang,t,next,end) { n.flags |= WHOLE; } else { n.flags &= ~WHOLE; }
+}
+
+// The states before and after the first three parts of a repetition.
+struct PartStates { begin: i64, first: i64, second: i64, third: i64 }
+
+fn part_states(lang: const language::Language&, symbol: i64, begin: i64) -> PartStates {
+    let first = language::next_state(lang,begin,symbol);
+    let second = language::next_state(lang,first,symbol);
+    PartStates { begin: begin, first: first, second: second, third: language::next_state(lang,second,symbol) }
 }
 
 // Balancing has moved a child from the first of these parents to the second,
 // which is the last child of the first now.
-fn renew_parts(f: Forest&, lang: const language::Language&, first: u64, last: u64) {
+fn renew_parts(f: Forest&, lang: const language::Language&, first: u64, last: u64, states: PartStates) {
     summarize_children(f,lang,(last >> 1) as i64);
     summarize_children(f,lang,(first >> 1) as i64);
     // Other productions give aliases and fields to the children they had.
     let plain = f.nodes[first >> 1].production_id == 0 && f.nodes[last >> 1].production_id == 0;
-    let symbol = subtree_symbol(f,first);
-    let begin: i64 = f.nodes[first >> 1].begin_state;
-    let middle = language::next_state(lang,begin,symbol);
-    f.nodes[last >> 1].begin_state = middle as! u16;
-    mark_whole(f,lang,last,middle,language::next_state(lang,language::next_state(lang,middle,symbol),symbol),plain && joins_parts(f,lang,last));
-    mark_whole(f,lang,first,begin,language::next_state(lang,middle,symbol),plain && joins_parts(f,lang,first));
+    mark_whole(f,lang,last,states.first,states.second,states.third,
+               plain && joins_parts(f,lang,last,states.first,states.second,states.third));
+    mark_whole(f,lang,first,states.begin,states.first,states.second,
+               plain && joins_parts(f,lang,first,states.begin,states.first,states.second));
 }
 
 // ---- balancing -----------------------------------------------------------
@@ -116,11 +127,14 @@ fn compress(f: Forest&, lang: const language::Language&, t: u64, count: i64, reu
         stack.push(tree);
         tree = grandchild;
     }
+    if stack.len == base { return; }
+    // All links of the chain begin where it does.
+    let states = part_states(lang,symbol,f.nodes[t >> 1].begin_state);
     while stack.len > base {
         tree = stack.pop();
         let child = subtree_child(f,tree,0);
         let grandchild = subtree_child(f,child,subtree_child_count(f,child)-1);
-        renew_parts(f,lang,child,grandchild);
+        renew_parts(f,lang,child,grandchild,states);
         summarize_children(f,lang,(tree >> 1) as i64);
     }
 }

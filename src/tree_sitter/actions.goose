@@ -65,7 +65,7 @@ fn reduce_in_place(p: Parser&, action: ReduceAction, repeats: bool, ends_extra: 
     let n .= p.f.nodes[parent >> 1];
     if ends_extra && next == state { n.flags |= EXTRA; }
     if repeats { set_fragile(n); } else { n.parse_state = state as! u16; }
-    mark_whole(p.f,p.lang,parent,state,end,true);
+    mark_whole(p.f,p.lang,parent,state,next,end,true);
     n.dynamic_precedence += action.dynamic_precedence;
     p.s.heads[0].node = new_stack_node(p.s,p.f,below,parent,false,next) as! u32;
     true
@@ -127,7 +127,7 @@ fn reduce(p: Parser&, version: i64, action: ReduceAction, fragile: bool, repeats
         if ends_extra && next == state { n.flags |= EXTRA; }
         let forked = slice_count > 1 || initial_count > 1;
         if fragile || forked { set_fragile(n); } else { n.parse_state = state as! u16; }
-        mark_whole(p.f,p.lang,parent,state,end,!forked && (!fragile || repeats));
+        mark_whole(p.f,p.lang,parent,state,next,end,!forked && (!fragile || repeats));
         n.dynamic_precedence += action.dynamic_precedence;
 
         stack_push(p.s,p.f,slice_version,parent,false,next);
