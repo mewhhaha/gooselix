@@ -155,8 +155,8 @@ after wide characters so later text stays aligned across different terminal
 width tables. As in Helix, a grapheme longer than 28 UTF-8 bytes displays
 as `�`. The document keeps its original bytes.
 
-The event loop groups up to 64 ordinary keys per frame and yields after
-2 ms of key handling. Mouse, focus and paste events get separate frames.
+Ordinary keys that are already there share one frame for up to 8 ms of key
+handling. Mouse, focus and paste events get separate frames.
 Prompts, completion menus and pickers also render between keys, so a page
 command sent with the opening key uses the actual menu height. Buffered
 events resume immediately after rendering. Incomplete events wait for more

@@ -22,6 +22,8 @@ The [file-by-file index](module-map.md) tracks all 281 Rust files in the pinned 
 
 The module boundaries are adapted to Goose ownership and WebAssembly. A single editor session owns its open documents, register storage, panes and history. The active buffer stores UTF-8 bytes. Ranges use directed byte gaps and move by grapheme boundaries. A revisioned index accelerates line lookup. Transactions store old and new spans, and history preserves branches after an undo. Protocol-specific conversions take place at the LSP, DAP, and disk boundaries.
 
+Names become values when they are read. [Keymaps, macros and the command line](../src/term/commands/command.goose) give a `Command` or a `Typed` with its direction, extension or target, and [the config and `:set`](../src/view/settings.goose) give a `Setting`. Small sets of names, such as the elements of the status line, are [tables of `Named` values](../src/stdx/named.goose). The code that runs them matches on the value.
+
 The terminal and noninteractive modes share the key dispatcher. Headless execution runs commands synchronously and prints the final buffer. Interactive sessions additionally pump asynchronous server and terminal events. Use the terminal for interactive language-server, debugger and picker sessions.
 
 ## Protocol libraries
