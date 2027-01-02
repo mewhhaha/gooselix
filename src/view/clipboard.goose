@@ -51,14 +51,14 @@ fn detect() -> const u8[:] {
 
 fn install(options: Options, data: const u8[:]) {
     selected = options;
-    if selected.name.len == 0 { selected.name.append(detect()); }
     storage.clear();
     storage.append(data);
 }
 
+// The first use looks for the programs, which takes longer than a key.
 fn provider() -> const u8[:] {
-    if selected.name.len == 0 { return detect(); }
-    return selected.name[..];
+    if selected.name.len == 0 { selected.name.append(detect()); }
+    selected.name[..]
 }
 
 fn bytes(data: const u8[:], span: Span) -> const u8[:] {

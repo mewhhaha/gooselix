@@ -25,12 +25,13 @@ struct WrapIndex {
 }
 var wrap_clock = 0;
 var wrap_entries: WrapIndex[WRAP_LINES] = [WrapIndex {}; WRAP_LINES];
-var wrap_points: WrapPoint[WRAP_LINES*WRAP_POINTS] = [WrapPoint {}; WRAP_LINES*WRAP_POINTS];
+// All zero, so that they take no memory and no time before they are used.
+var wrap_points: WrapPoint[WRAP_LINES*WRAP_POINTS] = [WrapPoint { hint: 0, .. }; WRAP_LINES*WRAP_POINTS];
 
 // The full-line samples become sparse after repeated compactions. Also
 // retain nearby complete rows in a circular buffer for cursor motion,
 // scrolling and edits close to the last formatted region.
-var recent_wraps: WrapPoint[WRAP_LINES*RECENT_POINTS] = [WrapPoint {}; WRAP_LINES*RECENT_POINTS];
+var recent_wraps: WrapPoint[WRAP_LINES*RECENT_POINTS] = [WrapPoint { hint: 0, .. }; WRAP_LINES*RECENT_POINTS];
 
 fn recent_slot(index: i64, point: i64) -> i64 {
     index*RECENT_POINTS + (wrap_entries[index].first+point)%RECENT_POINTS

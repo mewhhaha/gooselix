@@ -256,15 +256,26 @@ inline fn display_cell(text: const u8[:], pos: i64, column: i64, tab_width: i64,
 const CELL_WIDTH = 3;
 const CELL_WORD = 4;
 const CELL_ALONE = 8;
+const CELL_KNOWN = 16;
 const CELL_KINDS = 131072;
-// Untouched until the first use, like the arrays in tree_sitter/vm.goose.
+// Zero until the first use of a scalar.
 let cell_kinds: u8[CELL_KINDS] = [0;CELL_KINDS];
-var cells_ready = false;
 
+// The lookups of single bytes need their kinds at once.
 fn prepare_cells() {
-    if cells_ready { return; }
-    cells_ready = true;
-    for &kind,ch in cell_kinds { kind = scalar_cell(ch) as u8; }
+    if cell_kinds[0] != 0 { return; }
+    for ch in 256 { let _ = look_up_cell(ch); }
+}
+
+fn look_up_cell(ch: i64) -> i64 {
+    let kind = scalar_cell(ch) | CELL_KNOWN;
+    cell_kinds[ch] = kind as u8;
+    kind
+}
+
+inline fn known_cell(ch: i64) -> i64 {
+    let kind: i64 = cell_kinds[ch];
+    if kind != 0 { kind } else { look_up_cell(ch) }
 }
 
 fn scalar_cell(ch: i64) -> i64 {
@@ -289,7 +300,7 @@ inline fn cell_kind(text: const u8[:], pos: i64) -> i64, i64 {
     if b < 0xE0 || b >= 0xF0 || pos+4 > text.len { return rare_cell_kind(text,pos); }
     let word: i64 = binary::u32le(text,pos);
     let ch = ((word&15) << 12) | ((word >> 2)&0xFC0) | ((word >> 16)&63);
-    if (word&0xC0C000) == 0x808000 && ch >= 0x800 { return cell_kinds[ch],3; }
+    if (word&0xC0C000) == 0x808000 && ch >= 0x800 { return known_cell(ch),3; }
     return 0,1;
 }
 
@@ -297,14 +308,14 @@ fn rare_cell_kind(text: const u8[:], pos: i64) -> i64, i64 {
     if text[pos] == 0xF0 && pos+4 <= text.len {
         let word: i64 = binary::u32le(text,pos);
         let ch = ((word << 4)&0x3F000) | ((word >> 10)&0xFC0) | (word >> 24)&63;
-        if (word&0xC0C0C000) == 0x80808000 && ch >= 65536 && ch < CELL_KINDS { return cell_kinds[ch],4; }
+        if (word&0xC0C0C000) == 0x80808000 && ch >= 65536 && ch < CELL_KINDS { return known_cell(ch),4; }
     }
     if text[pos] >= 0xC2 && text[pos] < 0xE0 && pos+1 < text.len && (text[pos+1]&192) == 128 {
-        return cell_kinds[((text[pos] as i64)&31) << 6 | (text[pos+1] as i64)&63],2;
+        return known_cell(((text[pos] as i64)&31) << 6 | (text[pos+1] as i64)&63),2;
     }
     let ch,after = decode_char(text,pos);
     if after == pos+1 { return 0,1; }
-    return if ch < CELL_KINDS { cell_kinds[ch] } else { scalar_cell(ch) },after-pos;
+    return if ch < CELL_KINDS { known_cell(ch) } else { scalar_cell(ch) },after-pos;
 }
 
 fn grapheme_width(text: const u8[:], pos: i64, col: i64, tab_width: i64, after: i64 = -1) -> i64 {

@@ -51,8 +51,9 @@ struct GraphemePositionCache {
     samples: i64 = 0, stride: i64 = SAMPLE_INTERVAL,
 }
 var column_lines: GraphemePositionCache[COLUMN_LINES] = [GraphemePositionCache {}; COLUMN_LINES];
-var column_points: Column[COLUMN_LINES * COLUMN_POINTS] = [Column {}; COLUMN_LINES * COLUMN_POINTS];
-var column_samples: Column[COLUMN_LINES * COLUMN_SAMPLES] = [Column {}; COLUMN_LINES * COLUMN_SAMPLES];
+// All zero, so that they take no memory and no time before they are used.
+var column_points: Column[COLUMN_LINES * COLUMN_POINTS] = [Column { leading: false, .. }; COLUMN_LINES * COLUMN_POINTS];
+var column_samples: Column[COLUMN_LINES * COLUMN_SAMPLES] = [Column { leading: false, .. }; COLUMN_LINES * COLUMN_SAMPLES];
 var column_clock = 0;
 var column_epoch = -1;
 var column_revision = -1;

@@ -44,20 +44,21 @@ fn read_own(path: const u8[:], out: u8[>..]&) {
     let _ = unix::hx_close(fd);
 }
 
-root struct Environment { read: bool = false, text: u8[>..] = [] }
-var environment = Environment {};
+struct Variable { name: const u8[:], value: const u8[:] }
+var environment: u8[>..] = [];
+var variables: Variable[>..] = [];
 
 // Appends the value of a variable. An empty one counts as set.
 fn env(name: const u8[:], out: u8[>..]&) -> bool {
-    if !environment.read {
-        environment.read = true;
-        read_own("/proc/self/environ",environment.text);
-    }
-    for entry in split(environment.text,'\0') {
-        if entry.len > name.len && entry[name.len] == '=' && starts_with(entry,name) {
-            out.append(entry[name.len+1..]);
-            return true;
+    if environment.len == 0 {
+        read_own("/proc/self/environ",environment);
+        for entry in split(environment,'\0') {
+            let variable,value,found = split_once(entry,'=');
+            if found { variables.push(Variable { variable, value }); }
         }
+    }
+    for variable in variables {
+        if variable.name == name { out.append(variable.value); return true; }
     }
     false
 }

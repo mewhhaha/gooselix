@@ -70,6 +70,8 @@ fn property(f: Field, fallback: const u8[:]) -> const u8[:] {
 }
 
 fn language(id: i64) -> Language {
+    let configured = id >= 0 && id < profiles.indices.len && profiles.indices[id] >= 0;
+    if !configured && id >= 0 && id < LANGUAGES.len { return LANGUAGES[id]; }
     var lang = Language {
         name:"",scope:"",extensions:"",globs:"",shebangs:"",tab_width:4,unit:"\t",
         comment:"",comment_tokens:"",has_comments:false,block_start:"",block_end:"",block_tokens:"",
@@ -77,9 +79,8 @@ fn language(id: i64) -> Language {
         formatter:"",arguments:"",auto_format:false,pairs:"inherit",grammar:"",injection_regex:"",
         soft_wrap:-1,wrap_at_text_width:-1,max_wrap:-1,max_indent_retain:-1,wrap_indicator:"\0",rulers:"",rainbow_brackets:-1,
     };
-    if id < 0 { return lang; }
+    if !configured { return lang; }
     if id < LANGUAGES.len { lang = LANGUAGES[id]; }
-    if id >= profiles.indices.len || profiles.indices[id] < 0 { return lang; }
     let row .= profiles.rows[profiles.indices[id]];
     lang.name = property(row.name,lang.name);
     lang.scope = property(row.scope,lang.scope);
