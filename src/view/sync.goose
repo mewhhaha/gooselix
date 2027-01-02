@@ -27,7 +27,7 @@ fn document_trust(e: Editor&, id: i64) -> bool, bool, bool {
         local = entry.local;
         servers = entry.servers;
     }
-    return local,servers,servers && (local || e.config.trust_level != 0);
+    return local,servers,servers && (local || e.config.trust_level != TrustLevel.None);
 }
 
 fn moved(e: const Editor&, view: i64, doc: i64) -> bool {
@@ -42,8 +42,8 @@ fn place_cursors(e: Editor&) {
         if view == e.tree.focus || !tui::is_view(e.tree,view) { continue; }
         let state = state_index(e,view,node.doc);
         if state < 0 { continue; }
-        let text = if node.doc == e.doc { active_text(e)[..] } else { stored_text(e.docs[node.doc]) };
         let r = stored_ranges(e.views[state])[e.views[state].primary];
+        let text = if node.doc == e.doc { hx::text_through(hx::live, r.head) } else { stored_text(e.docs[node.doc]) };
         let doc = svc::document_index(e.docs[node.doc].path);
         svc::place_cursor(doc,view,hx::cursor(text,r),hx::lo(r),hx::hi(r),false,moved(e,view,node.doc));
     }
@@ -85,7 +85,7 @@ fn sync_services(e: Editor&) {
         if hidden {
             svc::prune_scratches() { id => id < e.docs.len && e.docs[id].active };
         }
-        svc::sync(doc.path,active_text(e),language,e.cwd,doc.encoding,doc.revision,e.doc,doc.version,true);
+        svc::sync(doc.path, "", language, e.cwd, doc.encoding, doc.revision, e.doc, doc.version, true);
         e.synced_doc = e.doc;
         e.synced_revision = doc.revision;
         var snapshot: u8[>..] = [];

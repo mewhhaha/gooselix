@@ -6,8 +6,8 @@ namespace editor;
 import std;
 import view.input;
 
-const KEY_BATCH_LIMIT = 64;
-const KEY_BATCH_NS = 2000000;
+// Keys that are ready within this time share one frame.
+const KEY_BATCH_NS = 8000000;
 
 root struct TerminalEvents {
     bytes: u8[>..] = [],
@@ -21,12 +21,13 @@ root struct TerminalEvents {
 fn next_ready(input: TerminalEvents&, final: bool) -> bool {
     if input.size > 0 { return true; }
     if !input.pending { return false; }
-    input.size = tui::decode(input.decoder,input.bytes[input.offset..],final,input.key);
+    input.size = tui::decode(input.decoder, input.bytes[input.offset..], final, input.key);
     if input.size > 0 { return true; }
     // Only compact the byte buffer at a read boundary. In particular,
     // prompts dispatch one event per frame without shifting the rest.
     if input.offset > 0 {
-        for i in input.bytes.len-input.offset { input.bytes[i] = input.bytes[i+input.offset]; }
+        let rest = input.bytes.len-input.offset;
+        input.bytes[..rest].move_from(input.bytes[input.offset..]);
         input.bytes.pop_n(input.offset);
         input.offset = 0;
     }
@@ -47,5 +48,5 @@ fn consume_event(input: TerminalEvents&) {
 fn batchable_event(name: const u8[:]) -> bool {
     // Empty names are protocol replies or ignored events. Coalesce probe
     // replies so capability negotiation triggers a single repaint.
-    name != "paste" && name != "focus" && name != "blur" && !starts_with(name,"mouse-")
+    name != "paste" && name != "focus" && name != "blur" && !starts_with(name, "mouse-")
 }

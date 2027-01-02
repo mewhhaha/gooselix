@@ -254,18 +254,20 @@ struct CommentStyle {
     has_blocks: bool = false,
 }
 
-// The automatic command checks existing per-line blocks before looking
-// for one block spanning the selection. Only explicit block toggles replace
-// the selection instead of mapping the existing ranges through the edits.
-fn comment_command(text: const u8[:], ranges: const Range[:], cmd: const u8[:],
+enum CommentKind { Any, Line, Block }
+
+// Any checks existing per-line blocks before looking for one block
+// spanning the selection. Only Block replaces the selection instead of
+// mapping the existing ranges through the edits.
+fn comment_command(text: const u8[:], ranges: const Range[:], kind: CommentKind,
                    style: CommentStyle, t: Transaction&) {
     let tokens = if style.has_blocks { style.blocks } else { comments::DEFAULT_BLOCKS };
     let line_only = style.has_line && !style.has_blocks;
-    if !line_only && cmd == "toggle_block_comments" {
+    if !line_only && kind == CommentKind.Block {
         toggle_block_comments(text,ranges,tokens,t);
         return;
     }
-    if line_only || cmd == "toggle_line_comments" {
+    if line_only || kind == CommentKind.Line {
         if !style.has_line && style.has_blocks {
             toggle_block_comments(text,ranges,tokens,t,true);
             if t.selection.len > 0 { t.primary = 0; }

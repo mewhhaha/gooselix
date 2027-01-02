@@ -195,7 +195,7 @@ def train(directory):
 
 
 def merge(directory):
-    fresh = (directory / "instrumented/gooselix.elf").stat().st_mtime_ns
+    fresh = (directory / "instrumented/gooselix").stat().st_mtime_ns
     inputs = sorted((directory / "raw").glob("*.wtpgo")) + [directory / "session.wtpgo"]
     paths = [path for path in inputs if path.is_file() and path.stat().st_mtime_ns >= fresh]
     merged = aggregate(paths)

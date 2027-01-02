@@ -317,7 +317,7 @@ fn prepare_options(c: Connection, array: i64, payload: const u8[:], cursor: i64,
         // The user can keep typing while the initial completion response
         // is being scored. Retain the wire bytes, order and rendered labels
         // and restart just the scores for the new prefix.
-        let prefix = hx::fragment(snapshot_text(), completion::word_edit(snapshot_text(), cursor));
+        let prefix = hx::fragment(snapshot_through(cursor), completion::word_edit(snapshot_through(cursor), cursor));
         completion::prepare_filter(staged_matcher, prefix);
         completion_batch.version = buffer.version;
         completion_batch.cursor = cursor;
@@ -454,9 +454,9 @@ fn filter_active() -> bool {
 fn change_filter(cursor: i64, waiting: bool = false) -> bool {
     if !filter_active() && !(waiting && menu.version == filter_version) { return false; }
     if cursor <= 0 || cursor > buffer.length || filter_version == buffer.version { return false; }
-    let word = completion::word_edit(snapshot_text(), cursor);
+    let word = completion::word_edit(snapshot_through(cursor), cursor);
     if waiting {
-        let prefix = hx::fragment(snapshot_text(), word);
+        let prefix = hx::fragment(snapshot_through(cursor), word);
         if prefix.len == 0 ||
             (!starts_with(prefix, filter_text) && !starts_with(filter_text, prefix)) { return false; }
         if !advance_shifts(cursor) { return false; }
@@ -465,7 +465,7 @@ fn change_filter(cursor: i64, waiting: bool = false) -> bool {
     }
     if cursor > filter_cursor {
         if word.anchor == cursor || !advance_shifts(cursor) { return false; }
-        filter_text.append(snapshot_text()[hx::prev_char(snapshot_text(), cursor)..cursor]);
+        filter_text.append(snapshot_through(cursor)[hx::prev_char(snapshot_through(cursor), cursor)..cursor]);
         return true;
     }
     let kept = if filter_text.len == 0 { 0 } else { hx::prev_char(filter_text, filter_text.len) };
@@ -476,7 +476,7 @@ fn change_filter(cursor: i64, waiting: bool = false) -> bool {
 
 fn filter_word(cursor: i64) {
     filter_text.clear();
-    filter_text.append(hx::fragment(snapshot_text(), completion::word_edit(snapshot_text(), cursor)));
+    filter_text.append(hx::fragment(snapshot_through(cursor), completion::word_edit(snapshot_through(cursor), cursor)));
 }
 
 fn advance_shifts(cursor: i64) -> bool {

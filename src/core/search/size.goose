@@ -31,11 +31,11 @@ fn leading_byte(ch: i64) -> i64 {
 // gap, and partially covered continuation-byte blocks. Each resulting
 // sequence is a Cartesian product of byte ranges (regex-syntax/src/utf8.rs).
 fn sequence_end(start: i64, last: i64) -> i64 {
-    if start < 128 { return min(last,127); }
+    if start < 128 { return min(last, 127); }
     var stop = last;
-    if start < 0x800 { stop = min(stop,0x7ff); }
-    else if start < 0xd800 { stop = min(stop,0xd7ff); }
-    else if start < 0x10000 { stop = min(stop,0xffff); }
+    if start < 0x800 { stop = min(stop, 0x7ff); }
+    else if start < 0xd800 { stop = min(stop, 0xd7ff); }
+    else if start < 0x10000 { stop = min(stop, 0xffff); }
     for n in 1..4 {
         let mask = (1 << (6*n))-1;
         if (start & ~mask) == (stop & ~mask) { break; }
@@ -60,7 +60,7 @@ fn byte_state(cache: Suffix[>..]&, states: i64&, from: i64, a: i64, b: i64) -> i
     if cache[slot].key == key { return cache[slot].id; }
     let id: i64 = states;
     states += 1;
-    cache[slot] = Suffix { key:key,id:id };
+    cache[slot] = Suffix { key:key, id:id };
     return id;
 }
 
@@ -72,20 +72,20 @@ fn unicode_cost(cache: Suffix[>..]&, spans: const Interval[:], base: i64) -> i64
         var a = span.low;
         while a < span.high {
             if a >= 0xd800 && a < 0xe000 { a = 0xe000; continue; }
-            let b = sequence_end(a,span.high-1);
-            var id = byte_state(cache,states,sink,leading_byte(a),leading_byte(b));
+            let b = sequence_end(a, span.high-1);
+            var id = byte_state(cache, states, sink, leading_byte(a), leading_byte(b));
             var shift = (scalar_size(a)-2)*6;
             while shift >= 0 {
                 let x = 128 | ((a>>shift)&63);
                 let y = 128 | ((b>>shift)&63);
-                id = byte_state(cache,states,id,x,y);
+                id = byte_state(cache, states, id, x, y);
                 shift -= 6;
             }
             sequences += 1;
             a = b+1;
         }
     }
-    return states-base,4*sequences;
+    return states-base, 4*sequences;
 }
 
 // The forward UTF-8 builder shares suffixes of its byte trie. Sorted
@@ -132,12 +132,12 @@ fn freeze_suffix(f: ForwardBuilder&, common: i64, states: i64&, extra: i64&) {
         extra += (past-first)*8;
         let start = f.keys.len;
         f.keys.append(f.pending[first..past]);
-        f.states[slot] = Sparse { id:target,first:start,past:f.keys.len };
+        f.states[slot] = Sparse { id:target, first:start, past:f.keys.len };
     }
 }
 
 fn forward_unicode(f: ForwardBuilder&, spans: const Interval[:], states: i64&, extra: i64&) {
-    if f.states.len == 0 { f.states.resize(10000,Sparse {}); }
+    if f.states.len == 0 { f.states.resize(10000, Sparse {}); }
     f.target = states;
     states += 1;
     f.keys.clear();
@@ -146,7 +146,7 @@ fn forward_unicode(f: ForwardBuilder&, spans: const Interval[:], states: i64&, e
         var a = span.low;
         while a < span.high {
             if a >= 0xd800 && a < 0xe000 { a = 0xe000; continue; }
-            let b = sequence_end(a,span.high-1);
+            let b = sequence_end(a, span.high-1);
             let width = scalar_size(a);
             var path = [0;4];
             path[0] = (leading_byte(a)<<8) | leading_byte(b);
@@ -156,13 +156,13 @@ fn forward_unicode(f: ForwardBuilder&, spans: const Interval[:], states: i64&, e
             }
             var common = 0;
             while common < f.depth && common < width && path[common] == f.path[common] { common += 1; }
-            freeze_suffix(f,common,states,extra);
+            freeze_suffix(f, common, states, extra);
             f.depth = width;
             f.path = path;
             a = b+1;
         }
     }
-    freeze_suffix(f,0,states,extra);
+    freeze_suffix(f, 0, states, extra);
     // The root has no parent and cannot be shared with a child node.
     states += 1;
     extra += f.lengths[0]*8;
@@ -182,18 +182,18 @@ fn close_chunk(state: TrieState&) {
 
 fn trie_cost(h: const Simplifier&, arms: const i64[:], reverse: bool) -> i64, i64 {
     var states: TrieState[>..] = [TrieState {}];
-    var edges = dictionary<i64,TrieEdge> {};
+    var edges = dictionary<i64, TrieEdge> {};
     for arm in arms {
         let term = h.terms[arm];
         var at = 0;
         for i in term.past-term.first {
             let byte: i64 = h.bytes[if reverse { term.past-1-i } else { term.first+i }];
-            let next = TrieEdge { chunk:states[at].chunks,target:states.len };
+            let next = TrieEdge { chunk:states[at].chunks, target:states.len };
             let key = (at << 8) | byte;
-            var edge: TrieEdge = edges.get_or_insert(key,next);
+            var edge: TrieEdge = edges.get_or_insert(key, next);
             if edge.chunk != next.chunk {
                 edge = next;
-                let _ = edges.insert(key,next);
+                let _ = edges.insert(key, next);
             }
             if edge.target == states.len {
                 states[at].size += 1;
@@ -216,7 +216,7 @@ fn trie_cost(h: const Simplifier&, arms: const i64[:], reverse: bool) -> i64, i6
         count += state.filled+1;
         extra += state.extra+4*(state.filled+state.chunks);
     }
-    return count,extra;
+    return count, extra;
 }
 
 // regex-automata/src/nfa/thompson/compiler.rs, without the automaton.
@@ -239,11 +239,11 @@ fn class_cost(p: const Program&, n: Automaton&, f: ForwardBuilder&, term: Hir) {
         n.states += 2;
         n.extra += 8*spans.len;
     } else if n.reverse {
-        if n.cache.len == 0 { n.cache.resize(1000,Suffix {}); }
-        let count,edges = unicode_cost(n.cache,spans,n.states);
+        if n.cache.len == 0 { n.cache.resize(1000, Suffix {}); }
+        let count, edges = unicode_cost(n.cache, spans, n.states);
         n.states += count;
         n.extra += edges;
-    } else { forward_unicode(f,spans,n.states,n.extra); }
+    } else { forward_unicode(f, spans, n.states, n.extra); }
 }
 
 recursive fn repeat_cost(p: const Program&, h: Simplifier&, n: Automaton&, f: ForwardBuilder&, term: Hir) {
@@ -253,34 +253,34 @@ recursive fn repeat_cost(p: const Program&, h: Simplifier&, n: Automaton&, f: Fo
         if term.low == 0 {
             if h.terms[child].shortest > 0 {
                 n.states += 1;
-                term_cost(p,h,n,f,child);
+                term_cost(p, h, n, f, child);
                 return;
             }
             // (x+)? keeps the right priority if x can match the empty string.
-            term_cost(p,h,n,f,child);
+            term_cost(p, h, n, f, child);
             n.states += 3;
             n.extra += 8;
             return;
         }
-        for _ in term.low { term_cost(p,h,n,f,child); if overflows(n) { return; } }
+        for _ in term.low { term_cost(p, h, n, f, child); if overflows(n) { return; } }
         n.states += 1;
         return;
     }
     if term.high == 1 {
         n.states += 1;
         n.extra += 8;
-        term_cost(p,h,n,f,child);
+        term_cost(p, h, n, f, child);
         n.states += 1;
         return;
     }
-    for _ in term.low { term_cost(p,h,n,f,child); if overflows(n) { return; } }
+    for _ in term.low { term_cost(p, h, n, f, child); if overflows(n) { return; } }
     if term.high == term.low { return; }
     // The required part is a state even without iterations.
     n.states += if term.low == 0 { 2 } else { 1 };
     for _ in term.low..term.high {
         n.states += 1;
         n.extra += 8;
-        term_cost(p,h,n,f,child);
+        term_cost(p, h, n, f, child);
         if overflows(n) { return; }
     }
 }
@@ -289,13 +289,13 @@ recursive fn alternation_cost(p: const Program&, h: Simplifier&, n: Automaton&, 
     var literals = true;
     for id in h.children[term.first..term.past] { literals = literals && h.terms[id].kind == Term.Literal; }
     if literals {
-        let states,extra = trie_cost(h,h.children[term.first..term.past],n.reverse);
+        let states, extra = trie_cost(h, h.children[term.first..term.past], n.reverse);
         n.states += states;
         n.extra += extra;
         return;
     }
     for i in term.first..term.past {
-        term_cost(p,h,n,f,h.children[i]);
+        term_cost(p, h, n, f, h.children[i]);
         if overflows(n) { return; }
         if i == term.first+1 { n.states += 2; }
         n.extra += 4;
@@ -313,22 +313,26 @@ recursive fn term_cost(p: const Program&, h: Simplifier&, n: Automaton&, f: Forw
     let states = n.states;
     let extra = n.extra;
     let size = term.past-term.first;
-    if term.kind == Term.Literal { n.states += size; }
-    else if term.kind == Term.Class { class_cost(p,n,f,term); }
-    else if term.kind == Term.Repeat { repeat_cost(p,h,n,f,term); }
-    else if term.kind == Term.Alternation { alternation_cost(p,h,n,f,term); }
-    else if term.kind == Term.Capture {
-        // Only the forward program records captures.
-        let mark = if n.reverse { 0 } else { 1 };
-        n.states += mark;
-        term_cost(p,h,n,f,h.children[term.first]);
-        n.states += mark;
-    } else if term.kind == Term.Concat {
-        for i in size {
-            term_cost(p,h,n,f,h.children[if n.reverse { term.past-1-i } else { term.first+i }]);
-            if overflows(n) { return; }
-        }
-    } else { n.states += 1; }
+    match term.kind {
+        Literal => { n.states += size; },
+        Class => { class_cost(p, n, f, term); },
+        Repeat => { repeat_cost(p, h, n, f, term); },
+        Alternation => { alternation_cost(p, h, n, f, term); },
+        Capture => {
+            // Only the forward program records captures.
+            let mark = if n.reverse { 0 } else { 1 };
+            n.states += mark;
+            term_cost(p, h, n, f, h.children[term.first]);
+            n.states += mark;
+        },
+        Concat => {
+            for i in size {
+                term_cost(p, h, n, f, h.children[if n.reverse { term.past-1-i } else { term.first+i }]);
+                if overflows(n) { return; }
+            }
+        },
+        _ => { n.states += 1; },
+    }
     if !term.variable && !overflows(n) {
         h.terms[id].states[side] = n.states-states;
         h.terms[id].extra[side] = n.extra-extra;
@@ -336,14 +340,14 @@ recursive fn term_cost(p: const Program&, h: Simplifier&, n: Automaton&, f: Forw
 }
 
 fn direction_fits(p: const Program&, h: Simplifier&, root_term: i64, limit: i64, reverse: bool) -> bool {
-    var n = Automaton { limit:limit,reverse:reverse, .. };
+    var n = Automaton { limit:limit, reverse:reverse, .. };
     var f = ForwardBuilder {};
     let term = h.terms[root_term];
     // An unanchored search first loops over any byte.
     if if reverse { term.at_end } else { term.at_start } { n.states += 1; }
     else { n.states += 3; n.extra += 16; }
     if !reverse { n.states += 1; }
-    term_cost(p,h,n,f,root_term);
+    term_cost(p, h, n, f, root_term);
     // The match state, and the end of the whole match as a capture.
     n.states += if reverse { 1 } else { 2 };
     !overflows(n)
@@ -357,30 +361,32 @@ recursive fn weight(p: const Program&, head: i64) -> i64 {
     var id = head;
     while id >= 0 && total < TOO_LARGE {
         let node = p.nodes[id];
-        if node.kind == Kind.Group { total += 1+weight(p,node.value); }
-        else if node.kind == Kind.Repeat {
-            total += 1+max(1,max(node.low,node.high))*(1+weight(p,node.value));
-        } else if node.kind == Kind.Choice {
-            var arm = node.value;
-            while arm >= 0 && total < TOO_LARGE {
-                total += 1+weight(p,p.nodes[arm].value);
-                arm = p.nodes[arm].next;
-            }
-        } else if node.kind == Kind.Class { total += 2048+16*p.members.len; }
-        else { total += 5; }
+        match node.kind {
+            Group => { total += 1+weight(p, node.value); },
+            Repeat => { total += 1+max(1, max(node.low, node.high))*(1+weight(p, node.value)); },
+            Choice => {
+                var arm = node.value;
+                while arm >= 0 && total < TOO_LARGE {
+                    total += 1+weight(p, p.nodes[arm].value);
+                    arm = p.nodes[arm].next;
+                }
+            },
+            Class => { total += 2048+16*p.members.len; },
+            _ => { total += 5; },
+        }
         id = node.next;
     }
-    min(total,TOO_LARGE)
+    min(total, TOO_LARGE)
 }
 
 // Both Thompson automata must stay within the limit. grep-regex allows
 // ten times more in a workspace search.
 fn pattern_fits(p: Program&, head: i64) -> bool {
     let limit = if p.workspace { NFA_LIMIT*10 } else { NFA_LIMIT };
-    if weight(p,head)*256 <= limit-208 { return true; }
+    if weight(p, head)*256 <= limit-208 { return true; }
     var h = Simplifier {};
-    let term = simplify(p,h,head);
+    let term = simplify(p, h, head);
     defer { p.ranges.clear(); }
     if p.error.len > 0 || p.ranges.len > MAX_RANGES { return false; }
-    return direction_fits(p,h,term,limit,true) && direction_fits(p,h,term,limit,false);
+    return direction_fits(p, h, term, limit, true) && direction_fits(p, h, term, limit, false);
 }

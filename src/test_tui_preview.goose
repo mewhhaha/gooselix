@@ -125,9 +125,13 @@ fn preview_jobs() {
     assert(opts.rainbow_brackets);
     let defaults = syntax::Profiles {};
     syntax::install_profiles(defaults);
+    // A small file shows its text before its colors.
     assert(write_file_atomic(file,"updated\n"));
-    let _ = pick::request_preview(file,out,-1,config);
-    assert(out == pick::LOADING_PREVIEW);
+    assert(pick::request_preview(file,out,-1,config) == pick::PREVIEW_FILE);
+    assert(out == "updated\n" && pick::preview_timeout() > 0);
+    assert(pick::request_preview(other,out,-1,config) == pick::PREVIEW_FILE);
+    assert(out == "second file" && pick::preview_timeout() < 0);
+    assert(pick::request_preview(file,out,-1,config) == pick::PREVIEW_FILE);
     finish_preview();
     let _ = pick::request_preview(file,out,-1,config);
     assert(out == "updated\n");
@@ -235,7 +239,7 @@ fn render_page() {
     var list: u8[>..] = [];
     for i in 5000 { format(list,"src/a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p/q/r/猫",i,".rs\n"); }
     tui::begin_frame(f,88,16,"default");
-    tui::picker(f,"Files","猫rs !test",list,4999,5400,-1,"fn example() {}","猫4999.rs",-1,tui::Options {},5000);
+    tui::picker(f,pick::Table.Files,"猫rs !test",list,4999,5400,-1,"fn example() {}","猫4999.rs",-1,tui::Options {},5000);
     tui::snapshot(f,f.bounds,out);
     assert(find(out,"5000/5400") >= 0 && find(out," > …") >= 0 && find(out,"猫4999.rs") >= 0);
     let y = f.list_area.y + 4999 - f.list_offset;
@@ -348,13 +352,13 @@ fn multi_line_preview() {
     let contents = "one\ntwo\nthree\nfour\nfive\nsix\n";
     for cursor in [0,query.len] {
         tui::begin_frame(f,96,16,"test");
-        tui::picker(f,"Search",query,paths,0,15,cursor,contents,"src/main.rs",1,tui::Options {},
-                    2,true,true,"mai",3,true);
+        tui::picker(f,pick::Table.Search,query,paths,0,15,cursor,contents,"src/main.rs",1,tui::Options {},
+                    2,true,"mai",3,true);
         out.clear();
         tui::snapshot(f,f.bounds,out);
         assert(find(out,"(running) 2/15") >= 0);
         assert(find(out," > src/main.rs:2") >= 0 && find(out,"path") >= 0);
-        assert(tui::picker_page(tui::overlaid(f.bounds),"",true) == f.list_area.height);
+        assert(tui::picker_page(tui::overlaid(f.bounds),pick::Table.Search) == f.list_area.height);
         assert(tui::item_at(f,4,3) < 0 && tui::item_at(f,4,4) == 0);
         assert(tui::cell_at(f,1,3).style.bg == 0x110011);
         assert(tui::cell_at(f,4,3).style.fg == (if cursor > 0 { 0x123456 } else { 0x654321 }));
@@ -365,11 +369,11 @@ fn multi_line_preview() {
         for y in 1..7 { assert((tui::cell_at(f,90,y).style.bg != f.base.bg) == (y >= 2 && y <= 4)); }
     }
     tui::begin_frame(f,96,16,"test");
-    tui::picker(f,"Search","", "",0,0,0,"","",-1,tui::Options {},0,true,false,"",-1,true);
+    tui::picker(f,pick::Table.Search,"", "",0,0,0,"","",-1,tui::Options {},0,false,"",-1,true);
     assert(f.list_area.width == 46 && tui::item_at(f,4,4) < 0);
     tui::begin_frame(f,70,16,"test");
-    tui::picker(f,"Search",query,paths,0,15,-1,contents,"src/main.rs",1,tui::Options {},
-                2,true,false,"mai",3,true);
+    tui::picker(f,pick::Table.Search,query,paths,0,15,-1,contents,"src/main.rs",1,tui::Options {},
+                2,false,"mai",3,true);
     assert(f.list_area.width == 68);
 }
 
@@ -396,93 +400,93 @@ fn filter_tables() {
     var filtered: u8[>..] = [];
     let buffers = "1\t*\tsrc/main.rs\n12\t+\tsrc/máš.rs\n3\t\tlib/main.rs";
     let jumps = "3\tlib/main.rs:22\t\tlet version = 22;\n1\tsrc/main.rs:42\t (*)\tsearch(cat)";
-    pick::filter_columns("Buffers",buffers,"",candidates,filtered);
+    pick::filter_columns(pick::Table.Buffers,buffers,"",candidates,filtered);
     assert(filtered == buffers && candidates.len == 3);
-    pick::filter_columns("Buffers",buffers,"^src %flags +",candidates,filtered);
+    pick::filter_columns(pick::Table.Buffers,buffers,"^src %flags +",candidates,filtered);
     assert(candidates.len == 1 && candidates[0] == 1 && filtered == "12\t+\tsrc/máš.rs");
-    pick::filter_columns("Buffers",buffers,"%i ^3 %p main",candidates,filtered);
+    pick::filter_columns(pick::Table.Buffers,buffers,"%i ^3 %p main",candidates,filtered);
     assert(candidates.len == 1 && candidates[0] == 2);
-    pick::filter_columns("Buffers",buffers,"%i 9",candidates,filtered);
+    pick::filter_columns(pick::Table.Buffers,buffers,"%i 9",candidates,filtered);
     assert(candidates.len == 0 && filtered.len == 0);
-    pick::filter_columns("Jumps",jumps,"main %c cat %f *",candidates,filtered);
+    pick::filter_columns(pick::Table.Jumps,jumps,"main %c cat %f *",candidates,filtered);
     assert(candidates.len == 1 && candidates[0] == 1);
-    pick::filter_columns("Jumps",jumps,"%c version %id 3",candidates,filtered);
+    pick::filter_columns(pick::Table.Jumps,jumps,"%c version %id 3",candidates,filtered);
     assert(candidates.len == 1 && candidates[0] == 0);
     let symbols = "method\tshow_item\tMenu\tsrc/view.rs\nfunction\tshow\t\tsrc/util.rs";
     let diagnostics = "ERROR\trc\tE112\tsrc/menu.rs\tMissing item\nWARN\tra\tW012\tsrc/main.rs\tUnused item";
-    pick::filter_columns("Symbols","method\tshow_item\tMenu\nfunction\tshow\t","show %co Menu",candidates,filtered);
+    pick::filter_columns(pick::Table.Symbols,"method\tshow_item\tMenu\nfunction\tshow\t","show %co Menu",candidates,filtered);
     assert(candidates.len == 1 && candidates[0] == 0);
-    pick::filter_columns("Workspace symbols",symbols,"remote %kind fn %path util",candidates,filtered);
+    pick::filter_columns(pick::Table.WorkspaceSymbols,symbols,"remote %kind fn %path util",candidates,filtered);
     assert(candidates.len == 1 && candidates[0] == 1);
-    pick::filter_columns("Syntax symbols","method\tshow_item\nfunction\tshow","item",candidates,filtered);
+    pick::filter_columns(pick::Table.SyntaxSymbols,"method\tshow_item\nfunction\tshow","item",candidates,filtered);
     assert(candidates.len == 1 && candidates[0] == 0);
-    pick::filter_columns("Syntax workspace symbols","method\tshow_item\tmenu.rs","^sh.* %p menu",candidates,filtered);
+    pick::filter_columns(pick::Table.SyntaxWorkspaceSymbols,"method\tshow_item\tmenu.rs","^sh.* %p menu",candidates,filtered);
     assert(candidates.len == 1 && candidates[0] == 0);
-    pick::filter_columns("Diagnostics","ERROR\trc\tE112\tMissing item","missing %sev err %co 11",candidates,filtered);
+    pick::filter_columns(pick::Table.Diagnostics,"ERROR\trc\tE112\tMissing item","missing %sev err %co 11",candidates,filtered);
     assert(candidates.len == 1 && candidates[0] == 0);
-    pick::filter_columns("Workspace diagnostics",diagnostics,"item %s ra %sev WARN %p main %co 012",candidates,filtered);
+    pick::filter_columns(pick::Table.WorkspaceDiagnostics,diagnostics,"item %s ra %sev WARN %p main %co 012",candidates,filtered);
     assert(candidates.len == 1 && candidates[0] == 1);
     var f = tui::Frame {};
     var out: u8[>..] = [];
-    pick::service_query("Workspace symbols","hidden %p src %name lookup %k fn",out);
+    pick::service_query(pick::Table.WorkspaceSymbols,"hidden %p src %name lookup %k fn",out);
     assert(out == "hidden lookup");
     out.clear();
     tui::begin_frame(f,96,16,"default");
-    tui::picker(f,"Workspace diagnostics","%co W",diagnostics,0);
+    tui::picker(f,pick::Table.WorkspaceDiagnostics,"%co W",diagnostics,0);
     tui::snapshot(f,f.bounds,out);
     assert(find(out,"severity source code path") >= 0);
     assert(find(out," > ERROR") >= 0 && find(out,"Missing item") >= 0);
     assert(tui::cell_at(f,5,5).style.fg == tui::themed(f,"warning").fg);
     let messages = "ERROR\trc\tE112\tMissing item\rTry a longer name\nWARN\tra\tW012\tUnused item";
-    pick::filter_columns("Diagnostics",messages,"longer",candidates,filtered);
+    pick::filter_columns(pick::Table.Diagnostics,messages,"longer",candidates,filtered);
     assert(candidates.len == 1 && candidates[0] == 0);
     out.clear();
     tui::begin_frame(f,96,16,"default");
-    tui::picker(f,"Diagnostics","longer",filtered,0);
+    tui::picker(f,pick::Table.Diagnostics,"longer",filtered,0);
     tui::snapshot(f,f.bounds,out);
     assert(find(out,"Missing item") >= 0 && find(out,"Try a longer name") < 0);
     // Equal-score rows break ties by total grapheme count, including
     // hidden diagnostic continuations and columns without a query.
     let ties = "WARN\tabc\tX\tmessage\rmore\nWARN\t🇺🇸\tX\tmessage\rmore\nWARN\txx\tX\tmessage\rmore";
-    pick::filter_columns("Diagnostics",ties,"more %sev W",candidates,filtered);
+    pick::filter_columns(pick::Table.Diagnostics,ties,"more %sev W",candidates,filtered);
     assert(candidates.len == 3 && candidates[0] == 1 && candidates[1] == 2 && candidates[2] == 0);
     out.clear();
     tui::begin_frame(f,96,16,"default");
-    tui::picker(f,"Buffers","%flags +",buffers,1);
+    tui::picker(f,pick::Table.Buffers,"%flags +",buffers,1);
     tui::snapshot(f,f.bounds,out);
     assert(find(out,"id flags path") >= 0);
     assert(find(out," > 12 +     src/máš.rs") >= 0);
     assert((tui::cell_at(f,7,5).style.add & tui::BOLD) != 0);
     out.clear();
     tui::begin_frame(f,96,16,"default");
-    tui::picker(f,"Jumps","%c search",jumps,1);
+    tui::picker(f,pick::Table.Jumps,"%c search",jumps,1);
     tui::snapshot(f,f.bounds,out);
     assert(find(out,"id path") >= 0 && find(out,"flags contents") >= 0);
     assert(find(out,"src/main.rs:42") >= 0 && find(out,"search(cat)") >= 0);
     let threads = "Main\tpaused\nWorker\trunning";
-    pick::filter_columns("Threads",threads,"Wor %st run",candidates,filtered);
+    pick::filter_columns(pick::Table.Threads,threads,"Wor %st run",candidates,filtered);
     assert(candidates.len == 1 && candidates[0] == 1);
     out.clear();
     tui::begin_frame(f,96,16,"default");
-    tui::picker(f,"Threads","%st run",threads,1);
+    tui::picker(f,pick::Table.Threads,"%st run",threads,1);
     tui::snapshot(f,f.bounds,out);
     assert(find(out,"name   state") >= 0 && find(out," > Worker running") >= 0);
     let with_header = f.list_area;
-    for title,i in ["Debug configuration","Stack frames","Workspace commands","Locations"] {
+    for table,i in [pick::Table.Templates,pick::Table.Frames,pick::Table.WorkspaceCommands,pick::Table.Locations] {
         let labels = ["%template rust","%frame rust","%command rust","%location rust"];
-        pick::filter_columns(title,"rust\nother",labels[i],candidates,filtered);
+        pick::filter_columns(table,"rust\nother",labels[i],candidates,filtered);
         assert(candidates.len == 1 && candidates[0] == 0);
         out.clear();
         tui::begin_frame(f,96,16,"default");
-        tui::picker(f,title,labels[i],filtered,0);
+        tui::picker(f,table,labels[i],filtered,0);
         tui::snapshot(f,f.bounds,out);
-        assert(find(out,title) < 0 && find(out," > rust") >= 0);
+        assert(find(out," > rust") >= 0);
         assert(f.list_area.y+1 == with_header.y);
     }
     for width in 1..36 {
         tui::begin_frame(f,width,10,"default");
-        tui::picker(f,"Jumps","%c search",jumps,1);
-        tui::picker(f,"Workspace diagnostics","%source test",diagnostics,1);
+        tui::picker(f,pick::Table.Jumps,"%c search",jumps,1);
+        tui::picker(f,pick::Table.WorkspaceDiagnostics,"%source test",diagnostics,1);
     }
 }
 
@@ -560,7 +564,7 @@ fn cached_rows() {
     var matcher = fuzzy::Matcher {};
     var hits: i64[>..] = [];
     let item = "src/界/file.rs";
-    tui::prepare_rows(cache,"Files","src",true,1);
+    tui::prepare_rows(cache,pick::Table.Files,"src",true,1);
     let slot,width = tui::measure_item(cache,0,0,item);
     assert(width == 14 && slot == 0);
     fuzzy::parse(matcher,"src",true);
@@ -569,7 +573,7 @@ fn cached_rows() {
     tui::row_matches(cache,slot,matcher,item,hits);
     assert(hits == [0,1,2] && cache.hits == 1);
     let last = cache.generation;
-    tui::prepare_rows(cache,"Files","file",true,1);
+    tui::prepare_rows(cache,pick::Table.Files,"file",true,1);
     assert(cache.entries.len == 1 && cache.entries[0].width == width && last != cache.generation);
     fuzzy::parse(matcher,"file",true);
     tui::row_matches(cache,slot,matcher,item,hits);
@@ -578,7 +582,7 @@ fn cached_rows() {
     assert(updated == slot && w == 7);
     tui::row_matches(cache,slot,matcher,"file.rs",hits);
     assert(hits == [0,1,2,3] && cache.hits == 1);
-    tui::prepare_rows(cache,"Files","file",false,1);
+    tui::prepare_rows(cache,pick::Table.Files,"file",false,1);
     assert(cache.entries.len == 0);
     // Entries 0 and 512 collide in the fast lookup. Refresh 0 just
     // before inserting 512. The next access to 0 must recover its hit.
@@ -595,11 +599,11 @@ fn cached_rows() {
     large.resize(4200,'x');
     let missing,long = tui::measure_item(cache,0,0,large);
     assert(missing == -1 && long == large.len);
-    tui::prepare_rows(cache,"Files",large,true,1);
+    tui::prepare_rows(cache,pick::Table.Files,large,true,1);
     assert(!cache.enabled);
-    tui::prepare_rows(cache,"Buffers","file",true,200,3);
+    tui::prepare_rows(cache,pick::Table.Buffers,"file",true,200,3);
     assert(!cache.enabled);
-    tui::prepare_rows(cache,"Buffers","file",true,40,3);
+    tui::prepare_rows(cache,pick::Table.Buffers,"file",true,40,3);
     assert(cache.enabled && cache.entries.len == 0);
 
     // Updating the source, pattern, selection or theme while paging
@@ -609,20 +613,20 @@ fn cached_rows() {
     var items: u8[>..] = [];
     for step in 22 {
         items.clear();
-        let title = if step < 12 { "Files" } else { "Buffers" };
+        let table = if step < 12 { pick::Table.Files } else { pick::Table.Buffers };
         let query = if step%6 < 3 { "file" } else { "src" };
         let theme = if step >= 10 { "gruvbox" } else { "default" };
         let cursor = (step/2)%3*20+step%2;
         for i in 80 {
-            if title == "Buffers" { format(items,i,"\t+\t"); }
+            if table == pick::Table.Buffers { format(items,i,"\t+\t"); }
             if i%2 == 0 { format(items,"src/🙂/é/file",i,".rs\n"); }
             else { format(items,"test/file/long/src/name",i+step%3,".rs\n"); }
         }
         tui::begin_frame(cached,49,20,theme);
         tui::begin_frame(fresh,49,20,theme);
         fresh.picker_rows.entries.clear();
-        tui::picker(cached,title,query,items,cursor);
-        tui::picker(fresh,title,query,items,cursor);
+        tui::picker(cached,table,query,items,cursor);
+        tui::picker(fresh,table,query,items,cursor);
         assert(cached.cells == fresh.cells && cached.glyphs == fresh.glyphs);
         assert(cached.list_area == fresh.list_area && cached.cursor == fresh.cursor);
     }
@@ -636,40 +640,40 @@ fn command_palette() {
     var choices: u8[>..] = [];
     var candidates: i64[>..] = [];
     var filtered: u8[>..] = [];
-    pick::command_rows("normal",config,choices);
-    pick::filter_columns("Commands",choices,"",candidates,filtered);
+    pick::command_rows(editor::Mode.Normal,config,choices);
+    pick::filter_columns(pick::Table.Palette,choices,"",candidates,filtered);
     assert(candidates.len == keys::COMMANDS.len+keys::TYPABLE.len && choices == filtered);
     assert(find(choices,"move_char_left\th <left>\tMove left\n") >= 0);
     assert(find(choices,"command_palette\t<space>?\tOpen command palette\n") >= 0);
     assert(find(choices,"align_view_center\tzz zc Zz Zc\t") >= 0);
     assert(find(choices,":hsplit\t<C-w><C-s> <C-w>s <space>w<C-s> <space>ws\t") >= 0);
     assert(find(choices,"indent\t<gt>\t") >= 0);
-    pick::filter_columns("Commands",choices,"%b <space>? %d palette",candidates,filtered);
+    pick::filter_columns(pick::Table.Palette,choices,"%b <space>? %d palette",candidates,filtered);
     assert(candidates.len == 1 && candidates[0] == keys::static_id("command_palette"));
-    pick::command_rows("select",config,choices);
+    pick::command_rows(editor::Mode.Select,config,choices);
     assert(find(choices,"move_char_left\t\tMove left\n") >= 0);
     assert(find(choices,"extend_char_left\th <left>\tExtend left\n") >= 0);
-    assert(keys::bind(config,"normal","","h","no_op"));
-    assert(keys::bind(config,"normal","","left","move_line_down\0move_char_left"));
-    assert(keys::bind(config,"normal","","C-w",":w"));
-    assert(keys::bind(config,"normal","","F5","@abc"));
-    assert(keys::bind(config,"normal","","F6",":w /tmp/example"));
-    assert(keys::bind(config,"normal","","F7","move_line_up"));
-    assert(keys::bind(config,"normal","space","q","move_line_up"));
-    pick::command_rows("normal",config,choices);
+    assert(keys::bind(config,editor::Mode.Normal,"","h","no_op"));
+    assert(keys::bind(config,editor::Mode.Normal,"","left","move_line_down\0move_char_left"));
+    assert(keys::bind(config,editor::Mode.Normal,"","C-w",":w"));
+    assert(keys::bind(config,editor::Mode.Normal,"","F5","@abc"));
+    assert(keys::bind(config,editor::Mode.Normal,"","F6",":w /tmp/example"));
+    assert(keys::bind(config,editor::Mode.Normal,"","F7","move_line_up"));
+    assert(keys::bind(config,editor::Mode.Normal,"space","q","move_line_up"));
+    pick::command_rows(editor::Mode.Normal,config,choices);
     assert(find(choices,"move_char_left\t\tMove left\n") >= 0);
     assert(find(choices,"<F5>") < 0 && find(choices,"<C-w>s") < 0);
     assert(find(choices,"move_line_up\tgk <space>q <F7>\t") >= 0);
     assert(find(choices,":write\t<C-w> <F6>\tWrite changes") >= 0);
-    pick::filter_columns("Commands",choices,"^:write$ %bindings F6",candidates,filtered);
+    pick::filter_columns(pick::Table.Palette,choices,"^:write$ %bindings F6",candidates,filtered);
     assert(candidates.len == 1 && candidates[0] == keys::COMMANDS.len+keys::typed("write"));
     let changes = "modified\t\tsrc/main.rs\n\tuntracked\tlib.rs\nrenamed\tmodified\told -> new";
-    pick::filter_columns("Changed files",changes,"new %st ren %un mod",candidates,filtered);
+    pick::filter_columns(pick::Table.ChangedFiles,changes,"new %st ren %un mod",candidates,filtered);
     assert(candidates.len == 1 && candidates[0] == 2);
     var f = tui::Frame {};
     var out: u8[>..] = [];
     tui::begin_frame(f,90,16,"default");
-    tui::picker(f,"Changed files","",changes,2);
+    tui::picker(f,pick::Table.ChangedFiles,"",changes,2);
     tui::snapshot(f,f.bounds,out);
     assert(find(out,"staged   unstaged  path") >= 0 && find(out,"old -> new") >= 0);
     assert(tui::cell_at(f,4,4).style == tui::themed(f,"diff.delta"));

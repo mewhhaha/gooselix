@@ -24,7 +24,9 @@ fn trigger_completion(e: Editor&, only_character: bool = false) {
         e.completion_fast = true;
         return;
     }
-    if only_character || !svc::typed_letters(active_text(e),at,e.config.trigger_len) { return; }
+    if only_character { return; }
+    let text, base = text_around(e, hx::point(at));
+    if !svc::typed_letters(text, at-base, e.config.trigger_len) { return; }
     if e.completion_due < 0 {
         if svc::awaiting_completion() || svc::awaiting_local_completion() { return; }
         e.completion_pos = at;
@@ -36,7 +38,7 @@ fn trigger_completion(e: Editor&, only_character: bool = false) {
 
 // Only the mouse moves the cursor without canceling the trigger.
 fn trigger_ready(e: const Editor&) -> bool {
-    e.mode == Mode.Insert && !e.completion && e.prompt_kind.len == 0 && e.picker.len == 0 &&
+    e.mode == Mode.Insert && !e.completion && !prompting(e) && !picking(e) &&
     e.tree.focus == e.completion_view && cursor(e) >= e.completion_pos
 }
 
@@ -53,19 +55,16 @@ fn text_deleted(e: Editor&) {
 }
 
 // Keys that narrow or widen the open menu instead of closing it.
-fn filters(e: Editor&, key: const u8[:]) -> bool {
-    var command: u8[>..] = [];
-    let bound,_ = input_binding(e,key,command);
-    if !bound { return keys::printable(key) >= 0; }
-    command == "delete_char_backward" || deletes_forward(command)
+fn filters(e: const Editor&, key: const u8[:]) -> bool {
+    var binding = keys::Bound {};
+    if !input_binding(e,key,binding) { return keys::printable(key) >= 0; }
+    key_command(e,key) == (keys::Command.Insert { keys::Insert.Backspace }) || deletes_forward(e,key)
 }
 
-fn deletes_forward(command: const u8[:]) -> bool {
-    command == "delete_char_forward" || command == "delete_word_forward"
-}
-
-fn deletes_forward(e: Editor&, key: const u8[:]) -> bool {
-    var command: u8[>..] = [];
-    let _ = input_binding(e,key,command);
-    deletes_forward(command)
+fn deletes_forward(e: const Editor&, key: const u8[:]) -> bool {
+    match key_command(e,key) {
+        Insert c => c.insert == (keys::Insert.Delete { keys::Deletion.NextChar }) ||
+                    c.insert == (keys::Insert.Delete { keys::Deletion.NextWord }),
+        _ => false,
+    }
 }

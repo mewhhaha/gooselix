@@ -67,16 +67,16 @@ var batch: Batch = Batch { .. };
 // iterations.
 fn run_batch(marker: code::Instruction&, first: i64) -> i64 {
     let last .= program[marker.target & (code::MAX_CODE-1)];
-    let limit = batch_limit(last,window);
-    let count = (limit-registers[window+last.b])/max(last.size,1);
+    let limit = batch_limit(last, window);
+    let count = (limit-registers[window+last.b])/max(last.size, 1);
     if count < LEAST_COUNT || count > MEMORY { return 0; }
     batch.window = window;
     batch.count = count;
-    let is_found = is_linear(batch,marker,first) && is_separate(batch);
-    if is_found { finish_batch(batch,batch.count-1); }
+    let is_found = is_linear(batch, marker, first) && is_separate(batch);
+    if is_found { finish_batch(batch, batch.count-1); }
     for register in batch.changing { batch.steps[register] = 0; }
     batch.changing.clear();
-    marker.b = if is_found { 0 } else { min(marker.b*2+1,MOST_WAIT) };
+    marker.b = if is_found { 0 } else { min(marker.b*2+1, MOST_WAIT) };
     marker.c = marker.b;
     if is_found { batch.count-1 } else { 0 }
 }
@@ -90,7 +90,7 @@ fn is_linear(m: Batch&, marker: const code::Instruction&, first: i64) -> bool {
     m.old_cells.clear();
     m.is_first = true;
     m.path = 0;
-    if !follow(m,marker,first) { return false; }
+    if !follow(m, marker, first) { return false; }
     for register in m.read {
         let end = m.values[register];
         if end.element != 0 { return false; }
@@ -103,7 +103,7 @@ fn is_linear(m: Batch&, marker: const code::Instruction&, first: i64) -> bool {
         m.old_cells.push(c);
     }
     m.is_first = false;
-    if !follow(m,marker,first) { return false; }
+    if !follow(m, marker, first) { return false; }
     for register in m.read {
         let end .= m.values[register];
         if end.element != 0 || end.step != m.steps[register] || end.first != registers[m.window+register]+end.step { return false; }
@@ -130,9 +130,9 @@ fn follow(m: Batch&, marker: const code::Instruction&, first: i64) -> bool {
         // Only saves time.
         if i.op >= code::SEEK && i.op < code::PAST_SEEK { continue; }
         var is_taken = i.op == code::JUMP;
-        if !is_taken { perform(m,i); }
+        if !is_taken { perform(m, i); }
         if !is_taken && m.is_regular && code::shape(i.op) & code::JUMPS != 0 {
-            is_taken = decide(m,i,jumps);
+            is_taken = decide(m, i, jumps);
             if marker.imm != code::SEVERAL && is_taken != ((marker.imm >> jumps) & 1 != 0) { return false; }
             jumps += 1;
         }
@@ -153,7 +153,7 @@ fn give_up(m: Batch&) -> Value { m.is_regular = false; Value { .. } }
 fn value_of(m: Batch&, register: i64) -> Value {
     if m.rounds[register] != m.round {
         m.rounds[register] = m.round;
-        m.values[register] = changing(m,registers[m.window+register],m.steps[register]);
+        m.values[register] = changing(m, registers[m.window+register], m.steps[register]);
         m.read.push(register as i32);
     }
     m.values[register]
@@ -175,8 +175,8 @@ fn sum(m: Batch&, a: Value, b: Value, factor: i64) -> Value {
     Value { first: a.first+b.first*factor, step: a.step+b.step*factor, .. }
 }
 
-let LEAST: i64[7] = [-128,0,-32768,0,-0x80000000,0,-LARGEST];
-let MOST: i64[7] = [127,255,32767,65535,0x7fffffff,0xffffffff,LARGEST];
+let LEAST: i64[7] = [-128, 0, -32768, 0, -0x80000000, 0, -LARGEST];
+let MOST: i64[7] = [127, 255, 32767, 65535, 0x7fffffff, 0xffffffff, LARGEST];
 
 fn unsigned_kind(width: i64) -> i64 { match width { 1 => 1, 2 => 3, 4 => 5, _ => 6 } }
 fn kind_width(kind: i64) -> i64 { 1 << (kind >> 1) }
@@ -190,12 +190,12 @@ fn extended(kind: i64, value: i64) -> i64 {
 
 // The value as a number of this kind. One that changes must not wrap around.
 fn fit(m: Batch&, value: Value, kind: i64) -> Value {
-    if value.element != 0 { return fit_element(m,value,kind); }
-    let first = extended(kind,value.first);
+    if value.element != 0 { return fit_element(m, value, kind); }
+    let first = extended(kind, value.first);
     if value.step == 0 { return constant(first); }
     if first != value.first || first < LEAST[kind] || first > MOST[kind] || value.step < -LARGEST_STEP || value.step > LARGEST_STEP { return give_up(m); }
     let room = if value.step > 0 { MOST[kind]-first } else { first-LEAST[kind] };
-    m.count = min(m.count,room/abs(value.step)+1);
+    m.count = min(m.count, room/abs(value.step)+1);
     value
 }
 
@@ -205,7 +205,7 @@ fn fit_element(m: Batch&, value: Value, kind: i64) -> Value {
     let is_wider = kind_width(kind) > kind_width(e.kind);
     if kind == e.kind || kind == 6 || (is_wider && (e.kind & 1 == 1 || kind & 1 == 0)) { return value; }
     if is_wider { return give_up(m); }
-    add_element(m,e.first,e.step,kind)
+    add_element(m, e.first, e.step, kind)
 }
 
 fn add_element(m: Batch&, first: i64, step: i64, kind: i64) -> Value {
@@ -216,14 +216,14 @@ fn add_element(m: Batch&, first: i64, step: i64, kind: i64) -> Value {
 // ---- memory --------------------------------------------------------------
 
 fn load(m: Batch&, at: Value, kind: i64) -> Value {
-    if at.element != 0 || outside(at.first,room) { return give_up(m); }
-    if at.step != 0 { return add_element(m,at.first,at.step,kind); }
+    if at.element != 0 || outside(at.first, room) { return give_up(m); }
+    if at.step != 0 { return add_element(m, at.first, at.step, kind); }
     let width = kind_width(kind);
-    let place = cell_at(m,at.first,width);
+    let place = cell_at(m, at.first, width);
     if !m.is_regular { return Value { .. }; }
     let c .= m.cells[place];
-    if c.width == width { return fit(m,c.value,kind); }
-    constant(extended(kind,c.value.first >> ((at.first-c.at)*8)))
+    if c.width == width { return fit(m, c.value, kind); }
+    constant(extended(kind, c.value.first >> ((at.first-c.at)*8)))
 }
 
 // The place of the cell with these bytes in the list. One that is larger has
@@ -236,18 +236,18 @@ fn cell_at(m: Batch&, at: i64, width: i64) -> i64 {
         if !is_same && !is_part { let _ = give_up(m); }
         return place;
     }
-    let first = extended(unsigned_kind(width),get_64(at));
+    let first = extended(unsigned_kind(width), get_64(at));
     var step = 0;
     for old in m.old_cells { if old.at == at && old.width == width { step = old.step; } }
-    m.cells.push(Cell { at: at, width: width, value: changing(m,first,step), before: first, step: step, was_read: true, .. });
+    m.cells.push(Cell { at: at, width: width, value: changing(m, first, step), before: first, step: step, was_read: true, .. });
     m.cells.len-1
 }
 
 fn store(m: Batch&, at: Value, width: i64, value: Value) {
-    if at.element != 0 || outside(at.first,room) { let _ = give_up(m); return; }
+    if at.element != 0 || outside(at.first, room) { let _ = give_up(m); return; }
     if at.step != 0 { m.columns.push(Column { first: at.first, step: at.step, width: width, value: value }); return; }
     // What changes has to be the same number in every width.
-    let bits = if value.element == 0 { fit(m,if value.step == 0 { constant(extended(unsigned_kind(width),value.first)) } else { value },unsigned_kind(width)) } else { value };
+    let bits = if value.element == 0 { fit(m, if value.step == 0 { constant(extended(unsigned_kind(width), value.first)) } else { value }, unsigned_kind(width)) } else { value };
     for &c in m.cells {
         if at.first >= c.at+c.width || c.at >= at.first+width { continue; }
         let is_part = at.first >= c.at && at.first+width <= c.at+c.width && is_constant(c.value) && is_constant(bits);
@@ -269,14 +269,14 @@ fn address(m: Batch&, i: const code::Instruction&) -> Value {
     let op: i64 = i.op;
     let is_load = op >= code::LOAD && op < code::STORE;
     let is_store = op >= code::STORE && op < code::STORE_CONSTANT;
-    let form = if is_load { (op-code::LOAD)/7 } else if is_store { [0,1,3][(op-code::STORE)/4] }
+    let form = if is_load { (op-code::LOAD)/7 } else if is_store { [0, 1, 3][(op-code::STORE)/4] }
         else if op >= code::LOAD_JUMP && op < code::INDEX_JUMP { 4 } else if op >= code::INDEX_JUMP && op < code::STEP_S32 { 3 } else { 0 };
     let offset = constant(if form == 4 { i.c } else if op >= code::INDEX_JUMP && op < code::STEP_S32 { 0 } else { i.imm });
     match form {
         1 => offset,
-        2 => sum(m,offset,value_of(m,i.b),i.size),
-        3 => sum(m,sum(m,value_of(m,i.b),offset,1),value_of(m,i.c),i.size),
-        _ => sum(m,value_of(m,i.b),offset,1),
+        2 => sum(m, offset, value_of(m, i.b), i.size),
+        3 => sum(m, sum(m, value_of(m, i.b), offset, 1), value_of(m, i.c), i.size),
+        _ => sum(m, value_of(m, i.b), offset, 1),
     }
 }
 
@@ -285,7 +285,7 @@ fn each_part<F>(size: i64) {
     var at = 0;
     while at < size {
         let width = if size-at >= 8 { 8 } else if size-at >= 4 { 4 } else if size-at >= 2 { 2 } else { 1 };
-        F(at,width);
+        F(at, width);
         at += width;
     }
 }
@@ -297,54 +297,54 @@ fn each_part<F>(size: i64) {
 fn perform(m: Batch&, i: const code::Instruction&) {
     let op: i64 = i.op;
     if op >= code::JUMP_EQ && op <= code::JUMP_GE_U_I { return; }
-    if op >= code::LOAD && op < code::STORE { define(m,i.a,load(m,address(m,i),(op-code::LOAD)%7)); return; }
-    if op >= code::LOAD_JUMP && op < code::STEP_S32 { define(m,i.a,load(m,address(m,i),(op-code::LOAD_JUMP)%7)); return; }
-    if op >= code::STORE && op < code::STORE_CONSTANT { store(m,address(m,i),1 << ((op-code::STORE) & 3),value_of(m,i.a)); return; }
-    if op >= code::STORE_CONSTANT && op < code::BUMP { store(m,address(m,i),1 << ((op-code::STORE) & 3),constant(i.target)); return; }
-    if op >= code::STEP_S32 && op < code::PAST_STEP { define(m,i.a,fit(m,sum(m,value_of(m,i.b),constant(i.size),1),step_kind(op))); return; }
-    if op >= code::SIGN_8 && op < code::LOAD { define(m,i.a,fit(m,value_of(m,i.b),[0,2,4,1,3,5][op-code::SIGN_8])); return; }
+    if op >= code::LOAD && op < code::STORE { define(m, i.a, load(m, address(m, i), (op-code::LOAD)%7)); return; }
+    if op >= code::LOAD_JUMP && op < code::STEP_S32 { define(m, i.a, load(m, address(m, i), (op-code::LOAD_JUMP)%7)); return; }
+    if op >= code::STORE && op < code::STORE_CONSTANT { store(m, address(m, i), 1 << ((op-code::STORE) & 3), value_of(m, i.a)); return; }
+    if op >= code::STORE_CONSTANT && op < code::BUMP { store(m, address(m, i), 1 << ((op-code::STORE) & 3), constant(i.target)); return; }
+    if op >= code::STEP_S32 && op < code::PAST_STEP { define(m, i.a, fit(m, sum(m, value_of(m, i.b), constant(i.size), 1), step_kind(op))); return; }
+    if op >= code::SIGN_8 && op < code::LOAD { define(m, i.a, fit(m, value_of(m, i.b), [0, 2, 4, 1, 3, 5][op-code::SIGN_8])); return; }
     if op >= code::CARRY && op < code::RAISE {
-        let value = load(m,address(m,i),op-code::CARRY);
-        let to = sum(m,value_of(m,i.a),constant(i.target),1);
-        define(m,i.c,value);
-        store(m,to,kind_width(op-code::CARRY),value);
+        let value = load(m, address(m, i), op-code::CARRY);
+        let to = sum(m, value_of(m, i.a), constant(i.target), 1);
+        define(m, i.c, value);
+        store(m, to, kind_width(op-code::CARRY), value);
         return;
     }
-    if (op >= code::RAISE && op < code::PAST_RAISE) || (op >= code::BUMP_16 && op < code::COPY) || op == code::RAISE_64_NE { raise(m,i); return; }
+    if (op >= code::RAISE && op < code::PAST_RAISE) || (op >= code::BUMP_16 && op < code::COPY) || op == code::RAISE_64_NE { raise(m, i); return; }
     if op >= code::RESIZE {
-        let value = load(m,address(m,i),[2,4,0,1,0,1][op-code::RESIZE]);
-        store(m,sum(m,if i.size != 0 { constant(0) } else { value_of(m,i.a) },constant(i.target),1),[1,1,2,2,4,4][op-code::RESIZE],value);
+        let value = load(m, address(m, i), [2, 4, 0, 1, 0, 1][op-code::RESIZE]);
+        store(m, sum(m, if i.size != 0 { constant(0) } else { value_of(m, i.a) }, constant(i.target), 1), [1, 1, 2, 2, 4, 4][op-code::RESIZE], value);
         return;
     }
     match op {
-        code::MOVE => { define(m,i.a,value_of(m,i.b)); },
-        code::SET => { define(m,i.a,constant(i.imm)); },
-        code::SET_WIDE => { define(m,i.a,constant(constants[i.imm & (code::MAX_CONSTANTS-1)])); },
-        code::ADD, code::ADD_S32, code::ADD_U32 => { define(m,i.a,fit(m,sum(m,value_of(m,i.b),value_of(m,i.c),1),[6,4,5][op-code::ADD])); },
-        code::SUB, code::SUB_S32, code::SUB_U32 => { define(m,i.a,fit(m,sum(m,value_of(m,i.b),value_of(m,i.c),-1),[6,4,5][op-code::SUB])); },
-        code::ADD_I => { define(m,i.a,fit(m,sum(m,value_of(m,i.b),constant(i.imm),1),6)); },
-        code::ADD_S32_I => { define(m,i.a,fit(m,sum(m,value_of(m,i.b),constant(i.imm),1),4)); },
-        code::ADD_U32_I => { define(m,i.a,fit(m,sum(m,value_of(m,i.b),constant(i.imm),1),5)); },
-        code::ADD_S16_I => { define(m,i.a,fit(m,sum(m,value_of(m,i.b),constant(i.imm),1),2)); },
-        code::ADD_U16_I => { define(m,i.a,fit(m,sum(m,value_of(m,i.b),constant(i.imm),1),3)); },
-        code::ADDRESS_TABLE => { define(m,i.a,fit(m,sum(m,constant(i.imm),value_of(m,i.b),i.size),6)); },
-        code::ADDRESS_INDEX => { define(m,i.a,fit(m,sum(m,sum(m,value_of(m,i.b),constant(i.imm),1),value_of(m,i.c),i.size),6)); },
-        code::PAIR_EQ, code::PAIR_NE => { define(m,i.a,load(m,sum(m,value_of(m,i.b),constant(i.size),1),6)); define(m,i.c,load(m,address(m,i),6)); },
+        code::MOVE => { define(m, i.a, value_of(m, i.b)); },
+        code::SET => { define(m, i.a, constant(i.imm)); },
+        code::SET_WIDE => { define(m, i.a, constant(constants[i.imm & (code::MAX_CONSTANTS-1)])); },
+        code::ADD, code::ADD_S32, code::ADD_U32 => { define(m, i.a, fit(m, sum(m, value_of(m, i.b), value_of(m, i.c), 1), [6, 4, 5][op-code::ADD])); },
+        code::SUB, code::SUB_S32, code::SUB_U32 => { define(m, i.a, fit(m, sum(m, value_of(m, i.b), value_of(m, i.c), -1), [6, 4, 5][op-code::SUB])); },
+        code::ADD_I => { define(m, i.a, fit(m, sum(m, value_of(m, i.b), constant(i.imm), 1), 6)); },
+        code::ADD_S32_I => { define(m, i.a, fit(m, sum(m, value_of(m, i.b), constant(i.imm), 1), 4)); },
+        code::ADD_U32_I => { define(m, i.a, fit(m, sum(m, value_of(m, i.b), constant(i.imm), 1), 5)); },
+        code::ADD_S16_I => { define(m, i.a, fit(m, sum(m, value_of(m, i.b), constant(i.imm), 1), 2)); },
+        code::ADD_U16_I => { define(m, i.a, fit(m, sum(m, value_of(m, i.b), constant(i.imm), 1), 3)); },
+        code::ADDRESS_TABLE => { define(m, i.a, fit(m, sum(m, constant(i.imm), value_of(m, i.b), i.size), 6)); },
+        code::ADDRESS_INDEX => { define(m, i.a, fit(m, sum(m, sum(m, value_of(m, i.b), constant(i.imm), 1), value_of(m, i.c), i.size), 6)); },
+        code::PAIR_EQ, code::PAIR_NE => { define(m, i.a, load(m, sum(m, value_of(m, i.b), constant(i.size), 1), 6)); define(m, i.c, load(m, address(m, i), 6)); },
         code::STORE_64_SUM => {
-            let value = fit(m,sum(m,value_of(m,i.c),constant(i.size as! i8),1),6);
-            define(m,i.a,value);
-            store(m,address(m,i),8,value);
+            let value = fit(m, sum(m, value_of(m, i.c), constant(i.size as! i8), 1), 6);
+            define(m, i.a, value);
+            store(m, address(m, i), 8, value);
         },
-        code::TEST_64_EQ, code::TEST_64_NE => { define(m,i.c,load(m,address(m,i),6)); },
-        code::TEST_U32_LT, code::TEST_U32_LE => { define(m,i.c,load(m,address(m,i),5)); },
+        code::TEST_64_EQ, code::TEST_64_NE => { define(m, i.c, load(m, address(m, i), 6)); },
+        code::TEST_U32_LT, code::TEST_U32_LE => { define(m, i.c, load(m, address(m, i), 5)); },
         code::COPY => {
-            let to = value_of(m,i.a);
-            let from = value_of(m,i.b);
-            each_part(i.c) { at, width => store(m,sum(m,to,constant(i.imm+at),1),width,load(m,sum(m,from,constant(i.target+at),1),unsigned_kind(width))); }
+            let to = value_of(m, i.a);
+            let from = value_of(m, i.b);
+            each_part(i.c) { at, width => store(m, sum(m, to, constant(i.imm+at), 1), width, load(m, sum(m, from, constant(i.target+at), 1), unsigned_kind(width))); }
         },
         code::CLEAR => {
-            let to = value_of(m,i.a);
-            each_part(i.c) { at, width => store(m,sum(m,to,constant(i.imm+at),1),width,constant(0)); }
+            let to = value_of(m, i.a);
+            each_part(i.c) { at, width => store(m, sum(m, to, constant(i.imm+at), 1), width, constant(0)); }
         },
         _ => { let _ = give_up(m); },
     }
@@ -363,12 +363,12 @@ fn step_kind(op: i64) -> i64 {
 fn raise(m: Batch&, i: const code::Instruction&) {
     let op: i64 = i.op;
     let is_bump = op < code::COPY;
-    let kind = if op == code::RAISE_64_NE { 6 } else if is_bump { [3,5,6][op-code::BUMP_16] } else { op-code::RAISE };
+    let kind = if op == code::RAISE_64_NE { 6 } else if is_bump { [3, 5, 6][op-code::BUMP_16] } else { op-code::RAISE };
     let added: i64 = if op == code::RAISE_64_NE { i.size as! i8 } else { i.target };
-    let at = address(m,i);
-    let value = fit(m,sum(m,load(m,at,kind),constant(added),1),if kind < 4 { 6 } else { kind });
-    if !is_bump { define(m,i.a,value); }
-    store(m,at,kind_width(kind),value);
+    let at = address(m, i);
+    let value = fit(m, sum(m, load(m, at, kind), constant(added), 1), if kind < 4 { 6 } else { kind });
+    if !is_bump { define(m, i.a, value); }
+    store(m, at, kind_width(kind), value);
 }
 
 // ---- tests ---------------------------------------------------------------
@@ -380,10 +380,10 @@ fn decide(m: Batch&, i: const code::Instruction&, k: i64) -> bool {
     var relation = -1;
     var other = Value { .. };
     if op >= code::JUMP_EQ && op < code::JUMP_EQ_I {
-        relation = [code::IS_EQUAL,code::IS_OTHER,code::IS_LESS_S,code::IS_MOST_S,code::IS_LESS_U,code::IS_MOST_U][op-code::JUMP_EQ];
-        other = value_of(m,i.b);
+        relation = [code::IS_EQUAL, code::IS_OTHER, code::IS_LESS_S, code::IS_MOST_S, code::IS_LESS_U, code::IS_MOST_U][op-code::JUMP_EQ];
+        other = value_of(m, i.b);
     } else if op >= code::JUMP_EQ_I && op < code::JUMP_IN {
-        relation = [code::IS_EQUAL,code::IS_OTHER,code::IS_LESS_S,code::IS_LEAST_S,code::IS_LESS_U,code::IS_LEAST_U][op-code::JUMP_EQ_I];
+        relation = [code::IS_EQUAL, code::IS_OTHER, code::IS_LESS_S, code::IS_LEAST_S, code::IS_LESS_U, code::IS_LEAST_U][op-code::JUMP_EQ_I];
         other = constant(i.imm);
     } else if op >= code::LOAD_JUMP && op < code::STEP_S32 {
         relation = if (op-code::LOAD_JUMP)/7 & 1 == 0 { code::IS_EQUAL } else { code::IS_OTHER };
@@ -392,23 +392,23 @@ fn decide(m: Batch&, i: const code::Instruction&, k: i64) -> bool {
         let is_signed = op == code::STEP_S32 || op == code::STEP_U16 || op == code::STEP_S32_I || op == code::STEP_U16_I;
         relation = if is_signed { code::IS_LESS_S } else if op == code::STEP_U32_GE_I { code::IS_LEAST_U }
             else if op == code::STEP_U32_LE { code::IS_MOST_U } else { code::IS_LESS_U };
-        other = if op < code::STEP_S32_I || op == code::STEP_U32_LE { value_of(m,i.c) } else { constant(i.imm) };
+        other = if op < code::STEP_S32_I || op == code::STEP_U32_LE { value_of(m, i.c) } else { constant(i.imm) };
     } else if op >= code::TEST_64_EQ && op <= code::RAISE_64_NE {
-        relation = [code::IS_EQUAL,code::IS_OTHER,code::IS_LESS_U,code::IS_MOST_U,code::IS_OTHER][op-code::TEST_64_EQ];
-        other = value_of(m,i.c);
+        relation = [code::IS_EQUAL, code::IS_OTHER, code::IS_LESS_U, code::IS_MOST_U, code::IS_OTHER][op-code::TEST_64_EQ];
+        other = value_of(m, i.c);
     } else if op == code::PAIR_EQ || op == code::PAIR_NE {
         relation = op-code::PAIR_EQ;
-        other = value_of(m,i.c);
+        other = value_of(m, i.c);
     } else { let _ = give_up(m); return false; }
-    let value = value_of(m,i.a);
+    let value = value_of(m, i.a);
     if m.is_first {
-        let is_taken = compares(relation,value.first,other.first);
+        let is_taken = compares(relation, value.first, other.first);
         if is_taken { m.path |= 1 << k; }
         return is_taken;
     }
     let is_taken = (m.path >> k) & 1 != 0;
     // The opposite of a relation is next to it.
-    m.count = min(m.count,holds(m,value,if is_taken { relation } else { relation ^ 1 },other));
+    m.count = min(m.count, holds(m, value, if is_taken { relation } else { relation ^ 1 }, other));
     is_taken
 }
 
@@ -417,25 +417,25 @@ fn holds(m: Batch&, value: Value, relation: i64, other: Value) -> i64 {
     if value.element != 0 {
         if !is_constant(other) { return 0; }
         let e = m.elements[value.element-1];
-        let least, span, sense = range_to_pass(relation,other.first);
-        return pass_values(e.kind,e.first,e.step,in_memory(e.first,e.step,m.count),least,span,sense);
+        let least, span, sense = range_to_pass(relation, other.first);
+        return pass_values(e.kind, e.first, e.step, in_memory(e.first, e.step, m.count), least, span, sense);
     }
     if other.element != 0 { return 0; }
     let a = value.first;
     let b = other.first;
     let is_unsigned = relation >= code::IS_LESS_U;
-    if value.step == 0 && other.step == 0 { return if compares(relation,a,b) { m.count } else { 0 }; }
+    if value.step == 0 && other.step == 0 { return if compares(relation, a, b) { m.count } else { 0 }; }
     // Large constants are left to the machine.
-    if min(a,b) < -LARGEST || max(a,b) > LARGEST || (is_unsigned && min(a,b) < 0) { return 0; }
-    if is_unsigned { m.count = min(while_natural(m,a,value.step),while_natural(m,b,other.step)); }
+    if min(a, b) < -LARGEST || max(a, b) > LARGEST || (is_unsigned && min(a, b) < 0) { return 0; }
+    if is_unsigned { m.count = min(while_natural(m, a, value.step), while_natural(m, b, other.step)); }
     let step = value.step-other.step;
     match relation {
         code::IS_EQUAL => if a != b { 0 } else if step == 0 { m.count } else { 1 },
         code::IS_OTHER => if a == b { 0 } else if step == 0 || (b-a)%step != 0 || (b-a)/step < 0 { m.count } else { (b-a)/step },
-        code::IS_LESS_S, code::IS_LESS_U => while_natural(m,b-a-1,-step),
-        code::IS_MOST_S, code::IS_MOST_U => while_natural(m,b-a,-step),
-        code::IS_LEAST_S, code::IS_LEAST_U => while_natural(m,a-b,step),
-        _ => while_natural(m,a-b-1,step),
+        code::IS_LESS_S, code::IS_LESS_U => while_natural(m, b-a-1, -step),
+        code::IS_MOST_S, code::IS_MOST_U => while_natural(m, b-a, -step),
+        code::IS_LEAST_S, code::IS_LEAST_U => while_natural(m, a-b, step),
+        _ => while_natural(m, a-b-1, step),
     }
 }
 
@@ -460,38 +460,38 @@ fn compares(relation: i64, a: i64, b: i64) -> bool {
 fn is_apart(m: const Batch&, a: i64, a_step: i64, a_width: i64, b: i64, b_step: i64, b_width: i64) -> bool {
     let a_last = a+a_step*(m.count-1);
     let b_last = b+b_step*(m.count-1);
-    max(a,a_last)+a_width <= min(b,b_last) || max(b,b_last)+b_width <= min(a,a_last)
+    max(a, a_last)+a_width <= min(b, b_last) || max(b, b_last)+b_width <= min(a, a_last)
 }
 
 // Whether the columns can be written one after the other: nothing that is
 // read or that stays the same may be among them. Two of them may only share
 // bytes in the same iteration.
 fn is_separate(m: Batch&) -> bool {
-    for e in m.elements { m.count = min(m.count,in_memory(e.first,e.step,m.count)); }
-    for c in m.columns { m.count = min(m.count,in_memory(c.first,c.step,m.count)); }
+    for e in m.elements { m.count = min(m.count, in_memory(e.first, e.step, m.count)); }
+    for c in m.columns { m.count = min(m.count, in_memory(c.first, c.step, m.count)); }
     if m.count < LEAST_COUNT { return false; }
     for c, k in m.columns {
-        for e in m.elements { if !is_apart(m,c.first,c.step,c.width,e.first,e.step,kind_width(e.kind)) { return false; } }
-        for cell in m.cells { if !is_apart(m,c.first,c.step,c.width,cell.at,0,cell.width) { return false; } }
+        for e in m.elements { if !is_apart(m, c.first, c.step, c.width, e.first, e.step, kind_width(e.kind)) { return false; } }
+        for cell in m.cells { if !is_apart(m, c.first, c.step, c.width, cell.at, 0, cell.width) { return false; } }
         if c.width > abs(c.step) { return false; }
         for d in m.columns[..k] {
-            let is_row = c.step == d.step && max(c.first+c.width,d.first+d.width)-min(c.first,d.first) <= abs(c.step);
-            if !is_row && !is_apart(m,c.first,c.step,c.width,d.first,d.step,d.width) { return false; }
+            let is_row = c.step == d.step && max(c.first+c.width, d.first+d.width)-min(c.first, d.first) <= abs(c.step);
+            if !is_row && !is_apart(m, c.first, c.step, c.width, d.first, d.step, d.width) { return false; }
         }
     }
     // Elements that are read from a cell's place change with it.
-    for e in m.elements { for cell in m.cells { if cell.was_written && !is_apart(m,e.first,e.step,kind_width(e.kind),cell.at,0,cell.width) { return false; } } }
+    for e in m.elements { for cell in m.cells { if cell.was_written && !is_apart(m, e.first, e.step, kind_width(e.kind), cell.at, 0, cell.width) { return false; } } }
     true
 }
 
 fn finish_batch(m: Batch&, count: i64) {
     for c in m.columns {
-        note_write(min(c.first,c.first+c.step*(count-1)));
+        note_write(min(c.first, c.first+c.step*(count-1)));
         match c.width {
-            1 => put_column(m,c,count) { at, value => memory[at & (MEMORY-1)] = value as! u8; },
-            2 => put_column(m,c,count) { at, value => set_16(at,value); },
-            4 => put_column(m,c,count) { at, value => set_32(at,value); },
-            _ => put_column(m,c,count) { at, value => set_64(at,value); },
+            1 => put_column(m, c, count) { at, value => memory[at & (MEMORY-1)] = value as! u8; },
+            2 => put_column(m, c, count) { at, value => set_16(at, value); },
+            4 => put_column(m, c, count) { at, value => set_32(at, value); },
+            _ => put_column(m, c, count) { at, value => set_64(at, value); },
         }
     }
     // What is only written is written once more by the last iteration.
@@ -502,9 +502,9 @@ fn finish_batch(m: Batch&, count: i64) {
             let value = c.before+c.step*count;
             match c.width {
                 1 => { memory[c.at & (MEMORY-1)] = value as! u8; },
-                2 => { set_16(c.at,value); },
-                4 => { set_32(c.at,value); },
-                _ => { set_64(c.at,value); },
+                2 => { set_16(c.at, value); },
+                4 => { set_32(c.at, value); },
+                _ => { set_64(c.at, value); },
             }
         }
     }
@@ -522,7 +522,7 @@ inline fn put_column<F>(m: const Batch&, c: const Column&, count: i64) {
         let mask = if kind & 1 == 0 { -1 } else { (1 << (64-unused))-1 };
         var from = e.first;
         for _ in count {
-            F(at,((get_64(from) << unused) >> unused) & mask);
+            F(at, ((get_64(from) << unused) >> unused) & mask);
             at += step;
             from += from_step;
         }
@@ -531,7 +531,7 @@ inline fn put_column<F>(m: const Batch&, c: const Column&, count: i64) {
     var value = c.value.first;
     let change = c.value.step;
     for _ in count {
-        F(at,value);
+        F(at, value);
         at += step;
         value += change;
     }

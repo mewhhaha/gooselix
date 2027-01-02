@@ -238,17 +238,18 @@ fn unsorted_mapping() {
     hx::change(t,8,8,"ß ");
     hx::change(t,9,15,"β!");
     let data = "##aé界##abcdef";
-    let originals = [2,8,10];
+    let starts = [2, 8, 10];
+    let old = hx::Replaced { data, starts };
     var m = hx::Mapping {};
-    assert(hx::map_endpoint(data,t,m,15,hx::Assoc.AfterSticky,originals) == 15);
-    assert(hx::map_endpoint(data,t,m,8,hx::Assoc.AfterWord,originals) == 10);
-    assert(hx::map_endpoint(data,t,m,8,hx::Assoc.Before,originals) == 8);
-    assert(hx::map_endpoint(data,t,m,12,hx::Assoc.AfterSticky,originals) == 15);
-    assert(hx::map_endpoint(data,t,m,10,hx::Assoc.AfterSticky,originals) == 15);
-    assert(hx::map_endpoint(data,t,m,4,hx::Assoc.AfterSticky,originals) == 6);
-    assert(hx::map_endpoint(data,t,m,2,hx::Assoc.AfterSticky,originals) == 5);
-    assert(hx::map_endpoint(data,t,m,4,hx::Assoc.AfterSticky,originals) == 6);
-    assert(hx::map_endpoint(data,t,m,12,hx::Assoc.AfterWord,originals) == 14);
+    assert(hx::map_endpoint(old,t,m,15,hx::Assoc.AfterSticky) == 15);
+    assert(hx::map_endpoint(old,t,m,8,hx::Assoc.AfterWord) == 10);
+    assert(hx::map_endpoint(old,t,m,8,hx::Assoc.Before) == 8);
+    assert(hx::map_endpoint(old,t,m,12,hx::Assoc.AfterSticky) == 15);
+    assert(hx::map_endpoint(old,t,m,10,hx::Assoc.AfterSticky) == 15);
+    assert(hx::map_endpoint(old,t,m,4,hx::Assoc.AfterSticky) == 6);
+    assert(hx::map_endpoint(old,t,m,2,hx::Assoc.AfterSticky) == 5);
+    assert(hx::map_endpoint(old,t,m,4,hx::Assoc.AfterSticky) == 6);
+    assert(hx::map_endpoint(old,t,m,12,hx::Assoc.AfterWord) == 14);
 }
 
 // Port of large_unicode_replacement_maps_many_sticky_and_word_endpoints.
@@ -316,129 +317,8 @@ fn branching() {
     assert(ok && duration && n == 140000000000);
 }
 
-// Model window changes using an independent assembly of the expected
-// result. Include the transition to zero available space at the limit.
-fn window_spans() {
-    assert(hx::window_prefix(hx::LARGE_DOCUMENT-1,2*hx::LARGE_DOCUMENT) == 0);
-    assert(hx::window_prefix(hx::LARGE_DOCUMENT,2*hx::LARGE_DOCUMENT) == hx::FRONT_BYTES);
-    assert(hx::window_prefix(hx::LARGE_DOCUMENT,hx::LARGE_DOCUMENT+3) == 3);
-    assert(hx::window_prefix(hx::LARGE_DOCUMENT,hx::LARGE_DOCUMENT) == 0);
-    var seed = rng { s: 930231 };
-    var storage: u8[>..] = [];
-    var source: u8[>..] = [];
-    var expected: u8[>..] = [];
-    var insert: u8[>..] = [];
-    source.resize(hx::LARGE_DOCUMENT+65536,0);
-    for &byte,i in source { byte = (i%251) as u8; }
-    insert.resize(2*hx::FRONT_BYTES+1,'!');
-    for step in 90 {
-        let start = if step < 3 { 0 } else { rand_int(seed,2*hx::FRONT_BYTES+1) };
-        let room = if step%5 == 4 { 0 } else { 2*hx::FRONT_BYTES };
-        let limit = source.len+room;
-        var w = hx::TextWindow { start:start,limit:limit+start };
-        storage.clear();
-        storage.resize(start,0);
-        storage.append(source);
-        var t = hx::Transaction {};
-        if step < 3 { hx::change(t,step*17,step*17,"ab"); }
-        else {
-            let at = rand_int(seed,source.len-2*insert.len);
-            let add = rand_int(seed,insert.len+1);
-            let erase = rand_int(seed,insert.len+1);
-            hx::change(t,at,at+erase,insert[..add]);
-            if step%3 == 0 { hx::change(t,source.len-3,source.len-1,"xyz"); }
-        }
-        assert(hx::prepare(t,source.len));
-        if step%5 == 4 { w.limit = max(storage.len,source.len+t.offset); }
-        else { w.limit = max(w.limit,source.len+t.offset); }
-        expected.clear();
-        var last = 0;
-        for edit in t.edits {
-            expected.append(source[last..edit.start]);
-            expected.append(t.data[edit.a..edit.b]);
-            last = edit.end;
-        }
-        expected.append(source[last..]);
-        var inverse = hx::Transaction {};
-        hx::invert(source,t,inverse);
-        hx::apply_in_window(storage,w,t);
-        assert(w.start >= 0 && w.start <= 2*hx::FRONT_BYTES && storage.len <= w.limit);
-        assert(storage[w.start..] == expected);
-        if step < 3 { assert(w.start == hx::FRONT_BYTES); }
-        hx::apply_in_window(storage,w,inverse);
-        assert(storage[w.start..] == source && storage.len <= w.limit);
-    }
-}
-
-fn scattered_edits() {
-    var base: u8[>..] = [];
-    base.resize(hx::LARGE_DOCUMENT+4096,0);
-    for &byte,i in base { byte = ('a'+i%26) as u8; }
-    var storage: u8[>..] = [];
-    var w = hx::TextWindow {};
-    for outside in [false,true] {
-        for erase in [false,true] {
-            hx::load_window(storage,w,base,base.len+2*hx::FRONT_BYTES);
-            var t = hx::Transaction {};
-            let right = if outside { base.len-30 } else { 350 };
-            let width = if erase { 4 } else { 0 };
-            hx::change(t,7,7+width,"xy");
-            hx::change(t,17,17+width,"z");
-            hx::change(t,right,right+1,"🐈");
-            let shift = if outside { 3-2*width } else { 6-2*width };
-            assert(hx::prepare(t,base.len));
-            var inverse = hx::Transaction {};
-            hx::invert(base,t,inverse);
-            hx::apply_in_window(storage,w,t);
-            assert(w.start == hx::FRONT_BYTES-shift);
-            assert(storage[20000..30000] == base[20000-hx::FRONT_BYTES..30000-hx::FRONT_BYTES]);
-            let text = storage[w.start..];
-            assert(text[7..9] == "xy" && text[19-width] == 'z');
-            let at = right+3-2*width;
-            assert(text[at..at+4] == "🐈");
-            hx::apply_in_window(storage,w,inverse);
-            assert(w.start == hx::FRONT_BYTES && storage[w.start..] == base);
-        }
-    }
-}
-
-fn window_history() {
-    var storage: u8[>..] = [];
-    storage.resize(hx::LARGE_DOCUMENT,'x');
-    storage.append("\n");
-    var w = hx::TextWindow { start:0,limit:storage.len+9000 };
-    var h = hx::History {};
-    var b = hx::new_history(h);
-    var ranges: hx::Range[>..] = [hx::point(0)];
-    var primary = 0;
-    var at = 0;
-    for unit in ["A","β","🐈","é","\r\n"] {
-        var t = hx::Transaction {};
-        hx::change(t,at,at,unit);
-        hx::record(h,b,storage[w.start..],ranges,primary,t);
-        let old = storage.len;
-        hx::apply_window(storage,w,ranges,primary,t);
-        if at > 0 { assert(storage.len == old); }
-        assert(w.start > 0);
-        at += unit.len;
-    }
-    hx::checkpoint(h,b,ranges,primary);
-    let prefix = "Aβ🐈é\r\n";
-    assert(storage[w.start..w.start+at] == prefix);
-    let undo,done = hx::travel_window(h,b,storage,w,ranges,primary,-1) { src,t,before =>
-        if before { assert(starts_with(src,prefix)); } else { assert(src[0] == 'x'); }
-    };
-    assert(undo && done && storage.len-w.start == hx::LARGE_DOCUMENT+1);
-    let redo,full = hx::travel_window(h,b,storage,w,ranges,primary,1) { src,t,before => };
-    assert(redo && full && storage[w.start..w.start+at] == prefix);
-    assert(storage[storage.len-1] == '\n');
-}
-
 fn main() {
     editing();
-    window_spans();
-    scattered_edits();
-    window_history();
     arena_edits();
     bounded_edits();
     in_place_edits();

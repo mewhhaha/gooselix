@@ -22,6 +22,8 @@ The [file-by-file index](module-map.md) tracks all 281 Rust files in the pinned 
 
 The module boundaries are adapted to Goose ownership and WebAssembly. A single editor session owns its open documents, register storage, panes and history. The active buffer stores UTF-8 bytes. Ranges use directed byte gaps and move by grapheme boundaries. A revisioned index accelerates line lookup. Transactions store old and new spans, and history preserves branches after an undo. Protocol-specific conversions take place at the LSP, DAP, and disk boundaries.
 
+Names become values when they are read. [Keymaps, macros and the command line](../src/term/commands/command.goose) give a `Command` or a `Typed` with its direction, extension or target, and [the config and `:set`](../src/view/settings.goose) give a `Setting`. Small sets of names, such as the elements of the status line, are [tables of `Named` values](../src/stdx/named.goose). The code that runs them matches on the value.
+
 The terminal and noninteractive modes share the key dispatcher. Headless execution runs commands synchronously and prints the final buffer. Interactive sessions additionally pump asynchronous server and terminal events. Use the terminal for interactive language-server, debugger and picker sessions.
 
 ## Protocol libraries
@@ -65,12 +67,14 @@ GOOSELIX_RUNTIME="$PWD/build/ts_check/runtime" make xtask ARGS="indent-check rus
 
 `python3 -B tests/tree_sitter_core.py` runs edit scripts through the
 [Tree-sitter port](../src/tree_sitter/parser.goose) and compares the stored
-subtrees, cursor walks, node functions and changed ranges with recorded output
-of the C library for four small grammars. With grammar sources it builds the
+subtrees, cursor walks and node functions with recorded output of the C library
+for four small grammars. With grammar sources it builds the
 C library and compares both directly, for all grammars or those in
 `--languages`. This needs a C compiler and the
 [tree-house-bindings 0.3.2](https://crates.io/crates/tree-house-bindings/0.3.2)
-crate, unpacked beside the grammar sources:
+crate, unpacked beside the grammar sources. After an edit it leaves out the shape of
+repetitions in hidden nodes and the states in which tokens were read, where the port
+reuses more than the C library:
 
 ```sh
 python3 -B tests/tree_sitter_core.py --sources build/ts_all/runtime/grammars/sources
@@ -126,25 +130,10 @@ run took the best of ten parses on a shared x86-64 machine with four cores.
 | Python, 126 KB | 20.9 | 36.5 | 32.6 | 1.6 |
 | Haskell, 35 KB, whose scanner has no port | 3.2 | 9.5 | 9.2 | 2.9 |
 
-The binary for these had the linker settings of the editor. `make` links it
-with `--whole-program`, which inlines across all functions. This makes parsers
-about 10 % faster, and linking takes 7 seconds instead of 1.
-
-### Results that slow down the program
-
-Take a function with several results, one of which is a growing array that it
-creates in the `return`:
-
-```goose
-fn failed(pos: i64) -> Node?, u8[>..] { return null, str("bad byte ", pos); }
-```
-
-The caller then sees the array before it is complete. To support this, goosew
-v2026.6-35 makes the whole program look up addresses in a list before it uses
-them. A single such function tripled the time of most work in the editor and
-made parsers up to 20 times slower. Return an array with a fixed capacity
-such as `u8[..96]`, or fill an array of the caller. `make` checks the module
-of the editor and stops if it contains the lookup.
+The binary for these was linked with `wtime-aot --whole-program`, which inlines
+across all functions. This makes parsers about 10 % faster, and linking takes 7
+seconds instead of 1. The editor does without it until the next release of wtime,
+because v0.18.64 then gets the results of some functions wrong.
 
 Some behavior of the C code is not ported because it is undefined there. An
 alias that error recovery looks up past the last production does not exist
@@ -192,11 +181,9 @@ From this checkout, with a matching read-only Helix source at `../helix`, run
 python3 scripts/port_tables.py ../helix
 python3 scripts/port_protocol.py ../helix
 python3 scripts/core_cases.py ../helix
-python3 scripts/import_highlights.py
-python3 scripts/import_themes.py
 ```
 
-The first command reads the source registries and `languages.toml`. Copy modified theme and query assets into `runtime` before rebuilding the indexes. `scripts/core_unicode.py` and `scripts/core_regex.py` separately regenerate Unicode data and require upstream data or a local cache.
+The first command reads the source registries and `languages.toml`. Copy modified theme and query assets into `runtime`. The next build picks them up. `scripts/core_unicode.py` and `scripts/core_regex.py` separately regenerate Unicode data and require upstream data or a local cache.
 
 The [encoding converter](../scripts/port_encodings.py) reads the labels, single-byte tables and multibyte WHATWG indexes from the `encoding_rs` crate. It verifies the archive against the Helix lockfile before writing Goose tables. A default Cargo cache after building the fork supplies the input.
 
@@ -528,11 +515,11 @@ External formatters receive the UTF-8 snapshot on stdin and run in the directory
 
 ## Building and debugging
 
-`make check` is the quickest type check. `make` then runs `goosew` with `--target wasm-direct --wasm-memory64 --wasm-sparse-stacks` and passes both the editor module and a host module to `wtime-aot`. The two host entry points select the x86-64 or AArch64 Linux syscall ABI. Sparse stacks have a virtual stride of 1 GiB each on x86-64 and 256 MiB each on AArch64, whose kernels can offer less address space. Physical memory is committed as a stack grows. On x86-64, rebuild with `make STACK_RESERVE=64M` for a smaller address space, which also reduces the maximum size of a document or search result. Change `OPT`, `GOOSEW` or `WTIME_AOT` on the Make command line to experiment. Changing `STACK_RESERVE` regenerates the host’s size constant and rebuilds the guest. Clean first when changing other compiler flags.
+`make check` is the quickest type check. It uses the older of goosew's two compilers, while `make` only takes the newer one (`--compiler gosling-only`): goosew would otherwise switch without a word to the older one for code that the newer one refuses, and the editor would be several times slower. `make` then runs `goosew` with `--target wasm-direct --wasm-memory64 --wasm-sparse-stacks` and passes both the editor module and a host module to `wtime-aot`. The two host entry points select the x86-64 or AArch64 Linux syscall ABI. Sparse stacks have a virtual stride of 1 GiB each on x86-64 and 257 MiB each on AArch64, whose kernels can offer less address space. Physical memory is committed as a stack grows. On x86-64, rebuild with `make STACK_RESERVE=64M MAX_PAGES=8388608` for a smaller address space, which also reduces the maximum size of a document or search result. More than `4G` is not possible, because the history stores offsets in 32 bits. Change `OPT`, `GOOSEW` or `WTIME_AOT` on the Make command line to experiment. Changing `STACK_RESERVE` regenerates the host’s size constant and rebuilds the guest. Clean first when changing other compiler flags.
 
 The editor reads the first file directly into its UTF-8 editing array and writes valid, BOM-free UTF-8 without a second output buffer. JSON snapshots escape the document in chunks. The editor leaves two 64 KiB pages per region for the Wasm guard and temporary values. The combined open-buffer budget counts each document at its largest editable size so undo and redo have room to restore it. Closing a document releases its reservation. The undo byte arena has a separate budget of the same size, shared across documents. Commands that construct large intermediate results, language servers, syntax highlighting, search results and physical memory can impose smaller practical limits.
 
-For documents of at least 1 MiB, small edits closer to the beginning can shift the shorter prefix in the active array. Reading UTF-8 directly into the active array and activating a stored document reserve up to 8 KiB before the text. Insertions consume that space and deletions can return up to 16 KiB. No space is reserved beyond the document limit. Selections, history and language-server offsets always start at the first byte of text. Switching buffers and writing to disk copy only the visible slice. When one unchanged span covers more than half of the document, a multi-cursor transaction can keep that span at its current address. This handles a set of adjacent lines near the top and two groups of cursors on opposite sides of the file. Leftward moves run in ascending order, rightward moves in reverse order. Undo and redo use the same path. An edit near the middle can still move half the document.
+An edit in a document of at least 1 MiB [divides the active text](../src/core/live_text.goose). The front is a plain slice that reaches from the start of the text to 64 KiB behind the last edit. The bytes after it stay where they are, as a stack of pieces whose last one follows the front. An edit within the front moves at most the rest of the front. An edit before it pushes what lies between as another piece, and a reader that needs more takes pieces back into the front. Short pieces move to a spare array. Reading only ever adds to the two arrays, so slices of the front stay valid until the next edit. Reading a file and activating a stored document leave up to 8 KiB free before the text, as far as the document limit allows, so that edits near the start can move the bytes in front of them instead. Selections, history and language-server offsets always start at the first byte of text. A transaction with more than 1,024 edits and documents with a grammar use one run.
 
 The foreground service snapshot is the active array itself. Before each change, the editor records its range and the bytes that it removes, and combines them with earlier changes since the last sync. `svc::snapshot_text` returns the array while there are none. If something asks for the old text between an edit and the sync, it takes the changes back in a copy. So does switching to another document. Changes that exceed the limits also leave a copy, and the services then compare the two texts. Changes of the line index wait until something asks for a row. Dense indexes of at least 4,096 lines store a shared byte adjustment, so that only the rows outside the longest run between two edits move. LSP recognizes CR, LF and CRLF here. Git hunk lookups convert back to absolute offsets and count LF bytes only. Sampled indexes are rebuilt when edits touch line endings. The snapshot test compares the text and line positions with a scalar scan after 18,000 revisions.
 
@@ -561,7 +548,7 @@ The [training script](../contrib/pgo.py) adapts the fork’s `contrib/pgo.py` to
 | `make pgo-merge` | Merge current standard and manual profiles without running the workload |
 | `make pgo` | Build, train and compile `build/pgo/hx` using `--pgo-use` |
 | `make test-pgo` | Run the optimized binary through CLI, terminal and integrated service tests |
-| `make install-pgo` | Install the optimized launcher and ELF under `$(DESTDIR)$(PREFIX)/bin` |
+| `make install-pgo` | Install the optimized executable under `$(DESTDIR)$(PREFIX)/bin` |
 
 Training uses an isolated temporary home and generated source files. It drives a 120-column, 40-row pseudo-terminal with xterm, Kitty and Ghostty settings. Each session edits a buffer, opens a completion menu, undoes the change, scrolls, searches, filters file and buffer pickers, switches buffers and opens and closes split views. The two large Rust fixtures each have 24,000 assignments. Language servers stay disabled during training.
 

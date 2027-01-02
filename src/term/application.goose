@@ -37,58 +37,62 @@ import lsp.handlers;
 import lsp.state;
 import lsp.result;
 
-fn handle_request(e: Editor&) {
-    if e.request.len == 0 { return; }
-    var cmd: u8[>..] = [];
-    var arg: u8[>..] = [];
-    cmd.append(e.request);
-    arg.append(e.request_arg);
-    e.request.clear();
-    if cmd == "repeat_service_motion" {
-        // Each diagnostic or change motion sees the selections produced
-        // by the previous one and contributes its own jump, as it would
-        // when typed separately. Do not replay after switching buffers.
-        let times = e.request_count;
-        let doc = e.doc;
-        let revision = e.docs[doc].revision;
-        e.request_count = e.last_count;
-        var before: hx::Range[>..] = [];
-        for i in times {
-            let primary = e.primary;
-            if i+1 < times { before.clear(); before.append(e.ranges); }
-            if !invoke_service(e,arg,"") {
-                command_error(e,arg,"Unavailable in this buffer");
-                break;
-            }
-            if e.quit || e.doc != doc || e.docs[doc].revision != revision { break; }
-            if i+1 < times && primary == e.primary && before[..] == e.ranges[..] { break; }
-        }
-        e.request_count = times;
-    } else if cmd == "accept" {
-        let i,ok = parse_int(arg);
-        if ok { svc::accept(i); service_result(e); }
-    } else if cmd == "dismiss" { svc::dismiss(); }
-    else if cmd == "config-reload" {
-        refresh_config(e);
-    } else if starts_with(cmd,"workspace-") { workspace_command(e,cmd); }
-    else if starts_with(cmd,"tree-sitter-") { inspect_syntax(e,cmd); }
-    else if !invoke_service(e,cmd,arg) {
-        command_error(e,cmd,"Unavailable in this buffer");
+// Each diagnostic or change motion sees the selections produced by the
+// previous one and contributes its own jump, as it would when typed
+// separately. Do not replay after switching buffers.
+fn repeat_service(e: Editor&, command: svc::Command) {
+    let times = e.request_count;
+    let doc = e.doc;
+    let revision = e.docs[doc].revision;
+    e.request_count = e.last_count;
+    defer { e.request_count = times; }
+    var before: hx::Range[>..] = [];
+    for i in times {
+        let primary = e.primary;
+        if i+1 < times { before.clear(); before.append(e.ranges); }
+        invoke_service(e,command,"");
+        if e.quit || e.doc != doc || e.docs[doc].revision != revision { break; }
+        if i+1 < times && primary == e.primary && before[..] == e.ranges[..] { break; }
     }
 }
+
+fn handle_request(e: Editor&) {
+    let request = e.request;
+    e.request = Request.None;
+    match request {
+        None => {},
+        Accept r => { svc::accept(r.item); service_result(e); },
+        Dismiss => { svc::dismiss(); },
+        ReloadConfig => { refresh_config(e); },
+        Trust r => { change_trust(e,r.change); },
+        Inspect r => { inspect_syntax(e,r.what); },
+        Repeat r => { repeat_service(e,r.command); },
+        Ask r => {
+            var text: u8[>..] = [];
+            text.append(e.request_arg);
+            invoke_service(e,r.command,text);
+        },
+    }
+}
+
+enum MenuMove { Next, Previous, PageDown, PageUp }
+let MENU_MOVES: Named<MenuMove>[10] = [
+    Named { "down", MenuMove.Next }, Named { "C-n", MenuMove.Next }, Named { "tab", MenuMove.Next },
+    Named { "up", MenuMove.Previous }, Named { "C-p", MenuMove.Previous }, Named { "S-tab", MenuMove.Previous },
+    Named { "pagedown", MenuMove.PageDown }, Named { "C-d", MenuMove.PageDown },
+    Named { "pageup", MenuMove.PageUp }, Named { "C-u", MenuMove.PageUp },
+];
 
 // helix-term/src/ui/select.rs -- trust and server choices are menus,
 // without a filter. An unrelated key closes the menu and reaches the editor.
 fn select_move(key: const u8[:], selected: i64&, n: i64, lines: i64, supersede: bool) -> bool {
     if n <= 0 || (supersede && (key == "tab" || key == "S-tab")) { return false; }
-    var step = 0;
-    if key == "down" || key == "C-n" || key == "tab" { step = 1; }
-    else if key == "up" || key == "C-p" || key == "S-tab" { step = -1; }
-    else if key == "pageup" || key == "C-u" { step = -max(1,lines/2); }
-    else if key == "pagedown" || key == "C-d" { step = max(1,lines/2); }
-    else { return false; }
+    let move, known = MENU_MOVES.named(key);
+    if !known { return false; }
+    let half = max(1, lines/2);
+    let step = match move { Next => 1, Previous => -1, PageDown => half, PageUp => -half };
     selected = (selected+n+step%n)%n;
-    return true;
+    true
 }
 
 // The compositor records the original event, even when a menu, popup or
@@ -118,7 +122,7 @@ fn app_key(e: Editor&, key: const u8[:], shifted: bool = false) {
 fn question_on_top(e: const Editor&) -> bool {
     if svc::questions.len == 0 { return false; }
     let last = svc::questions[svc::questions.len-1];
-    (last.above_menu || (e.picker.len == 0 && e.prompt_kind.len == 0)) && (last.above_popup || e.popup.len == 0)
+    (last.above_menu || (!picking(e) && !prompting(e))) && (last.above_popup || e.popup.len == 0)
 }
 
 // True if a question consumed the key. Like the trust dialog, each one
@@ -145,7 +149,7 @@ fn route_key(e: Editor&, key: const u8[:]) {
         if select_move(key,e.trust_selection,2,2,supersede) { return; }
         e.ask_trust = false;
         if key == "ret" {
-            workspace_command(e,if e.trust_selection == 0 { "workspace-trust" } else { "workspace-exclude" },true);
+            change_trust(e,if e.trust_selection == 0 { trust::Change.Trust } else { trust::Change.Exclude },true);
             sync_services(e);
             return;
         }
@@ -168,12 +172,12 @@ fn route_key(e: Editor&, key: const u8[:]) {
     }
     // The signature popup is a compositor layer above EditorView's
     // completion menu. A key it consumes never changes the completion.
-    let signature = e.popup.len > 0 && e.popup_title == "Signature help";
+    let signature = e.popup.len > 0 && e.popup_kind == tui::PopupKind.Signature;
     if e.completion && signature && popup_input(e,key) { return; }
     if e.popup.len > 0 && (key == "A-n" || key == "A-p") {
         let delta = if key == "A-n" { 1 } else { -1 };
         if (signature && svc::move_signature(delta)) ||
-           (e.popup_title == "Hover" && svc::move_hover(delta)) {
+           (e.popup_kind == tui::PopupKind.Hover && svc::move_hover(delta)) {
             let offset = e.popup_offset;
             service_result(e);
             e.popup_offset = offset;
@@ -192,9 +196,9 @@ fn route_key(e: Editor&, key: const u8[:]) {
     let filter = (waiting || (e.completion && e.completion_selected < 0)) && e.mode == Mode.Insert && filters(e,key);
     // An open menu stays as it is when text after the cursor goes.
     var ahead: u8[>..] = [];
-    let size = active_text(e).len;
+    let size = hx::live.size;
     if filter && !waiting && e.ranges.len == 1 && deletes_forward(e,key) {
-        ahead.append(active_text(e)[cursor(e)..min(size,cursor(e)+4096)]);
+        hx::append_range(hx::live, cursor(e), min(size, cursor(e)+4096), ahead);
     }
     if e.completion && !filter && completion_input(e,key) {
         if e.revision != before { sync_services(e); }
@@ -203,8 +207,7 @@ fn route_key(e: Editor&, key: const u8[:]) {
     if e.mode == Mode.Insert && svc::placeholder_pending {
         // The snippet callback is a fallback. Bound commands run without
         // replacing a placeholder, unbound modified characters still can.
-        let replace = keys::printable(key) >= 0 && keys::override_index(e.config,"insert",e.prefix,key) < 0 &&
-                      keys::lookup(e.config,"insert",e.prefix,key) < 0;
+        let replace = keys::printable(key) >= 0 && !keys::bound(e.config,Mode.Insert,e.prefix,key);
         if svc::before_insert(e.ranges,e.primary,replace) {
             service_result(e);
             sync_services(e);
@@ -227,7 +230,7 @@ fn route_key(e: Editor&, key: const u8[:]) {
     if before != e.revision && e.mode == Mode.Insert && e.doc >= 0 && e.ranges.len > 0 {
         svc::stage_completion(cursor(e),e.ranges,e.primary,e.tree.focus);
     }
-    if e.request.len > 0 { handle_request(e); }
+    if e.request != Request.None { handle_request(e); }
     if e.pending_directories.len > 0 { next_directory(e); }
     if !e.headless || e.service_active { sync_services(e); }
     if filter && (waiting || e.completion) {
@@ -239,7 +242,7 @@ fn route_key(e: Editor&, key: const u8[:]) {
             }
             svc::selections(e.ranges,e.primary,false,e.request_count);
             if ahead.len > 0 && svc::hold_completion(cursor(e)) {
-                e.completion_ahead.append(ahead[..clamp(size-active_text(e).len,0,ahead.len)]);
+                e.completion_ahead.append(ahead[..clamp(size-hx::live.size,0,ahead.len)]);
                 return;
             }
             if svc::refilter_completion(cursor(e),waiting) {
@@ -297,10 +300,10 @@ fn run_keys(e: Editor&, keys: const u8[:]) -> bool {
 fn pasted(e: Editor&, data: const u8[:]) {
     svc::cancel_local_completion();
     if !encoding::valid_utf8(data) { fail(e,"Pasted text is not UTF-8"); return; }
-    if e.picker.len > 0 && !e.service_dialog {
+    if picking(e) && !e.service_dialog {
         line::replace(e.query,e.picker_pos,e.picker_pos,e.picker_pos,data);
         query_edited(e,true);
-    } else if e.prompt_kind.len > 0 {
+    } else if prompting(e) {
         line::replace(e.prompt,e.prompt_pos,e.prompt_pos,e.prompt_pos,data);
         update_prompt(e);
     } else {

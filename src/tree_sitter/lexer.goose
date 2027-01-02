@@ -45,12 +45,12 @@ fn check_pace(source: Source&, at: i64) {
 
 fn read_source(source: Source&, byte: i64) -> const u8[:] {
     let at = byte-source.origin;
-    check_pace(source,at);
+    check_pace(source, at);
     if at < 0 || source_expired(source) { return source.head[..0]; }
-    if at < source.head.len { return source.head[at..min(at+CHUNK_SIZE,source.head.len)]; }
+    if at < source.head.len { return source.head[at..min(at+CHUNK_SIZE, source.head.len)]; }
     let rest = at-source.head.len;
     if rest >= source.tail.len { return source.tail[..0]; }
-    source.tail[rest..min(rest+CHUNK_SIZE,source.tail.len)]
+    source.tail[rest..min(rest+CHUNK_SIZE, source.tail.len)]
 }
 
 struct Lexer {
@@ -79,7 +79,7 @@ fn clear_chunk(l: Lexer&) {
 
 fn get_chunk(l: Lexer&) {
     l.chunk_start = l.position.bytes;
-    l.chunk = read_source(l.source,l.chunk_start);
+    l.chunk = read_source(l.source, l.chunk_start);
     if l.chunk.len == 0 { l.range = l.ranges.len; }
 }
 
@@ -134,10 +134,10 @@ fn get_lookahead(l: Lexer&) {
 // Move to the first included position at or after the given one.
 fn lexer_goto(l: Lexer&, position: const Length&) {
     if position.bytes != l.position.bytes { l.column = -1; }
-    copy_length(l.position,position);
+    copy_length(l.position, position);
     for range, i in l.ranges {
         if range.end_byte <= position.bytes || range.end_byte == range.start_byte { continue; }
-        if range.start_byte >= position.bytes { l.position = length_at(range.start_byte,range.start); }
+        if range.start_byte >= position.bytes { l.position = length_at(range.start_byte, range.start); }
         l.range = i;
         let at: i64 = l.position.bytes;
         if at < l.chunk_start || at >= l.chunk_start+l.chunk.len { clear_chunk(l); }
@@ -147,7 +147,7 @@ fn lexer_goto(l: Lexer&, position: const Length&) {
     }
     l.range = l.ranges.len;
     let last = l.ranges[l.ranges.len-1];
-    l.position = length_at(last.end_byte,last.end);
+    l.position = length_at(last.end_byte, last.end);
     clear_chunk(l);
     l.lookahead_size = 1;
     l.lookahead = 0;
@@ -169,7 +169,7 @@ fn do_advance(l: Lexer&, skip: bool) {
 
     loop {
         if eof(l) {
-            if skip { copy_length(l.token_start,l.position); }
+            if skip { copy_length(l.token_start, l.position); }
             clear_chunk(l);
             l.lookahead = 0;
             l.lookahead_size = 1;
@@ -180,11 +180,11 @@ fn do_advance(l: Lexer&, skip: bool) {
         l.range += 1;
         if !eof(l) {
             let next .= l.ranges[l.range];
-            l.position = length_at(next.start_byte,next.start);
+            l.position = length_at(next.start_byte, next.start);
         }
     }
 
-    if skip { copy_length(l.token_start,l.position); }
+    if skip { copy_length(l.token_start, l.position); }
     let at: i64 = l.position.bytes;
     if at < l.chunk_start || at >= l.chunk_start+l.chunk.len { get_chunk(l); }
     get_lookahead(l);
@@ -206,17 +206,17 @@ inline fn advance_in_line(l: Lexer&) -> bool {
 }
 
 fn advance(l: Lexer&, skip: bool) {
-    if advance_in_line(l) { if skip { copy_length(l.token_start,l.position); } return; }
-    if l.chunk.len > 0 { do_advance(l,skip); }
+    if advance_in_line(l) { if skip { copy_length(l.token_start, l.position); } return; }
+    if l.chunk.len > 0 { do_advance(l, skip); }
 }
 
 // Can be called repeatedly while longer matches are found.
 inline fn mark_end(l: Lexer&) {
-    if l.range == 0 || !is_at_included_range_start(l) { copy_length(l.token_end,l.position); return; }
+    if l.range == 0 || !is_at_included_range_start(l) { copy_length(l.token_end, l.position); return; }
     // A token that stops where an included range begins ends with the
     // previous range.
     let previous .= l.ranges[l.range-1];
-    set_length(l.token_end,previous.end_byte,previous.end.row,previous.end.column);
+    set_length(l.token_end, previous.end_byte, previous.end.row, previous.end.column);
 }
 
 // The number of characters since the start of the line. After a jump they
@@ -226,12 +226,12 @@ fn get_column(l: Lexer&) -> i64 {
     if l.column < 0 {
         let goal = l.position.bytes;
         let line = Length { bytes: goal-l.position.column, row: l.position.row, column: 0 };
-        lexer_goto(l,line);
+        lexer_goto(l, line);
         l.column = 0;
         get_chunk(l);
         if !eof(l) {
             get_lookahead(l);
-            while l.position.bytes < goal && !eof(l) && l.chunk.len > 0 { do_advance(l,false); }
+            while l.position.bytes < goal && !eof(l) && l.chunk.len > 0 { do_advance(l, false); }
         }
     }
     l.column
@@ -242,19 +242,19 @@ fn is_at_included_range_start(l: const Lexer&) -> bool {
 }
 
 fn lexer_reset(l: Lexer&, position: const Length&) {
-    if position.bytes != l.position.bytes { lexer_goto(l,position); }
+    if position.bytes != l.position.bytes { lexer_goto(l, position); }
 }
 
 fn lexer_start(l: Lexer&) {
-    copy_length(l.token_start,l.position);
-    set_length(l.token_end,0,0,1);
+    copy_length(l.token_start, l.position);
+    set_length(l.token_end, 0, 0, 1);
     l.result_symbol = 0;
     l.did_get_column = false;
     if eof(l) { return; }
     if l.chunk.len == 0 { get_chunk(l); }
     if l.lookahead_size == 0 { get_lookahead(l); }
     if l.position.bytes == 0 {
-        if l.lookahead == BYTE_ORDER_MARK { advance(l,true); }
+        if l.lookahead == BYTE_ORDER_MARK { advance(l, true); }
         l.column = 0;
     }
 }
@@ -263,7 +263,7 @@ fn lexer_start(l: Lexer&) {
 fn lexer_finish(l: Lexer&, lookahead_end: u32&) {
     if is_undefined(l.token_end) { mark_end(l); }
     // The token may have ended before the range it starts in.
-    if l.token_end.bytes < l.token_start.bytes { copy_length(l.token_start,l.token_end); }
+    if l.token_end.bytes < l.token_start.bytes { copy_length(l.token_start, l.token_end); }
     var end = l.position.bytes+1;
     // Up to four more bytes can decide that a sequence is invalid.
     if l.lookahead == DECODE_ERROR { end += 4; }

@@ -39,7 +39,7 @@ fn preview_row_source(changes: const PreviewEdit[:], row: i64) -> i64 {
     var source = row;
     for c in changes {
         if c.shifted > row { break; }
-        source = if row > c.final_row { row-c.final_row+c.last } else { min(c.row+row-c.shifted,c.last) };
+        source = if row > c.final_row { row-c.final_row+c.last } else { min(c.row+row-c.shifted, c.last) };
     }
     source
 }
@@ -55,30 +55,30 @@ fn color_touched(changes: const PreviewEdit[:], color: ColorSample) -> bool {
 
 fn preview_decorations(f: Frame&, changes: const PreviewEdit[:]) {
     for &d in f.diagnostics {
-        d.line = preview_map(changes,d.line,false,true);
-        d.start = preview_map(changes,d.start,false);
-        d.end = preview_map(changes,d.end,false,false,true);
+        d.line = preview_map(changes, d.line, false, true);
+        d.start = preview_map(changes, d.start, false);
+        d.end = preview_map(changes, d.end, false, false, true);
     }
     for &h in f.highlights {
-        h.start = preview_map(changes,h.start,false);
-        h.end = preview_map(changes,h.end,false,false,true);
+        h.start = preview_map(changes, h.start, false);
+        h.end = preview_map(changes, h.end, false, false, true);
     }
     // update_color_annotations drops the swatches that an edit touches.
     var kept = 0;
     for &c in f.colors {
-        if color_touched(changes,c) { continue; }
-        c.start = preview_map(changes,c.start,false);
-        c.end = preview_map(changes,c.end,false,false,true);
+        if color_touched(changes, c) { continue; }
+        c.start = preview_map(changes, c.start, false);
+        c.end = preview_map(changes, c.end, false, false, true);
         f.colors[kept] = c;
         kept += 1;
     }
     f.colors.pop_n(f.colors.len-kept);
     for &h in f.hunks {
-        h.first = preview_map(changes,h.first,false,true);
-        h.past = preview_map(changes,h.past,false,true);
+        h.first = preview_map(changes, h.first, false, true);
+        h.past = preview_map(changes, h.past, false, true);
     }
-    for &b in f.breakpoints { b.line = preview_map(changes,b.line,false,true); }
-    for &hint in f.inlays { hint.pos = preview_map(changes,hint.pos,false,false,true); }
+    for &b in f.breakpoints { b.line = preview_map(changes, b.line, false, true); }
+    for &hint in f.inlays { hint.pos = preview_map(changes, hint.pos, false, false, true); }
 }
 
 fn preview_boundary(text: const u8[:], at: i64) -> bool {
@@ -89,15 +89,15 @@ fn preview_boundary(text: const u8[:], at: i64) -> bool {
 // owns the line index, so a change near EOF need not scan its prefix.
 fn preview_changes(text: const u8[:], revision: i64, transaction: const hx::Transaction&,
                    changes: PreviewEdit[>..]&) -> i64 {
-    let indexed = hx::lines_indexed(text.len,revision);
+    let indexed = hx::lines_indexed(text.len, revision);
     var before = 0;
     var row = 0;
     var bytes = 0;
     var shift = 0;
     for op in transaction.edits {
-        if indexed && op.start-before > 4096 { row = hx::line_number(text,op.start,revision); }
+        if indexed && op.start-before > 4096 { row = hx::line_number(text, op.start, revision); }
         else { row += hx::line_count(text[before..op.start])-1; }
-        let last = if indexed && op.end-op.start > 4096 { hx::line_number(text,op.end,revision) }
+        let last = if indexed && op.end-op.start > 4096 { hx::line_number(text, op.end, revision) }
                    else { row+hx::line_count(text[op.start..op.end])-1 };
         let new_rows = hx::line_count(transaction.data[op.a..op.b])-1;
         let from = op.start+bytes;
@@ -120,7 +120,7 @@ fn patch_preview(f: Frame&, text: const u8[:], transaction: const hx::Transactio
     let old = f.provisional_edits[..];
     var same = reuse && old.len == changes.len;
     if same {
-        for edit,i in changes {
+        for edit, i in changes {
             if old[i].start != edit.start || old[i].end != edit.end || old[i].past != edit.past {
                 same = false;
                 break;
@@ -129,7 +129,7 @@ fn patch_preview(f: Frame&, text: const u8[:], transaction: const hx::Transactio
     }
     if same {
         var unchanged = true;
-        for op,i in transaction.edits {
+        for op, i in transaction.edits {
             let edit = changes[i];
             let value = transaction.data[op.a..op.b];
             if displayed[edit.from..edit.past] != value {
@@ -139,7 +139,7 @@ fn patch_preview(f: Frame&, text: const u8[:], transaction: const hx::Transactio
         }
         return unchanged;
     }
-    var before = if reuse { min(old[0].start,changes[0].start) } else { 0 };
+    var before = if reuse { min(old[0].start, changes[0].start) } else { 0 };
     displayed.pop_n(displayed.len-before);
     for op in transaction.edits {
         displayed.append(text[before..op.start]);
@@ -169,7 +169,7 @@ fn preview_cache(source: LineCache, prefix: i64, change: PreviewEdit,
 // it scroll the view and takes the mouse.
 fn draw_completion_view(f: Frame&, pane: Rect, vp: Viewport&, text: const u8[:],
                          ranges: const hx::Range[:], primary: i64, path: const u8[:],
-                         mode: const u8[:], modified: bool, focused: bool, opts: const Options&,
+                         mode: editor::Mode, modified: bool, focused: bool, opts: const Options&,
                          edits: const svc::Edit[:], replacement: const u8[:],
                          selections: const hx::Range[:] = [], selected: i64 = -1,
                          absolute_path: const u8[:] = "") {
@@ -177,48 +177,48 @@ fn draw_completion_view(f: Frame&, pane: Rect, vp: Viewport&, text: const u8[:],
     var prev = 0;
     for op in edits {
         if op.start < prev || op.end < op.start || op.b < op.a ||
-           !preview_boundary(text,op.start) || !preview_boundary(text,op.end) ||
-           !preview_boundary(replacement,op.a) || !preview_boundary(replacement,op.b) {
+           !preview_boundary(text, op.start) || !preview_boundary(text, op.end) ||
+           !preview_boundary(replacement, op.a) || !preview_boundary(replacement, op.b) {
             hx::reset(transaction);
             break;
         }
-        hx::change(transaction,op.start,op.end,replacement[op.a..op.b]);
+        hx::change(transaction, op.start, op.end, replacement[op.a..op.b]);
         prev = op.end;
     }
     if transaction.edits.len == 0 {
-        draw_view(f,pane,vp,text,ranges,primary,path,mode,modified,focused,opts,absolute_path);
+        draw_view(f, pane, vp, text, ranges, primary, path, mode, modified, focused, opts, absolute_path);
         return;
     }
     var changes: PreviewEdit[>..] = [];
-    let shift = preview_changes(text,opts.revision,transaction,changes);
+    let shift = preview_changes(text, opts.revision, transaction, changes);
     let reuse = opts.revision >= 0 && f.provisional_revision == opts.revision && f.provisional_edits.len > 0;
     if f.provisional_revision != opts.revision { f.provisional_mouse = false; }
     f.provisional_revision = opts.revision;
-    if !patch_preview(f,text,transaction,changes,reuse) {
+    if !patch_preview(f, text, transaction, changes, reuse) {
         f.provisional_snapshot = next_preview_revision();
         f.provisional_edits.clear();
         f.provisional_edits.append(changes);
         // Until its own colors arrive, the preview shows those of the text.
         let last = changes[changes.len-1];
-        ts::record_edit(opts.revision,f.provisional_snapshot,text.len,f.provisional_text.len,
-                        changes[0].start,text.len-last.end);
+        ts::advance_document(opts.revision,f.provisional_snapshot,text.len,f.provisional_text.len,
+                        changes[0].start, text.len-last.end);
     }
     let displayed .= f.provisional_text;
     var active = primary;
     var mapped: hx::Range[>..] = [];
     if selections.len > 0 {
         mapped.append(selections);
-        active = clamp(selected,0,mapped.len-1);
+        active = clamp(selected, 0, mapped.len-1);
         let forward = primary < 0 || primary >= ranges.len || ranges[primary].anchor <= ranges[primary].head;
-        for &r in mapped { r = hx::with_direction(r,forward); }
+        for &r in mapped { r = hx::with_direction(r, forward); }
     } else {
         mapped.append(ranges);
-        hx::map_ranges(text,transaction,mapped[..]);
+        hx::map_ranges(text, transaction, mapped[..]);
     }
-    hx::ensure_invariants(displayed,mapped,active);
-    preview_decorations(f,changes);
+    hx::ensure_invariants(displayed, mapped, active);
+    preview_decorations(f, changes);
     var transient = vp;
-    transient.top = preview_map(changes,vp.top,false,true);
+    transient.top = preview_map(changes, vp.top, false, true);
     var options = opts;
     options.revision = f.provisional_snapshot;
     options.cursor_smear = false;
@@ -227,7 +227,7 @@ fn draw_completion_view(f: Frame&, pane: Rect, vp: Viewport&, text: const u8[:],
         mapped.clear();
         mapped.append(f.provisional_ranges);
         active = f.provisional_primary;
-        hx::ensure_invariants(displayed,mapped,active);
+        hx::ensure_invariants(displayed, mapped, active);
     } else if focused {
         f.provisional_mouse = false;
         f.provisional_ranges.clear();
@@ -239,22 +239,22 @@ fn draw_completion_view(f: Frame&, pane: Rect, vp: Viewport&, text: const u8[:],
     } else {
         let source = if opts.revision >= 0 && vp.cache.revision == opts.revision && vp.cache.size == text.len {
             vp.cache
-        } else { LineCache { lines: hx::line_count(text,opts.revision), .. } };
-        let change = changes[clamp(primary,0,changes.len-1)];
-        transient.cache = preview_cache(source,changes[0].start,change,options.revision,displayed.len,source.lines+shift);
+        } else { LineCache { lines: hx::line_count(text, opts.revision), .. } };
+        let change = changes[clamp(primary, 0, changes.len-1)];
+        transient.cache = preview_cache(source, changes[0].start, change, options.revision, displayed.len, source.lines+shift);
     }
-    ts::bind_completion(options.revision,opts.revision);
-    draw_view(f,pane,transient,displayed,mapped,active,path,mode,modified,focused,options,absolute_path);
-    if focused { keep_preview(f,vp,transient,changes); }
+    ts::bind_completion(options.revision, opts.revision);
+    draw_view(f, pane, transient, displayed, mapped, active, path, mode, modified, focused, options, absolute_path);
+    if focused { keep_preview(f, vp, transient, changes); }
     else { vp.refresh = transient.refresh; }
     // Hit testing, labels and any callbacks still address the real buffer.
-    let a = intersection(f.bounds,clip_bottom(pane,1));
+    let a = intersection(f.bounds, clip_bottom(pane, 1));
     for y in a.y..bottom(a) {
         let line = y*f.bounds.width;
         for &cell in f.cells[line+a.x..line+right(a)] {
-            if cell.source >= 0 { cell.source = preview_map(changes,cell.source,true); }
+            if cell.source >= 0 { cell.source = preview_map(changes, cell.source, true) as i32; }
             else if cell.source < -1 {
-                cell.source = virtual_source(preview_map(changes,source_offset(cell.source),true));
+                cell.source = virtual_source(preview_map(changes, source_offset(cell.source), true));
             }
         }
     }
@@ -264,7 +264,7 @@ fn keep_preview(f: Frame&, vp: Viewport&, transient: Viewport, changes: const Pr
     // The savepoint restores text and selection but not the view. What a
     // suggestion or the mouse scrolled stays until the cursor needs a move.
     vp.left = transient.left;
-    vp.top = preview_row_source(changes,transient.top);
+    vp.top = preview_row_source(changes, transient.top);
     vp.wrap_offset = transient.wrap_offset;
     vp.virtual_offset = transient.virtual_offset;
     f.provisional = true;

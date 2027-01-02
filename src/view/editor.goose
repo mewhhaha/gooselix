@@ -24,6 +24,8 @@ import core.syntax.config;
 import core.auto_pairs;
 import loader.walk;
 import term.settings;
+import term.commands.command;
+import loader.workspace_trust;
 import term.ui.annotations;
 import view.document;
 import view.workspace;
@@ -36,6 +38,40 @@ import view.tree;
 import stdx.path;
 import stdx.write_job;
 import platform.linux;
+import lsp.command;
+import term.ui.picker.table;
+import tui.buffer;
+
+enum Paste { Before, After, Cursor, Replace }
+
+// What a shell command gets and where its output goes.
+enum ShellAction { Pipe, PipeTo, Insert, Append, Keep }
+
+enum Prompt {
+    None,
+    Command,
+    Search { forward: bool },
+    Filter { action: hx::RegexAction },
+    Shell { action: ShellAction },
+    Answer { command: svc::Command },
+}
+
+enum Picker { None, Files, Explorer, Search, Buffers, Jumps, Commands, Service }
+
+// How a picker opens the selected row.
+enum Accept { Wait, Here, Split { split: tui::Split }, Background }
+
+// Work for the services, done after the key that asked for it.
+enum Request {
+    None,
+    Accept { item: i64 },
+    Dismiss,
+    ReloadConfig,
+    Trust { change: trust::Change },
+    Inspect { what: keys::Inspection },
+    Ask { command: svc::Command },
+    Repeat { command: svc::Command },
+}
 
 struct RegexPreview {
     doc: i64 = -1,
@@ -193,7 +229,7 @@ root struct Editor {
     follow: bool = true,
     count: i64 = 0,
     register: i64 = -1,
-    pending: u8[>..] = [],
+    pending: keys::Waiting = keys::Waiting.None,
     pending_keys: u8[>..] = [],
     pending_ch: i64 = -1,
     pending_mode: Mode = Mode.Normal,
@@ -208,10 +244,10 @@ root struct Editor {
     sticky_mode: Mode = Mode.Normal,
     sticky_help_hidden: bool = false,
     callback_help_hidden: bool = false,
-    last_motion: u8[>..] = [],
+    last_motion: keys::Command = keys::Command.NoOp,
     last_char: i64 = -1,
     last_count: i64 = 1,
-    insert_command: u8[>..] = "normal_mode",
+    insert_command: keys::Command = keys::Command.Insert { keys::Insert.NormalMode },
     last_insert: u8[>..] = [],
     insert_changes: CompletionChange[>..] = [],
     insert_text: u8[>..] = [],
@@ -223,7 +259,7 @@ root struct Editor {
     queued: u8[>..] = [],
     prompt: u8[>..] = [],
     prompt_pos: i64 = 0,
-    prompt_kind: u8[>..] = [],
+    prompt_kind: Prompt = Prompt.None,
     prompt_label: u8[>..] = [],
     prompt_ranges: hx::Range[>..] = [],
     regex: RegexPreview = RegexPreview {},
@@ -250,7 +286,7 @@ root struct Editor {
     prompt_options: u8[>..] = [],
     prompt_complete: i64 = -1,
     search_reverse: bool = false,
-    picker: u8[>..] = [],
+    picker: Picker = Picker.None,
     picker_root: u8[>..] = [],
     picker_pos: i64 = 0,
     picker_count: i64 = 0,
@@ -259,7 +295,7 @@ root struct Editor {
     picker_page: i64 = 10,
     picker_due: i64 = -1,
     picker_busy: bool = false,
-    picker_accept: i64 = -1,
+    picker_accept: Accept = Accept.Wait,
     picker_register: bool = false,
     picker_pattern: u8[>..] = [],
     picker_fields: u8[>..] = [],
@@ -281,29 +317,29 @@ root struct Editor {
     file_rows: i64 = 0,
     picker_ranges: PickerRange[>..] = [],
     targets: Choice[>..] = [],
-    picker_split: i64 = 0,
-    picker_default: i64 = 0,
+    picker_split: tui::Split = tui::Split.Replace,
+    picker_default: tui::Split = tui::Split.Replace,
     pending_directories: u8[>..] = [],
-    directory_split: i64 = 0,
+    directory_split: tui::Split = tui::Split.Replace,
     // The open file picker lists names that no open document has.
     picker_unmatched: bool = false,
-    title: u8[>..] = [],
+    table: pick::Table = pick::Table.Files,
     choices: u8[>..] = [],
     filtered: u8[>..] = [],
     candidates: i64[>..] = [],
     choice: i64 = 0,
     query: u8[>..] = [],
-    popup_title: u8[>..] = [],
+    popup_kind: tui::PopupKind = tui::PopupKind.Hover,
     popup: u8[>..] = [],
     popup_offset: i64 = 0,
     popup_over: bool = false,
     popup_fresh: bool = false,
     question_page: i64 = 10,
-    request: u8[>..] = [],
+    request: Request = Request.None,
     request_arg: u8[>..] = [],
     picker_opened: i64 = 0,
-    last_picker: u8[>..] = [],
-    last_title: u8[>..] = [],
+    last_picker: Picker = Picker.None,
+    last_table: pick::Table = pick::Table.Files,
     completion: bool = false,
     completion_start: i64 = 0,
     completion_doc: i64 = -1,
@@ -336,7 +372,7 @@ root struct Editor {
 // newly opened documents must have distinct identities within the process.
 var revision_counter = 0;
 fn fresh_revision() -> i64 {
-    revision_counter += 1;
+    revision_counter++;
     revision_counter
 }
 
@@ -345,12 +381,15 @@ fn advance_revision(e: Editor&) { e.revision = fresh_revision(); }
 fn init(e: Editor&) {
     let _ = path::working_dir(e.cwd);
     path::workspace(e.cwd,e.root);
-    svc::detach_text(hx::live_text());
-    hx::load_window(hx::live.bytes,hx::live.window,"",unix::document_limit());
+    svc::detach_text();
+    hx::load_text(hx::live, "", unix::document_limit());
     // Match the fork's TestBackend for commands run without a terminal.
     // The first real frame replaces this rectangle with the tty dimensions.
     tui::resize(e.tree,tui::screen(120,150));
 }
+
+inline fn picking(e: const Editor&) -> bool { e.picker != Picker.None }
+inline fn prompting(e: const Editor&) -> bool { e.prompt_kind != Prompt.None }
 
 fn clear_status(e: Editor&) { e.status.clear(); e.error = false; }
 
@@ -367,7 +406,57 @@ fn fail(e: Editor&, msg: const u8[:]) {
 }
 
 // Inactive documents are stored in a pool of their own.
-inline fn active_text(e: const Editor&) -> const u8[:] { return hx::live_text(); }
+inline fn active_text(e: const Editor&) -> const u8[:] { hx::live_text() }
+
+// The start of the text with everything up to some lines behind POS and the
+// view, and ROWS more. In a large text that an edit has divided, this leaves
+// the rest where it is.
+fn view_text(e: const Editor&, vp: const tui::Viewport&, pos: i64, rows: i64 = 0) -> const u8[:] {
+    // Parsers need all of it.
+    if hx::live.rest.len == 0 || ts::available(e.docs[e.doc].language) { return hx::live_text(); }
+    let revision = e.docs[e.doc].revision;
+    let row = max(vp.top, hx::line_number(hx::live, pos, revision));
+    let past = hx::line_pos(hx::live, row+3*vp.height+min(rows, hx::line_count("", revision)), revision);
+    hx::text_through(hx::live, max(past, pos)+hx::REACH/2)
+}
+
+fn text_through(e: const Editor&, pos: i64, rows: i64 = 0) -> const u8[:] {
+    view_text(e, e.tree.nodes[e.tree.focus].vp, pos, rows)
+}
+
+// Tell those that draw or measure TEXT what comes behind it.
+fn note_unseen(opts: tui::Options&, text: const u8[:]) {
+    opts.unseen = hx::live.size-text.len;
+    if opts.unseen > 0 { opts.last_empty = hx::text_between(hx::live, hx::live.size-1, hx::live.size) == "\n"; }
+}
+
+// The same with all cursors. The ranges are in order.
+fn near_text(e: const Editor&, rows: i64 = 0) -> const u8[:] {
+    text_through(e, hx::hi(e.ranges[e.ranges.len-1]), rows)
+}
+
+// A few lines around one of the cursors, and where they start.
+fn text_around(e: const Editor&, r: hx::Range) -> const u8[:], i64 {
+    if e.ranges.len > hx::MANY_EDITS { return hx::live_text(), 0; }
+    hx::text_around(hx::live, r)
+}
+
+// Run F on the text near the cursors, and again on all of it if it got close
+// to the end of that.
+fn move_near<F>(e: Editor&) {
+    var before: hx::Range[>..] = [];
+    before.append(e.ranges);
+    let text = near_text(e);
+    F(text);
+    if text.len == hx::live.size { return; }
+    for r in e.ranges {
+        if hx::hi(r)+2 < text.len { continue; }
+        e.ranges.clear();
+        e.ranges.append(before);
+        F(active_text(e));
+        return;
+    }
+}
 
 // A document whose selection was set in a split, even to what it was. The
 // services hear about it with the next poll, as of SelectionDidChange.
@@ -380,7 +469,7 @@ fn selection_moved(e: Editor&) {
 }
 
 fn normalize(e: Editor&) {
-    hx::ensure_invariants(active_text(e),e.ranges,e.primary);
+    hx::ensure_invariants(hx::live, e.ranges, e.primary);
     selection_moved(e);
 }
 
@@ -391,7 +480,11 @@ fn select(e: Editor&, r: hx::Range) {
     normalize(e);
 }
 
-fn cursor(e: const Editor&) -> i64 { hx::cursor(active_text(e),e.ranges[e.primary]) }
+fn cursor(e: const Editor&) -> i64 {
+    let r = e.ranges[e.primary];
+    let text, base = text_around(e, hx::point(r.head));
+    base+hx::cursor(text, hx::range(r.anchor-base, r.head-base))
+}
 fn count(e: const Editor&) -> i64 { max(1,e.count) }
 fn selected_register(e: const Editor&, fallback: i64) -> i64 {
     if e.register >= 0 { e.register } else { fallback }
@@ -401,28 +494,29 @@ fn dirty(e: const Editor&) -> bool { hx::modified(e.docs[e.doc].branch) }
 fn read_register(e: const Editor&, name: i64, out: reg::Values&, limit: i64 = -1) {
     var short: u8[>..] = [];
     let file = if name == '%' { path::display(e.docs[e.doc].path,e.cwd,short) } else { "" };
-    reg::read(e.registers,name,active_text(e),e.ranges,file,out,limit);
+    let text = if name == '.' { active_text(e) } else { "" };
+    reg::read(e.registers, name, text, e.ranges, file, out, limit);
 }
 
 fn write_register(e: Editor&, name: i64, values: const reg::Values&) -> bool {
     if reg::write(e.registers,name,values) { return true; }
     fail(e,e.registers.error);
-    return false;
+    false
 }
 
 fn refresh_pairs(e: Editor&, ch: i64 = -2) {
     e.pairs.clear();
     if !e.config.auto_pairs { return; }
     let doc = e.docs[e.doc];
+    if !ts::available(doc.language) { load_pairs(e.config.pairs, e.pairs); return; }
     let id = if ch == -2 || e.ranges.len == 0 { doc.language }
-             else { hx::pair_language(active_text(e),e.ranges[e.primary],doc.language,doc.revision,ch,e.config.pairs,e.ranges.len > 1) };
+             else { hx::pair_language(active_text(e), e.ranges[e.primary], doc.language, doc.revision, ch,
+                                      e.config.pairs, e.ranges.len > 1) };
     // Document::auto_pairs uses the primary syntax layer when available.
     // False and an absent language setting both fall back to the editor.
     // True selects Helix's built-in map, even with custom editor pairs.
     let pairs = if id < 0 { "inherit" } else { syntax::language(id).pairs };
-    if pairs != "inherit" && ts::available(doc.language) {
-        load_pairs(pairs,e.pairs);
-    } else { load_pairs(e.config.pairs,e.pairs); }
+    load_pairs(if pairs != "inherit" { pairs } else { e.config.pairs[..] }, e.pairs);
 }
 
 // A counted dot is a single editor event in Helix. Leave its history
@@ -430,7 +524,7 @@ fn refresh_pairs(e: Editor&, ch: i64 = -2) {
 fn finishing_repeat(e: const Editor&) -> bool {
     if e.replaying.len == 0 { return true; }
     let frame = e.replaying[e.replaying.len-1];
-    return frame.name != -3 || frame.remaining == 1;
+    frame.name != -3 || frame.remaining == 1
 }
 
 fn checkpoint(e: Editor&) {
@@ -438,7 +532,7 @@ fn checkpoint(e: Editor&) {
     let id = e.docs[e.doc].branch.current;
     hx::checkpoint(e.history,e.docs[e.doc].branch,e.ranges,e.primary);
     if id == e.docs[e.doc].branch.current {
-        map_committed(e.jumps,e.doc,e.history,id,active_text(e));
+        map_committed(e.jumps, e.doc, e.history, id);
     }
 }
 
@@ -453,7 +547,7 @@ fn unregister_file(e: Editor&, id: i64) {
 
 fn document_id(e: const Editor&, name: const u8[:]) -> i64 {
     for doc,i in e.docs { if doc.active && doc.path == name { return i; } }
-    return -1;
+    -1
 }
 
 fn new_buffer(e: Editor&, name: const u8[:], text: const u8[:], in_editor: bool = false,
@@ -476,7 +570,7 @@ fn new_buffer(e: Editor&, name: const u8[:], text: const u8[:], in_editor: bool 
     advance_revision(e);
     doc.revision = e.revision;
     doc.editor_config = settings;
-    doc.crlf = e.config.default_crlf;
+    doc.crlf = e.config.line_ending == LineEnding.Crlf;
     detect(doc,text);
     if in_editor {
         assert(id == 0 && e.doc < 0);
@@ -490,14 +584,14 @@ fn new_buffer(e: Editor&, name: const u8[:], text: const u8[:], in_editor: bool 
 // Helix initializes new documents with a single native line ending.
 // An existing empty file and an empty stdin stream stay byte-for-byte empty.
 fn new_scratch(e: Editor&) -> i64 {
-    return new_buffer(e,"",if e.config.default_crlf { "\r\n" } else { "\n" });
+    new_buffer(e, "", if e.config.line_ending == LineEnding.Crlf { "\r\n" } else { "\n" })
 }
 
 fn state_index(e: const Editor&, view: i64, doc: i64) -> i64 {
     for s,i in e.views {
         if s.view == view && s.doc == doc { return i; }
     }
-    return -1;
+    -1
 }
 
 // helix-view/src/editor.rs. Leaving Insert mode also finishes any
@@ -513,15 +607,16 @@ fn try_restore_indent(e: Editor&) {
     let patch = e.history.patches[step.first];
     if patch.deleted != patch.inserted || patch.old_start == 0 { return; }
     let pos = cursor(e);
-    if patch.old_start+patch.end-patch.inserted != pos || pos >= active_text(e).len { return; }
-    let start = hx::line_start(active_text(e),pos);
-    if start <= patch.old_start || pos != hx::line_end(active_text(e),pos) || pos == start { return; }
-    let first = hx::next_grapheme(active_text(e),patch.old_start);
-    if !hx::str_is_line_ending(active_text(e)[patch.old_start..first]) { return; }
+    if patch.old_start+patch.end-patch.inserted != pos || pos >= hx::live.size { return; }
+    let text = near_text(e);
+    let start = hx::line_start(text, pos);
+    if start <= patch.old_start || pos != hx::line_end(text, pos) || pos == start { return; }
+    let first = hx::next_grapheme(text, patch.old_start);
+    if !hx::str_is_line_ending(text[patch.old_start..first]) { return; }
     var p = first;
     while p < pos {
-        if !hx::char_is_whitespace(hx::char_at(active_text(e),p)) { return; }
-        p = hx::next_char(active_text(e),p);
+        if !hx::char_is_whitespace(hx::char_at(text, p)) { return; }
+        p = hx::next_char(text, p);
     }
     var t = hx::Transaction {};
     hx::delete(t,start,pos);
@@ -534,7 +629,8 @@ fn normal_mode(e: Editor&, finish: bool = true) {
     try_restore_indent(e);
     if e.restore_cursor {
         for &r in e.ranges {
-            let head = if r.head > r.anchor { hx::prev_grapheme(active_text(e),r.head,true) } else { hx::hi(r) };
+            let text, base = text_around(e, hx::point(r.head));
+            let head = if r.head > r.anchor { base+hx::prev_grapheme(text, r.head-base, true) } else { hx::hi(r) };
             r = hx::range(hx::lo(r),head);
         }
         normalize(e);
@@ -564,7 +660,7 @@ fn restore_view(e: Editor&, source: i64) {
         e.ranges.clear();
         e.ranges.append(stored_ranges(s));
         e.primary = s.primary;
-        hx::ensure_invariants(active_text(e),e.ranges,e.primary);
+        hx::ensure_invariants(hx::live, e.ranges, e.primary);
     } else {
         e.tree.nodes[e.tree.focus].vp = tui::Viewport {};
         select(e,hx::point(0));
@@ -574,7 +670,7 @@ fn restore_view(e: Editor&, source: i64) {
 // Document::mark_as_focused orders the buffer picker. It follows a change
 // of focus and every opened file, but not the closing of a view.
 fn mark_focused(e: Editor&, doc: i64) {
-    e.serial += 1;
+    e.serial++;
     e.docs[doc].last_access = e.serial;
 }
 
@@ -582,8 +678,8 @@ fn activate(e: Editor&, view: i64, doc: i64) {
     let old = e.doc;
     if old != doc {
         if old >= 0 && e.docs[old].active { store_text(e.docs[..],old,active_text(e)); }
-        svc::detach_text(active_text(e));
-        hx::load_window(hx::live.bytes,hx::live.window,stored_text(e.docs[doc]),unix::document_limit());
+        svc::detach_text();
+        hx::load_text(hx::live, stored_text(e.docs[doc]), unix::document_limit());
         release_text(e.docs[doc]);
         e.restore_cursor = false;
     }
@@ -604,7 +700,7 @@ fn forget_visits(e: Editor&, view: i64, doc: i64) {
     for entry in e.visits {
         if (view < 0 || view == entry.view) && (doc < 0 || doc == entry.doc) { continue; }
         e.visits[keep] = entry;
-        keep += 1;
+        keep++;
     }
     e.visits.pop_n(e.visits.len-keep);
 }
@@ -618,7 +714,7 @@ fn last_visit(e: Editor&, view: i64) -> i64 {
             return id;
         }
     }
-    return -1;
+    -1
 }
 
 fn retire_document(e: Editor&, id: i64) {
@@ -660,15 +756,15 @@ fn leave_document(e: Editor&, target: i64) {
 
 // Temporary activations for applying hidden edits, writes and history
 // traversal do not push jumps or change the pane's buffer history.
-fn switch(e: Editor&, doc: i64, split: i64 = 0, record: bool = true) {
+fn switch(e: Editor&, doc: i64, split: tui::Split = tui::Split.Replace, record: bool = true) {
     if doc < 0 || doc >= e.docs.len || !e.docs[doc].active { return; }
     if record && e.doc >= 0 && e.docs[e.doc].active { normal_mode(e,false); }
     save_view(e);
     let source = e.tree.focus;
-    if split == 0 && record { leave_document(e,doc); }
+    if split == tui::Split.Replace && record { leave_document(e,doc); }
     var view = source;
-    if split != 0 || view == 0 {
-        view = tui::split(e.tree,doc,split == 1);
+    if split != tui::Split.Replace || view == 0 {
+        view = tui::split(e.tree,doc,split == tui::Split.Vertical);
         if e.jumps.len <= view { e.jumps.resize(view+1,JumpList {}); }
         let list .= e.jumps[view];
         clear_jumps(list);
@@ -691,7 +787,7 @@ fn switch(e: Editor&, doc: i64, split: i64 = 0, record: bool = true) {
 // commands.rs::split copies the selection and scroll offset after switching.
 // Explicit file and picker targets keep the new pane's initial position,
 // even when they name the same document. Both paths clone the view history.
-fn split_current(e: Editor&, split: i64) {
+fn split_current(e: Editor&, split: tui::Split) {
     let source = e.tree.focus;
     // The new pane takes the pre-switch selection, while the old pane
     // returns to Normal mode and restores its own append cursor.
@@ -735,7 +831,7 @@ fn refresh(e: Editor&, replayed: i64 = -1) {
 
 fn changed(e: Editor&, replayed: i64 = -1) {
     refresh(e,replayed);
-    e.docs[e.doc].version += 1;
+    e.docs[e.doc].version++;
     e.docs[e.doc].modified_since_accessed = true;
     if e.config.save_after_delay { e.save_due = clock_ns()+e.config.save_timeout*1000000; }
 }
@@ -747,7 +843,7 @@ fn selection_limit() -> i64 { unix::document_limit()/32 }
 
 fn edit_budget(e: const Editor&, insert_only: bool) -> hx::EditBudget {
     let limit = unix::document_limit();
-    let space = limit-e.reserved_bytes+e.docs[e.doc].reserved_bytes-active_text(e).len;
+    let space = limit-e.reserved_bytes+e.docs[e.doc].reserved_bytes-hx::live.size;
     return hx::EditBudget {
         bytes: if insert_only { max(0,space) } else { limit },
         history: max(0,limit-e.history.data.len),
@@ -760,7 +856,7 @@ fn edit_failure(e: Editor&, reason: hx::EditFailure) -> bool {
     else if reason == hx::EditFailure.Changes { fail(e,"Too many changes for this build"); }
     else if reason == hx::EditFailure.History { fail(e,"Edit exceeds the undo history size limit for this build"); }
     else { fail(e,"Edit exceeds the document size limit for this build"); }
-    return false;
+    false
 }
 
 fn history_fits(e: const Editor&, t: const hx::Transaction&) -> bool {
@@ -780,91 +876,99 @@ fn history_fits(e: const Editor&, t: const hx::Transaction&) -> bool {
     if t.selection.len > 0 { ranges.append(t.selection); }
     else { ranges.append(e.ranges); hx::map_ranges(active_text(e),t,ranges[..]); }
     hx::normalize(ranges,primary);
-    return ranges.len <= available;
+    ranges.len <= available
 }
 
 fn apply(e: Editor&, t: hx::Transaction&) -> bool {
-    if t.failure != hx::EditFailure.None { return edit_failure(e,t.failure); }
+    if t.failure != hx::EditFailure.None { return edit_failure(e, t.failure); }
     if t.edits.len == 0 && t.selection.len == 0 { return true; }
-    if !hx::prepare(t,active_text(e).len) {
-        fail(e,"Overlapping or invalid edits");
+    if !hx::prepare(t, hx::live.size) {
+        fail(e, "Overlapping or invalid edits");
         return false;
     }
-    let growth = max(0,active_text(e).len+t.offset-e.docs[e.doc].reserved_bytes);
-    if growth > unix::document_limit()-e.reserved_bytes {
-        return edit_failure(e,hx::EditFailure.Document);
-    }
+    let doc .= e.docs[e.doc];
+    let old_size = hx::live.size;
+    let size = old_size+t.offset;
+    let growth = max(0, size-doc.reserved_bytes);
+    if growth > unix::document_limit()-e.reserved_bytes { return edit_failure(e, hx::EditFailure.Document); }
     // Every recorded patch stores both the removed and inserted bytes.
-    if e.history.data.len + 2*t.data.len - t.offset > unix::document_limit() || !history_fits(e,t) {
-        return edit_failure(e,hx::EditFailure.History);
+    if e.history.data.len+2*t.data.len-t.offset > unix::document_limit() || !history_fits(e, t) {
+        return edit_failure(e, hx::EditFailure.History);
     }
     e.reserved_bytes += growth;
-    e.docs[e.doc].reserved_bytes += growth;
-    let before = e.docs[e.doc].revision;
-    let old_size = active_text(e).len;
-    if t.edits.len > 0 {
-        hx::record(e.history,e.docs[e.doc].branch,active_text(e),e.ranges,e.primary,t);
-        hx::finish_cancelled(e.history,e.docs[e.doc].branch);
-        map_view_positions(e.tree,e.views,e.doc,active_text(e),t,before);
-        tui::map_annotations(e.doc,before,active_text(e),t);
-        map_panes(e.views,e.tree.focus,e.doc,active_text(e),t,true);
-        changed(e);
-        svc::record_change(active_text(e),t);
+    doc.reserved_bytes += growth;
+    if t.edits.len == 0 {
+        let old = hx::Replaced { "" };
+        hx::select_after(old, t, e.ranges, e.primary);
+        hx::ensure_invariants(hx::live, e.ranges, e.primary);
+        return true;
     }
-    hx::live.window.limit = unix::document_limit();
-    hx::apply_window(hx::live.bytes,hx::live.window,e.ranges,e.primary,t);
-    if t.edits.len > 0 {
-        hx::update_lines(active_text(e),t,before,e.docs[e.doc].revision);
-        ts::advance_document(before,e.docs[e.doc].revision,old_size,active_text(e).len,
-                             t.edits[0].start,old_size-t.edits[t.edits.len-1].end);
-        tui::advance_wraps(t.edits[0].start,before,e.docs[e.doc].revision);
-        tui::advance_annotations(e.doc,before,e.docs[e.doc].revision);
-        finish_view_positions(e.tree,e.views,e.doc,active_text(e),e.docs[e.doc].revision);
-        map_panes(e.views,e.tree.focus,e.doc,active_text(e),t,false);
-    }
-    return true;
+    let before = doc.revision;
+    let focus = e.tree.focus;
+    hx::record(e.history, doc.branch, hx::live, e.ranges, e.primary, t);
+    var starts: i64[>..] = [];
+    hx::replaced_starts(e.history, starts);
+    let old = hx::Replaced { e.history.data, starts };
+    map_view_positions(e.tree, e.views, e.doc, old, t, before);
+    tui::map_annotations(e.doc, before, old, t);
+    each_pane(e.views, focus, e.doc) { s => hx::map_ranges(old, t, stored_ranges(s)); };
+    hx::select_after(old, t, e.ranges, e.primary);
+    hx::finish_cancelled(e.history, doc.branch);
+    changed(e);
+    svc::record_change(t);
+    hx::apply_text(hx::live, t);
+    hx::ensure_invariants(hx::live, e.ranges, e.primary);
+    hx::update_lines(hx::live, t, before, e.revision);
+    ts::advance_document(before, e.revision, old_size, size, t.edits);
+    tui::advance_wraps(t.edits[0].start, before, e.revision);
+    tui::advance_annotations(e.doc, before, e.revision);
+    finish_view_positions(e.tree, e.views, e.doc, e.revision);
+    each_pane(e.views, focus, e.doc) { s => align_state(s); };
+    true
 }
 
 fn travel(e: Editor&, delta: i64, chronological: bool = false, by_time: bool = false,
           require_all: bool = false) {
     if delta > 0 && e.docs[e.doc].branch.pending {
-        message(e,"Already at newest change");
+        message(e, "Already at newest change");
         return;
     }
     checkpoint(e);
-    let old = e.docs[e.doc].revision;
-    let old_size = active_text(e).len;
-    var first = old_size;
-    var tail = old_size;
-    var current = old;
-    let moved,complete = hx::travel_window(e.history,e.docs[e.doc].branch,hx::live.bytes,hx::live.window,e.ranges,e.primary,delta,chronological,by_time) {
-        src,t,before =>
-            if before {
-                if t.edits.len > 0 {
-                    first = min(first,t.edits[0].start);
-                    tail = min(tail,src.len-t.edits[t.edits.len-1].end);
-                }
-                map_view_positions(e.tree,e.views,e.doc,src,t,current);
-                tui::map_annotations(e.doc,current,src,t);
-                svc::record_change(src,t);
-            } else {
-                // Keep one document event for the whole command, with the
-                // correct index and anchors at every intermediate revision.
-                let next = fresh_revision();
-                hx::update_lines(src,t,current,next);
-                tui::advance_annotations(e.doc,current,next);
-                current = next;
-            }
-            map_views(e.views,e.jumps,e.tree.focus,e.doc,src,t,before)
+    let first_revision = e.docs[e.doc].revision;
+    var first = hx::live.size;
+    var size = first;
+    var current = first_revision;
+    let focus = e.tree.focus;
+    let moved, complete = hx::travel_steps(e.history, e.docs[e.doc].branch, hx::live, e.ranges, e.primary,
+                                           delta, chronological, by_time) { t, starts, before =>
+        if before {
+            let old = hx::Replaced { e.history.data, starts };
+            if t.edits.len > 0 { first = min(first, t.edits[0].start); }
+            size = hx::live.size;
+            map_view_positions(e.tree, e.views, e.doc, old, t, current);
+            tui::map_annotations(e.doc, current, old, t);
+            svc::record_change(t);
+            each_pane(e.views, focus, e.doc) { s => hx::map_ranges(old, t, stored_ranges(s)); };
+            each_jump(e.jumps, e.doc) { s => hx::map_ranges(old, t, stored_ranges(s)); };
+        } else {
+            // Keep one document event for the whole command, with the
+            // correct index and anchors at every intermediate revision.
+            let next = fresh_revision();
+            hx::update_lines(hx::live, t, current, next);
+            tui::advance_annotations(e.doc, current, next);
+            ts::advance_document(current, next, size, hx::live.size, t.edits);
+            current = next;
+            each_pane(e.views, focus, e.doc) { s => align_state(s); };
+            each_jump(e.jumps, e.doc) { s => align_state(s); };
+        }
     };
     if !moved || (require_all && !complete) {
-        message(e,if delta < 0 { "Already at oldest change" } else { "Already at newest change" });
+        message(e, if delta < 0 { "Already at oldest change" } else { "Already at newest change" });
         if !moved { return; }
     }
-    changed(e,current);
-    ts::advance_document(old,e.docs[e.doc].revision,old_size,active_text(e).len,first,tail);
-    tui::advance_wraps(first,old,e.docs[e.doc].revision);
-    finish_view_positions(e.tree,e.views,e.doc,active_text(e),e.docs[e.doc].revision);
+    changed(e, current);
+    tui::advance_wraps(first, first_revision, current);
+    finish_view_positions(e.tree, e.views, e.doc, current);
 }
 
 fn push_jump(e: Editor&) {
@@ -875,7 +979,7 @@ fn push_jump(e: Editor&) {
 
 fn jump_to(e: Editor&, state: ViewState) {
     if !e.docs[state.doc].active { return; }
-    if state.doc != e.doc { switch(e,state.doc,0,false); }
+    if state.doc != e.doc { switch(e,state.doc,tui::Split.Replace,false); }
     e.ranges.clear();
     e.ranges.append(stored_ranges(state));
     e.primary = state.primary;
@@ -891,5 +995,5 @@ fn jump(e: Editor&, delta: i64) -> bool {
     if index < 0 { return false; }
     let state = e.jumps[view].entries[index];
     jump_to(e,state);
-    return true;
+    true
 }

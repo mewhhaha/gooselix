@@ -26,10 +26,10 @@ import term.config;
 import term.config.load;
 import view.clipboard;
 
-let FEATURES = ["highlights","textobjects","indents","tags","rainbows"];
+const FEATURES = [ts::Kind.Highlights, ts::Kind.Textobjects, ts::Kind.Indents, ts::Kind.Tags, ts::Kind.Rainbows];
 let TITLES = ["Highlight","Textobject","Indent","Tags","Rainbow"];
 
-fn has_query(language: const u8[:], kind: const u8[:]) -> bool {
+fn has_query(language: const u8[:], kind: ts::Kind) -> bool {
     var query: u8[>..] = [];
     ts::load_query(language,kind,query)
 }
@@ -283,7 +283,7 @@ fn check_clipboard(cfg: const editor::Config&, out: u8[>..]&) {
         return;
     }
     clipboard::install(config.clipboard,config.clipboard_data);
-    if clipboard::provider() == "none" {
+    if clipboard::provider() == clipboard::Provider.None {
         let color = health_colors();
         health_item(out,color,"31","System clipboard provider: Not installed");
         out.append("\n    ");

@@ -4,6 +4,7 @@ namespace dap;
 
 import dap.client;
 import core.command_line;
+import term.commands.command;
 
 root struct Parameters {
     options: u8[>..] = [],
@@ -19,7 +20,10 @@ var permitted = true;
 
 fn allow_launch(allowed: bool) { permitted = allowed; }
 
-fn parameter_completion() -> const u8[:] { parameters.completion[..] }
+fn parameter_completer() -> keys::Completer {
+    if parameters.completion == "filename" { keys::Completer.Filename }
+    else if parameters.completion == "directory" { keys::Completer.Directory } else { keys::Completer.None }
+}
 
 fn cancel_parameters() {
     parameters.options.clear();
@@ -76,7 +80,7 @@ fn next_parameter() {
     if label.len > 0 { svc::result.title.append(label); }
     else { svc::result.title.append(parameters.completion); }
     svc::result.title.append(": ");
-    svc::result.prompt_kind.append("dap_parameter");
+    svc::result.ask = svc::Ask.Value { svc::Command.Debug { Command.Parameter } };
     event::request_redraw(svc::redraw);
 }
 

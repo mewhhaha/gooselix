@@ -273,6 +273,7 @@ fn select_change(r: hx::Range) -> hx::Range {
 }
 
 fn reset_change(start: i64, end: i64) {
+    if !has_diff("'reset-diff-change': Diff is not available in the current buffer", event::Severity.Error) { return; }
     var lines: vcs::LineRange[>..] = [];
     for r in buffer.ranges {
         lines.push(git_line_range(r));
@@ -303,7 +304,7 @@ fn changed_file_picker() {
         return;
     }
     if git_async {
-        begin_menu("Changed files", buffer.version);
+        begin_menu(pick::Table.ChangedFiles, buffer.version);
         menu.changed_files = true;
         result.empty_menu = true;
         result.preview = true;
@@ -342,7 +343,7 @@ fn changed_file_row(change: vcs::FileChange) -> bool {
 }
 
 fn show_changed_files() {
-    begin_menu("Changed files", buffer.version);
+    begin_menu(pick::Table.ChangedFiles, buffer.version);
     result.refresh_menu = git_async;
     result.preview = true;
     vcs::status_rows(status_task.rows) { change => changed_file_row(change) };
@@ -351,37 +352,33 @@ fn show_changed_files() {
     else if status_task.failure.len > 0 { status(status_task.failure,event::Severity.Error); }
 }
 
-fn git_command(name: const u8[:], cursor: i64, start: i64, end: i64) -> bool {
-    if name == "changed_file_picker" { changed_file_picker(); return true; }
-    let reset = name == "reset-diff-change" || name == "diffget" || name == "diffg";
-    if !reset && name != "select_change" && name != "goto_next_change" && name != "goto_prev_change" &&
-       name != "goto_first_change" && name != "goto_last_change" { return false; }
+// The diff of the active buffer with the latest text.
+fn has_diff(missing: const u8[:], severity: event::Severity = event::Severity.Info) -> bool {
     poll_git(true);
-    if !active_diff().valid {
-        if reset { status("'reset-diff-change': Diff is not available in the current buffer", event::Severity.Error); }
-        else if name != "goto_first_change" && name != "goto_last_change" {
-            status("Diff is not available in current buffer");
-        }
-        return true;
+    if !active_diff().valid { status(missing, severity); }
+    active_diff().valid
+}
+
+fn select_changes(start: i64, end: i64) {
+    if !has_diff("Diff is not available in current buffer") { return; }
+    if buffer.ranges.len == 0 { select(select_change(hx::range(start, end))); }
+    for r in buffer.ranges { select(select_change(r)); }
+    result.primary = buffer.primary;
+}
+
+fn goto_change(step: Step, cursor: i64) {
+    let single = step == Step.First || step == Step.Last;
+    if !has_diff(if single { "" } else { "Diff is not available in current buffer" }) { return; }
+    let hunks = vcs::hunks(active_diff());
+    if single {
+        if hunks.len == 0 { return; }
+        result.push_jump = true;
+        select(hunk_selection(if step == Step.First { hunks[0] } else { hunks[hunks.len - 1] }));
+        return;
     }
-    if reset { reset_change(start, end); return true; }
-    if name == "select_change" {
-        if buffer.ranges.len == 0 { select(select_change(hx::range(start, end))); }
-        for r in buffer.ranges { select(select_change(r)); }
-        result.primary = buffer.primary;
-        return true;
-    }
-    let bounds = name == "goto_first_change" || name == "goto_last_change";
-    if bounds && vcs::hunks(active_diff()).len == 0 { return true; }
     result.push_jump = true;
-    if bounds {
-        let idx = if name == "goto_first_change" { 0 } else { vcs::hunks(active_diff()).len - 1 };
-        select(hunk_selection(vcs::hunks(active_diff())[idx]));
-    } else {
-        let forward = name == "goto_next_change";
-        if buffer.ranges.len == 0 { select(move_change(hx::point(cursor), forward)); }
-        for r in buffer.ranges { select(move_change(r, forward)); }
-        result.primary = buffer.primary;
-    }
-    true
+    let forward = step == Step.Next;
+    if buffer.ranges.len == 0 { select(move_change(hx::point(cursor), forward)); }
+    for r in buffer.ranges { select(move_change(r, forward)); }
+    result.primary = buffer.primary;
 }

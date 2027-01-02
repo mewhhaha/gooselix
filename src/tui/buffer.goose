@@ -1,6 +1,5 @@
-// Port of helix-tui/src/buffer.rs. A cell owns its glyph in this frame's
-// byte arena. Single-byte glyphs are stored inline. A width of zero means
-// the cell is covered by the preceding wide grapheme.
+// Port of helix-tui/src/buffer.rs. A width of zero means the cell is covered
+// by the preceding wide grapheme.
 namespace tui;
 import std;
 import core.chars;
@@ -9,22 +8,24 @@ import view.graphics;
 import tui.backend.protocol;
 import term.ui.cursor_graphics;
 import view.theme;
-import tui.queries;
+import term.ui.picker.table;
 
 struct TextLine { start: i64, end: i64, width: i64 = 0 }
 
+// 32 bytes, so that rows compare fast. A glyph of several characters is at
+// its place in the arena and has a size. Others are the character itself.
 struct Cell {
     style: Style = Style {},
-    glyph: i64 = 32,
-    size: i64 = 1,
-    width: i64 = 1,
-    source: i64 = -1,
+    glyph: i32 = 32,
+    source: i32 = -1,
+    size: i16 = 0,
+    width: i16 = 1,
 }
 
 struct Cursor {
     x: i64 = -1,
     y: i64 = -1,
-    kind: i64 = NO_CURSOR,
+    kind: CursorShape = CursorShape.Hidden,
 }
 
 struct Diagnostic {
@@ -48,8 +49,10 @@ struct Breakpoint {
     condition: bool, log: bool, frame_only: bool,
 }
 struct Highlight { start: i64, end: i64, style: Style, order: i64 = 0 }
+// In place of the left edge: these colors are not final and only serve until
+// the parser is done.
+const EARLY_COLORS = -2;
 // Only a nonnegative, globally unique document revision may be reused.
-// Matching both viewport boundaries also handles resizes and soft wrapping.
 struct HighlightSlot {
     revision: i64 = -1,
     language: i64 = -1,
@@ -82,13 +85,18 @@ fn cached_highlights(cache: HighlightCache&, revision: i64, language: i64,
                      left: i64 = -1, width: i64 = -1) -> bool {
     if revision < 0 { return false; }
     for &entry in cache.entries {
-        if entry.revision == revision && entry.language == language && entry.rainbow == rainbow &&
-           entry.first == first && entry.past == past && entry.left == left && entry.width == width {
-            cache.clock += 1;
-            entry.used = cache.clock;
-            out.append(cache.spans[entry.start..entry.end]);
-            return true;
+        if entry.revision != revision || entry.language != language || entry.rainbow != rainbow ||
+           entry.left != left || entry.width != width { continue; }
+        let exact = entry.first == first && entry.past == past;
+        // Whole lines may also be a part of what is cached.
+        if !exact && (left != -1 || entry.first > first || entry.past < past) { continue; }
+        cache.clock += 1;
+        entry.used = cache.clock;
+        if exact { out.append(cache.spans[entry.start..entry.end]); return true; }
+        for &span in cache.spans[entry.start..entry.end] {
+            if span.end > first && span.start < past { out.push(span); }
         }
+        return true;
     }
     false
 }
@@ -179,7 +187,7 @@ struct RowCell {
 
 struct RowCache {
     enabled: bool = false,
-    title: u8[..128] = "",
+    table: pick::Table = pick::Table.Files,
     pattern: u8[..4096] = "",
     paths: bool = false,
     generation: i64 = 0,
@@ -257,8 +265,7 @@ root struct Frame {
     menu_first: i64 = 0, menu_total: i64 = 0,
     menu_items: TextLine[>..] = [],
     menu_columns: i64[>..] = [],
-    picker_table: u8[..64] = "",
-    picker_columns: i64[>..] = [], picker_opened: i64 = 0,
+    picker_table: pick::Table = pick::Table.Files, picker_columns: i64[>..] = [], picker_opened: i64 = 0,
     picker_visible: bool = false,
     picker_rows: RowCache = RowCache {},
     theme: Theme = Theme {},
@@ -269,7 +276,6 @@ root struct Frame {
     protocol_epoch: i64 = -1,
     background: Style = Style {},
     base: Style = Style {},
-    queries: captures::Index = captures::Index {},
     syntax_spans: Highlight[>..] = [],
     syntax_generation: i64 = -1,
     native_cache: HighlightCache = HighlightCache {},
@@ -533,14 +539,14 @@ fn cell_at(f: const Frame&, x: i64, y: i64) -> Cell {
 // A diagnostic-only row keeps its anchor for source queries, but ignores
 // mouse selection. Encode the flag in the negative offsets below -1 so
 // it travels with cached cells without growing every cell in the frame.
-fn virtual_source(pos: i64) -> i64 { -2-pos }
+fn virtual_source(pos: i64) -> i32 { (-2-pos) as i32 }
 fn source_offset(value: i64) -> i64 { if value < -1 { -2-value } else { value } }
 fn virtual_row(f: const Frame&, x: i64, y: i64) -> bool { cell_at(f,x,y).source < -1 }
 fn source_byte(f: const Frame&, x: i64, y: i64) -> i64 {
     source_offset(cell_at(f, x, y).source)
 }
 
-fn set_cursor(f: Frame&, x: i64, y: i64, kind: i64) {
+fn set_cursor(f: Frame&, x: i64, y: i64, kind: CursorShape) {
     if inside(f.bounds, x, y) {
         f.cursor = Cursor { x: x, y: y, kind: kind };
         f.cursor_target = CursorTarget {};
@@ -575,7 +581,7 @@ fn cover_cells(f: Frame&) {
             } else if cell.width > 0 {
                 // Other text can replace the padding of a cluster that
                 // measures more than two cells.
-                if i > leader && i < past { f.cells[leader].width = i-leader; }
+                if i > leader && i < past { f.cells[leader].width = (i-leader) as i16; }
                 leader = i;
             } else if i >= past {
                 cell = Cell { style: cell.style, source: cell.source, .. };
@@ -609,31 +615,37 @@ fn erase_edges(f: Frame&, r: Rect) {
 // The display fallback never changes a source range in the document.
 const SYMBOL_CAPACITY = 28;
 
-// glyph is one complete grapheme, never an escape sequence. Control bytes,
-// including those in filenames or a language server message, cannot reach
-// the terminal as control commands.
+// Control bytes, including those in filenames or a language server message,
+// cannot reach the terminal as control commands.
+fn display_char(ch: i64) -> i32 {
+    if ch < 32 { return (0x2400+ch) as i32; }
+    if ch == 127 { return 0x2421; }
+    if ch >= 128 && ch < 160 { return 0xfffd; }
+    ch as i32
+}
+
+// glyph is one complete grapheme, never an escape sequence.
 fn put(f: Frame&, x: i64, y: i64, glyph: const u8[:], width: i64, style: Style, source: i64 = -1) {
     if !inside(f.bounds, x, y) || width <= 0 || width > f.bounds.width - x { return; }
     let index = y * f.bounds.width + x;
     note_overlap(f,index,index+width);
-    var cell = Cell { style: style, width: width, source: source, .. };
+    let source = source as i32;
+    var cell = Cell { style: style, source: source, width: width as i16, .. };
     if glyph.len == 1 && glyph[0] >= 32 && glyph[0] < 127 { cell.glyph = glyph[0]; }
+    else if glyph.len > SYMBOL_CAPACITY { cell.glyph = 0xfffd; cell.width = 1; }
     else if glyph.len > 0 {
-        cell.glyph = f.glyphs.len;
-        let ch = hx::char_at(glyph, 0);
-        if glyph.len > SYMBOL_CAPACITY {
-            push_utf8(f.glyphs,0xfffd);
-            cell.width = 1;
-        } else if ch < 32 { push_utf8(f.glyphs, 0x2400 + ch); }
-        else if ch == 127 { push_utf8(f.glyphs, 0x2421); }
-        else if (ch >= 128 && ch < 160) || ch == 0xfffd { push_utf8(f.glyphs, 0xfffd); }
-        else { f.glyphs.append(glyph); }
-        cell.size = f.glyphs.len - cell.glyph;
+        let ch, past = hx::decode_char(glyph,0);
+        cell.glyph = display_char(ch);
+        if past < glyph.len && cell.glyph == ch && ch != 0xfffd {
+            cell.glyph = f.glyphs.len as i32;
+            cell.size = glyph.len as i16;
+            f.glyphs.append(glyph);
+        }
     }
     f.cells[index] = cell;
     // Buffer::set_string resets the cells behind a wide glyph. Their style
     // shows when a popup later covers only the left half.
-    let covered = if cell.width == 1 { 1 } else { 0 };
+    let covered: i16 = if cell.width == 1 { 1 } else { 0 };
     for i in index + 1..index + width { f.cells[i] = Cell { width: covered, source: source, .. }; }
 }
 
@@ -658,16 +670,18 @@ fn set_style(f: Frame&, r: Rect, style: Style) {
 
 fn append_glyph(out: u8[>..]&, cell: Cell, data: const u8[:]) {
     if cell.width == 0 { return; }
-    if cell.size == 1 { out.push(cell.glyph as u8); }
-    else { out.append(data[cell.glyph..cell.glyph + cell.size]); }
+    if cell.size > 0 { out.append(data[cell.glyph..cell.glyph+cell.size]); }
+    else if cell.glyph < 128 { out.push(cell.glyph as u8); }
+    else { push_utf8(out,cell.glyph); }
 }
 
 fn same_cell(f: const Frame&, index: i64) -> bool {
     let a .= f.cells[index];
     let b .= f.previous[index];
-    if a.style != b.style || a.size != b.size || a.width != b.width { return false; }
-    if a.size == 1 { return a.glyph == b.glyph; }
-    f.glyphs[a.glyph..a.glyph + a.size] == f.prev_glyphs[b.glyph..b.glyph + b.size]
+    if a.size != b.size || a.width != b.width || (a.size == 0 && a.glyph != b.glyph) || a.style != b.style {
+        return false;
+    }
+    a.size == 0 || f.glyphs[a.glyph..a.glyph + a.size] == f.prev_glyphs[b.glyph..b.glyph + b.size]
 }
 
 fn snapshot(f: Frame&, area: Rect, out: u8[>..]&) {

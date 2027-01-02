@@ -170,7 +170,7 @@ fn worker_input(request: PreviewRequest&, name: u8[>..]&) -> bool {
 fn start_preview() -> bool {
     var data: u8[>..] = [];
     preview_packet(preview_job.request,data);
-    let child = proc::spawn("/proc/self/exe","--allow-files\0/\0--allow-env\0*\0--\0--gooselix-preview-worker","",true);
+    let child = proc::spawn("/proc/self/exe","--gooselix-preview-worker","",true);
     if child <= 0 { return false; }
     preview_job.child = child;
     preview_job.cancelled = false;

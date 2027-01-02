@@ -155,8 +155,8 @@ after wide characters so later text stays aligned across different terminal
 width tables. As in Helix, a grapheme longer than 28 UTF-8 bytes displays
 as `�`. The document keeps its original bytes.
 
-The event loop groups up to 64 ordinary keys per frame and yields after
-2 ms of key handling. Mouse, focus and paste events get separate frames.
+Ordinary keys that are already there share one frame for up to 8 ms of key
+handling. Mouse, focus and paste events get separate frames.
 Prompts, completion menus and pickers also render between keys, so a page
 command sent with the opening key uses the actual menu height. Buffered
 events resume immediately after rendering. Incomplete events wait for more
@@ -208,10 +208,13 @@ attributes reply without mode 2026 support disables synchronization.
 Helix parses a document before it shows it, and again before it shows an edit.
 In the terminal, Gooselix [draws the text first](../src/core/syntax/patience.goose)
 if the parser needs more time. A frame waits 100 ms for the first colors of a
-document, which is enough for most files, and 4 ms when it already has colors
-to show. The reply stays in the pipe until the main loop finds it and
-draws the pane again. A parser gets one request at a time. A
+document, which is enough for most files, 10 ms after a jump, and 4 ms when it
+already has colors to show. Later frames don't wait for the same reply again.
+It stays in the pipe until the main loop finds it and draws the pane again. A parser gets one request at a time. A
 later frame or command that needs the parser reads the outstanding reply first.
+For a new document of more than 64 KiB the parser pauses a little after the visible
+lines and sends their colors ahead. They can differ from the final ones where
+a construct ends further down, and the next frame replaces them.
 Replies are stored under the revision and range that they answer, so a late one
 never colors newer text. Headless runs wait for every reply.
 
@@ -303,44 +306,51 @@ edit.
 
 ### Large files
 
-The active document is [one array](../src/core/live_text.goose) instead of a rope,
-with free space before the first byte. An edit moves the shorter side of the text,
-so it is cheap at both ends of a file and dearest in the middle. Language
-servers, Git, the word index and debuggers read the same array. They only
-[copy it](../src/lsp/buffer.goose) when something asks for the text
-before an edit after that edit, and index its lines when something asks for a row.
+The active document is a plain array as long as it is smaller than 1 MiB. An edit in
+a larger one [divides it](../src/core/live_text.goose). The text up to 64 KiB behind
+the edit stays one slice, the front, and the rest stays where it is, in pieces. An
+edit therefore costs the same anywhere, and so do edits with cursors that are far apart.
+What runs after a key reads the front only as far as the lines on the screen, or the
+lines around a cursor. Language servers, Git, the word index and debuggers get the
+changed bytes and only [copy the text](../src/lsp/buffer.goose) when something asks for
+all of it. Undo steps of many cursors are combined while you type, so their memory
+depends on the number of cursors.
+
+Some commands need all of the text in one slice. They first move the bytes between the
+edits back together, which takes 4 to 7 ms in 75 MB. These are searches, `%`, saving, moving
+far behind an earlier edit, and every key in a document with a grammar, because the parser
+reads one slice. With more than 1,024 cursors, an edit moves the text between them in
+one pass.
+
+A file is checked for valid UTF-8 and its lines are counted in parts while it is read,
+when each part is still in the processor's cache. Switching between two documents copies
+both texts, which takes about 30 ms for 75 MB.
 
 `tests/large_keys.py` sends the same keys to both editors. These are medians in
-milliseconds on the machine above, with completion and the word index off. “Before” is commit
-`bae4be1`. The files have lines of 64 bytes. “All markers” has one cursor in
-every 32 KiB, which is 8,192 cursors in 256 MiB.
+milliseconds on a machine with 4 cores, with completion and the word index off. The files
+have lines of 64 bytes. “All markers” has one cursor in every 32 KiB, which is 8,192
+cursors in 256 MiB.
 
-| Step | 32 MiB: before | Gooselix | Helix | 128 MiB: before | Gooselix | Helix | 256 MiB: before | Gooselix | Helix |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Open | 127 | 61 | 66 | 447 | 168 | 152 | 834 | 303 | 260 |
-| Type at the start | 1.4 | 1.4 | 1.1 | 1.3 | 1.4 | 1.0 | 1.1 | 1.4 | 1.0 |
-| Paste a line at the start | 2.4 | 1.6 | 1.4 | 4.0 | 2.1 | 1.2 | 5.5 | 1.8 | 1.2 |
-| Type in the middle | 5.7 | 2.9 | 1.1 | 18 | 9.1 | 1.0 | 33 | 16 | 0.9 |
-| Undo in the middle | 6.6 | 2.9 | 0.9 | 21 | 10 | 1.1 | 38 | 19 | 1.0 |
-| Paste a line in the middle | 7.1 | 4.4 | 1.4 | 23 | 12 | 1.4 | 43 | 18 | 1.1 |
-| Type at the end | 1.5 | 1.5 | 1.1 | 1.5 | 1.7 | 1.0 | 1.5 | 1.4 | 1.0 |
-| Search to the end | 54 | 21 | 16 | 157 | 50 | 43 | 295 | 89 | 80 |
-| Search around the end | 12 | 9.3 | 13 | 10 | 9.5 | 37 | 11 | 10 | 71 |
-| `%` | 7.9 | 6.7 | 7.3 | 7.0 | 7.8 | 6.6 | 6.4 | 6.9 | 7.6 |
-| `%s` with all markers | 34 | 28 | 42 | 86 | 56 | 148 | 125 | 93 | 291 |
-| All markers: type | 36 | 7.4 | 5.2 | 138 | 26 | 21 | 262 | 49 | 47 |
-| All markers: undo | 35 | 5.8 | 6.2 | 133 | 36 | 20 | 259 | 45 | 46 |
-| All markers: delete lines | 36 | 7.7 | 7.1 | 177 | 25 | 28 | 262 | 50 | 66 |
-| `%s` with both ends | 33 | 28 | 36 | 76 | 53 | 122 | 129 | 91 | 241 |
-| Both ends: type | 1.4 | 1.3 | 1.1 | 1.3 | 1.3 | 1.2 | 1.2 | 1.2 | 0.9 |
-| Save | 107 | 61 | 177 | 399 | 226 | 682 | 767 | 423 | 1,318 |
-| Peak memory in MiB | 97 | 69 | 67 | 320 | 173 | 199 | 618 | 311 | 374 |
-
-At 8 MiB, no edit takes longer than 4 ms. An edit in the middle of a file of more than
-about 200 MiB can take longer than a frame of 16 ms, because it moves up to half of the bytes at
-the speed of the memory. The first one at a new place takes about twice as long. A
-gap in the array would avoid this. It would also split the text in two for everything that
-runs after a key, all of which reads one slice.
+| Step | 32 MiB: Gooselix | Helix | 128 MiB: Gooselix | Helix | 256 MiB: Gooselix | Helix |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Open | 68 | 101 | 122 | 157 | 233 | 294 |
+| Type at the start | 1.4 | 1.1 | 1.1 | 1.1 | 1.1 | 0.8 |
+| Paste a line at the start | 1.9 | 1.2 | 1.2 | 1.1 | 1.3 | 1.2 |
+| Type in the middle | 1.7 | 0.9 | 1.4 | 0.9 | 1.2 | 0.8 |
+| Undo in the middle | 1.2 | 1.3 | 1.7 | 0.9 | 1.2 | 0.8 |
+| Paste a line in the middle | 1.7 | 1.3 | 2.4 | 1.2 | 1.3 | 1.1 |
+| Type at the end | 1.0 | 0.8 | 1.6 | 0.9 | 1.2 | 0.7 |
+| Search to the end | 18 | 23 | 53 | 59 | 77 | 84 |
+| Search around the end | 11 | 17 | 8.0 | 50 | 8.5 | 73 |
+| `%` | 6.0 | 9.9 | 6.8 | 6.8 | 10 | 7.8 |
+| `%s` with all markers | 26 | 73 | 63 | 213 | 91 | 377 |
+| All markers: type | 3.5 | 6.1 | 21 | 28 | 41 | 49 |
+| All markers: undo | 2.6 | 4.5 | 22 | 21 | 41 | 68 |
+| All markers: delete lines | 3.4 | 6.5 | 30 | 41 | 46 | 74 |
+| `%s` with both ends | 25 | 33 | 55 | 130 | 87 | 276 |
+| Both ends: type | 0.8 | 0.9 | 0.8 | 1.2 | 1.2 | 0.9 |
+| Save | 61 | 76 | 215 | 667 | 339 | 1,461 |
+| Peak memory in MiB | 56 | 66 | 157 | 198 | 292 | 373 |
 
 ## Prompts and popups
 
@@ -576,8 +586,9 @@ last preview position in an inactive document. A large open file reuses
 its existing syntax tree when available. Previews respect the detected
 language's tab width, text width, and soft-wrap settings. A buffer or
 jump can target the empty line after a
-final newline. An uncached disk preview waits for 75 ms of stable selection,
-then runs in a separate instance of the same Goose executable. The editor
+final newline. Files of up to 32 KiB show their text at once. Everything
+else waits for 75 ms of stable selection, and so do the colors of a grammar.
+Then a separate instance of the same Goose executable loads them. The editor
 keeps processing keys while that worker reads the file or directory, decodes
 the text and queries optional grammars. A new selection cancels the
 previous request and wakes a worker waiting for its parser. Only one request
@@ -840,18 +851,22 @@ The editor checks each runtime file independently in the following order.
 3. `$XDG_CONFIG_HOME/helix/runtime`
 4. `HELIX_RUNTIME`
 5. The `runtime` directory beside the installed ELF
-6. Embedded queries
+6. The queries inside the executable
 
 To override just one query, place it at
 `queries/<language>/<kind>.scm`. A present empty file disables the lower
 copy. Each `; inherits:` directive uses the same lookup order for its parents.
-After adding or removing bundled files, run `python3 scripts/import_themes.py`
-and `python3 scripts/import_highlights.py` to refresh the embed lists.
+The build appends the themes, queries, `languages.toml`, the tutor and the tables
+of old encodings to the executable. [bundle](../src/stdx/bundle.goose) reads one
+from there when it is needed, so they cost nothing at start.
 
 The parser and query engine in [src/tree_sitter](../src/tree_sitter) are a
 port of Tree-sitter's C library as pinned by Helix (`tree-house-bindings`
 0.3.2). Trees, error recovery, incremental parsing, query analysis and
-capture order match the original. The [license](../src/tree_sitter/LICENSE-tree-sitter)
+capture order match the original, with [one difference](../src/tree_sitter/repetition.goose):
+after an edit, the C library visits each item of every list around it, such as all
+functions of a file. The port reuses the unchanged parts of a list as a whole.
+The [license](../src/tree_sitter/LICENSE-tree-sitter)
 applies to these files, and those of the grammars to the
 [ported scanners](../src/tree_sitter/scanners).
 
@@ -866,12 +881,17 @@ selection, query inheritance, predicate evaluation, nested injections, local
 names, rainbow brackets, and styling run in the editor process.
 
 A worker accepts sources up to the editor’s document limit or 1 GiB,
-whichever is smaller. The editor tracks the unchanged prefix and suffix of a
-document through transactions, undo and redo. It sends the intervening bytes
-and the starting row and byte column on the next syntax request. The worker
+whichever is smaller. The editor [notes each change](../src/core/syntax/source_change.goose)
+of a document in transactions, undo and redo. The next syntax request sends
+the new bytes of each changed part, with the row and byte column of the first.
+More than 4,096 parts go as one, from the first to the last. The worker
 edits its previous tree and reads the new source through a gap buffer. A new
 worker, another document or an injection receives the full source and parses
 it from scratch.
+
+Workers store compiled queries in `gooselix-queries` in Helix's cache directory,
+because compiling one takes up to 25 ms. [A file](../src/tree_sitter/query_cache.goose)
+serves only the same query, grammar file and executable.
 
 A pool retains up to six active parser processes. Injected code
 and transient previews use different trees from edited documents. For
@@ -900,12 +920,12 @@ suggestions on the same document revision use the lexical fallback for
 five seconds. This delay leaves the underlying document, later revisions
 and unrelated previews free to use their own parsers.
 
-Combined injections such as Rust documentation comments can span an
-entire file. For an unchanged document, the editor reuses the resolved
-source ranges and tree when scrolling. It maintains one index for display
-and another for requests that need metadata about missing grammars.
-Queries exceeding 32,767 captures or 65,536 captures plus child ranges
-skip this cache. Edits invalidate the index. A change to a file with many
+Injections are looked up in the visible part of a document, and further
+ahead while the view scrolls. The worker extends the search to whatever takes part in
+the same decisions: everything that a combined injection such as Rust
+documentation comments captures, and the text of captures that include their
+children, where another pattern can win. The editor keeps the source ranges that it found
+until the next edit. A change to a file with many
 combined injections can still require parsing all the embedded text.
 
 Ranged node requests for indentation seek to the relevant subtree and retain ancestors,

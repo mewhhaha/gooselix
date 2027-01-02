@@ -46,23 +46,30 @@ fn read_document(e: Editor&, name: const u8[:], meta: path::Metadata, preferred:
         fail(e,"File exceeds the document size limit for this build");
         return false;
     }
-    var start = if active { hx::window_prefix(meta.size,unix::document_limit()) } else { 0 };
-    let status = disk::read_prefixed(name,meta,text,start);
+    var start = if active { hx::head_room(meta.size, unix::document_limit()) } else { 0 };
+    var valid = 0;
+    let status = disk::read_prefixed(name, meta, text, start) { part =>
+        valid += hx::valid_bytes(part[valid..]);
+        if active { hx::index_start(part); }
+    };
+    let checked = status == 0 && valid == text.len-start;
+    if active && !checked { hx::invalidate_lines(); }
     if status < 0 {
         var reason: u8[>..] = [];
         path::os_error(reason,status);
         fail(e,reason);
         return false;
     }
-    let decoded = if active { encoding::decode_window(text,preferred,label,bom,start) }
-                  else { encoding::decode_in_place(text,preferred,label,bom) };
+    let decoded = if active { encoding::decode_window(text, preferred, label, bom, start, checked) }
+                  else { encoding::decode_in_place(text, preferred, label, bom, checked) };
+    if active && (bom || !encoding::utf8(label)) { hx::invalidate_lines(); }
     if !decoded {
         fail(e,if text.len > unix::document_limit() { "Decoded text exceeds the document size limit for this build" }
                else { "Could not decode file with the requested encoding" });
         return false;
     }
-    if active { hx::live.window = hx::TextWindow { start,unix::document_limit() }; }
-    return true;
+    if active { hx::adopt_bytes(hx::live, start, unix::document_limit()); }
+    true
 }
 
 fn load_document(e: Editor&, file: const u8[:]) -> i64 {
@@ -86,7 +93,7 @@ fn load_document(e: Editor&, file: const u8[:]) -> i64 {
         if !read_document(e,name,meta,preferred,text,label,bom) { return -1; }
     } else {
         let ending = settings.line_ending;
-        let crlf = if ending >= 0 { ending == 1 } else { e.config.default_crlf };
+        let crlf = if ending >= 0 { ending == 1 } else { e.config.line_ending == LineEnding.Crlf };
         text.append(if crlf { "\r\n" } else { "\n" });
     }
     let id = if first { new_buffer(e,name,active_text(e),true,settings) }
@@ -101,28 +108,28 @@ fn load_document(e: Editor&, file: const u8[:]) -> i64 {
     doc.bom = bom && preferred.len == 0;
     if preferred.len > 0 { doc.encoding.clear(); doc.encoding.append(preferred); }
     else if label.len > 0 { doc.encoding.clear(); doc.encoding.append(label); }
-    return id;
+    id
 }
 
 // The caller explains why a file did not open. An empty reason means that
 // an earlier save failed, which the status already reports.
-fn open_path(e: Editor&, file: const u8[:], split: i64, reason: u8[>..]&) -> bool {
+fn open_path(e: Editor&, file: const u8[:], split: tui::Split, reason: u8[>..]&) -> bool {
     if !resolve_pending_path(e,file) { return false; }
     if open_resolved(e,file,hx::Position {},split) { return true; }
     reason.append(e.status);
-    return false;
+    false
 }
 
 // A server callback already owns the result slot used for save actions.
 // Only user opens can drive another service request to completion.
-fn open_resolved(e: Editor&, file: const u8[:], pos: hx::Position, split: i64) -> bool {
+fn open_resolved(e: Editor&, file: const u8[:], pos: hx::Position, split: tui::Split) -> bool {
     let id = load_document(e,file);
     if id < 0 { return false; }
     switch(e,id,split);
     if pos.row > 0 || pos.col > 0 {
         select(e,hx::point(hx::pos_at_coords(active_text(e),pos,true)));
     }
-    return true;
+    true
 }
 
 fn replace_document(e: Editor&, text: const u8[:]) -> bool {
@@ -131,7 +138,7 @@ fn replace_document(e: Editor&, text: const u8[:]) -> bool {
     diff::compare_ropes(active_text(e),text,changes);
     var t = hx::Transaction {};
     for c in changes { hx::change(t,c.start,c.end,text[c.a..c.b]); }
-    return apply(e,t);
+    apply(e, t)
 }
 
 // helix-view/src/editor.rs::get_synced_view_id. Use a selection that
@@ -149,8 +156,8 @@ struct BufferVisit {
 }
 
 fn begin_visit(e: const Editor&) -> BufferVisit {
-    return BufferVisit { current:e.doc, focus:e.tree.focus, mode:e.mode,
-                         restore_cursor:e.restore_cursor, follow:e.follow, .. };
+    BufferVisit { current: e.doc, focus: e.tree.focus, mode: e.mode,
+                  restore_cursor: e.restore_cursor, follow: e.follow, .. }
 }
 
 fn visit_document(e: Editor&, visit: BufferVisit&, id: i64) {
@@ -211,7 +218,7 @@ fn reload(e: Editor&) -> bool {
     detect_indent_and_line_ending(updated,active_text(e));
     if e.service_active { svc::reload_git(updated.path,updated.encoding); }
     refresh_pairs(e);
-    return true;
+    true
 }
 
 fn set_encoding(e: Editor&, label: const u8[:], specified: bool) -> bool {
@@ -231,22 +238,24 @@ fn set_encoding(e: Editor&, label: const u8[:], specified: bool) -> bool {
     doc.encoding.clear();
     doc.encoding.append(canonical);
     e.synced_revision = -1;
-    return true;
+    true
 }
 
 // Use ordinary transactions so save-time normalization is undoable, and
 // every selection (including those in other views) stays on a valid gap.
 fn normalize_write(e: Editor&) {
     let doc = e.docs[e.doc];
-    if doc.editor_config.trim_trailing == 1 || (doc.editor_config.trim_trailing < 0 && e.config.trim_trailing) {
+    let settings = doc.editor_config;
+    if settings.trim_trailing == 1 || (settings.trim_trailing < 0 && e.config.trim_trailing) {
         var t = hx::Transaction {};
+        let text = active_text(e);
         var p = 0;
-        while p < active_text(e).len {
-            let end = hx::line_end(active_text(e),p);
+        while p < text.len {
+            let end = hx::line_end(text, p);
             var q = end;
-            while q > p && hx::char_is_whitespace(hx::char_before(active_text(e),q)) { q = hx::prev_char(active_text(e),q); }
+            while q > p && hx::char_is_whitespace(hx::char_before(text, q)) { q = hx::prev_char(text, q); }
             hx::delete(t,q,end);
-            p = hx::next_line(active_text(e),end);
+            p = hx::next_line(text, end);
         }
         let _ = apply(e,t);
     }
@@ -265,10 +274,12 @@ fn normalize_write(e: Editor&) {
             let _ = apply(e,t);
         }
     }
-    if (doc.editor_config.insert_final_newline == 1 || (doc.editor_config.insert_final_newline < 0 && e.config.insert_final_newline)) &&
-        active_text(e).len > 0 && hx::get_line_ending(active_text(e)).len == 0 {
+    let insert_final = settings.insert_final_newline == 1 ||
+                       (settings.insert_final_newline < 0 && e.config.insert_final_newline);
+    let size = active_text(e).len;
+    if insert_final && size > 0 && hx::get_line_ending(active_text(e)).len == 0 {
         var t = hx::Transaction {};
-        hx::change(t,active_text(e).len,active_text(e).len,eol(doc));
+        hx::change(t, size, size, eol(doc));
         let _ = apply(e,t);
     }
 }
@@ -294,7 +305,7 @@ fn service_edits(e: Editor&) -> bool {
         e.follow = true;
     }
     if e.mode != Mode.Insert { checkpoint(e); }
-    return true;
+    true
 }
 
 fn hidden_edits(e: Editor&) -> bool {
@@ -309,7 +320,7 @@ fn hidden_edits(e: Editor&) -> bool {
     checkpoint(e);
     finish_visit(e,visit);
     e.hidden_changed = true;
-    return ok;
+    ok
 }
 
 // helix-term/src/commands/typed.rs::write_impl and write_all_impl.
@@ -327,20 +338,20 @@ fn apply_format(e: Editor&, id: i64, manual: bool) -> bool {
     let mode = e.mode;
     let restore = e.restore_cursor;
     let follow = e.follow;
-    if original != id { switch(e,id,0,false); }
+    if original != id { switch(e,id,tui::Split.Replace,false); }
     let ok = replace_document(e,formatter::current().output);
     if ok {
         checkpoint(e);
         detect_indent_and_line_ending(e.docs[id],active_text(e));
     }
     if original != id {
-        switch(e,original,0,false);
+        switch(e,original,tui::Split.Replace,false);
         e.mode = mode;
         e.restore_cursor = restore;
         e.follow = follow;
         e.hidden_changed = true;
     }
-    return ok;
+    ok
 }
 
 fn finish_preparation(e: Editor&, request: SavePreparation) -> bool {
@@ -354,7 +365,7 @@ fn finish_preparation(e: Editor&, request: SavePreparation) -> bool {
     let existing = document_id(e,name);
     if existing >= 0 && existing != id { fail(e,"A buffer for this file is already open"); return false; }
     let _ = collect_writes(e,true,id);
-    return write_snapshot(e,id,name,request.force,request.background);
+    write_snapshot(e, id, name, request.force, request.background)
 }
 
 fn release_preparation(request: SavePreparation) {
@@ -391,7 +402,7 @@ fn advance_server(e: Editor&, wait: bool, changed: bool&) -> Progress {
         if !ok { return Progress.Failed; }
         sync_services(e);
     }
-    return Progress.Ready;
+    Progress.Ready
 }
 
 fn advance_formatter(e: Editor&, index: i64, wait: bool) -> bool {
@@ -401,7 +412,7 @@ fn advance_formatter(e: Editor&, index: i64, wait: bool) -> bool {
         formatter::start(e,e.preparing[index].doc);
     }
     formatter::select(e.preparing[index].formatter);
-    return formatter::poll(wait);
+    formatter::poll(wait)
 }
 
 fn advance_save(e: Editor&, index: i64, wait: bool, changed: bool&) -> Progress {
@@ -429,7 +440,7 @@ fn advance_save(e: Editor&, index: i64, wait: bool, changed: bool&) -> Progress 
         }
     }
     if e.preparing[index].external && !advance_formatter(e,index,wait) { return Progress.Waiting; }
-    return if finish_preparation(e,e.preparing[index]) { Progress.Ready } else { Progress.Failed };
+    if finish_preparation(e, e.preparing[index]) { Progress.Ready } else { Progress.Failed }
 }
 
 // A nonblocking pass applies the edits that are available and then yields
@@ -445,7 +456,7 @@ fn advance_saves(e: Editor&, wait: bool, changed: bool&, limit: i64 = -1) -> boo
         if progress == Progress.Waiting { i++; continue; }
         remove_preparation(e,i);
         changed = true;
-        if i < remaining { remaining -= 1; }
+        if i < remaining { remaining--; }
         // An earlier save may have waited for what this one held.
         if wait { i = 0; }
         if progress == Progress.Failed {
@@ -455,14 +466,14 @@ fn advance_saves(e: Editor&, wait: bool, changed: bool&, limit: i64 = -1) -> boo
         }
     }
     if !success { fail(e,errors); }
-    return success;
+    success
 }
 
 fn save_tick(e: Editor&) -> bool {
     if e.preparing.len == 0 || svc::busy() { return false; }
     var changed = false;
     let _ = advance_saves(e,false,changed);
-    return changed;
+    changed
 }
 
 fn wait_for_saves(e: Editor&, id: i64 = -1, name: const u8[:] = "", renames: bool = false) -> bool {
@@ -477,7 +488,7 @@ fn wait_for_saves(e: Editor&, id: i64 = -1, name: const u8[:] = "", renames: boo
     var changed = false;
     var ok = true;
     if limit > 0 { ok = advance_saves(e,true,changed,limit); }
-    return collect_writes(e,true,id,name) && ok;
+    collect_writes(e, true, id, name) && ok
 }
 
 // Save-as assigns its path only after the new file reaches disk. Resolve
@@ -488,7 +499,7 @@ fn resolve_pending_path(e: Editor&, file: const u8[:]) -> bool {
     var name: u8[>..] = [];
     if !path::canonicalize(file,name) { fail(e,"Invalid path"); return false; }
     let id = document_id(e,name);
-    return wait_for_saves(e,id,name,true);
+    wait_for_saves(e, id, name, true)
 }
 
 // Manual :format jobs make no disk changes. Discard them on close,
@@ -500,7 +511,7 @@ fn discard_formats(e: Editor&, id: i64 = -1) {
             release_preparation(request);
         } else {
             e.preparing[keep] = request;
-            keep += 1;
+            keep++;
         }
     }
     e.preparing.pop_n(e.preparing.len-keep);
@@ -514,7 +525,7 @@ fn format_document(e: Editor&) -> bool {
     e.preparing.push(job);
     var changed = false;
     let _ = advance_saves(e,!e.async_writes,changed);
-    return true;
+    true
 }
 
 fn save(e: Editor&, file: const u8[:], force: bool, format_on_save: bool = true, code_actions: bool = true,
@@ -528,7 +539,7 @@ fn save(e: Editor&, file: const u8[:], force: bool, format_on_save: bool = true,
     let ok = start_save(e,file,force,format_on_save,code_actions,async,command,supplied);
     if earlier.len == 0 { return ok; }
     fail(e,earlier);
-    return false;
+    false
 }
 
 fn start_save(e: Editor&, file: const u8[:], force: bool, format_on_save: bool, code_actions: bool,
@@ -589,7 +600,7 @@ fn start_save(e: Editor&, file: const u8[:], force: bool, format_on_save: bool, 
             return advance_saves(e,!async,changed);
         }
     }
-    return write_snapshot(e,e.doc,name,force,async);
+    write_snapshot(e, e.doc, name, force, async)
 }
 
 fn save_all(e: Editor&, force: bool, format_on_save: bool = true, scratch: bool = true,
@@ -629,7 +640,7 @@ fn save_all(e: Editor&, force: bool, format_on_save: bool = true, scratch: bool 
         }
         ok = false;
     }
-    return ok;
+    ok
 }
 
 fn move_prefix(force: bool) -> const u8[:] { if force { "'move!': " } else { "'move': " } }
@@ -639,7 +650,7 @@ fn move_error(e: Editor&, force: bool, error: const u8[:], status: i64 = 0) -> b
     format(msg,move_prefix(force),error);
     if status < 0 { path::os_error(msg,status); }
     fail(e,msg);
-    return false;
+    false
 }
 
 let MISSING_MOVE_PARENT = "can't move file, parent directory does not exist (use :mv! to create it)";
@@ -699,5 +710,5 @@ fn move_file(e: Editor&, dest: const u8[:], force: bool) -> bool {
     if move_document(e,old,target,error) { return true; }
     var message: u8[>..] = [];
     format(message,"Could not move file: ",error);
-    return move_error(e,force,message);
+    move_error(e, force, message)
 }

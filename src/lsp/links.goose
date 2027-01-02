@@ -15,7 +15,7 @@ fn hash(k: LinkKey) -> u64 {
 }
 
 struct LinkRequest {
-    batch: i64, provider: i64, split: i64,
+    batch: i64, provider: i64, split: tui::Split,
     a: i64 = 0, b: i64 = 0,
 }
 var link_batch: i64 = 0;
@@ -31,7 +31,7 @@ fn reset_link_requests() {
     link_ready = 0;
 }
 
-fn request_link(link: DocumentLink, split: i64) {
+fn request_link(link: DocumentLink, split: tui::Split) {
     for c in connections {
         if c.client.id != link.provider || !c.client.initialized || !c.client.resolve_link { continue; }
         let meta = rpc::Request { cursor: link_batch, context: link_requests.len, .. };
@@ -43,7 +43,7 @@ fn request_link(link: DocumentLink, split: i64) {
     }
 }
 
-fn document_links(ranges: const hx::Range[:], split: i64, matched: bool[>..]&, urls: u8[>..]&) {
+fn document_links(ranges: const hx::Range[:], split: tui::Split, matched: bool[>..]&, urls: u8[>..]&) {
     matched.clear();
     matched.resize(ranges.len, false);
     urls.clear();

@@ -37,7 +37,7 @@ fn run(lang: const language::Language&, l: sitter::Lexer&, first: i64) -> bool {
         let set: i64 = head >> 16;
         let ch: i64 = l.lookahead;
         var class = 0;
-        if ch >= 128 { class = wide_class(lang,set,ch); }
+        if ch >= 128 { class = wide_class(lang, set, ch); }
         else {
             var column = if ch > 0 { ch } else if ch < 0 { BAD_COLUMN } else { 0 };
             if ch == 0 && sitter::eof(l) {
@@ -52,10 +52,10 @@ fn run(lang: const language::Language&, l: sitter::Lexer&, first: i64) -> bool {
         let move = code[at+1+class];
         if move == language::LEX_NONE { return result; }
         state = move & 0x7fffffff;
-        sitter::advance(l,move >= language::LEX_SKIP);
+        sitter::advance(l, move >= language::LEX_SKIP);
     }
 }
 
-fn lex(lang: const language::Language&, l: sitter::Lexer&, state: i64) -> bool { run(lang,l,state) }
+fn lex(lang: const language::Language&, l: sitter::Lexer&, state: i64) -> bool { run(lang, l, state) }
 
-fn lex_keywords(lang: const language::Language&, l: sitter::Lexer&) -> bool { run(lang,l,lang.lex_states) }
+fn lex_keywords(lang: const language::Language&, l: sitter::Lexer&) -> bool { run(lang, l, lang.lex_states) }

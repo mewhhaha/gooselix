@@ -8,8 +8,8 @@ import tui.backend.kitty;
 fn measure(label: const u8[:], w: i64, h: i64, x: i64, y: i64, cells: i64, count: i64) {
     let opts = tui::Options { cursor_smear:true,smear_max_distance:120,cell_width:w,cell_height:h,.. };
     let bounds = tui::rect(0,0,180,60);
-    let origin = tui::cursor_target(opts,bounds,2,2,tui::BLOCK,cells,0x3388cc);
-    let target = tui::cursor_target(opts,bounds,x,y,tui::BLOCK,cells,0x3388cc);
+    let origin = tui::cursor_target(opts,bounds,2,2,tui::CursorShape.Block,cells,0x3388cc);
+    let target = tui::cursor_target(opts,bounds,x,y,tui::CursorShape.Block,cells,0x3388cc);
     var out: u8[>..] = [];
     var g = tui::CursorGraphics { image_id:104,.. };
     var samples = 0;

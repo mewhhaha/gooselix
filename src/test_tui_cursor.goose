@@ -11,8 +11,8 @@ fn test_geometry() {
     var g = tui::CursorGraphics {};
     let o = tui::Options { cursor_smear: true, cell_width: 8, cell_height: 16, .. };
     let bounds = tui::rect(0,0,80,40);
-    let a = tui::cursor_target(o,bounds,3,4,tui::BLOCK,1,0x3388cc);
-    let b = tui::cursor_target(o,bounds,37,8,tui::BLOCK,1,0x3388cc);
+    let a = tui::cursor_target(o,bounds,3,4,tui::CursorShape.Block,1,0x3388cc);
+    let b = tui::cursor_target(o,bounds,37,8,tui::CursorShape.Block,1,0x3388cc);
     assert(tui::observe(g,a,0));
     assert(tui::cursor_frame(g,0) == tui::rect(24,64,8,16));
     assert(g.pixels.len == 128 && g.pixels[0] == 0xffcc8833);
@@ -23,15 +23,15 @@ fn test_geometry() {
         assert(tui::area(r) > 0 && g.pixels.len == tui::area(r));
     }
     assert(tui::cursor_frame(g,120000001) == b.pixels);
-    let rev = tui::cursor_target(o,bounds,0,9,tui::BLOCK,2,tui::INDEXED+9);
+    let rev = tui::cursor_target(o,bounds,0,9,tui::CursorShape.Block,2,tui::INDEXED+9);
     let at = 42000000;
     let mid = tui::corners(g,at);
     assert(tui::observe(g,rev,at));
     let retargeted = tui::corners(g,at);
     for i in 4 { assert(tui::distance(mid.points[i],retargeted.points[i]) < 0.00001); }
     assert(rev.rgb == 0xff0000 && rev.pixels.width == 16);
-    let bar = tui::cursor_target(o,bounds,2,1,tui::BAR,1,tui::INDEXED+245);
-    let line = tui::cursor_target(o,bounds,1,1,tui::UNDERLINE,2,tui::INDEXED+27);
+    let bar = tui::cursor_target(o,bounds,2,1,tui::CursorShape.Bar,1,tui::INDEXED+245);
+    let line = tui::cursor_target(o,bounds,1,1,tui::CursorShape.Underline,2,tui::INDEXED+27);
     assert(bar.pixels == tui::rect(16,16,1,16) && bar.rgb == 0x8a8a8a);
     assert(line.pixels == tui::rect(8,30,16,2) && line.rgb == 0x005fff);
     assert(tui::observe(g,bar,at));
@@ -40,15 +40,15 @@ fn test_geometry() {
     huge.cell_width = 512;
     huge.cell_height = 512;
     huge.smear_max_distance = 256;
-    let edge = tui::cursor_target(huge,bounds,79,39,tui::BLOCK,2,0);
+    let edge = tui::cursor_target(huge,bounds,79,39,tui::CursorShape.Block,2,0);
     assert(tui::observe(g,edge,0));
-    let target = tui::cursor_target(huge,bounds,0,0,tui::BLOCK,1,0);
+    let target = tui::cursor_target(huge,bounds,0,0,tui::CursorShape.Block,1,0);
     assert(tui::observe(g,target,1));
     let extent = tui::raster_bounds(g.from,tui::pixel_bounds(target.context));
     assert(tui::area(tui::union(extent,target.pixels)) <= tui::MAX_FRAME_PIXELS);
-    assert(tui::cursor_target(huge,bounds,0,0,tui::BLOCK,2,0).rgb < 0);
+    assert(tui::cursor_target(huge,bounds,0,0,tui::CursorShape.Block,2,0).rgb < 0);
     huge.cell_width = 513;
-    assert(tui::cursor_target(huge,bounds,0,0,tui::BLOCK,1,0).rgb < 0);
+    assert(tui::cursor_target(huge,bounds,0,0,tui::CursorShape.Block,1,0).rgb < 0);
 }
 
 fn terminal_versions() {
@@ -66,8 +66,8 @@ fn protocol(dump: bool) {
     var g = tui::CursorGraphics { image_id: 104, .. };
     let o = tui::Options { cursor_smear: true, cell_width: 12, cell_height: 24, .. };
     let bounds = tui::rect(1,1,90,35);
-    let first = tui::cursor_target(o,bounds,3,4,tui::BLOCK,1,0x3388cc);
-    let second = tui::cursor_target(o,bounds,23,9,tui::BLOCK,1,0x3388cc);
+    let first = tui::cursor_target(o,bounds,3,4,tui::CursorShape.Block,1,0x3388cc);
+    let second = tui::cursor_target(o,bounds,23,9,tui::CursorShape.Block,1,0x3388cc);
     var out: u8[>..] = [];
     assert(tui::observe(g,first,0));
     kitty::draw(g,out,0);
@@ -112,7 +112,7 @@ fn frames() {
         let start = if i == 0 { 0 } else { 14 };
         let selection: hx::Range[1] = [hx::range(start,start+1)];
         tui::begin_frame(frame,40,9,"default");
-        tui::draw_view(frame,tui::rect(0,0,40,8),view,line,selection,0,"a","normal",false,true,o);
+        tui::draw_view(frame,tui::rect(0,0,40,8),view,line,selection,0,"a",editor::Mode.Normal,false,true,o);
         out.clear();
         tui::end_frame(frame,out);
         if i == 0 { assert(find(out,"\x1b_Ga=T") >= 0 && tui::animation_timeout(frame) < 0); }
@@ -145,10 +145,10 @@ fn scrolling() {
     for pos,i in [3,3,0,35,35,35] {
         tui::begin_frame(f,120,10,"default");
         if i == 4 { vp.top += 1; opts.follow_cursor = false; }
-        tui::draw_view(f,tui::rect(0,0,120,9),vp,text,[hx::point(pos)],0,"a","normal",false,true,opts);
+        tui::draw_view(f,tui::rect(0,0,120,9),vp,text,[hx::point(pos)],0,"a",editor::Mode.Normal,false,true,opts);
         assert(f.cursor_target.source == pos);
         if i == 1 {
-            tui::key_info(f,"normal","g");
+            tui::key_info(f,editor::Mode.Normal,"g");
             assert(f.cursor_target.paused && f.render_hits > 0);
             assert(tui::cell_at(f,f.cursor.x,f.cursor.y).style == f.cursor_target.ordinary);
         }
@@ -188,7 +188,7 @@ fn sample_frames() {
         }
         let o = tui::Options { cursor_smear:true,smear_duration:fields[3],
             smear_frame_rate:fields[4],smear_max_distance:fields[5],cell_width:fields[0],cell_height:fields[1],.. };
-        let kind = [tui::BLOCK,tui::BAR,tui::UNDERLINE][fields[2]];
+        let kind = [tui::CursorShape.Block,tui::CursorShape.Bar,tui::CursorShape.Underline][fields[2]];
         let bounds = tui::rect(fields[6],fields[7],fields[8],fields[9]);
         var g = tui::CursorGraphics {};
         var i = 10;

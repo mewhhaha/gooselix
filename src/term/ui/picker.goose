@@ -25,13 +25,13 @@ import core.fuzzy;
 import core.graphemes;
 import core.selection;
 
-fn tabular(title: const u8[:]) -> bool {
-    title == "Buffers" || title == "Jumps" || pick::service_columns(title)
+fn tabular(table: pick::Table) -> bool {
+    table == pick::Table.Buffers || table == pick::Table.Jumps || pick::service_columns(table)
 }
 
 // Borders, query, separator and column headings surround the rows.
-fn picker_page(area: Rect, title: const u8[:], global_search: bool) -> i64 {
-    let headed = global_search || (tabular(title) && pick::columns(title).len > 1);
+fn picker_page(area: Rect, table: pick::Table) -> i64 {
+    let headed = table == pick::Table.Search || (tabular(table) && pick::columns(table).len > 1);
     max(0,area.height - (if headed { 5 } else { 4 }))
 }
 
@@ -47,12 +47,13 @@ fn path_header(f: Frame&, a: Rect, query: const u8[:], cursor: i64) {
     table_row(f,clip_left(row,3),"path",[4],patch(style,get_style(f.theme,column)),[],true);
 }
 
-fn render_picker(f: Frame&, a: Rect, title: const u8[:], query: const u8[:],
+fn render_picker(f: Frame&, a: Rect, table: pick::Table, query: const u8[:],
                  items: const u8[:], selected: i64, total: i64, cursor: i64, matched: i64,
-                 global_search: bool, running: bool, path_query: const u8[:],
-                 suggestion: const u8[:], kind: i64, selected_byte: i64) {
-    let tabular = tabular(title);
-    let paths = global_search || starts_with(title,"Files") || starts_with(title,"Explorer");
+                 running: bool, path_query: const u8[:],
+                 suggestion: const u8[:], kind: CursorShape, selected_byte: i64) {
+    let tabular = tabular(table);
+    let global_search = table == pick::Table.Search;
+    let paths = global_search || table == pick::Table.Files;
     let list = bordered(f,a,"",f.background,f.background);
     let n = if matched >= 0 { matched } else if items.len == 0 { 0 }
             else { hx::line_count(items) - (if ends_with(items,"\n") { 1 } else { 0 }) };
@@ -71,7 +72,7 @@ fn render_picker(f: Frame&, a: Rect, title: const u8[:], query: const u8[:],
         put(f,x,list.y+1,PLAIN.horizontal,1,patch(cell_at(f,x,list.y+1).style,separator));
     }
     if global_search { path_header(f,clip_top(list,2),query,cursor); }
-    let body = clip_top(list,if global_search || (tabular && pick::columns(title).len > 1) { 3 } else { 2 });
+    let body = clip_top(list,if global_search || (tabular && pick::columns(table).len > 1) { 3 } else { 2 });
     // Page matching remains O(visible rows) even with a very large file
     // list. Retain the absolute offset for mouse activation.
     let offset = list_bounds(f,body,n,selected,true);
@@ -88,15 +89,14 @@ fn render_picker(f: Frame&, a: Rect, title: const u8[:], query: const u8[:],
         p = hx::next_grapheme(items,end);
     }
     if tabular {
-        prepare_rows(f.picker_rows,title,query,pick::column_paths(title),rows.len,pick::columns(title).len);
-        column_page(f,body,title,items,rows,selected,query,cursor);
+        prepare_rows(f.picker_rows,table,query,pick::column_paths(table),rows.len,pick::columns(table).len);
+        column_page(f,body,table,items,rows,selected,query,cursor);
     } else {
         f.picker_columns.clear();
-        f.picker_table.clear();
         var path: u8[>..] = [];
         if paths && !global_search { pick::file_query(query,path); }
         let needle = if global_search { path_query } else if paths { path[..] } else { query };
-        prepare_rows(f.picker_rows,title,needle,paths,rows.len);
+        prepare_rows(f.picker_rows,table,needle,paths,rows.len);
         table_page(f,body,items,rows,selected,needle,true,paths,global_search,true);
     }
 }
@@ -303,28 +303,28 @@ fn render_preview(f: Frame&, a: Rect, path: const u8[:], text: const u8[:],
     let ctx = ViewContext { body: content, gutter: 0, left: 0, cursor: -1,
                             current_row: target, current_col: 0, matching: -1,
                             focused: false, primary: 0, insert: false,
-                            paint: document_paint(f,opts,"normal"), preview: true };
+                            paint: document_paint(f,opts,editor::Mode.Normal), preview: true };
     var empty: hx::Range[>..] = [];
     draw_document(f,text,empty,rows[first..last],ctx,opts);
     f.syntax_spans.clear();
 }
 
-fn picker(f: Frame&, title: const u8[:], query: const u8[:], items: const u8[:],
+fn picker(f: Frame&, table: pick::Table, query: const u8[:], items: const u8[:],
           selected: i64, total: i64 = -1, cursor: i64 = -1, preview: const u8[:] = "",
           preview_path: const u8[:] = "", preview_line: i64 = -1, options: Options = Options {},
-          matched: i64 = -1, global_search: bool = false, running: bool = false,
+          matched: i64 = -1, running: bool = false,
           path_query: const u8[:] = "", preview_last_line: i64 = -1, preview_enabled: bool = false,
           suggestion: const u8[:] = "", selected_byte: i64 = -1) {
     // DAP switch pickers are direct compositor children in commands/dap.rs.
     // They alone extend through the editor status and message rows.
-    let a = if title == "Threads" || title == "Stack frames" { f.bounds } else { overlaid(f.bounds) };
+    let a = if table == pick::Table.Threads || table == pick::Table.Frames { f.bounds } else { overlaid(f.bounds) };
     if a.width > 72 && (preview_enabled || preview.len > 0 || preview_path.len > 0) {
         let left = rect(a.x,a.y,a.width/2,a.height);
-        render_picker(f,left,title,query,items,selected,total,cursor,matched,global_search,running,path_query,
+        render_picker(f,left,table,query,items,selected,total,cursor,matched,running,path_query,
                       suggestion,options.cursor_insert,selected_byte);
         render_preview(f,clip_left(a,left.width),preview_path,preview,preview_line,options,preview_last_line);
     } else {
-        render_picker(f,a,title,query,items,selected,total,cursor,matched,global_search,running,path_query,
+        render_picker(f,a,table,query,items,selected,total,cursor,matched,running,path_query,
                       suggestion,options.cursor_insert,selected_byte);
     }
 }
@@ -349,45 +349,43 @@ fn diagnostic_column_style(f: const Frame&, value: const u8[:]) -> Style {
 struct TableWidths { picker: i64, columns: i64[pick::MAX_COLUMNS] }
 var covered_tables: TableWidths[>..] = [];
 
-fn switch_table(f: Frame&, title: const u8[:], picker: i64, covering: bool) {
+fn switch_table(f: Frame&, table: pick::Table, picker: i64, covering: bool) {
     if picker > f.picker_opened && !covering { covered_tables.clear(); }
-    else if picker > f.picker_opened && f.picker_table.len > 0 {
+    else if picker > f.picker_opened && f.picker_columns.len > 0 {
         var columns: i64[pick::MAX_COLUMNS] = [0;pick::MAX_COLUMNS];
         for w,i in f.picker_columns { columns[i] = w; }
         covered_tables.push(TableWidths { f.picker_opened,columns });
     }
     f.picker_opened = picker;
-    f.picker_table.clear();
-    for table in covered_tables {
-        if table.picker != picker { continue; }
-        f.picker_table.append(title);
-        f.picker_columns.clear();
-        for _,i in pick::columns(title) { f.picker_columns.push(table.columns[i]); }
+    f.picker_columns.clear();
+    for widths in covered_tables {
+        if widths.picker != picker { continue; }
+        f.picker_table = table;
+        for _,i in pick::columns(table) { f.picker_columns.push(widths.columns[i]); }
     }
 }
 
 // Picker columns from commands.rs, commands/lsp.rs and commands/syntax.rs.
 // Headings participate in measurement even when the query matches zero rows.
-fn column_page(f: Frame&, body: Rect, title: const u8[:], items: const u8[:],
+fn column_page(f: Frame&, body: Rect, table: pick::Table, items: const u8[:],
                rows: const TextLine[:], selected: i64, query: const u8[:], cursor: i64) {
     var columns = pick::Columns {};
-    pick::parse_columns(title,query,columns,cursor);
-    let fields = pick::columns(title);
+    pick::parse_columns(table,query,columns,cursor);
+    let fields = pick::columns(table);
     let header = rect(body.x,body.y-1,body.width,1);
     let heading = themed(f,"ui.picker.header");
     if fields.len > 1 { fill(f,header,heading); }
     let overlay = get_style(f.theme,"ui.text.focus");
     let focus = patch(f.base,overlay);
-    let service = pick::service_columns(title);
+    let service = pick::service_columns(table);
     let truncate = fields[0] != pick::KIND && fields[0] != pick::SEVERITY;
     var widths: i64[pick::MAX_COLUMNS] = [0;pick::MAX_COLUMNS];
     var offsets: i64[>..] = [];
     var slots: i64[>..] = [];
     // Rust keeps its measured widths across query edits and pages. This
     // also keeps the headers aligned when a filter has no remaining hits.
-    if f.picker_table != title {
-        f.picker_table.clear();
-        f.picker_table.append(title);
+    if f.picker_table != table || f.picker_columns.len == 0 {
+        f.picker_table = table;
         f.picker_columns.clear();
         for field in fields { f.picker_columns.push(pick::COLUMN_NAMES[field].len); }
     }
@@ -423,7 +421,7 @@ fn column_page(f: Frame&, body: Rect, title: const u8[:], items: const u8[:],
             let top = rect(x,header.y,width,1);
             table_row(f,top,name,widths[j..j+1],patch(heading,get_style(f.theme,scope)),[],truncate);
         }
-        fuzzy::parse(matcher,pick::local_pattern(columns,title,field),pick::column_paths(title));
+        fuzzy::parse(matcher,pick::local_pattern(columns,table,field),pick::column_paths(table));
         for row,i in rows {
             let start = offsets[i];
             let end = pick::column_end(items[..row.end],start,j == fields.len-1);
@@ -438,7 +436,7 @@ fn column_page(f: Frame&, body: Rect, title: const u8[:], items: const u8[:],
                         else if field == pick::STAGED || field == pick::UNSTAGED { change_column_style(f,value) }
                         else if active { focus } else { f.base };
             table_row(f,cell,value,widths[j..j+1],style,positions,truncate,
-                      !service && field == pick::PATH,title == "Jumps",if active { overlay } else { Style {} },measured);
+                      !service && field == pick::PATH,table == pick::Table.Jumps,if active { overlay } else { Style {} },measured);
         }
         x += width+1;
     }

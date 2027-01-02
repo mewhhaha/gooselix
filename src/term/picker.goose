@@ -37,10 +37,10 @@ import lsp.symbols;
 fn measure_page(e: Editor&) {
     if e.headless { return; }
     let screen = tui::rect(0,0,e.tree.area.width,tui::bottom(e.tree.area)+1);
-    e.picker_page = tui::picker_page(tui::overlaid(screen),e.title,e.picker == "global_search");
+    e.picker_page = tui::picker_page(tui::overlaid(screen),e.table);
 }
 
-fn picker_begin(e: Editor&, kind: const u8[:], title: const u8[:]) {
+fn picker_begin(e: Editor&, picker: Picker, table: pick::Table) {
     if !scan_waits() { cancel_scan(); }
     pick::cancel_preview();
     pick::cancel_filter();
@@ -50,22 +50,20 @@ fn picker_begin(e: Editor&, kind: const u8[:], title: const u8[:]) {
     e.picker_preview = true;
     e.picker_busy = false;
     e.picker_due = -1;
-    e.picker_accept = -1;
+    e.picker_accept = Accept.Wait;
     e.picker_register = false;
     e.picker_published = 0;
     e.picker_refresh = 0;
     e.picker_pattern.clear();
     e.picker_fields.clear();
     e.picker_path.clear();
-    e.picker.clear();
-    e.picker.append(kind);
+    e.picker = picker;
+    e.table = table;
     e.popup_over = false;
     svc::cover_questions(true,false);
-    e.title.clear();
-    e.title.append(title);
     measure_page(e);
     e.picker_reg = e.register;
-    if kind == "service" && title == "Syntax workspace symbols" {
+    if table == pick::Table.SyntaxWorkspaceSymbols {
         e.picker_reg = if e.request_reg >= 0 { e.request_reg } else { '/' };
         e.registers.last_search = e.picker_reg;
     }
@@ -73,8 +71,8 @@ fn picker_begin(e: Editor&, kind: const u8[:], title: const u8[:]) {
     e.picker_opened += 1;
     e.picker_pos = 0;
     e.picker_total = 0;
-    e.picker_split = 0;
-    e.picker_default = 0;
+    e.picker_split = tui::Split.Replace;
+    e.picker_default = tui::Split.Replace;
     e.picker_unmatched = false;
     e.picker_root.clear();
     e.choices.clear();
@@ -99,12 +97,14 @@ fn picker_begin(e: Editor&, kind: const u8[:], title: const u8[:]) {
     e.completion = false;
 }
 
+fn lists_files(e: const Editor&) -> bool { e.picker == Picker.Files || e.picker == Picker.Explorer }
+
 // Empty filters accept each streamed row in order. As in render_picker,
 // retain the cursor's rank when a fresh snapshot changes which item is
 // at that rank. A changed query returns the cursor to the first row.
 fn publish_rows(e: Editor&, reset: bool, deadline_ns: i64 = -1) {
-    let files = e.picker == "file_picker" || e.picker == "file_explorer";
-    let streaming = files || e.picker == "global_search";
+    let files = lists_files(e);
+    let streaming = files || e.picker == Picker.Search;
     let update = reset && e.picker_published > 0;
     if files && reset {
         var path: u8[>..] = [];
@@ -146,15 +146,13 @@ fn publish_rows(e: Editor&, reset: bool, deadline_ns: i64 = -1) {
         if query.len == 0 {
             e.filtered.append(e.choices[from..]);
             for i in e.candidates.len..e.picker_total { e.candidates.push(i); }
-        } else if e.picker == "command_palette" {
+        } else if e.picker == Picker.Commands {
             // This small registry dispatches the selected command back
             // through the current key event, including while replaying.
-            pick::filter_columns(e.title,e.choices,query,e.candidates,e.filtered);
-        } else if e.picker == "buffer_picker" || e.picker == "jumplist_picker" ||
-                  (e.picker == "service" && pick::service_columns(e.title)) {
-            let pending = pick::filter_columns_step(e.title,e.choices,e.query,e.candidates,e.filtered,
-                                                     reset,deadline,e.choice);
-            e.picker_busy = pending;
+            pick::filter_columns(e.table,e.choices,query,e.candidates,e.filtered);
+        } else if e.picker == Picker.Buffers || e.picker == Picker.Jumps || pick::service_columns(e.table) {
+            e.picker_busy = pick::filter_columns_step(e.table,e.choices,e.query,e.candidates,e.filtered,
+                                                      reset,deadline,e.choice);
             if e.picker_busy { return; }
         } else { pick::filter(e.choices,query,e.candidates,e.filtered); }
     }
@@ -163,17 +161,17 @@ fn publish_rows(e: Editor&, reset: bool, deadline_ns: i64 = -1) {
 }
 
 fn refilter(e: Editor&, paste: bool = false) {
-    e.picker_accept = -1;
-    if e.dynamic_symbols && e.picker == "service" {
+    e.picker_accept = Accept.Wait;
+    if e.dynamic_symbols && e.picker == Picker.Service {
         var name: u8[>..] = [];
-        pick::service_query(e.title,e.query,name);
+        pick::service_query(e.table,e.query,name);
         if e.picker_pattern != name {
             e.picker_pattern.clear();
             e.picker_pattern.append(name);
             svc::workspace_query(name,paste);
         }
     }
-    if e.picker == "global_search" {
+    if e.picker == Picker.Search {
         var pattern: u8[>..] = [];
         var path: u8[>..] = [];
         let _ = pick::global_query(e.query,pattern,path,e.picker_pos);
@@ -200,7 +198,7 @@ fn refilter(e: Editor&, paste: bool = false) {
 // changes the parsed fields.
 fn query_edited(e: Editor&, paste: bool = false) {
     var fields: u8[>..] = [];
-    pick::query_fields(e.title,e.query,fields);
+    pick::query_fields(e.table,e.query,fields);
     if fields == e.picker_fields { return; }
     e.picker_fields.clear();
     e.picker_fields.append(fields);
@@ -219,7 +217,7 @@ fn file_rows(e: Editor&, deadline: i64) -> bool {
             // Directory entries are a single styled span. The explorer's
             // plain file names split into lines, with the first one visible.
             let line = find(name,"\n");
-            if line >= 0 && e.picker == "file_explorer" && !ends_with(name,"/") {
+            if line >= 0 && e.picker == Picker.Explorer && !ends_with(name,"/") {
                 var decoded: u8[>..] = [];
                 encoding::append_lossy(name[..line],decoded);
                 e.choices[label+decoded.len] = '\r';
@@ -250,7 +248,7 @@ fn advance_picker(e: Editor&, drain: bool) -> bool {
     let now = clock_ns();
     if !drain && now < e.picker_due { return false; }
     let deadline = if drain { 0 } else { now+4000000 };
-    if pick::filter_pending() && e.picker == "global_search" {
+    if pick::filter_pending() && e.picker == Picker.Search {
         let previous = e.choices.len;
         refresh_search_source(e,scan);
         if e.choices.len != previous {
@@ -271,9 +269,9 @@ fn advance_picker(e: Editor&, drain: bool) -> bool {
         e.picker_refresh = now+50000000;
         if !drain { return true; }
     }
-    if e.picker == "file_picker" || e.picker == "file_explorer" {
+    if lists_files(e) {
         e.picker_busy = file_rows(e,if drain { -1 } else { now+4000000 });
-    } else if e.picker == "global_search" {
+    } else if e.picker == Picker.Search {
         if e.picker_due >= 0 && !start_scan(e) { e.picker_busy = false; return true; }
         e.picker_due = -1;
         e.picker_busy = scan_files(e,deadline);
@@ -306,7 +304,7 @@ fn picker_file(e: const Editor&, index: i64, out: u8[>..]&) {
         let c = e.targets[index];
         if c.doc >= 0 { out.append(e.docs[c.doc].path); }
         else { out.append(e.choice_data[c.a..c.b]); }
-    } else if e.picker == "file_picker" || e.picker == "file_explorer" {
+    } else if lists_files(e) {
         let original = raw_path(e,index);
         if original.len > 0 { path::join(e.picker_root,original,out); return; }
         // The visible rank is usually near the beginning, even if a
@@ -343,7 +341,7 @@ fn preview_path(e: const Editor&, out: u8[>..]&) {
     let id = picker_preview_doc(e);
     if id >= 0 { out.append(e.docs[id].path); }
     else if e.preview.len > 0 && e.preview_index >= 0 {
-        if e.picker == "service" { let _,_ = svc::picker_target(e.preview_index,out); }
+        if e.picker == Picker.Service { let _,_ = svc::picker_target(e.preview_index,out); }
         else { picker_file(e,e.preview_index,out); }
     }
 }
@@ -370,12 +368,12 @@ fn picker_preview(e: Editor&) {
     e.preview_index = -1;
     e.preview_doc = -1;
     e.preview_revision = -1;
-    if index < 0 || e.picker == "command_palette" || !e.picker_preview { pick::cancel_preview(); return; }
+    if index < 0 || e.picker == Picker.Commands || !e.picker_preview { pick::cancel_preview(); return; }
     e.preview_index = index;
     var file: u8[>..] = [];
     picker_file(e,index,file);
     var id = -1;
-    if e.picker == "service" {
+    if e.picker == Picker.Service {
         if !e.service_preview { pick::cancel_preview(); return; }
         let row,last = svc::picker_target(index,file);
         if row < 0 { pick::cancel_preview(); return; }
@@ -396,7 +394,7 @@ fn picker_preview(e: Editor&) {
         if !e.docs[id].active { return; }
         e.preview_doc = id;
         e.preview_revision = e.docs[id].revision;
-        if e.picker == "buffer_picker" {
+        if e.picker == Picker.Buffers {
             e.preview_line = buffer_line(e,id);
             e.preview_last_line = e.preview_line;
         }
@@ -409,21 +407,24 @@ fn picker_preview(e: Editor&) {
     else { var short: u8[>..] = []; e.preview_name.append(path::display(file,e.cwd,short)); }
 }
 
-fn file_picker(e: Editor&, directory: const u8[:], explorer: bool) {
+fn file_picker(e: Editor&, directory: const u8[:], picker: Picker = Picker.Files) {
     var root: u8[>..] = [];
     if !path::canonicalize(directory,root) { fail(e,"Invalid directory"); return; }
-    var err: u8[>..] = [];
-    picker_begin(e,if explorer { "file_explorer" } else { "file_picker" },if explorer { "Explorer" } else { "Files" });
-    format(e.title,"  ",root);
+    picker_begin(e,picker,pick::Table.Files);
     e.picker_root.append(root);
-    if !walk::begin_files(root,e.config,err,false,explorer) { e.picker.clear(); fail(e,err); return; }
+    var err: u8[>..] = [];
+    if !walk::begin_files(root,e.config,err,false,picker == Picker.Explorer) {
+        e.picker = Picker.None;
+        fail(e,err);
+        return;
+    }
     e.picker_busy = true;
     let _ = advance_picker(e,e.headless);
 }
 
 // Helix compares paths without normalizing them. The rows of a picker on a
 // relative directory therefore never show the text of an open document.
-fn queue_directory(e: Editor&, directory: const u8[:], split: i64, relative: bool) {
+fn queue_directory(e: Editor&, directory: const u8[:], split: tui::Split, relative: bool) {
     let absolute = !relative && starts_with(directory,"/") &&
                    find(directory,"/../") < 0 && !ends_with(directory,"/..");
     e.pending_directories.push(0);
@@ -433,13 +434,13 @@ fn queue_directory(e: Editor&, directory: const u8[:], split: i64, relative: boo
 }
 
 fn next_directory(e: Editor&) {
-    while e.picker.len == 0 && e.pending_directories.len > 0 {
+    while !picking(e) && e.pending_directories.len > 0 {
         let start = path::last_separator(e.pending_directories,0);
         var directory: u8[>..] = [];
         let unmatched = e.pending_directories[start+1] == '~';
         directory.append(e.pending_directories[start+2..]);
         e.pending_directories.pop_n(e.pending_directories.len-start);
-        file_picker(e,directory,false);
+        file_picker(e,directory);
         e.picker_default = e.directory_split;
         e.picker_unmatched = unmatched;
     }
@@ -485,7 +486,7 @@ fn picker_lines(out: u8[>..]&, text: const u8[:], first: bool&) {
 }
 
 fn picker_buffers(e: Editor&) {
-    picker_begin(e,"buffer_picker","Buffers");
+    picker_begin(e,Picker.Buffers,pick::Table.Buffers);
     var items: BufferItem[>..] = [];
     for d,i in e.docs {
         if d.active { items.push(BufferItem { id:i, accessed:d.last_access }); }
@@ -624,7 +625,7 @@ fn refresh_picker_jump(e: Editor&, index: i64) {
 // or a pane closed while the picker is retained for last_picker.
 fn picker_jumps(e: Editor&) {
     checkpoint(e);
-    picker_begin(e,"jumplist_picker","Jumps");
+    picker_begin(e,Picker.Jumps,pick::Table.Jumps);
     var current: bool[>..] = [];
     for node,view in e.tree.nodes {
         if !node.view || view >= e.jumps.len { continue; }
@@ -657,72 +658,85 @@ fn picker_jumps(e: Editor&) {
     refilter(e);
 }
 
-fn picker_command(e: Editor&, cmd: const u8[:]) -> bool {
-    if cmd == "command_palette" {
-        picker_begin(e,cmd,"Commands");
-        pick::command_rows(mode_name(e.mode),e.config,e.choices);
-        refilter(e);
-    } else if starts_with(cmd,"file_picker") || starts_with(cmd,"file_explorer") {
-        var root: u8[>..] = [];
-        let explorer = starts_with(cmd,"file_explorer");
-        if ends_with(cmd,"_buffer_directory") {
-            if e.docs[e.doc].path.len > 0 { root.append(path::parent(e.docs[e.doc].path)); }
-            else {
-                if !path::directory(e.cwd) {
-                    fail(e,"Current buffer has no parent and current working directory does not exist");
-                    return true;
-                }
-                fail(e,if explorer { "Current buffer has no parent, opening file explorer in current working directory" }
-                       else { "Current buffer has no parent, opening file picker in current working directory" });
-                root.append(e.cwd);
+// The directory that a file picker starts in, or the reason that it cannot.
+fn picker_directory(e: Editor&, root: keys::Root, picker: Picker) -> const u8[:], bool {
+    match root {
+        Workspace => {
+            if path::directory(e.root) { return e.root[..],true; }
+            fail(e,"Workspace directory does not exist");
+        },
+        WorkingDirectory => {
+            if path::directory(e.cwd) { return e.cwd[..],true; }
+            fail(e,"Current working directory does not exist");
+        },
+        Buffer => {
+            let file = e.docs[e.doc].path[..];
+            if file.len > 0 { return path::parent(file),true; }
+            if path::directory(e.cwd) {
+                fail(e,if picker == Picker.Explorer {
+                    "Current buffer has no parent, opening file explorer in current working directory"
+                } else { "Current buffer has no parent, opening file picker in current working directory" });
+                return e.cwd[..],true;
             }
-        } else if ends_with(cmd,"current_directory") {
-            if !path::directory(e.cwd) { fail(e,"Current working directory does not exist"); return true; }
-            root.append(e.cwd);
-        } else {
-            if !path::directory(e.root) { fail(e,"Workspace directory does not exist"); return true; }
-            root.append(e.root);
-        }
-        file_picker(e,root,explorer);
-    } else if cmd == "global_search" {
-        picker_begin(e,cmd,"Search");
-        e.picker_reg = selected_register(e,'/');
-        e.registers.last_search = e.picker_reg;
-        e.picker_root.append(e.cwd);
-    } else if cmd == "buffer_picker" { picker_buffers(e); }
-    else if cmd == "jumplist_picker" { picker_jumps(e); }
-    else if cmd == "last_picker" {
-        if e.last_picker.len == 0 || (e.last_picker == "service" && !svc::reopen_menu()) {
-            fail(e,"no last picker");
-            return true;
-        }
-        e.picker.clear();
-        e.picker.append(e.last_picker);
-        e.title.clear();
-        e.title.append(e.last_title);
-        measure_page(e);
-        e.preview_index = -1;
-        if e.picker_published < e.choices.len { publish_rows(e,true); }
-    } else { return false; }
-    return true;
+            fail(e,"Current buffer has no parent and current working directory does not exist");
+        },
+    }
+    return "",false;
+}
+
+fn pick_file(e: Editor&, root: keys::Root, picker: Picker) {
+    let directory,ok = picker_directory(e,root,picker);
+    if ok { file_picker(e,directory,picker); }
+}
+
+fn open_picker(e: Editor&, picker: keys::Picker) {
+    match picker {
+        Files p => { pick_file(e,p.root,Picker.Files); },
+        Explorer p => { pick_file(e,p.root,Picker.Explorer); },
+        Search => {
+            picker_begin(e,Picker.Search,pick::Table.Search);
+            e.picker_reg = selected_register(e,'/');
+            e.registers.last_search = e.picker_reg;
+            e.picker_root.append(e.cwd);
+        },
+        Buffers => { picker_buffers(e); },
+        Jumps => { picker_jumps(e); },
+        Commands => {
+            picker_begin(e,Picker.Commands,pick::Table.Palette);
+            pick::command_rows(e.mode,e.config,e.choices);
+            refilter(e);
+        },
+        Last => { reopen_picker(e); },
+    }
+}
+
+fn reopen_picker(e: Editor&) {
+    if e.last_picker == Picker.None || (e.last_picker == Picker.Service && !svc::reopen_menu()) {
+        fail(e,"no last picker");
+        return;
+    }
+    e.picker = e.last_picker;
+    e.table = e.last_table;
+    measure_page(e);
+    e.preview_index = -1;
+    if e.picker_published < e.choices.len { publish_rows(e,true); }
 }
 
 fn hide_picker(e: Editor&) {
     let dialog = e.service_dialog;
     e.service_dialog = false;
-    e.last_picker.clear();
+    e.last_picker = Picker.None;
     if !scan_waits() { cancel_scan(); }
     pick::cancel_preview();
     pick::cancel_filter();
     e.picker_busy = false;
-    e.picker_accept = -1;
-    e.last_title.clear();
+    e.picker_accept = Accept.Wait;
     if !dialog && e.picker_total <= 1000000 {
-        if e.picker == "service" { svc::keep_menu(); }
-        e.last_picker.append(e.picker);
-        e.last_title.append(e.title);
+        if e.picker == Picker.Service { svc::keep_menu(); }
+        e.last_picker = e.picker;
+        e.last_table = e.table;
     }
-    e.picker.clear();
+    e.picker = Picker.None;
     e.preview_index = -1;
     e.preview_doc = -1;
     e.preview_revision = -1;
@@ -730,84 +744,117 @@ fn hide_picker(e: Editor&) {
     e.preview_name.clear();
 }
 
-fn has_picker_history(e: const Editor&) -> bool {
-    e.picker == "global_search" || (e.picker == "service" && e.title == "Syntax workspace symbols")
+fn dismiss_picker(e: Editor&) {
+    if e.picker == Picker.Service { request(e,Request.Dismiss); }
+    hide_picker(e);
 }
 
-fn accept_choice(e: Editor&, split: i64, action: u8[>..]&) {
-    let index = picker_index(e);
-    if split == 0 && has_picker_history(e) {
-        var err: u8[>..] = [];
-        if !reg::push(e.registers,e.picker_reg,e.picker_pattern,err) { fail(e,err); }
-    }
-    if index < 0 {
-        if split != 3 {
-            if e.picker == "service" { request(e,"dismiss",""); }
-            hide_picker(e);
-        }
+fn has_picker_history(e: const Editor&) -> bool {
+    e.picker == Picker.Search || (e.picker == Picker.Service && e.table == pick::Table.SyntaxWorkspaceSymbols)
+}
+
+fn open_row(e: Editor&, index: i64, layout: tui::Split) {
+    let row = e.targets[index];
+    if row.doc >= 0 {
+        switch(e,row.doc,layout);
+        if row.jump < 0 { return; }
+        e.ranges.clear();
+        refresh_picker_jump(e,index);
+        for saved in e.picker_ranges[row.a..row.b] { e.ranges.push(saved.bytes); }
+        e.primary = row.jump;
+        normalize(e);
+        let opts = display_options(e.config,e.docs[e.doc]);
+        var line = SearchLine {};
+        center_search_hit(e,opts,line);
+        e.follow = false;
         return;
     }
-    let layout = if split == 3 || split == 0 { e.picker_default } else { split };
     var file: u8[>..] = [];
     var reason: u8[>..] = [];
     picker_file(e,index,file);
-    if e.picker == "file_explorer" && ends_with(file,"/") { file_picker(e,file,true); return; }
-    if e.picker == "command_palette" {
+    if !open_path(e,file,layout,reason) {
+        if reason.len == 0 { return; }
+        var msg: u8[>..] = [];
+        format(msg,"Failed to open file '",file,"': ",reason);
+        fail(e,msg);
+        return;
+    }
+    let rev = e.docs[e.doc].revision;
+    if row.row >= hx::line_count(active_text(e),rev) {
+        fail(e,"The line you jumped to does not exist anymore because the file has changed.");
+        return;
+    }
+    let start = hx::line_pos(active_text(e),row.row,rev);
+    let end = hx::line_pos(active_text(e),row.last_row+1,rev);
+    select(e,hx::range(start,end));
+    center_jump(e);
+}
+
+// The palette only fills in the command, which runs once its key is done.
+fn choose_command(index: i64, chosen: keys::Bound&) {
+    if index < keys::COMMANDS.len {
+        chosen.steps.push(keys::Step.Command { keys::COMMANDS[index].command });
+        return;
+    }
+    chosen.text.append(keys::TYPABLE[index-keys::COMMANDS.len].name);
+    chosen.steps.push(keys::Step.Typed { first: 0, end: chosen.text.len });
+}
+
+fn accept_choice(e: Editor&, accept: Accept, chosen: keys::Bound&) {
+    let index = picker_index(e);
+    if accept == Accept.Here && has_picker_history(e) {
+        var err: u8[>..] = [];
+        if !reg::push(e.registers,e.picker_reg,e.picker_pattern,err) { fail(e,err); }
+    }
+    let stays = accept == Accept.Background;
+    if index < 0 {
+        if !stays { dismiss_picker(e); }
+        return;
+    }
+    let layout = match accept { Split a => a.split, _ => e.picker_default };
+    if e.picker == Picker.Commands {
         e.count = e.picker_count;
         e.register = e.picker_reg;
-        if index < keys::COMMANDS.len { action.append(keys::COMMANDS[index].name); }
-        else { format(action,":",keys::TYPABLE[index-keys::COMMANDS.len].name); }
-    } else if e.picker == "service" {
-        var value: u8[>..] = [];
-        format(value,index);
+        choose_command(index,chosen);
+    } else if e.picker == Picker.Service {
         e.picker_split = layout;
-        request(e,"accept",value);
+        request(e,Request.Accept { item: index });
     } else if index < e.targets.len {
-        let row = e.targets[index];
-        if row.doc >= 0 {
-            if !e.docs[row.doc].active { fail(e,"Buffer was closed"); return; }
-            switch(e,row.doc,layout);
-            if row.jump >= 0 {
-                e.ranges.clear();
-                refresh_picker_jump(e,index);
-                for saved in e.picker_ranges[row.a..row.b] { e.ranges.push(saved.bytes); }
-                e.primary = row.jump;
-                normalize(e);
-                let opts = display_options(e.config,e.docs[e.doc]);
-                var line = SearchLine {};
-                center_search_hit(e,opts,line);
-                e.follow = false;
-            }
-        } else if open_path(e,file,layout,reason) {
-            let rev = e.docs[e.doc].revision;
-            if row.row >= hx::line_count(active_text(e),rev) {
-                fail(e,"The line you jumped to does not exist anymore because the file has changed.");
-            } else {
-                let start = hx::line_pos(active_text(e),row.row,rev);
-                let end = hx::line_pos(active_text(e),row.last_row+1,rev);
-                select(e,hx::range(start,end));
-                center_jump(e);
-            }
-        } else if reason.len > 0 {
+        let doc = e.targets[index].doc;
+        if doc >= 0 && !e.docs[doc].active { fail(e,"Buffer was closed"); return; }
+        open_row(e,index,layout);
+    } else {
+        var file: u8[>..] = [];
+        var reason: u8[>..] = [];
+        picker_file(e,index,file);
+        if e.picker == Picker.Explorer && ends_with(file,"/") { file_picker(e,file,Picker.Explorer); return; }
+        if file.len > 0 && !open_path(e,file,layout,reason) && reason.len > 0 {
             var msg: u8[>..] = [];
-            format(msg,"Failed to open file '",file,"': ",reason);
+            format(msg,"unable to open \"",file,"\"");
             fail(e,msg);
         }
-    } else if file.len > 0 && !open_path(e,file,layout,reason) && reason.len > 0 {
-        var msg: u8[>..] = [];
-        format(msg,"unable to open \"",file,"\"");
-        fail(e,msg);
     }
-    if split != 3 { hide_picker(e); }
+    if !stays { hide_picker(e); }
+}
+
+// How long the terminal can wait for input. A search that other processes
+// do wakes it up, and its first rows wait until the next refresh.
+fn picker_timeout(e: const Editor&, timeout: i64) -> i64 {
+    if !e.picker_busy { return timeout; }
+    let waiting = waits_for_leader(e);
+    if waiting && e.picker_published == e.choices.len { return timeout; }
+    let due = if waiting { e.picker_refresh } else { e.picker_due };
+    clamp((due-clock_ns()+999999)/1000000,0,timeout)
 }
 
 fn picker_tick(e: Editor&) -> bool {
     if !advance_picker(e,false) { return false; }
-    if e.picker_accept >= 0 && (!e.picker_busy || e.candidates.len > 0) {
-        let action = e.picker_accept;
-        e.picker_accept = -1;
-        var unused: u8[>..] = [];
-        accept_choice(e,action,unused);
+    if e.picker_accept != Accept.Wait && (!e.picker_busy || e.candidates.len > 0) {
+        let accept = e.picker_accept;
+        e.picker_accept = Accept.Wait;
+        // The palette has all of its rows from the start.
+        var unused = keys::Bound {};
+        accept_choice(e,accept,unused);
         next_directory(e);
     }
     return true;
@@ -828,59 +875,102 @@ fn picker_history(e: Editor&) -> bool {
     return true;
 }
 
-fn picker_key(e: Editor&, key: const u8[:], action: u8[>..]&) {
-    if key == "esc" || key == "C-c" {
-        if e.picker == "service" { request(e,"dismiss",""); }
-        hide_picker(e);
-        return;
+enum PickerAction {
+    Close,
+    Ignore,
+    Accept { accept: Accept },
+    Next,
+    Previous,
+    PageDown,
+    PageUp,
+    First,
+    Last,
+    TogglePreview,
+    InsertRegister,
+}
+
+struct PickerKey { key: const u8[:], action: PickerAction }
+
+let PICKER_KEYS: PickerKey[21] = [
+    PickerKey { "esc", PickerAction.Close },
+    PickerKey { "C-c", PickerAction.Close },
+    PickerKey { "C-q", PickerAction.Ignore },
+    PickerKey { "ret", PickerAction.Accept { Accept.Here } },
+    PickerKey { "C-s", PickerAction.Accept { Accept.Split { tui::Split.Horizontal } } },
+    PickerKey { "C-v", PickerAction.Accept { Accept.Split { tui::Split.Vertical } } },
+    PickerKey { "A-ret", PickerAction.Accept { Accept.Background } },
+    PickerKey { "down", PickerAction.Next },
+    PickerKey { "C-n", PickerAction.Next },
+    PickerKey { "tab", PickerAction.Next },
+    PickerKey { "up", PickerAction.Previous },
+    PickerKey { "C-p", PickerAction.Previous },
+    PickerKey { "S-tab", PickerAction.Previous },
+    PickerKey { "pagedown", PickerAction.PageDown },
+    PickerKey { "C-d", PickerAction.PageDown },
+    PickerKey { "pageup", PickerAction.PageUp },
+    PickerKey { "C-u", PickerAction.PageUp },
+    PickerKey { "home", PickerAction.First },
+    PickerKey { "end", PickerAction.Last },
+    PickerKey { "C-t", PickerAction.TogglePreview },
+    PickerKey { "C-r", PickerAction.InsertRegister },
+];
+
+// Returns a chosen command of the palette in `chosen`.
+fn picker_key(e: Editor&, key: const u8[:], chosen: keys::Bound&) {
+    for bound in PICKER_KEYS {
+        if bound.key == key { picker_action(e,bound.action,chosen); return; }
     }
-    if key == "C-q" { return; }
-    if key == "C-r" { e.picker_register = true; return; }
-    let enter = key == "ret";
-    if enter && picker_history(e) { return; }
-    let accept = enter || key == "A-ret" || key == "C-s" || key == "C-v";
-    let move = key == "down" || key == "up" || key == "C-n" || key == "C-p" || key == "tab" ||
-               key == "S-tab" || key == "end" || key == "home" || key == "pageup" || key == "pagedown" ||
-               key == "C-u" || key == "C-d";
-    if (e.headless || e.replaying.len > 0) && (accept || move) { let _ = advance_picker(e,true); }
-    let count = e.candidates.len;
-    if accept {
-        let layout = if key == "C-v" { 1 } else if key == "C-s" { 2 } else if key == "A-ret" { 3 } else { 0 };
-        if count == 0 && e.picker_busy {
-            e.picker_accept = layout;
-            if e.picker_due >= 0 { e.picker_due = 0; }
-            let _ = picker_tick(e);
+    edit_query(e,key);
+}
+
+fn picker_action(e: Editor&, action: PickerAction, chosen: keys::Bound&) {
+    match action {
+        Close => { dismiss_picker(e); return; },
+        Ignore => { return; },
+        InsertRegister => { e.picker_register = true; return; },
+        TogglePreview => {
+            e.picker_preview = !e.picker_preview;
+            if !e.picker_preview { pick::cancel_preview(); }
+            e.preview_index = -1;
             return;
-        }
-        accept_choice(e,layout,action);
-    } else if key == "C-t" {
-        e.picker_preview = !e.picker_preview;
-        if !e.picker_preview { pick::cancel_preview(); }
-        e.preview_index = -1;
-    } else if key == "down" || key == "C-n" || key == "tab" {
-        if count > 0 { e.choice = (e.choice+1)%count; }
-    } else if key == "up" || key == "C-p" || key == "S-tab" {
-        if count > 0 { e.choice = (e.choice+count-1)%count; }
-    } else if key == "home" { e.choice = 0; }
-    else if key == "end" { e.choice = max(0,count-1); }
-    else if key == "pageup" || key == "C-u" {
-        if count > 0 { e.choice = max(0,e.choice+count-e.picker_page)%count; }
-    } else if key == "pagedown" || key == "C-d" {
-        if count > 0 { e.choice = (e.choice+e.picker_page)%count; }
-    } else {
-        // Cursor motion and empty deletions leave the selected row intact.
-        // line::edit only inserts or removes text, never overwrites it.
-        let previous = e.query.len;
-        if !line::edit(e.query,e.picker_pos,key,!e.picker_register) {
-            // Prompt::insert_char consumes the register handler only
-            // after picker actions and bound prompt movements have run.
-            let ch = keys::printable(key);
-            if !e.picker_register || ch < 0 { return; }
-            e.picker_register = false;
-            var values = reg::Values {};
-            read_register(e,ch,values,1);
-            line::replace(e.query,e.picker_pos,e.picker_pos,e.picker_pos,reg::get(values,0));
-        }
-        if e.query.len != previous { query_edited(e); }
+        },
+        Accept a => { if a.accept == Accept.Here && picker_history(e) { return; } },
+        Next, Previous, PageDown, PageUp, First, Last => {},
     }
+    // The other keys depend on the rows. Wait for them if nobody can watch.
+    if e.headless || e.replaying.len > 0 { let _ = advance_picker(e,true); }
+    let count = e.candidates.len;
+    match action {
+        Accept a => {
+            if count == 0 && e.picker_busy {
+                e.picker_accept = a.accept;
+                if e.picker_due >= 0 { e.picker_due = 0; }
+                let _ = picker_tick(e);
+            } else { accept_choice(e,a.accept,chosen); }
+        },
+        First => { e.choice = 0; },
+        Last => { e.choice = max(0,count-1); },
+        Next => { if count > 0 { e.choice = (e.choice+1)%count; } },
+        Previous => { if count > 0 { e.choice = (e.choice+count-1)%count; } },
+        PageDown => { if count > 0 { e.choice = (e.choice+e.picker_page)%count; } },
+        PageUp => { if count > 0 { e.choice = max(0,e.choice+count-e.picker_page)%count; } },
+        Close, Ignore, InsertRegister, TogglePreview => {},
+    }
+}
+
+// Cursor motion and empty deletions leave the selected row intact.
+// line::edit only inserts or removes text, never overwrites it.
+fn edit_query(e: Editor&, key: const u8[:]) {
+    let previous = e.query.len;
+    if !line::edit(e.query,e.picker_pos,key,!e.picker_register) {
+        // Prompt::insert_char consumes the register handler only
+        // after picker actions and bound prompt movements have run.
+        let ch = keys::printable(key);
+        if !e.picker_register || ch < 0 { return; }
+        e.picker_register = false;
+        var values = reg::Values {};
+        read_register(e,ch,values,1);
+        line::replace(e.query,e.picker_pos,e.picker_pos,e.picker_pos,reg::get(values,0));
+    }
+    if e.query.len != previous { query_edited(e); }
 }

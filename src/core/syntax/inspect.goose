@@ -7,7 +7,7 @@ import core.syntax;
 import core.syntax.node_range;
 import json;
 import core.syntax.layers;
-import core.syntax.layer_range;
+import core.syntax.layer_map;
 import core.syntax.tree_sitter;
 
 fn pretty_print_tree(nodes: const ts::Node[:], root: i64, out: u8[>..]&) {
@@ -24,9 +24,9 @@ fn pretty_print_tree(nodes: const ts::Node[:], root: i64, out: u8[>..]&) {
             if i > root {
                 out.push('\n');
                 for _ in stack.len { out.append("  "); }
-                if n.field.len > 0 { format(out,n.field,": "); }
+                if n.field.len > 0 { format(out, n.field, ": "); }
             }
-            format(out,"(",n.kind);
+            format(out, "(", n.kind);
         } else {
             if i > root || (i+1 < nodes.len && nodes[i+1].parent == root) { out.push(' '); }
             out.push('"');
@@ -46,18 +46,18 @@ fn pretty_print_tree(nodes: const ts::Node[:], root: i64, out: u8[>..]&) {
 
 fn get_scopes(language: const u8[:], text: const u8[:], pos: i64, revision: i64,
               out: u8[>..]&) {
-    let root = ts::Layer { language: syntax::language_id(language), start:0,end:text.len, .. };
+    let root = ts::Layer { language: syntax::language_id(language), start:0, end:text.len, .. };
     var nodes: ts::Node[>..] = [];
     out.push('[');
     // Indentation scopes come from the host syntax, including the raw
     // content node around an embedded language.
-    if ts::layer_branch(root,ts::no_ranges,text,nodes,pos,revision,1) {
+    if ts::layer_branch(root, ts::no_ranges, text, nodes, pos, revision, 1) {
         var path: i64[>..] = [];
-        var at = descendant(nodes,pos,pos);
+        var at = descendant(nodes, pos, pos);
         while at >= 0 { path.push(at); at = nodes[at].parent; }
         for i in path.len {
             if i > 0 { out.append(", "); }
-            json::format_string(out,nodes[path[path.len-1-i]].kind);
+            json::format_string(out, nodes[path[path.len-1-i]].kind);
         }
     }
     out.push(']');
@@ -65,28 +65,25 @@ fn get_scopes(language: const u8[:], text: const u8[:], pos: i64, revision: i64,
 
 fn syntax_languages(language: const u8[:], text: const u8[:], pos: i64, revision: i64,
                     out: u8[>..]&) -> bool {
-    var layers: ts::Layer[>..] = [];
-    var spans: ts::Span[>..] = [];
-    if !ts::layers(language,text,pos,min(text.len,pos+1),revision,layers,spans,true) { return false; }
+    map_layers(text, revision, syntax::language_id(language));
     var path: i64[>..] = [];
-    var i = layer_for_range(layers,spans,pos,pos);
-    while i >= 0 { path.push(i); i = layers[i].parent; }
+    var i = layer_at(text, pos, pos);
+    if i < 0 { return false; }
+    while i >= 0 { path.push(i); i = layer_map.layers[i].parent; }
     for j in path.len {
         if j > 0 { out.append(", "); }
-        out.append(syntax::language_name(layers[path[path.len-1-j]].language));
+        out.append(syntax::language_name(layer_map.layers[path[path.len-1-j]].language));
     }
     true
 }
 
 fn syntax_subtree(language: const u8[:], text: const u8[:], first: i64, past: i64,
                   revision: i64, out: u8[>..]&) -> bool {
-    var layers: ts::Layer[>..] = [];
-    var spans: ts::Span[>..] = [];
-    if !ts::layers(language,text,first,min(text.len,first+1),revision,layers,spans,true) { return false; }
-    var layer = layer_for_range(layers,spans,first,past);
+    map_layers(text, revision, syntax::language_id(language));
+    var layer = layer_at(text, first, past);
     var nodes: ts::Node[>..] = [];
     while layer >= 0 {
-        let item = layers[layer];
+        let item = layer_map.layers[layer];
         layer = item.parent;
         nodes.clear();
         // Keep host and injected syntax separate. On a large document only
@@ -94,14 +91,14 @@ fn syntax_subtree(language: const u8[:], text: const u8[:], first: i64, past: i6
         var a = item.start;
         var b = item.end;
         if b-a > 65536 {
-            if !ts::layer_branch(item,spans,text,nodes,first,revision,1) { continue; }
-            let root = descendant(nodes,first,past);
+            if !ts::layer_branch(item, layer_map.spans, text, nodes, first, revision, 1) { continue; }
+            let root = descendant(nodes, first, past);
             a = nodes[root].start;
             b = nodes[root].end;
             nodes.clear();
         }
-        if !ts::layer_nodes(item,spans,text,nodes,a,b,revision) { continue; }
-        pretty_print_tree(nodes,descendant(nodes,first,past),out);
+        if !ts::layer_nodes(item, layer_map.spans, text, nodes, a, b, revision) { continue; }
+        pretty_print_tree(nodes, descendant(nodes, first, past), out);
         return true;
     }
     false

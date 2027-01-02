@@ -672,8 +672,7 @@ fn move_source_row(text: const u8[:], r: hx::Range, delta: i64, extend: bool,
 // counts display rows within the top logical line.
 fn measure_viewport(text: const u8[:], vp: Viewport&, opts: const Options&, pane: Rect) {
     let count = hx::line_count(text,opts.revision);
-    let empty = text.len == 0 || text[text.len-1] == '\n';
-    vp.gutter = gutter_width(count,empty,pane.width,opts);
+    vp.gutter = gutter_width(count, last_line_empty(text, opts), pane.width, opts);
     vp.width = max(0,pane.width-vp.gutter);
     vp.height = max(0,pane.height-1);
     if has_annotations(vp,opts) { restore_anchor(text,vp,opts,view_annotations(vp).hints); }

@@ -94,7 +94,7 @@ fn collect_tags(language: const u8[:], text: const u8[:], out: Tag[>..]&) {
         while first < layer.end && !ts::cancelled() {
             let past = min(first + window, layer.end);
             matches.clear();
-            if !ts::layer_query(layer, spans, text, "tags", first, past, -1, matches) { break; }
+            if !ts::layer_query(layer, spans, text, ts::Kind.Tags, first, past, -1, matches) { break; }
             tag_range(matches, first, past, out);
             first = past;
         }

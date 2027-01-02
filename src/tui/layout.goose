@@ -16,7 +16,7 @@ fn preferred_size(c: Constraint, span: i64) -> i64 {
     match c {
         Length l => clamp(l.cells, 0, span),
         Percentage p => span * clamp(p.value, 0, 100) / 100,
-        Ratio r => span * clamp(r.numerator, 0, max(1,r.denominator)) / max(1,r.denominator),
+        Ratio r => span * clamp(r.numerator, 0, max(1, r.denominator)) / max(1, r.denominator),
         Min m => clamp(m.cells, 0, span),
         Max _ => 0,
     }
@@ -40,7 +40,7 @@ fn split_area(a: Rect, horizontal: bool, constraints: const Constraint[:], resul
         var extra = 0;
         match c {
             Min _ => { extra = amount; flex -= 1; },
-            Max m => { extra = min(amount, max(0,m.cells)); flex -= 1; },
+            Max m => { extra = min(amount, max(0, m.cells)); flex -= 1; },
             _ => {},
         }
         remaining -= extra;
@@ -49,8 +49,8 @@ fn split_area(a: Rect, horizontal: bool, constraints: const Constraint[:], resul
     var at = 0;
     for n, i in sizes {
         let size = if i + 1 == sizes.len { span - at } else { n };
-        result.push(if horizontal { rect(a.x + at,a.y,size,a.height) }
-            else { rect(a.x,a.y + at,a.width,size) });
+        result.push(if horizontal { rect(a.x + at, a.y, size, a.height) }
+            else { rect(a.x, a.y + at, a.width, size) });
         at += size;
     }
 }

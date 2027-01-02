@@ -28,7 +28,7 @@ fn receive_threads(body: json::WireNode?, context: i64) {
         else { select_thread(first); }
         return;
     }
-    svc::begin_menu("Threads");
+    svc::begin_menu(pick::Table.Threads);
     svc::result.preview = true;
     svc::result.empty_menu = thread == null;
     while thread {
@@ -162,7 +162,7 @@ fn stack_loaded(thread: i64) -> bool {
 fn frame_picker() {
     if !session().has_thread { svc::status("No thread is currently active", event::Severity.Error); return; }
     if !stack_loaded(session().thread) { svc::status("Stack frames are still loading."); return; }
-    svc::begin_menu("Stack frames");
+    svc::begin_menu(pick::Table.Frames);
     svc::result.preview = true;
     svc::result.empty_menu = session().frames.len == 0;
     let reason = thread_state(session().thread);
@@ -209,7 +209,7 @@ fn variable_popup() {
         }
     }
     // Helix opens a popup for a frame without scopes as well.
-    svc::show("Variables", if text.len > 0 { text[..] } else { " " });
+    svc::show(tui::PopupKind.Variables, if text.len > 0 { text[..] } else { " " });
 }
 
 fn fetch_variables(reference: u64, scope: i64) -> bool {

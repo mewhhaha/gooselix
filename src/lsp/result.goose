@@ -7,17 +7,25 @@ import stdx.path;
 import core.selection;
 import view.register;
 import event.lib;
+import lsp.command;
 import lsp.last_menu;
 import lsp.lib;
+import term.ui.picker.table;
+import tui.buffer;
+import view.tree;
+
+// A request for text, or for a typed command that result.prompt starts.
+enum Ask { Nothing, CommandLine, Value { command: Command } }
 
 struct Edit { start: i64, end: i64, a: i64, b: i64 }
 
 root struct Result {
     status: u8[>..] = [], clear_status: bool = false,
-    popup: u8[>..] = [], popup_title: u8[>..] = [], dismiss_signature: bool = false,
-    prompt: u8[>..] = [], prompt_kind: u8[>..] = [],
+    popup: u8[>..] = [], popup_kind: tui::PopupKind = tui::PopupKind.Hover, dismiss_signature: bool = false,
+    prompt: u8[>..] = [], ask: Ask = Ask.Nothing,
     yank_register: i64 = '+',
-    title: u8[>..] = [],
+    title: u8[>..] = [], // of a prompt
+    table: pick::Table = pick::Table.Menu,
     menu: u8[>..] = [], empty_menu: bool = false, dialog: bool = false,
     completion_row: i64 = -1, paged_completion: bool = false,
     dynamic_symbols: bool = false, refresh_menu: bool = false, preview: bool = false,
@@ -25,7 +33,7 @@ root struct Result {
     show_document: bool = false, take_focus: bool = false, external: bool = false,
     show_provider: i64 = 0, show_id: u8[>..] = [],
     // A negative row keeps the selection that the view already has.
-    row: i64 = 0, col: i64 = 0, split: i64 = 0, center: bool = false, stack_frame: bool = false,
+    row: i64 = 0, col: i64 = 0, split: tui::Split = tui::Split.Replace, center: bool = false, stack_frame: bool = false,
     completion: bool = false, error: bool = false, push_jump: bool = false, show_diagnostic: bool = false,
     edits: Edit[>..] = [],
     // A WorkspaceEdit and the server whose position encoding it uses.
@@ -51,10 +59,9 @@ fn clear_result() {
     result.status.clear();
     result.clear_status = false;
     result.popup.clear();
-    result.popup_title.clear();
     result.dismiss_signature = false;
     result.prompt.clear();
-    result.prompt_kind.clear();
+    result.ask = Ask.Nothing;
     result.yank_register = '+';
     diagnostic_yank.items.clear();
     diagnostic_yank.data.clear();
@@ -77,7 +84,7 @@ fn clear_result() {
     result.show_id.clear();
     result.row = 0;
     result.col = 0;
-    result.split = 0;
+    result.split = tui::Split.Replace;
     result.completion = false;
     result.error = false;
     result.push_jump = false;
@@ -107,7 +114,7 @@ fn menu_ready() -> bool { result.menu.len > 0 || result.paged_completion }
 
 fn busy() -> bool {
     result.path.len > 0 || result.url.len > 0 || has_workspace_edits() || result.selections.len > 0 ||
-    menu_ready() || result.empty_menu || result.popup.len > 0 || result.prompt.len > 0 || result.prompt_kind.len > 0 || diagnostic_yank.items.len > 0
+    menu_ready() || result.empty_menu || result.popup.len > 0 || result.ask != Ask.Nothing || diagnostic_yank.items.len > 0
 }
 
 fn status(message: const u8[:], severity: event::Severity = event::Severity.Info) {
@@ -132,10 +139,9 @@ fn select(r: hx::Range) {
 }
 
 // A completion menu and the signature popup can arrive together, so the
-// popup keeps its own title and replaces an earlier popup.
-fn show(title: const u8[:], content: const u8[:]) {
-    result.popup_title.clear();
-    result.popup_title.append(title);
+// popup keeps its own kind and replaces an earlier popup.
+fn show(kind: tui::PopupKind, content: const u8[:]) {
+    result.popup_kind = kind;
     result.popup.clear();
     result.popup.append(content);
     event::request_redraw(redraw);
@@ -240,13 +246,12 @@ fn dismiss() {
     menu.changed_files = false;
 }
 
-fn begin_menu(title: const u8[:], version: i64 = -1, completion: bool = false) {
+fn begin_menu(table: pick::Table, version: i64 = -1, completion: bool = false) {
     if picker_open && !completion { copy_menu(spare_menu,menu); }
     dismiss();
     menu.revision += 1;
     menu.version = version;
-    result.title.clear();
-    result.title.append(title);
+    result.table = table;
     result.menu.clear();
     result.completion_row = -1;
     result.paged_completion = false;

@@ -232,7 +232,7 @@ fn show_rows(r: rpc::Request, projected: const ProjectedRows&) {
     let workspace = r.method == req::WorkspaceSymbolRequest;
     let symbols = workspace || r.method == req::DocumentSymbolRequest;
     if symbols { begin_symbols(workspace, workspace && r.context != 0); }
-    else { begin_menu("Locations", buffer.version); }
+    else { begin_menu(pick::Table.Locations, buffer.version); }
     if projected.overflow { status("Language server results exceed memory limit", event::Severity.Error); }
     else if !projected.malformed { append_rows(projected.items, projected.paths, projected.labels); }
     if symbols { finish_symbols(); }

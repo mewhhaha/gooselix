@@ -1,6 +1,7 @@
 // Port of helix-view/src/graphics.rs. All coordinates are terminal cells.
 // Rectangles are half-open. An empty intersection is a valid drawing area.
 namespace tui;
+import stdx.named;
 import std;
 import loader.toml;
 import binary;
@@ -83,7 +84,7 @@ fn nibble(b: u8) -> i64 {
     -1
 }
 
-fn from_hex(s: const u8[:]) -> i64 {
+fn from_hex(s: const u8[:]) -> i32 {
     if (s.len != 4 && s.len != 7) || s[0] != '#' { return INHERIT; }
     var color = 0;
     for i in 1..s.len {
@@ -91,7 +92,7 @@ fn from_hex(s: const u8[:]) -> i64 {
         if n < 0 { return INHERIT; }
         color = if s.len == 4 { color * 256 + n * 17 } else { color * 16 + n };
     }
-    color
+    color as i32
 }
 
 let BOLD = 1;
@@ -106,12 +107,12 @@ let CROSSED_OUT = 256;
 // Underline style is encoded as its SGR 4:n variant. Like colors, omission
 // and explicit removal have distinct meanings.
 struct Style {
-    fg: i64 = INHERIT,
-    bg: i64 = INHERIT,
-    underline_color: i64 = INHERIT,
-    underline: i64 = -1,
-    add: i64 = 0,
-    sub: i64 = 0,
+    fg: i32 = INHERIT,
+    bg: i32 = INHERIT,
+    underline_color: i32 = INHERIT,
+    underline: i32 = -1,
+    add: i16 = 0,
+    sub: i16 = 0,
 }
 
 fn patch(base: Style, overlay: Style) -> Style {
@@ -129,17 +130,7 @@ fn base_style() -> Style {
     Style { fg: RESET, bg: RESET, underline_color: RESET, underline: 0, .. }
 }
 
-let BLOCK = 2;
-let UNDERLINE = 4;
-let BAR = 6;
-let NO_CURSOR = 0;
-
-fn cursor_kind(value: const u8[:]) -> i64 {
-    if value == "bar" { return BAR; }
-    if value == "underline" { return UNDERLINE; }
-    if value == "hidden" { return NO_CURSOR; }
-    BLOCK
-}
+enum CursorShape { Hidden, Block, Underline, Bar }
 
 // Per-view checkpoints are valid only for a particular document revision.
 // A negative revision opts out when the caller has no stable version ID.
@@ -224,17 +215,43 @@ struct Viewport {
     anchor: WrapAnchor = WrapAnchor {},
 }
 
-// Encoded element lists keep per-view options small and allocation-free.
-// The names are the statusline keys from helix-view/src/editor.rs.
-let STATUS_ELEMENTS: const u8[:][24] = [
-    "mode","spinner","file-base-name","file-name","file-absolute-path",
-    "file-modification-indicator","read-only-indicator","file-encoding","file-line-ending",
-    "file-indent-style","file-type","diagnostics","workspace-diagnostics","selections",
-    "primary-selection-length","position","separator","position-percentage","total-line-numbers",
-    "spacer","version-control","register","current-working-directory","code-action-hint",
+enum StatusElement {
+    Mode, Spinner, FileBaseName, FileName, FileAbsolutePath, FileModificationIndicator,
+    ReadOnlyIndicator, FileEncoding, FileLineEnding, FileIndentStyle, FileType, Diagnostics,
+    WorkspaceDiagnostics, Selections, PrimarySelectionLength, Position, Separator,
+    PositionPercentage, TotalLineNumbers, Spacer, VersionControl, Register,
+    CurrentWorkingDirectory, CodeActionHint,
+}
+
+// Lists of elements are kept as places in these tables, one byte each, so
+// that the options of a view stay small and need no allocation.
+let STATUS_ELEMENTS: Named<StatusElement>[24] = [
+    Named { "mode", StatusElement.Mode },
+    Named { "spinner", StatusElement.Spinner },
+    Named { "file-base-name", StatusElement.FileBaseName },
+    Named { "file-name", StatusElement.FileName },
+    Named { "file-absolute-path", StatusElement.FileAbsolutePath },
+    Named { "file-modification-indicator", StatusElement.FileModificationIndicator },
+    Named { "read-only-indicator", StatusElement.ReadOnlyIndicator },
+    Named { "file-encoding", StatusElement.FileEncoding },
+    Named { "file-line-ending", StatusElement.FileLineEnding },
+    Named { "file-indent-style", StatusElement.FileIndentStyle },
+    Named { "file-type", StatusElement.FileType },
+    Named { "diagnostics", StatusElement.Diagnostics },
+    Named { "workspace-diagnostics", StatusElement.WorkspaceDiagnostics },
+    Named { "selections", StatusElement.Selections },
+    Named { "primary-selection-length", StatusElement.PrimarySelectionLength },
+    Named { "position", StatusElement.Position },
+    Named { "separator", StatusElement.Separator },
+    Named { "position-percentage", StatusElement.PositionPercentage },
+    Named { "total-line-numbers", StatusElement.TotalLineNumbers },
+    Named { "spacer", StatusElement.Spacer },
+    Named { "version-control", StatusElement.VersionControl },
+    Named { "register", StatusElement.Register },
+    Named { "current-working-directory", StatusElement.CurrentWorkingDirectory },
+    Named { "code-action-hint", StatusElement.CodeActionHint },
 ];
-let STATUS_CODE_ACTION_HINT: u8 = 23;
-let STATUS_SEVERITIES: const u8[:][4] = ["error","warning","info","hint"];
+let STATUS_SEVERITIES: Named<i64>[4] = [Named { "error", 0 }, Named { "warning", 1 }, Named { "info", 2 }, Named { "hint", 3 }];
 
 struct StatusConfig {
     left: u8[..64] = [0,1,3,6,5],
@@ -260,8 +277,12 @@ struct InlineDiagnostics {
     max_diagnostics: i64 = 10,
 }
 
-let GUTTER_NAMES: const u8[:][5] = ["diagnostics","spacer","line-numbers","diff","code-action-hint"];
-let GUTTER_CODE_ACTION_HINT: u8 = 4;
+enum Gutter { Diagnostics, Spacer, LineNumbers, Diff, CodeActionHint }
+let GUTTERS: Named<Gutter>[5] = [
+    Named { "diagnostics", Gutter.Diagnostics }, Named { "spacer", Gutter.Spacer },
+    Named { "line-numbers", Gutter.LineNumbers }, Named { "diff", Gutter.Diff },
+    Named { "code-action-hint", Gutter.CodeActionHint },
+];
 let WHITESPACE_NAMES: const u8[:][6] = ["space","nbsp","nnbsp","tab","newline","tabpad"];
 
 struct AdaptiveTheme {
@@ -276,14 +297,18 @@ const AUTO_LANGUAGE = -2;
 const GOOSE_LANGUAGE = -3;
 const PICKER_LANGUAGE = -4; // Highlight spans from a preview worker.
 
+enum KeyboardProtocol { Auto, Disabled, Enabled }
+enum PopupBorder { None, All, Popup, Menu }
+enum Bufferline { Never, Multiple, Always }
+
 struct Options {
     layout: Layout = Layout {},
     ruler_language: i64 = -1,
     true_color: bool = false,
     undercurl: bool = false,
-    kitty_keyboard_protocol: i64 = 0,
-    popup_border: i64 = 0,
-    bufferline: i64 = 0,
+    kitty_keyboard_protocol: KeyboardProtocol = KeyboardProtocol.Auto,
+    popup_border: PopupBorder = PopupBorder.None,
+    bufferline: Bufferline = Bufferline.Never,
     adaptive: AdaptiveTheme = AdaptiveTheme {},
     tab_width: i64 = 4,
     scrolloff: i64 = 5,
@@ -294,9 +319,9 @@ struct Options {
     cursorline: bool = false,
     cursorcolumn: bool = false,
     color_modes: bool = false,
-    cursor_normal: i64 = BLOCK,
-    cursor_insert: i64 = BLOCK,
-    cursor_select: i64 = BLOCK,
+    cursor_normal: CursorShape = CursorShape.Block,
+    cursor_insert: CursorShape = CursorShape.Block,
+    cursor_select: CursorShape = CursorShape.Block,
     cursor_smear: bool = false,
     cursor_identity: i64 = 0,
     diagnostic_view: i64 = -1,
@@ -339,203 +364,16 @@ struct Options {
     syntax: bool = true,
     language: i64 = AUTO_LANGUAGE,
     revision: i64 = -1,
+    // Bytes of the document after the text that is given with these options,
+    // and whether its last line is empty.
+    unseen: i64 = 0,
+    last_empty: bool = false,
     rainbow_brackets: bool = false,
     register: i64 = 0,
     follow_cursor: bool = true,
 }
 
-fn layout_option(v: Options&, data: u8[>..]&, name: const u8[:], op: const u8[:],
-                 value: const u8[:], out: u8[>..]&) -> bool {
-    if name == "soft-wrap.wrap-indicator" {
-        return layout_text(v.layout,data,LAYOUT_MARKER,v.wrap_indicator,op,value,out);
-    }
-    if name == "rulers" { return display_rulers(v,data,op,value,out); }
-    if name == "gutters" || name == "gutters.layout" {
-        if !status_list(v.layout,data,LAYOUT_GUTTERS,v.gutters,GUTTER_NAMES,op,value,out) { return false; }
-        if op == "set" { v.line_numbers = true; }
-        return true;
-    }
-    let c .= v.status;
-    if name == "statusline.left" { return status_list(v.layout,data,LAYOUT_LEFT,c.left,STATUS_ELEMENTS,op,value,out); }
-    if name == "statusline.center" { return status_list(v.layout,data,LAYOUT_CENTER,c.center,STATUS_ELEMENTS,op,value,out); }
-    if name == "statusline.right" { return status_list(v.layout,data,LAYOUT_RIGHT,c.right,STATUS_ELEMENTS,op,value,out); }
-    if name == "statusline.diagnostics" { return status_list(v.layout,data,LAYOUT_DIAGNOSTICS,c.diagnostics,STATUS_SEVERITIES,op,value,out); }
-    if name == "statusline.workspace-diagnostics" {
-        return status_list(v.layout,data,LAYOUT_WORKSPACE,c.workspace_diagnostics,STATUS_SEVERITIES,op,value,out);
-    }
-    if name == "statusline.separator" { return layout_text(v.layout,data,LAYOUT_SEPARATOR,c.separator,op,value,out); }
-    if name == "statusline.mode.normal" { return layout_text(v.layout,data,LAYOUT_NORMAL,c.normal,op,value,out); }
-    if name == "statusline.mode.insert" { return layout_text(v.layout,data,LAYOUT_INSERT,c.insert,op,value,out); }
-    if name == "statusline.mode.select" { return layout_text(v.layout,data,LAYOUT_SELECT,c.select,op,value,out); }
-    false
-}
-
-fn diagnostic_filter(dst: i64&, op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
-    let filters = ["disable","error","warning","info","hint"];
-    if op == "get" { out.append(filters[clamp(dst+0,0,4)]); return true; }
-    if op != "set" { return false; }
-    for filter,i in filters { if filter == value { dst = i; return true; } }
-    false
-}
-
-fn diagnostic_number(dst: i64&, op: const u8[:], value: const u8[:], out: u8[>..]&, limit: i64 = 65535) -> bool {
-    if op == "get" { format(out,dst); return true; }
-    let n,ok = parse_int(value);
-    if op != "set" || !ok || n < 0 || n > limit { return false; }
-    dst = n;
-    true
-}
-
-fn diagnostic_option(v: Options&, name: const u8[:], op: const u8[:],
-                     value: const u8[:], out: u8[>..]&) -> bool {
-    let d .= v.diagnostics;
-    if name == "end-of-line-diagnostics" { return diagnostic_filter(d.end_of_line,op,value,out); }
-    if !starts_with(name,"inline-diagnostics.") { return false; }
-    let key = name[19..];
-    if key == "cursor-line" { return diagnostic_filter(d.cursor_line,op,value,out); }
-    if key == "other-lines" { return diagnostic_filter(d.other_lines,op,value,out); }
-    if key == "min-diagnostic-width" { return diagnostic_number(d.min_diagnostic_width,op,value,out); }
-    if key == "prefix-len" { return diagnostic_number(d.prefix_len,op,value,out); }
-    if key == "max-wrap" { return diagnostic_number(d.max_wrap,op,value,out); }
-    if key == "max-diagnostics" { return diagnostic_number(d.max_diagnostics,op,value,out,2147483647); }
-    false
-}
-
-fn display_character(dst: u8[..16]&, op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
-    if op == "get" { out.append(dst); return true; }
-    // Whitespace and indent markers deserialize as a Rust char. A wide
-    // scalar is valid, while a cluster made of several scalars is not.
-    if op != "set" || value.len == 0 || value.len > 4 { return false; }
-    let ch, after = hx::decode_char(value,0);
-    if after != value.len || (ch == 0xfffd && after == 1) { return false; }
-    dst.clear();
-    dst.append(value);
-    true
-}
-
 fn show_whitespace(v: const Options&, index: i64) -> bool {
     let val = v.render_whitespace[index];
     if val < 0 { v.whitespace } else { val == 1 }
-}
-
-fn display_rulers(v: Options&, data: u8[>..]&, op: const u8[:],
-                  value: const u8[:], out: u8[>..]&) -> bool {
-    if op == "get" {
-        let bytes = layout_value(v.layout,data,LAYOUT_RULERS,bytes_of(v.rulers));
-        out.push('[');
-        for i in bytes.len/2 {
-            if i > 0 { out.append(", "); }
-            format(out,binary::u16le(bytes,2*i));
-        }
-        out.push(']');
-        return true;
-    }
-    if op != "set" { return false; }
-    var columns: u16[>..] = [];
-    if !ruler_values(value,columns) { return false; }
-    v.ruler = 0;
-    v.ruler_language = -1;
-    v.rulers.clear();
-    if columns.len <= v.rulers.cap {
-        v.rulers.append(columns);
-        replace_layout(v.layout,data,LAYOUT_RULERS,"");
-    } else { replace_layout(v.layout,data,LAYOUT_RULERS,bytes_of(columns)); }
-    true
-}
-
-fn display_whitespace(v: Options&, name: const u8[:], op: const u8[:],
-                      value: const u8[:], out: u8[>..]&) -> bool {
-    if name == "whitespace.render" || name == "whitespace.render.default" {
-        if op == "get" { out.append(if v.whitespace { "all" } else { "none" }); return true; }
-        if op == "toggle" { v.whitespace = !v.whitespace; }
-        else if op == "set" && starts_with(trim(value),"{") {
-            var settings: i64[5] = [-1;5];
-            var fallback = false;
-            for i in 6 {
-                let key = if i == 5 { "default" } else { WHITESPACE_NAMES[i] };
-                let raw = toml::field(value,key);
-                if raw.len == 0 { continue; }
-                var item: u8[>..] = [];
-                if !toml::decode(raw,item) || (item != "all" && item != "none") { return false; }
-                if i == 5 { fallback = item == "all"; }
-                else { settings[i] = if item == "all" { 1 } else { 0 }; }
-            }
-            v.whitespace = fallback;
-            v.render_whitespace = settings;
-            return true;
-        } else if op == "set" && (value == "all" || value == "none") { v.whitespace = value == "all"; }
-        else { return false; }
-        if name == "whitespace.render" { for &n in v.render_whitespace { n = -1; } }
-        return true;
-    }
-    if starts_with(name,"whitespace.characters.") {
-        for key,i in WHITESPACE_NAMES {
-            if key == name[22..] { return display_character(v.whitespace_characters[i],op,value,out); }
-        }
-    }
-    if starts_with(name,"whitespace.render.") {
-        for key,i in WHITESPACE_NAMES {
-            if key != name[18..] || i == 5 { continue; }
-            let show = show_whitespace(v,i);
-            if op == "get" { out.append(if show { "all" } else { "none" }); }
-            else if op == "toggle" { v.render_whitespace[i] = if show { 0 } else { 1 }; }
-            else if op == "set" && (value == "all" || value == "none") {
-                v.render_whitespace[i] = if value == "all" { 1 } else { 0 };
-            } else { return false; }
-            return true;
-        }
-    }
-    false
-}
-
-fn display_flag(dst: bool&, op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
-    if op == "get" { out.append(if dst { "true" } else { "false" }); }
-    else if op == "toggle" { dst = !dst; }
-    else if op == "set" && (value == "true" || value == "false") { dst = value == "true"; }
-    else { return false; }
-    true
-}
-
-let BUFFERLINES: const u8[:][3] = ["never","multiple","always"];
-let POPUP_BORDERS: const u8[:][4] = ["none","all","popup","menu"];
-let KEYBOARD_MODES: const u8[:][3] = ["auto","disabled","enabled"];
-
-fn display_option(v: Options&, name: const u8[:], op: const u8[:],
-                  value: const u8[:], out: u8[>..]&) -> bool {
-    if name == "true-color" { return display_flag(v.true_color,op,value,out); }
-    if name == "undercurl" { return display_flag(v.undercurl,op,value,out); }
-    if name == "bufferline" {
-        if op == "get" { out.append(BUFFERLINES[v.bufferline]); return true; }
-        if op == "set" {
-            for mode,i in BUFFERLINES {
-                if mode == value { v.bufferline = i; return true; }
-            }
-        }
-        return false;
-    }
-    if name == "popup-border" {
-        if op == "get" { out.append(POPUP_BORDERS[v.popup_border]); return true; }
-        if op == "set" {
-            for mode,i in POPUP_BORDERS {
-                if mode == value { v.popup_border = i; return true; }
-            }
-        }
-        return false;
-    }
-    if name == "kitty-keyboard-protocol" {
-        if op == "get" { out.append(KEYBOARD_MODES[v.kitty_keyboard_protocol]); return true; }
-        if op == "set" {
-            for mode,i in KEYBOARD_MODES {
-                if mode == value { v.kitty_keyboard_protocol = i; return true; }
-            }
-        }
-        return false;
-    }
-    if starts_with(name,"whitespace.") { return display_whitespace(v,name,op,value,out); }
-    if name == "indent-guides.character" { return display_character(v.indent_character,op,value,out); }
-    if name == "indent-guides.skip-levels" { return diagnostic_number(v.indent_skip_levels,op,value,out,255); }
-    if name == "soft-wrap.wrap-at-text-width" {
-        return display_flag(v.wrap_at_text_width,op,value,out);
-    }
-    false
 }

@@ -6,312 +6,272 @@ import stdx.string_list;
 import core.chars;
 import term.settings;
 import term.config.validation;
-import term.commands.setting_names;
-import loader.toml;
 import stdx.path;
+import stdx.named;
 import view.graphics;
+import view.settings;
+import view.setting_names;
 import view.clipboard;
-
-fn boolean(target: bool&, op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
-    if op == "get" { out.append(if target { "true" } else { "false" }); }
-    else if op == "toggle" { target = !target; }
-    else if value == "true" { target = true; }
-    else if value == "false" { target = false; }
-    else { return false; }
-    return true;
-}
-
-fn integer(target: i64&, op: const u8[:], value: const u8[:], out: u8[>..]&, lo: i64, hi: i64) -> bool {
-    if op == "get" { format(out,target); return true; }
-    let n,ok = parse_int(value);
-    if !ok || n < lo || n > hi { return false; }
-    target = n;
-    return true;
-}
 
 // Rust stores sizes and millisecond delays in unsigned 64-bit fields.
 // Preserve the exact value for serialization. No document can reach
 // 2^31 cells, and a timer must fit in the signed nanosecond clock even
 // after adding the current time. Clamp only the operational value.
+const MAX_SIZE: i64 = 2147483647;
 const MAX_DELAY_MS: i64 = 4611686018427;
 
-fn unsigned_option(large: editor::LargeNumber[>..]&, name: const u8[:], target: i64&,
-                   op: const u8[:], value: const u8[:], out: u8[>..]&, limit: i64 = 2147483647) -> bool {
+// A setting that can be null holds -1 then.
+fn unsigned(c: editor::Config&, setting: tui::Setting, target: i64&, access: tui::Access, value: const u8[:], out: u8[>..]&, limit: i64) -> bool {
+    let large .= c.large_numbers;
     var slot = -1;
-    for &entry, i in large { if entry.key == name { slot = i; break; } }
-    if op == "get" {
-        if slot >= 0 { format_uint(out,large[slot].number); }
-        else if target < 0 { out.append("null"); }
-        else { format(out,target); }
-        return true;
-    }
-    let missing = name == "file-picker.max-depth" && value == "null";
-    let n, ok = parse_uint(value);
-    if !missing && !ok { return false; }
-    if !missing && n > (limit as u64) {
-        if slot < 0 {
-            slot = large.len;
-            large.push(editor::LargeNumber { number:n, .. });
-            large[slot].key.append(name);
-        } else { large[slot].number = n; }
-        target = limit;
-    } else {
-        if slot >= 0 {
-            large[slot] = large[large.len-1];
-            large.pop_n(1);
-        }
-        target = if missing { -1 } else { n as i64 };
+    for &entry, i in large { if entry.setting == setting { slot = i; break; } }
+    match access {
+        Get => {
+            if slot >= 0 { format_uint(out, large[slot].number); }
+            else if target < 0 { out.append("null"); }
+            else { format(out, target); }
+        },
+        Set => {
+            let missing = setting == tui::Setting.FilePickerMaxDepth && value == "null";
+            let n, ok = parse_uint(value);
+            if !missing && !ok { return false; }
+            if slot >= 0 {
+                large[slot] = large[large.len-1];
+                large.pop_n(1);
+            }
+            if missing { target = -1; }
+            else if n > (limit as u64) {
+                large.push(editor::LargeNumber { setting: setting, number: n });
+                target = limit;
+            } else { target = n as i64; }
+        },
     }
     true
 }
 
-fn shape(target: i64&, op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
-    if op == "get" {
-        out.append(if target == tui::BAR { "bar" } else if target == tui::UNDERLINE { "underline" }
-            else if target == tui::NO_CURSOR { "hidden" } else { "block" });
-    } else {
-        if value != "bar" && value != "underline" && value != "block" && value != "hidden" { return false; }
-        target = tui::cursor_kind(value);
+fn text_field(target: u8[>..]&, access: tui::Access, value: const u8[:], out: u8[>..]&) -> bool {
+    match access {
+        Get => { out.append(target); },
+        Set => { target.clear(); target.append(value); },
     }
-    return true;
-}
-
-fn text_field(target: u8[>..]&, op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
-    if op == "get" { out.append(target); }
-    else if op == "set" { target.clear(); target.append(value); }
-    else { return false; }
     true
 }
 
-fn arguments(target: u8[>..]&, op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
-    if op == "get" { string_list::write(target,out); return true; }
-    var args: u8[>..] = [];
-    if op != "set" || !string_list::read(value,args) { return false; }
-    target.clear();
-    target.append(args);
+fn arguments(target: u8[>..]&, access: tui::Access, value: const u8[:], out: u8[>..]&) -> bool {
+    match access {
+        Get => { string_list::write(target, out); },
+        Set => {
+            var args: u8[>..] = [];
+            if !string_list::read(value, args) { return false; }
+            target.clear();
+            target.append(args);
+        },
+    }
     true
+}
+
+fn register(target: i64&, access: tui::Access, value: const u8[:], out: u8[>..]&) -> bool {
+    match access {
+        Get => { push_utf8(out, target); },
+        Set => {
+            if value.len == 0 || hx::next_char(value, 0) != value.len { return false; }
+            target = hx::char_at(value, 0);
+        },
+    }
+    true
+}
+
+fn shell(c: editor::Config&, access: tui::Access, value: const u8[:], out: u8[>..]&) -> bool {
+    var words: u8[>..] = [];
+    if access == tui::Access.Get {
+        if c.shell_present { words.append(c.shell); words.push(0); }
+        words.append(c.shell_args);
+        return arguments(words, access, value, out);
+    }
+    if !arguments(words, access, value, out) { return false; }
+    c.shell_present = words.len > 0;
+    let program, rest, _ = split_once(words, 0);
+    c.shell.clear(); c.shell.append(program);
+    c.shell_args.clear(); c.shell_args.append(rest);
+    true
+}
+
+let LINE_ENDINGS: Named<editor::LineEnding>[3] = [
+    Named { "native", editor::LineEnding.Native }, Named { "lf", editor::LineEnding.Lf },
+    Named { "crlf", editor::LineEnding.Crlf },
+];
+let TRUST_LEVELS: Named<editor::TrustLevel>[3] = [
+    Named { "none", editor::TrustLevel.None }, Named { "servers", editor::TrustLevel.Servers },
+    Named { "insecure", editor::TrustLevel.Insecure },
+];
+let START_POSITIONS: Named<bool>[2] = [Named { "current", false }, Named { "previous", true }];
+
+fn hint_limit(c: editor::Config&, access: tui::Access, value: const u8[:], out: u8[>..]&) -> bool {
+    match access {
+        Get => { if c.hint_limit == 0 { out.append("null"); return true; } },
+        Set => { if value == "null" { c.hint_limit = 0; return true; } },
+    }
+    tui::integer(c.hint_limit, access, value, out, 1, 255)
 }
 
 // A missing optional value differs from an explicit value equal to its
 // fallback. Rendering always operates on concrete values.
-fn optional_wrap(name: const u8[:]) -> i64 {
-    if name == "soft-wrap.enable" { return 16; }
-    if name == "soft-wrap.max-wrap" { return 1; }
-    if name == "soft-wrap.max-indent-retain" { return 2; }
-    if name == "soft-wrap.wrap-at-text-width" { return 4; }
-    if name == "soft-wrap.wrap-indicator" { return 8; }
-    return 0;
+fn wrap_bit(setting: tui::Setting) -> i64 {
+    match setting {
+        SoftWrapMaxWrap => 1,
+        SoftWrapMaxIndentRetain => 2,
+        SoftWrapWrapAtTextWidth => 4,
+        SoftWrapWrapIndicator => 8,
+        SoftWrapEnable => 16,
+        _ => 0,
+    }
 }
 
-fn reset_wrap(c: editor::Config&, bit: i64) {
+fn wrap_is_set(c: const editor::Config&, setting: tui::Setting) -> bool { c.wrap_set&wrap_bit(setting) != 0 }
+
+// Returns false for a setting that cannot be null.
+fn reset_wrap(c: editor::Config&, setting: tui::Setting) -> bool {
     let v = tui::Options {};
-    if bit == 1 { c.view.max_wrap = v.max_wrap; }
-    if bit == 2 { c.view.max_indent_retain = v.max_indent_retain; }
-    if bit == 4 { c.view.wrap_at_text_width = v.wrap_at_text_width; }
-    if bit == 8 {
-        c.view.wrap_indicator = v.wrap_indicator;
-        tui::replace_layout(c.view.layout,c.layout_bytes,tui::LAYOUT_MARKER,"");
+    match setting {
+        SoftWrapMaxWrap => { c.view.max_wrap = v.max_wrap; },
+        SoftWrapMaxIndentRetain => { c.view.max_indent_retain = v.max_indent_retain; },
+        SoftWrapWrapAtTextWidth => { c.view.wrap_at_text_width = v.wrap_at_text_width; },
+        SoftWrapWrapIndicator => {
+            c.view.wrap_indicator = v.wrap_indicator;
+            tui::replace_layout(c.view.layout, c.layout_bytes, tui::LAYOUT_MARKER, "");
+        },
+        SoftWrapEnable => { c.view.soft_wrap = v.soft_wrap; },
+        _ => { return false; },
     }
-    if bit == 16 { c.view.soft_wrap = v.soft_wrap; }
-    c.wrap_set &= ~bit;
+    c.wrap_set &= ~wrap_bit(setting);
+    true
 }
 
-fn option(c: editor::Config&, name: const u8[:], op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
-    let bit = optional_wrap(name);
-    if op == "get" && bit != 0 && (c.wrap_set & bit) == 0 { out.append("null"); return true; }
-    if !raw_option(c,name,op,value,out) { return false; }
-    if op != "get" {
-        c.wrap_set |= bit;
-        if starts_with(name,"terminal.") { c.has_terminal = true; }
-        if starts_with(name,"smart-tab.") { c.has_smart_tab = true; }
-        if name == "whitespace.render" {
-            c.whitespace_specific = starts_with(value,"{");
-            c.whitespace_default = c.whitespace_specific && toml::field(value,"default").len > 0;
-        }
-        if starts_with(name,"whitespace.render.") {
-            if !c.whitespace_specific && name != "whitespace.render.default" { c.view.whitespace = false; }
+fn get(c: editor::Config&, setting: tui::Setting, out: u8[>..]&) -> bool {
+    if wrap_bit(setting) != 0 && !wrap_is_set(c, setting) { out.append("null"); return true; }
+    option(c, setting, tui::Access.Get, "", out)
+}
+
+fn set(c: editor::Config&, setting: tui::Setting, value: const u8[:]) -> bool {
+    var ignored: u8[>..] = [];
+    if !option(c, setting, tui::Access.Set, value, ignored) { return false; }
+    c.wrap_set |= wrap_bit(setting);
+    match setting {
+        TerminalCommand, TerminalArgs => { c.has_terminal = true; },
+        SmartTabEnable, SmartTabSupersedeMenu => { c.has_smart_tab = true; },
+        WhitespaceRender => { c.whitespace_specific = false; c.whitespace_default = false; },
+        WhitespaceRenderDefault => { c.whitespace_specific = true; c.whitespace_default = true; },
+        WhitespaceRenderOne => {
+            if !c.whitespace_specific { c.view.whitespace = false; }
             c.whitespace_specific = true;
-            if name == "whitespace.render.default" { c.whitespace_default = true; }
-        }
+        },
+        _ => {},
     }
-    return true;
+    true
 }
 
-fn raw_option(c: editor::Config&, name: const u8[:], op: const u8[:], value: const u8[:], out: u8[>..]&) -> bool {
+fn option(c: editor::Config&, setting: tui::Setting, access: tui::Access, value: const u8[:], out: u8[>..]&) -> bool {
     let v .= c.view;
-    if starts_with(name,"clipboard-provider") {
-        return clipboard::option(c.clipboard,c.clipboard_data,name,op,value,out);
+    match setting {
+        AtomicSave => tui::flag(c.atomic_save, access, value, out),
+        AutoCompletion => tui::flag(c.auto_completion, access, value, out),
+        AutoFormat => tui::flag(c.auto_format, access, value, out),
+        AutoInfo => tui::flag(c.auto_info, access, value, out),
+        AutoPairs => tui::flag(c.auto_pairs, access, value, out),
+        AutoSaveAfterDelayEnable => tui::flag(c.save_after_delay, access, value, out),
+        AutoSaveAfterDelayTimeout => unsigned(c, setting, c.save_timeout, access, value, out, MAX_DELAY_MS),
+        AutoSaveFocusLost => tui::flag(c.auto_save, access, value, out),
+        BufferPickerStartPosition => tui::choice(c.buffer_previous, START_POSITIONS, access, value, out),
+        ClipboardArgs of => clipboard::arguments_option(c.clipboard, c.clipboard_data, of.at, access, value, out),
+        ClipboardCommand of => clipboard::command_option(c.clipboard, c.clipboard_data, of.at, access, value, out),
+        ClipboardProvider => clipboard::provider_option(c.clipboard, access, value, out),
+        CompletionReplace => tui::flag(c.completion_replace, access, value, out),
+        CompletionTimeout => unsigned(c, setting, c.completion_timeout, access, value, out, MAX_DELAY_MS),
+        CompletionTriggerLen => tui::integer(c.trigger_len, access, value, out, 0, 255),
+        ContinueComments => tui::flag(c.continue_comments, access, value, out),
+        CursorSmearDuration => unsigned(c, setting, v.smear_duration, access, value, out, MAX_SIZE),
+        DefaultLineEnding => tui::choice(c.line_ending, LINE_ENDINGS, access, value, out),
+        DefaultYankRegister => register(c.yank_register, access, value, out),
+        EditorConfig => tui::flag(c.editor_config, access, value, out),
+        FileExplorerFlattenDirs => tui::flag(c.explorer_flatten_dirs, access, value, out),
+        FileExplorerFollowSymlinks => tui::flag(c.explorer_follow_symlinks, access, value, out),
+        FileExplorerGitExclude => tui::flag(c.explorer_git_exclude, access, value, out),
+        FileExplorerGitGlobal => tui::flag(c.explorer_git_global, access, value, out),
+        FileExplorerGitIgnore => tui::flag(c.explorer_git_ignore, access, value, out),
+        FileExplorerHidden => tui::flag(c.explorer_hidden, access, value, out),
+        FileExplorerIgnore => tui::flag(c.explorer_ignore, access, value, out),
+        FileExplorerParents => tui::flag(c.explorer_parents, access, value, out),
+        FilePickerDeduplicateLinks => tui::flag(c.deduplicate_links, access, value, out),
+        FilePickerFollowSymlinks => tui::flag(c.follow_symlinks, access, value, out),
+        FilePickerGitExclude => tui::flag(c.git_exclude, access, value, out),
+        FilePickerGitGlobal => tui::flag(c.git_global, access, value, out),
+        FilePickerGitIgnore => tui::flag(c.git_ignore, access, value, out),
+        FilePickerHidden => tui::flag(c.hidden, access, value, out),
+        FilePickerIgnore => tui::flag(c.ignore, access, value, out),
+        FilePickerMaxDepth => unsigned(c, setting, c.max_depth, access, value, out, MAX_SIZE),
+        FilePickerParents => tui::flag(c.parents, access, value, out),
+        GuttersLineNumbersMinWidth => unsigned(c, setting, v.min_line_width, access, value, out, MAX_SIZE),
+        IdleTimeout => unsigned(c, setting, c.idle_timeout, access, value, out, MAX_DELAY_MS),
+        IndentHeuristic => {
+            match access {
+                Get => { out.append(c.indent_heuristic); },
+                Set => {
+                    if !contains(["hybrid", "tree-sitter", "simple"], value) { return false; }
+                    c.indent_heuristic.clear();
+                    c.indent_heuristic.append(value);
+                },
+            }
+            return true;
+        },
+        InlineDiagnosticsMaxDiagnostics => unsigned(c, setting, v.diagnostics.max_diagnostics, access, value, out,
+                                                    MAX_SIZE),
+        InsertFinalNewline => tui::flag(c.insert_final_newline, access, value, out),
+        JumpLabelAlphabet => {
+            match access {
+                Get => { out.append(c.labels); },
+                Set => {
+                    if !unique_alphabet(value) { return false; }
+                    c.labels.clear();
+                    c.labels.append(value);
+                },
+            }
+            return true;
+        },
+        LspAutoDocumentHighlight => tui::flag(c.auto_highlight, access, value, out),
+        LspAutoSignatureHelp => tui::flag(c.auto_signature_help, access, value, out),
+        LspDisplayInlayHints => tui::flag(c.display_hints, access, value, out),
+        LspDisplayMessages => tui::flag(c.display_messages, access, value, out),
+        LspDisplayProgressMessages => tui::flag(c.display_progress, access, value, out),
+        LspDisplaySignatureHelpDocs => tui::flag(c.display_signature_docs, access, value, out),
+        LspEnable => tui::flag(c.lsp, access, value, out),
+        LspGotoReferenceIncludeDeclaration => tui::flag(c.include_declaration, access, value, out),
+        LspInlayHintsLengthLimit => hint_limit(c, access, value, out),
+        LspSnippets => tui::flag(c.snippets, access, value, out),
+        MiddleClickPaste => tui::flag(c.middle_click_paste, access, value, out),
+        Mouse => tui::flag(c.mouse, access, value, out),
+        MouseYankRegister => register(c.mouse_yank, access, value, out),
+        PathCompletion => tui::flag(c.path_completion, access, value, out),
+        PreviewCompletionInsert => tui::flag(c.preview_completion, access, value, out),
+        ScrollLines => tui::integer(c.scroll_lines, access, value, out, -9223372036854775807-1, 9223372036854775807),
+        Scrolloff => unsigned(c, setting, v.scrolloff, access, value, out, MAX_SIZE),
+        SearchSmartCase => tui::flag(c.smart_case, access, value, out),
+        SearchWrapAround => tui::flag(c.wrap_search, access, value, out),
+        Shell => shell(c, access, value, out),
+        SmartTabEnable => tui::flag(c.tab_smart, access, value, out),
+        SmartTabSupersedeMenu => tui::flag(c.tab_supersede, access, value, out),
+        TerminalArgs => arguments(c.terminal_args, access, value, out),
+        TerminalCommand => text_field(c.terminal_command, access, value, out),
+        TextWidth => unsigned(c, setting, c.text_width, access, value, out, MAX_SIZE),
+        TrimFinalNewlines => tui::flag(c.trim_final, access, value, out),
+        TrimTrailingWhitespace => tui::flag(c.trim_trailing, access, value, out),
+        WordCompletionEnable => tui::flag(c.word_completion, access, value, out),
+        WordCompletionTriggerLength => tui::integer(c.word_trigger, access, value, out, 1, 255),
+        WorkspaceLspRoots => arguments(c.workspace_roots, access, value, out),
+        WorkspaceTrustLevel => tui::choice(c.trust_level, TRUST_LEVELS, access, value, out),
+        WorkspaceTrustPrompt => tui::flag(c.trust_prompt, access, value, out),
+        WorkspaceTrustTrusted => arguments(c.trusted, access, value, out),
+        _ => tui::view_option(v, c.layout_bytes, setting, access, value, out),
     }
-    if starts_with(name,"statusline.") || name == "gutters" || name == "gutters.layout" ||
-       name == "rulers" || name == "soft-wrap.wrap-indicator" {
-        return tui::layout_option(v,c.layout_bytes,name,op,value,out);
-    }
-    if name == "inline-diagnostics.max-diagnostics" {
-        return unsigned_option(c.large_numbers,name,v.diagnostics.max_diagnostics,op,value,out);
-    }
-    if starts_with(name,"inline-diagnostics.") || name == "end-of-line-diagnostics" {
-        return tui::diagnostic_option(v,name,op,value,out);
-    }
-    if name == "preview-completion-insert" { return boolean(c.preview_completion,op,value,out); }
-    if name == "completion-replace" { return boolean(c.completion_replace,op,value,out); }
-    if name == "workspace-lsp-roots" { return arguments(c.workspace_roots,op,value,out); }
-    if name == "workspace-trust.trusted" { return arguments(c.trusted,op,value,out); }
-    if name == "idle-timeout" { return unsigned_option(c.large_numbers,name,c.idle_timeout,op,value,out,MAX_DELAY_MS); }
-    if name == "mouse-yank-register" {
-        if op == "get" { push_utf8(out,c.mouse_yank); }
-        else if hx::next_char(value,0) == value.len && value.len > 0 { c.mouse_yank = hx::char_at(value,0); }
-        else { return false; }
-        return true;
-    }
-    if name == "mouse" { return boolean(c.mouse,op,value,out); }
-    if name == "middle-click-paste" { return boolean(c.middle_click_paste,op,value,out); }
-    if name == "auto-pairs" { return boolean(c.auto_pairs,op,value,out); }
-    if name == "smart-tab.enable" { return boolean(c.tab_smart,op,value,out); }
-    if name == "smart-tab.supersede-menu" { return boolean(c.tab_supersede,op,value,out); }
-    if name == "continue-comments" { return boolean(c.continue_comments,op,value,out); }
-    if name == "auto-completion" { return boolean(c.auto_completion,op,value,out); }
-    if name == "path-completion" { return boolean(c.path_completion,op,value,out); }
-    if name == "completion-timeout" { return unsigned_option(c.large_numbers,name,c.completion_timeout,op,value,out,MAX_DELAY_MS); }
-    if name == "word-completion.trigger-length" { return integer(c.word_trigger,op,value,out,1,255); }
-    if name == "word-completion.enable" { return boolean(c.word_completion,op,value,out); }
-    if name == "auto-format" { return boolean(c.auto_format,op,value,out); }
-    if name == "auto-save" || name == "auto-save.focus-lost" { return boolean(c.auto_save,op,value,out); }
-    if name == "auto-save.after-delay.enable" { return boolean(c.save_after_delay,op,value,out); }
-    if name == "auto-save.after-delay.timeout" { return unsigned_option(c.large_numbers,name,c.save_timeout,op,value,out,MAX_DELAY_MS); }
-    if name == "auto-info" { return boolean(c.auto_info,op,value,out); }
-    if name == "atomic-save" { return boolean(c.atomic_save,op,value,out); }
-    if name == "insert-final-newline" { return boolean(c.insert_final_newline,op,value,out); }
-    if name == "trim-final-newlines" { return boolean(c.trim_final,op,value,out); }
-    if name == "trim-trailing-whitespace" { return boolean(c.trim_trailing,op,value,out); }
-    if name == "editor-config" { return boolean(c.editor_config,op,value,out); }
-    if name == "file-picker.follow-symlinks" { return boolean(c.follow_symlinks,op,value,out); }
-    if name == "file-picker.deduplicate-links" { return boolean(c.deduplicate_links,op,value,out); }
-    if name == "file-picker.parents" { return boolean(c.parents,op,value,out); }
-    if name == "file-picker.ignore" { return boolean(c.ignore,op,value,out); }
-    if name == "file-picker.git-global" { return boolean(c.git_global,op,value,out); }
-    if name == "file-picker.git-exclude" { return boolean(c.git_exclude,op,value,out); }
-    if name == "file-picker.max-depth" {
-        return unsigned_option(c.large_numbers,name,c.max_depth,op,value,out);
-    }
-    if name == "buffer-picker.start-position" {
-        if op == "get" { out.append(if c.buffer_previous { "previous" } else { "current" }); }
-        else if op == "set" && (value == "previous" || value == "current") { c.buffer_previous = value == "previous"; }
-        else { return false; }
-        return true;
-    }
-    if name == "file-explorer.hidden" { return boolean(c.explorer_hidden,op,value,out); }
-    if name == "file-explorer.follow-symlinks" { return boolean(c.explorer_follow_symlinks,op,value,out); }
-    if name == "file-explorer.parents" { return boolean(c.explorer_parents,op,value,out); }
-    if name == "file-explorer.ignore" { return boolean(c.explorer_ignore,op,value,out); }
-    if name == "file-explorer.git-ignore" { return boolean(c.explorer_git_ignore,op,value,out); }
-    if name == "file-explorer.git-global" { return boolean(c.explorer_git_global,op,value,out); }
-    if name == "file-explorer.git-exclude" { return boolean(c.explorer_git_exclude,op,value,out); }
-    if name == "file-explorer.flatten-dirs" { return boolean(c.explorer_flatten_dirs,op,value,out); }
-    if name == "file-picker.hidden" { return boolean(c.hidden,op,value,out); }
-    if name == "file-picker.git-ignore" { return boolean(c.git_ignore,op,value,out); }
-    if name == "search.smart-case" { return boolean(c.smart_case,op,value,out); }
-    if name == "search.wrap-around" { return boolean(c.wrap_search,op,value,out); }
-    if name == "workspace-trust.level" {
-        if op == "get" { out.append(if c.trust_level == 2 { "insecure" } else if c.trust_level == 0 { "none" } else { "servers" }); }
-        else if value == "insecure" { c.trust_level = 2; }
-        else if value == "none" { c.trust_level = 0; }
-        else if value == "servers" { c.trust_level = 1; }
-        else { return false; }
-        return true;
-    }
-    if name == "workspace-trust.prompt" { return boolean(c.trust_prompt,op,value,out); }
-    if name == "shell" {
-        var shell: u8[>..] = [];
-        if op == "get" {
-            if c.shell_present { shell.append(c.shell); shell.push(0); }
-            shell.append(c.shell_args);
-            return arguments(shell,op,value,out);
-        }
-        if !arguments(shell,op,value,out) { return false; }
-        c.shell_present = shell.len > 0;
-        let program,rest,_ = split_once(shell,0);
-        c.shell.clear(); c.shell.append(program);
-        c.shell_args.clear(); c.shell_args.append(rest);
-        return true;
-    }
-    if name == "terminal.command" { return text_field(c.terminal_command,op,value,out); }
-    if name == "terminal.args" { return arguments(c.terminal_args,op,value,out); }
-    if name == "lsp.snippets" { return boolean(c.snippets,op,value,out); }
-    if name == "lsp.goto-reference-include-declaration" { return boolean(c.include_declaration,op,value,out); }
-    if name == "lsp.auto-document-highlight" { return boolean(c.auto_highlight,op,value,out); }
-    if name == "lsp.display-messages" { return boolean(c.display_messages,op,value,out); }
-    if name == "lsp.display-progress-messages" { return boolean(c.display_progress,op,value,out); }
-    if name == "lsp.inlay-hints-length-limit" {
-        if op == "get" && c.hint_limit == 0 { out.append("null"); return true; }
-        if op == "set" && value == "null" { c.hint_limit = 0; return true; }
-        return integer(c.hint_limit,op,value,out,1,255);
-    }
-    if name == "lsp.auto-signature-help" { return boolean(c.auto_signature_help,op,value,out); }
-    if name == "lsp.display-signature-help-docs" { return boolean(c.display_signature_docs,op,value,out); }
-    if name == "lsp.display-inlay-hints" { return boolean(c.display_hints,op,value,out); }
-    if name == "rainbow-brackets" { return boolean(v.rainbow_brackets,op,value,out); }
-    if name == "lsp.enable" { return boolean(c.lsp,op,value,out); }
-    if name == "lsp.display-color-values" { return boolean(v.color_values,op,value,out); }
-    if name == "lsp.display-color-swatches" { return boolean(v.color_swatches,op,value,out); }
-    if name == "cursorline" { return boolean(v.cursorline,op,value,out); }
-    if name == "cursorcolumn" { return boolean(v.cursorcolumn,op,value,out); }
-    if name == "color-modes" { return boolean(v.color_modes,op,value,out); }
-    if name == "soft-wrap.enable" { return boolean(v.soft_wrap,op,value,out); }
-    if name == "indent-guides.render" { return boolean(v.indent_guides,op,value,out); }
-    if name == "cursor-smear.enabled" { return boolean(v.cursor_smear,op,value,out); }
-    if name == "cursor-smear.duration" { return unsigned_option(c.large_numbers,name,v.smear_duration,op,value,out); }
-    if name == "cursor-smear.max-distance" { return integer(v.smear_max_distance,op,value,out,0,65535); }
-    if name == "cursor-smear.frame-rate" { return integer(v.smear_frame_rate,op,value,out,0,65535); }
-    if name == "cursor-shape.insert" { return shape(v.cursor_insert,op,value,out); }
-    if name == "cursor-shape.normal" { return shape(v.cursor_normal,op,value,out); }
-    if name == "cursor-shape.select" { return shape(v.cursor_select,op,value,out); }
-    if name == "scrolloff" { return unsigned_option(c.large_numbers,name,v.scrolloff,op,value,out); }
-    if name == "scroll-lines" { return integer(c.scroll_lines,op,value,out,-9223372036854775807-1,9223372036854775807); }
-    if name == "text-width" { return unsigned_option(c.large_numbers,name,c.text_width,op,value,out); }
-    if name == "completion-trigger-len" { return integer(c.trigger_len,op,value,out,0,255); }
-    if name == "gutters.line-numbers.min-width" { return unsigned_option(c.large_numbers,name,v.min_line_width,op,value,out); }
-    if name == "soft-wrap.max-wrap" { return integer(v.max_wrap,op,value,out,0,65535); }
-    if name == "soft-wrap.max-indent-retain" { return integer(v.max_indent_retain,op,value,out,0,65535); }
-    if name == "indent-heuristic" {
-        if op == "get" { out.append(c.indent_heuristic); return true; }
-        if value != "hybrid" && value != "tree-sitter" && value != "simple" { return false; }
-        c.indent_heuristic.clear();
-        c.indent_heuristic.append(value);
-        return true;
-    }
-    if name == "line-number" {
-        if op == "get" { out.append(if v.relative { "relative" } else { "absolute" }); }
-        else if op == "toggle" { v.relative = !v.relative; }
-        else if value == "relative" || value == "absolute" { v.relative = value == "relative"; }
-        else { return false; }
-        return true;
-    }
-    if name == "bufferline" || name == "popup-border" || name == "true-color" || name == "undercurl" || name == "kitty-keyboard-protocol" ||
-       starts_with(name,"whitespace.") ||
-       starts_with(name,"indent-guides.") || starts_with(name,"soft-wrap.") {
-        return tui::display_option(v,name,op,value,out);
-    }
-    if name == "default-line-ending" {
-        if op == "get" { out.append(if c.native_line_ending { "native" } else if c.default_crlf { "crlf" } else { "lf" }); }
-        else if op == "set" && (value == "native" || value == "crlf" || value == "lf") {
-            c.default_crlf = value == "crlf";
-            c.native_line_ending = value == "native";
-        } else { return false; }
-        return true;
-    }
-    if name == "default-yank-register" {
-        if op == "get" { push_utf8(out,c.yank_register); }
-        else if hx::next_char(value,0) == value.len && value.len > 0 { c.yank_register = hx::char_at(value,0); }
-        else { return false; }
-        return true;
-    }
-    if name == "jump-label-alphabet" {
-        if op == "get" { out.append(c.labels); }
-        else if unique_alphabet(value) { c.labels.clear(); c.labels.append(value); }
-        else { return false; }
-        return true;
-    }
-    return false;
 }
 
 // Replacing a whole JSON object restores omitted fields to the defaults
@@ -332,17 +292,16 @@ fn reset_group(c: editor::Config&, name: const u8[:]) -> bool {
     }
     var defaults = editor::Config {};
     var raw: u8[>..] = [];
-    var ignored: u8[>..] = [];
     var found = false;
-    for key in keys::SETTINGS {
-        if key.len <= name.len || key[name.len] != '.' || !starts_with(key,name) { continue; }
+    for row in tui::SETTINGS {
+        let key = row.name;
+        if key.len <= name.len || key[name.len] != '.' || !starts_with(key, name) { continue; }
         found = true;
-        let bit = optional_wrap(key);
-        if bit != 0 { reset_wrap(c,bit); continue; }
+        if reset_wrap(c, row.setting) { continue; }
         raw.clear();
-        if !option(defaults,key,"get","",raw) || !option(c,key,"set",raw,ignored) { return false; }
+        if !get(defaults, row.setting, raw) || !set(c, row.setting, raw) { return false; }
     }
-    return found;
+    found
 }
 
 fn user_dir(out: u8[>..]&) {
@@ -355,7 +314,7 @@ fn paths(c: editor::Config&, config: const u8[:], log: const u8[:], config_given
     else { user_dir(c.config_file); c.config_file.append("/config.toml"); }
     if log_given { c.log_file.append(log); }
     else {
-        let _ = path::base_dir("XDG_CACHE_HOME",".cache",c.log_file);
+        let _ = path::base_dir("XDG_CACHE_HOME", ".cache", c.log_file);
         c.log_file.append("/helix/gooselix.log");
     }
 }
@@ -368,16 +327,17 @@ fn copy_paths(c: editor::Config&, src: const editor::Config&) {
 // Publish a validated configuration only after both config files parsed.
 // Root structures own their arrays, so copy the variable-length fields.
 fn install(c: editor::Config&, src: const editor::Config&) {
-    copy_settings(c,src);
-    clipboard::install(c.clipboard,c.clipboard_data);
+    copy_settings(c, src);
+    clipboard::install(c.clipboard, c.clipboard_data);
 }
 
 fn copy_settings(c: editor::Config&, src: const editor::Config&) {
     c.view = src.view;
     c.layout_bytes.clear(); c.layout_bytes.append(src.layout_bytes);
     c.theme.clear(); c.theme.append(src.theme);
-    copy_paths(c,src);
+    copy_paths(c, src);
     c.bindings.clear(); c.bindings.append(src.bindings);
+    c.steps.clear(); c.steps.append(src.steps);
     c.commands.clear(); c.commands.append(src.commands);
     c.pairs.clear(); c.pairs.append(src.pairs);
     c.auto_pairs = src.auto_pairs;
@@ -395,7 +355,6 @@ fn copy_settings(c: editor::Config&, src: const editor::Config&) {
     c.mouse_yank = src.mouse_yank;
     c.idle_timeout = src.idle_timeout;
     c.workspace_roots.clear(); c.workspace_roots.append(src.workspace_roots);
-    c.native_line_ending = src.native_line_ending;
     c.wrap_set = src.wrap_set;
     c.whitespace_specific = src.whitespace_specific;
     c.whitespace_default = src.whitespace_default;
@@ -410,7 +369,7 @@ fn copy_settings(c: editor::Config&, src: const editor::Config&) {
     c.save_timeout = src.save_timeout;
     c.auto_format = src.auto_format;
     c.atomic_save = src.atomic_save;
-    c.default_crlf = src.default_crlf;
+    c.line_ending = src.line_ending;
     c.insert_final_newline = src.insert_final_newline;
     c.trim_trailing = src.trim_trailing;
     c.trim_final = src.trim_final;

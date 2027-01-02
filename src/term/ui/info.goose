@@ -14,45 +14,45 @@ fn pause_cursor(f: Frame&) {
     if f.cursor_target.rgb < 0 || f.cursor_target.paused { return; }
     f.cursor_target.paused = true;
     let kind = f.cursor_target.context.kind;
-    f.cursor.kind = if kind == BLOCK { NO_CURSOR } else { kind };
-    if !inside(f.bounds,f.cursor.x,f.cursor.y) { return; }
+    f.cursor.kind = if kind == CursorShape.Block { CursorShape.Hidden } else { kind };
+    if !inside(f.bounds, f.cursor.x, f.cursor.y) { return; }
     let index = f.cursor.y*f.bounds.width+f.cursor.x;
-    let past = min(f.cells.len,index+max(1,f.cells[index].width));
+    let past = min(f.cells.len, index+max(1, f.cells[index].width));
     for i in index..past { f.cells[i].style = f.cursor_target.ordinary; }
 }
 
 fn info(f: Frame&, title: const u8[:], body: const u8[:], fixed: i64 = 0) {
     pause_cursor(f);
     var rows: TextLine[>..] = [];
-    item_lines(body,rows);
+    item_lines(body, rows);
     var width = if rows.len == 0 { title.len } else { 0 };
-    for row in rows { width = max(width,span_width(body[row.start..row.end])); }
+    for row in rows { width = max(width, span_width(body[row.start..row.end])); }
     if fixed > 0 { width = fixed; }
-    let w = min(f.bounds.width,width+4);
-    let h = min(f.bounds.height,max(1,rows.len)+2);
-    let a = rect(right(f.bounds)-w,max(0,bottom(f.bounds)-h-2),w,h);
-    let base = patch(base_style(),get_style(f.theme,"ui.popup.info"));
-    let content = bordered(f,a,"",base,base);
-    let _ = set_string(f,a.x+1,a.y,title,a.width-2,base);
+    let w = min(f.bounds.width, width+4);
+    let h = min(f.bounds.height, max(1, rows.len)+2);
+    let a = rect(right(f.bounds)-w, max(0, bottom(f.bounds)-h-2), w, h);
+    let base = patch(base_style(), get_style(f.theme, "ui.popup.info"));
+    let content = bordered(f, a, "", base, base);
+    let _ = set_string(f, a.x+1, a.y, title, a.width-2, base);
     let spans: Highlight[0] = [];
-    let text_area = inner(content,Margin { horizontal: 1, .. });
-    let text_style = patch(base,get_style(f.theme,"ui.text.info"));
-    fill(f,text_area,text_style);
-    paragraph(f,text_area,body,rows,0,text_style,spans);
+    let text_area = inner(content, Margin { horizontal: 1, .. });
+    let text_style = patch(base, get_style(f.theme, "ui.text.info"));
+    fill(f, text_area, text_style);
+    paragraph(f, text_area, body, rows, 0, text_style, spans);
 }
 
 // KeyEvent orders by KeyCode, then modifiers. Display uses the
 // canonical names even if the configured key came from an alias.
 fn help_key(text: u8[>..]&, key: const u8[:]) -> i64 {
-    let special = ["backspace","ret","left","right","up","down","home","end",
-                   "pageup","pagedown","tab","del","ins"];
+    let special = ["backspace", "ret", "left", "right", "up", "down", "home", "end",
+                   "pageup", "pagedown", "tab", "del", "ins"];
     var bits = 0;
     var start = 0;
     while start < key.len {
-        if starts_with(key[start..],"Meta-") { bits |= 8; start += 5; }
-        else if starts_with(key[start..],"S-") { bits |= 1; start += 2; }
-        else if starts_with(key[start..],"A-") { bits |= 4; start += 2; }
-        else if starts_with(key[start..],"C-") { bits |= 2; start += 2; }
+        if starts_with(key[start..], "Meta-") { bits |= 8; start += 5; }
+        else if starts_with(key[start..], "S-") { bits |= 1; start += 2; }
+        else if starts_with(key[start..], "A-") { bits |= 4; start += 2; }
+        else if starts_with(key[start..], "C-") { bits |= 2; start += 2; }
         else { break; }
     }
     if bits & 8 != 0 { text.append("Meta-"); }
@@ -64,7 +64,7 @@ fn help_key(text: u8[>..]&, key: const u8[:]) -> i64 {
     else if code == "<" { text.append("lt"); }
     else if code == ">" { text.append("gt"); }
     else { text.append(code); }
-    for name,i in special { if name == code { return 16*i+bits; } }
+    for name, i in special { if name == code { return 16*i+bits; } }
     if code == "null" { return 0x120000*16+bits; }
     if code == "esc" { return 0x120001*16+bits; }
     if code.len > 1 && (code[0] == 'F' || code[0] == 'f') && ascii::is_digit(code[1]) {
@@ -75,7 +75,7 @@ fn help_key(text: u8[>..]&, key: const u8[:]) -> i64 {
         }
         return (16+number)*16+bits;
     }
-    let ch = if code == "space" { 32 } else { hx::char_at(code,0) };
+    let ch = if code == "space" { 32 } else { hx::char_at(code, 0) };
     (4096+ch)*16+bits
 }
 
@@ -100,32 +100,32 @@ fn help_add(h: KeyHelp&, key: const u8[:], label: const u8[:]) {
         h.text.append(label);
     } else { h.groups[group].width += 2; }
     let start = h.text.len;
-    let order = help_key(h.text,key);
+    let order = help_key(h.text, key);
     h.groups[group].width += text_width(h.text[start..]);
-    h.width = max(h.width,h.groups[group].width);
+    h.width = max(h.width, h.groups[group].width);
     h.events.push(HelpKey { group: group, start: start, end: h.text.len, order: order });
 }
 
-fn help_action(h: KeyHelp&, key: const u8[:], action: const u8[:], title: const u8[:]) {
-    if action == "no_op" { return; }
-    if action.len == 0 { help_add(h,key,title); return; }
-    if find(action,"\0") >= 0 { help_add(h,key,"[Multiple commands]"); return; }
-    if action[0] == ':' {
-        let name,arguments,_ = cmdline::split_command(action[1..]);
-        let id = keys::typed(name);
-        if id >= 0 {
-            let item = keys::TYPABLE[id];
-            if arguments.len == 0 { help_add(h,key,item.doc); return; }
+fn help_step(h: KeyHelp&, key: const u8[:], config: const editor::Config&, step: keys::Step) {
+    match step {
+        Command s => {
+            if s.command != keys::Command.NoOp { help_add(h, key, keys::command_doc(s.command)); }
+        },
+        Typed => {
+            let name, arguments, _ = cmdline::split_command(keys::step_text(config, step));
+            let item .= keys::TYPABLE[keys::typed(name)];
+            if arguments.len == 0 { help_add(h, key, item.doc); return; }
             var label: u8[>..] = [];
-            format(label,":",item.name," ");
-            debug::quoted(label,arguments);
-            help_add(h,key,label);
-            return;
-        }
+            format(label, ":", item.name, " ");
+            debug::quoted(label, arguments);
+            help_add(h, key, label);
+        },
+        Macro => {
+            var label: u8[>..] = [];
+            format(label, "@", keys::step_text(config, step));
+            help_add(h, key, label);
+        },
     }
-    let id = keys::static_id(action);
-    if id >= 0 { help_add(h,key,keys::COMMANDS[id].doc); }
-    else { help_add(h,key,action); }
 }
 
 // Both prefix help and the command palette traverse the same merged
@@ -144,10 +144,14 @@ fn binding_prefix(entry: MergedBinding, config: const editor::Config&) -> const 
     config.bindings[entry.custom].prefix[..]
 }
 
-fn binding_action(entry: MergedBinding, config: const editor::Config&) -> const u8[:] {
-    if entry.custom < 0 { return keys::BINDINGS[entry.base].command; }
+// The step matters only for a single command.
+fn binding_action(entry: MergedBinding, config: const editor::Config&) -> keys::Action, keys::Step {
+    if entry.custom < 0 {
+        return keys::default_action(entry.base), keys::Step.Command { keys::BINDINGS[entry.base].command };
+    }
     let item .= config.bindings[entry.custom];
-    config.commands[item.first..item.end]
+    if item.action != keys::Action.Single { return item.action, keys::Step.Command { keys::Command.NoOp }; }
+    return item.action, config.steps[item.first];
 }
 
 // Two names of a key or two files can bind it twice. The first one decides
@@ -160,55 +164,60 @@ fn earlier_binding(config: const editor::Config&, index: i64) -> bool {
     false
 }
 
-fn merged_bindings(mode: const u8[:], prefix: const u8[:], config: const editor::Config&,
+fn merged_bindings(mode: editor::Mode, prefix: const u8[:], config: const editor::Config&,
                    out: MergedBinding[>..]&) {
     out.clear();
-    let hidden = keys::replaced(config,mode,prefix);
-    for original,i in keys::BINDINGS {
+    let hidden = keys::replaced(config, mode, prefix);
+    for &original, i in keys::BINDINGS {
         if hidden || original.prefix != prefix { continue; }
         var index = i;
-        if mode == "select" {
+        if mode == editor::Mode.Select {
             // The fork creates Select by merging the extended commands
             // into Normal. An overridden key retains its original row.
-            if original.mode == "normal" { index = keys::lookup(mode,prefix,original.key); }
-            else if original.mode != "select" || keys::lookup("normal",prefix,original.key) >= 0 { continue; }
+            if original.mode == editor::Mode.Normal { index = keys::lookup(mode, prefix, original.key); }
+            else if original.mode != mode || keys::lookup(editor::Mode.Normal, prefix, original.key) >= 0 { continue; }
         } else if original.mode != mode { continue; }
-        let b = keys::BINDINGS[index];
-        let custom = keys::override_index(config,mode,prefix,b.key);
+        let custom = keys::override_index(config, mode, prefix, original.key);
         out.push(MergedBinding { base: index, custom: custom });
     }
-    for &mapping,i in config.bindings {
+    for &mapping, i in config.bindings {
         if mapping.mode != mode || mapping.prefix != prefix { continue; }
-        if keys::lookup(config,mode,prefix,mapping.key) >= 0 || earlier_binding(config,i) { continue; }
-        out.push(MergedBinding { base: -1, custom: keys::override_index(config,mode,prefix,mapping.key) });
+        if keys::lookup(config, mode, prefix, mapping.key) >= 0 || earlier_binding(config, i) { continue; }
+        out.push(MergedBinding { base: -1, custom: keys::override_index(config, mode, prefix, mapping.key) });
     }
 }
 
-fn key_info(f: Frame&, mode: const u8[:], prefix: const u8[:]) {
+fn key_info(f: Frame&, mode: editor::Mode, prefix: const u8[:]) {
     var config = editor::Config {};
-    key_info(f,mode,prefix,config);
+    key_info(f, mode, prefix, config);
 }
 
-fn key_info(f: Frame&, mode: const u8[:], prefix: const u8[:], config: const editor::Config&) {
+fn key_info(f: Frame&, mode: editor::Mode, prefix: const u8[:], config: const editor::Config&) {
     if prefix.len == 0 { return; }
-    let split_at = rfind(prefix," ");
+    let split_at = rfind(prefix, " ");
     let parent: const u8[:] = if split_at < 0 { "" } else { prefix[..split_at] };
     let name = prefix[split_at+1..];
     var title: u8[>..] = [];
     var h = KeyHelp {};
-    let parent_index = if keys::replaced(config,mode,prefix) { -1 } else { keys::lookup(mode,parent,name) };
+    let parent_index = if keys::replaced(config, mode, prefix) { -1 } else { keys::lookup(mode, parent, name) };
     if parent_index >= 0 { title.append(keys::BINDINGS[parent_index].title); }
     var bindings: MergedBinding[>..] = [];
-    merged_bindings(mode,prefix,config,bindings);
+    merged_bindings(mode, prefix, config, bindings);
     for entry in bindings {
         let group = if entry.base < 0 { "" } else { keys::BINDINGS[entry.base].title };
-        help_action(h,binding_key(entry,config),binding_action(entry,config),group);
+        let key = binding_key(entry, config);
+        let action, step = binding_action(entry, config);
+        match action {
+            Prefix => { help_add(h, key, group); },
+            Sequence => { help_add(h, key, "[Multiple commands]"); },
+            Single => { help_step(h, key, config, step); },
+        }
     }
-    if h.events.len == 0 { info(f,title,""); return; }
-    sort(h.events) { a,b => a.group < b.group || (a.group == b.group && a.order < b.order) };
+    if h.events.len == 0 { info(f, title, ""); return; }
+    sort(h.events) { a, b => a.group < b.group || (a.group == b.group && a.order < b.order) };
     var body: u8[>..] = [];
     var at = 0;
-    for row,i in h.groups {
+    for row, i in h.groups {
         let start = at;
         let keys = body.len;
         while at < h.events.len && h.events[at].group == i {
@@ -221,68 +230,71 @@ fn key_info(f: Frame&, mode: const u8[:], prefix: const u8[:], config: const edi
         // formatting padding counts scalar values in the current list.
         var chars = 0;
         for ch in body[keys..] { if (ch & 192) != 128 { chars += 1; } }
-        for _ in max(0,h.width-chars)+2 { body.push(' '); }
+        for _ in max(0, h.width-chars)+2 { body.push(' '); }
         body.append(h.text[row.start..row.end]);
         body.push('\n');
     }
-    info(f,title,body);
+    info(f, title, body);
 }
 
 let OBJECT_HELP: const u8[:] = "w  Word\nW  WORD\np  Paragraph\nt  Type definition (tree-sitter)\nf  Function (tree-sitter)\na  Argument/parameter (tree-sitter)\nc  Comment (tree-sitter)\nT  Test (tree-sitter)\ne  Data structure entry (tree-sitter)\nm  Closest surrounding pair (tree-sitter)\ng  Change\nx  (X)HTML element (tree-sitter)\n   ... or any character acting as a pair";
 let PAIR_HELP: const u8[:] = "( or )  Parentheses\n{ or }  Curly braces\n< or >  Angled brackets\n[ or ]  Square brackets\n        ... or any character";
 let REGISTER_HELP: const u8[:] = "_  <empty>\n#  <selection indices>\n.  <selection contents>\n%  <document path>\n+  <system clipboard>\n*  <primary clipboard>";
 
-fn has_callback_info(command: const u8[:]) -> bool {
-    starts_with(command,"select_textobject_") || command == "surround_add" ||
-    command == "surround_replace" || command == "surround_delete" ||
-    command == "insert_register" || command == "select_register" || command == "copy_between_registers"
+fn has_callback_info(waiting: keys::Waiting) -> bool {
+    match waiting { None, Find, Replace, InsertChar => false, _ => true }
 }
 
-fn pending_info(f: Frame&, command: const u8[:], pending_char: i64, registers: const reg::Registers&) {
-    if starts_with(command,"select_textobject_") {
-        info(f,if ends_with(command,"around") { "Match around" } else { "Match inside" },OBJECT_HELP);
-    } else if command == "surround_add" {
-        info(f,"Surround selections with",PAIR_HELP);
-    } else if command == "surround_replace" && pending_char >= 0 {
-        info(f,"Replace with a pair of",PAIR_HELP);
-    } else if command == "surround_replace" || command == "surround_delete" {
-        var pairs: u8[>..] = [];
-        format(pairs,"m       Nearest matching pair\n",PAIR_HELP);
-        info(f,if command == "surround_replace" { "Replace surrounding pair of" }
-               else { "Delete surrounding pair of" },pairs);
-    } else if command == "insert_register" || command == "select_register" || command == "copy_between_registers" {
-        let title = if command == "insert_register" { "Insert register" }
-                    else if command == "select_register" { "Select register" }
-                    else if pending_char < 0 { "Copy from register" } else { "Copy into register" };
-        var body: u8[>..] = [];
-        var wide = false;
-        for entry in registers.list {
-            if entry.name < 128 || entry.items.start == entry.items.end { continue; }
-            push_utf8(body,entry.name);
-            wide = text_width(body) > 1;
-            body.clear();
-            if wide { break; }
-        }
-        for entry in registers.list {
-            if entry.items.start == entry.items.end || entry.name == '*' || entry.name == '+' { continue; }
-            // Rust reverses values on write and previews the last entry.
-            // Goose keeps them in selection order, so preview the first.
-            let span = reg::spans.items[entry.items.start];
-            let data = reg::bytes.items[entry.data.start+span.start..entry.data.start+span.end];
-            let limit = min(data.len,128);
-            let stop = hx::floor_grapheme(data,hx::line_end(data[..limit],0));
-            push_utf8(body,entry.name);
-            body.append(if wide { "   " } else { "  " });
-            if data.len == 0 { body.append("<empty>"); }
-            else { body.append(data[..stop]); }
-            body.push('\n');
-        }
-        if wide {
-            for ch,i in REGISTER_HELP {
-                body.push(ch);
-                if i == 0 || REGISTER_HELP[i-1] == '\n' { body.push(' '); }
-            }
-        } else { body.append(REGISTER_HELP); }
-        info(f,title,body,30);
+fn pending_info(f: Frame&, waiting: keys::Waiting, first: i64, registers: const reg::Registers&) {
+    match waiting {
+        Textobject w => { info(f, if w.around { "Match around" } else { "Match inside" }, OBJECT_HELP); },
+        Surround => { info(f, "Surround selections with", PAIR_HELP); },
+        ReplaceSurround => {
+            if first >= 0 { info(f, "Replace with a pair of", PAIR_HELP); }
+            else { found_pair_info(f, "Replace surrounding pair of"); }
+        },
+        DeleteSurround => { found_pair_info(f, "Delete surrounding pair of"); },
+        InsertRegister => { register_info(f, "Insert register", registers); },
+        SelectRegister => { register_info(f, "Select register", registers); },
+        CopyRegister => {
+            register_info(f, if first < 0 { "Copy from register" } else { "Copy into register" }, registers);
+        },
+        None, Find, Replace, InsertChar => {},
     }
+}
+
+fn found_pair_info(f: Frame&, title: const u8[:]) {
+    var pairs: u8[>..] = [];
+    format(pairs, "m       Nearest matching pair\n", PAIR_HELP);
+    info(f, title, pairs);
+}
+
+fn register_info(f: Frame&, title: const u8[:], registers: const reg::Registers&) {
+    var body: u8[>..] = [];
+    var wide = false;
+    for entry in registers.list {
+        if entry.name < 128 || entry.items.start == entry.items.end { continue; }
+        push_utf8(body, entry.name);
+        wide = text_width(body) > 1;
+        body.clear();
+        if wide { break; }
+    }
+    for entry in registers.list {
+        if entry.items.start == entry.items.end || entry.name == '*' || entry.name == '+' { continue; }
+        // Rust reverses values on write and previews the last entry.
+        // Goose keeps them in selection order, so preview the first.
+        let span = reg::spans.items[entry.items.start];
+        let data = reg::bytes.items[entry.data.start+span.start..entry.data.start+span.end];
+        let limit = min(data.len, 128);
+        let stop = hx::floor_grapheme(data, hx::line_end(data[..limit], 0));
+        push_utf8(body, entry.name);
+        format(body, if wide { "   " } else { "  " }, if data.len == 0 { "<empty>" } else { data[..stop] }, "\n");
+    }
+    if wide {
+        for ch, i in REGISTER_HELP {
+            body.push(ch);
+            if i == 0 || REGISTER_HELP[i-1] == '\n' { body.push(' '); }
+        }
+    } else { body.append(REGISTER_HELP); }
+    info(f, title, body, 30);
 }

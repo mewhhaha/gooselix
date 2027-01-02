@@ -6,6 +6,7 @@ import os;
 import core.chars;
 import core.transaction;
 import core.history.compose;
+import core.live_text;
 import core.selection;
 
 struct State {
@@ -42,14 +43,16 @@ root struct History {
     revisions: Revision[>..] = [],
     ranges: Range[>..] = [],
     steps: Step[>..] = [],
+    // See mark_step().
+    mark: i64 = 0,
     patches: Patch[>..] = [],
     data: u8[>..] = [],
 }
 
 fn new_history(h: History&) -> Branch {
     let id = h.revisions.len;
-    h.revisions.push(Revision { timestamp:clock_ns(), .. });
-    return Branch { current:id, latest:id, saved:id, .. };
+    h.revisions.push(Revision { timestamp: clock_ns(), .. });
+    Branch { current: id, latest: id, saved: id, .. }
 }
 
 fn modified(b: Branch) -> bool { b.pending || b.current != b.saved }
@@ -57,7 +60,7 @@ fn modified(b: Branch) -> bool { b.pending || b.current != b.saved }
 fn snapshot(h: History&, ranges: const Range[:], primary: i64) -> State {
     let first = h.ranges.len;
     h.ranges.append(ranges);
-    return State { start:first, count:ranges.len, primary:primary };
+    State { first, ranges.len, primary }
 }
 
 fn restore(h: const History&, s: State, ranges: Range[>..]&, primary: i64&) {
@@ -66,42 +69,73 @@ fn restore(h: const History&, s: State, ranges: Range[>..]&, primary: i64&) {
     primary = s.primary;
 }
 
-// Record each constituent transaction of the current edit. Finishing an
-// insert, changing views or pressing Ctrl-s commits all these steps at once.
+// Steps of many cursors are combined once this many wait. Their memory
+// then depends on the number of cursors, not of keys.
+let MANY_STEPS = 32;
+let MANY_PATCHES = 65536;
+
+fn combine_waiting(h: History&, branch: Branch) {
+    let first = h.revisions[branch.current].first;
+    if branch.pending && h.mark <= first && h.steps.len-first >= MANY_STEPS &&
+       h.patches.len-h.steps[first].first >= MANY_PATCHES { compose_revision(h, branch.current); }
+}
+
+// A later command may split the pending revision at the returned step, so
+// the steps around it stay apart.
+fn mark_step(h: History&, branch: Branch) -> i64 {
+    h.mark = 0;
+    combine_waiting(h, branch);
+    h.mark = h.steps.len;
+    h.mark
+}
+
+// Record each constituent transaction of the current edit, before it is
+// applied. Finishing an insert, changing views or pressing Ctrl-s commits all
+// these steps at once.
 fn record(h: History&, branch: Branch&, text: const u8[:], ranges: const Range[:],
           primary: i64, t: const Transaction&) {
+    record(h, branch, ranges, primary, t) { a, b => h.data.append(text[a..b]); };
+}
+
+fn record(h: History&, branch: Branch&, d: const LiveText&, ranges: const Range[:],
+          primary: i64, t: const Transaction&) {
+    record(h, branch, ranges, primary, t) { a, b => append_range(d, a, b, h.data); };
+}
+
+// F appends the bytes between two places of the text to the data.
+fn record<F>(h: History&, branch: Branch&, ranges: const Range[:], primary: i64, t: const Transaction&) {
     if t.edits.len == 0 { return; }
     if !branch.pending {
         let id = h.revisions.len;
-        let before = snapshot(h,ranges,primary);
+        let before = snapshot(h, ranges, primary);
         let previous_child = h.revisions[branch.current].last_child;
         h.revisions[branch.current].last_child = id;
         h.revisions[branch.latest].next = id;
         h.revisions.push(Revision {
-            parent:branch.current, prev:branch.latest, previous_child:previous_child, timestamp:clock_ns(),
-            first:h.steps.len, before:before, ..
+            parent: branch.current, prev: branch.latest, previous_child: previous_child, timestamp: clock_ns(),
+            first: h.steps.len, before: before, ..
         });
         branch.latest = id;
         branch.current = id;
         branch.pending = true;
+    } else {
+        combine_waiting(h, branch);
     }
     let first = h.patches.len;
     var offset = 0;
     for op in t.edits {
         let old_pos = h.data.len;
-        h.data.append(text[op.start..op.end]);
+        F(op.start, op.end);
         let new_pos = h.data.len;
         h.data.append(t.data[op.a..op.b]);
-        h.patches.push(Patch {
-            old_start:op.start, new_start:op.start+offset,
-            deleted:old_pos, inserted:new_pos, end:h.data.len,
-        });
+        h.patches.push(patch(op.start, op.start+offset, old_pos, new_pos, h.data.len));
         offset += op.b-op.a-(op.end-op.start);
     }
-    h.steps.push(Step { first:first, end:h.patches.len });
-    h.revisions[branch.current].end = h.steps.len;
-    h.revisions[branch.current].delta += offset;
-    if h.revisions[branch.current].delta < 0 { h.revisions[branch.current].can_cancel = false; }
+    h.steps.push(Step { first, h.patches.len });
+    let revision .= h.revisions[branch.current];
+    revision.end = h.steps.len;
+    revision.delta += offset;
+    if revision.delta < 0 { revision.can_cancel = false; }
 }
 
 fn replace_steps(h: History&, revision: i64, batch: const Batch&) {
@@ -113,10 +147,9 @@ fn replace_steps(h: History&, revision: i64, batch: const Batch&) {
     h.data.pop_n(h.data.len-pos);
     h.data.append(batch.data);
     for p in batch.patches {
-        h.patches.push(Patch { old_start:p.old_start, new_start:p.new_start,
-            deleted:pos+p.deleted, inserted:pos+p.inserted, end:pos+p.end });
+        h.patches.push(patch(p.old_start, p.new_start, pos+p.deleted, pos+p.inserted, pos+p.end));
     }
-    h.steps.push(Step { first:base,end:h.patches.len });
+    h.steps.push(Step { base, h.patches.len });
     h.revisions[revision].end = h.steps.len;
 }
 
@@ -127,13 +160,13 @@ fn compose_revision(h: History&, id: i64) {
     if rev.end != h.steps.len || rev.end == rev.first+1 { return; }
     var a = Batch {};
     var b = Batch {};
-    combine_steps(h.steps[rev.first..rev.end],h.patches,h.data,a);
+    combine_steps(h.steps[rev.first..rev.end], h.patches, h.data, a);
     while a.steps.len > 1 {
-        combine_steps(a.steps,a.patches,a.data,b);
-        if b.steps.len == 1 { replace_steps(h,id,b); return; }
-        combine_steps(b.steps,b.patches,b.data,a);
+        combine_steps(a.steps, a.patches, a.data, b);
+        if b.steps.len == 1 { replace_steps(h, id, b); return; }
+        combine_steps(b.steps, b.patches, b.data, a);
     }
-    replace_steps(h,id,a);
+    replace_steps(h, id, a);
 }
 
 fn drop_cancelled(h: History&, branch: Branch&) -> bool {
@@ -161,15 +194,15 @@ fn finish_cancelled(h: History&, branch: Branch&) {
     if !branch.pending { return; }
     let id = branch.current;
     if h.revisions[id].delta != 0 || !h.revisions[id].can_cancel { return; }
-    compose_revision(h,id);
-    if !drop_cancelled(h,branch) { h.revisions[id].can_cancel = false; }
+    compose_revision(h, id);
+    if !drop_cancelled(h, branch) { h.revisions[id].can_cancel = false; }
 }
 
 fn checkpoint(h: History&, branch: Branch&, ranges: const Range[:], primary: i64) {
     if !branch.pending { return; }
-    compose_revision(h,branch.current);
-    if drop_cancelled(h,branch) { return; }
-    let s = snapshot(h,ranges,primary);
+    compose_revision(h, branch.current);
+    if drop_cancelled(h, branch) { return; }
+    let s = snapshot(h, ranges, primary);
     h.revisions[branch.current].after = s;
     h.revisions[branch.current].timestamp = clock_ns();
     branch.pending = false;
@@ -189,7 +222,7 @@ struct CommittedCursor {
 
 fn committed_byte(h: const History&, step: Step, text: const u8[:],
                   c: CommittedCursor&, target: i64) -> i64 {
-    if step.first == step.end { return min(target,text.len); }
+    if step.first == step.end { return min(target, text.len); }
     let first = h.patches[step.first].old_start;
     if target <= first { return target; }
     if c.previous < first {
@@ -202,7 +235,7 @@ fn committed_byte(h: const History&, step: Step, text: const u8[:],
         let i = step.first+c.patch;
         if i >= step.end || c.previous < h.patches[i].old_start {
             var end = target;
-            if i < step.end { end = min(end,h.patches[i].old_start); }
+            if i < step.end { end = min(end, h.patches[i].old_start); }
             let size = end-c.previous;
             ordinal += utf8_length(text[c.current..c.current+size]);
             c.current += size;
@@ -210,29 +243,30 @@ fn committed_byte(h: const History&, step: Step, text: const u8[:],
         } else {
             let p = h.patches[i];
             let start = p.deleted+c.previous-p.old_start;
-            let end = min(p.inserted,start+target-c.previous);
+            let inserted: i64 = p.inserted;
+            let end = min(inserted, start+target-c.previous);
             ordinal += utf8_length(h.data[start..end]);
             c.previous += end-start;
-            if end == p.inserted {
+            if end == inserted {
                 c.patch++;
                 c.current = p.new_start+p.end-p.inserted;
             }
         }
     }
-    let offset = utf8_offset(text[c.result..],ordinal);
+    let offset = utf8_offset(text[c.result..], ordinal);
     c.result = if offset < 0 { text.len } else { c.result+offset };
     c.result
 }
 
 fn committed_ranges(h: History&, id: i64, text: const u8[:], ranges: Range[:]) {
-    compose_revision(h,id);
+    compose_revision(h, id);
     let rev = h.revisions[id];
     if rev.end != rev.first+1 { return; }
     let step = h.steps[rev.first];
     var c = CommittedCursor {};
     for &r in ranges {
-        let start = committed_byte(h,step,text,c,lo(r));
-        let end = committed_byte(h,step,text,c,hi(r));
+        let start = committed_byte(h, step, text, c, lo(r));
+        let end = committed_byte(h, step, text, c, hi(r));
         let forward = r.head >= r.anchor;
         r.anchor = if forward { start } else { end };
         r.head = if forward { end } else { start };
@@ -253,43 +287,52 @@ fn last_edit_pos(h: History&, branch: Branch, text: const u8[:]) -> i64 {
     for patch in h.patches[step.first..step.end] {
         let start = patch.old_start;
         let end = start+patch.inserted-patch.deleted;
-        let matched = overlaps(range(start,end),primary);
+        let matched = overlaps(range(start, end), primary);
         if pos < 0 || matched { pos = patch.new_start+patch.end-patch.inserted; }
         if matched { break; }
     }
     if branch.pending && pos >= 0 {
-        compose_revision(h,branch.current);
+        compose_revision(h, branch.current);
         let pending = h.revisions[branch.current];
         if pending.end == pending.first+1 {
             var c = CommittedCursor {};
-            return committed_byte(h,h.steps[pending.first],text,c,pos);
+            return committed_byte(h, h.steps[pending.first], text, c, pos);
         }
     }
-    return pos;
+    pos
 }
 
-fn replay<F>(h: const History&, id: i64, reverse: bool, text: u8[>..]&, w: TextWindow&,
-          ranges: Range[>..]&, primary: i64&) {
+// Where the latest step keeps the bytes that it replaced.
+fn replaced_starts(h: const History&, starts: i64[>..]&) {
+    let step = h.steps[h.steps.len-1];
+    for patch in h.patches[step.first..step.end] { starts.push(patch.deleted); }
+}
+
+fn replay<T, F>(h: const History&, id: i64, reverse: bool, text: T&, ranges: Range[>..]&, primary: i64&) {
     let revision = h.revisions[id];
     var t = Transaction {};
+    var starts: i64[>..] = [];
     for index in revision.end-revision.first {
         let step = h.steps[if reverse { revision.end-1-index } else { revision.first+index }];
         reset(t);
+        starts.clear();
         for patch in h.patches[step.first..step.end] {
             let removed = patch.inserted-patch.deleted;
             let added = patch.end-patch.inserted;
             if reverse {
-                change(t,patch.new_start,patch.new_start+added,h.data[patch.deleted..patch.inserted]);
+                change(t, patch.new_start, patch.new_start+added, h.data[patch.deleted..patch.inserted]);
+                starts.push(patch.inserted);
             } else {
-                change(t,patch.old_start,patch.old_start+removed,h.data[patch.inserted..patch.end]);
+                change(t, patch.old_start, patch.old_start+removed, h.data[patch.inserted..patch.end]);
+                starts.push(patch.deleted);
             }
         }
-        F(text[w.start..],t,true);
-        apply_in_window(text,w,t);
-        F(text[w.start..],t,false);
+        F(t, starts, true);
+        apply_text(text, t);
+        F(t, starts, false);
     }
-    restore(h,if reverse { revision.before } else { revision.after },ranges,primary);
-    ensure_invariants(text[w.start..],ranges,primary);
+    restore(h, if reverse { revision.before } else { revision.after }, ranges, primary);
+    ensure_invariants(text, ranges, primary);
 }
 
 fn target_revision(h: const History&, b: Branch, delta: i64, chronological: bool, by_time: bool) -> i64, bool {
@@ -309,22 +352,24 @@ fn target_revision(h: const History&, b: Branch, delta: i64, chronological: bool
                 if distance-n < n-previous || (distance-n == n-previous && forward) { id = next; }
                 break;
             }
-        } else { n -= 1; }
+        } else { n--; }
         id = next;
     }
-    return id,by_time || n == 0;
+    return id, by_time || n == 0;
 }
 
 // Document::undo_redo_impl applies every available revision, then
 // reports whether the requested count was met. Keep these two results
 // separate so a partial undo still refreshes the editor and its views.
-fn travel_window<F>(h: History&, b: Branch&, text: u8[>..]&, w: TextWindow&, ranges: Range[>..]&, primary: i64&,
-          delta: i64, chronological: bool = false, by_time: bool = false) -> bool, bool {
-    if delta == 0 { return false,true; }
-    if delta > 0 && b.pending { return false,false; }
-    checkpoint(h,b,ranges,primary);
-    let goal,complete = target_revision(h,b,delta,chronological,by_time);
-    if b.current == goal { return false,false; }
+// F sees each transaction before and after it is applied to TEXT, and where
+// the history has the bytes that each edit replaces.
+fn travel_steps<T, F>(h: History&, b: Branch&, text: T&, ranges: Range[>..]&, primary: i64&,
+                      delta: i64, chronological: bool = false, by_time: bool = false) -> bool, bool {
+    if delta == 0 { return false, true; }
+    if delta > 0 && b.pending { return false, false; }
+    checkpoint(h, b, ranges, primary);
+    let goal, complete = target_revision(h, b, delta, chronological, by_time);
+    if b.current == goal { return false, false; }
     // A parent is always older than its children. Step the newer side up
     // until the two walks meet, reversing only the path to the destination.
     var up = b.current;
@@ -332,7 +377,7 @@ fn travel_window<F>(h: History&, b: Branch&, text: u8[>..]&, w: TextWindow&, ran
     var path: i64[>..] = [];
     while up != down {
         if up > down {
-            replay(h,up,true,text,w,ranges,primary) { src,t,before => F(src,t,before) };
+            replay(h, up, true, text, ranges, primary) { t, starts, before => F(t, starts, before) };
             up = h.revisions[up].parent;
         } else {
             path.push(down);
@@ -340,31 +385,16 @@ fn travel_window<F>(h: History&, b: Branch&, text: u8[>..]&, w: TextWindow&, ran
         }
     }
     while path.len > 0 {
-        replay(h,path.pop(),false,text,w,ranges,primary) { src,t,before => F(src,t,before) };
+        replay(h, path.pop(), false, text, ranges, primary) { t, starts, before => F(t, starts, before) };
     }
     b.current = goal;
-    return true,complete;
-}
-
-fn travel_steps_mapped<F>(h: History&, b: Branch&, text: u8[>..]&, ranges: Range[>..]&, primary: i64&,
-          delta: i64, chronological: bool = false, by_time: bool = false) -> bool, bool {
-    var w = TextWindow {};
-    return travel_window(h,b,text,w,ranges,primary,delta,chronological,by_time) {
-        src,t,before => F(src,t,before)
-    };
-}
-
-fn travel_mapped<F>(h: History&, b: Branch&, text: u8[>..]&, ranges: Range[>..]&, primary: i64&,
-          delta: i64, chronological: bool = false, by_time: bool = false) -> bool {
-    let moved,_ = travel_steps_mapped(h,b,text,ranges,primary,delta,chronological,by_time) {
-        src,t,before => F(src,t,before)
-    };
-    return moved;
+    return true, complete;
 }
 
 fn travel(h: History&, b: Branch&, text: u8[>..]&, ranges: Range[>..]&, primary: i64&,
           delta: i64, chronological: bool = false, by_time: bool = false) -> bool {
-    return travel_mapped(h,b,text,ranges,primary,delta,chronological,by_time) { src,t,before => };
+    let moved, _ = travel_steps(h, b, text, ranges, primary, delta, chronological, by_time) { t, starts, before => };
+    moved
 }
 
 // UndoKind::from_str. Plain numbers count revisions. Validate the entire
@@ -372,11 +402,11 @@ fn travel(h: History&, b: Branch&, text: u8[>..]&, ranges: Range[>..]&, primary:
 fn duration_spaces(s: const u8[:], at: i64) -> i64 {
     var p = at;
     while p < s.len {
-        let c,q = decode_char(s,p);
+        let c, q = decode_char(s, p);
         if !char_is_space(c) { break; }
         p = q;
     }
-    return p;
+    p
 }
 
 struct DurationPart { number: i64, end: i64, unit: i64, next: i64 }
@@ -384,74 +414,75 @@ struct DurationPart { number: i64, end: i64, unit: i64, next: i64 }
 fn duration_part(s: const u8[:], start: i64) -> DurationPart {
     var p = start;
     while p < s.len {
-        let c,q = decode_char(s,p);
+        let c, q = decode_char(s, p);
         if !((c >= '0' && c <= '9') || (c >= 128 && char_category_id(c) == 9)) { break; }
         p = q;
     }
-    let a = duration_spaces(s,p);
+    let a = duration_spaces(s, p);
     var b = a;
-    while b < s.len && s[b] >= 'a' && s[b] <= 'z' { b += 1; }
-    return DurationPart { number:start, end:p, unit:a, next:b };
+    while b < s.len && s[b] >= 'a' && s[b] <= 'z' { b++; }
+    DurationPart { number: start, end: p, unit: a, next: b }
 }
 
-fn duration_unit(name: const u8[:]) -> i64 {
-    if name == "s" || name == "sec" || name == "second" || name == "seconds" { return 0; }
-    if name == "m" || name == "min" || name == "minute" || name == "minutes" { return 1; }
-    if name == "h" || name == "hr" || name == "hour" || name == "hours" { return 2; }
-    if name == "d" || name == "day" || name == "days" { return 3; }
-    return -1;
+// The index into the units below.
+fn duration_unit(name: const u8[:]) -> i64, bool {
+    if name == "s" || name == "sec" || name == "second" || name == "seconds" { return 0, true; }
+    if name == "m" || name == "min" || name == "minute" || name == "minutes" { return 1, true; }
+    if name == "h" || name == "hr" || name == "hour" || name == "hours" { return 2, true; }
+    if name == "d" || name == "day" || name == "days" { return 3, true; }
+    return 0, false;
 }
 
 fn parse_undo_kind(spec: const u8[:], err: u8[>..]&) -> i64, bool, bool {
-    let a = duration_spaces(spec,0);
+    let a = duration_spaces(spec, 0);
     var b = spec.len;
     while b > a {
-        let p = prev_char(spec,b);
-        if !char_is_space(char_at(spec,p)) { break; }
+        let p = prev_char(spec, b);
+        if !char_is_space(char_at(spec, p)) { break; }
         b = p;
     }
     let s = spec[a..b];
-    if s.len == 0 { return 1,false,true; }
-    let steps,ok = parse_uint(s);
+    if s.len == 0 { return 1, false, true; }
+    let steps, ok = parse_uint(s);
     if ok {
-        if steps > 9223372036854775807 { return 9223372036854775807,false,true; }
-        return steps as i64,false,true;
+        if steps > 9223372036854775807 { return 9223372036854775807, false, true; }
+        return steps as i64, false, true;
     }
     var i = 0;
     while i < s.len {
-        let part = duration_part(s,i);
+        let part = duration_part(s, i);
         if part.number == part.end || part.unit == part.next {
             err.append("duration should be composed of positive integers followed by time units");
-            return 0,false,false;
+            return 0, false, false;
         }
-        i = duration_spaces(s,part.next);
+        i = duration_spaces(s, part.next);
     }
     var seen: bool[4] = [false;4];
-    let units = ["seconds","minutes","hours","days"];
-    let mult: u64[4] = [1,60,3600,86400];
+    let units = ["seconds", "minutes", "hours", "days"];
+    let mult: u64[4] = [1, 60, 3600, 86400];
     let limit: u64 = 18446744073709551615;
     var seconds: u64 = 0;
     i = 0;
     while i < s.len {
-        let part = duration_part(s,i);
+        let part = duration_part(s, i);
         let number = s[i..part.end];
-        let value,valid = parse_uint(number);
-        if !valid { format(err,"integer too large: ",number); return 0,false,false; }
+        let value, valid = parse_uint(number);
+        if !valid { format(err, "integer too large: ", number); return 0, false, false; }
         let name = s[part.unit..part.next];
-        let id = duration_unit(name);
-        if id < 0 { format(err,"incorrect time unit: ",name); return 0,false,false; }
-        if seen[id] { format(err,units[id]," specified more than once"); return 0,false,false; }
+        let id, known = duration_unit(name);
+        guard known else { format(err, "incorrect time unit: ", name); return 0, false, false; }
+        if seen[id] { format(err, units[id], " specified more than once"); return 0, false, false; }
         seen[id] = true;
-        if value > (limit-seconds)/mult[id] { err.append("duration too large"); return 0,false,false; }
+        if value > (limit-seconds)/mult[id] { err.append("duration too large"); return 0, false, false; }
         seconds += value*mult[id];
-        i = duration_spaces(s,part.next);
+        i = duration_spaces(s, part.next);
     }
     // A nanosecond offset this large encompasses every reachable revision.
-    if seconds > 9223372036 { return 9223372036854775807,true,true; }
-    return (seconds as i64)*1000000000,true,true;
+    if seconds > 9223372036 { return 9223372036854775807, true, true; }
+    return (seconds as i64)*1000000000, true, true;
 }
 
 fn parse_undo_kind(spec: const u8[:]) -> i64, bool, bool {
     var err: u8[>..] = [];
-    return parse_undo_kind(spec,err);
+    parse_undo_kind(spec, err)
 }

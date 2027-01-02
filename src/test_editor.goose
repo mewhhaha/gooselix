@@ -160,7 +160,7 @@ fn preview_selection_tests() {
     var err: u8[>..] = [];
     for action in ["cancel","change","register","empty","complete","commit","stale"] {
         // Force a yield without relying on the speed of the machine.
-        if e.prompt_kind.len == 0 { assert(editor::run_keys(e,"%s")); }
+        if !editor::prompting(e) { assert(editor::run_keys(e,"%s")); }
         e.prompt.clear();
         e.prompt.append("a");
         e.prompt_pos = 1;
@@ -195,7 +195,7 @@ fn preview_selection_tests() {
             assert(e.ranges.len == 8193 && e.regex.doc < 0);
             editor::dispatch(e,"%");
         }
-        if e.prompt_kind.len > 0 { editor::dispatch(e,"esc"); }
+        if editor::prompting(e) { editor::dispatch(e,"esc"); }
         assert(e.regex.doc < 0 && e.scan_ranges.len == 0 && e.ranges == [original]);
     }
     editor::release(e);
@@ -254,10 +254,10 @@ fn picker_rescore_tests() {
     var history = hx::History {};
     var registers = reg::Registers {};
     var e = editor::Editor { config:config,history:history,registers:registers, .. };
-    assert(editor::picker_command(e,"last_picker"));
+    editor::open_picker(e,keys::Picker.Last);
     assert(e.error && e.status == "no last picker");
     editor::clear_status(e);
-    editor::picker_begin(e,"file_picker","Files");
+    editor::picker_begin(e,editor::Picker.Files,pick::Table.Files);
     for i in 4096 {
         if i > 0 { e.choices.push('\n'); }
         format(e.choices,if i%2 == 0 { "src/" } else { "tests/" },"file",i,".goose");
@@ -269,10 +269,10 @@ fn picker_rescore_tests() {
     e.query.append("tests");
     editor::publish_rows(e,true,1);
     assert(pick::scored_rows() == 64 && e.picker_published == 0);
-    var action: u8[>..] = [];
-    editor::picker_key(e,"esc",action);
-    assert(!e.picker_busy && !pick::filter_pending() && e.picker.len == 0);
-    assert(editor::picker_command(e,"last_picker"));
+    var chosen = keys::Bound {};
+    editor::picker_key(e,"esc",chosen);
+    assert(!e.picker_busy && !pick::filter_pending() && !editor::picking(e));
+    editor::open_picker(e,keys::Picker.Last);
     let _ = editor::advance_picker(e,true);
     assert(!e.picker_busy && e.candidates.len == 2048 && e.picker_total == 4096);
     assert(e.candidates[0] == 1 && e.candidates[2047] == 4095);
@@ -301,17 +301,17 @@ fn picker_rescore_tests() {
     editor::publish_rows(e,false,1);
     assert(pick::filter_pending());
     editor::hide_picker(e);
-    assert(editor::picker_command(e,"last_picker"));
+    editor::open_picker(e,keys::Picker.Last);
     let _ = editor::advance_picker(e,true);
     assert(e.candidates.len == 400 && !pick::filter_pending());
-    editor::picker_key(e,"C-t",action);
+    editor::picker_key(e,"C-t",chosen);
     assert(!e.picker_preview);
     editor::hide_picker(e);
-    assert(editor::picker_command(e,"last_picker"));
+    editor::open_picker(e,keys::Picker.Last);
     assert(!e.picker_preview);
     editor::hide_picker(e);
 
-    editor::picker_begin(e,"file_explorer","Explorer");
+    editor::picker_begin(e,editor::Picker.Explorer,pick::Table.Files);
     assert(e.picker_preview);
     e.choices.append("../");
     for i in 2048 { format(e.choices,"\nsrc",i,"/"); }
@@ -324,7 +324,7 @@ fn picker_rescore_tests() {
     assert(e.candidates[0] == 1 && e.candidates[2047] == 2048);
     editor::hide_picker(e);
 
-    editor::picker_begin(e,"global_search","Search");
+    editor::picker_begin(e,editor::Picker.Search,pick::Table.Search);
     for i in 1024 {
         if i > 0 { e.choices.push('\n'); }
         format(e.choices,"src/file.rs:",i+1);
@@ -333,7 +333,7 @@ fn picker_rescore_tests() {
     editor::publish_rows(e,true,1);
     assert(pick::filter_pending());
     e.headless = true;
-    editor::picker_key(e,"end",action);
+    editor::picker_key(e,"end",chosen);
     assert(!e.picker_busy && !pick::filter_pending() && editor::picker_index(e) == 1023);
     editor::hide_picker(e);
 }
@@ -343,7 +343,7 @@ fn picker_column_rescore_tests() {
     var history = hx::History {};
     var registers = reg::Registers {};
     var e = editor::Editor { config:config,history:history,registers:registers, .. };
-    editor::picker_begin(e,"service","Workspace diagnostics");
+    editor::picker_begin(e,editor::Picker.Service,pick::Table.WorkspaceDiagnostics);
     let rows = 20480;
     for i in rows {
         if i > 0 { e.choices.push('\n'); }
@@ -421,9 +421,9 @@ fn picker_buffer_tests() {
     assert(editor::picker_preview_text(e) == "fn main() {\n    run();\n}\n");
     let opts = editor::picker_preview_options(e);
     assert(opts.language == syntax::language_id("rust") && opts.tab_width == 8 && opts.revision == e.docs[first].revision);
-    var action: u8[>..] = [];
-    editor::picker_key(e,"A-ret",action);
-    assert(e.doc == first && e.picker == "buffer_picker");
+    var chosen = keys::Bound {};
+    editor::picker_key(e,"A-ret",chosen);
+    assert(e.doc == first && e.picker == editor::Picker.Buffers);
     // The same preview now belongs to the active editor.
     assert(editor::picker_preview_text(e) == editor::active_text(e) && e.preview.len == 0);
     editor::hide_picker(e);
@@ -476,22 +476,22 @@ fn picker_jump_tests() {
     hx::change(t,0,3,"🧩\n");
     assert(editor::apply(e,t));
     editor::checkpoint(e);
-    assert(editor::picker_command(e,"last_picker"));
+    editor::open_picker(e,keys::Picker.Last);
     editor::picker_preview(e);
     assert(e.preview_line == 3 && e.targets[2].row == 2 && starts_with(e.choices,"1\t[scratch]:3"));
     e.choice = 2;
     editor::picker_preview(e);
     assert(e.preview_line == 2);
-    var action: u8[>..] = [];
-    editor::picker_key(e,"ret",action);
+    var chosen = keys::Bound {};
+    editor::picker_key(e,"ret",chosen);
     assert(e.ranges.len == 2 && e.primary == 1);
     assert(e.ranges[0] == hx::range(0,4) && e.ranges[1] == hx::range(9,7));
     hx::reset(t);
     hx::change(t,0,editor::active_text(e).len,"x");
     assert(editor::apply(e,t));
-    assert(editor::picker_command(e,"last_picker"));
+    editor::open_picker(e,keys::Picker.Last);
     e.choice = 0;
-    editor::picker_key(e,"ret",action);
+    editor::picker_key(e,"ret",chosen);
     assert(e.ranges.len == 1 && e.ranges[0] == hx::point(1));
     editor::picker_jumps(e);
     for row in e.targets { assert(row.row == 0); }
@@ -508,33 +508,36 @@ fn picker_start_tests() {
     editor::switch(e,editor::new_buffer(e,"",""));
     e.config.max_depth = 0;
     e.headless = true;
-    assert(editor::picker_command(e,"file_picker_in_current_buffer_directory"));
+    editor::open_picker(e,keys::Picker.Files { keys::Root.Buffer });
     assert(e.error && e.status == "Current buffer has no parent, opening file picker in current working directory");
-    assert(e.picker == "file_picker" && e.picker_root == e.cwd && !e.picker_busy);
+    assert(e.picker == editor::Picker.Files && e.picker_root == e.cwd && !e.picker_busy);
     editor::hide_picker(e);
-    assert(editor::picker_command(e,"file_explorer_in_current_buffer_directory"));
+    editor::open_picker(e,keys::Picker.Explorer { keys::Root.Buffer });
     assert(e.error && e.status == "Current buffer has no parent, opening file explorer in current working directory");
-    assert(e.picker == "file_explorer" && e.picker_root == e.cwd && !e.picker_busy);
+    assert(e.picker == editor::Picker.Explorer && e.picker_root == e.cwd && !e.picker_busy);
     assert(e.filtered == e.choices && e.candidates.len == e.picker_total);
     editor::hide_picker(e);
     e.cwd.clear();
     e.cwd.append("/dev/null/nonexistent");
     e.root.clear();
     e.root.append(e.cwd);
-    for cmd in ["file_picker","file_explorer"] {
-        assert(editor::picker_command(e,cmd));
-        assert(e.error && e.status == "Workspace directory does not exist" && e.picker.len == 0);
+    let workspace: keys::Picker[2] = [keys::Picker.Files { keys::Root.Workspace },keys::Picker.Explorer { keys::Root.Workspace }];
+    for picker in workspace {
+        editor::open_picker(e,picker);
+        assert(e.error && e.status == "Workspace directory does not exist" && !editor::picking(e));
     }
-    for cmd in ["file_picker_in_current_directory","file_explorer_in_current_directory"] {
-        assert(editor::picker_command(e,cmd));
-        assert(e.error && e.status == "Current working directory does not exist" && e.picker.len == 0);
+    let working: keys::Picker[2] = [keys::Picker.Files { keys::Root.WorkingDirectory },keys::Picker.Explorer { keys::Root.WorkingDirectory }];
+    for picker in working {
+        editor::open_picker(e,picker);
+        assert(e.error && e.status == "Current working directory does not exist" && !editor::picking(e));
     }
-    for cmd in ["file_picker_in_current_buffer_directory","file_explorer_in_current_buffer_directory"] {
-        assert(editor::picker_command(e,cmd));
+    let buffer: keys::Picker[2] = [keys::Picker.Files { keys::Root.Buffer },keys::Picker.Explorer { keys::Root.Buffer }];
+    for picker in buffer {
+        editor::open_picker(e,picker);
         assert(e.error && e.status == "Current buffer has no parent and current working directory does not exist");
-        assert(e.picker.len == 0);
+        assert(!editor::picking(e));
     }
-    assert(editor::picker_command(e,"global_search"));
+    editor::open_picker(e,keys::Picker.Search);
     e.query.append("abc");
     editor::refilter(e,true);
     assert(editor::advance_picker(e,true));
@@ -545,42 +548,42 @@ fn picker_start_tests() {
 }
 
 fn picker_prompt_tests(e: editor::Editor&) {
-    var action: u8[>..] = [];
+    var chosen = keys::Bound {};
     assert(reg::set(e.registers,'x',"src/"));
-    editor::picker_begin(e,"file_picker","Files");
+    editor::picker_begin(e,editor::Picker.Files,pick::Table.Files);
     e.choices.append("main.rs\nsrc/main.rs\nsrc/main.rs.txt");
     editor::refilter(e);
     for key in ["m","a","i","n","C-r","down","C-a","C-q"] {
-        editor::picker_key(e,key,action);
+        editor::picker_key(e,key,chosen);
     }
     assert(e.picker_register && e.choice == 1 && e.query == "main" && e.picker_pos == 0);
-    editor::picker_key(e,"A-x",action);
+    editor::picker_key(e,"A-x",chosen);
     assert(!e.picker_register && e.query == "src/main" && e.picker_pos == 4);
     assert(e.choice == 0 && e.candidates == [1,2]);
-    editor::picker_key(e,"C-j",action);
-    editor::picker_key(e,"C-m",action);
-    assert(e.query == "src/jmmain" && e.picker.len > 0);
+    editor::picker_key(e,"C-j",chosen);
+    editor::picker_key(e,"C-m",chosen);
+    assert(e.query == "src/jmmain" && editor::picking(e));
     editor::hide_picker(e);
 
     assert(reg::set(e.registers,'/',"100% charged"));
-    assert(editor::picker_command(e,"global_search"));
+    editor::open_picker(e,keys::Picker.Search);
     var frame = tui::Frame {};
     var screen: u8[>..] = [];
     let before = e.config.view.cursor_insert;
-    e.config.view.cursor_insert = tui::UNDERLINE;
+    e.config.view.cursor_insert = tui::CursorShape.Underline;
     editor::render(e,frame,96,24,screen);
     screen.clear();
     tui::snapshot(frame,frame.bounds,screen);
-    assert(find(screen,"100% charged") >= 0 && frame.cursor.kind == tui::UNDERLINE);
+    assert(find(screen,"100% charged") >= 0 && frame.cursor.kind == tui::CursorShape.Underline);
     e.config.view.cursor_insert = before;
-    editor::picker_key(e,"ret",action);
+    editor::picker_key(e,"ret",chosen);
     assert(e.query == "100\\% charged" && e.picker_pattern == "100% charged");
     assert(e.picker_pos == e.query.len && e.picker_busy);
     editor::hide_picker(e);
     assert(reg::set(e.registers,'/',""));
-    assert(editor::picker_command(e,"global_search"));
-    editor::picker_key(e,"ret",action);
-    assert(e.picker == "global_search" && e.query.len == 0);
+    editor::open_picker(e,keys::Picker.Search);
+    editor::picker_key(e,"ret",chosen);
+    assert(e.picker == editor::Picker.Search && e.query.len == 0);
     editor::hide_picker(e);
 }
 
@@ -591,28 +594,28 @@ fn popup_keys() {
     var e = editor::Editor { config:config,history:history,registers:registers, .. };
     editor::init(e);
     editor::switch(e,editor::new_buffer(e,"","123456789"));
-    for title in ["shell","Variables"] {
-        editor::show_popup(e,title,"content");
+    for kind in [tui::PopupKind.Shell,tui::PopupKind.Variables] {
+        editor::show_popup(e,kind,"content");
         let before = editor::cursor(e);
         editor::handle_key(e,"l");
         assert(editor::cursor(e) == before + 1 && e.popup == "content");
         editor::handle_key(e,"C-d");
         assert(e.popup_offset == 1);
-        editor::picker_begin(e,"buffer_picker","Buffers");
-        assert(e.popup_title == title && e.title == "Buffers");
+        editor::picker_begin(e,editor::Picker.Buffers,pick::Table.Buffers);
+        assert(e.popup_kind == kind && e.table == pick::Table.Buffers);
         editor::handle_key(e,"esc");
-        assert(e.picker.len == 0 && e.popup == "content");
+        assert(!editor::picking(e) && e.popup == "content");
         editor::handle_key(e,"i");
         assert(e.mode == editor::Mode.Insert && e.popup == "content");
         editor::handle_key(e,"esc");
         assert(e.popup.len == 0 && e.mode == editor::Mode.Insert);
         editor::handle_key(e,"esc");
         assert(e.mode == editor::Mode.Normal);
-        editor::show_popup(e,title,"second");
+        editor::show_popup(e,kind,"second");
         editor::handle_key(e,"C-c");
         assert(e.popup.len == 0);
     }
-    editor::show_popup(e,"Hover","hover");
+    editor::show_popup(e,tui::PopupKind.Hover,"hover");
     editor::handle_key(e,"l");
     assert(e.popup.len == 0);
     editor::release(e);
@@ -813,7 +816,7 @@ fn object_selection_tests() {
     editor::remember_expansion(e,original,1);
     editor::select(e,hx::range(7,3));
     e.tree.nodes[left].vp.top = 4;
-    editor::split_current(e,1);
+    editor::split_current(e,tui::Split.Vertical);
     assert(e.ranges[..] == [hx::range(7,3)] && e.tree.nodes[e.tree.focus].vp.top == 4);
     let right = e.tree.focus;
     assert(e.syntax_stack.len == 2 && e.syntax_ranges.len == 4);
@@ -832,7 +835,7 @@ fn object_selection_tests() {
     assert(e.syntax_stack.len == 0 && e.syntax_ranges.len == 0);
     // An incompatible selection invalidates only the focused view.
     editor::remember_expansion(e,original,1);
-    editor::switch(e,doc,2);
+    editor::switch(e,doc,tui::Split.Horizontal);
     assert(e.ranges[..] == [hx::range(0,1)] && e.tree.nodes[e.tree.focus].vp.top == 0);
     assert(!editor::restore_expansion(e));
     assert(e.syntax_stack.len == 1 && e.syntax_ranges.len == 2);
@@ -901,7 +904,7 @@ fn main() {
     e.config.lsp = false;
     editor::sync_services(e);
     let _ = editor::service_tick(e);
-    let _ = editor::invoke_service(e,"goto_next_tabstop","");
+    editor::invoke_service(e,svc::Command.GotoTabstop { forward: true },"");
     var frame = tui::Frame {};
     var screen: u8[>..] = [];
     editor::render(e,frame,80,24,screen);

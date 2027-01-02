@@ -519,7 +519,7 @@ fn highlight_markdown(f: Frame&, doc: Markdown&) {
         ts::be_patient(opts.revision,POPUP_NS);
         highlight_document(f,"",text,0,text.len,cache,opts,true,-1,doc.code.len == 1);
         ts::impatient();
-        if ts::stopped { doc.unfinished = true; }
+        if ts::frame.stopped { doc.unfinished = true; }
         let order = doc.spans.len;
         for span in f.syntax_spans {
             let a = code_offset(tabs,span.start,3);

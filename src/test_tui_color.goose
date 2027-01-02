@@ -25,8 +25,8 @@ fn samples() {
                 fields[i] = n;
             }
             let base = tui::Style {
-                fg: fields[0], bg: bg, underline_color: tui::INDEXED+128, underline: 4,
-                add: fields[1], sub: fields[2],
+                fg: fields[0] as i32, bg: bg as i32, underline_color: tui::INDEXED+128, underline: 4,
+                add: fields[1] as i16, sub: fields[2] as i16,
             };
             let s = tui::color_swatch(base,0x8217ca);
             assert(s.underline == base.underline && s.underline_color == base.underline_color);
@@ -152,7 +152,7 @@ fn test_provider_order() {
     tui::document_color(f,2,5,0.0,1.0,0.0,1.0);
     tui::document_color(f,4,8,1.0,1.0,0.0,1.0);
     tui::document_color(f,7,8,0.0,0.0,1.0,1.0);
-    tui::draw_view(f,f.bounds,vp,"abcdefgh\n",[hx::point(0)],0,"","normal",false,true,opts);
+    tui::draw_view(f,f.bounds,vp,"abcdefgh\n",[hx::point(0)],0,"",editor::Mode.Normal,false,true,opts);
     var row: u8[>..] = [];
     tui::snapshot(f,tui::rect(0,0,16,1),row);
     assert(row == "ab■■  cd■ efg■ h");
@@ -178,7 +178,7 @@ fn test_swatch_background() {
         let ranges = [if selected { hx::range(7,11) } else { hx::point(0) }];
         let opts = tui::Options { line_numbers: false, cursorline: true, color_values: mode == 3, .. };
         tui::document_color(f,7,11,1.0,0.0,0.0,1.0);
-        tui::draw_view(f,f.bounds,view,text,ranges,0,"","normal",false,true,opts);
+        tui::draw_view(f,f.bounds,view,text,ranges,0,"",editor::Mode.Normal,false,true,opts);
         let value = tui::cell_at(f,9,0);
         let background = if (value.style.add & tui::REVERSED) != 0 { value.style.fg } else { value.style.bg };
         assert(value.glyph == '#');
@@ -241,7 +241,7 @@ fn test_display() {
             tui::begin_frame(f,50,5,"default");
             let opts = tui::Options { line_numbers: false, color_swatches: swatches, color_values: values, .. };
             tui::document_color(f,7,10,1.0,0.0,0.0,1.0);
-            tui::draw_view(f,tui::rect(0,0,50,4),view,text,ranges,0,"a.css","normal",false,true,opts);
+            tui::draw_view(f,tui::rect(0,0,50,4),view,text,ranges,0,"a.css",editor::Mode.Normal,false,true,opts);
             var row: u8[>..] = [];
             tui::snapshot(f,tui::rect(0,0,50,1),row);
             assert((find(row,"■ ") >= 0) == swatches);

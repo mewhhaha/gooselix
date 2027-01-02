@@ -28,10 +28,10 @@ fn create(port: i64) {
 // `valid` has a flag for each token.
 fn scan(port: i64, l: sitter::Lexer&, valid: const u8[:]) -> bool {
     match port {
-        ports::HTML => html_scanner::scan(html,l,valid),
-        ports::YAML => yaml_scanner::scan(yaml,l,valid),
-        ports::MARKDOWN => markdown_scanner::scan(markdown,l,valid),
-        _ => markdown_inline_scanner::scan(markdown_inline,l,valid),
+        ports::HTML => html_scanner::scan(html, l, valid),
+        ports::YAML => yaml_scanner::scan(yaml, l, valid),
+        ports::MARKDOWN => markdown_scanner::scan(markdown, l, valid),
+        _ => markdown_inline_scanner::scan(markdown_inline, l, valid),
     }
 }
 
@@ -39,18 +39,18 @@ fn scan(port: i64, l: sitter::Lexer&, valid: const u8[:]) -> bool {
 // Returns its length, or -1 if the state does not fit.
 fn serialize(port: i64, out: u8[:]) -> i64 {
     match port {
-        ports::HTML => html_scanner::serialize(html,out),
-        ports::YAML => yaml_scanner::serialize(yaml,out),
-        ports::MARKDOWN => markdown_scanner::serialize(markdown,out),
-        _ => markdown_inline_scanner::serialize(markdown_inline,out),
+        ports::HTML => html_scanner::serialize(html, out),
+        ports::YAML => yaml_scanner::serialize(yaml, out),
+        ports::MARKDOWN => markdown_scanner::serialize(markdown, out),
+        _ => markdown_inline_scanner::serialize(markdown_inline, out),
     }
 }
 
 fn deserialize(port: i64, bytes: const u8[:]) {
     match port {
-        ports::HTML => html_scanner::deserialize(html,bytes),
-        ports::YAML => yaml_scanner::deserialize(yaml,bytes),
-        ports::MARKDOWN => markdown_scanner::deserialize(markdown,bytes),
-        _ => markdown_inline_scanner::deserialize(markdown_inline,bytes),
+        ports::HTML => html_scanner::deserialize(html, bytes),
+        ports::YAML => yaml_scanner::deserialize(yaml, bytes),
+        ports::MARKDOWN => markdown_scanner::deserialize(markdown, bytes),
+        _ => markdown_inline_scanner::deserialize(markdown_inline, bytes),
     }
 }

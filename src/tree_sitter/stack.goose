@@ -76,7 +76,7 @@ root struct Stack {
 recursive fn release_stack_node(s: Stack&, f: Forest&, node: i64) {
     let n .= s.nodes[node];
     n.refs -= 1;
-    if n.refs == 0 { free_stack_node(s,f,node); }
+    if n.refs == 0 { free_stack_node(s, f, node); }
 }
 
 recursive fn free_stack_node(s: Stack&, f: Forest&, first: i64) {
@@ -87,8 +87,8 @@ recursive fn free_stack_node(s: Stack&, f: Forest&, first: i64) {
         let below: i64 = if i > 0 { n.links[0].node } else { 0 };
         while i > 0 {
             i -= 1;
-            release(f,n.links[i].subtree);
-            if i > 0 { release_stack_node(s,f,n.links[i].node); }
+            release(f, n.links[i].subtree);
+            if i > 0 { release_stack_node(s, f, n.links[i].node); }
         }
         n.refs = s.free_node;
         s.free_node = at as! u32;
@@ -103,9 +103,9 @@ recursive fn free_stack_node(s: Stack&, f: Forest&, first: i64) {
 // tells whether anything has happened since the last error.
 fn progress_count(f: const Forest&, t: u64) -> u32 {
     if t == 0 { return 0; }
-    var count = subtree_visible_descendant_count(f,t);
-    if has(f,t,VISIBLE) { count += 1; }
-    if subtree_symbol(f,t) == language::ERROR_REPEAT { count += 1; }
+    var count = subtree_visible_descendant_count(f, t);
+    if has(f, t, VISIBLE) { count += 1; }
+    if subtree_symbol(f, t) == language::ERROR_REPEAT { count += 1; }
     count
 }
 
@@ -133,7 +133,7 @@ fn new_stack_node(s: Stack&, f: const Forest&, below: i64, t: u64, pending: bool
     link.node = below as! u32;
     link.pending = pending;
     link.subtree = t;
-    sum_up(f,n,s.nodes[below],t);
+    sum_up(f, n, s.nodes[below], t);
     at
 }
 
@@ -162,10 +162,10 @@ fn sum_up(f: const Forest&, n: StackNode&, below: const StackNode&, t: u64) {
         let start = if c.padding.row > 0 { 0 } else { column };
         column = if c.size.row > 0 { c.size.column } else { start+c.padding.column+c.size.column };
         cost += if c.flags & MISSING != 0 { COST_PER_MISSING_TREE+COST_PER_RECOVERY } else { c.error_cost };
-        count += progress_count(f,t);
+        count += progress_count(f, t);
         precedence += c.dynamic_precedence;
     }
-    set_length(n.position,bytes,row,column);
+    set_length(n.position, bytes, row, column);
     n.error_cost = cost;
     n.node_count = count;
     n.dynamic_precedence = precedence;
@@ -173,29 +173,29 @@ fn sum_up(f: const Forest&, n: StackNode&, below: const StackNode&, t: u64) {
 
 fn is_equivalent(f: const Forest&, a: u64, b: u64) -> bool {
     if a == b { return true; }
-    if a == 0 || b == 0 || subtree_symbol(f,a) != subtree_symbol(f,b) { return false; }
+    if a == 0 || b == 0 || subtree_symbol(f, a) != subtree_symbol(f, b) { return false; }
     // Do not bother to keep two trees with errors.
-    if subtree_error_cost(f,a) > 0 && subtree_error_cost(f,b) > 0 { return true; }
-    subtree_padding(f,a).bytes == subtree_padding(f,b).bytes &&
-        subtree_size(f,a).bytes == subtree_size(f,b).bytes &&
-        subtree_child_count(f,a) == subtree_child_count(f,b) &&
-        has(f,a,EXTRA) == has(f,b,EXTRA) && scanner_state_eq(f,a,b)
+    if subtree_error_cost(f, a) > 0 && subtree_error_cost(f, b) > 0 { return true; }
+    subtree_padding(f, a).bytes == subtree_padding(f, b).bytes &&
+        subtree_size(f, a).bytes == subtree_size(f, b).bytes &&
+        subtree_child_count(f, a) == subtree_child_count(f, b) &&
+        has(f, a, EXTRA) == has(f, b, EXTRA) && scanner_state_eq(f, a, b)
 }
 
 recursive fn add_link(s: Stack&, f: Forest&, node: i64, link: StackLink) {
     if link.node == node { return; }
     let n .= s.nodes[node];
     let below .= s.nodes[link.node];
-    let precedence = below.dynamic_precedence+subtree_dynamic_precedence(f,link.subtree);
+    let precedence = below.dynamic_precedence+subtree_dynamic_precedence(f, link.subtree);
     for i in n.link_count {
         let existing .= n.links[i];
-        if !is_equivalent(f,existing.subtree,link.subtree) { continue; }
+        if !is_equivalent(f, existing.subtree, link.subtree) { continue; }
         // Ambiguities stay on the stack until a pop. If two links join the
         // same pair of nodes, one can be dropped now without any effect.
         if existing.node == link.node {
-            if subtree_dynamic_precedence(f,link.subtree) > subtree_dynamic_precedence(f,existing.subtree) {
-                retain(f,link.subtree);
-                release(f,existing.subtree);
+            if subtree_dynamic_precedence(f, link.subtree) > subtree_dynamic_precedence(f, existing.subtree) {
+                retain(f, link.subtree);
+                release(f, existing.subtree);
                 existing.subtree = link.subtree;
                 n.dynamic_precedence = precedence;
             }
@@ -205,26 +205,26 @@ recursive fn add_link(s: Stack&, f: Forest&, node: i64, link: StackLink) {
         let other .= s.nodes[existing.node];
         if other.state == below.state && other.position.bytes == below.position.bytes &&
            other.error_cost == below.error_cost {
-            for j in below.link_count { add_link(s,f,existing.node,below.links[j]); }
-            n.dynamic_precedence = max(n.dynamic_precedence,precedence);
+            for j in below.link_count { add_link(s, f, existing.node, below.links[j]); }
+            n.dynamic_precedence = max(n.dynamic_precedence, precedence);
             return;
         }
     }
     if n.link_count == MAX_LINKS { return; }
     below.refs += 1;
-    retain(f,link.subtree);
+    retain(f, link.subtree);
     n.links[n.link_count] = link;
     n.link_count += 1;
-    n.node_count = max(n.node_count,below.node_count+progress_count(f,link.subtree));
-    n.dynamic_precedence = max(n.dynamic_precedence,precedence);
+    n.node_count = max(n.node_count, below.node_count+progress_count(f, link.subtree));
+    n.dynamic_precedence = max(n.dynamic_precedence, precedence);
 }
 
 // ---- versions ------------------------------------------------------------
 
 fn delete_head(s: Stack&, f: Forest&, head: StackHead) {
-    release(f,head.last_external_token);
-    release(f,head.lookahead_when_paused);
-    release_stack_node(s,f,head.node);
+    release(f, head.last_external_token);
+    release(f, head.lookahead_when_paused);
+    release_stack_node(s, f, head.node);
 }
 
 fn erase_head(s: Stack&, version: i64) {
@@ -235,7 +235,7 @@ fn erase_head(s: Stack&, version: i64) {
 fn add_version(s: Stack&, f: Forest&, original: i64, node: i64) -> i64 {
     let from = s.heads[original];
     s.nodes[node].refs += 1;
-    retain(f,from.last_external_token);
+    retain(f, from.last_external_token);
     s.heads.push(StackHead {
         node: node as! u32, node_count_at_last_error: from.node_count_at_last_error,
         last_external_token: from.last_external_token, ..
@@ -256,8 +256,8 @@ inline fn stack_position(s: const Stack&, version: i64) -> Length { s.nodes[s.he
 
 fn set_last_external_token(s: Stack&, f: Forest&, version: i64, token: u64) {
     let head .= s.heads[version];
-    retain(f,token);
-    release(f,head.last_external_token);
+    retain(f, token);
+    release(f, head.last_external_token);
     head.last_external_token = token;
 }
 
@@ -271,7 +271,7 @@ fn stack_error_cost(s: const Stack&, version: i64) -> u32 {
 fn node_count_since_error(s: Stack&, version: i64) -> u32 {
     let head .= s.heads[version];
     let count = s.nodes[head.node].node_count;
-    head.node_count_at_last_error = min(head.node_count_at_last_error,count);
+    head.node_count_at_last_error = min(head.node_count_at_last_error, count);
     count-head.node_count_at_last_error
 }
 
@@ -288,8 +288,8 @@ fn has_advanced_since_error(s: const Stack&, f: const Forest&, version: i64) -> 
         if n.link_count == 0 { return false; }
         let t = n.links[0].subtree;
         if t == 0 { return false; }
-        if subtree_total_bytes(f,t) > 0 { return true; }
-        if n.node_count <= head.node_count_at_last_error || subtree_error_cost(f,t) != 0 { return false; }
+        if subtree_total_bytes(f, t) > 0 { return true; }
+        if n.node_count <= head.node_count_at_last_error || subtree_error_cost(f, t) != 0 { return false; }
         node = n.links[0].node;
     }
     false
@@ -298,14 +298,14 @@ fn has_advanced_since_error(s: const Stack&, f: const Forest&, version: i64) -> 
 // Takes over the reference to `t`. Zero marks a discontinuity.
 fn stack_push(s: Stack&, f: const Forest&, version: i64, t: u64, pending: bool, state: i64) {
     let head .= s.heads[version];
-    let node = new_stack_node(s,f,head.node,t,pending,state);
+    let node = new_stack_node(s, f, head.node, t, pending, state);
     if t == 0 { head.node_count_at_last_error = s.nodes[node].node_count; }
     head.node = node as! u32;
 }
 
 fn remove_version(s: Stack&, f: Forest&, version: i64) {
-    delete_head(s,f,s.heads[version]);
-    erase_head(s,version);
+    delete_head(s, f, s.heads[version]);
+    erase_head(s, version);
 }
 
 // Replace version `to` with the later version `from`.
@@ -317,9 +317,9 @@ fn renumber_version(s: Stack&, f: Forest&, from: i64, to: i64) {
         head.summary = old.summary;
         head.summary_len = old.summary_len;
     }
-    delete_head(s,f,old);
+    delete_head(s, f, old);
     s.heads[to] = head;
-    erase_head(s,from);
+    erase_head(s, from);
 }
 
 fn swap_versions(s: Stack&, a: i64, b: i64) {
@@ -332,7 +332,7 @@ fn copy_version(s: Stack&, f: Forest&, version: i64) -> i64 {
     var head = s.heads[version];
     head.summary_len = 0;
     s.nodes[head.node].refs += 1;
-    retain(f,head.last_external_token);
+    retain(f, head.last_external_token);
     s.heads.push(head);
     s.heads.len-1
 }
@@ -344,19 +344,19 @@ fn can_merge(s: const Stack&, f: const Forest&, a: i64, b: i64) -> bool {
     let m .= s.nodes[x.node];
     let n .= s.nodes[y.node];
     m.state == n.state && m.position.bytes == n.position.bytes && m.error_cost == n.error_cost &&
-        scanner_state_eq(f,x.last_external_token,y.last_external_token)
+        scanner_state_eq(f, x.last_external_token, y.last_external_token)
 }
 
 // Merge version `b` into `a` if both have reached the same state.
 fn merge_versions(s: Stack&, f: Forest&, a: i64, b: i64) -> bool {
-    if !can_merge(s,f,a,b) { return false; }
+    if !can_merge(s, f, a, b) { return false; }
     let target: i64 = s.heads[a].node;
     let source .= s.nodes[s.heads[b].node];
-    for i in source.link_count { add_link(s,f,target,source.links[i]); }
+    for i in source.link_count { add_link(s, f, target, source.links[i]); }
     if s.nodes[target].state == ERROR_STATE {
         s.heads[a].node_count_at_last_error = s.nodes[target].node_count;
     }
-    remove_version(s,f,b);
+    remove_version(s, f, b);
     true
 }
 
@@ -383,9 +383,9 @@ fn resume(s: Stack&, version: i64) -> u64 {
 
 // Leave a single version at the start state, with no references to trees.
 fn clear_stack(s: Stack&, f: Forest&) {
-    if s.base_node == 0 { s.base_node = new_stack_node(s,f,0,0,false,1); }
+    if s.base_node == 0 { s.base_node = new_stack_node(s, f, 0, 0, false, 1); }
     s.nodes[s.base_node].refs += 1;
-    while s.heads.len > 0 { delete_head(s,f,s.heads.pop()); }
+    while s.heads.len > 0 { delete_head(s, f, s.heads.pop()); }
     s.heads.push(StackHead { node: s.base_node as! u32, .. });
     s.summaries.clear();
 }
@@ -404,14 +404,14 @@ fn add_slice(s: Stack&, f: Forest&, original: i64, node: i64, first: i64) {
             s.slices.push(StackSlice { first: first, past: past, version: version });
             var at = s.slices.len-1;
             while at > i+1 {
-                swap(s.slices[at],s.slices[at-1]);
+                swap(s.slices[at], s.slices[at-1]);
                 at -= 1;
             }
             return;
         }
         i -= 1;
     }
-    let version = add_version(s,f,original,node);
+    let version = add_version(s, f, original, node);
     s.slices.push(StackSlice { first: first, past: past, version: version });
 }
 
@@ -420,7 +420,7 @@ fn take_path(s: Stack&, f: Forest&, path: i64) {
     var at = path;
     while at >= 0 {
         let entry = s.paths[at];
-        retain(f,entry.subtree);
+        retain(f, entry.subtree);
         s.popped.push(entry.subtree);
         at = entry.previous;
     }
@@ -441,8 +441,8 @@ fn walk_stack<F>(s: Stack&, f: Forest&, version: i64) {
             let n .= s.nodes[it.node];
             if action & POP != 0 {
                 let first = s.popped.len;
-                take_path(s,f,it.path);
-                add_slice(s,f,version,it.node,first);
+                take_path(s, f, it.path);
+                add_slice(s, f, version, it.node, first);
             }
             if action & STOP != 0 || n.link_count == 0 {
                 for j in i..s.iterators.len-1 { s.iterators[j] = s.iterators[j+1]; }
@@ -452,10 +452,10 @@ fn walk_stack<F>(s: Stack&, f: Forest&, version: i64) {
             }
             for j in 1..n.link_count as i64 {
                 if s.iterators.len >= MAX_ITERATORS { break; }
-                let next = follow_link(s,f,it,n.links[j]);
+                let next = follow_link(s, f, it, n.links[j]);
                 s.iterators.push(next);
             }
-            s.iterators[i] = follow_link(s,f,it,n.links[0]);
+            s.iterators[i] = follow_link(s, f, it, n.links[0]);
             i += 1;
         }
     }
@@ -467,7 +467,7 @@ fn follow_link(s: Stack&, f: const Forest&, it: StackIterator, link: StackLink) 
     if link.subtree != 0 {
         s.paths.push(PathEntry { subtree: link.subtree, previous: it.path });
         next.path = s.paths.len-1;
-        if has(f,link.subtree,EXTRA) { return next; }
+        if has(f, link.subtree, EXTRA) { return next; }
     }
     next.subtree_count += 1;
     if link.subtree == 0 || !link.pending { next.pending = false; }
@@ -482,14 +482,14 @@ fn begin_pop(s: Stack&) {
 // Pop `count` subtrees, not counting extras. Most stacks have one path.
 fn pop_count(s: Stack&, f: Forest&, version: i64, count: i64) {
     begin_pop(s);
-    let end = follow_single_path(s,f,s.heads[version].node,count);
+    let end = follow_single_path(s, f, s.heads[version].node, count);
     if end != 0 {
-        for t in s.popped { retain(f,t); }
-        add_slice(s,f,version,end,0);
+        for t in s.popped { retain(f, t); }
+        add_slice(s, f, version, end, 0);
         return;
     }
     s.popped.clear();
-    walk_stack(s,f,version) { if it.subtree_count == count { STOP|POP } else { STEP } };
+    walk_stack(s, f, version) { if it.subtree_count == count { STOP|POP } else { STEP } };
 }
 
 // Collect the subtrees on the way down in source order. Returns zero if the
@@ -502,11 +502,11 @@ fn follow_single_path(s: Stack&, f: const Forest&, top: i64, count: i64) -> i64 
         if n.link_count != 1 { return 0; }
         let t = n.links[0].subtree;
         if t != 0 { s.popped.push(t); }
-        if t == 0 || !has(f,t,EXTRA) { left -= 1; }
+        if t == 0 || !has(f, t, EXTRA) { left -= 1; }
         node = n.links[0].node;
     }
     let trees = s.popped[..];
-    for i in trees.len/2 { swap(trees[i],trees[trees.len-1-i]); }
+    for i in trees.len/2 { swap(trees[i], trees[trees.len-1-i]); }
     node
 }
 
@@ -521,7 +521,7 @@ fn owned_children(s: const Stack&, f: const Forest&, top: i64, count: i64) -> i6
         let n .= s.nodes[node];
         let t = n.links[0].subtree;
         if n.refs != 1 || n.link_count != 1 || t == 0 { return -1; }
-        if !has(f,t,EXTRA) { left -= 1; } else if children == 0 { return -1; }
+        if !has(f, t, EXTRA) { left -= 1; } else if children == 0 { return -1; }
         children += 1;
         node = n.links[0].node;
     }
@@ -547,14 +547,14 @@ fn move_subtrees(s: Stack&, f: Forest&, top: i64, first: i64, children: i64) -> 
 // Pop the topmost subtree if it was reused whole from an old tree.
 fn pop_pending(s: Stack&, f: Forest&, version: i64) {
     begin_pop(s);
-    walk_stack(s,f,version) {
+    walk_stack(s, f, version) {
         if it.subtree_count == 0 { STEP } else if it.pending { STOP|POP } else { STOP }
     };
     if s.slices.len == 0 { return; }
     // C renumbers only the first slice, so any others then refer to heads
     // that have moved or gone.
     let moved = s.slices[0].version;
-    renumber_version(s,f,moved,version);
+    renumber_version(s, f, moved, version);
     for &slice in s.slices {
         if slice.version == moved { slice.version = version; }
         else if slice.version > moved { slice.version -= 1; }
@@ -568,15 +568,15 @@ fn pop_error(s: Stack&, f: Forest&, version: i64) -> u64 {
     var has_error = false;
     for i in top.link_count {
         let t = top.links[i].subtree;
-        if t != 0 && is_error(f,t) { has_error = true; }
+        if t != 0 && is_error(f, t) { has_error = true; }
     }
     if !has_error { return 0; }
     var error: u64 = 0;
     var node = 0;
-    walk_stack(s,f,version) {
+    walk_stack(s, f, version) {
         if it.path < 0 { STEP } else {
             let t = s.paths[it.path].subtree;
-            if error == 0 && is_error(f,t) {
+            if error == 0 && is_error(f, t) {
                 error = t;
                 node = it.node;
             }
@@ -584,15 +584,15 @@ fn pop_error(s: Stack&, f: Forest&, version: i64) -> u64 {
         }
     };
     if error != 0 {
-        retain(f,error);
-        renumber_version(s,f,add_version(s,f,version,node),version);
+        retain(f, error);
+        renumber_version(s, f, add_version(s, f, version, node), version);
     }
     error
 }
 
 fn pop_all(s: Stack&, f: Forest&, version: i64) {
     begin_pop(s);
-    walk_stack(s,f,version) { if s.nodes[it.node].link_count == 0 { POP } else { STEP } };
+    walk_stack(s, f, version) { if s.nodes[it.node].link_count == 0 { POP } else { STEP } };
 }
 
 // ---- summaries -----------------------------------------------------------
@@ -601,11 +601,11 @@ fn pop_all(s: Stack&, f: Forest&, version: i64) {
 fn record_summary(s: Stack&, f: Forest&, version: i64, max_depth: i64) {
     keep_live_summaries(s);
     let first = s.summaries.len;
-    walk_stack(s,f,version) {
+    walk_stack(s, f, version) {
         let n .= s.nodes[it.node];
         let depth = it.subtree_count;
         if depth > max_depth { STOP } else {
-            if !in_summary(s.summaries[first..],depth,n.state) {
+            if !in_summary(s.summaries[first..], depth, n.state) {
                 s.summaries.push(SummaryEntry { position: n.position, depth: depth, state: n.state });
             }
             STEP
@@ -645,5 +645,5 @@ fn keep_live_summaries(s: Stack&) {
         head.summary = end;
         end += head.summary_len;
     }
-    s.summaries.resize(end,s.summaries[0]);
+    s.summaries.resize(end, s.summaries[0]);
 }

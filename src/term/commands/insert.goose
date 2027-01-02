@@ -66,6 +66,7 @@ fn stable_target(text: const u8[:], pos: i64, attrs: i64, target: i64) -> bool {
 // A paired space, existing closer or new grapheme boundary can change
 // the target. Apply that step individually and reconsider the remainder.
 fn insert_run(e: Editor&, ch: i64, n: i64&, dot: bool = false) -> bool {
+    let text = near_text(e);
     let may_pair = e.config.auto_pairs && hx::pair_key(ch,e.config.pairs);
     let lang = e.docs[e.doc].language;
     let dynamic = lang >= 0 && may_pair && ts::available(lang);
@@ -74,8 +75,8 @@ fn insert_run(e: Editor&, ch: i64, n: i64&, dot: bool = false) -> bool {
         // A wide forward selection ending at EOF cannot move beyond
         // its final closer. A run of those keys therefore has no effect.
         var current = e.ranges[0];
-        while n > 0 && hx::char_at(active_text(e),hx::cursor(active_text(e),current,true)) == ch {
-            let next = hx::skip_auto_pair(active_text(e),current,true);
+        while n > 0 && hx::char_at(text,hx::cursor(text,current,true)) == ch {
+            let next = hx::skip_auto_pair(text,current,true);
             if next == current { e.ranges[0] = current; return true; }
             if dynamic { return false; }
             current = next;
@@ -92,7 +93,7 @@ fn insert_run(e: Editor&, ch: i64, n: i64&, dot: bool = false) -> bool {
     t.budget = edit_budget(e,true);
     // Each key either consumes an existing closer or adds a scalar.
     // Even in the former case at most the original document can be skipped.
-    if !hx::edit_fits(t,max(0,bytes-(if may_pair { active_text(e).len } else { 0 }))) {
+    if !hx::edit_fits(t,max(0,bytes-(if may_pair { hx::live.size } else { 0 }))) {
         let _ = edit_failure(e,t.failure);
         return true;
     }
@@ -107,12 +108,12 @@ fn insert_run(e: Editor&, ch: i64, n: i64&, dot: bool = false) -> bool {
     var tails: i64[>..] = [];
     var total = 0;
     for r in e.ranges {
-        let pos = hx::cursor(active_text(e),r,true);
-        let target = hx::char_at(active_text(e),pos);
-        if !stable_target(active_text(e),pos,attrs,target) { return false; }
+        let pos = hx::cursor(text,r,true);
+        let target = hx::char_at(text,pos);
+        if !stable_target(text,pos,attrs,target) { return false; }
         if found && pair.close == ch && target == ch { return false; }
-        if !found && hx::char_is_space(ch) && hx::between_auto_pair(active_text(e),pos,e.pairs,true) { return false; }
-        let paired = found && ch == pair.open && hx::should_close(active_text(e),pos,pair);
+        if !found && hx::char_is_space(ch) && hx::between_auto_pair(text,pos,e.pairs,true) { return false; }
+        let paired = found && ch == pair.open && hx::should_close(text,pos,pair);
         if symmetric && !paired && !hx::char_is_alphabetic(target) && !hx::char_is_numeric(target) &&
            !hx::char_is_alphabetic(ch) && !hx::char_is_numeric(ch) { return false; }
         // An empty cursor at EOF becomes a forward selection over the
@@ -132,15 +133,15 @@ fn insert_run(e: Editor&, ch: i64, n: i64&, dot: bool = false) -> bool {
         return true;
     }
     for r,i in e.ranges {
-        let pos = hx::cursor(active_text(e),r,true);
+        let pos = hx::cursor(text,r,true);
         let copies = tails[i];
         let first = t.data.len;
         hx::repeat_bytes(t.data,unit,n);
         var next = r;
         if copies > 0 {
             hx::repeat_bytes(t.data,closer,copies);
-            next = hx::inserted_auto_pair(active_text(e),r,bytes,bytes+closer.len,pos,true);
-            if r.head < r.anchor && !hx::is_single_grapheme(active_text(e),r,true) {
+            next = hx::inserted_auto_pair(text,r,bytes,bytes+closer.len,pos,true);
+            if r.head < r.anchor && !hx::is_single_grapheme(text,r,true) {
                 next.anchor += (copies-1)*closer.len;
             }
         } else { next = ordinary_insert(r,pos,bytes); }
@@ -170,17 +171,20 @@ fn insert_one(e: Editor&, ch: i64) -> bool {
     var skipped = false;
     for r in e.ranges {
         inserted.clear();
-        let pos = hx::cursor(active_text(e),r,true);
-        let pair,handled = hx::auto_pair_insert(active_text(e),r,ch,inserted,e.pairs,pos);
-        var next = pair;
+        let text, base = text_around(e, r);
+        let near = shifted(r, -base);
+        let at = hx::cursor(text, near, true);
+        let pos = base+at;
+        let pair, handled = hx::auto_pair_insert(text, near, ch, inserted, e.pairs, at);
+        var next = shifted(pair, base);
         if !handled {
             push_utf8(inserted,ch);
             next = ordinary_insert(r,pos,inserted.len);
         }
         if skipped && inserted.len > 0 {
             let prev .= t.selection[t.selection.len-1];
-            prev.anchor = after_pair_skip(active_text(e),prev.anchor,pos,t.offset,inserted);
-            prev.head = after_pair_skip(active_text(e),prev.head,pos,t.offset,inserted);
+            prev.anchor = base+after_pair_skip(text, prev.anchor-base, at, t.offset, inserted);
+            prev.head = base+after_pair_skip(text, prev.head-base, at, t.offset, inserted);
         }
         skipped = inserted.len == 0;
         t.selection.push(shifted(next,t.offset));
@@ -194,13 +198,14 @@ fn insert_mode(e: Editor&, append: bool) {
     if append {
         e.restore_cursor = true;
         let last = e.ranges[e.ranges.len-1];
-        if last.anchor != last.head && hx::hi(last) == active_text(e).len {
+        if last.anchor != last.head && hx::hi(last) == hx::live.size {
             var t = hx::Transaction {};
-            hx::change(t,active_text(e).len,active_text(e).len,eol(e.docs[e.doc]));
+            hx::change(t,hx::live.size,hx::live.size,eol(e.docs[e.doc]));
             let _ = apply(e,t);
         }
         for &r in e.ranges {
-            r = hx::range(hx::lo(r),hx::next_grapheme(active_text(e),hx::hi(r),true));
+            let text, base = text_around(e, hx::point(hx::hi(r)));
+            r = hx::range(hx::lo(r), base+hx::next_grapheme(text, hx::hi(r)-base, true));
         }
     } else {
         for &r in e.ranges { r = hx::range(hx::hi(r),hx::lo(r)); }
@@ -209,6 +214,7 @@ fn insert_mode(e: Editor&, append: bool) {
 }
 
 fn insert_with_indent(e: Editor&, end_of_line: bool) {
+    let text = near_text(e);
     let ext = e.mode == Mode.Select;
     e.mode = Mode.Insert;
     var t = hx::Transaction {};
@@ -217,22 +223,22 @@ fn insert_with_indent(e: Editor&, end_of_line: bool) {
     var line = hx::LineCursor {};
     var target = 0;
     for r in e.ranges {
-        let pos = hx::cursor(active_text(e),r,true);
-        let changed = hx::seek_line(active_text(e),line,pos,doc.revision);
+        let pos = hx::cursor(text,r,true);
+        let changed = hx::seek_line(text,line,pos,doc.revision);
         let start = line.start;
         let end = line.end;
         if start == end {
             indent.clear();
-            hx::indent_for_empty_line(active_text(e),start,doc.indent,doc.tab_width,has_syntax(doc),indent,
+            hx::indent_for_empty_line(text,start,doc.indent,doc.tab_width,has_syntax(doc),indent,
                                       e.config.indent_heuristic,doc.revision);
             t.selection.push(hx::point(t.offset+start+indent.len));
             hx::change(t,start,start,indent);
         } else {
             if changed {
-                target = if end_of_line { end } else { hx::skip_space(active_text(e),start,end) };
+                target = if end_of_line { end } else { hx::skip_space(text,start,end) };
                 if !end_of_line && target == end { target = start; }
             }
-            t.selection.push(shifted(hx::put_cursor(active_text(e),r,target,ext,true),t.offset));
+            t.selection.push(shifted(hx::put_cursor(text,r,target,ext,true),t.offset));
         }
     }
     let _ = apply(e,t);
@@ -243,12 +249,13 @@ fn open_lines(e: Editor&, below: bool, comments: bool) {
     let tokens = if comments && e.config.continue_comments { comment_tokens(doc) } else { "" };
     var t = hx::Transaction {};
     t.budget = edit_budget(e,true);
-    hx::open_lines(active_text(e),e.ranges,below,count(e),eol(doc),doc.indent,doc.tab_width,
+    hx::open_lines(near_text(e),e.ranges,below,count(e),eol(doc),doc.indent,doc.tab_width,
                    has_syntax(doc),tokens,t,e.config.indent_heuristic,comments && e.config.continue_comments,doc.revision);
     if apply(e,t) { e.mode = Mode.Insert; }
 }
 
 fn add_newline(e: Editor&, below: bool) {
+    let text = near_text(e);
     var t = hx::Transaction {};
     t.budget = edit_budget(e,true);
     let lines = eol(e.docs[e.doc]);
@@ -256,8 +263,8 @@ fn add_newline(e: Editor&, below: bool) {
     var line = hx::LineCursor {};
     for r in e.ranges {
         let at = if below { max(hx::lo(r),hx::hi(r)-1) } else { hx::lo(r) };
-        let _ = hx::seek_line(active_text(e),line,at,e.docs[e.doc].revision);
-        let pos = if below { min(line.lf+1,active_text(e).len) } else { line.start };
+        let _ = hx::seek_line(text,line,at,e.docs[e.doc].revision);
+        let pos = if below { min(line.lf+1,hx::live.size) } else { line.start };
         if !hx::edit_fits(t,n*lines.len) { break; }
         let a = t.data.len;
         hx::repeat_bytes(t.data,lines,n);
@@ -352,14 +359,23 @@ fn backspace(e: Editor&) {
     var intersects = false;
     var indent = hx::DedentCursor {};
     for r in e.ranges {
-        let pos = hx::cursor(active_text(e),r,true);
-        let dedent = hx::dedent_at(active_text(e),pos,doc.indent,doc.tab_width,indent,doc.revision);
-        var left = if dedent >= 0 { dedent } else { hx::offset_graphemes(active_text(e),pos,-count(e),true) };
+        let text, base = text_around(e, r);
+        let near = shifted(r, -base);
+        let at = hx::cursor(text, near, true);
+        let pos = base+at;
+        if base > 0 { indent = hx::DedentCursor {}; }
+        var dedent = hx::dedent_at(text, at, doc.indent, doc.tab_width, indent, if base > 0 { -1 } else { doc.revision });
+        if dedent >= 0 { dedent += base; }
+        var left = dedent;
+        if dedent < 0 {
+            left = base+hx::offset_graphemes(text, at, -count(e), true);
+            if left == base && base > 0 { left = hx::offset_graphemes(active_text(e), pos, -count(e), true); }
+        }
         var right = pos;
         var next = hx::range(delete_mapping(r.anchor,left,right),delete_mapping(r.head,left,right));
         if pos > 0 && dedent < 0 {
-            let deletion,selection,handled = hx::auto_pair_delete(active_text(e),r,e.pairs,pos);
-            if handled { left = hx::lo(deletion); right = hx::hi(deletion); next = selection; }
+            let deletion, selection, handled = hx::auto_pair_delete(text, near, e.pairs, at);
+            if handled { left = base+hx::lo(deletion); right = base+hx::hi(deletion); next = shifted(selection, base); }
         }
         if e.ranges.len > 1 {
             if ops.len > 0 && left-removed < hx::hi(t.selection[ops.len-1]) { intersects = true; }
@@ -388,10 +404,16 @@ fn backspace(e: Editor&) {
     normalize(e);
 }
 
-fn delete_in_insert(e: Editor&, cmd: const u8[:], repeated: bool = false) {
+fn deletes_ahead(target: keys::Deletion) -> bool {
+    match target { NextChar, NextWord, LineEnd => true, PreviousWord, LineStart => false }
+}
+
+fn delete_in_insert(e: Editor&, target: keys::Deletion, repeated: bool = false) {
     var t = hx::Transaction {};
-    let forward = cmd == "delete_char_forward" || cmd == "delete_word_forward" || cmd == "kill_to_line_end";
-    let word = cmd == "delete_word_backward" || cmd == "delete_word_forward";
+    let forward = deletes_ahead(target);
+    let word = target == keys::Deletion.PreviousWord || target == keys::Deletion.NextWord;
+    // A word or a count can reach any distance.
+    let text = if forward && (word || e.count > 1) { active_text(e) } else { near_text(e) };
     let count = count(e);
     // Keep an unnormalized motion for every original cursor. Adjacent
     // deletions may overlap, but each still moves its own selection.
@@ -399,97 +421,132 @@ fn delete_in_insert(e: Editor&, cmd: const u8[:], repeated: bool = false) {
     if e.ranges.len > 1 {
         if word {
             destinations.append(e.ranges);
-            hx::move_words(active_text(e),destinations,count,forward,forward,hx::WORD,false);
-        } else if cmd == "delete_char_forward" && count > 1 {
+            hx::move_words(text,destinations,count,forward,forward,hx::Words.Word,false);
+        } else if target == keys::Deletion.NextChar && count > 1 {
             destinations.append(e.ranges);
-            hx::move_ranges_horizontally(active_text(e),destinations,count,false);
+            hx::move_ranges_horizontally(text,destinations,count,false);
         }
     }
     var line = hx::LineCursor {};
     var first = 0;
     var newline = false;
     for &r,i in e.ranges {
-        let pos = hx::cursor(active_text(e),r,true);
+        let pos = hx::cursor(text,r,true);
         var left = pos;
         var right = pos;
-        if cmd == "kill_to_line_start" {
-            if hx::seek_line(active_text(e),line,pos,e.docs[e.doc].revision) {
-                first = hx::skip_space(active_text(e),line.start,line.end);
-            }
-            let start = line.start;
-            left = if pos == start { hx::prev_grapheme(active_text(e),start) } else if first < pos { first } else { start };
-        } else if cmd == "kill_to_line_end" {
-            let _ = hx::seek_line(active_text(e),line,pos,e.docs[e.doc].revision);
-            right = if line.end == pos { min(active_text(e).len,line.lf+1) } else { line.end };
-        } else if word {
-            let dest = if destinations.len > 0 { destinations[i] }
-                       else { hx::move_word(active_text(e),r,count,forward,forward,hx::WORD,false) };
-            if forward { right = hx::hi(dest); } else { left = min(pos,hx::lo(dest)); }
-        } else if destinations.len > 0 { right = destinations[i].head; }
-        else { right = hx::offset_graphemes(active_text(e),pos,count,true); }
+        match target {
+            LineStart => {
+                if hx::seek_line(text,line,pos,e.docs[e.doc].revision) {
+                    first = hx::skip_space(text,line.start,line.end);
+                }
+                left = if pos == line.start { hx::prev_grapheme(text,pos) }
+                       else if first < pos { first } else { line.start };
+            },
+            LineEnd => {
+                let _ = hx::seek_line(text,line,pos,e.docs[e.doc].revision);
+                right = if line.end == pos { min(hx::live.size,line.lf+1) } else { line.end };
+            },
+            PreviousWord, NextWord => {
+                let dest = if destinations.len > 0 { destinations[i] }
+                           else { hx::move_word(text,r,count,forward,forward,hx::Words.Word,false) };
+                if forward { right = hx::hi(dest); } else { left = min(pos,hx::lo(dest)); }
+            },
+            NextChar => {
+                right = if destinations.len > 0 { destinations[i].head }
+                        else { hx::offset_graphemes(text,pos,count,true) };
+            },
+        }
         hx::delete(t,left,right);
         if forward && r.head > r.anchor {
             // A grouped append-mode Delete reaches the character after
             // the entire run. Keep the one-key extension in e.ranges
             // so undo restores the same selection as the first key.
             if repeated {
-                t.selection.push(hx::range(r.anchor,hx::next_grapheme(active_text(e),right,true)-(right-pos)));
+                t.selection.push(hx::range(r.anchor,hx::next_grapheme(text,right,true)-(right-pos)));
             }
-            newline = newline || right == active_text(e).len;
-            r.head = if r.head == active_text(e).len { r.head+1 } else { hx::next_grapheme(active_text(e),r.head,true) };
+            newline = newline || right == hx::live.size;
+            r.head = if r.head == hx::live.size { r.head+1 } else { hx::next_grapheme(text,r.head,true) };
         }
     }
     // The extended heads can now intersect a neighbouring cursor.
     // Helix constructs a new Selection before mapping through deletion.
     if forward { hx::normalize(e.ranges,e.primary); normalize(e); }
-    if newline { hx::change(t,active_text(e).len,active_text(e).len,eol(e.docs[e.doc])); }
+    if newline { hx::change(t,hx::live.size,hx::live.size,eol(e.docs[e.doc])); }
     let _ = apply(e,t);
 }
 
 fn tab_jumps(e: const Editor&) -> bool {
+    let text = near_text(e);
     if !e.config.tab_smart { return false; }
     var line = hx::LineCursor {};
     var checked = 0;
     for r in e.ranges {
-        let pos = hx::cursor(active_text(e),r,true);
-        if hx::seek_line(active_text(e),line,pos,e.docs[e.doc].revision) { checked = line.start; }
-        if hx::skip_space(active_text(e),checked,pos) < pos { return true; }
+        let pos = hx::cursor(text,r,true);
+        if hx::seek_line(text,line,pos,e.docs[e.doc].revision) { checked = line.start; }
+        if hx::skip_space(text,checked,pos) < pos { return true; }
         checked = pos;
     }
     return false;
 }
 
-fn insert_command(e: Editor&, cmd: const u8[:], tabs: i64 = 1) -> bool {
-    // A mapped sequence can leave and re-enter Insert on one key.
-    // The dispatcher commits history using the final mode of the event.
-    if cmd == "normal_mode" { normal_mode(e,false); }
-    else if cmd == "insert_mode" || cmd == "append_mode" { insert_mode(e,cmd == "append_mode"); }
-    else if cmd == "insert_at_line_start" || cmd == "insert_at_line_end" { insert_with_indent(e,cmd == "insert_at_line_end"); }
-    else if cmd == "open_below" || cmd == "open_above" { open_lines(e,cmd == "open_below",true); }
-    else if cmd == "add_newline_above" || cmd == "add_newline_below" { add_newline(e,cmd == "add_newline_below"); }
-    else if cmd == "commit_undo_checkpoint" { checkpoint(e); }
-    else if cmd == "delete_char_backward" { backspace(e); }
-    else if cmd == "delete_char_forward" || cmd == "delete_word_backward" || cmd == "delete_word_forward" ||
-            cmd == "kill_to_line_start" || cmd == "kill_to_line_end" { delete_in_insert(e,cmd); }
-    else if cmd == "insert_newline" || cmd == "smart_tab" || cmd == "insert_tab" || cmd == "indent" || cmd == "unindent" {
-        var t = hx::Transaction {};
-        t.budget = edit_budget(e,cmd != "insert_newline");
-        if cmd == "insert_newline" { refresh_pairs(e,-1); }
-        let doc .= e.docs[e.doc];
-        if cmd == "insert_newline" {
-            let tokens = if e.config.continue_comments { comment_tokens(doc) } else { "" };
-            hx::insert_newline(active_text(e),e.ranges,eol(doc),doc.indent,doc.tab_width,
-                            has_syntax(doc),tokens,e.pairs,t,e.config.indent_heuristic,e.config.continue_comments,doc.revision,true);
-            // Selection::new merges overlaps in the computed coordinates
-            // before ensure_invariants clips the endpoints to EOF.
-            t.primary = e.primary;
-            hx::normalize(t.selection,t.primary);
-        } else if cmd == "indent" || cmd == "unindent" {
-            hx::indent_lines(active_text(e),e.ranges,if cmd == "indent" { count(e) } else { -count(e) },
-                             doc.indent,doc.tab_width,t);
-            if e.mode == Mode.Select { e.mode = Mode.Normal; }
-        } else { hx::insert_tab(active_text(e),e.ranges,tabs,doc.indent,t,true); }
-        let _ = apply(e,t);
-    } else { return false; }
-    return true;
+fn insert_newline(e: Editor&) {
+    var t = hx::Transaction {};
+    t.budget = edit_budget(e,false);
+    refresh_pairs(e,-1);
+    let doc .= e.docs[e.doc];
+    let tokens = if e.config.continue_comments { comment_tokens(doc) } else { "" };
+    hx::insert_newline(near_text(e),e.ranges,eol(doc),doc.indent,doc.tab_width,has_syntax(doc),tokens,e.pairs,t,
+                       e.config.indent_heuristic,e.config.continue_comments,doc.revision,true);
+    // Selection::new merges overlaps in the computed coordinates
+    // before ensure_invariants clips the endpoints to EOF.
+    t.primary = e.primary;
+    hx::normalize(t.selection,t.primary);
+    let _ = apply(e,t);
+}
+
+fn insert_tab(e: Editor&, n: i64 = 1) {
+    var t = hx::Transaction {};
+    t.budget = edit_budget(e,true);
+    hx::insert_tab(near_text(e),e.ranges,n,e.docs[e.doc].indent,t,true);
+    let _ = apply(e,t);
+}
+
+fn indent_selections(e: Editor&, n: i64) {
+    var t = hx::Transaction {};
+    t.budget = edit_budget(e,true);
+    let doc .= e.docs[e.doc];
+    hx::indent_lines(near_text(e),e.ranges,n,doc.indent,doc.tab_width,t);
+    exit_select(e);
+    let _ = apply(e,t);
+}
+
+// A snippet takes the key first, then the parent syntax node. Only leading
+// whitespace gets a tab.
+fn smart_tab(e: Editor&) {
+    if !tab_jumps(e) { insert_tab(e); return; }
+    if snippet::running(svc::active) { request(e,Request.Ask { svc::Command.GotoTabstop { forward: true } }); return; }
+    let motion = keys::Syntax.ParentNode { end: true, .. };
+    syntax_command(e,motion);
+    remember(e,keys::Command.Syntax { motion },-1);
+}
+
+// A mapped sequence can leave and re-enter Insert on one key. The
+// dispatcher commits history using the final mode of the event.
+fn insert_command(e: Editor&, command: keys::Insert) {
+    match command {
+        NormalMode => { normal_mode(e,false); },
+        Before => { insert_mode(e,false); },
+        After => { insert_mode(e,true); },
+        LineStart => { insert_with_indent(e,false); },
+        LineEnd => { insert_with_indent(e,true); },
+        OpenBelow => { open_lines(e,true,true); },
+        OpenAbove => { open_lines(e,false,true); },
+        Newline c => { add_newline(e,c.below); },
+        Checkpoint => { checkpoint(e); },
+        Backspace => { backspace(e); },
+        Delete c => { delete_in_insert(e,c.target); },
+        LineBreak => { insert_newline(e); },
+        Tab => { insert_tab(e); },
+        SmartTab => { smart_tab(e); },
+    }
 }

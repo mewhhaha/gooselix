@@ -10,7 +10,7 @@ fn paragraph(f: Frame&, a: Rect, text: const u8[:], rows: const TextLine[:],
     if area(a) == 0 { return; }
     let first = clamp(offset, 0, rows.len);
     var overlay = OverlayCursor {};
-    for index in first..min(first + a.height,rows.len) {
+    for index in first..min(first + a.height, rows.len) {
         let row = rows[index];
         let y = a.y + index - first;
         if spans.len == 0 {
@@ -20,10 +20,10 @@ fn paragraph(f: Frame&, a: Rect, text: const u8[:], rows: const TextLine[:],
         var p = row.start;
         var col = 0;
         while p < row.end && col < a.width {
-            let end = hx::next_grapheme(text,p,true);
-            let width = hx::unicode_span_width(text,p,end);
+            let end = hx::next_grapheme(text, p, true);
+            let width = hx::unicode_span_width(text, p, end);
             if col + width > a.width { break; }
-            if width > 0 { put(f,a.x + col,y,text[p..end],width,patch(base,overlay_at(overlay,spans,p))); }
+            if width > 0 { put(f, a.x + col, y, text[p..end], width, patch(base, overlay_at(overlay, spans, p))); }
             col += width;
             p = end;
         }

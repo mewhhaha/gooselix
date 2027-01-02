@@ -54,7 +54,7 @@ fn random_change(seed: rng&, text: u8[>..]&, t: hx::Transaction&) {
 fn batch(seed: rng&, sample: i64) {
     var old: u8[>..] = [];
     for _ in rand_int(seed,24) { old.append("a_β\n🙂\t👩‍💻猫\r\n\r"); }
-    hx::load_window(hx::live.bytes,hx::live.window,old,unix::document_limit());
+    hx::load_text(hx::live, old,unix::document_limit());
     svc::refresh_snapshot(hx::live_text(),[],sample,true);
     check_lines(old,sample);
     var t = hx::Transaction {};
@@ -64,14 +64,14 @@ fn batch(seed: rng&, sample: i64) {
         let steps = 1+j%3;
         for step in steps {
             random_change(seed,text,t);
-            svc::record_change(hx::live_text(),t);
-            hx::apply_in_window(hx::live.bytes,hx::live.window,t);
+            svc::record_change(t);
+            hx::apply_text(hx::live, t);
             assert(hx::live_text() == text);
             if rand_int(seed,8) == 0 { check_lines(old,sample); }
         }
-        if rand_int(seed,16) == 0 { svc::detach_text(hx::live_text()); }
-        assert(svc::unchanged(text,true) == (text == old));
-        svc::begin_transaction(text,false);
+        if rand_int(seed,16) == 0 { svc::detach_text(); }
+        assert(svc::live_unchanged() == (text == old));
+        svc::begin_transaction(false);
         var last = 0;
         var start = 0;
         for h in svc::current_changes {
@@ -92,23 +92,23 @@ fn batch(seed: rng&, sample: i64) {
 
 // The same bytes at a distance must not look like the old text.
 fn equal_lengths() {
-    hx::load_window(hx::live.bytes,hx::live.window,"abcabcabc",unix::document_limit());
+    hx::load_text(hx::live, "abcabcabc",unix::document_limit());
     svc::refresh_snapshot(hx::live_text(),[],0,true);
     for spans in [[0,3,9,9],[0,3,6,6]] {
         var t = hx::Transaction {};
         hx::delete(t,spans[0],spans[1]);
         hx::change(t,spans[2],spans[3],"abc");
         assert(hx::prepare(t,9));
-        svc::record_change(hx::live_text(),t);
-        hx::apply_in_window(hx::live.bytes,hx::live.window,t);
-        assert(svc::unchanged(hx::live_text(),true));
+        svc::record_change(t);
+        hx::apply_text(hx::live, t);
+        assert(svc::live_unchanged());
         hx::reset(t);
         hx::change(t,0,1,"c");
         hx::change(t,2,3,"a");
-        svc::record_change(hx::live_text(),t);
-        hx::apply_in_window(hx::live.bytes,hx::live.window,t);
-        assert(!svc::unchanged(hx::live_text(),true) && svc::snapshot_text() == "abcabcabc");
-        hx::load_window(hx::live.bytes,hx::live.window,"abcabcabc",unix::document_limit());
+        svc::record_change(t);
+        hx::apply_text(hx::live, t);
+        assert(!svc::live_unchanged() && svc::snapshot_text() == "abcabcabc");
+        hx::load_text(hx::live, "abcabcabc",unix::document_limit());
         svc::refresh_snapshot(hx::live_text(),[],0,true);
     }
 }
@@ -243,7 +243,7 @@ fn history_cases() {
         let start = read_text(input,at);
         text.clear();
         text.append(start);
-        hx::load_window(hx::live.bytes,hx::live.window,start,unix::document_limit());
+        hx::load_text(hx::live, start,unix::document_limit());
         svc::refresh_snapshot(hx::live_text(),[],0,true);
         let count = read_length(input,at);
         for i in count {
@@ -257,8 +257,8 @@ fn history_cases() {
             }
             assert(hx::prepare(t,text.len));
             hx::apply_text(text,t);
-            svc::record_change(hx::live_text(),t);
-            hx::apply_in_window(hx::live.bytes,hx::live.window,t);
+            svc::record_change(t);
+            hx::apply_text(hx::live, t);
             binary::write_u16le(out,svc::pending_changes.len as u16);
             var x = 0;
             var z = 0;

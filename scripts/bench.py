@@ -25,6 +25,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 CSI = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]|\x1b[\]P][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][A-Z0-9]|\x1b[=>]")
+CSI_PRIVATE = re.compile(rb"\x1b\[[?>=][0-9;]*[ -/]*[@-~]|\x1b[\]P][^\x07\x1b]*(?:\x07|\x1b\\\\)|\x1b[()][A-Z0-9]")
 CONFIG = """theme = "base16_default_dark"
 [editor]
 true-color = true
@@ -59,6 +60,41 @@ def sources(root):
     return root
 
 
+class Screen:
+    """The text that the editor has drawn, for texts that arrive in parts."""
+    PART = re.compile(rb"\x1b\[([0-9;]*)([A-Za-z])|(\x1b[^\[]|[\r\n])|([^\x1b\r\n]+)")
+
+    def __init__(self):
+        self.rows = [[" "] * 120 for _ in range(40)]
+        self.y = self.x = 0
+
+    def draw(self, data):
+        for move, kind, control, text in self.PART.findall(CSI_PRIVATE.sub(b"", data)):
+            first = int(move.split(b";")[0] or 0) if kind else 0
+            if kind == b"H":
+                self.y = max(1, first) - 1
+                self.x = max(1, int(move.split(b";")[1] or 0) if b";" in move else 1) - 1
+            elif kind == b"G":
+                self.x = max(1, first) - 1
+            elif kind == b"C":
+                self.x += max(1, first)
+            elif kind == b"J" and first == 2:
+                self.rows = [[" "] * 120 for _ in range(40)]
+            elif kind == b"K" and first == 0:
+                self.rows[self.y][self.x:] = [" "] * (120 - self.x)
+            elif control == b"\r":
+                self.x = 0
+            elif control == b"\n":
+                self.y = min(39, self.y + 1)
+            for ch in text.decode("utf-8", "replace"):
+                if self.y < 40 and self.x < 120:
+                    self.rows[self.y][self.x] = ch
+                self.x += 1
+
+    def has(self, text):
+        return any(text.decode() in "".join(row) for row in self.rows)
+
+
 class Editor:
     def __init__(self, command, cwd, env):
         self.pid, self.fd = pty.fork()
@@ -68,7 +104,8 @@ class Editor:
             os.execvpe(command[0], command, env)
         fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
         self.data = b""
-        self.cpu = 0.0
+        self.drawn = 0
+        self.screen = Screen()
 
     def read(self, timeout):
         ready, _, _ = select.select([self.fd], [], [], timeout)
@@ -81,22 +118,37 @@ class Editor:
         if b"\x1b[c" in part:
             os.write(self.fd, b"\x1b[?2026;2$y\x1b[?62c")
         self.data += part
+        self.last = time.monotonic()
         return True
 
-    def until(self, text, limit):
-        """Wait until TEXT is drawn. Cells that stay the same are not sent
-        again, so the texts of the tasks are new in full."""
+    def on_screen(self, text):
+        self.screen.draw(self.data[self.drawn:])
+        self.drawn = len(self.data)
+        return self.screen.has(text)
+
+    def forget(self):
+        self.screen.draw(self.data[self.drawn:])
+        self.data = b""
+        self.drawn = 0
+
+    def until(self, text, limit, parts=False):
+        """Wait until TEXT is drawn and return the time. Cells that stay the
+        same are not sent again. With PARTS, look at the whole screen once the
+        editor pauses."""
         end = time.monotonic() + limit
         while text not in self.data and text not in CSI.sub(b"", self.data):
-            if time.monotonic() > end or not self.read(max(0, end - time.monotonic())):
+            if parts and not self.read(0.002) and self.on_screen(text):
+                break
+            if not parts and not self.read(max(0, end - time.monotonic())) or time.monotonic() > end:
                 raise TimeoutError(text)
-        self.data = b""
+        self.forget()
+        return self.last
 
     def idle(self, quiet=0.15, limit=20):
         end = time.monotonic() + limit
         while time.monotonic() < end and self.read(quiet):
             pass
-        self.data = b""
+        self.forget()
 
     def send(self, keys):
         view = memoryview(keys)
@@ -178,38 +230,36 @@ def prepare(path, runtime):
             **({"HELIX_RUNTIME": str(runtime), "GOOSELIX_RUNTIME": str(runtime)} if runtime else {})}
 
 
-def run(editor, task, root, runtime, limit):
+def run(editor, task, root, env, limit):
     _, name, before, keys, end = task
-    with tempfile.TemporaryDirectory() as home:
-        env = prepare(Path(home), runtime)
-        target = root / name
-        cwd = target if target.is_dir() else root
-        start = time.monotonic()
-        session = Editor([str(editor)] + ([] if target.is_dir() else [str(target)]), cwd, env)
-        try:
-            if keys is None:
-                session.until(end, limit)
-                return (time.monotonic() - start) * 1000, session.usage(), session.memory()
-            session.until(b"NOR" if target.is_file() else b"~", limit)
-            session.idle()
-            if before:
-                session.send(before)
-                session.idle(0.4)
-            used, start = session.usage(), time.monotonic()
-            session.send(keys)
-            if end is None:
-                if keys.endswith(ESC):
-                    # A key right after it would be read as Alt.
-                    session.until(b"NOR", limit)
-                else:
-                    session.send(b":echo ZQXJKV\r")
-                    session.until(b"ZQXJKV", limit)
+    target = root / name
+    cwd = target if target.is_dir() else root
+    start = time.monotonic()
+    session = Editor([str(editor)] + ([] if target.is_dir() else [str(target)]), cwd, env)
+    try:
+        if keys is None:
+            session.until(end, limit)
+            return (time.monotonic() - start) * 1000, session.usage(), session.memory()
+        session.until(b"NOR" if target.is_file() else b"~", limit)
+        session.idle()
+        if before:
+            session.send(before)
+            session.idle(0.4)
+        used, start = session.usage(), time.monotonic()
+        session.send(keys)
+        if end is None:
+            if keys.endswith(ESC):
+                # A key right after it would be read as Alt.
+                session.until(b"NOR", limit)
             else:
-                session.until(end, limit)
-            wall = (time.monotonic() - start) * 1000
-            return wall, session.usage() - used, session.memory()
-        finally:
-            session.close()
+                session.send(b":echo ZQXJKV\r")
+                session.until(b"ZQXJKV", limit)
+        else:
+            session.until(end, limit, parts=True)
+        wall = (session.last - start) * 1000
+        return wall, session.usage() - used, session.memory()
+    finally:
+        session.close()
 
 
 def main():
@@ -232,8 +282,12 @@ def main():
                 continue
             row = f"{task[0]:38}"
             for editor in editors:
+                # Rounds share a home, like the sessions of a user, so later ones find
+                # what the editor keeps in its cache.
                 try:
-                    runs = [run(editor, task, root, args.runtime, args.limit) for _ in range(args.rounds)]
+                    with tempfile.TemporaryDirectory() as home:
+                        env = prepare(Path(home), args.runtime)
+                        runs = [run(editor, task, root, env, args.limit) for _ in range(args.rounds)]
                     wall, cpu, memory = (statistics.median(column) for column in zip(*runs))
                     row += f"{wall:9.1f} {cpu:7.0f} cpu {memory:4.0f} MB"
                 except (TimeoutError, RuntimeError) as error:

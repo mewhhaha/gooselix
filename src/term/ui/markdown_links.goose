@@ -13,13 +13,13 @@ struct MarkdownReference { hash: i64, first: i64, past: i64 }
 // fold where it agrees and apply the generated overrides elsewhere.
 fn md_fold(out: u8[>..]&, c: i64) {
     if c >= 128 {
-        let i = hx::table_index(ucd::LINK_FOLD_SRC,c);
+        let i = hx::table_index(ucd::LINK_FOLD_SRC, c);
         if i >= 0 && ucd::LINK_FOLD_SRC[i] == c {
-            hx::append_mapping(out,ucd::LINK_FOLD_DST[i],ucd::LINK_FOLD_EXPANSIONS);
+            hx::append_mapping(out, ucd::LINK_FOLD_DST[i], ucd::LINK_FOLD_EXPANSIONS);
             return;
         }
     }
-    push_utf8(out,hx::simple_case_fold(c));
+    push_utf8(out, hx::simple_case_fold(c));
 }
 
 fn reference_key(label: const u8[:], out: u8[>..]&) -> i64 {
@@ -27,14 +27,14 @@ fn reference_key(label: const u8[:], out: u8[>..]&) -> i64 {
     var at = 0;
     var space = false;
     while at < label.len {
-        let c = hx::char_at(label,at);
+        let c = hx::char_at(label, at);
         if c < 128 && is_space(c as u8) { space = true; }
         else {
             if space && out.len > first { out.push(' '); }
             space = false;
-            md_fold(out,c);
+            md_fold(out, c);
         }
-        at = hx::next_char(label,at);
+        at = hx::next_char(label, at);
     }
     var hash = 0;
     for c in out[first..] { hash = (hash*33+c)&0x7fffffff; }
@@ -44,7 +44,7 @@ fn reference_key(label: const u8[:], out: u8[>..]&) -> i64 {
 fn has_reference(label: const u8[:], refs: const MarkdownReference[:], labels: const u8[:]) -> bool {
     if refs.len == 0 { return false; }
     var key: u8[>..] = [];
-    let hash = reference_key(label,key);
+    let hash = reference_key(label, key);
     var first = 0;
     var past = refs.len;
     while first < past {
@@ -62,20 +62,20 @@ fn has_reference(label: const u8[:], refs: const MarkdownReference[:], labels: c
 fn md_auto_uri(s: const u8[:]) -> bool {
     if s.len < 3 || !ascii::is_alpha(s[0]) { return false; }
     var p = 1;
-    while p < s.len && (ascii::is_alnum(s[p]) || contains("+.-",s[p])) { p += 1; }
+    while p < s.len && (ascii::is_alnum(s[p]) || contains("+.-", s[p])) { p += 1; }
     if p < 2 || p > 32 || p == s.len || s[p] != ':' { return false; }
     for c in s[p+1..] { if c <= 32 || c == '<' { return false; } }
     true
 }
 
 fn md_auto_email(s: const u8[:]) -> bool {
-    let user,host,ok = split_once(s,'@');
+    let user, host, ok = split_once(s, '@');
     if !ok || user.len == 0 || host.len == 0 { return false; }
     for c in user {
-        if !ascii::is_alnum(c) && !contains(".!#$%&'*+/=?^_`{|}~-",c) { return false; }
+        if !ascii::is_alnum(c) && !contains(".!#$%&'*+/=?^_`{|}~-", c) { return false; }
     }
     var n = 0;
-    for c,i in host {
+    for c, i in host {
         if c == '.' {
             if n == 0 || host[i-1] == '-' { return false; }
             n = 0;
@@ -103,17 +103,17 @@ fn md_tag(s: const u8[:]) -> i64 {
     while p < s.len && (ascii::is_alnum(s[p]) || s[p] == '-') { p += 1; }
     while p < s.len {
         let before = p;
-        p = md_skip_space(s,p);
+        p = md_skip_space(s, p);
         if p == s.len { break; }
         if s[p] == '>' { return p+1; }
         if close { break; }
         if s[p] == '/' && p+1 < s.len && s[p+1] == '>' { return p+2; }
         if p == before || (!ascii::is_alpha(s[p]) && s[p] != '_' && s[p] != ':') { break; }
         p += 1;
-        while p < s.len && (ascii::is_alnum(s[p]) || contains("_.:-",s[p])) { p += 1; }
-        let eq = md_skip_space(s,p);
+        while p < s.len && (ascii::is_alnum(s[p]) || contains("_.:-", s[p])) { p += 1; }
+        let eq = md_skip_space(s, p);
         if eq == s.len || s[eq] != '=' { continue; }
-        p = md_skip_space(s,eq+1);
+        p = md_skip_space(s, eq+1);
         if p == s.len { break; }
         if s[p] == '"' || s[p] == '\'' {
             let q = s[p];
@@ -123,7 +123,7 @@ fn md_tag(s: const u8[:]) -> i64 {
             p += 1;
         } else {
             let at = p;
-            while p < s.len && !is_space(s[p]) && !contains("\"'=<>`",s[p]) { p += 1; }
+            while p < s.len && !is_space(s[p]) && !contains("\"'=<>`", s[p]) { p += 1; }
             if p == at { break; }
         }
     }
@@ -133,33 +133,33 @@ fn md_tag(s: const u8[:]) -> i64 {
 // A negative result identifies a closing delimiter absent from the rest
 // of the paragraph. Ordinary '<' sequences stop at the next '<', so a
 // long string of comparisons only scans the intervening text once.
-fn md_angle(s: const u8[:], missing: i64 = 0) -> i64,bool {
-    if starts_with(s,"<!--") {
-        if (missing & 2) != 0 { return 0,false; }
-        let close = find(s[2..],"-->");
-        return if close < 0 { -2 } else { close+5 },false;
+fn md_angle(s: const u8[:], missing: i64 = 0) -> i64, bool {
+    if starts_with(s, "<!--") {
+        if (missing & 2) != 0 { return 0, false; }
+        let close = find(s[2..], "-->");
+        return if close < 0 { -2 } else { close+5 }, false;
     }
-    if starts_with(s,"<?") {
-        if (missing & 4) != 0 { return 0,false; }
-        let close = find(s,"?>");
-        return if close < 0 { -4 } else { close+2 },false;
+    if starts_with(s, "<?") {
+        if (missing & 4) != 0 { return 0, false; }
+        let close = find(s, "?>");
+        return if close < 0 { -4 } else { close+2 }, false;
     }
-    if starts_with(s,"<![CDATA[") {
-        if (missing & 8) != 0 { return 0,false; }
-        let close = find(s,"]]>");
-        return if close < 0 { -8 } else { close+3 },false;
+    if starts_with(s, "<![CDATA[") {
+        if (missing & 8) != 0 { return 0, false; }
+        let close = find(s, "]]>");
+        return if close < 0 { -8 } else { close+3 }, false;
     }
-    if starts_with(s,"<!") && s.len > 2 && ascii::is_alpha(s[2]) {
-        let close = find(s,">");
-        return if close < 0 { -1 } else { close+1 },false;
+    if starts_with(s, "<!") && s.len > 2 && ascii::is_alpha(s[2]) {
+        let close = find(s, ">");
+        return if close < 0 { -1 } else { close+1 }, false;
     }
     var end = 1;
     while end < s.len && s[end] != '>' && s[end] != '<' && !is_space(s[end]) { end += 1; }
-    if end == s.len { return -1,false; }
+    if end == s.len { return -1, false; }
     if s[end] == '>' && (md_auto_uri(s[1..end]) || md_auto_email(s[1..end])) {
-        return end+1,true;
+        return end+1, true;
     }
-    return md_tag(s),false;
+    return md_tag(s), false;
 }
 
 // A label can span multiple container lines.
@@ -186,7 +186,7 @@ fn md_label_line(s: const u8[:], at: i64, size: i64&) -> i64 {
 
 fn md_label_close(text: const u8[:], at: i64) -> i64 {
     var size = 0;
-    let p = md_label_line(text,at+1,size);
+    let p = md_label_line(text, at+1, size);
     if p == text.len { -1 } else { p }
 }
 
@@ -238,19 +238,19 @@ fn md_title(s: const u8[:], at: i64) -> i64 {
     if at >= s.len { return -1; }
     let closing = md_title_delimiter(s[at]);
     if closing == 0 { return -1; }
-    let end = md_title_line(s,at+1,closing);
+    let end = md_title_line(s, at+1, closing);
     if end < 0 || end == s.len { -1 } else { end+1 }
 }
 
 fn md_inline_link(s: const u8[:], at: i64) -> i64 {
-    let first = md_skip_space(s,at+1);
-    let dest = md_destination(s,first);
+    let first = md_skip_space(s, at+1);
+    let dest = md_destination(s, first);
     if dest < 0 { return -1; }
-    var end = md_skip_space(s,dest);
+    var end = md_skip_space(s, dest);
     if end < s.len && s[end] != ')' {
-        let finish = md_title(s,end);
+        let finish = md_title(s, end);
         if finish < 0 { return -1; }
-        end = md_skip_space(s,finish);
+        end = md_skip_space(s, finish);
     }
     if end < s.len && s[end] == ')' { return end+1; }
     -1
@@ -260,23 +260,23 @@ fn md_link_tail(text: const u8[:], at: i64, close: i64, refs: const MarkdownRefe
                 labels: const u8[:], rejected: i64&) -> i64 {
     let p = close+1;
     if p < text.len && text[p] == '(' {
-        let end = md_inline_link(text,p);
+        let end = md_inline_link(text, p);
         if end > 0 { return end; }
     }
     if refs.len == 0 { return -1; }
     var past = p;
     if p < text.len && text[p] == '[' {
-        let end = md_label_close(text,p);
+        let end = md_label_close(text, p);
         if end == p+1 { past = end+1; }
         else if end > p+1 && trim_start(text[p+1..end]).len > 0 {
-            if has_reference(text[p+1..end],refs,labels) { return end+1; }
+            if has_reference(text[p+1..end], refs, labels) { return end+1; }
             // Avoid trying the same missing name again as a shortcut.
             rejected = end;
             return -1;
         }
     }
-    if close == rejected || md_label_close(text[..p],at) != close { return -1; }
-    if has_reference(text[at+1..close],refs,labels) { past } else { -1 }
+    if close == rejected || md_label_close(text[..p], at) != close { return -1; }
+    if has_reference(text[at+1..close], refs, labels) { past } else { -1 }
 }
 
 fn md_code_end(text: const u8[:], start: i64, run: i64) -> i64 {

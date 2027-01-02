@@ -61,15 +61,17 @@ fn language_count() -> i64 { return max(LANGUAGES.len,profiles.indices.len); }
 // Document IDs stay stable when a profile is moved to the end of the
 // merged languages.toml array. Lookups that resolve ties use array order.
 fn configured_id(n: i64) -> i64 {
-    return if profiles.order.len == 0 { n } else { profiles.order[n] };
+    if profiles.order.len == 0 { n } else { profiles.order[n] }
 }
 
 fn property(f: Field, fallback: const u8[:]) -> const u8[:] {
     if f.start < 0 { return fallback; }
-    return profiles.bytes[f.start..f.end];
+    profiles.bytes[f.start..f.end]
 }
 
 fn language(id: i64) -> Language {
+    let configured = id >= 0 && id < profiles.indices.len && profiles.indices[id] >= 0;
+    if !configured && id >= 0 && id < LANGUAGES.len { return LANGUAGES[id]; }
     var lang = Language {
         name:"",scope:"",extensions:"",globs:"",shebangs:"",tab_width:4,unit:"\t",
         comment:"",comment_tokens:"",has_comments:false,block_start:"",block_end:"",block_tokens:"",
@@ -77,9 +79,8 @@ fn language(id: i64) -> Language {
         formatter:"",arguments:"",auto_format:false,pairs:"inherit",grammar:"",injection_regex:"",
         soft_wrap:-1,wrap_at_text_width:-1,max_wrap:-1,max_indent_retain:-1,wrap_indicator:"\0",rulers:"",rainbow_brackets:-1,
     };
-    if id < 0 { return lang; }
+    if !configured { return lang; }
     if id < LANGUAGES.len { lang = LANGUAGES[id]; }
-    if id >= profiles.indices.len || profiles.indices[id] < 0 { return lang; }
     let row .= profiles.rows[profiles.indices[id]];
     lang.name = property(row.name,lang.name);
     lang.scope = property(row.scope,lang.scope);
@@ -113,7 +114,7 @@ fn language(id: i64) -> Language {
         lang.wrap_indicator = property(row.wrap_indicator,lang.wrap_indicator);
     }
     lang.rulers = property(row.rulers,lang.rulers);
-    return lang;
+    lang
 }
 
 // A view can outlive a language reload, so re-check the presence byte.
@@ -145,7 +146,7 @@ fn install_profiles(p: const Profiles&) {
 fn store_field(data: u8[>..]&, value: const u8[:]) -> Field {
     let at = data.len;
     data.append(value);
-    return Field { start:at,end:data.len };
+    Field { start:at, end:data.len }
 }
 
 fn read_field(data: u8[>..]&, field: Field&, t: const toml::Tree&, id: i64) -> bool {
@@ -263,7 +264,7 @@ fn read_wrap(row: Profile&, data: u8[>..]&, t: const toml::Tree&, id: i64) -> bo
 // Unlike interactive searches, injection-regex uses Regex::new.
 // A line anchor matches inside the label only with an explicit (?m).
 fn compile_injection(p: hxre::Program&, pattern: const u8[:], err: u8[>..]&) -> bool {
-    return hxre::compile(p,pattern,false,false,err,false,false);
+    hxre::compile(p, pattern, false, false, err, false, false)
 }
 
 fn read_property(row: Profile&, data: u8[>..]&, t: const toml::Tree&, id: i64) -> bool {

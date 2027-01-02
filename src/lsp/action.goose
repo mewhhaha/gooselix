@@ -72,7 +72,7 @@ fn display_actions(choices: Actions&) {
     sort(choices.entries) { a, b =>
         if a.priority != b.priority { a.priority > b.priority } else { a.sequence < b.sequence }
     }
-    begin_menu("", buffer.version);
+    begin_menu(pick::Table.Menu, buffer.version);
     result.dialog = true;
     for choice in choices.entries {
         let item = Item { kind: ItemKind.CodeAction, provider: choice.provider, .. };

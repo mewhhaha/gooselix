@@ -1,38 +1,54 @@
 // Port of helix-core/src/syntax.rs read_query. Runtime files can override
-// the embedded queries without rebuilding the editor. Expand each inherits
+// the bundled queries without rebuilding the editor. Expand each inherits
 // directive where it occurs, preserving the original pattern precedence.
 namespace ts;
 import os;
 import core.chars;
 import core.search.compiler;
 import core.search.matcher;
+import stdx.bundle;
 import stdx.fs;
-import core.syntax.query_sources;
 import loader.runtime;
 
-let QUERIES: const u8[:][11] = ["nodes","highlights","textobjects","indents","injections","tags",
-                                "locals","rainbows","folds","fold","context"];
+// What can be asked about a tree: its nodes, or one of the queries of its
+// language. The place in this list is the slot of a query in a worker.
+enum Kind {
+    Nodes, Highlights, Textobjects, Indents, Injections, Tags, Locals, Rainbows, Folds, Fold, Context,
+}
+const KINDS = [Kind.Nodes, Kind.Highlights, Kind.Textobjects, Kind.Indents, Kind.Injections, Kind.Tags,
+               Kind.Locals, Kind.Rainbows, Kind.Folds, Kind.Fold, Kind.Context];
 
-fn slot(kind: const u8[:]) -> i64 {
-    for name,i in QUERIES { if kind == name { return i; } }
-    -1
+fn slot(kind: Kind) -> i64 {
+    for known, i in KINDS { if known == kind { return i; } }
+    0
 }
 
-fn embedded_query(sources: const captures::Source[:], key: const u8[:], out: u8[>..]&) -> bool {
-    var lo = 0;
-    var hi = sources.len;
-    while lo < hi {
-        let mid = (lo + hi) / 2;
-        let cmp = compare(sources[mid].language,key);
-        if cmp < 0 { lo = mid + 1; }
-        else if cmp > 0 { hi = mid; }
-        else { out.append(sources[mid].text); return true; }
+// The name of its query file.
+fn kind_name(kind: Kind) -> const u8[:] {
+    match kind {
+        Nodes => "nodes",
+        Highlights => "highlights",
+        Textobjects => "textobjects",
+        Indents => "indents",
+        Injections => "injections",
+        Tags => "tags",
+        Locals => "locals",
+        Rainbows => "rainbows",
+        Folds => "folds",
+        Fold => "fold",
+        Context => "context",
     }
-    false
 }
 
-// xtask validates checkout files directly, including newly added queries
-// that have yet to be collected in query_sources.goose.
+fn bundled_query(language: const u8[:], kind: const u8[:], out: u8[>..]&) -> bool {
+    // Helix has no queries for Goose.
+    if language == "goose" && kind == "highlights" { return bundle::read("src/tui/goose_highlights.scm",out); }
+    var name: u8[>..] = [];
+    format(name,"runtime/queries/",language,"/",kind,".scm");
+    bundle::read(name,out)
+}
+
+// xtask validates the files of the checkout.
 var checkout_queries: u8[>..] = [];
 
 const QUERY_LIMIT = 4194304;
@@ -50,20 +66,17 @@ fn read_source(path: const u8[:], out: u8[>..]&) -> bool {
 
 // A readable, empty override is present for --health and suppresses
 // the query in all lower priority runtimes.
-fn load_query(language: const u8[:], kind: const u8[:], out: u8[>..]&) -> bool {
-    if !query_directory(language) || slot(kind) <= 0 { return false; }
+fn load_query(language: const u8[:], kind: Kind, out: u8[>..]&) -> bool {
+    if !query_directory(language) || kind == Kind.Nodes { return false; }
     var path: u8[>..] = [];
     if checkout_queries.len > 0 {
-        format(path,checkout_queries,"/",language,"/",kind,".scm");
+        format(path, checkout_queries, "/", language, "/", kind_name(kind), ".scm");
         return read_source(path,out);
     }
     var relative: u8[>..] = [];
-    format(relative,"queries/",language,"/",kind,".scm");
+    format(relative, "queries/", language, "/", kind_name(kind), ".scm");
     if runtime::locate(relative,path) { return read_source(path,out); }
-    if kind == "highlights" { return embedded_query(captures::SOURCES,language,out); }
-    var key: u8[>..] = [];
-    format(key,language,"/",kind);
-    embedded_query(captures::QUERIES,key,out)
+    bundled_query(language, kind_name(kind), out)
 }
 
 // A language can name a single query directory even when it is not
@@ -93,8 +106,8 @@ fn pending_query(name: const u8[:]) -> QueryStep {
     step
 }
 
-fn read_query(language: const u8[:], kind: const u8[:], out: u8[>..]&) -> bool {
-    if slot(kind) <= 0 || !query_directory(language) { return false; }
+fn read_query(language: const u8[:], kind: Kind, out: u8[>..]&) -> bool {
+    if kind == Kind.Nodes || !query_directory(language) { return false; }
     var tasks: QueryStep[>..] = [pending_query(language)];
     var source: u8[>..] = [];
     var machine = hxre::Machine {};

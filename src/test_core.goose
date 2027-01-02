@@ -6,7 +6,6 @@ import core.increment.integer;
 import core.object;
 import core.syntax.textobject_cache;
 import core.syntax.predicates;
-import core.structure;
 import std;
 import core.search.matcher;
 import core.search.compiler;
@@ -85,7 +84,7 @@ fn main() {
     assert(hx::textobject_pair("(hello)", hx::point(2), 40, false, 1) == hx::range(1,6));
     assert(hx::textobject_pair("a[{2]}\na_", hx::range(0,1), -1, true, 1) == hx::range(0,1));
     assert(hx::find_char("abc",hx::point(0),99,1,true,false) == hx::range(0,3));
-    assert(hx::move_word("abc def", hx::point(0), 1, true, false, 0, false) == hx::range(0,4));
+    assert(hx::move_word("abc def", hx::point(0), 1, true, false, hx::Words.Word, false) == hx::range(0,4));
     assert(hx::move_paragraph("abc\n\ndef", hx::point(0), 1, false) == hx::range(0,5));
     assert(hx::move_vertically("abc\nde", hx::point(0), 1, false, 4).head == 4);
     selection_tests();
@@ -341,7 +340,7 @@ fn check_comment(original: const u8[:], token: const u8[:], expected: const u8[:
     assert(s == expected);
 }
 
-fn check_comment_command(initial: const u8[:], cmd: const u8[:], line: const u8[:],
+fn check_comment_command(initial: const u8[:], kind: hx::CommentKind, line: const u8[:],
                          left: const u8[:], right: const u8[:], expected: const u8[:]) {
     var t = hx::Transaction {};
     var text: u8[>..] = [];
@@ -353,7 +352,7 @@ fn check_comment_command(initial: const u8[:], cmd: const u8[:], line: const u8[
         if left == "/*" { blocks.append("/**\xff*/\xff"); }
     }
     let style = hx::CommentStyle { line:line,has_line:line.len > 0,blocks:blocks,has_blocks:blocks.len > 0 };
-    hx::comment_command(text,[hx::range(0,text.len)],cmd,style,t);
+    hx::comment_command(text,[hx::range(0,text.len)],kind,style,t);
     assert(hx::prepare(t,text.len));
     hx::apply_text(text,t);
     assert(text == expected);
@@ -417,13 +416,13 @@ fn comment_budget_tests() {
 fn comment_tests() {
     join_tests();
     comment_budget_tests();
-    check_comment_command("/* one */\n/** two */","toggle_comments","//","/*","*/","one\ntwo");
-    check_comment_command("/* one\n   two */","toggle_comments","//","/*","*/","one\n   two");
-    check_comment_command("one\n   two","toggle_comments","","<!--","-->","<!-- one -->\n   <!-- two -->");
-    check_comment_command("one\n   two","toggle_line_comments","","<!--","-->","<!-- one -->\n   <!-- two -->");
-    check_comment_command("one\n   two","toggle_block_comments","#","","","# one\n#    two");
-    check_comment_command("one\n   two","toggle_block_comments","//","/*","*/","/* one\n   two */");
-    check_comment_command("x","toggle_comments","","","","# x");
+    check_comment_command("/* one */\n/** two */",hx::CommentKind.Any,"//","/*","*/","one\ntwo");
+    check_comment_command("/* one\n   two */",hx::CommentKind.Any,"//","/*","*/","one\n   two");
+    check_comment_command("one\n   two",hx::CommentKind.Any,"","<!--","-->","<!-- one -->\n   <!-- two -->");
+    check_comment_command("one\n   two",hx::CommentKind.Line,"","<!--","-->","<!-- one -->\n   <!-- two -->");
+    check_comment_command("one\n   two",hx::CommentKind.Block,"#","","","# one\n#    two");
+    check_comment_command("one\n   two",hx::CommentKind.Block,"//","/*","*/","/* one\n   two */");
+    check_comment_command("x",hx::CommentKind.Any,"","","","# x");
     check_comment("  1\n\n  2\n  3", "", "  # 1\n\n  # 2\n  # 3");
     check_comment("  # 1\n\n  # 2\n  # 3", "", "  1\n\n  2\n  3");
     check_comment("// a\n  // b", "//", "a\n  b");
@@ -639,7 +638,6 @@ fn literal_tests() {
     assert(hx::compile_rope_regex(p,input,false,false,err));
     var it = hxre::Iter {};
     var hit = hxre::resume_match(p,m,input,it,1);
-    assert(hit.start == -2);
     while hit.start == -2 { hit = hxre::resume_match(p,m,input,it,1); }
     assert(hit.start == 0 && hit.end == input.len);
     assert(hx::compile_rope_regex(p,"x{200000}y",false,false,err));
@@ -680,7 +678,7 @@ fn literal_probe_tests() {
         for _ in rand_int(seed,200) { text.append(letters[rand_int(seed,count)]); }
         for _ in 1+rand_int(seed,11) { pattern.append(letters[rand_int(seed,count)]); }
         if n%3 == 0 { text.append(pattern[if n%2 == 0 { 4 } else { 0 }..]); }
-        assert(hx::compile_rope_regex(p,pattern,false,false,err) && p.literal.len+p.symbols.len > 0);
+        assert(hx::compile_rope_regex(p,pattern,false,false,err));
         for at in [0,min(9,text.len)] {
             if at < text.len && (text[at] & 192) == 128 { continue; }
             var it = hxre::Iter { at, .. };
@@ -700,7 +698,6 @@ fn literal_capture_tests() {
     // The folded symbols are ASCII, yet the captured scalar boundaries
     // are three and two bytes apart. Suspend partway through the match.
     assert(hxre::compile(p,"(?i)((k)(s)){2}(k)x",false,false,err));
-    assert(p.symbols.len == 6);
     var it = hxre::Iter {};
     var hit = hxre::next_match(p,m,text,it,text.len,true,1);
     assert(hit.start == -2);
@@ -712,7 +709,7 @@ fn literal_capture_tests() {
     assert(hx::substitute("Ks kſ KſKſ","(?i)(k)(s)","$2/$1",true,false,out,err) == 4);
     assert(out == "s/K ſ/k ſ/Kſ/K");
     assert(hxre::compile(p,"((?:a){2})(x){0}()",false,false,err));
-    assert(p.literal == "aa");
+    assert(p.literal[p.needles[0].first..p.needles[0].past] == "aa");
     hit = hxre::find_match(p,m,"baaa",0,4,true);
     hxre::capture_slots(m,hit.trail,p.groups.len);
     assert(m.slots == [-1,-1,1,3,-1,-1,3,3]);
@@ -772,7 +769,7 @@ fn repeated_capture_tests() {
     loop {
         hit = hxre::next_match(p,m,input,it,input.len,true,1);
         if hit.start != -2 { break; }
-        passes[if it.capture_start < 0 { 0 } else { 1 }] += 1;
+        passes[if it.phase == hxre::Phase.Captures { 1 } else { 0 }] += 1;
     }
     assert(passes[0] > 0 && passes[1] > 0);
     assert(hit.start == 0 && hit.end == input.len);
@@ -794,7 +791,7 @@ fn repeated_capture_tests() {
     input.resize(150000,'a');
     input.push('b');
     it = hxre::Iter {};
-    assert(hxre::resume_match(p,m,input,it,1).start == -2 && it.resume > 0);
+    assert(hxre::resume_match(p,m,input,it,1).start == -2 && max(it.resume,it.sought) > 0);
     hit = hxre::resume_match(p,m,input,it,0);
     assert(hit.start == 0 && hit.end == input.len);
 }
@@ -1173,9 +1170,10 @@ fn motion_tests() {
                 for op in 6 {
                     batch.clear();
                     batch.append(originals);
-                    hx::move_words(text,batch,n,forward,op%2 == 1,op/2,extend);
+                    let words = [hx::Words.Word, hx::Words.Long, hx::Words.Sub][op/2];
+                    hx::move_words(text,batch,n,forward,op%2 == 1,words,extend);
                     for r,i in originals {
-                        assert(batch[i] == hx::move_word(text,r,n,forward,op%2 == 1,op/2,extend));
+                        assert(batch[i] == hx::move_word(text,r,n,forward,op%2 == 1,words,extend));
                     }
                 }
             }
@@ -1248,9 +1246,11 @@ fn wildcard_search_tests() {
     var err: u8[>..] = [];
     let text = "aabaabaaab\rab\nKſ猫KſkSs猫λa猫";
     for pattern in ["(a)(.*)(aab)", "((a.*?)(ab))", "(a){2}(.+?)(b)", "(a)(b){0}.*(a)",
-                    "(?i)((K)(s))(.{1,})((k)S)", "(?i)k(.*?)(s)", "(?s)(a)(.*)(猫)", "猫(.+)猫"] {
+                    "(?i)((K)(s))(.{1,})((k)S)", "(?i)k(.*?)(s)", "(?s)(a)(.*)(猫)", "猫(.+)猫",
+                    "a(.*)\\nb", "a\\r.*b", "a(?s:.).*b", "a.*b.*c", "(a.)(.*)b", "a(.)*b",
+                    "a.?.*b", "a.*", "a.*b$", "(?i:a).*b", "(?i)λ.*b", "a(.{0,3})b"] {
         assert(hxre::compile(p,pattern,false,true,err));
-        assert(p.wildcard.left > 0 && hx::disjoint_width(p) == 0);
+        assert(hx::disjoint_width(p) == 0);
         var start = 0;
         while start < text.len {
             var end = start;
@@ -1269,11 +1269,6 @@ fn wildcard_search_tests() {
             }
             start = hx::next_char(text,start);
         }
-    }
-    for pattern in ["a(.*)\\nb", "a\\r.*b", "a(?s:.).*b", "a.*b.*c", "(a.)(.*)b", "a(.)*b",
-                    "a.?.*b", "a.*", "a.*b$", "(?i:a).*b", "(?i)λ.*b", "abc", "a(.{0,3})b"] {
-        assert(hxre::compile(p,pattern,false,true,err));
-        assert(p.wildcard.left == 0);
     }
 }
 
@@ -1435,25 +1430,22 @@ fn resume_search_tests() {
     // At the deadline the short alternative has accepted, but a higher
     // priority branch with a different UTF-8 byte length is still live.
     assert(hxre::compile(p,"kstar|k|ks",true,true,err));
-    assert(p.prefixes.len > 0);
     it = hxre::Iter {};
     assert(hxre::resume_match(p,m,text,it,1).start == -2);
-    assert(it.best.start == 4093 && it.best.end == 4096);
+    assert(it.phase == hxre::Phase.Forward && it.resume == 4096);
     let longer = hxre::resume_match(p,m,text,it,1);
     assert(longer.start == 4093 && text[longer.start..longer.end] == "Kſtar");
     assert(hxre::compile(p,"(foo|bar)",true,true,err));
-    assert(p.prefixes.len > 0);
     let captured = hxre::find_match(p,m,"a Bar",0,5,true);
     hxre::capture_slots(m,captured.trail,p.groups.len);
     assert(m.slots == [-1,-1,2,5]);
     assert(hxre::compile(p,"(foo)|(bar)",true,true,err));
-    assert(p.prefixes.len == 0);
     var pattern: u8[>..] = [];
     for i in 500 {
         if i > 0 { pattern.push('|'); }
         format(pattern,"\\bfile-",i,"\\.goose\\b");
     }
-    assert(hxre::compile(p,pattern,true,true,err) && p.prefixes.len > 0);
+    assert(hxre::compile(p,pattern,true,true,err));
     let paths = "file-451.goose2 file-421.goose";
     let file = hxre::find_match(p,m,paths,0,paths.len,false);
     assert(paths[file.start..file.end] == "file-421.goose");
@@ -1894,8 +1886,8 @@ fn run_vector(v: vectors::Case) -> hx::Range {
     if starts_with(v.op,"word_") { return hx::textobject_word(v.text,r,v.op == "word_around",false); }
     if starts_with(v.op,"pair_") { return hx::textobject_pair(v.text,r,v.arg,v.op == "pair_around",v.count); }
     assert(starts_with(v.op,"next_") || starts_with(v.op,"prev_"));
-    let kind = if find(v.op,"_sub_") >= 0 { hx::SUB_WORD }
-               else if find(v.op,"_long_") >= 0 { hx::LONG_WORD } else { hx::WORD };
+    let kind = if find(v.op,"_sub_") >= 0 { hx::Words.Sub }
+               else if find(v.op,"_long_") >= 0 { hx::Words.Long } else { hx::Words.Word };
     return hx::move_word(v.text,r,v.count,starts_with(v.op,"next_"),ends_with(v.op,"_end"),kind,false);
 }
 
@@ -1912,7 +1904,7 @@ fn upstream_vectors() {
     print(vectors::CASES.len," upstream selection, movement, search and text object cases passed");
 }
 
-struct PredicateCase { op: const u8[:], id: i64, kind: i64, value: const u8[:], pass: bool }
+struct PredicateCase { op: const u8[:], id: i64, kind: ts::StepKind, value: const u8[:], pass: bool }
 
 // One match has the nodes "a", "b" and "a\nb" as @x and "a" as @y. Predicates
 // without "any" hold for every node. The others need one, also any-of.
@@ -1925,62 +1917,70 @@ fn predicate_tests() {
         ts::RawCapture { id: 0, start: 4, end: 7, kind: "name", child_first: 0, child_end: 0, .. },
     ];
     let cases = [
-        PredicateCase { op: "eq?", id: 0, kind: 2, value: "a", pass: false },
-        PredicateCase { op: "not-eq?", id: 0, kind: 2, value: "x", pass: true },
-        PredicateCase { op: "any-eq?", id: 0, kind: 2, value: "b", pass: true },
-        PredicateCase { op: "any-not-eq?", id: 0, kind: 2, value: "x", pass: false },
-        PredicateCase { op: "eq?", id: 2, kind: 2, value: "a", pass: true },
-        PredicateCase { op: "any-eq?", id: 2, kind: 2, value: "a", pass: false },
-        PredicateCase { op: "match?", id: 0, kind: 2, value: "^(a|b)", pass: true },
-        PredicateCase { op: "match?", id: 0, kind: 2, value: "^.$", pass: false },
-        PredicateCase { op: "not-match?", id: 0, kind: 2, value: "^b", pass: false },
-        PredicateCase { op: "any-match?", id: 0, kind: 2, value: "^.$", pass: true },
-        PredicateCase { op: "any-not-match?", id: 0, kind: 2, value: "^.$", pass: true },
-        PredicateCase { op: "any-of?", id: 0, kind: 2, value: "b", pass: true },
-        PredicateCase { op: "any-of?", id: 2, kind: 2, value: "b", pass: false },
-        PredicateCase { op: "not-any-of?", id: 0, kind: 2, value: "b", pass: true },
-        PredicateCase { op: "eq?", id: 1, kind: 1, value: "", pass: false },
-        PredicateCase { op: "any-eq?", id: 1, kind: 1, value: "", pass: true },
-        PredicateCase { op: "not-kind-eq?", id: 0, kind: 2, value: "name", pass: false },
-        PredicateCase { op: "offset!", id: 0, kind: 2, value: "1", pass: true },
+        PredicateCase { op: "eq?", id: 0, kind: ts::StepKind.Text, value: "a", pass: false },
+        PredicateCase { op: "not-eq?", id: 0, kind: ts::StepKind.Text, value: "x", pass: true },
+        PredicateCase { op: "any-eq?", id: 0, kind: ts::StepKind.Text, value: "b", pass: true },
+        PredicateCase { op: "any-not-eq?", id: 0, kind: ts::StepKind.Text, value: "x", pass: false },
+        PredicateCase { op: "eq?", id: 2, kind: ts::StepKind.Text, value: "a", pass: true },
+        PredicateCase { op: "any-eq?", id: 2, kind: ts::StepKind.Text, value: "a", pass: false },
+        PredicateCase { op: "match?", id: 0, kind: ts::StepKind.Text, value: "^(a|b)", pass: true },
+        PredicateCase { op: "match?", id: 0, kind: ts::StepKind.Text, value: "^.$", pass: false },
+        PredicateCase { op: "not-match?", id: 0, kind: ts::StepKind.Text, value: "^b", pass: false },
+        PredicateCase { op: "any-match?", id: 0, kind: ts::StepKind.Text, value: "^.$", pass: true },
+        PredicateCase { op: "any-not-match?", id: 0, kind: ts::StepKind.Text, value: "^.$", pass: true },
+        PredicateCase { op: "any-of?", id: 0, kind: ts::StepKind.Text, value: "b", pass: true },
+        PredicateCase { op: "any-of?", id: 2, kind: ts::StepKind.Text, value: "b", pass: false },
+        PredicateCase { op: "not-any-of?", id: 0, kind: ts::StepKind.Text, value: "b", pass: true },
+        PredicateCase { op: "eq?", id: 1, kind: ts::StepKind.Capture, value: "", pass: false },
+        PredicateCase { op: "any-eq?", id: 1, kind: ts::StepKind.Capture, value: "", pass: true },
+        PredicateCase { op: "not-kind-eq?", id: 0, kind: ts::StepKind.Text, value: "name", pass: false },
+        PredicateCase { op: "offset!", id: 0, kind: ts::StepKind.Text, value: "1", pass: true },
     ];
     for case in cases {
         var groups = [ts::Group { pattern: 0, first: 0, past: raw.len, next: -1, .. }];
         var patterns = [ts::Pattern { first: 0, past: 4, tail: 0, .. }];
-        let steps = [ts::Step { kind: 2, text: case.op, .. }, ts::Step { kind: 1, id: case.id, .. },
-                     ts::Step { kind: case.kind, id: 0, text: case.value }, ts::Step { kind: 0, .. }];
-        ts::apply_predicates(text,raw,groups,patterns,steps,true,-1);
+        let steps = [ts::Step { kind: ts::StepKind.Text, text: case.op, .. }, ts::Step { kind: ts::StepKind.Capture, id: case.id, .. },
+                     ts::Step { kind: case.kind, id: 0, text: case.value }, ts::Step { kind: ts::StepKind.End, .. }];
+        ts::apply_predicates(text,raw,groups,patterns,steps,ts::Kind.Indents,-1);
         assert(groups[0].keep == case.pass);
     }
+    // An unknown predicate does not hide the next one.
+    var groups = [ts::Group { pattern: 0, first: 0, past: raw.len, next: -1, .. }];
+    var patterns = [ts::Pattern { first: 0, past: 6, tail: 0, .. }];
+    let steps = [ts::Step { kind: ts::StepKind.Text, text: "offset!", .. }, ts::Step { kind: ts::StepKind.End, .. },
+                 ts::Step { kind: ts::StepKind.Text, text: "eq?", .. }, ts::Step { kind: ts::StepKind.Capture, id: 0, .. },
+                 ts::Step { kind: ts::StepKind.Text, text: "a", .. }, ts::Step { kind: ts::StepKind.End, .. }];
+    ts::apply_predicates(text,raw,groups,patterns,steps,ts::Kind.Textobjects,-1);
+    assert(!groups[0].keep);
 }
 
 // The fork drops a query with a predicate it does not know there.
 fn query_check_tests() {
-    let name = ts::Step { kind: 1, id: 0, .. };
-    let word = ts::Step { kind: 2, text: "a", .. };
-    let local = ts::Step { kind: 2, text: "local", .. };
+    let name = ts::Step { kind: ts::StepKind.Capture, id: 0, .. };
+    let word = ts::Step { kind: ts::StepKind.Text, text: "a", .. };
+    let local = ts::Step { kind: ts::StepKind.Text, text: "local", .. };
     var error: u8[>..] = [];
-    assert(ts::check_predicate("tags","eq?",[name,word],error) && ts::check_predicate("tags","eq?",[name,name],error));
-    assert(ts::check_predicate("highlights","any-of?",[name],error));
-    assert(ts::check_predicate("highlights","is-not?",[local],error));
-    assert(ts::check_predicate("textobjects","offset!",[name,word],error));
-    assert(ts::check_predicate("indents","not-one-line?",[name],error));
-    assert(!ts::check_predicate("highlights","is-not?",[local,word],error) && error == "unknown property 'local'");
+    assert(ts::check_predicate(ts::Kind.Tags,"eq?",[name,word],error) && ts::check_predicate(ts::Kind.Tags,"eq?",[name,name],error));
+    assert(ts::check_predicate(ts::Kind.Highlights,"any-of?",[name],error));
+    assert(ts::check_predicate(ts::Kind.Highlights,"is-not?",[local],error));
+    assert(ts::check_predicate(ts::Kind.Textobjects,"offset!",[name,word],error));
+    assert(ts::check_predicate(ts::Kind.Indents,"not-one-line?",[name],error));
+    assert(!ts::check_predicate(ts::Kind.Highlights,"is-not?",[local,word],error) && error == "unknown property 'local'");
     error.clear();
-    assert(!ts::check_predicate("highlights","one-line?",[name],error) && error == "unknown predicate #one-line?");
+    assert(!ts::check_predicate(ts::Kind.Highlights,"one-line?",[name],error) && error == "unknown predicate #one-line?");
     error.clear();
-    assert(!ts::check_predicate("tags","eq?",[name],error) && error == "invalid arguments for #eq?");
-    assert(!ts::check_predicate("tags","match?",[name,name],error) && !ts::check_predicate("tags","any-of?",[word],error));
-    assert(!ts::check_predicate("injections","set!",[word],error));
+    assert(!ts::check_predicate(ts::Kind.Tags,"eq?",[name],error) && error == "invalid arguments for #eq?");
+    assert(!ts::check_predicate(ts::Kind.Tags,"match?",[name,name],error) && !ts::check_predicate(ts::Kind.Tags,"any-of?",[word],error));
+    assert(!ts::check_predicate(ts::Kind.Injections,"set!",[word],error));
     error.clear();
-    let pattern = ts::Step { kind: 2, text: "(", .. };
-    assert(!ts::check_predicate("tags","match?",[name,pattern],error) && error.len > 0);
+    let pattern = ts::Step { kind: ts::StepKind.Text, text: "(", .. };
+    assert(!ts::check_predicate(ts::Kind.Tags,"match?",[name,pattern],error) && error.len > 0);
 }
 
 // Repeated names in one match form one extent. A declared movement
 // capture wins over an around capture even if no movement survived.
 fn grouped_object_tests() {
-    var query = hx::ObjectQuery {};
+    let query .= hx::object_query;
     let names = ["function.inside","function.around","function.movement",
                  "comment.around","_helper","wrong.around","class.invalid"];
     let groups = [ts::Group { first: 0, past: 4, .. },
@@ -1996,28 +1996,21 @@ fn grouped_object_tests() {
         ts::RawCapture { id: 1, start: 15, end: 21, kind: "", .. },
         ts::RawCapture { id: 0, start: 18, end: 20, kind: "", .. },
     ];
-    hx::load_object_query(query,9,100,names,raw,groups);
-    assert(query.layer == 9 && query.captures.len == 4 && query.extents.len == 5);
+    hx::load_objects(names,100,raw,groups);
+    assert(query.captures.len == 4 && query.extents.len == 5);
     var hits: hx::Range[>..] = [];
-    var key = hx::ObjectKey { layer: 9, ch: 'f', mode: -1 };
-    hx::select_objects(query,key,hits);
+    hx::select_objects('f',hx::Pick.Next,hits);
     assert(hits.len == 0);
-    key.mode = 1;
-    hx::select_objects(query,key,hits);
+    hx::select_objects('f',hx::Pick.Around,hits);
     assert(hits.len == 2 && hits[0] == hx::range(102,111) && hits[1] == hx::range(115,121));
     hits.clear();
-    key.mode = 0;
-    hx::select_objects(query,key,hits);
+    hx::select_objects('f',hx::Pick.Inside,hits);
     assert(hits.len == 2 && hits[0] == hx::range(107,110) && hits[1] == hx::range(118,120));
     hits.clear();
-    key.mode = -2;
-    key.ch = 'c';
-    hx::select_objects(query,key,hits);
+    hx::select_objects('c',hx::Pick.Previous,hits);
     assert(hits.len == 1 && hits[0] == hx::range(102,104));
-    hx::fit_object_query(query,hx::OBJECT_CACHE_RANGES-3);
-    assert(query.layer == 9);
-    hx::fit_object_query(query,hx::OBJECT_CACHE_RANGES-2);
-    assert(query.layer < 0 && query.extents.len == 0 && query.captures.len == 0);
+    hx::clear_objects();
+    assert(query.extents.len == 0 && query.captures.len == 0);
 }
 
 fn capture_cache_tests() {
@@ -2031,7 +2024,7 @@ fn capture_cache_tests() {
         hx::range(30,40),hx::range(90,110),hx::range(110,110),
     ];
     var idx: hx::CaptureRange[>..] = [];
-    hx::index_capture_ranges(hits,false,idx);
+    hx::index_ranges(hits,hx::Pick.Around,idx);
     for p in 0..221 {
         var want = hx::point(-1);
         for h in hits {
@@ -2039,28 +2032,34 @@ fn capture_cache_tests() {
                 want = h;
             }
         }
-        assert(hx::capture_for_pos(idx,p,1) == want);
+        let picked,found = hx::pick_range(idx,p,hx::Pick.Around);
+        assert(found == (want.anchor >= 0) && (!found || picked == want));
     }
     hits.clear();
     idx.clear();
     for i in 10000 { hits.push(hx::range(i*10,i*10+5)); }
-    hx::index_capture_ranges(hits,false,idx);
-    assert(hx::capture_for_pos(idx,99993,1) == hx::range(99990,99995));
-    assert(hx::capture_for_pos(idx,99995,1).head < 0);
-    assert(hx::capture_for_pos(idx,100000,1).head < 0);
-    hx::prepare_object_cache("",-1);
-    for i in 6 {
-        let key = hx::ObjectKey { layer:0,ch:i,mode:1 };
-        let _ = hx::record_object(key,hits,4);
+    hx::index_ranges(hits,hx::Pick.Around,idx);
+    let last,_ = hx::pick_range(idx,99993,hx::Pick.Around);
+    assert(last == hx::range(99990,99995));
+    for pos in [99995,100000] {
+        let _,found = hx::pick_range(idx,pos,hx::Pick.Around);
+        assert(!found);
     }
-    assert(hx::object_entries.len == 4 && hx::object_ranges.len == 40000);
-    for i in 6 {
-        let key = hx::ObjectKey { layer:0,ch:i,mode:1 };
-        let value,found = hx::cached_object(key,123);
-        assert(found == (i >= 2));
-        if found { assert(value == hx::range(120,125)); }
+    // 27 indexes of this size reach the limit, and the oldest ones leave.
+    let cache .= hx::object_cache;
+    hx::clear_objects();
+    for i in 30 {
+        cache.clock += 1;
+        let _ = hx::keep_index(hx::ObjectIndex { window: hx::Window { layer: i, first: 0, past: 100000 },
+                                                ch: 'f', pick: hx::Pick.Around, .. },idx);
     }
-    hx::prepare_object_cache("",-1);
+    assert(cache.indexes.len == 26 && cache.ranges.len == 260000);
+    for index in cache.indexes {
+        assert(index.window.layer >= 4 && index.past-index.first == 10000);
+        let picked,_ = hx::pick_range(cache.ranges[index.first..index.past],123,hx::Pick.Around);
+        assert(picked == hx::range(120,125));
+    }
+    hx::clear_objects();
 }
 
 // Word jump labels alternate from the cursor. Skipped one-grapheme words

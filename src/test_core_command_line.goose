@@ -92,7 +92,7 @@ fn test_register_history() {
     reg::clear(regs,-1);
 
     var provider = clipboard::Options {};
-    provider.name.append("none");
+    provider.provider = clipboard::Provider.None;
     clipboard::install(provider,"");
     var err: u8[>..] = [];
     assert(reg::write(regs,'+',initial));
@@ -116,7 +116,7 @@ fn test_register_history() {
     // Exercise provider reads without touching the actual system clipboard.
     // printf adds a newline to the last change. cat consumes the yank.
     var custom = clipboard::Options {};
-    custom.name.append("custom");
+    custom.provider = clipboard::Provider.Custom;
     custom.commands[0] = clipboard::Span { start:0,end:6 };
     custom.commands[1] = clipboard::Span { start:6,end:9 };
     custom.args[0] = clipboard::Span { start:9,end:17 };

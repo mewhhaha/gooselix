@@ -30,7 +30,7 @@ fn fixture(s: const u8[:]) {
     // Match test_editor_config() and the integration terminal in the fork.
     cfg.lsp = false;
     cfg.word_completion = false;
-    cfg.trust_level = 2;
+    cfg.trust_level = editor::TrustLevel.Insecure;
     cfg.theme.clear(); cfg.theme.append("base16_default");
     cfg.auto_pairs = rpc::boolean(root,"pairs",true);
     var pair .= rpc::first(json::member(root,"pairs"));
@@ -47,7 +47,7 @@ fn fixture(s: const u8[:]) {
     }
     var binding .= rpc::first(json::member(root,"bindings"));
     while binding {
-        assert(keys::bind(cfg,"insert","",binding.key,rpc::text(binding)));
+        assert(keys::bind(cfg,editor::Mode.Insert,"",binding.key,rpc::text(binding)));
         binding .= binding.next;
     }
     var e = editor::Editor { config:cfg, history:history, registers:registers, headless:true, .. };
@@ -55,7 +55,7 @@ fn fixture(s: const u8[:]) {
     // Upstream AppBuilder opens the file before injecting the annotated text.
     let id = editor::new_buffer(e,rpc::string(root,"file"),"");
     editor::switch(e,id);
-    hx::live.bytes.append(rpc::string(root,"input"));
+    hx::load_text(hx::live, rpc::string(root, "input"), unix::document_limit());
     hx::index_lines(editor::active_text(e),e.docs[id].revision);
     e.docs[id].modified_since_accessed = editor::active_text(e).len > 0;
     var r .= rpc::first(json::member(root,"ranges"));

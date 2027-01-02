@@ -16,24 +16,34 @@ $(error Unsupported Linux architecture $(ARCH))
 endif
 BUILD := $(if $(filter $(ARCH),$(NATIVE)),build,build/$(ARCH))
 OPT ?= -O2
-# Sparse regions reserve virtual address space. Pages are committed on use.
-STACK_RESERVE ?= $(if $(filter aarch64,$(ARCH)),256M,1G)
-GOOSE_FLAGS = --target wasm-direct --wasm-memory64 --wasm-max-pages 16384 --wasm-sparse-stacks --wasm-stack-reserve $(STACK_RESERVE) $(OPT)
+# Sparse regions reserve virtual address space. Pages are committed on use. With at
+# most 256M for each array, goosew gives all of them only 16 GiB together, unless
+# MAX_PAGES allows the 512 GiB that wtime-aot has room for.
+STACK_RESERVE ?= $(if $(filter aarch64,$(ARCH)),257M,1G)
+# goosew would otherwise compile what its new compiler refuses with the old one, into slower code.
+GOOSE_FLAGS = --compiler gosling-only --target wasm-direct --wasm-memory64 --wasm-sparse-stacks --wasm-stack-reserve $(STACK_RESERVE) $(MAX_PAGES:%=--wasm-max-pages %) $(OPT)
 HOST_FLAGS = --library --target wasm-direct --wasm-memory64 --wasm-max-pages 128 --wasm-fixed-regions --wasm-outline -O2
 # The linker would otherwise choose the instructions of this machine, and the
 # program would refuse to start on an older one. make native does choose them.
 TARGET_CPU ?= $(if $(filter x86_64,$(ARCH)),generic)
 LINK_FLAGS = --backend $(BACKEND) --host $(BUILD)/host.wasm $(if $(TARGET_CPU),--target-cpu $(TARGET_CPU))
-# Inlines across all functions: parsers run about 10 % faster, and linking takes
-# 7 seconds instead of 1. Test programs do without it.
-EDITOR_FLAGS = $(LINK_FLAGS) --whole-program
+# wtime-aot --whole-program makes edits with many cursors 10 to 18 % faster. Add
+# it with the next release: up to v0.18.64 some functions with several results
+# then return a wrong one (https://github.com/mewhhaha/wtime/pull/184).
+EDITOR_FLAGS = $(LINK_FLAGS)
 SRC := $(BUILD)/host-src/entry.goose $(shell find src -name '*.goose' ! -name 'test_*.goose') \
-       theme.toml base16_theme.toml $(wildcard runtime/themes/*.toml) languages.toml \
-       $(wildcard runtime/queries/*/*.scm src/tree_sitter/cc/*.txt) \
-       runtime/tutor src/view/whatwg.bin src/view/chardetng.bin src/tui/goose_highlights.scm src/term/usage.txt Makefile
-# The start of the function that goosew adds for such results.
-PREFIX_LOOKUP := \x02\x40\x03\x40\x23\x0b\x21\x02\x03\x40\x20\x02\x50\x0d\x02\x20\x02\x29\x03\x18
-UNITS := platform encoding transaction history snapshot languages core core_lines core_command_line core_fuzzy core_loader core_syntax \
+       $(wildcard src/tree_sitter/cc/*.txt) src/view/chardetng.bin src/term/usage.txt Makefile
+# Files that the program reads from its own executable. See src/stdx/bundle.goose.
+BUNDLE := theme.toml base16_theme.toml languages.toml runtime/tutor src/view/whatwg.bin src/tui/goose_highlights.scm \
+          $(wildcard runtime/themes/*.toml runtime/queries/*/*.scm)
+PARTS := $(BUILD)/host.wasm scripts/bundle.sh $(BUNDLE)
+# Links the first prerequisite with the flags in $(1).
+define link
+	$(WTIME_AOT) $< $(1) -o "$@.tmp"
+	@scripts/bundle.sh "$@.tmp" $(BUNDLE)
+	mv "$@.tmp" "$@"
+endef
+UNITS := platform encoding transaction live_text history snapshot languages core core_lines core_command_line core_fuzzy core_search core_loader core_syntax \
          editor tui tui_color tui_preview tui_cursor grammar tree_sitter
 TESTS := $(addprefix $(BUILD)/test_,$(UNITS) keys codecs detector paths core_walk core_parity core_workspace cases config language_config parser_core scanner query worker services words writer lsp_types dap_types store git)
 RUN_FLAGS := --allow-files / --allow-env '*' --
@@ -63,16 +73,9 @@ $(BUILD)/host.wasm: $(BUILD)/host-src/entry.goose host/$(HOST)/sys.goose host/li
 
 $(BUILD)/gooselix.wasm: src/main.goose $(SRC) | $(BUILD)
 	$(GOOSEW) $< $(GOOSE_FLAGS) -o $@
-	@grep -aq 'goose.reserve' $@ || { echo "Missing goose.reserve export for wtime" >&2; exit 1; }
-	@! LC_ALL=C grep -aqP '$(PREFIX_LOOKUP)' $@ || { echo "A function returns a new T[>..] among other results, which slows down" \
-		"every memory access. See \"Results that slow down the program\" in docs/porting.md." >&2; exit 1; }
 
-$(BUILD)/gooselix.elf: $(BUILD)/gooselix.wasm $(BUILD)/host.wasm
-	$(WTIME_AOT) $< $(EDITOR_FLAGS) -o $@.tmp
-	mv $@.tmp $@
-
-$(BUILD)/gooselix: scripts/gooselix $(BUILD)/gooselix.elf
-	install -m 755 $< $@
+$(BUILD)/gooselix: $(BUILD)/gooselix.wasm $(PARTS)
+	$(call link,$(EDITOR_FLAGS))
 
 $(BUILD)/hx: $(BUILD)/gooselix
 	ln -sf gooselix $@
@@ -80,8 +83,8 @@ $(BUILD)/hx: $(BUILD)/gooselix
 $(BUILD)/xtask.wasm: src/xtask.goose $(SRC) | $(BUILD)
 	$(GOOSEW) $< $(GOOSE_FLAGS) -o $@
 
-$(BUILD)/xtask: $(BUILD)/xtask.wasm $(BUILD)/host.wasm
-	$(WTIME_AOT) $< $(LINK_FLAGS) -o $@
+$(BUILD)/xtask: $(BUILD)/xtask.wasm $(PARTS)
+	$(call link,$(LINK_FLAGS))
 
 xtask: $(BUILD)/xtask
 	$< $(RUN_FLAGS) $(ARGS)
@@ -92,8 +95,8 @@ docgen: $(BUILD)/xtask
 $(BUILD)/test_%.wasm: src/test_%.goose $(SRC) | $(BUILD)
 	$(GOOSEW) $< $(GOOSE_FLAGS) -o $@
 
-$(BUILD)/test_%: $(BUILD)/test_%.wasm $(BUILD)/host.wasm
-	$(WTIME_AOT) $< $(LINK_FLAGS) -o $@
+$(BUILD)/test_%: $(BUILD)/test_%.wasm $(PARTS)
+	$(call link,$(LINK_FLAGS))
 
 check:
 	$(GOOSEW) src/main.goose --check
@@ -169,14 +172,14 @@ test-registry: $(BUILD)/xtask
 # A build with small stacks must at least start. test-limits covers the rest.
 .PHONY: test-small
 test-small:
-	+$(MAKE) BUILD="$(BUILD)/small" STACK_RESERVE=16M all
+	+$(MAKE) BUILD="$(BUILD)/small" STACK_RESERVE=16M MAX_PAGES=8388608 all
 	$(BUILD)/small/hx --version
 
 test: check test-registry test-small $(UNIT_RUNS) $(SUITES)
 
 LARGE_MIB ?= 96
 test-limits:
-	$(MAKE) BUILD="$(BUILD)/small" STACK_RESERVE=16M all "$(BUILD)/small/test_services" "$(BUILD)/small/test_core_walk"
+	$(MAKE) BUILD="$(BUILD)/small" STACK_RESERVE=16M MAX_PAGES=8388608 all "$(BUILD)/small/test_services" "$(BUILD)/small/test_core_walk"
 	$(PYTHON) -B tests/workspace_trust.py --large --binary "$(BUILD)/small/test_core_walk"
 	GOOSELIX_TEST_BIN="$(abspath $(BUILD)/small/hx)" $(PYTHON) -B tests/grammars.py GrammarCLI.test_large_header
 	GOOSELIX_TEST_BIN="$(abspath $(BUILD)/small/hx)" $(PYTHON) -B tests/limits.py
@@ -231,9 +234,9 @@ test-grammars-all: all $(BUILD)/xtask $(BUILD)/test_cases
 
 install: $(BUILD)/gooselix
 	install -d "$(DESTDIR)$(PREFIX)/bin"
-	install -m 755 $(BUILD)/gooselix $(BUILD)/gooselix.elf "$(DESTDIR)$(PREFIX)/bin/"
+	install -m 755 $(BUILD)/gooselix "$(DESTDIR)$(PREFIX)/bin/"
 
-# Native and profile-guided builds keep the portable launcher intact.
+# Native and profile-guided builds have their own directories.
 # The WTPGO2 header binds the collected counters to this exact Wasm module.
 .PHONY: native pgo-build pgo-train pgo-merge pgo test-pgo install-native install-pgo
 native: $(BUILD)/native/hx
@@ -243,27 +246,21 @@ pgo-merge: pgo-build
 	$(PYTHON) -B contrib/pgo.py merge "$(PGO)"
 pgo: $(PGO)/hx
 
-$(addsuffix /gooselix.elf,$(VARIANTS)): private TARGET_CPU = native
+$(addsuffix /gooselix,$(VARIANTS)): private TARGET_CPU = native
 
-$(BUILD)/native/gooselix.elf: $(BUILD)/gooselix.wasm $(BUILD)/host.wasm
+$(BUILD)/native/gooselix: $(BUILD)/gooselix.wasm $(PARTS)
 	mkdir -p "$(@D)"
-	$(WTIME_AOT) $< $(EDITOR_FLAGS) -o "$@.tmp"
-	mv "$@.tmp" "$@"
+	$(call link,$(EDITOR_FLAGS))
 
-$(PGO)/instrumented/gooselix.elf: $(BUILD)/gooselix.wasm $(BUILD)/host.wasm
+$(PGO)/instrumented/gooselix: $(BUILD)/gooselix.wasm $(PARTS)
 	mkdir -p "$(@D)"
-	$(WTIME_AOT) $< $(EDITOR_FLAGS) --pgo-gen "$(abspath $(PGO)/session.wtpgo)" -o "$@.tmp"
-	mv "$@.tmp" "$@"
+	$(call link,$(EDITOR_FLAGS) --pgo-gen "$(abspath $(PGO)/session.wtpgo)")
 
 $(PGO)/merged.wtpgo: $(PGO)/instrumented/hx contrib/pgo.py
 	$(PYTHON) -B contrib/pgo.py train "$(PGO)"
 
-$(PGO)/gooselix.elf: $(BUILD)/gooselix.wasm $(BUILD)/host.wasm $(PGO)/merged.wtpgo
-	$(WTIME_AOT) $< $(EDITOR_FLAGS) --pgo-use "$(PGO)/merged.wtpgo" -o "$@.tmp"
-	mv "$@.tmp" "$@"
-
-$(addsuffix /gooselix,$(VARIANTS)): %/gooselix: scripts/gooselix %/gooselix.elf
-	install -m 755 $< "$@"
+$(PGO)/gooselix: $(BUILD)/gooselix.wasm $(PARTS) $(PGO)/merged.wtpgo
+	$(call link,$(EDITOR_FLAGS) --pgo-use "$(PGO)/merged.wtpgo")
 
 $(addsuffix /hx,$(VARIANTS)): %/hx: %/gooselix
 	ln -sf gooselix "$@"
@@ -277,7 +274,7 @@ install-native: native
 install-pgo: pgo
 install-native install-pgo:
 	install -d "$(DESTDIR)$(PREFIX)/bin"
-	install -m 755 $(BUILD)/$</gooselix $(BUILD)/$</gooselix.elf "$(DESTDIR)$(PREFIX)/bin/"
+	install -m 755 $(BUILD)/$</gooselix "$(DESTDIR)$(PREFIX)/bin/"
 
 clean:
 	$(RM) -r build

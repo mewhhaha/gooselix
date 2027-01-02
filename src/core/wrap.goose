@@ -10,9 +10,9 @@ fn reflow_prefix(line: const u8[:]) -> const u8[:] {
     var p = 0;
     for ch in line {
         if ch != ' ' && ch != '-' && ch != '+' && ch != '*' && ch != '>' && ch != '#' && ch != '/' { break; }
-        p += 1;
+        p++;
     }
-    return line[..p];
+    line[..p]
 }
 
 fn reflow_unfill(text: const u8[:], flat: u8[>..]&) -> const u8[:], const u8[:], bool {
@@ -21,16 +21,16 @@ fn reflow_unfill(text: const u8[:], flat: u8[>..]&) -> const u8[:], const u8[:],
     var p = 0;
     var lines = 0;
     while p < text.len {
-        let prefix = reflow_prefix(text[p..line_end(text,p)]);
+        let prefix = reflow_prefix(text[p..line_end(text, p)]);
         if lines == 0 { initial = prefix; }
         else if lines == 1 { subsequent = prefix; }
         else {
             var n = 0;
-            while n < prefix.len && n < subsequent.len && prefix[n] == subsequent[n] { n += 1; }
+            while n < prefix.len && n < subsequent.len && prefix[n] == subsequent[n] { n++; }
             subsequent = subsequent[..n];
         }
-        lines += 1;
-        p = next_line(text,p);
+        lines++;
+        p = next_line(text, p);
     }
     p = 0;
     lines = 0;
@@ -38,33 +38,33 @@ fn reflow_unfill(text: const u8[:], flat: u8[>..]&) -> const u8[:], const u8[:],
     // with text ends in CRLF too. Blank lines have no say in this.
     var ending = text[..0];
     while p < text.len {
-        let end = line_end(text,p);
-        let next = next_line(text,p);
+        let end = line_end(text, p);
+        let next = next_line(text, p);
         if p < end {
             if lines > 0 { flat.push(' '); }
             let prefix = if lines == 0 { initial } else { subsequent };
-            flat.append(text[min(p + prefix.len,end)..end]);
-            lines += 1;
+            flat.append(text[min(p + prefix.len, end)..end]);
+            lines++;
             if next-end > 0 && ending.len != 1 { ending = text[end..next]; }
         }
         p = next;
     }
-    return initial,subsequent,ending.len > 0 && ends_with(text,ending);
+    return initial, subsequent, ending.len > 0 && ends_with(text, ending);
 }
 
 // The ASCII word separator runs before ANSI width calculation. Even
 // an unfinished CSI or OSC escape cannot cross the end of a word.
 fn reflow_escape(text: const u8[:], start: i64) -> i64 {
     if start+1 >= text.len || text[start+1] == ' ' { return start+1; }
-    var p = next_char(text,start + 1);
-    let kind = char_at(text,start + 1);
+    var p = next_char(text, start + 1);
+    let kind = char_at(text, start + 1);
     while p < text.len && text[p] != ' ' && (kind == '[' || kind == ']') {
         let c = text[p];
-        p += 1;
+        p++;
         if kind == '[' && c >= 64 && c <= 126 { break; }
         if kind == ']' && (c == 7 || (c == '\\' && text[p - 2] == 27)) { break; }
     }
-    return p;
+    p
 }
 
 // textwrap 0.16.2 uses UnicodeWidthChar from unicode-width 0.2.0.
@@ -78,25 +78,25 @@ fn reflow_width(ch: i64) -> i64 {
        ch == 0x8e2 || ch == 0xd4e || ch == 0xa8fa || ch == 0x111c2 || ch == 0x111c3 ||
        ch == 0x1193f || ch == 0x11941 || ch == 0x11a3a || (ch >= 0x11a84 && ch <= 0x11a89) ||
        ch == 0x11d46 || ch == 0x11f02 { return 0; }
-    return (unicode_attrs(ch) >> 13) & 3;
+    (unicode_attrs(ch) >> 13) & 3
 }
 
 fn reflow_columns(text: const u8[:]) -> i64 {
     var p = 0;
     var column = 0;
     while p < text.len {
-        let c,q = decode_char(text,p);
-        if c == 27 { p = reflow_escape(text,p); continue; }
+        let c, q = decode_char(text, p);
+        if c == 27 { p = reflow_escape(text, p); continue; }
         column += reflow_width(c);
         p = q;
     }
-    return column;
+    column
 }
 
 fn reflow_cost(width: i64, target: i64, last: bool, single: bool) -> i64 {
     if width > target { return (width - target) * 2500; }
     if !last { return (target - width) * (target - width); }
-    return if single && 4 * width < target { 25 } else { 0 };
+    if single && 4 * width < target { 25 } else { 0 }
 }
 
 // A candidate is the best line start from its first winning column
@@ -109,7 +109,7 @@ struct ReflowStart { index: i64, column: i64, cost: i64, first: i64 }
 // are distinct. Each trace uses at most two bits per input byte plus a sentinel.
 fn mark_break(words: u64[>..]&, pos: i64) {
     let i = pos>>6;
-    if i >= words.len { words.resize(i+1,0); }
+    if i >= words.len { words.resize(i+1, 0); }
     words[i] |= (1 as u64) << (pos&63);
 }
 
@@ -156,18 +156,18 @@ root struct LineBreaks {
 // start, matching textwrap's leftmost minimum.
 fn reflow_switch(a: i64, cost_a: i64, b: i64, cost_b: i64, column: i64, limit: i64) -> i64 {
     var low = column;
-    var high = min(limit,b);
-    if cost_b + reflow_cost(low,b,false,false) < cost_a + reflow_cost(low,a,false,false) { return low; }
-    if high <= low || cost_b + reflow_cost(high,b,false,false) >= cost_a + reflow_cost(high,a,false,false) {
+    var high = min(limit, b);
+    if cost_b + reflow_cost(low, b, false, false) < cost_a + reflow_cost(low, a, false, false) { return low; }
+    if high <= low || cost_b + reflow_cost(high, b, false, false) >= cost_a + reflow_cost(high, a, false, false) {
         return -1;
     }
     while low+1 < high {
         let mid = low+(high-low)/2;
-        if cost_b + reflow_cost(mid,b,false,false) < cost_a + reflow_cost(mid,a,false,false) {
+        if cost_b + reflow_cost(mid, b, false, false) < cost_a + reflow_cost(mid, a, false, false) {
             high = mid;
         } else { low = mid; }
     }
-    return high;
+    high
 }
 
 // Online optimal-fit line breaking. Each possible last line has an
@@ -176,21 +176,21 @@ fn reflow_switch(a: i64, cost_a: i64, b: i64, cost_b: i64, column: i64, limit: i
 // when the start can no longer win an interior line.
 fn reflow_word(state: LineBreaks&, start: i64, column: i64, width: i64, last: bool) -> bool {
     let j = state.words;
-    mark_break(state.starts,j+start);
-    mark_break(state.links,j+state.previous);
-    state.words += 1;
-    if j == 0 { state.last_cost = reflow_cost(state.total,state.initial,true,last); }
+    mark_break(state.starts, j+start);
+    mark_break(state.links, j+state.previous);
+    state.words++;
+    if j == 0 { state.last_cost = reflow_cost(state.total, state.initial, true, last); }
     else {
-        let cost = state.next_cost+reflow_cost(state.total-column,state.subsequent,true,last);
+        let cost = state.next_cost+reflow_cost(state.total-column, state.subsequent, true, last);
         if cost < state.last_cost { state.last_cost = cost; state.last_index = j; }
     }
     if last { return true; }
     let end = column+width;
-    var best = reflow_cost(end,state.initial,false,false);
+    var best = reflow_cost(end, state.initial, false, false);
     var previous = 0;
     if j > 0 {
         while state.first+1 < state.candidates.len && state.candidates[state.first+1].first <= end {
-            state.first += 1;
+            state.first++;
         }
         // Keep only active candidates. Move the suffix at most once
         // per expired prefix of equal or greater size.
@@ -204,18 +204,18 @@ fn reflow_word(state: LineBreaks&, start: i64, column: i64, width: i64, last: bo
         var begin = end;
         while state.candidates.len > state.first {
             let old = state.candidates[state.candidates.len-1];
-            let low = max(end,old.first);
-            let at = reflow_switch(old.column+state.subsequent,old.cost,
-                                   column+state.subsequent,state.next_cost,low,state.total);
+            let low = max(end, old.first);
+            let at = reflow_switch(old.column+state.subsequent, old.cost,
+                                   column+state.subsequent, state.next_cost, low, state.total);
             if at != low { begin = at; break; }
             let _ = state.candidates.pop();
         }
         if begin >= 0 {
             if state.candidates.len == state.max_candidates { return false; }
-            state.candidates.push(ReflowStart { index:j,column:column,cost:state.next_cost,first:begin });
+            state.candidates.push(ReflowStart { index: j, column: column, cost: state.next_cost, first: begin });
         }
         let chosen = state.candidates[state.first];
-        let cost = chosen.cost+reflow_cost(end-chosen.column,state.subsequent,false,false);
+        let cost = chosen.cost+reflow_cost(end-chosen.column, state.subsequent, false, false);
         if cost < best { best = cost; previous = chosen.index; }
     }
     state.next_cost = best+1000;
@@ -223,7 +223,7 @@ fn reflow_word(state: LineBreaks&, start: i64, column: i64, width: i64, last: bo
     // for every subsequent endpoint, including ties on byte positions.
     assert(previous >= state.previous);
     state.previous = previous;
-    return true;
+    true
 }
 
 fn reflow_words(text: const u8[:], limit: i64, state: LineBreaks&) -> bool {
@@ -233,11 +233,11 @@ fn reflow_words(text: const u8[:], limit: i64, state: LineBreaks&) -> bool {
         var start = p;
         var width = 0;
         while p < text.len && text[p] != ' ' {
-            let c,q = decode_char(text,p);
-            if c == 27 { p = reflow_escape(text,p); continue; }
+            let c, q = decode_char(text, p);
+            if c == 27 { p = reflow_escape(text, p); continue; }
             let w = reflow_width(c);
             if width > 0 && width + w > limit {
-                if !reflow_word(state,start,column,width,false) { return false; }
+                if !reflow_word(state, start, column, width, false) { return false; }
                 column += width;
                 start = p;
                 width = 0;
@@ -245,17 +245,17 @@ fn reflow_words(text: const u8[:], limit: i64, state: LineBreaks&) -> bool {
             width += w;
             p = q;
         }
-        if !reflow_word(state,start,column,width,p == text.len) { return false; }
+        if !reflow_word(state, start, column, width, p == text.len) { return false; }
         column += width;
-        while p < text.len && text[p] == ' ' { column += 1; p += 1; }
+        while p < text.len && text[p] == ' ' { column++; p++; }
     }
-    return true;
+    true
 }
 
 fn reflow_flat(text: const u8[:], initial: const u8[:], subsequent: const u8[:],
                width: i64, out: u8[>..]&, limit: i64) -> bool {
     var size = text.len;
-    while size > 0 && text[size-1] == ' ' { size -= 1; }
+    while size > 0 && text[size-1] == ' ' { size--; }
     let body = text[..size];
     if initial.len > limit-out.len { return false; }
     out.append(initial);
@@ -265,11 +265,11 @@ fn reflow_flat(text: const u8[:], initial: const u8[:], subsequent: const u8[:],
         out.append(body);
         return true;
     }
-    var state = LineBreaks { initial:max(1,width-initial.len),
-                             subsequent:max(1,width-subsequent.len),total:total,
-                             max_candidates:max(256,limit/32), .. };
-    if initial.len > 0 && !reflow_word(state,0,0,0,false) { return false; }
-    if !reflow_words(body,max(0,width-subsequent.len),state) { return false; }
+    var state = LineBreaks { initial: max(1, width-initial.len),
+                             subsequent: max(1, width-subsequent.len), total: total,
+                             max_candidates: max(256, limit/32), .. };
+    if initial.len > 0 && !reflow_word(state, 0, 0, 0, false) { return false; }
+    if !reflow_words(body, max(0, width-subsequent.len), state) { return false; }
 
     // Follow the winning chain backwards, converting word indices into
     // output line starts. The resulting bitset is indexed by source byte.
@@ -278,19 +278,19 @@ fn reflow_flat(text: const u8[:], initial: const u8[:], subsequent: const u8[:],
     var past = state.words;
     while chosen > 0 {
         let skip = past-1-chosen;
-        let pos = take_break(state.starts,skip)-chosen;
-        let prev = take_break(state.links,skip)-chosen;
-        mark_break(breaks,pos);
+        let pos = take_break(state.starts, skip)-chosen;
+        let prev = take_break(state.links, skip)-chosen;
+        mark_break(breaks, pos);
         past = chosen;
         chosen = prev;
     }
     var start = 0;
-    for bits,i in breaks {
+    for bits, i in breaks {
         var mask = bits;
         while mask != 0 {
             let at = (i<<6)+ctz(mask);
             var end = at;
-            while end > start && body[end-1] == ' ' { end -= 1; }
+            while end > start && body[end-1] == ' ' { end--; }
             if end-start+1+subsequent.len > limit-out.len { return false; }
             out.append(body[start..end]);
             out.push('\n');
@@ -301,28 +301,28 @@ fn reflow_flat(text: const u8[:], initial: const u8[:], subsequent: const u8[:],
     }
     if size-start > limit-out.len { return false; }
     out.append(body[start..]);
-    return true;
+    true
 }
 
 fn reflow_bounded(text: const u8[:], width: i64, out: u8[>..]&, limit: i64) -> bool {
     let base = out.len;
     var ok = false;
-    if next_lf(text,0) == text.len {
+    if next_lf(text, 0) == text.len {
         let prefix = reflow_prefix(text);
-        ok = reflow_flat(text[prefix.len..],prefix,text[..0],width,out,limit);
+        ok = reflow_flat(text[prefix.len..], prefix, text[..0], width, out, limit);
     } else {
         var flat: u8[>..] = [];
-        let initial,subsequent,trailing = reflow_unfill(text,flat);
-        ok = reflow_flat(flat,initial,subsequent,width,out,limit);
+        let initial, subsequent, trailing = reflow_unfill(text, flat);
+        ok = reflow_flat(flat, initial, subsequent, width, out, limit);
         if ok && trailing {
             if out.len >= limit { ok = false; }
             else { out.push('\n'); }
         }
     }
     if !ok { out.pop_n(out.len-base); }
-    return ok;
+    ok
 }
 
 fn reflow_hard_wrap(text: const u8[:], width: i64, out: u8[>..]&) {
-    let _ = reflow_bounded(text,width,out,0x7fffffffffffffff);
+    let _ = reflow_bounded(text, width, out, 0x7fffffffffffffff);
 }

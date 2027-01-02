@@ -5,6 +5,10 @@ namespace tui;
 import std;
 import view.graphics;
 
+// How a document opens, and which way a view looks for its neighbor.
+enum Split { Replace, Vertical, Horizontal }
+enum Direction { Left, Right, Up, Down }
+
 struct Node {
     view: bool = false,
     doc: i64 = 0,
@@ -107,7 +111,7 @@ fn recalculate(t: Tree&, refresh: ViewRefresh = ViewRefresh.Ensure) {
 
 // Editor::_refresh after a new theme or configuration.
 fn refresh_views(t: Tree&) {
-    for &node,id in t.nodes { if is_view(t,id) { node.vp.refresh = ViewRefresh.Ensure; } }
+    for &node, id in t.nodes { if is_view(t, id) { node.vp.refresh = ViewRefresh.Ensure; } }
 }
 
 fn resize(t: Tree&, r: Rect) {
@@ -149,12 +153,9 @@ fn cycle(t: const Tree&, forward: bool) -> i64 {
     id
 }
 
-fn neighbor(t: const Tree&, direction: const u8[:]) -> i64 {
-    if direction == "next" { return cycle(t, true); }
-    if direction == "prev" { return cycle(t, false); }
-    let vertical = direction == "left" || direction == "right";
-    if !vertical && direction != "up" && direction != "down" { return t.focus; }
-    let forward = direction == "right" || direction == "down";
+fn neighbor(t: const Tree&, direction: Direction) -> i64 {
+    let vertical = direction == Direction.Left || direction == Direction.Right;
+    let forward = direction == Direction.Right || direction == Direction.Down;
     var id = t.focus;
     while id != 0 {
         let parent = t.nodes[id].parent;
@@ -188,8 +189,8 @@ fn view_at(t: const Tree&, x: i64, y: i64) -> i64 {
     }
     // View::text_pos_at_screen_coords accepts the right edge. A split
     // separator belongs to the pane immediately to its left.
-    if inside(t.area,x,y) {
-        for n,id in t.nodes {
+    if inside(t.area, x, y) {
+        for n, id in t.nodes {
             if n.view && x == right(n.area) && y >= n.area.y && y < bottom(n.area) { return id; }
         }
     }
@@ -230,7 +231,7 @@ fn transpose(t: Tree&) {
     if t.count == 0 { return; }
     let parent = t.nodes[t.focus].parent;
     t.nodes[parent].vertical = !t.nodes[parent].vertical;
-    recalculate(t,ViewRefresh.Preserve);
+    recalculate(t, ViewRefresh.Preserve);
 }
 
 fn swap_views(t: Tree&, target: i64) {
@@ -250,5 +251,5 @@ fn swap_views(t: Tree&, target: i64) {
         attach(t, target, a.parent, a.prev);
         attach(t, focus, b.parent, b.prev);
     }
-    recalculate(t,ViewRefresh.Preserve);
+    recalculate(t, ViewRefresh.Preserve);
 }

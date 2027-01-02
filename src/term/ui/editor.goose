@@ -27,7 +27,7 @@ fn right_border(f: Frame&, a: Rect) {
 
 fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
              ranges: const hx::Range[:], primary: i64, path: const u8[:],
-             mode: const u8[:], modified: bool, focused: bool, opts: const Options&,
+             mode: editor::Mode, modified: bool, focused: bool, opts: const Options&,
              absolute_path: const u8[:] = "") {
     let a = intersection(area, f.bounds);
     if a.width <= 0 {
@@ -42,8 +42,8 @@ fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
     let cursor = if ranges.len == 0 { 0 } else { hx::cursor(text,ranges[index],true) };
     measure_document(text, vp.cache, cursor, opts);
     let lines = vp.cache.lines;
-    let last_empty = text.len == 0 || text[text.len - 1] == '\n';
-    vp.gutter = gutter_width(lines, last_empty, a.width, opts);
+    let size = text.len+opts.unseen;
+    vp.gutter = gutter_width(lines, last_line_empty(text, opts), a.width, opts);
     let body = clip_left(clip_bottom(a, 1), vp.gutter);
     let resized = vp.refresh == ViewRefresh.Ensure ||
         (!focused && vp.refresh == ViewRefresh.Automatic && (vp.width != body.width || vp.height != body.height));
@@ -52,11 +52,11 @@ fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
     vp.height = body.height;
     if vp.width > 0 && vp.height > 0 {
         let expanded = cursor_diagnostics(f,vp,opts.diagnostic_view,vp.cache.row,clock_ns(),
-                                          opts.diagnostic_pause || mode == "insert",opts.diagnostic_report);
+                                          opts.diagnostic_pause || mode == editor::Mode.Insert,opts.diagnostic_report);
         // Cursor columns run through the blank status row. Keep that
         // underlay for the statusline's own styles on cache hits, too.
         let bounds = if focused && opts.cursorcolumn { a } else { clip_bottom(a,1) };
-        var key = render_key(f,bounds,vp,index,text.len,focused,expanded,opts);
+        var key = render_key(f,bounds,vp,index,size,focused,expanded,opts);
         var state: u8[>..] = [];
         let eligible = render_inputs(f,key,ranges,path,mode,state);
         let selection_start = state.len;
@@ -71,14 +71,14 @@ fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
             f.color_values = opts.color_values;
             if !has_annotations(vp,opts) {
                 if f.diagnostics.len > 0 || f.inlays.len > 0 || f.colors.len > 0 {
-                    decorate_colors(f,text.len,opts);
+                    decorate_colors(f, size, opts);
                     prepare_annotations(f,wraps(vp.width,opts));
                 }
                 bind_annotations(f,vp,opts,cursor,expanded);
             } else { touch_annotations(vp,cursor,expanded); }
         } else {
             let origin = f.glyphs.len;
-            decorate_colors(f,text.len,opts);
+            decorate_colors(f, size, opts);
             prepare_annotations(f,wraps(vp.width,opts));
             bind_annotations(f,vp,opts,cursor,expanded);
             var rows: VisualLine[>..] = [];
@@ -90,14 +90,14 @@ fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
                 // onto the next row. Retain its inherited style.
                 let trailing = last.hint_end > 0 && f.inlays[last.hint_end-1].pos == last.end;
                 let end = last.end + (if trailing { 1 } else { 0 });
-                visible_overlays(f,focused,text.len,rows[first].start,end);
+                visible_overlays(f, focused, size, rows[first].start,end);
                 highlight_rows(f,path,text,rows[first..past],vp,opts);
             }
             let ctx = ViewContext {
                 body: body, gutter: vp.gutter, left: vp.left, cursor: cursor,
                 current_row: vp.cache.row, current_col: vp.cache.visual_column,
                 matching: if focused { document_match(f,path,text,cursor,opts) } else { -1 },
-                focused: focused, primary: index, insert: mode == "insert",
+                focused: focused, primary: index, insert: mode == editor::Mode.Insert,
                 paint: document_paint(f, opts, mode),
                 virtual_offset: if has_annotations(vp,opts) || vp.virtual_offset > 0 { vp.virtual_offset } else { -1 },
                 ..
@@ -113,7 +113,7 @@ fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
                     top: vp.top, left: vp.left, part: vp.wrap_offset, virtual_offset: vp.virtual_offset
                 };
             }
-            if keep && !ts::pending {
+            if keep && !ts::frame.pending {
                 let moved = key.top != vp.top || key.virtual_offset != vp.virtual_offset || key.left != vp.left;
                 key.top = vp.top;
                 key.left = vp.left;

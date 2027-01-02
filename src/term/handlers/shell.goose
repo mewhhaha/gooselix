@@ -34,22 +34,22 @@ fn pending() -> bool { jobs.len > 0 }
 
 fn running() -> bool {
     for job in jobs { if job.handle > 0 { return true; } }
-    return false;
+    false
 }
 
 fn start(e: const editor::Editor&, command: const u8[:], err: u8[>..]&) -> bool {
     var argv: u8[>..] = [];
-    if !editor::shell_arguments(e,command,argv,err) { return false; }
-    let h = proc::spawn(e.config.shell,argv,e.cwd,true,proc::Mode.Shell);
+    if !editor::shell_arguments(e, command, argv, err) { return false; }
+    let h = proc::spawn(e.config.shell, argv, e.cwd, true, proc::Mode.Shell);
     if h <= 0 {
         var empty: u8[>..] = [];
-        return editor::shell_output(h,"","",empty,err);
+        return editor::shell_output(h, "", "", empty, err);
     }
     jobs.push(Job { handle:h, .. });
-    return true;
+    true
 }
 
-let OPENERS: const u8[:][4] = ["xdg-open","gio","gnome-open","kde-open"];
+let OPENERS: const u8[:][4] = ["xdg-open", "gio", "gnome-open", "kde-open"];
 
 fn try_opener(job: Job&) -> bool {
     var args: u8[>..] = [];
@@ -59,7 +59,7 @@ fn try_opener(job: Job&) -> bool {
         args.clear();
         if program == "gio" { args.append("open\0"); }
         args.append(content(job.url));
-        let h = proc::spawn(program,args,"",true);
+        let h = proc::spawn(program, args, "", true);
         if h <= 0 { continue; }
         let _ = unix::hx_eof(proc::children[h-1].io);
         job.handle = h;
@@ -67,12 +67,12 @@ fn try_opener(job: Job&) -> bool {
         job.errors.done = false;
         return true;
     }
-    return false;
+    false
 }
 
 fn open_external(url: const u8[:]) -> bool {
-    if url.len == 0 || contains(url,0) || !pooled::fits(bytes,url.len,unix::document_limit()) { return false; }
-    let span = realloc_slice(bytes,bytes.items[..0],url.len);
+    if url.len == 0 || contains(url, 0) || !pooled::fits(bytes, url.len, unix::document_limit()) { return false; }
+    let span = realloc_slice(bytes, bytes.items[..0], url.len);
     span.move_from(url);
     let at = bytes.items.range_index(span);
     let job .= jobs.push(Job {
@@ -80,7 +80,7 @@ fn open_external(url: const u8[:]) -> bool {
     });
     if try_opener(job) { return true; }
     remove(jobs.len-1);
-    return false;
+    false
 }
 
 fn pack(stream: Stream&, data: u8[>..]&) {
@@ -102,49 +102,49 @@ fn compact(last: Stream&, growth: i64, limit: i64) -> bool {
     let skip = if last.capacity > 0 { last.start } else { -1 };
     var data: u8[>..] = [];
     for &job in jobs {
-        if job.output.start != skip { pack(job.output,data); }
-        if job.errors.start != skip { pack(job.errors,data); }
-        if job.url.start != skip { pack(job.url,data); }
+        if job.output.start != skip { pack(job.output, data); }
+        if job.errors.start != skip { pack(job.errors, data); }
+        if job.url.start != skip { pack(job.url, data); }
     }
-    pack(last,data);
+    pack(last, data);
     recycle_all(bytes);
-    if data.len > 0 { let _ = alloc_copy(bytes,data); }
+    if data.len > 0 { let _ = alloc_copy(bytes, data); }
     true
 }
 
 fn read(stream: Stream&, fd: i64, data: u8[>..]&, discard: bool, pipe: bool) -> i64 {
     if stream.done { return 0; }
     data.clear();
-    let n = proc::drain(fd,data,268435456,pipe);
+    let n = proc::drain(fd, data, 268435456, pipe);
     if n < 0 { stream.done = true; return 0; }
     if n == 0 || discard { return n; }
     if stream.size+n > stream.capacity {
-        var capacity = max(stream.size+n,max(4096,2*stream.capacity));
+        var capacity = max(stream.size+n, max(4096, 2*stream.capacity));
         let limit = unix::document_limit();
-        if !pooled::fits(bytes,capacity,limit,stream.start,stream.capacity) {
+        if !pooled::fits(bytes, capacity, limit, stream.start, stream.capacity) {
             capacity = stream.size+n;
-            if !pooled::fits(bytes,capacity,limit,stream.start,stream.capacity) &&
-               !compact(stream,n,limit) { return -27; }
+            if !pooled::fits(bytes, capacity, limit, stream.start, stream.capacity) &&
+               !compact(stream, n, limit) { return -27; }
         }
         let start = stream.start;
-        let span = realloc_slice(bytes,bytes.items[start..start+stream.capacity],capacity);
+        let span = realloc_slice(bytes, bytes.items[start..start+stream.capacity], capacity);
         stream.start = bytes.items.range_index(span);
         stream.capacity = capacity;
     }
     let offset = stream.start+stream.size;
     bytes.items[offset..offset+n].move_from(data[..]);
     stream.size += n;
-    return n;
+    n
 }
 
 fn content(stream: Stream) -> const u8[:] {
-    return bytes.items[stream.start..stream.start+stream.size];
+    bytes.items[stream.start..stream.start+stream.size]
 }
 
 fn remove(i: i64) {
-    for stream in [jobs[i].output,jobs[i].errors,jobs[i].url] {
+    for stream in [jobs[i].output, jobs[i].errors, jobs[i].url] {
         if stream.capacity > 0 {
-            free_slice(bytes,bytes.items[stream.start..stream.start+stream.capacity]);
+            free_slice(bytes, bytes.items[stream.start..stream.start+stream.capacity]);
         }
     }
     if i+1 < jobs.len { jobs[i..jobs.len-1].move_from(jobs[i+1..]); }
@@ -163,7 +163,7 @@ fn stop() {
             if proc::alive(handle) {
                 let pid = proc::children[handle-1].pid;
                 proc::release(handle);
-                let _ = unix::hx_wait(pid,0);
+                let _ = unix::hx_wait(pid, 0);
             }
         } else { proc::cancel_group(handle); }
         remove(i);
@@ -175,8 +175,8 @@ fn stop() {
 fn pump(job: Job&, data: u8[>..]&) {
     let child = proc::children[job.handle-1];
     for _ in 8 {
-        let n = read(job.output,child.io,data,job.url.size > 0,child.pipes);
-        let m = read(job.errors,child.err,data,job.url.size > 0,child.pipes);
+        let n = read(job.output, child.io, data, job.url.size > 0, child.pipes);
+        let m = read(job.errors, child.err, data, job.url.size > 0, child.pipes);
         if n < 0 || m < 0 || job.output.size > 268435456 || job.errors.size > 16777216 {
             proc::cancel_group(job.handle);
             job.handle = 0;
@@ -186,7 +186,7 @@ fn pump(job: Job&, data: u8[>..]&) {
         if n+m == 0 { break; }
     }
     if !job.output.done || !job.errors.done { return; }
-    let status = unix::hx_wait(child.pid,unix::WAIT_SIGNAL);
+    let status = unix::hx_wait(child.pid, unix::WAIT_SIGNAL);
     if status == -11 || status == -4 { return; }
     proc::release(job.handle);
     job.handle = 0;
@@ -198,7 +198,7 @@ fn pump(job: Job&, data: u8[>..]&) {
 enum Ready { Pending, Silent, Display }
 
 fn check_job(job: Job&, data: u8[>..]&, output: u8[>..]&, err: u8[>..]&, display: bool) -> Ready {
-    if job.handle > 0 { pump(job,data); }
+    if job.handle > 0 { pump(job, data); }
     if job.handle > 0 { return Ready.Pending; }
     if job.url.size > 0 {
         if job.status == 0 { return Ready.Silent; }
@@ -208,8 +208,8 @@ fn check_job(job: Job&, data: u8[>..]&, output: u8[>..]&, err: u8[>..]&, display
     }
     // Keep the result while a modal layer owns the title and input.
     if !display { return Ready.Pending; }
-    let _ = editor::shell_output(job.status,content(job.output),content(job.errors),output,err);
-    return Ready.Display;
+    let _ = editor::shell_output(job.status, content(job.output), content(job.errors), output, err);
+    Ready.Display
 }
 
 fn poll(output: u8[>..]&, err: u8[>..]&, display: bool) -> bool {
@@ -217,10 +217,10 @@ fn poll(output: u8[>..]&, err: u8[>..]&, display: bool) -> bool {
     var data: u8[>..] = [];
     var i = 0;
     while i < jobs.len {
-        let ready = check_job(jobs[i],data,output,err,display);
+        let ready = check_job(jobs[i], data, output, err, display);
         if ready == Ready.Pending { i += 1; continue; }
         remove(i);
         if ready == Ready.Display { return true; }
     }
-    return false;
+    false
 }

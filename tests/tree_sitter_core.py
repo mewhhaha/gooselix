@@ -162,7 +162,7 @@ def check_fixtures(args, scratch):
             recorded.write_text("\n".join(lines) + "\n")
         elif difference := first_difference(recorded.read_text().splitlines(), lines):
             failures.append(f"{folder.name}: {difference}")
-    return failures + check_storage(args, scratch) + check_damage(args, scratch), parses
+    return failures + check_list(args, scratch) + check_storage(args, scratch) + check_damage(args, scratch), parses
 
 
 # Changes to a grammar that once stopped the program or kept it busy.
@@ -191,6 +191,14 @@ def check_damage(args, scratch):
         if sum(line.startswith("valid") for line in output) != len(lines) - 1:
             failures.append(f"damage: {name}: {output}")
     return failures
+
+
+def check_list(args, scratch):
+    """An edit in a long list costs the parser a few nodes, not all of it."""
+    script = scratch / "list"
+    script.write_text("list 2000\n")
+    line, = goose(args.binary, FIXTURES / "json/src", script)
+    return [] if line.startswith("list ") and int(line.split()[1]) < 200 else [line]
 
 
 def check_storage(args, scratch):

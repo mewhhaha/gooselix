@@ -11,16 +11,16 @@ fn mouse_capture(out: u8[>..]&, enable: bool) {
     else { out.append("\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1015l\x1b[?1006l"); }
 }
 
-fn enter(out: u8[>..]&, mouse: bool, keyboard: i64 = 0) {
+fn enter(out: u8[>..]&, mouse: bool, keyboard: KeyboardProtocol = KeyboardProtocol.Auto) {
     // Alternate screen, bracketed paste, focus reporting.
     out.append("\x1b[?1049h\x1b[?25l\x1b[?2004h\x1b[?1004h\x1b[2J\x1b[H");
-    probe_terminal(out,keyboard);
-    if mouse { mouse_capture(out,true); }
+    probe_terminal(out, keyboard);
+    if mouse { mouse_capture(out, true); }
 }
 
 fn leave(out: u8[>..]&) {
     if protocol.synchronized_output { out.append("\x1b[?2026l"); }
-    if protocol.mouse_active { mouse_capture(out,false); }
+    if protocol.mouse_active { mouse_capture(out, false); }
     restore_protocol(out);
     out.append("\x1b[?1004l\x1b[?2004l\x1b[0m\x1b[0 q\x1b[?25h\x1b[?1049l");
 }
@@ -38,9 +38,9 @@ fn color_level(c: i64) -> i64 {
 }
 
 fn nearest_index(c: i64) -> i64 {
-    let levels: i64[6] = [0,95,135,175,215,255];
-    let channels: i64[3] = [(c >> 16) & 255,(c >> 8) & 255,c & 255];
-    let gray = clamp(((channels[0]+channels[1]+channels[2])/3 - 3)/10,0,23);
+    let levels: i64[6] = [0, 95, 135, 175, 215, 255];
+    let channels: i64[3] = [(c >> 16) & 255, (c >> 8) & 255, c & 255];
+    let gray = clamp(((channels[0]+channels[1]+channels[2])/3 - 3)/10, 0, 23);
     var cube = 0;
     var cube_dist = 0;
     var gray_dist = 0;
@@ -58,17 +58,17 @@ fn nearest_index(c: i64) -> i64 {
 // helix-tui/backend/termina.rs::draw. Keep the current SGR attributes
 // through positioning commands and emit only changes between cells.
 fn ansi_color(out: u8[>..]&, component: i64, color: i64) {
-    if color < 0 { format(out,component+1); return; }
+    if color < 0 { format(out, component+1); return; }
     if color >= INDEXED || !true_color() {
         let index = if color >= INDEXED { color - INDEXED } else { nearest_index(color) };
-        if component == 58 { format(out,"58:5:",index); }
-        else if index < 8 { format(out,component-8+index); }
-        else if index < 16 { format(out,component+44+index); }
-        else { format(out,component,";5;",index); }
+        if component == 58 { format(out, "58:5:", index); }
+        else if index < 8 { format(out, component-8+index); }
+        else if index < 16 { format(out, component+44+index); }
+        else { format(out, component, ";5;", index); }
     } else if component == 58 {
-        format(out,"58:2::",(color >> 16) & 255,":",(color >> 8) & 255,":",color & 255);
+        format(out, "58:2::", (color >> 16) & 255, ":", (color >> 8) & 255, ":", color & 255);
     } else {
-        format(out,component,";2;",(color >> 16) & 255,";",(color >> 8) & 255,";",color & 255);
+        format(out, component, ";2;", (color >> 16) & 255, ";", (color >> 8) & 255, ";", color & 255);
     }
 }
 
@@ -83,49 +83,49 @@ fn diff_modifiers(out: u8[>..]&, start: i64, before: i64, after: i64) {
     var added = after & ~before;
     // Intensity and blink have shared reset codes. Like Helix, set only dim
     // again after a reset. Bold text loses its weight behind a dim cell.
-    if (removed & (BOLD | DIM)) != 0 { sgr(out,start,"22"); }
+    if (removed & (BOLD | DIM)) != 0 { sgr(out, start, "22"); }
     if (removed & BOLD) != 0 { added |= after & DIM; }
-    if (removed & ITALIC) != 0 { sgr(out,start,"23"); }
-    if (removed & (SLOW_BLINK | RAPID_BLINK)) != 0 { sgr(out,start,"25"); }
-    if (removed & REVERSED) != 0 { sgr(out,start,"27"); }
-    if (removed & HIDDEN) != 0 { sgr(out,start,"28"); }
-    if (removed & CROSSED_OUT) != 0 { sgr(out,start,"29"); }
-    if (added & BOLD) != 0 { sgr(out,start,"1"); }
-    if (added & DIM) != 0 { sgr(out,start,"2"); }
-    if (added & ITALIC) != 0 { sgr(out,start,"3"); }
-    if (added & SLOW_BLINK) != 0 { sgr(out,start,"5"); }
-    if (added & RAPID_BLINK) != 0 { sgr(out,start,"6"); }
-    if (added & REVERSED) != 0 { sgr(out,start,"7"); }
-    if (added & HIDDEN) != 0 { sgr(out,start,"8"); }
-    if (added & CROSSED_OUT) != 0 { sgr(out,start,"9"); }
+    if (removed & ITALIC) != 0 { sgr(out, start, "23"); }
+    if (removed & (SLOW_BLINK | RAPID_BLINK)) != 0 { sgr(out, start, "25"); }
+    if (removed & REVERSED) != 0 { sgr(out, start, "27"); }
+    if (removed & HIDDEN) != 0 { sgr(out, start, "28"); }
+    if (removed & CROSSED_OUT) != 0 { sgr(out, start, "29"); }
+    if (added & BOLD) != 0 { sgr(out, start, "1"); }
+    if (added & DIM) != 0 { sgr(out, start, "2"); }
+    if (added & ITALIC) != 0 { sgr(out, start, "3"); }
+    if (added & SLOW_BLINK) != 0 { sgr(out, start, "5"); }
+    if (added & RAPID_BLINK) != 0 { sgr(out, start, "6"); }
+    if (added & REVERSED) != 0 { sgr(out, start, "7"); }
+    if (added & HIDDEN) != 0 { sgr(out, start, "8"); }
+    if (added & CROSSED_OUT) != 0 { sgr(out, start, "9"); }
 }
 
 fn ansi_style(out: u8[>..]&, style: Style, previous: Style = Style {}) {
     // Terminals vary in how they parse colon parameters mixed with other
     // SGRs. Match the separate color and underline commands from Termina.
     let extended = extended_underlines();
-    if extended && max(RESET,style.underline_color) != max(RESET,previous.underline_color) {
+    if extended && max(RESET, style.underline_color) != max(RESET, previous.underline_color) {
         out.append("\x1b[");
-        ansi_color(out,58,style.underline_color);
+        ansi_color(out, 58, style.underline_color);
         out.push('m');
     }
-    let limit = if extended { 5 } else { 1 };
-    let underline = clamp(style.underline,0,limit);
-    if underline != clamp(previous.underline,0,limit) {
+    let limit: i32 = if extended { 5 } else { 1 };
+    let underline = clamp(style.underline, 0, limit);
+    if underline != clamp(previous.underline, 0, limit) {
         if underline == 0 { out.append("\x1b[24m"); }
         else if underline == 1 { out.append("\x1b[4m"); }
         else if underline == 2 { out.append("\x1b[21m"); }
-        else { format(out,"\x1b[4:",underline,"m"); }
+        else { format(out, "\x1b[4:", underline, "m"); }
     }
     let start = out.len;
-    if previous.add != style.add { diff_modifiers(out,start,previous.add,style.add); }
-    if max(RESET,style.fg) != max(RESET,previous.fg) {
-        sgr(out,start);
-        ansi_color(out,38,style.fg);
+    if previous.add != style.add { diff_modifiers(out, start, previous.add, style.add); }
+    if max(RESET, style.fg) != max(RESET, previous.fg) {
+        sgr(out, start);
+        ansi_color(out, 38, style.fg);
     }
-    if max(RESET,style.bg) != max(RESET,previous.bg) {
-        sgr(out,start);
-        ansi_color(out,48,style.bg);
+    if max(RESET, style.bg) != max(RESET, previous.bg) {
+        sgr(out, start);
+        ansi_color(out, 48, style.bg);
     }
     if out.len != start { out.push('m'); }
 }

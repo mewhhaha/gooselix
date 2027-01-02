@@ -10,9 +10,9 @@ import loader.toml_tree;
 import loader.toml_value;
 import loader.language_config;
 import loader.language_schema;
+import stdx.bundle;
 import loader.workspace_trust;
 
-let DEFAULTS: const u8[:] = embed_file("../../languages.toml");
 // Linux allows 255 bytes per component. Leave room for the .tsg suffix.
 const MAX_NAME = 251;
 
@@ -52,7 +52,7 @@ fn selected(plan: const Plan&, name: const u8[:], filter: const u8[:]) -> bool {
     while at < plan.selection.len {
         if token_list::next(plan.selection,at) == name { return plan.only; }
     }
-    return !plan.only;
+    !plan.only
 }
 
 fn insert(plan: Plan&, source: const Source&) -> bool {
@@ -90,7 +90,7 @@ fn selection_list(plan: Plan&, t: const toml::Tree&, list: i64) -> bool {
 fn selection(plan: Plan&, t: const toml::Tree&, id: i64) -> bool {
     if id < 0 { return true; }
     plan.only = selection_list(plan,t,toml::member(t,id,"only"));
-    return plan.only || selection_list(plan,t,toml::member(t,id,"except"));
+    plan.only || selection_list(plan, t, toml::member(t, id, "except"))
 }
 
 fn read_source(t: const toml::Tree&, id: i64, entry: Source&) -> bool {
@@ -150,7 +150,8 @@ fn invalid_document(cause: const u8[:], err: u8[>..]&) -> bool {
 
 fn settings(plan: Plan&, err: u8[>..]&) -> bool {
     var tree = toml::Tree {};
-    if toml::document(tree,DEFAULTS) < 0 { err.append("Invalid built-in languages.toml"); return false; }
+    var defaults: u8[>..] = [];
+    if !bundle::read("languages.toml",defaults) || toml::document(tree,defaults) < 0 { err.append("Invalid built-in languages.toml"); return false; }
     var cause: u8[>..] = [];
     var files: u8[>..] = [];
     langconfig::user_paths(files);

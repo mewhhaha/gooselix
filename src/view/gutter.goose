@@ -12,6 +12,10 @@ fn count_digits(n: i64) -> i64 {
     count
 }
 
+fn last_line_empty(text: const u8[:], opts: const Options&) -> bool {
+    if opts.unseen > 0 { opts.last_empty } else { text.len == 0 || text[text.len-1] == '\n' }
+}
+
 fn gutter_width(lines: i64, last_empty: bool, width: i64, opts: const Options&) -> i64 {
     if !opts.line_numbers { return 0; }
     let numbered = if last_empty { lines - 1 } else { lines };
@@ -19,7 +23,7 @@ fn gutter_width(lines: i64, last_empty: bool, width: i64, opts: const Options&) 
     let size = layout_size(opts.layout,LAYOUT_GUTTERS);
     if size >= width { return 0; }
     var total = if size == 0 { 0 } else { size + (number_width-1)*opts.layout.gutter_numbers };
-    for id in opts.gutters { total += if id == 2 { number_width } else { 1 }; }
+    for id in opts.gutters { total += if GUTTERS[id].value == Gutter.LineNumbers { number_width } else { 1 }; }
     if total < width { total } else { 0 }
 }
 
@@ -106,26 +110,30 @@ fn gutter(f: Frame&, a: Rect, row: i64, current: i64, selected: bool,
     }));
     fill(f, a, base);
     var numbers = 0;
-    for id in layout { if id == 2 { numbers += 1; } }
+    for id in layout { if GUTTERS[id].value == Gutter.LineNumbers { numbers += 1; } }
     let width = 1+(a.width-layout.len)/max(1,numbers);
     var x = a.x;
     for id in layout {
-        if id == 0 && first { gutter_mark(f,x,a.y,row,base,focused); }
-        if id == 2 && first {
-            let style = patch(base,get_style(f.theme,
-                if focused && selected && !empty_last { "ui.linenr.selected" } else { "ui.linenr" }));
-            let slot = rect(x,a.y,width,1);
-            fill(f,slot,style);
-            var label: u8[>..] = [];
-            if empty_last { label.push('~'); }
-            else if focused && relative && row != current { format(label,abs(row-current)); }
-            else { format(label,row+1); }
-            let _ = set_right(f,slot,label,style);
+        let kind = GUTTERS[id].value;
+        match kind {
+            Diagnostics => if first { gutter_mark(f, x, a.y, row, base, focused); },
+            LineNumbers => if first {
+                let style = patch(base, get_style(f.theme,
+                    if focused && selected && !empty_last { "ui.linenr.selected" } else { "ui.linenr" }));
+                let slot = rect(x, a.y, width, 1);
+                fill(f, slot, style);
+                var label: u8[>..] = [];
+                if empty_last { label.push('~'); }
+                else if focused && relative && row != current { format(label, abs(row-current)); }
+                else { format(label, row+1); }
+                let _ = set_right(f, slot, label, style);
+            },
+            Diff => gutter_diff(f, x, a.y, row, first, base),
+            CodeActionHint => if first && focused && code_action && row == current {
+                put(f, x, a.y, "⋮", 1, patch(base, get_style(f.theme, "ui.text")));
+            },
+            Spacer => {},
         }
-        if id == 3 { gutter_diff(f,x,a.y,row,first,base); }
-        if id == 4 && first && focused && code_action && row == current {
-            put(f,x,a.y,"⋮",1,patch(base,get_style(f.theme,"ui.text")));
-        }
-        x += if id == 2 { width } else { 1 };
+        x += if kind == Gutter.LineNumbers { width } else { 1 };
     }
 }
