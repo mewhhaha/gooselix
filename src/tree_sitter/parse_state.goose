@@ -43,6 +43,7 @@ struct Parser {
     operations: i64 = 0,
     difference: i64 = 0,        // first of w.differences that still matters
     reuses: bool = false,       // parts of an old tree
+    reuses_whole: bool = false, // even if they are fragile, see repetition.goose
     cancelled: bool = false,
 }
 

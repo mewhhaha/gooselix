@@ -17,7 +17,7 @@ import tree_sitter.reuse;
 import tree_sitter.vm;
 import tree_sitter.external;
 import tree_sitter.scanners.ports;
-import tree_sitter.changed_ranges;
+import tree_sitter.ranges;
 import tree_sitter.tree;
 import tree_sitter.parse_state;
 import tree_sitter.tokens;
@@ -86,7 +86,7 @@ fn advance_version(p: Parser&, version: i64, allow_reuse: bool) -> bool {
                 return true;
             } else {
                 if subtree_child_count(p.f,lookahead) > 0 {
-                    lookahead = breakdown_lookahead(p,lookahead,ERROR_STATE);
+                    lookahead = breakdown_lookahead(p,lookahead) { !begins_in(p.f,it,ERROR_STATE) };
                 }
                 recover(p,version,lookahead);
             }
@@ -109,6 +109,10 @@ fn advance_version(p: Parser&, version: i64, allow_reuse: bool) -> bool {
             return true;
         }
 
+        // Before the rest, be where C is.
+        if reused && subtree_child_count(p.f,lookahead) > 0 {
+            lookahead = breakdown_lookahead(p,lookahead) { is_fragile(p.f,it) };
+        }
         if becomes_word(p,state,lookahead,entry) {
             lookahead = set_symbol(p.f,p.lang,make_mut(p.f,lookahead),p.lang.keyword_capture_token);
             continue;
@@ -134,7 +138,9 @@ fn shift_action(p: Parser&, version: i64, state: i64, given: u64, action: u64) {
     var lookahead = given;
     var next = if extra { state } else { language::shift_state(action) };
     if subtree_child_count(p.f,lookahead) > 0 {
-        lookahead = breakdown_lookahead(p,lookahead,state);
+        // Versions can meet after each item, and the first to do so matters.
+        let alone = version_count(p.s) == 1;
+        lookahead = breakdown_lookahead(p,lookahead) { !begins_in(p.f,it,state) || (!alone && is_fragile(p.f,it)) };
         next = language::next_state(p.lang,state,subtree_symbol(p.f,lookahead));
     }
     shift(p,version,next,lookahead,extra);
@@ -332,6 +338,9 @@ fn parse<F>(f: Forest&, lang: const language::Language&, source: Source&, ranges
         range_differences(old.ranges,out.ranges,scratch.differences);
         reset_reusable(old_nodes,f,tree_root(f,old));
         p.reuses = true;
+        // A token that spans a gap between ranges can depend on where its
+        // parent began.
+        p.reuses_whole = old.ranges.len == 1 && out.ranges.len == 1 && scratch.differences.len == 0;
     }
     if !run_versions(p,pause_at) {
         set_tree_root(f,out,unfinished_tree(p));

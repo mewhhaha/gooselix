@@ -14,7 +14,7 @@ import tree_sitter.scanners.ports;
 import tree_sitter.subtree;
 import tree_sitter.stack;
 import tree_sitter.reuse;
-import tree_sitter.changed_ranges;
+import tree_sitter.ranges;
 import tree_sitter.parse_state;
 import tree_sitter.repetition;
 
@@ -73,7 +73,8 @@ fn reuse_node(p: Parser&, version: i64, state: i64&, position: u32, last_token: 
             reusable_advance(p.reuse,p.f);
             continue;
         }
-        if has(p.f,t,HAS_CHANGES|MISSING) || !is_whole(p.f,t) || is_error(p.f,t) ||
+        if has(p.f,t,HAS_CHANGES|MISSING) || is_error(p.f,t) ||
+           (is_fragile(p.f,t) && !(p.reuses_whole && has(p.f,t,WHOLE))) ||
            ranges_intersect(p.w.differences,p.difference,start,end) {
             if !reusable_descend(p.reuse,p.f) {
                 reusable_advance(p.reuse,p.f);
@@ -274,14 +275,11 @@ fn join_last_parts(p: Parser&, child: u64) -> i64 {
     stack_state(p.s,0)
 }
 
-// Descend into a reused lookahead that was not made for this state. With
-// several versions, go down to single items, since versions can meet after
-// each of them and the first to do so matters.
-fn breakdown_lookahead(p: Parser&, lookahead: u64, state: i64) -> u64 {
+// Descend into a reused lookahead as long as F(subtree).
+fn breakdown_lookahead<F>(p: Parser&, lookahead: u64) -> u64 {
     var t = reusable_tree(p.reuse);
     var descended = false;
-    let alone = version_count(p.s) == 1;
-    while subtree_child_count(p.f,t) > 0 && (!begins_in(p.f,t,state) || (!alone && is_fragile(p.f,t))) {
+    while subtree_child_count(p.f,t) > 0 && F(t) {
         reusable_descend(p.reuse,p.f);
         t = reusable_tree(p.reuse);
         descended = true;

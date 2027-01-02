@@ -171,7 +171,7 @@ fn handle_error(p: Parser&, version: i64, given: u64) {
 
     // Deal with the current lookahead at once, so that the tree accounts
     // for how far the lexer has read to recognize it.
-    if subtree_child_count(p.f,lookahead) > 0 { lookahead = breakdown_lookahead(p,lookahead,ERROR_STATE); }
+    if subtree_child_count(p.f,lookahead) > 0 { lookahead = breakdown_lookahead(p,lookahead) { !begins_in(p.f,it,ERROR_STATE) }; }
     recover(p,version,lookahead);
 }
 
