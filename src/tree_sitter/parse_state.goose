@@ -42,6 +42,7 @@ struct Parser {
     last_position: u32 = 0,     // how far any version has come
     operations: i64 = 0,
     difference: i64 = 0,        // first of w.differences that still matters
+    reuses: bool = false,       // parts of an old tree
     cancelled: bool = false,
 }
 

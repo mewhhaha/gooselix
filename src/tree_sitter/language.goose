@@ -192,6 +192,13 @@ inline fn table_entry(lang: const Language&, state: i64, symbol: i64) -> i64 {
 }
 inline fn action_count(lang: const Language&, entry: i64) -> i64 { entry_count(lang.parse_actions[entry]) }
 
+// Whether to join two parts of a repetition before going on with the next.
+fn repeats(lang: const Language&, entry: i64) -> bool {
+    if action_count(lang,entry) != 2 || action_type(lang.parse_actions[entry+1]) != REDUCE { return false; }
+    let other = lang.parse_actions[entry+2];
+    action_type(other) == SHIFT && shift_repetition(other)
+}
+
 fn has_actions(lang: const Language&, state: i64, symbol: i64) -> bool { lookup(lang,state,symbol) != 0 }
 
 fn has_reduce_action(lang: const Language&, state: i64, symbol: i64) -> bool {

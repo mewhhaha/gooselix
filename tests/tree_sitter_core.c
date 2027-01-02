@@ -27,6 +27,7 @@ typedef uint64_t u64;
 
 static u64 digest;
 static bool verbose;
+static bool edited;  /* whether the tree comes from an old one */
 static const TSLanguage *lang;
 static char *text;
 static u32 len;
@@ -58,7 +59,7 @@ static u32 subtree_flags(Subtree t) {
    * moved out of its parent. */
   bool moved = ts_subtree_has_changes(t) && !t.data.is_inline && !t.ptr->child_count && !t.ptr->has_external_tokens;
   if (!moved) flags |= ts_subtree_has_external_scanner_state_change(t) << 10;
-  return flags;
+  return edited ? flags & ~(3u << 7 | 3u << 10) : flags;
 }
 
 static void scanner_state(const ExternalScannerState *state) {
@@ -69,31 +70,62 @@ static void scanner_state(const ExternalScannerState *state) {
   w((u32)hash);
 }
 
+/* The state in which a token or a comment was read, or how far. After an edit,
+   C reads some in each repeated item again in another state. The port does so
+   only near the edit. */
+static void history_fact(u32 x) { if (!edited) w(x); }
+
+/* The parts of a repetition are in a tree of hidden nodes. After an edit its
+   shape does not matter either, so print them as if they had one parent. */
+static bool is_part(Subtree t, Subtree child) {
+  return ts_subtree_child_count(child) && !ts_subtree_visible(t) && ts_subtree_symbol(t) == ts_subtree_symbol(child);
+}
+
+static u32 count_parts(Subtree t) {
+  u32 count = 0;
+  for (u32 i = 0; i < ts_subtree_child_count(t); i++) {
+    Subtree child = ts_subtree_children(t)[i];
+    count += is_part(t, child) ? count_parts(child) : 1;
+  }
+  return count;
+}
+
+static void raw(Subtree t, u32 depth);
+
+static void raw_parts(Subtree t, u32 depth) {
+  for (u32 i = 0; i < ts_subtree_child_count(t); i++) {
+    Subtree child = ts_subtree_children(t)[i];
+    if (is_part(t, child)) raw_parts(child, depth);
+    else raw(child, depth);
+  }
+}
+
 static void raw(Subtree t, u32 depth) {
   u32 count = ts_subtree_child_count(t);
   w(depth);
   w(t.data.is_inline);
   w(ts_subtree_symbol(t));
   w(subtree_flags(t));
-  w(ts_subtree_parse_state(t));
+  history_fact(ts_subtree_parse_state(t));
   length(ts_subtree_padding(t));
   length(ts_subtree_size(t));
-  w(ts_subtree_lookahead_bytes(t));
+  history_fact(ts_subtree_lookahead_bytes(t));
   w(ts_subtree_error_cost(t));
-  w(count);
+  w(edited ? count_parts(t) : count);
   if (count) {
     w(t.ptr->visible_child_count);
     w(t.ptr->named_child_count);
     w(t.ptr->visible_descendant_count);
     w(t.ptr->dynamic_precedence);
-    w(t.ptr->repeat_depth);
+    w(edited ? 0 : t.ptr->repeat_depth);
     w(t.ptr->production_id);
     w(t.ptr->first_leaf.symbol);
-    w(t.ptr->first_leaf.parse_state);
+    history_fact(t.ptr->first_leaf.parse_state);
   } else if (ts_subtree_has_external_tokens(t)) {
     scanner_state(ts_subtree_external_scanner_state(t));
   }
   line();
+  if (edited) { raw_parts(t, depth + 1); return; }
   for (u32 i = 0; i < count; i++) raw(ts_subtree_children(t)[i], depth + 1);
 }
 
@@ -108,10 +140,11 @@ static void node(TSNode n) {
   u32 facts[] = {
     ts_node_symbol(n), ts_node_start_byte(n), ts_node_end_byte(n), start.row, start.column, end.row, end.column,
     ts_node_is_named(n), ts_node_is_extra(n), ts_node_is_missing(n), ts_node_has_changes(n), ts_node_has_error(n),
-    ts_node_is_error(n), ts_node_parse_state(n), ts_node_descendant_count(n), ts_node_child_count(n),
+    ts_node_is_error(n), ts_node_descendant_count(n), ts_node_child_count(n),
     ts_node_named_child_count(n),
   };
   for (u32 i = 0; i < sizeof facts / sizeof *facts; i++) w(facts[i]);
+  history_fact(ts_node_parse_state(n));
   line();
 }
 
@@ -123,7 +156,8 @@ static void status(TSTreeCursor *c) {
   ts_tree_cursor_current_status(c, &field, &later, &later_named, &later_field, supertypes, &count);
   w(field);
   w(later);
-  w(later_named);
+  /* This can miss a sibling, depending on the shape of a repetition. */
+  if (!edited) w(later_named);
   w(later_field);
   w(count);
   for (u32 i = 0; i < count; i++) w(supertypes[i]);
@@ -361,6 +395,7 @@ static void edit_tree(TSTree *t, char *rest) {
 static TSTree *reparse(TSParser *p, TSTree *old) {
   if (verbose) {
     puts("old");
+    edited = true;
     raw(old->root, 0);
     puts("new");
   }
@@ -376,6 +411,7 @@ static TSTree *reparse(TSParser *p, TSTree *old) {
   puts("");
   free(changed);
   ts_tree_delete(old);
+  edited = true;
   report(t);
   return t;
 }
@@ -414,6 +450,7 @@ static TSTree *run(TSParser *p, TSTree *t, const char *name, char *rest) {
   if (!strcmp(name, "parse")) {
     if (t) ts_tree_delete(t);
     t = ts_parser_parse_string(p, NULL, text, len);
+    edited = false;
     report(t);
   } else if (!strcmp(name, "reparse")) t = reparse(p, t);
   else if (!strcmp(name, "edit")) edit_tree(t, rest);

@@ -31,6 +31,8 @@ const DEPENDS_ON_COLUMN = 2048;
 // this subtree, and if so.
 const SEARCHED = 4096;
 const FERTILE = 8192;
+// Whether the parser may reuse a parent although it is fragile.
+const WHOLE = 16384;
 
 const NO_STATE = 0xffff;    // TS_TREE_STATE_NONE
 
@@ -57,6 +59,7 @@ struct HeapSubtree {
     // The remaining fields describe parents.
     repeat_depth: u16 = 0,
     production_id: u16 = 0,
+    begin_state: u16 = 0,           // of the parser
     first_leaf_symbol: u16 = 0,
     first_leaf_state: u16 = 0,
     visible_child_count: u32 = 0,
@@ -604,69 +607,6 @@ fn summarize_children(f: Forest&, lang: const language::Language&, at: i64) {
     n.visible_descendant_count = descendants;
     n.error_cost = cost;
     n.dynamic_precedence = precedence;
-}
-
-// Whether `t` is the next link in a left-recursive chain of repetitions.
-fn is_chain_link(f: const Forest&, t: u64, symbol: i64) -> bool {
-    if is_inline(t) { return false; }
-    let n .= f.nodes[t >> 1];
-    n.child_count >= 2 && n.refs == 1 && n.symbol == symbol
-}
-
-// Rotate a left-recursive chain `count` times to make it shallower. The
-// rotated parents wait on `stack` until their children are final.
-fn compress(f: Forest&, lang: const language::Language&, t: u64, count: i64, stack: u64[>..<]&) {
-    let base = stack.len;
-    let symbol: i64 = f.nodes[t >> 1].symbol;
-    var tree = t;
-    for _ in count {
-        let n .= f.nodes[tree >> 1];
-        if n.refs > 1 || n.child_count < 2 { break; }
-        let child_slot: i64 = n.children;
-        let child = f.slots[child_slot];
-        if !is_chain_link(f,child,symbol) { break; }
-        let grandchild_slot: i64 = f.nodes[child >> 1].children;
-        let grandchild = f.slots[grandchild_slot];
-        if !is_chain_link(f,grandchild,symbol) { break; }
-        let g .= f.nodes[grandchild >> 1];
-        let last_slot = g.children as i64+g.child_count-1;
-        f.slots[child_slot] = grandchild;
-        f.slots[grandchild_slot] = f.slots[last_slot];
-        f.slots[last_slot] = child;
-        stack.push(tree);
-        tree = grandchild;
-    }
-    while stack.len > base {
-        tree = stack.pop();
-        let child = subtree_child(f,tree,0);
-        let grandchild = subtree_child(f,child,subtree_child_count(f,child)-1);
-        summarize_children(f,lang,(grandchild >> 1) as i64);
-        summarize_children(f,lang,(child >> 1) as i64);
-        summarize_children(f,lang,(tree >> 1) as i64);
-    }
-}
-
-// Order two trees by symbol and child count, from the root down.
-fn compare_subtrees(f: Forest&, left: u64, right: u64) -> i64 {
-    let base = f.work.len;
-    f.work.push(left);
-    f.work.push(right);
-    while f.work.len > base {
-        let b = f.work.pop();
-        let a = f.work.pop();
-        var order = subtree_symbol(f,a)-subtree_symbol(f,b);
-        let n = subtree_child_count(f,a);
-        if order == 0 { order = n-subtree_child_count(f,b); }
-        if order != 0 {
-            f.work.resize(base,0);
-            return if order < 0 { -1 } else { 1 };
-        }
-        for i in n {
-            f.work.push(subtree_child(f,a,n-1-i));
-            f.work.push(subtree_child(f,b,n-1-i));
-        }
-    }
-    0
 }
 
 // ---- edits ---------------------------------------------------------------

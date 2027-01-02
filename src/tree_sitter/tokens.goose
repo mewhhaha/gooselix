@@ -16,6 +16,7 @@ import tree_sitter.stack;
 import tree_sitter.reuse;
 import tree_sitter.changed_ranges;
 import tree_sitter.parse_state;
+import tree_sitter.repetition;
 
 fn can_reuse_first_leaf(p: Parser&, state: i64, t: u64, entry: i64) -> bool {
     let symbol = subtree_leaf_symbol(p.f,t);
@@ -28,7 +29,7 @@ fn can_reuse_first_leaf(p: Parser&, state: i64, t: u64, entry: i64) -> bool {
     // The token was read in a state that accepts the same tokens.
     if language::action_count(p.lang,entry) > 0 && mode == leaf_mode &&
        (symbol != p.lang.keyword_capture_token ||
-        (!has(p.f,t,KEYWORD) && subtree_parse_state(p.f,t) == state)) { return true; }
+        (!has(p.f,t,KEYWORD) && begins_in(p.f,t,state))) { return true; }
 
     if subtree_size(p.f,t).bytes == 0 && symbol != language::END { return false; }
     // Nothing else that is valid here may conflict with it.
@@ -72,7 +73,7 @@ fn reuse_node(p: Parser&, version: i64, state: i64&, position: u32, last_token: 
             reusable_advance(p.reuse,p.f);
             continue;
         }
-        if has(p.f,t,HAS_CHANGES|MISSING|FRAGILE_LEFT|FRAGILE_RIGHT) || is_error(p.f,t) ||
+        if has(p.f,t,HAS_CHANGES|MISSING) || !is_whole(p.f,t) || is_error(p.f,t) ||
            ranges_intersect(p.w.differences,p.difference,start,end) {
             if !reusable_descend(p.reuse,p.f) {
                 reusable_advance(p.reuse,p.f);
@@ -242,9 +243,11 @@ fn breakdown_top_of_stack(p: Parser&, version: i64) -> bool {
         for slice in p.s.slices {
             var state = stack_state(p.s,slice.version);
             let parent = p.s.popped[slice.first];
+            let joins = version_count(p.s) == 1 && joins_parts(p.f,p.lang,parent);
             for i in subtree_child_count(p.f,parent) {
                 let child = subtree_child(p.f,parent,i);
                 pending = subtree_child_count(p.f,child) > 0;
+                if joins && i > 0 && !has(p.f,child,EXTRA) { state = join_last_parts(p,child); }
                 if is_error(p.f,child) { state = ERROR_STATE; }
                 else if !has(p.f,child,EXTRA) {
                     state = language::next_state(p.lang,state,subtree_symbol(p.f,child));
@@ -261,11 +264,24 @@ fn breakdown_top_of_stack(p: Parser&, version: i64) -> bool {
     }
 }
 
-// Descend into a reused lookahead that was not made for this state.
+// If the parts of a repetition had been reused one by one, only the last would
+// be apart on the stack. So join the last two if this child goes on with it.
+// Returns the new state.
+fn join_last_parts(p: Parser&, child: u64) -> i64 {
+    let state = stack_state(p.s,0);
+    let entry = language::table_entry(p.lang,state,subtree_leaf_symbol(p.f,child));
+    if language::repeats(p.lang,entry) { reduce_in_place(p,reduction(p.lang.parse_actions[entry+1]),true,false); }
+    stack_state(p.s,0)
+}
+
+// Descend into a reused lookahead that was not made for this state. With
+// several versions, go down to single items, since versions can meet after
+// each of them and the first to do so matters.
 fn breakdown_lookahead(p: Parser&, lookahead: u64, state: i64) -> u64 {
     var t = reusable_tree(p.reuse);
     var descended = false;
-    while subtree_child_count(p.f,t) > 0 && subtree_parse_state(p.f,t) != state {
+    let alone = version_count(p.s) == 1;
+    while subtree_child_count(p.f,t) > 0 && (!begins_in(p.f,t,state) || (!alone && is_fragile(p.f,t))) {
         reusable_descend(p.reuse,p.f);
         t = reusable_tree(p.reuse);
         descended = true;

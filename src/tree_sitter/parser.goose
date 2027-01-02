@@ -23,6 +23,7 @@ import tree_sitter.parse_state;
 import tree_sitter.tokens;
 import tree_sitter.actions;
 import tree_sitter.recovery;
+import tree_sitter.repetition;
 
 // Process one token with a version. Returns false if the parse has to stop.
 fn advance_version(p: Parser&, version: i64, allow_reuse: bool) -> bool {
@@ -52,10 +53,11 @@ fn advance_version(p: Parser&, version: i64, allow_reuse: bool) -> bool {
         }
 
         let count = language::action_count(p.lang,entry);
-        if count == 1 && version_count(p.s) == 1 {
+        let repeats = language::repeats(p.lang,entry);
+        if (count == 1 || repeats) && version_count(p.s) == 1 {
             let action = p.lang.parse_actions[entry+1];
             if language::action_type(action) == language::REDUCE &&
-               reduce_in_place(p,reduction(action),lookahead == 0) {
+               reduce_in_place(p,reduction(action),repeats,lookahead == 0) {
                 state = stack_state(p.s,0);
                 if lookahead == 0 { needs_lex = true; }
                 else { entry = language::table_entry(p.lang,state,subtree_leaf_symbol(p.f,lookahead)); }
@@ -71,7 +73,7 @@ fn advance_version(p: Parser&, version: i64, allow_reuse: bool) -> bool {
             let action = p.lang.parse_actions[i];
             let kind = language::action_type(action);
             if kind == language::REDUCE {
-                let created = reduce(p,version,reduction(action),count > 1,lookahead == 0);
+                let created = reduce(p,version,reduction(action),count > 1,repeats,lookahead == 0);
                 reduced = true;
                 if created != NO_VERSION { last_reduction = created; }
                 continue;
@@ -287,7 +289,7 @@ fn balance_chain(p: Parser&, t: u64) -> bool {
     if left <= 0 { return true; }
     var i = left/2;
     while i > 0 {
-        compress(p.f,p.lang,t,i,p.w.balance);
+        compress(p.f,p.lang,t,i,p.reuses,p.w.balance);
         left -= i;
         if !check_progress(p,max((i >> 4) & 255,1)) { return false; }
         i /= 2;
@@ -329,6 +331,7 @@ fn parse<F>(f: Forest&, lang: const language::Language&, source: Source&, ranges
     if old {
         range_differences(old.ranges,out.ranges,scratch.differences);
         reset_reusable(old_nodes,f,tree_root(f,old));
+        p.reuses = true;
     }
     if !run_versions(p,pause_at) {
         set_tree_root(f,out,unfinished_tree(p));

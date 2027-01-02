@@ -37,6 +37,7 @@ var forest = sitter::Forest {};
 var lang = language::Language {};
 var digest: u64 = BASIS;
 var verbose = false;
+var edited = false;     // whether the tree comes from an old one
 var seed: u32 = 0;
 
 // Text and numbers for a line of output.
@@ -56,28 +57,56 @@ fn line() { if verbose { print(""); } }
 
 // ---- dumps ---------------------------------------------------------------
 
+// The state in which a token or a comment was read, or how far. After an edit,
+// C reads some in each repeated item again in another state. The port does so
+// only near the edit.
+fn history_fact(x: i64) { if !edited { w(x); } }
+
+// The parts of a repetition are in a tree of hidden nodes. After an edit its
+// shape does not matter either, so print them as if they had one parent.
+fn is_part(t: u64, child: u64) -> bool {
+    sitter::subtree_child_count(forest,child) > 0 && !sitter::has(forest,t,sitter::VISIBLE) &&
+        sitter::subtree_symbol(forest,t) == sitter::subtree_symbol(forest,child)
+}
+
+recursive fn count_parts(t: u64) -> i64 {
+    var count = 0;
+    for child in sitter::subtree_children(forest,t) { count += if is_part(t,child) { count_parts(child) } else { 1 }; }
+    count
+}
+
+recursive fn raw_parts(t: u64, depth: i64) {
+    for child in sitter::subtree_children(forest,t) {
+        if is_part(t,child) { raw_parts(child,depth); } else { raw(child,depth); }
+    }
+}
+
+const HISTORY_FLAGS = sitter::FRAGILE_LEFT|sitter::FRAGILE_RIGHT|sitter::EXTERNAL_STATE_CHANGE|sitter::DEPENDS_ON_COLUMN;
+
 recursive fn raw(t: u64, depth: i64) {
     let f .= forest;
     let count = sitter::subtree_child_count(f,t);
     w(depth);
     wb(sitter::is_inline(t));
     w(sitter::subtree_symbol(f,t));
-    w(sitter::subtree_flags(f,t) & ~sitter::INLINE);
-    w(sitter::subtree_parse_state(f,t));
+    let ignored = if edited { HISTORY_FLAGS } else { 0 };
+    w(sitter::subtree_flags(f,t) & ~(sitter::INLINE|sitter::WHOLE|ignored));
+    history_fact(sitter::subtree_parse_state(f,t));
     let padding = sitter::subtree_padding(f,t);
     let size = sitter::subtree_size(f,t);
     w(padding.bytes); w(padding.row); w(padding.column);
     w(size.bytes); w(size.row); w(size.column);
-    w(sitter::subtree_lookahead_bytes(f,t));
+    history_fact(sitter::subtree_lookahead_bytes(f,t));
     w(sitter::subtree_error_cost(f,t));
-    w(count);
+    w(if edited && count > 0 { count_parts(t) } else { count });
     if count > 0 {
         let n .= f.nodes[t >> 1];
         w(n.visible_child_count); w(n.named_child_count); w(n.visible_descendant_count);
-        w(n.dynamic_precedence); w(n.repeat_depth); w(n.production_id);
-        w(n.first_leaf_symbol); w(n.first_leaf_state);
+        w(n.dynamic_precedence); w(if edited { 0 } else { n.repeat_depth }); w(n.production_id);
+        w(n.first_leaf_symbol); history_fact(n.first_leaf_state);
     } else if sitter::has(f,t,sitter::EXTERNAL_TOKENS) { scanner_state(sitter::scanner_state_bytes(f,t)); }
     line();
+    if edited && count > 0 { raw_parts(t,depth+1); return; }
     for i in count { raw(sitter::subtree_child(f,t,i),depth+1); }
 }
 
@@ -99,15 +128,18 @@ fn node(n: sitter::Node) {
     wb(sitter::node_is_named(f,lang,n)); wb(sitter::node_is_extra(f,n));
     wb(sitter::node_is_missing(f,n)); wb(sitter::node_has_changes(f,n));
     wb(sitter::node_has_error(f,n)); wb(sitter::node_is_error(f,n));
-    w(sitter::node_parse_state(f,n)); w(sitter::node_descendant_count(f,n));
+    w(sitter::node_descendant_count(f,n));
     w(sitter::node_child_count(f,n)); w(sitter::node_named_child_count(f,n));
+    history_fact(sitter::node_parse_state(f,n));
     line();
 }
 
 fn status(c: const sitter::TreeCursor&) {
     var s = sitter::CursorStatus {};
     sitter::cursor_status(forest,lang,c,s);
-    w(s.field); wb(s.has_later_siblings); wb(s.has_later_named_siblings);
+    w(s.field); wb(s.has_later_siblings);
+    // This can miss a sibling, depending on the shape of a repetition.
+    if !edited { wb(s.has_later_named_siblings); }
     wb(s.can_have_later_siblings_with_this_field);
     w(s.supertypes.len);
     for symbol in s.supertypes { w(symbol); }
@@ -422,6 +454,7 @@ fn run(s: Session&, tree: sitter::Tree&, name: const u8[:], rest: const u8[:]) {
         if !sitter::valid_ranges(s.ranges) { print("bad ranges"); }
     } else if name == "parse" {
         sitter::delete_tree(forest,tree);
+        edited = false;
         report(parse(s.text,s.ranges,null,tree),tree);
     } else if name == "cancel" {
         var out = sitter::Tree {};
@@ -458,7 +491,7 @@ fn run(s: Session&, tree: sitter::Tree&, name: const u8[:], rest: const u8[:]) {
 
 fn reparse(s: Session&, tree: sitter::Tree&) {
     var next = sitter::Tree {};
-    if verbose { print("old"); raw(sitter::tree_root(forest,tree),0); print("new"); }
+    if verbose { print("old"); edited = true; raw(sitter::tree_root(forest,tree),0); print("new"); }
     let ok = parse(s.text,s.ranges,tree,next);
     if ok {
         var changed: sitter::Range[>..] = [];
@@ -473,6 +506,7 @@ fn reparse(s: Session&, tree: sitter::Tree&) {
         sitter::copy_tree(forest,next,tree);
         sitter::delete_tree(forest,next);
     }
+    edited = true;
     report(ok,tree);
 }
 
