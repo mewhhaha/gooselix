@@ -134,8 +134,8 @@ run took the best of ten parses on a shared x86-64 machine with four cores.
 
 The binary for these was linked with `wtime-aot --whole-program`, which inlines
 across all functions. This makes parsers about 10 % faster, and linking takes 7
-seconds instead of 1. The editor does without it until the next release of wtime,
-because v0.18.64 then gets the results of some functions wrong.
+seconds instead of 1. It needs v0.18.65 or later. In v0.18.62 to v0.18.64 some
+functions then return wrong results.
 
 Some behavior of the C code is not ported because it is undefined there. An
 alias that error recovery looks up past the last production does not exist
