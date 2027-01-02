@@ -222,6 +222,55 @@ fn sparse_tests() {
     }
 }
 
+// Score whole lists with random patterns of several atoms, and compare
+// with the scorer that records a traceback for each label alone.
+fn row_tests() {
+    var seed = rng { s: 90127 };
+    var m = fuzzy::Matcher {};
+    var rows: u8[>..] = [];
+    var query: u8[>..] = [];
+    var found: pick::Match[>..] = [];
+    let parts = ["a","b","A","B","c","/","_",".","-","1","2"," ","\r","","\0","@","`","K","s",
+                 "é","é","ſ","K","猫","👩‍💻"];
+    for i in 6000 {
+        let plain = if i%3 == 0 { parts.len } else { 19 };
+        rows.clear();
+        for _ in 1+rand_int(seed,12) {
+            for _ in rand_int(seed,if i%16 == 0 { 90 } else { 24 }) { rows.append(parts[rand_int(seed,plain)]); }
+            rows.push('\n');
+        }
+        if i%2 == 0 { rows.pop_n(1); }
+        query.clear();
+        for atom in 1+rand_int(seed,3) {
+            if atom > 0 { query.push(' '); }
+            query.append(["","","","^","'","!","!^"][rand_int(seed,7)]);
+            let size = if i%50 == 0 { 30 } else { 4 };
+            for _ in 1+rand_int(seed,size) { query.append(parts[rand_int(seed,if i%5 == 0 { parts.len } else { 11 })]); }
+            if rand_int(seed,6) == 0 { query.push('$'); }
+        }
+        m.prefer_prefix = i%4 == 1;
+        fuzzy::parse(m,query,i%2 == 0);
+        found.clear();
+        let _,count = pick::score_rows(m,rows,0,0,found);
+        var at = 0;
+        var row = 0;
+        var hit = 0;
+        for label in split(rows,'\n') {
+            if row == count { break; }
+            let score = fuzzy::score(m,label,true);
+            if score >= 0 {
+                assert(found[hit].idx == row && found[hit].score == score);
+                assert(found[hit].start == at && found[hit].end == at+label.len);
+                assert(m.atoms.len == 0 || found[hit].length == m.length);
+                hit += 1;
+            }
+            at += label.len+1;
+            row += 1;
+        }
+        assert(hit == found.len);
+    }
+}
+
 // Repeated non-ASCII prefixes can tie a later highest-scoring path.
 // Compare the score shortcut with full traceback both inside and
 // outside the optimal matcher's fixed-size scratch space.
@@ -289,6 +338,7 @@ fn main() {
     unicode_tests();
     single_line_tests();
     sparse_tests();
+    row_tests();
     prefix_scores();
     menu_prefixes();
     stream_tests();

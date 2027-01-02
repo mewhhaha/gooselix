@@ -280,7 +280,7 @@ fn check_open_buffers() {
         editor::bind_search_source(e,s);
         let rows,more = editor::next_search_rows(e,s,0);
         assert(!more && rows.first == 0 && s.text.len == 0 && s.document == id);
-        editor::record_match(e,s,rows);
+        editor::record_match(e,s,s.file,s.name,rows);
         assert(e.targets.len == prior+1);
         e.filtered.clear();
         e.filtered.append(e.choices);
@@ -293,7 +293,7 @@ fn check_open_buffers() {
         assert(e.targets.len == prior && e.candidates.len == 0 && e.filtered.len == 0);
         let fresh,reading = editor::next_search_rows(e,s,0);
         assert(!reading && fresh.first == id+1);
-        editor::record_match(e,s,fresh);
+        editor::record_match(e,s,s.file,s.name,fresh);
         editor::end_search_file(s);
     }
     assert(e.choices == "a.rs:2\nb.rs:3");

@@ -10,6 +10,8 @@ import core.unicode_tables;
 import core.graphemes;
 import core.fuzzy_normalize;
 
+// Smart patterns respect case once they have an uppercase letter.
+enum CaseMatching { Smart, Ignore }
 enum Kind { Fuzzy, Substring, Prefix, Postfix, Exact }
 enum Class { Space, NonWord, Delimiter, Lower, Upper, Letter, Number }
 
@@ -23,6 +25,13 @@ struct Atom {
     unicode: bool,
 }
 
+// One character of an atom in every byte of a word, for ASCII labels.
+// Setting bit 0x20 maps exactly the two cases of a letter to one byte.
+// No ASCII byte equals 255, the letter that occurs nowhere.
+struct Letter { bytes: u64 = ~0, either_case: u64 = 0 }
+
+inline fn find(word: u64, letter: Letter) -> u64 { lanes::zero((word | letter.either_case)^letter.bytes) }
+
 struct Score { value: i64 = -1, bonus: i64 = 0 }
 
 // Reuse row storage between labels. Only the previous pattern row and
@@ -30,12 +39,16 @@ struct Score { value: i64 = -1, bonus: i64 = 0 }
 root struct Matcher {
     atoms: Atom[>..] = [],
     needle: i64[>..] = [],
+    letters: Letter[>..] = [],
+    // The longest atom that a label must match, or -1.
+    lead: i64 = -1,
     chars: i64[>..] = [],
     normalized: i64[>..] = [],
     classified: i64[>..] = [],
     bonus: i64[>..] = [],
     row: Score[>..] = [],
-    masks: u64[>..] = [], sparse: Sparse[>..] = [],
+    masks: u64[>..] = [],
+    sparse: Sparse[>..] = [],
     glyphs: Glyph[>..] = [],
     parents: i64[>..] = [],
     positions: i64[>..] = [],
@@ -89,7 +102,13 @@ fn bonus_for(prior: Class, current: Class, paths: bool) -> i64 {
     return 0;
 }
 
-fn add_atom(m: Matcher&, raw: const u8[:], syntax: bool) {
+fn letter_of(ch: i64, fold: bool) -> Letter {
+    const EACH: u64 = 0x0101010101010101;
+    if ch > 127 { return Letter {}; }
+    Letter { (ch as! u64)*EACH, if fold && ch >= 'a' && ch <= 'z' { 0x20*EACH } else { 0 } }
+}
+
+fn add_atom(m: Matcher&, raw: const u8[:], syntax: bool, cases: CaseMatching) {
     var p = 0;
     var limit = raw.len;
     var kind = Kind.Fuzzy;
@@ -120,12 +139,13 @@ fn add_atom(m: Matcher&, raw: const u8[:], syntax: bool) {
     var escaped = false;
     while p < limit {
         if syntax && !unicode && raw[p] == '\\' && p + 1 < limit && raw[p + 1] == ' ' { p += 1; }
-        let ch = hx::char_at(raw,p);
+        let given = hx::char_at(raw,p);
+        let ch = if cases == CaseMatching.Ignore { case_fold(given) } else { given };
         if syntax && unicode {
             if escaped && ch != ' ' { m.needle.push('\\'); }
             escaped = ch == '\\';
         }
-        if case_fold(ch) != ch { fold = false; }
+        if cases == CaseMatching.Smart && case_fold(ch) != ch { fold = false; }
         if normalize(ch) != ch { plain = false; }
         m.needle.push(ch);
         p = hx::next_grapheme(raw,p,true);
@@ -133,11 +153,18 @@ fn add_atom(m: Matcher&, raw: const u8[:], syntax: bool) {
     if dollar { m.needle.push('$'); }
     if m.needle.len > start {
         m.atoms.push(Atom { start:start,end:m.needle.len,kind:kind,invert:invert,fold:fold,normalize:plain,unicode:unicode });
+        for ch in m.needle[start..] { m.letters.push(if unicode { Letter {} } else { letter_of(ch, fold) }); }
+        if !invert && (m.lead < 0 || m.needle.len-start > m.atoms[m.lead].end-m.atoms[m.lead].start) {
+            m.lead = m.atoms.len-1;
+        }
     }
 }
 
-fn parse(m: Matcher&, query: const u8[:], paths: bool = false, syntax: bool = true) {
+fn parse(m: Matcher&, query: const u8[:], paths: bool = false, syntax: bool = true,
+         cases: CaseMatching = CaseMatching.Smart) {
     m.needle.clear();
+    m.letters.clear();
+    m.lead = -1;
     m.masks.clear();
     m.glyphs.clear();
     init_ascii();
@@ -146,14 +173,14 @@ fn parse(m: Matcher&, query: const u8[:], paths: bool = false, syntax: bool = tr
     m.completion = false;
     m.menu_prefix.clear();
     m.last_miss = -1;
-    if !syntax { add_atom(m,query,false); return; }
+    if !syntax { add_atom(m,query,false,cases); return; }
     var start = 0;
     for ch,i in query {
         if ch != ' ' || (i > 0 && query[i - 1] == '\\') { continue; }
-        if i > start { add_atom(m,query[start..i],true); }
+        if i > start { add_atom(m,query[start..i],true,cases); }
         start = i + 1;
     }
-    if start < query.len { add_atom(m,query[start..],true); }
+    if start < query.len { add_atom(m,query[start..],true,cases); }
 }
 
 fn prepare(m: Matcher&, label: const u8[:], display: bool) {
@@ -440,47 +467,72 @@ struct Sparse {
     at: i64 = -2, adjacent: Score = Score {}, best: i64 = -1,
 }
 
-fn sparse_ascii(m: Matcher&, label: const u8[:], fold: bool, first: i64, past: i64) -> i64 {
-    // All needle scalars matched the ASCII prefilter. Build this only
-    // after callers have applied case folding and reuse across labels.
+fn sparse_ascii(m: Matcher&, label: const u8[:], atom: Atom, span: Span) -> i64 {
+    // Bit 63-i belongs to character i of the whole pattern.
+    const HIGH: u64 = 0x8000000000000000;
     if m.masks.len == 0 {
         m.masks.resize(128,0);
-        const HIGH: u64 = 0x8000000000000000;
-        for ch,i in m.needle { m.masks[ch] |= HIGH >> i; }
+        for ch,i in m.needle {
+            if i < 64 && ch < 128 { m.masks[ch] |= HIGH >> i; }
+        }
     }
+    let size = atom.end-atom.start;
+    let used = ~(0 as u64) << (64-size);
+    let letters = m.letters[atom.start..atom.end];
     m.sparse.clear();
-    m.sparse.resize(m.needle.len,Sparse {});
-    let initial = if first == 0 { 16 } else { 14 };
+    m.sparse.resize(size,Sparse {});
     var top = -1;
-    for i in first..past {
-        let byte = label[i];
-        let c = if fold && byte >= 'A' && byte <= 'Z' { byte+32 } else { byte };
-        var hits = m.masks[c];
-        if hits == 0 { continue; }
-        let bonus = weight(label,i,m.paths);
-        // Consume high needle indices first so repeated letters cannot
-        // advance more than one position in this column.
-        while hits != 0 {
-            let k = 63-ctz(hits);
-            hits &= hits-1;
-            var cell = Score {};
-            if k == 0 {
-                let extra = if m.prefer_prefix { max(0,initial-i)/2 } else { 0 };
-                cell = Score { 16+2*bonus+extra,bonus };
-            } else {
-                let prev = m.sparse[k-1];
-                if prev.best < 0 { continue; }
-                if prev.at == i-1 { cell = consecutive(prev.adjacent,bonus); }
-                let gap = max(0,prev.best-i-1)+16+bonus;
-                if gap >= cell.value { cell = Score { gap,bonus }; }
-            }
-            if k+1 == m.needle.len { top = max(top,cell.value); }
-            else {
-                let slot .= m.sparse[k];
-                slot.at = i;
-                slot.adjacent = cell;
-                slot.best = max(slot.best,cell.value+i);
-            }
+    var p = span.first;
+    while p < span.past {
+        // Only columns with a letter of the atom matter. To look for
+        // many letters takes longer than to look at each byte.
+        var columns: u64 = 0x8080808080808080;
+        if size <= 8 {
+            columns = 0;
+            let word = word_at(label,p);
+            for letter in letters { columns |= find(word,letter); }
+        }
+        if span.past-p < 8 { columns &= ~(0 as u64) >> (64-8*(span.past-p)); }
+        while columns != 0 {
+            let i = p+ctz(columns)/8;
+            columns &= columns-1;
+            let byte = label[i];
+            let c = if atom.fold && byte >= 'A' && byte <= 'Z' { byte+32 } else { byte };
+            let hits = (m.masks[c] << atom.start) & used;
+            if hits != 0 { top = max(top,sparse_column(m,i,hits,weight(label,i,m.paths),span.first == 0)); }
+        }
+        p += 8;
+    }
+    top
+}
+
+// Extend the paths that end before column i with each character of the
+// atom that occurs there. Return the best score of a complete path.
+inline fn sparse_column(m: Matcher&, i: i64, found: u64, bonus: i64, whole: bool) -> i64 {
+    var top = -1;
+    var hits = found;
+    // Consume high needle indices first so repeated letters cannot
+    // advance more than one position in this column.
+    while hits != 0 {
+        let k = 63-ctz(hits);
+        hits &= hits-1;
+        var cell = Score {};
+        if k == 0 {
+            let extra = if m.prefer_prefix { max(0,(if whole { 16 } else { 14 })-i)/2 } else { 0 };
+            cell = Score { 16+2*bonus+extra,bonus };
+        } else {
+            let prev .= m.sparse[k-1];
+            if prev.best < 0 { continue; }
+            if prev.at == i-1 { cell = consecutive(prev.adjacent,bonus); }
+            let gap = max(0,prev.best-i-1)+16+bonus;
+            if gap >= cell.value { cell = Score { gap,bonus }; }
+        }
+        if k+1 == m.sparse.len { top = cell.value; }
+        else {
+            let slot .= m.sparse[k];
+            slot.at = i;
+            slot.adjacent = cell;
+            slot.best = max(slot.best,cell.value+i);
         }
     }
     top
@@ -566,121 +618,153 @@ inline fn weight(label: const u8[:], at: i64, paths: bool) -> i64 {
     return ascii_weights[base/2+8*ascii_classes[base+left]+ascii_classes[base+label[at]]];
 }
 
-inline fn plain_chunk(bytes: u64, single_line: bool) -> bool {
-    (bytes & 0x8080808080808080) == 0 && (single_line || lanes::zero(bytes ^ 0x0d0d0d0d0d0d0d0d) == 0)
+// The next eight bytes of a label. Zeros follow its end.
+inline fn word_at(label: const u8[:], at: i64) -> u64 {
+    let left = label.len-at;
+    if left >= 8 { return binary::u64le(label,at); }
+    if label.len >= 8 { return binary::u64le(label,label.len-8) >> (64-8*left); }
+    var word: u64 = 0;
+    for byte,i in label[at..] { word |= (byte as u64) << (8*i); }
+    word
 }
 
-fn ascii_single(m: Matcher&, label: const u8[:], c: i64, fold: bool, single_line: bool) -> i64 {
-    if c > 127 { return if plain_suffix(label,0,single_line) { -1 } else { -2 }; }
-    let threshold = if m.paths { 8 } else { 10 };
-    let needle = (c as u64)*0x0101010101010101;
-    // OR with 0x20 has exactly two ASCII preimages for a lowercase
-    // letter. Leave digits, delimiters and punctuation unchanged.
-    let flag: u8 = if fold && c >= 'a' && c <= 'z' { 0x20 } else { 0 };
-    let case_flag = (flag as u64)*0x0101010101010101;
+// True if each byte is one grapheme.
+fn plain(label: const u8[:], single_line: bool) -> bool {
     var p = 0;
-    var best = -1;
-    while p+8 <= label.len {
-        let bytes = binary::u64le(label,p);
-        if !plain_chunk(bytes,single_line) { return -2; }
-        var hits = lanes::zero((bytes | case_flag)^needle);
-        while hits != 0 && best < threshold {
-            let at = p+ctz(hits)/8;
-            best = max(best,weight(label,at,m.paths));
-            hits &= hits-1;
-        }
-        p += 8;
-        if best >= threshold {
-            if !plain_suffix(label,p,single_line) { return -2; }
-            p = label.len;
-        }
-    }
     while p < label.len {
-        let b = label[p];
-        if b >= 128 || (!single_line && b == '\r') { return -2; }
-        if (b | flag) == c && best < threshold {
-            best = max(best,weight(label,p,m.paths));
-        }
-        p++;
-    }
-    m.length = label.len;
-    if best < 0 { return -1; }
-    16+2*best+prefix_bonus(0,m.prefer_prefix && label.len == 1)
-}
-
-// Once a prefix has reached the maximum score the suffix can only
-// affect the choice of Unicode matcher and the label's grapheme count.
-fn plain_suffix(label: const u8[:], start: i64, single_line: bool = false) -> bool {
-    var p = start;
-    while p+8 <= label.len {
-        let bytes = binary::u64le(label,p);
-        if !plain_chunk(bytes,single_line) { return false; }
+        let word = word_at(label,p);
+        if (word & 0x8080808080808080) != 0 { return false; }
+        if !single_line && lanes::zero(word ^ 0x0d0d0d0d0d0d0d0d) != 0 { return false; }
         p += 8;
-    }
-    while p < label.len {
-        if label[p] >= 128 || (!single_line && label[p] == '\r') { return false; }
-        p++;
     }
     true
 }
 
-// Most paths are ASCII and a single fuzzy atom rejects most candidates.
-// Find the earliest usable first character and latest usable last one
-// before allocating matrix rows. Any non-ASCII byte defers to the Unicode
-// grapheme path. Only materialize the candidate span needed for scoring.
-fn ascii_score(m: Matcher&, label: const u8[:], fold: bool, single_line: bool) -> i64 {
-    let needle = m.needle[..];
-    if needle.len > label.len { return -1; }
-    if needle.len == 1 { return ascii_single(m,label,needle[0],fold,single_line); }
-    var first = -1;
-    var past = 0;
-    var earliest_end = 0;
-    var at = 0;
+// The place where the letters of an atom follow each other the
+// earliest, and the end of the last occurrence of its last letter.
+struct Span { first: i64 = -1, matched: i64 = -1, past: i64 = -1 }
+
+fn locate(label: const u8[:], letters: const Letter[:]) -> Span {
+    var span = Span {};
+    var n = 0;
+    var p = 0;
+    while p < label.len {
+        let word = word_at(label,p);
+        // The bytes of the label behind the last match.
+        var free = if label.len-p < 8 { ~(0 as u64) >> (64-8*(label.len-p)) } else { ~(0 as u64) };
+        while n < letters.len {
+            let hits = find(word,letters[n]) & free;
+            if hits == 0 { break; }
+            let at = p+ctz(hits)/8;
+            if n == 0 { span.first = at; }
+            n += 1;
+            if n == letters.len { span.matched = at+1; span.past = at+1; }
+            free &= ~(hits^(hits-1));
+        }
+        if n == letters.len {
+            let hits = find(word,letters[n-1]) & free;
+            if hits != 0 { span.past = p+8-clz(hits)/8; }
+        }
+        p += 8;
+    }
+    span
+}
+
+// The end of the row at `at` in lines of labels. False if the longest
+// atom cannot match it, which most rows show without being scored.
+fn next_row(m: const Matcher&, rows: const u8[:], at: i64) -> i64, bool {
+    let letters = if m.lead < 0 { m.letters[..0] } else { m.letters[m.atoms[m.lead].start..m.atoms[m.lead].end] };
+    var n = 0;
+    var seen: u64 = 0;
+    var p = at;
+    while p < rows.len {
+        let word = word_at(rows,p);
+        let breaks = lanes::zero(word ^ 0x0a0a0a0a0a0a0a0a);
+        // The bytes before the line break and behind the last match.
+        var free = ~breaks & (breaks-1);
+        seen |= word & free;
+        while n < letters.len {
+            let hits = find(word,letters[n]) & free;
+            if hits == 0 { break; }
+            n += 1;
+            free &= ~(hits^(hits-1));
+        }
+        if breaks != 0 { p += ctz(breaks)/8; break; }
+        p += 8;
+    }
+    return min(p,rows.len), n == letters.len || (seen & 0x8080808080808080) != 0;
+}
+
+fn ascii_single(m: const Matcher&, label: const u8[:], letter: Letter) -> i64 {
+    let threshold = if m.paths { 8 } else { 10 };
     var best = -1;
-    for byte,i in label {
-        if byte >= 128 || (!single_line && byte == '\r') { return -2; }
-        let c = if fold && byte >= 'A' && byte <= 'Z' { byte+32 } else { byte };
-        if at < needle.len {
-            if c != needle[at] { continue; }
-            if at == 0 { first = i; }
-            at += 1;
-            if at == needle.len {
-                past = i+1;
-                earliest_end = past;
-                if past-first == needle.len {
-                    best = weight(label,first,m.paths);
-                    // A contiguous match at the strongest boundary attains
-                    // the upper bound on every subsequent transition.
-                    if best == (if m.paths { 9 } else { 10 }) && (!m.prefer_prefix || first == 0) {
-                        if !plain_suffix(label,past,single_line) { return -2; }
-                        m.length = label.len;
-                        return needle.len*(16+best)+best+prefix_bonus(first,m.prefer_prefix);
-                    }
-                }
-            }
-        } else if c == needle[needle.len-1] { past = i + 1; }
+    var p = 0;
+    while p < label.len && best < threshold {
+        var hits = find(word_at(label,p),letter);
+        while hits != 0 && best < threshold {
+            let at = p+ctz(hits)/8;
+            if at >= label.len { break; }
+            best = max(best,weight(label,at,m.paths));
+            hits &= hits-1;
+        }
+        p += 8;
     }
-    m.length = label.len;
-    if at != needle.len { return -1; }
-    if past-first == needle.len {
-        var cell = Score { 16+2*best,best };
-        for i in first+1..past { cell = consecutive(cell,weight(label,i,m.paths)); }
-        return cell.value+prefix_bonus(first,m.prefer_prefix);
+    if best < 0 { return -1; }
+    16+2*best+prefix_bonus(0,m.prefer_prefix && label.len == 1)
+}
+
+// The score of a fuzzy atom in a plain label. Only the span that the
+// match can use is ever laid out.
+fn ascii_atom(m: Matcher&, label: const u8[:], atom: Atom) -> i64 {
+    let size = atom.end-atom.start;
+    if size == 1 { return ascii_single(m,label,m.letters[atom.start]); }
+    let span = locate(label,m.letters[atom.start..atom.end]);
+    if span.matched < 0 { return -1; }
+    if span.matched-span.first == size {
+        // A contiguous match at the strongest boundary attains the
+        // upper bound on every subsequent transition.
+        let best = weight(label,span.first,m.paths);
+        if best == (if m.paths { 9 } else { 10 }) && (!m.prefer_prefix || span.first == 0) {
+            return size*(16+best)+best+prefix_bonus(span.first,m.prefer_prefix);
+        }
+        if span.past == span.matched {
+            var cell = Score { 16+2*best,best };
+            for i in span.first+1..span.past { cell = consecutive(cell,weight(label,i,m.paths)); }
+            return cell.value+prefix_bonus(span.first,m.prefer_prefix);
+        }
     }
-    let linear = !fits_matrix(past-first,needle.len,true);
-    if !linear && needle.len <= 64 {
-        return sparse_ascii(m,label,fold,first,past);
-    }
-    if linear { past = earliest_end; }
+    let linear = !fits_matrix(span.past-span.first,size,true);
+    if !linear && atom.end <= 64 { return sparse_ascii(m,label,atom,span); }
+    let past = if linear { span.matched } else { span.past };
     m.bonus.clear();
     m.normalized.clear();
-    for i in first..past {
+    for i in span.first..past {
         let byte = label[i];
         m.bonus.push(weight(label,i,m.paths));
-        m.normalized.push(if fold && byte >= 'A' && byte <= 'Z' { byte+32 } else { byte });
+        m.normalized.push(if atom.fold && byte >= 'A' && byte <= 'Z' { byte+32 } else { byte });
     }
-    if linear { return greedy(m.normalized,m.bonus,needle,past-first,false,m.positions,m.prefer_prefix,first); }
-    return optimal(m.normalized,m.bonus,needle,m.row,false,m.parents,m.positions,m.paths,m.prefer_prefix,first);
+    let needle = m.needle[atom.start..atom.end];
+    if linear { return greedy(m.normalized,m.bonus,needle,past-span.first,false,m.positions,m.prefer_prefix,span.first); }
+    return optimal(m.normalized,m.bonus,needle,m.row,false,m.parents,m.positions,m.paths,m.prefer_prefix,span.first);
+}
+
+// Most paths are ASCII and lack a letter of some atom. Return -2 if the
+// label needs the grapheme path: it is not plain, or it has the letters
+// of an atom that is not fuzzy.
+fn ascii_score(m: Matcher&, label: const u8[:], single_line: bool) -> i64 {
+    if !plain(label,single_line) { return -2; }
+    m.length = label.len;
+    var total = 0;
+    var unsure = false;
+    for atom in m.atoms {
+        if atom.kind == Kind.Fuzzy {
+            let value = ascii_atom(m,label,atom);
+            if value < 0 { return -1; }
+            total += value;
+        } else if locate(label,m.letters[atom.start..atom.end]).matched >= 0 { unsure = true; }
+        else if !atom.invert { return -1; }
+    }
+    if unsure { -2 } else { total }
 }
 
 // The completion menu constructs Utf32Str directly. If all graphemes
@@ -706,16 +790,17 @@ fn byte_score(m: Matcher&, label: const u8[:], trace: bool) -> i64 {
 fn score(m: Matcher&, label: const u8[:], trace: bool = false, single_line: bool = false) -> i64 {
     if trace { m.positions.clear(); }
     if m.atoms.len == 0 { return 0; }
+    if !trace {
+        let value = ascii_score(m,label,single_line);
+        if value != -2 { return value; }
+    }
     // Utf32Str::new falls back to ASCII when every grapheme starts
     // with an ASCII scalar. Utf32String retains the original pattern
     // type, so e + a combining mark is still a Unicode needle.
     var ascii_bases = true;
-    let single = !trace && m.atoms.len == 1 && m.atoms[0].kind == Kind.Fuzzy && !m.atoms[0].invert;
-    if single {
-        let value = ascii_score(m,label,m.atoms[0].fold,single_line);
-        if value != -2 { return if m.atoms[0].unicode { -1 } else { value }; }
-        ascii_bases = prepare_one(m,label,m.atoms[0]);
-    } else {
+    let single = !trace && m.atoms.len == 1 && m.atoms[0].kind == Kind.Fuzzy;
+    if single { ascii_bases = prepare_one(m,label,m.atoms[0]); }
+    else {
         prepare(m,label,trace);
         if m.chars.len != label.len {
             for c in m.chars { if c >= 128 { ascii_bases = false; break; } }

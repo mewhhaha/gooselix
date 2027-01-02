@@ -13,6 +13,7 @@ import view.encoding;
 import term.commands.global_search.file;
 import term.commands.global_search.worker;
 import term.ui.picker.handlers;
+import term.ui.picker_match;
 
 var scan = WorkspaceScan {};
 // The editor searches alone for this long. Most searches end before.

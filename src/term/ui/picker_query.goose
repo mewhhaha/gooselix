@@ -299,7 +299,7 @@ fn column_pass(title: const u8[:], choices: const u8[:], patterns: const Columns
             for field,i in fields {
                 let end = column_end(choices[..m.end],pos,i == fields.len-1);
                 if !s.scored[i] && (field != NAME || !dynamic_name(title)) {
-                    if fuzzy::plain_suffix(choices[..end],pos,true) { m.length += end-pos; }
+                    if fuzzy::plain(choices[pos..end], true) { m.length += end-pos; }
                     else {
                         while pos < end {
                             m.length += 1;

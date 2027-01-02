@@ -143,9 +143,8 @@ fn score_rows(matcher: fuzzy::Matcher&, choices: const u8[:], at: i64, row: i64,
     var start = at;
     var idx = row;
     while start < choices.len {
-        var end = start;
-        while end < choices.len && choices[end] != '\n' { end += 1; }
-        let score = fuzzy::score(matcher,choices[start..end]);
+        let end,possible = fuzzy::next_row(matcher,choices,start);
+        let score = if possible { fuzzy::score(matcher,choices[start..end],false,true) } else { -1 };
         if score >= 0 {
             matches.push(Match { idx:idx,start:start,end:end,score:score,length:matcher.length });
         }
@@ -268,7 +267,7 @@ fn narrow_rows(rows: RankedRows&, matcher: fuzzy::Matcher&, choices: const u8[:]
                deadline_ns: i64) -> bool {
     while rows.rescore < rows.matches.len {
         var hit = rows.matches[rows.rescore];
-        hit.score = fuzzy::score(matcher,choices[hit.start..hit.end]);
+        hit.score = fuzzy::score(matcher,choices[hit.start..hit.end],false,true);
         if hit.score >= 0 {
             rows.matches[rows.kept] = hit;
             rows.kept += 1;
