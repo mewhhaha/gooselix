@@ -7,6 +7,7 @@ import core.search.workspace;
 import core.editor_config;
 import loader.ignore;
 import loader.glob;
+import stdx.cpu;
 import stdx.path;
 import term.commands.global_search;
 import view.document;
@@ -301,7 +302,97 @@ fn check_open_buffers() {
     editor::release_text(e.docs[1]);
 }
 
+fn tree_name(out: u8[>..]&, folder: i64, file: i64) {
+    out.clear();
+    format(out,"d",folder%7,"/e",folder,"/file",file,".txt");
+}
+
+fn make_tree(root: const u8[:], seed: rng&) {
+    let parts = ["hit","\n","\n","\r\n"," ","x","🌱","HIT","other words\n","hi","\xff","t\n"];
+    var text: u8[>..] = [];
+    var name: u8[>..] = [];
+    var path: u8[>..] = [];
+    for folder in 40 {
+        path.clear();
+        format(path,root,"/d",folder%7,"/e",folder);
+        assert(path::mkdir_all(path));
+        for file in 25 {
+            text.clear();
+            for _ in rand_int(seed,40) { text.append(parts[rand_int(seed,parts.len)]); }
+            // Some files are binary, some fill more than a packet with
+            // rows, and some have more than one block.
+            if rand_int(seed,40) == 0 { text.push(0); }
+            if rand_int(seed,200) == 0 { for _ in 20000 { text.append("hit\nx\n"); } }
+            tree_name(name,folder,file);
+            path.clear();
+            format(path,root,"/",name);
+            assert(write_file(path,text));
+        }
+    }
+}
+
+// What a search finds does not depend on who does it.
+fn check_leader(root: const u8[:]) {
+    var seed = rng { s:61283 };
+    make_tree(root,seed);
+    var config = editor::Config {};
+    var history = hx::History {};
+    var registers = reg::Registers {};
+    var e = editor::Editor { config:config,history:history,registers:registers, .. };
+    assert(path::canonicalize(root,e.picker_root));
+    e.picker.append("global_search");
+    var name: u8[>..] = [];
+    for id in 3 {
+        tree_name(name,rand_int(seed,40),rand_int(seed,25));
+        var file: u8[>..] = [];
+        path::join(e.picker_root,name,file);
+        e.docs.push(editor::Document { path:file,revision:1, .. });
+    }
+    e.doc = 0;
+    hx::live.bytes.clear();
+    hx::live.bytes.append("open hit\n");
+    for id in 1..3 { editor::store_text(e.docs[..],id,"x\nhit hit\n🌱\n"); }
+    var choices: u8[>..] = [];
+    var data: u8[>..] = [];
+    var targets: editor::Choice[>..] = [];
+    for pattern in ["hit","^hit$","hit\\nx","(?i)hit","x|🌱","absent","."] {
+        for helped in [false,true] {
+            e.choices.clear();
+            e.targets.clear();
+            e.choice_data.clear();
+            e.picker_pattern.clear();
+            e.picker_pattern.append(pattern);
+            editor::scan_alone = !helped;
+            assert(editor::start_scan(e));
+            editor::scan_started = 0;
+            var led = false;
+            while editor::scan_files(e,clock_ns()+1000000) { led = led || editor::leader.fd >= 0; }
+            assert(led == (helped && cpu::parallelism() > 1));
+            if !helped {
+                choices = e.choices.copy();
+                data = e.choice_data.copy();
+                targets = e.targets.copy();
+            }
+        }
+        assert(e.choices == choices && e.choice_data == data && e.targets.len == targets.len);
+        assert((choices.len == 0) == (pattern == "absent"));
+        for target,i in targets {
+            let other = e.targets[i];
+            assert(target.a == other.a && target.b == other.b && target.doc == other.doc);
+            assert(target.row == other.row && target.last_row == other.last_row);
+        }
+        // A query that replaces this one stops the leader at any point.
+        assert(editor::start_scan(e));
+        editor::scan_started = 0;
+        for _ in rand_int(seed,8) { let _ = editor::scan_files(e,clock_ns()+500000); }
+        editor::cancel_scan();
+        assert(editor::leader.fd < 0);
+    }
+    for id in 1..3 { editor::release_text(e.docs[id]); }
+}
+
 fn main() {
+    if arg_count() > 1 { check_leader(args()[1]); print("parallel searches passed"); return; }
     check_resume();
     check_long_lines();
     check_stream();

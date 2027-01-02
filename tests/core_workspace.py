@@ -12,6 +12,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+ACCESS = ["--allow-files", "/", "--allow-env", "*", "--"]
 EXPECTED = {
     "limits": "492d1d72b51979cbbca86f7c1b6c48dc818c8adc4d79fc71abaf13bc9d0b4592",
     "repeated_classes": "c98837dbf613be5d3144c70bd195658c202a6b880a50a8f6cb6e8c4ff51106bb",
@@ -765,7 +766,7 @@ def batch(name, source, reference, tmp):
     raw = b"\0".join(case.encode() for case in cases) + b"\0"
     binary = "test_core_parity" if name == "multi" else "test_core_workspace"
     actual = subprocess.check_output(
-        [ROOT / "build" / binary, "--allow-files", "/", "--allow-env", "*", "--"],
+        [ROOT / "build" / binary, *ACCESS],
         input=raw,
         cwd=tmp,
     )
@@ -842,6 +843,10 @@ def main():
             ("language", languages()),
         ]:
             batch(name, source, reference, tmp)
+        # A search by several processes finds what a single one finds.
+        subprocess.run(
+            [ROOT / "build/test_core_workspace", *ACCESS, tmp / "tree"], check=True
+        )
 
 
 if __name__ == "__main__":
