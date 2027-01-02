@@ -62,7 +62,7 @@ fn append_capture(out: Capture[>..]&, name: const u8[:], start: i64, end: i64,
 }
 
 fn captures_of(source: const Source&, kind: Kind, first: i64, past: i64, out: Capture[>..]&, newline: i64 = -1) -> bool {
-    request(source,Ask.Captures { kind: kind, first: first, past: past }) && read_captures(source,kind,out,newline)
+    request(source, Ask.Captures { kind: kind, first: first, past: past }) && read_captures(source, kind, out, newline)
 }
 
 // Read the captures in the latest reply.
@@ -73,7 +73,7 @@ fn read_captures(source: const Source&, kind: Kind, out: Capture[>..]&, newline:
     var raw: RawCapture[>..] = [];
     var groups: Group[>..] = [];
     var order: i64[>..] = [];
-    if !matches(source.text,names,patterns,raw,groups,order,kind,base,newline-base) { return false; }
+    if !matches(source.text, names, patterns, raw, groups, order, kind, base, newline-base) { return false; }
     // A caller can accumulate several layers in one array. Keep all
     // earlier layers intact when a new one exceeds the reserve.
     let saved = out.len;
@@ -90,8 +90,8 @@ fn read_captures(source: const Source&, kind: Kind, out: Capture[>..]&, newline:
         for j in begin..end {
             let c = raw[j];
             if out.len >= limit { out.pop_n(out.len-saved); return false; }
-            append_capture(out,names[c.id],base+c.start,base+c.end,n,group.pattern,pattern,
-                           c.child_first,c.child_end,c.subtree,c.parent_start,c.parent_subtree);
+            append_capture(out, names[c.id], base+c.start, base+c.end, n, group.pattern, pattern,
+                           c.child_first, c.child_end, c.subtree, c.parent_start, c.parent_subtree);
         }
     }
     true
@@ -100,5 +100,5 @@ fn read_captures(source: const Source&, kind: Kind, out: Capture[>..]&, newline:
 fn query(language: const u8[:], text: const u8[:], kind: Kind, first: i64, past: i64,
          out: Capture[>..]&, revision: i64 = -1) -> bool {
     let source = Source { language: syntax::language_id(language), text: text, revision: revision, .. };
-    captures_of(source,kind,first,past,out)
+    captures_of(source, kind, first, past, out)
 }

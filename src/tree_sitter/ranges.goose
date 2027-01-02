@@ -33,7 +33,7 @@ fn ranges_intersect(ranges: const Range[:], first: i64, start: u32, end: u32) ->
 fn next_boundary(ranges: const Range[:], index: i64, inside: bool) -> Length {
     if index >= ranges.len { return max_length(); }
     let range .= ranges[index];
-    if inside { length_at(range.end_byte,range.end) } else { length_at(range.start_byte,range.start) }
+    if inside { length_at(range.end_byte, range.end) } else { length_at(range.start_byte, range.start) }
 }
 
 // Append the text that only one of the two lists covers.
@@ -44,10 +44,10 @@ fn range_differences(old: const Range[:], fresh: const Range[:], differences: Ra
     var in_old = false;
     var in_new = false;
     while old_index < old.len || new_index < fresh.len {
-        let next_old = next_boundary(old,old_index,in_old);
-        let next_new = next_boundary(fresh,new_index,in_new);
+        let next_old = next_boundary(old, old_index, in_old);
+        let next_new = next_boundary(fresh, new_index, in_new);
         let next = if next_new.bytes <= next_old.bytes { next_new } else { next_old };
-        if in_old != in_new { add_range(differences,at,next); }
+        if in_old != in_new { add_range(differences, at, next); }
         if next_old.bytes == next.bytes {
             if in_old { old_index += 1; }
             in_old = !in_old;

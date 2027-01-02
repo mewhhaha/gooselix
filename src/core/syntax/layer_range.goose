@@ -22,9 +22,9 @@ fn layer_for_range(layers: const ts::Layer[:], spans: const ts::Span[:],
                    start: i64, end: i64) -> i64 {
     if layers.len == 0 { return -1; }
     var selected = 0;
-    for layer,i in layers {
-        if layer.parent != selected || !layer_contains(layer,spans,start) { continue; }
-        if start == end || layer_contains(layer,spans,end) { selected = i; }
+    for layer, i in layers {
+        if layer.parent != selected || !layer_contains(layer, spans, start) { continue; }
+        if start == end || layer_contains(layer, spans, end) { selected = i; }
     }
     return selected;
 }

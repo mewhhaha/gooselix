@@ -162,7 +162,7 @@ fn lookup(lang: const Language&, state: i64, symbol: i64) -> i64 {
     let slot = (state*37+symbol) & (RECENT-1);
     let known = recent[slot];
     if known >> 16 == key { return (known & 0xffff) as i64; }
-    let value = search(lang,state,symbol);
+    let value = search(lang, state, symbol);
     if lang.serial > 0 && lang.serial < 1 << 16 { recent[slot] = key << 16 | (value as! u64); }
     value
 }
@@ -188,29 +188,29 @@ fn search(lang: const Language&, state: i64, symbol: i64) -> i64 {
 // The place of an entry in parse_actions. Its actions follow it. The first
 // entry has none.
 inline fn table_entry(lang: const Language&, state: i64, symbol: i64) -> i64 {
-    if symbol >= ERROR_REPEAT { 0 } else { lookup(lang,state,symbol) }
+    if symbol >= ERROR_REPEAT { 0 } else { lookup(lang, state, symbol) }
 }
 inline fn action_count(lang: const Language&, entry: i64) -> i64 { entry_count(lang.parse_actions[entry]) }
 
 // Whether to join two parts of a repetition before going on with the next.
 fn repeats(lang: const Language&, entry: i64) -> bool {
-    if action_count(lang,entry) != 2 || action_type(lang.parse_actions[entry+1]) != REDUCE { return false; }
+    if action_count(lang, entry) != 2 || action_type(lang.parse_actions[entry+1]) != REDUCE { return false; }
     let other = lang.parse_actions[entry+2];
     action_type(other) == SHIFT && shift_repetition(other)
 }
 
-fn has_actions(lang: const Language&, state: i64, symbol: i64) -> bool { lookup(lang,state,symbol) != 0 }
+fn has_actions(lang: const Language&, state: i64, symbol: i64) -> bool { lookup(lang, state, symbol) != 0 }
 
 fn has_reduce_action(lang: const Language&, state: i64, symbol: i64) -> bool {
-    let entry = table_entry(lang,state,symbol);
-    action_count(lang,entry) > 0 && action_type(lang.parse_actions[entry+1]) == REDUCE
+    let entry = table_entry(lang, state, symbol);
+    action_count(lang, entry) > 0 && action_type(lang.parse_actions[entry+1]) == REDUCE
 }
 
 fn next_state(lang: const Language&, state: i64, symbol: i64) -> i64 {
     if symbol >= ERROR_REPEAT { return 0; }
-    if symbol >= lang.token_count { return lookup(lang,state,symbol); }
-    let entry = table_entry(lang,state,symbol);
-    let count = action_count(lang,entry);
+    if symbol >= lang.token_count { return lookup(lang, state, symbol); }
+    let entry = table_entry(lang, state, symbol);
+    let count = action_count(lang, entry);
     if count == 0 { return 0; }
     let action = lang.parse_actions[entry+count];
     if action_type(action) != SHIFT { return 0; }
@@ -267,17 +267,17 @@ fn symbol_name(lang: const Language&, symbol: i64) -> const u8[:] {
     if symbol == ERROR { return "ERROR"; }
     if symbol == ERROR_REPEAT { return "_ERROR"; }
     if symbol >= total_symbol_count(lang) { return ""; }
-    name_at(lang.symbol_name_at,lang.symbol_names,symbol)
+    name_at(lang.symbol_name_at, lang.symbol_names, symbol)
 }
 
 // strncmp compares only `name.len` bytes with "ERROR", so any prefix of it
 // names the error symbol. Queries rely on neither, but it is what C does.
 fn symbol_for_name(lang: const Language&, name: const u8[:], is_named: bool) -> i64 {
-    if is_named && starts_with("ERROR",name) { return ERROR; }
+    if is_named && starts_with("ERROR", name) { return ERROR; }
     for i in total_symbol_count(lang) {
         let flags = lang.symbol_metadata[i];
         if flags & (VISIBLE|SUPERTYPE) == 0 || (flags & NAMED != 0) != is_named { continue; }
-        if name_at(lang.symbol_name_at,lang.symbol_names,i) == name { return lang.public_symbol_map[i]; }
+        if name_at(lang.symbol_name_at, lang.symbol_names, i) == name { return lang.public_symbol_map[i]; }
     }
     0
 }
@@ -288,7 +288,7 @@ fn supertypes(lang: const Language&) -> const u16[:] {
 }
 
 fn subtypes(lang: const Language&, supertype: i64) -> const u16[:] {
-    if lang.abi_version < 15 || symbol_metadata(lang,supertype) & SUPERTYPE == 0 ||
+    if lang.abi_version < 15 || symbol_metadata(lang, supertype) & SUPERTYPE == 0 ||
        supertype >= lang.supertype_map_slices.len { return lang.supertype_map_entries[..0]; }
     let slice: i64 = lang.supertype_map_slices[supertype];
     let at = slice & 0xffff;
@@ -299,13 +299,13 @@ fn subtypes(lang: const Language&, supertype: i64) -> const u16[:] {
 
 fn field_name_for_id(lang: const Language&, id: i64) -> const u8[:] {
     if lang.field_count == 0 || id > lang.field_count { return ""; }
-    name_at(lang.field_name_at,lang.field_names,id)
+    name_at(lang.field_name_at, lang.field_names, id)
 }
 
 // Field names are sorted. C gives up only where strncmp returns exactly
 // -1, which merely saves time. An absent name has no match either way.
 fn field_id_for_name(lang: const Language&, name: const u8[:]) -> i64 {
-    for i in 1..lang.field_count+1 { if field_name_for_id(lang,i) == name { return i; } }
+    for i in 1..lang.field_count+1 { if field_name_for_id(lang, i) == name { return i; } }
     0
 }
 
@@ -421,7 +421,7 @@ var last_serial = 0;
 fn renew(lang: Language&) { last_serial += 1; lang.serial = last_serial; }
 
 fn put_array<T>(out: u8[>..]&, items: const T[:]) {
-    put(out,items.len as u64);
+    put(out, items.len as u64);
     out.append(bytes_of(items));
     align(out);
 }
@@ -456,11 +456,11 @@ fn sections<F>(lang: Language&) {
 
 fn encode(lang: Language&, out: u8[>..]&) {
     out.append(MAGIC);
-    put(out,VERSION);
+    put(out, VERSION);
     let digest = out.len;
-    put(out,0);
-    scalars(lang) { value => put(out,value as! u64) };
-    sections(lang) { table => put_array(out,table[..]) };
+    put(out, 0);
+    scalars(lang) { value => put(out, value as! u64) };
+    sections(lang) { table => put_array(out, table[..]) };
     let value = hash(out[HEADER..]);
     for i in 8 { out[digest+i] = (value >> (i*8)) as! u8; }
 }
@@ -469,63 +469,63 @@ struct Reader { at: i64 = 0, ok: bool = true }
 
 // The bytes of a section, or none after a damaged length.
 fn take(r: Reader&, data: const u8[:], width: i64) -> const u8[:] {
-    let count = take_word(r,data);
+    let count = take_word(r, data);
     if count > (data.len-r.at) as! u64 / width as u64 { r.ok = false; return data[..0]; }
     let at = r.at;
     let size = count as i64*width;
-    r.at = min(data.len,at+(size+7)/8*8);
+    r.at = min(data.len, at+(size+7)/8*8);
     data[at..at+size]
 }
 
 fn take_word(r: Reader&, data: const u8[:]) -> u64 {
     if data.len-r.at < 8 { r.ok = false; return 0; }
     r.at += 8;
-    binary::u64le(data,r.at-8)
+    binary::u64le(data, r.at-8)
 }
 
 fn read(r: Reader&, data: const u8[:], out: u8[>..]&) {
     out.clear();
-    out.append(take(r,data,1));
+    out.append(take(r, data, 1));
 }
 fn read(r: Reader&, data: const u8[:], out: u16[>..]&) {
-    let src = take(r,data,2);
+    let src = take(r, data, 2);
     out.clear();
-    out.resize(src.len/2,0);
+    out.resize(src.len/2, 0);
     let words = src.len/8;
     for i in words {
-        let word = binary::u64le(src,i*8);
+        let word = binary::u64le(src, i*8);
         let cells = out[i*4..i*4+4];
         cells[0] = word as! u16;
         cells[1] = (word >> 16) as! u16;
         cells[2] = (word >> 32) as! u16;
         cells[3] = (word >> 48) as! u16;
     }
-    for i in words*4..out.len { out[i] = binary::u16le(src,i*2); }
+    for i in words*4..out.len { out[i] = binary::u16le(src, i*2); }
 }
 fn read(r: Reader&, data: const u8[:], out: u32[>..]&) {
-    let src = take(r,data,4);
+    let src = take(r, data, 4);
     out.clear();
-    out.resize(src.len/4,0);
-    for i in out.len { out[i] = binary::u32le(src,i*4); }
+    out.resize(src.len/4, 0);
+    for i in out.len { out[i] = binary::u32le(src, i*4); }
 }
 fn read(r: Reader&, data: const u8[:], out: u64[>..]&) {
-    let src = take(r,data,8);
+    let src = take(r, data, 8);
     out.clear();
-    out.resize(src.len/8,0);
-    for i in out.len { out[i] = binary::u64le(src,i*8); }
+    out.resize(src.len/8, 0);
+    for i in out.len { out[i] = binary::u64le(src, i*8); }
 }
 
 fn read(r: Reader&, data: const u8[:], out: i64[>..]&) {
-    let src = take(r,data,8);
+    let src = take(r, data, 8);
     out.clear();
-    for i in src.len/8 { out.push(binary::u64le(src,i*8) as! i64); }
+    for i in src.len/8 { out.push(binary::u64le(src, i*8) as! i64); }
 }
 fn read(r: Reader&, data: const u8[:], out: code::Instruction[>..]&) {
-    let src = take(r,data,16);
+    let src = take(r, data, 16);
     out.clear();
     for i in src.len/16 {
-        let low = binary::u64le(src,i*16);
-        let high = binary::u64le(src,i*16+8);
+        let low = binary::u64le(src, i*16);
+        let high = binary::u64le(src, i*16+8);
         out.push(code::Instruction {
             op: low as! u8, size: (low >> 8) as! u8, a: (low >> 16) as! u16, b: (low >> 32) as! u16, c: (low >> 48) as! u16,
             imm: high as! i32, target: (high >> 32) as! i32,
@@ -535,18 +535,18 @@ fn read(r: Reader&, data: const u8[:], out: code::Instruction[>..]&) {
 
 // False leaves `lang` unusable. Load it again before anything else.
 fn decode(lang: Language&, data: const u8[:]) -> bool {
-    if data.len < HEADER || !starts_with(data,MAGIC) || binary::u64le(data,8) != VERSION ||
-       binary::u64le(data,16) != hash(data[HEADER..]) { return false; }
+    if data.len < HEADER || !starts_with(data, MAGIC) || binary::u64le(data, 8) != VERSION ||
+       binary::u64le(data, 16) != hash(data[HEADER..]) { return false; }
     renew(lang);
     var r = Reader { at: HEADER, .. };
-    scalars(lang) { value => { value = take_word(r,data) as! i64; } };
-    sections(lang) { table => read(r,data,table) };
+    scalars(lang) { value => { value = take_word(r, data) as! i64; } };
+    sections(lang) { table => read(r, data, table) };
     r.ok && r.at == data.len && valid(lang)
 }
 
 fn load(lang: Language&, file: const u8[:]) -> bool {
     var data: u8[>..] = [];
-    path::load(file,data) && decode(lang,data)
+    path::load(file, data) && decode(lang, data)
 }
 
 // ---- validation ----------------------------------------------------------
@@ -589,8 +589,8 @@ fn valid_name_table(at: const u32[:], names: const u8[:], count: i64) -> bool {
 }
 
 fn valid_names(lang: const Language&) -> bool {
-    valid_name_table(lang.symbol_name_at,lang.symbol_names,total_symbol_count(lang)) &&
-        (lang.field_count == 0 || valid_name_table(lang.field_name_at,lang.field_names,lang.field_count+1))
+    valid_name_table(lang.symbol_name_at, lang.symbol_names, total_symbol_count(lang)) &&
+        (lang.field_count == 0 || valid_name_table(lang.field_name_at, lang.field_names, lang.field_count+1))
 }
 
 // Entries and their actions alternate, so a single walk checks them all.
@@ -599,13 +599,13 @@ var action_heads: bool[>..] = [];
 
 fn valid_actions(lang: const Language&) -> bool {
     action_heads.clear();
-    action_heads.resize(lang.parse_actions.len,false);
+    action_heads.resize(lang.parse_actions.len, false);
     var at = 0;
     while at < lang.parse_actions.len {
         action_heads[at] = true;
         let past = at+1+entry_count(lang.parse_actions[at]);
         if past > lang.parse_actions.len { return false; }
-        for action in lang.parse_actions[at+1..past] { if !valid_action(lang,action) { return false; } }
+        for action in lang.parse_actions[at+1..past] { if !valid_action(lang, action) { return false; } }
         at = past;
     }
     at > 0 && entry_count(lang.parse_actions[0]) == 0 && !entry_reusable(lang.parse_actions[0])
@@ -634,10 +634,10 @@ fn valid_parse_table(lang: const Language&) -> bool {
     var at = 0;
     for _ in lang.large_state_count {
         let row = lang.parse_table[at..at+lang.symbol_count];
-        for value, symbol in row { if value != 0 && !valid_value(lang,symbol,value) { return false; } }
+        for value, symbol in row { if value != 0 && !valid_value(lang, symbol, value) { return false; } }
         at += lang.symbol_count;
     }
-    for start in lang.small_parse_table_map { if !valid_small_state(lang,start) { return false; } }
+    for start in lang.small_parse_table_map { if !valid_small_state(lang, start) { return false; } }
     true
 }
 
@@ -652,7 +652,7 @@ fn valid_small_state(lang: const Language&, start: i64) -> bool {
         at = first+table[at+1];
         if at == first || at > table.len { return false; }
         for symbol in table[first..at] {
-            if symbol >= lang.symbol_count || !valid_value(lang,symbol,value) { return false; }
+            if symbol >= lang.symbol_count || !valid_value(lang, symbol, value) { return false; }
         }
     }
     true
@@ -666,14 +666,14 @@ fn valid_slices(slices: const u32[:], limit: i64) -> bool {
 fn valid_symbols(lang: const Language&) -> bool {
     let symbols = total_symbol_count(lang);
     for entry in lang.field_map_entries { if entry_field(entry) > lang.field_count { return false; } }
-    below(lang.public_symbol_map[..],symbols) &&
+    below(lang.public_symbol_map[..], symbols) &&
         lang.alias_sequences.len == lang.production_id_count*lang.max_alias_sequence_length &&
-        below(lang.alias_sequences[..],symbols) && valid_alias_map(lang) &&
+        below(lang.alias_sequences[..], symbols) && valid_alias_map(lang) &&
         lang.field_map_slices.len == (if lang.field_count > 0 { lang.production_id_count } else { 0 }) &&
-        valid_slices(lang.field_map_slices[..],lang.field_map_entries.len) &&
-        below(lang.primary_state_ids[..],lang.state_count) &&
-        below(lang.supertype_symbols[..],symbols) && below(lang.supertype_map_entries[..],symbols) &&
-        valid_slices(lang.supertype_map_slices[..],lang.supertype_map_entries.len)
+        valid_slices(lang.field_map_slices[..], lang.field_map_entries.len) &&
+        below(lang.primary_state_ids[..], lang.state_count) &&
+        below(lang.supertype_symbols[..], symbols) && below(lang.supertype_map_entries[..], symbols) &&
+        valid_slices(lang.supertype_map_slices[..], lang.supertype_map_entries.len)
 }
 
 fn valid_alias_map(lang: const Language&) -> bool {
@@ -682,7 +682,7 @@ fn valid_alias_map(lang: const Language&) -> bool {
         if lang.alias_map[at] == 0 { return true; }
         if at+2 > lang.alias_map.len { return false; }
         let past = at+2+lang.alias_map[at+1];
-        if past > lang.alias_map.len || !below(lang.alias_map[at+2..past],total_symbol_count(lang)) { return false; }
+        if past > lang.alias_map.len || !below(lang.alias_map[at+2..past], total_symbol_count(lang)) { return false; }
         at = past;
     }
     false
@@ -690,10 +690,10 @@ fn valid_alias_map(lang: const Language&) -> bool {
 
 fn valid_lex_modes(lang: const Language&) -> bool {
     let tokens = lang.external_token_count;
-    if lang.external_symbol_map.len != tokens || !below(lang.external_symbol_map[..],lang.symbol_count) ||
+    if lang.external_symbol_map.len != tokens || !below(lang.external_symbol_map[..], lang.symbol_count) ||
        (tokens > 0 && lang.external_states.len % tokens != 0) { return false; }
     for state in lang.state_count {
-        let mode = lex_mode_for_state(lang,state);
+        let mode = lex_mode_for_state(lang, state);
         // Error recovery reads tokens in state zero, so it needs a lexer.
         if (mode.lex_state >= lang.lex_states && (mode.lex_state != NO_LEX_STATE || state == 0)) ||
            (mode.external_lex_state > 0 && (mode.external_lex_state+1)*tokens > lang.external_states.len) ||
@@ -726,8 +726,8 @@ fn valid_lexer(lang: const Language&) -> bool {
         if first >= past || past > lang.lex_wide_start.len || lang.lex_wide_start[first] != 128 { return false; }
         for i in first+1..past { if lang.lex_wide_start[i] <= lang.lex_wide_start[i-1] { return false; } }
         var most = 0;
-        for class in lang.lex_columns[set*LEX_COLUMNS..(set+1)*LEX_COLUMNS] { most = max(most,class); }
-        for class in lang.lex_wide_class[first..past] { most = max(most,class); }
+        for class in lang.lex_columns[set*LEX_COLUMNS..(set+1)*LEX_COLUMNS] { most = max(most, class); }
+        for class in lang.lex_wide_class[first..past] { most = max(most, class); }
         classes.push(most);
     }
     for start, state in lang.lex_state_at {
@@ -751,15 +751,15 @@ fn valid_lexer(lang: const Language&) -> bool {
 // The machine checks what a scanner does to memory. That it stays in its
 // code, tables and registers is checked here.
 fn valid_scanner(lang: const Language&) -> bool {
-    if !ports::is_valid(lang.scan_port,lang.external_token_count) { return false; }
+    if !ports::is_valid(lang.scan_port, lang.external_token_count) { return false; }
     let code = lang.scan_code[..];
     if lang.scan_entries.len == 0 { return code.len == 0 && lang.scan_functions.len == 0; }
     if lang.scan_entries.len != 5 || code.len == 0 || code.len > code::MAX_CODE || lang.scan_tables.len > code::MAX_TABLES || lang.scan_functions.len > code::MAX_FUNCTIONS ||
        lang.scan_constants.len > code::MAX_CONSTANTS || lang.scan_data.len+lang.external_states.len > code::MAX_DATA { return false; }
     if code::shape(code[code.len-1].op) & code::ENDS == 0 { return false; }
-    for &i in code { if !valid_instruction(lang,i) { return false; } }
+    for &i in code { if !valid_instruction(lang, i) { return false; } }
     for entry in lang.scan_functions { if entry < NATIVE_ENTRY && entry >= code.len { return false; } }
-    below(lang.scan_tables[..],code.len) && below(lang.scan_entries[..],code.len)
+    below(lang.scan_tables[..], code.len) && below(lang.scan_entries[..], code.len)
 }
 
 fn is_register(number: i32) -> bool { number >= 0 && number < code::WINDOW }

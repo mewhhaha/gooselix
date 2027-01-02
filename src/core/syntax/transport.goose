@@ -72,7 +72,7 @@ const LAST_RETRY_NS = 80000000000;
 var parser_failures: ParserFailure[>..] = [];
 
 fn failure_of(language: i64, role: i64, document: i64, revision: i64) -> i64 {
-    for &entry,i in parser_failures {
+    for &entry, i in parser_failures {
         if entry.role == role && entry.language == language && entry.document == document &&
            (document >= 0 || entry.revision == revision) { return i; }
     }
@@ -81,30 +81,30 @@ fn failure_of(language: i64, role: i64, document: i64, revision: i64) -> i64 {
 
 fn remember_failure(language: i64, role: i64, revision: i64, delay_ns: i64 = RETRY_NS) {
     let document = if role == DOCUMENT { document_for(revision) } else { -1 };
-    delay_parser(language,role,document,failure_revision(role,revision),delay_ns);
+    delay_parser(language, role, document, failure_revision(role, revision), delay_ns);
 }
 
 fn delay_parser(language: i64, role: i64, document: i64, revision: i64, delay_ns: i64) {
-    let known = failure_of(language,role,document,revision);
+    let known = failure_of(language, role, document, revision);
     let delay = if known < 0 { delay_ns }
-        else { max(delay_ns,min(parser_failures[known].delay*2,LAST_RETRY_NS)) };
+        else { max(delay_ns, min(parser_failures[known].delay*2, LAST_RETRY_NS)) };
     let entry = ParserFailure { language: language, role: role, document: document, revision: revision,
                                 until: clock_ns()+delay, delay: delay };
     if known >= 0 { parser_failures[known] = entry; return; }
     if parser_failures.len < MAX_PARSERS*2 { parser_failures.push(entry); return; }
     var oldest = 0;
-    for &item,i in parser_failures { if item.until < parser_failures[oldest].until { oldest = i; } }
+    for &item, i in parser_failures { if item.until < parser_failures[oldest].until { oldest = i; } }
     parser_failures[oldest] = entry;
 }
 
 fn parser_delayed(language: i64, role: i64, document: i64, revision: i64) -> bool {
-    let known = failure_of(language,role,document,revision);
+    let known = failure_of(language, role, document, revision);
     known >= 0 && parser_failures[known].until > clock_ns()
 }
 
 fn forget_failure(p: const Parser&, revision: i64) {
     if parser_failures.len == 0 { return; }
-    let known = failure_of(p.language,p.role,p.document,failure_revision(p.role,revision));
+    let known = failure_of(p.language, p.role, p.document, failure_revision(p.role, revision));
     if known < 0 { return; }
     parser_failures[known] = parser_failures[parser_failures.len-1];
     parser_failures.pop_n(1);
@@ -115,7 +115,7 @@ fn bind_document(document: i64, revision: i64) {
     binding_serial += 1;
     let update = DocumentRevision { document: document, revision: revision, seen: binding_serial };
     var oldest = 0;
-    for &entry,i in documents {
+    for &entry, i in documents {
         if entry.document == document { entry = update; return; }
         if entry.seen < documents[oldest].seen { oldest = i; }
     }
@@ -170,14 +170,14 @@ var generation: i64 = 0;
 // The ordinary editor and library entry points have no cancellation fd.
 var cancel_fd: i64 = -1;
 
-fn cancelled() -> bool { cancel_fd >= 0 && unix::hx_poll(cancel_fd,-1,1,0) > 0 }
+fn cancelled() -> bool { cancel_fd >= 0 && unix::hx_poll(cancel_fd, -1, 1, 0) > 0 }
 
 // End an editor session without discarding grammar libraries and compiled
 // query slots. New documents can safely start their revision sequence over.
 // A configuration reload still calls shutdown to unload changed queries.
 fn invalidate() {
     generation += 1;
-    bind_completion(-1,-1);
+    bind_completion(-1, -1);
     documents.clear();
     edit_count = 0;
     unparsed.revision = -1;
@@ -200,10 +200,10 @@ fn shutdown() {
     parsers.clear();
     // A caller that exits next would leave them to init. A killed worker
     // is gone within milliseconds.
-    unix::reap_children(retired,true);
+    unix::reap_children(retired, true);
 }
 
-fn source_limit() -> i64 { min(unix::document_limit(),MAX_SOURCE) }
+fn source_limit() -> i64 { min(unix::document_limit(), MAX_SOURCE) }
 
 fn resolve_grammar(id: i64) -> const u8[:] {
     let profile = syntax::language(id);
@@ -213,8 +213,8 @@ fn resolve_grammar(id: i64) -> const u8[:] {
 fn grammar_path(name: const u8[:], out: u8[>..]&) -> bool {
     if !grammar::identifier(name) { return false; }
     var relative: u8[>..] = [];
-    format(relative,"grammars/",name,".tsg");
-    runtime::locate(relative,out)
+    format(relative, "grammars/", name, ".tsg");
+    runtime::locate(relative, out)
 }
 
 // Finding injection candidates should not evict the host parser before
@@ -231,7 +231,7 @@ fn available(language: i64) -> bool {
     }
     if failed { return false; }
     var path: u8[>..] = [];
-    if grammar_path(resolve_grammar(language),path) { return true; }
+    if grammar_path(resolve_grammar(language), path) { return true; }
     if parsers.len < 512 {
         parsers.push(Parser { language: language, handle: -1, .. });
     }
@@ -242,14 +242,14 @@ fn available(language: i64) -> bool {
 // memory of the editor, which would have to wait while it sends a large one.
 fn start_worker(language: i64, header: const u8[:], source: const u8[:], rest: const u8[:]) -> i64 {
     var file: u8[>..] = [];
-    if !grammar_path(resolve_grammar(language),file) { return -1; }
+    if !grammar_path(resolve_grammar(language), file) { return -1; }
     unix::reap_children(retired);
     var fd: i32[1] = [-1];
     let pid = unix::hx_writer_start(fd[..]);
     if pid < 0 { return pid; }
     if pid == 0 {
         if interactive { tsworker::parse_ns = BACKGROUND_PARSE_NS; }
-        tsworker::run(fd[0],file,header,source,rest);
+        tsworker::run(fd[0], file, header, source, rest);
     }
     let handle = proc::track(proc::Child { pid: pid, io: fd[0], err: -1, .. });
     // Another process can have left a part of a reply under this number.
@@ -265,25 +265,25 @@ fn retire(handle: i64) {
     if !proc::alive(handle) { return; }
     let pid = proc::children[handle-1].pid;
     proc::release(handle);
-    unix::retire_child(retired,pid);
+    unix::retire_child(retired, pid);
 }
 
 fn parser_for(language: const u8[:], role: i64 = DOCUMENT, revision: i64 = -1) -> i64 {
-    parser_for(syntax::language_id(language),role,revision)
+    parser_for(syntax::language_id(language), role, revision)
 }
 
 fn parser_for(language: i64, role: i64 = DOCUMENT, revision: i64 = -1) -> i64 {
     if language < 0 { return -1; }
     let document = if role == DOCUMENT { document_for(revision) } else { -1 };
-    let source = failure_revision(role,revision);
-    if parser_delayed(language,role,document,source) { return -1; }
-    if source != revision && parser_delayed(language,DOCUMENT,document_for(source),source) { return -1; }
+    let source = failure_revision(role, revision);
+    if parser_delayed(language, role, document, source) { return -1; }
+    if source != revision && parser_delayed(language, DOCUMENT, document_for(source), source) { return -1; }
     var live = 0;
     var oldest = -1;
     var stopped = -1;
     var idle = -1;
     var failed = false;
-    for &p,i in parsers {
+    for &p, i in parsers {
         if p.handle > 0 {
             live += 1;
             if oldest < 0 || p.used < parsers[oldest].used { oldest = i; }
@@ -316,7 +316,7 @@ fn parser_for(language: i64, role: i64 = DOCUMENT, revision: i64 = -1) -> i64 {
         return stopped;
     }
     var file: u8[>..] = [];
-    let installed = grammar_path(resolve_grammar(language),file);
+    let installed = grammar_path(resolve_grammar(language), file);
     // The request that needs this parser starts its worker.
     parsers.push(Parser { language: language, role: role, document: document, handle: if installed { 0 } else { -1 }, used: clock_ns(), .. });
     if installed { parsers.len-1 } else { -1 }
@@ -332,7 +332,7 @@ fn make_room(role: i64) {
     var oldest = -1;
     var oldest_preview = -1;
     var host = -1;
-    for p,i in parsers {
+    for p, i in parsers {
         if p.handle <= 0 { continue; }
         live += 1;
         if p.role >= TRANSIENT && (oldest_preview < 0 || p.used < parsers[oldest_preview].used) { oldest_preview = i; }
@@ -341,7 +341,7 @@ fn make_room(role: i64) {
     if live < MAX_PARSERS { return; }
     if role >= TRANSIENT { oldest = oldest_preview; }
     if oldest < 0 {
-        for p,i in parsers {
+        for p, i in parsers {
             if p.handle <= 0 || (role != DOCUMENT && i == host) { continue; }
             if oldest < 0 || p.used < parsers[oldest].used { oldest = i; }
         }
@@ -362,7 +362,7 @@ struct Read {
 
 fn number(r: Read&) -> i64 {
     if r.at + 4 > reply.len { r.failed = true; return 0; }
-    let n = path::number(reply,r.at,4);
+    let n = path::number(reply, r.at, 4);
     r.at += 4;
     n
 }
@@ -377,24 +377,24 @@ fn bytes(r: Read&) -> const u8[:] {
 // Take what has arrived for the outstanding request of a parser. A reply can
 // be larger than the socket's buffer, and its worker can stop at any point.
 fn collect(p: Parser&) -> Arrival {
-    let limit = min(MAX_PAYLOAD+8,unix::document_limit());
+    let limit = min(MAX_PAYLOAD+8, unix::document_limit());
     loop {
         let start = arrived.len;
-        let n = proc::receive(p.handle,arrived);
+        let n = proc::receive(p.handle, arrived);
         if n < 0 { return Arrival.Broken; }
         if n == 0 { return Arrival.Waiting; }
         pieces.push(Piece { handle: p.handle, start: start, end: start+n });
         if p.asked.size == 0 {
             if n < 8 { return Arrival.Broken; }
-            p.asked.size = 8+path::number(arrived,start+4,4);
+            p.asked.size = 8+path::number(arrived, start+4, 4);
         }
         p.asked.got += n;
         if p.asked.size > limit || p.asked.got > p.asked.size { return Arrival.Broken; }
         if p.asked.got < p.asked.size { continue; }
-        let status = path::number(arrived,first_piece(p.handle),4);
+        let status = path::number(arrived, first_piece(p.handle), 4);
         if status < tsworker::EARLY { return Arrival.Complete; }
         if status-tsworker::EARLY >= KINDS.len { return Arrival.Broken; }
-        keep_early(p,KINDS[status-tsworker::EARLY]);
+        keep_early(p, KINDS[status-tsworker::EARLY]);
         p.asked.size = 0;
         p.asked.got = 0;
     }
@@ -430,35 +430,35 @@ fn finish(p: Parser&, arrival: Arrival) -> bool {
     let flag = 1 << asked.slot;
     p.asked = Question { .. };
     if arrival != Arrival.Complete {
-        discard(p,asked.source);
-        format(last_error,"Unable to parse ",syntax::language_name(p.language)," with Tree-sitter");
+        discard(p, asked.source);
+        format(last_error, "Unable to parse ", syntax::language_name(p.language), " with Tree-sitter");
         return false;
     }
     wasted_ns = 0;
     assemble(p.handle);
-    let status = path::number(reply,0,4);
+    let status = path::number(reply, 0, 4);
     if status == 0 {
         let known = (p.loaded & flag) != 0;
         p.loaded |= flag;
-        forget_failure(p,asked.source);
+        forget_failure(p, asked.source);
         var error: u8[>..] = [];
-        if known || asked.slot == 0 || asked.slot >= KINDS.len || check_query(KINDS[asked.slot],error) { return true; }
+        if known || asked.slot == 0 || asked.slot >= KINDS.len || check_query(KINDS[asked.slot], error) { return true; }
         p.unavailable |= flag;
-        format(last_error,syntax::language_name(p.language),"/",kind_name(KINDS[asked.slot]),".scm: ",error);
+        format(last_error, syntax::language_name(p.language), "/", kind_name(KINDS[asked.slot]), ".scm: ", error);
         return false;
     }
     if status == 1 {
         // A timed-out tree would have to be reparsed for every query
         // slot. Allow the same recovery window as a closed pipe.
-        discard(p,asked.source,if interactive { BACKGROUND_RETRY_NS } else { RETRY_NS });
-        format(last_error,"Tree-sitter timed out parsing ",syntax::language_name(p.language));
+        discard(p, asked.source, if interactive { BACKGROUND_RETRY_NS } else { RETRY_NS });
+        format(last_error, "Tree-sitter timed out parsing ", syntax::language_name(p.language));
     } else if status == 2 {
         p.unavailable |= flag;
         var r = Read {};
         let code = number(r);
         let offset = number(r);
-        format(last_error,syntax::language_name(p.language),"/",kind_name(KINDS[asked.slot]),".scm error ",code," at byte ",offset);
-    } else { format(last_error,"Tree-sitter status ",status); }
+        format(last_error, syntax::language_name(p.language), "/", kind_name(KINDS[asked.slot]), ".scm error ", code, " at byte ", offset);
+    } else { format(last_error, "Tree-sitter status ", status); }
     p.revision = -1;
     p.layer_id = -1;
     false
@@ -468,8 +468,8 @@ fn discard(p: Parser&, revision: i64, delay_ns: i64 = RETRY_NS) {
     retire(p.handle);
     // The document can have a newer revision by now.
     if p.document >= 0 {
-        delay_parser(p.language,p.role,p.document,revision,delay_ns);
-    } else { remember_failure(p.language,p.role,revision,delay_ns); }
+        delay_parser(p.language, p.role, p.document, revision, delay_ns);
+    } else { remember_failure(p.language, p.role, revision, delay_ns); }
     p.handle = 0;
     p.revision = -1;
     p.layer_id = -1;
@@ -478,7 +478,7 @@ fn discard(p: Parser&, revision: i64, delay_ns: i64 = RETRY_NS) {
 
 // An idle worker reads at once, and only a broken one lets its socket fill up.
 fn post(handle: i64, bytes: const u8[:]) -> bool {
-    proc::send(handle,bytes,cancel_fd,if interactive { SEND_NS } else { REPLY_NS })
+    proc::send(handle, bytes, cancel_fd, if interactive { SEND_NS } else { REPLY_NS })
 }
 
 // A text to parse, which can be a part of a document: an injection layer with
@@ -504,27 +504,27 @@ enum Ask {
 // The slot and the two numbers that stand for it in a request.
 fn encode(ask: Ask) -> i64, i64, i64 {
     match ask {
-        Nodes n => { return 0,n.first,n.past; },
+        Nodes n => { return 0, n.first, n.past; },
         // The source limit keeps bit 31 of a position free.
-        Branch b => { return 0,b.at,HIGH_BIT+min(MAX_SIBLINGS,b.siblings); },
-        Captures c => { return slot(c.kind),c.first,c.past; },
-        Motions => { return tsworker::MOTION_SLOT,0,0; },
+        Branch b => { return 0, b.at, HIGH_BIT+min(MAX_SIBLINGS, b.siblings); },
+        Captures c => { return slot(c.kind), c.first, c.past; },
+        Motions => { return tsworker::MOTION_SLOT, 0, 0; },
     }
 }
 
 fn request(source: const Source&, ask: Ask, question: const u8[:] = "") -> bool {
     last_error.clear();
     if cancelled() || (patient && stopped) { return false; }
-    let id,first,past = encode(ask);
+    let id, first, past = encode(ask);
     let text = source.text;
     if first < 0 || first > text.len || (past < HIGH_BIT && (past < first || past > text.len)) ||
        text.len > source_limit() || source.base > source_limit()-text.len { return false; }
     var key = 0;
-    if keyed(source.revision,source.layer) {
-        key = request_key([source.language,id,first,past,source.revision,source.layer,text.len],no_ranges,question);
+    if keyed(source.revision, source.layer) {
+        key = request_key([source.language, id, first, past, source.revision, source.layer, text.len], no_ranges, question);
         if recall(key) { return true; }
     }
-    let index = parser_for(source.language,parser_role(source.revision,source.injected),source.revision);
+    let index = parser_for(source.language, parser_role(source.revision, source.injected), source.revision);
     if index < 0 { return false; }
     let p .= parsers[index];
     if p.asked.since > 0 {
@@ -534,7 +534,7 @@ fn request(source: const Source&, ask: Ask, question: const u8[:] = "") -> bool 
     let flag = 1 << id;
     if (p.unavailable & flag) != 0 { return false; }
     var changes: Replacement[>..] = [];
-    var delivery = delivery_to(p,source,changes);
+    var delivery = delivery_to(p, source, changes);
     // A new worker does not know the old text and has no queries yet.
     if p.handle > 0 && delivery.size > MAX_SENT {
         retire(p.handle);
@@ -545,52 +545,52 @@ fn request(source: const Source&, ask: Ask, question: const u8[:] = "") -> bool 
     var payload: u8[>..] = [];
     if question.len > 0 { payload.append(question); }
     else if id != 0 && (p.loaded & flag) == 0 {
-        if !read_query(syntax::language_name(source.language),KINDS[id],payload) {
+        if !read_query(syntax::language_name(source.language), KINDS[id], payload) {
             p.unavailable |= flag;
             return false;
         }
     }
     let early = if delivery.mode == Transfer.Whole && shows_early(source) { visible } else { Early {} };
     var header: u8[>..] = [];
-    for n in [if early.past > 0 { HIGH_BIT+id } else { id },first,past] { put_u32(header,n); }
+    for n in [if early.past > 0 { HIGH_BIT+id } else { id }, first, past] { put_u32(header, n); }
     var rest: u8[>..] = [];
     var sent: u8[>..] = [];
     match delivery.mode {
-        Kept => { for n in [KEEP_SOURCE,payload.len,0] { put_u32(header,n); } },
-        Change => put_changes(header,sent,source,p.source_size,payload.len,changes),
+        Kept => { for n in [KEEP_SOURCE, payload.len, 0] { put_u32(header, n); } },
+        Change => put_changes(header, sent, source, p.source_size, payload.len, changes),
         Whole => {
-            for n in [text.len,payload.len] { put_u32(header,n); }
-            if !put_ranges(header,rest,source) { return false; }
-            if early.past > 0 { put_early_look(rest,source.language,early); }
+            for n in [text.len, payload.len] { put_u32(header, n); }
+            if !put_ranges(header, rest, source) { return false; }
+            if early.past > 0 { put_early_look(rest, source.language, early); }
         },
     }
     rest.append(payload);
     var ok = false;
     if p.handle == 0 {
         make_room(p.role);
-        p.handle = start_worker(source.language,header,text,rest);
+        p.handle = start_worker(source.language, header, text, rest);
         ok = p.handle > 0;
     } else {
         let given = if delivery.mode == Transfer.Whole { text } else { sent[..] };
-        ok = post(p.handle,header) && (given.len == 0 || post(p.handle,given)) && post(p.handle,rest);
+        ok = post(p.handle, header) && (given.len == 0 || post(p.handle, given)) && post(p.handle, rest);
     }
     if !ok {
-        discard(p,source.revision);
-        format(last_error,"Unable to parse ",syntax::language_name(source.language)," with Tree-sitter");
+        discard(p, source.revision);
+        format(last_error, "Unable to parse ", syntax::language_name(source.language), " with Tree-sitter");
         return false;
     }
     // The worker holds this source from here on, also while the editor
     // no longer waits for the reply.
     if delivery.mode != Transfer.Kept {
         p.source_size = text.len;
-        if p.role == DOCUMENT { forget_changes(source.revision,text.len); }
+        if p.role == DOCUMENT { forget_changes(source.revision, text.len); }
     }
     p.layer_id = source.layer;
     p.revision = if source.ranges.len == 0 { source.revision } else { -1 };
     p.asked = Question { key: key, slot: id, source: source.revision, since: clock_ns(), early: early, .. };
     let arrival = await_reply(p);
     if arrival == Arrival.Waiting { return false; }
-    ok = finish(p,arrival);
+    ok = finish(p, arrival);
     if ok && key != 0 { keep_reply(key); }
     ok
 }
@@ -598,16 +598,16 @@ fn request(source: const Source&, ask: Ask, question: const u8[:] = "") -> bool 
 // Whether a frame needs colors long before the parser reaches the end.
 fn shows_early(source: const Source&) -> bool {
     patient && !source.injected && source.ranges.len == 0 && visible.past > 0 &&
-    source.text.len > max(EARLY_SIZE,2*visible.past)
+    source.text.len > max(EARLY_SIZE, 2*visible.past)
 }
 
 fn put_early_look(out: u8[>..]&, language: i64, early: Early) {
     var queries: u8[>..] = [];
     let name = syntax::language_name(language);
-    let _ = read_query(name,Kind.Highlights,queries);
+    let _ = read_query(name, Kind.Highlights, queries);
     let split = queries.len;
-    let _ = read_query(name,Kind.Locals,queries);
-    for n in [early.from,early.first,early.past,split,queries.len-split] { put_u32(out,n); }
+    let _ = read_query(name, Kind.Locals, queries);
+    for n in [early.from, early.first, early.past, split, queries.len-split] { put_u32(out, n); }
     out.append(queries);
 }
 
@@ -627,8 +627,8 @@ fn delivery_to(p: const Parser&, source: const Source&, changes: Replacement[>..
     }
     var runs: Run[>..] = [];
     if p.handle > 0 && p.role == DOCUMENT && source.ranges.len == 0 && source.base == 0 &&
-       runs_between(p.revision,source.revision,p.source_size,size,runs) {
-        replacements(runs,p.source_size,size,changes);
+       runs_between(p.revision, source.revision, p.source_size, size, runs) {
+        replacements(runs, p.source_size, size, changes);
         var sent = 0;
         for change in changes { sent += change.inserted+12; }
         return Delivery { mode: Transfer.Change, size: sent };
@@ -641,18 +641,18 @@ fn put_changes(header: u8[>..]&, sent: u8[>..]&, source: const Source&, old_size
                changes: const Replacement[:]) {
     let text = source.text;
     for change in changes { sent.append(text[change.now..change.now+change.inserted]); }
-    for n in [HIGH_BIT+sent.len,query_size,changes.len-1] { put_u32(header,n); }
+    for n in [HIGH_BIT+sent.len, query_size, changes.len-1] { put_u32(header, n); }
     // Tree-sitter counts LF rows and byte columns. Both points before
     // the first change are identical in the old and new snapshots.
     let first = changes[0].now;
     let last = changes[changes.len-1];
-    let row = hx::line_number(text,first,source.revision);
-    let line = if hx::lines_indexed(text.len,source.revision) { hx::line_pos(text,row,source.revision) }
-               else { hx::line_start(text,first) };
-    for n in [old_size,first,text.len-last.now-last.inserted,row,first-line] { put_u32(header,n); }
-    for change,i in changes[1..] {
+    let row = hx::line_number(text, first, source.revision);
+    let line = if hx::lines_indexed(text.len, source.revision) { hx::line_pos(text, row, source.revision) }
+               else { hx::line_start(text, first) };
+    for n in [old_size, first, text.len-last.now-last.inserted, row, first-line] { put_u32(header, n); }
+    for change, i in changes[1..] {
         let before = changes[i];
-        for n in [before.removed,before.inserted,change.now-before.now-before.inserted] { put_u32(header,n); }
+        for n in [before.removed, before.inserted, change.now-before.now-before.inserted] { put_u32(header, n); }
     }
 }
 
@@ -663,14 +663,14 @@ fn put_changes(header: u8[>..]&, sent: u8[>..]&, source: const Source&, old_size
 fn put_ranges(header: u8[>..]&, rest: u8[>..]&, source: const Source&) -> bool {
     let whole = source.injected && source.ranges.len == 0;
     let count = if whole { 1 } else { source.ranges.len };
-    put_u32(header,if source.injected { HIGH_BIT+count } else { count });
-    if source.injected { put_u32(rest,source.base); }
-    if whole { put_u32(rest,0); put_u32(rest,source.text.len); }
+    put_u32(header, if source.injected { HIGH_BIT+count } else { count });
+    if source.injected { put_u32(rest, source.base); }
+    if whole { put_u32(rest, 0); put_u32(rest, source.text.len); }
     var last = source.base;
     for span in source.ranges {
         if span.start < last || span.end < span.start || span.end > source.base+source.text.len { return false; }
-        put_u32(rest,span.start-source.base);
-        put_u32(rest,span.end-source.base);
+        put_u32(rest, span.start-source.base);
+        put_u32(rest, span.end-source.base);
         last = span.end;
     }
     true

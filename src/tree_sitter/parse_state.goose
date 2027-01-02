@@ -72,28 +72,28 @@ fn compare_versions(a: VersionStatus, b: VersionStatus) -> i64 {
 }
 
 fn version_status(s: Stack&, version: i64) -> VersionStatus {
-    let paused = is_paused(s,version);
+    let paused = is_paused(s, version);
     VersionStatus {
-        cost: stack_error_cost(s,version)+(if paused { COST_PER_SKIPPED_TREE } else { 0 }),
-        node_count: node_count_since_error(s,version),
-        dynamic_precedence: stack_dynamic_precedence(s,version),
-        in_error: paused || stack_state(s,version) == ERROR_STATE,
+        cost: stack_error_cost(s, version)+(if paused { COST_PER_SKIPPED_TREE } else { 0 }),
+        node_count: node_count_since_error(s, version),
+        dynamic_precedence: stack_dynamic_precedence(s, version),
+        in_error: paused || stack_state(s, version) == ERROR_STATE,
     }
 }
 
 // Whether a version would be clearly worse than another at this cost.
 fn better_version_exists(p: Parser&, version: i64, in_error: bool, cost: u32) -> bool {
-    if p.finished != 0 && subtree_error_cost(p.f,p.finished) <= cost { return true; }
-    let position = stack_position(p.s,version).bytes;
+    if p.finished != 0 && subtree_error_cost(p.f, p.finished) <= cost { return true; }
+    let position = stack_position(p.s, version).bytes;
     let status = VersionStatus {
-        cost: cost, node_count: node_count_since_error(p.s,version),
-        dynamic_precedence: stack_dynamic_precedence(p.s,version), in_error: in_error,
+        cost: cost, node_count: node_count_since_error(p.s, version),
+        dynamic_precedence: stack_dynamic_precedence(p.s, version), in_error: in_error,
     };
     for i in version_count(p.s) {
-        if i == version || !is_active(p.s,i) || stack_position(p.s,i).bytes < position { continue; }
-        let order = compare_versions(status,version_status(p.s,i));
+        if i == version || !is_active(p.s, i) || stack_position(p.s, i).bytes < position { continue; }
+        let order = compare_versions(status, version_status(p.s, i));
         if order == TAKE_RIGHT { return true; }
-        if order == PREFER_RIGHT && can_merge(p.s,p.f,i,version) { return true; }
+        if order == PREFER_RIGHT && can_merge(p.s, p.f, i, version) { return true; }
     }
     false
 }

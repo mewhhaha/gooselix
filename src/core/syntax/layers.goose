@@ -36,7 +36,7 @@ struct LayerLimits {
 }
 
 fn layer_limits() -> LayerLimits {
-    let budget = min(unix::document_limit(),MAX_PAYLOAD);
+    let budget = min(unix::document_limit(), MAX_PAYLOAD);
     let layer = [Layer { .. }];
     let span = [Span { .. }];
     LayerLimits { layers: budget/bytes_of(layer).len, spans: budget/bytes_of(span).len }
@@ -57,33 +57,33 @@ fn layer_ranges(layer: Layer, spans: const Span[:]) -> const Span[:] {
 fn layer_source(layer: Layer, spans: const Span[:], text: const u8[:], revision: i64) -> Source {
     Source {
         language: layer.language, text: text[layer.start..layer.end],
-        revision: if layer.parent < 0 { revision } else { -1 }, base: layer.start, ranges: layer_ranges(layer,spans),
+        revision: if layer.parent < 0 { revision } else { -1 }, base: layer.start, ranges: layer_ranges(layer, spans),
         layer: layer.id, injected: layer.parent >= 0,
     }
 }
 
 fn layer_query(layer: Layer, spans: const Span[:], text: const u8[:], kind: Kind,
                first: i64, past: i64, revision: i64, out: Capture[>..]&, newline: i64 = -1) -> bool {
-    let a = max(first,layer.start);
-    let b = min(past,layer.end);
-    let source = layer_source(layer,spans,text,revision);
-    b >= a && captures_of(source,kind,a-layer.start,b-layer.start,out,newline)
+    let a = max(first, layer.start);
+    let b = min(past, layer.end);
+    let source = layer_source(layer, spans, text, revision);
+    b >= a && captures_of(source, kind, a-layer.start, b-layer.start, out, newline)
 }
 
 // tree-house's injection query searches the first two lines of the
 // captured node. Quoted and indented strings can precede the marker.
-fn injection_shebang(text: const u8[:]) -> i64,bool {
-    let end = hx::next_line(text,hx::next_line(text,0));
+fn injection_shebang(text: const u8[:]) -> i64, bool {
+    let end = hx::next_line(text, hx::next_line(text, 0));
     var at = 0;
     while at < end {
-        let marker = find(text[at..end],"#!");
+        let marker = find(text[at..end], "#!");
         if marker < 0 { break; }
         at += marker;
-        let id,found = syntax::shebang_marker(text[at..end]);
-        if found { return id,true; }
+        let id, found = syntax::shebang_marker(text[at..end]);
+        if found { return id, true; }
         at += 2;
     }
-    return -1,false;
+    return -1, false;
 }
 
 // A language without a parser counts as well: its text belongs to no other.
@@ -92,10 +92,10 @@ fn candidates(text: const u8[:], group: const Capture[:], first: i64, out: Candi
     var explicit = false;
     for &capture in group {
         if capture.name == "injection.filename" {
-            id = syntax::detect(text[capture.start..capture.end],"");
+            id = syntax::detect(text[capture.start..capture.end], "");
             explicit = true;
         } else if capture.name == "injection.shebang" {
-            let language,found = injection_shebang(text[capture.start..capture.end]);
+            let language, found = injection_shebang(text[capture.start..capture.end]);
             id = language;
             explicit = found;
         } else if capture.name == "injection.language" {
@@ -105,12 +105,12 @@ fn candidates(text: const u8[:], group: const Capture[:], first: i64, out: Candi
     }
     if explicit && id < 0 { return; }
     let begin = out.len;
-    for &capture,i in group {
+    for &capture, i in group {
         if capture.name != "injection.content" || capture.end <= capture.start { continue; }
         let language = if id >= 0 { id } else { capture.injection };
         if language < 0 { continue; }
         out.push(Candidate { language: language, start: capture.start, end: capture.end,
-                             index: first + i, pattern: capture.pattern, .. });
+                              index: first + i, pattern: capture.pattern, .. });
     }
     // Multiple content captures from a single query match describe one
     // disjoint syntax layer, even without the injection.combined setting.
@@ -128,7 +128,7 @@ fn include_content(c: const Capture&, spans: Span[>..]&, limit: i64, sequence: i
                 if spans.len >= limit { return false; }
                 spans.push(Span { start: start, end: child.start, sequence: sequence, .. });
             }
-            start = max(start,child.end);
+            start = max(start, child.end);
         }
     }
     if c.end > start {
@@ -156,8 +156,8 @@ fn restrict_spans(host: Layer, spans: Span[>..]&, first: i64, limit: i64) -> boo
         var k = j;
         let capture = clipped.len;
         while k < host.past && spans[k].start < s.end {
-            let from = max(s.start,spans[k].start);
-            let to = min(s.end,spans[k].end);
+            let from = max(s.start, spans[k].start);
+            let to = min(s.end, spans[k].end);
             if from < to {
                 if clipped.len > capture && clipped[clipped.len-1].end == from {
                     clipped[clipped.len-1].end = to;
@@ -191,7 +191,7 @@ fn source_order(a: Candidate, b: Candidate) -> bool {
 // nested content in competition, with later query patterns tried first.
 fn prioritize(queue: Candidate[>..]&, results: const Capture[:], host: Layer,
               spans: Span[>..]&, limit: i64) -> bool {
-    sort(queue) { a,b => source_order(a,b) };
+    sort(queue) { a, b => source_order(a, b) };
     let scratch = spans.len;
     var first = 0;
     while first < queue.len {
@@ -212,8 +212,8 @@ fn prioritize(queue: Candidate[>..]&, results: const Capture[:], host: Layer,
             first = past;
             continue;
         }
-        sort(queue[first..past]) { a,b =>
-            a.pattern > b.pattern || (a.pattern == b.pattern && source_order(a,b))
+        sort(queue[first..past]) { a, b =>
+            a.pattern > b.pattern || (a.pattern == b.pattern && source_order(a, b))
         };
         // Compare with the last *included range*, not the full bounding
         // box. A combined host can split a macro across several lines,
@@ -233,7 +233,7 @@ fn prioritize(queue: Candidate[>..]&, results: const Capture[:], host: Layer,
                 }
                 if at < n && spans[at].start < item.end { item.used = true; continue; }
             }
-            if !include_content(results[item.index],spans,limit,i) || !restrict_spans(host,spans,n,limit) {
+            if !include_content(results[item.index], spans, limit, i) || !restrict_spans(host, spans, n, limit) {
                 spans.pop_n(spans.len-scratch);
                 return false;
             }
@@ -251,7 +251,7 @@ fn prioritize(queue: Candidate[>..]&, results: const Capture[:], host: Layer,
         }
         spans.pop_n(spans.len-scratch);
         // Keep layer creation in source order for byte lookups.
-        sort(queue[first..past]) { a,b => source_order(a,b) };
+        sort(queue[first..past]) { a, b => source_order(a, b) };
         first = past;
     }
     true
@@ -265,24 +265,24 @@ fn add_children(parent: i64, text: const u8[:], results: const Capture[:],
     while first < results.len {
         var past = first + 1;
         while past < results.len && results[past].group == results[first].group { past += 1; }
-        candidates(text,results[first..past],first,queue);
+        candidates(text, results[first..past], first, queue);
         first = past;
     }
     let host = layers[parent];
-    if !prioritize(queue,results,host,spans,limits.spans) { return false; }
-    for c,i in queue {
+    if !prioritize(queue, results, host, spans, limits.spans) { return false; }
+    for c, i in queue {
         if c.used { continue; }
         if layers.len >= limits.layers { return false; }
         let item .= results[c.index];
         var layer = Layer { language: c.language, start: c.start, end: c.end, parent: parent,
                             depth: host.depth + 1, first: spans.len, .. };
-        var fits = include_content(item,spans,limits.spans,c.sequence);
+        var fits = include_content(item, spans, limits.spans, c.sequence);
         if fits && (item.combined || c.same_match) {
             for j in i+1..queue.len {
                 let other .= queue[j];
                 if other.used || other.language != c.language || other.pattern != c.pattern { continue; }
                 if !item.combined && results[other.index].group != item.group { continue; }
-                if !include_content(results[other.index],spans,limits.spans,other.sequence) {
+                if !include_content(results[other.index], spans, limits.spans, other.sequence) {
                     fits = false;
                     break;
                 }
@@ -290,12 +290,12 @@ fn add_children(parent: i64, text: const u8[:], results: const Capture[:],
                 layer.end = other.end;
             }
         }
-        if !fits || !restrict_spans(host,spans,layer.first,limits.spans) {
+        if !fits || !restrict_spans(host, spans, layer.first, limits.spans) {
             spans.pop_n(spans.len-layer.first);
             return false;
         }
         layer.past = spans.len;
-        if !visible_content(spans[layer.first..],view_start,view_end) {
+        if !visible_content(spans[layer.first..], view_start, view_end) {
             spans.pop_n(spans.len-layer.first);
             continue;
         }
@@ -310,7 +310,7 @@ fn add_children(parent: i64, text: const u8[:], results: const Capture[:],
             ancestor = outer.parent;
         }
         if !cycle {
-            layer.id = layer_identity(layer,spans[layer.first..],revision);
+            layer.id = layer_identity(layer, spans[layer.first..], revision);
             layers.push(layer);
         } else { spans.pop_n(spans.len-layer.first); }
     }
@@ -322,7 +322,7 @@ fn add_children(parent: i64, text: const u8[:], results: const Capture[:],
 fn layer_identity(layer: Layer, spans: const Span[:], revision: i64) -> i64 {
     layer_serial += 1;
     if revision < 0 { return layer_serial; }
-    request_key([revision,layer.language,layer.start,layer.end],spans) | LASTING_LAYER
+    request_key([revision, layer.language, layer.start, layer.end], spans) | LASTING_LAYER
 }
 
 // The children of a document that were found in a part of it, for the next
@@ -348,16 +348,16 @@ fn index_children(index: InjectionIndex&, root: Layer, text: const u8[:], first:
                   revision: i64) -> bool {
     var from = first;
     var until = past;
-    if belongs(index,root,revision) {
+    if belongs(index, root, revision) {
         if index.first <= first && past <= index.past { return true; }
-        if past >= index.first && past < index.past { from = max(0,first-LOOK_AHEAD); }
-        if first <= index.past && first > index.first { until = min(text.len,past+LOOK_AHEAD); }
+        if past >= index.first && past < index.past { from = max(0, first-LOOK_AHEAD); }
+        if first <= index.past && first > index.first { until = min(text.len, past+LOOK_AHEAD); }
     }
     index.revision = -1;
     index.layers.clear();
     index.spans.clear();
     index.layers.push(root);
-    if !find_children(index.layers,0,index.spans,text,from,until,revision) { return false; }
+    if !find_children(index.layers, 0, index.spans, text, from, until, revision) { return false; }
     index.first = from;
     index.past = until;
     index.revision = revision;
@@ -369,7 +369,7 @@ fn visible_children(index: const InjectionIndex&, first: i64, past: i64, layers:
     for &item in index.layers[1..] {
         if item.start >= past { break; }
         let pieces = index.spans[item.first..item.past];
-        if item.end <= first || !visible_content(pieces,first,past) { continue; }
+        if item.end <= first || !visible_content(pieces, first, past) { continue; }
         var child = item;
         child.first = spans.len;
         spans.append(pieces);
@@ -380,21 +380,21 @@ fn visible_children(index: const InjectionIndex&, first: i64, past: i64, layers:
 
 fn layers(language: const u8[:], text: const u8[:], first: i64, past: i64, revision: i64,
           out: Layer[>..]&, spans: Span[>..]&) -> bool {
-    layers(syntax::language_id(language),text,first,past,revision,out,spans)
+    layers(syntax::language_id(language), text, first, past, revision, out, spans)
 }
 
 fn layers(language: i64, text: const u8[:], first: i64, past: i64, revision: i64,
           out: Layer[>..]&, spans: Span[>..]&) -> bool {
     if text.len > source_limit() { return false; }
-    if parser_for(language,parser_role(revision),revision) < 0 { return false; }
+    if parser_for(language, parser_role(revision), revision) < 0 { return false; }
     // Even callers without a persistent revision reuse the tree across
     // related queries of this layer stack.
-    push_root(out,language,text,revision);
+    push_root(out, language, text, revision);
     let index .= injection_index;
-    if index_children(index,out[0],text,first,past,revision) { visible_children(index,first,past,out,spans); }
+    if index_children(index, out[0], text, first, past, revision) { visible_children(index, first, past, out, spans); }
     var i = 1;
     while i < out.len {
-        find_children(out,i,spans,text,first,past,revision);
+        find_children(out, i, spans, text, first, past, revision);
         i += 1;
     }
     true
@@ -403,13 +403,13 @@ fn layers(language: i64, text: const u8[:], first: i64, past: i64, revision: i64
 fn push_root(out: Layer[>..]&, language: i64, text: const u8[:], revision: i64) {
     let root = Layer { language: language, start: 0, end: text.len, .. };
     out.push(root);
-    out[out.len-1].id = layer_identity(root,no_ranges,revision);
+    out[out.len-1].id = layer_identity(root, no_ranges, revision);
 }
 
 // Append the children of a layer that are visible in a part of it.
 fn find_children(stack: Layer[>..]&, parent: i64, spans: Span[>..]&, text: const u8[:], first: i64, past: i64,
                  revision: i64) -> bool {
     var results: Capture[>..] = [];
-    layer_query(stack[parent],spans,text,Kind.Injections,max(first,stack[parent].start),min(past,stack[parent].end),revision,results) &&
-        add_children(parent,text,results,stack,spans,first,past,layer_limits(),revision)
+    layer_query(stack[parent], spans, text, Kind.Injections, max(first, stack[parent].start), min(past, stack[parent].end), revision, results) &&
+        add_children(parent, text, results, stack, spans, first, past, layer_limits(), revision)
 }

@@ -106,7 +106,7 @@ fn label_paths(p: const hxre::Program&, index: i64, words: LabelPath[>..]&, tota
 
 fn injection_patterns() {
     aliases.clear();
-    aliases.resize(512,Alias {});
+    aliases.resize(512, Alias {});
     alias_patterns.clear();
     label_outputs.clear();
     label_matches.clear();
@@ -120,32 +120,32 @@ fn injection_patterns() {
         let pattern = syntax::language(i).injection_regex;
         if pattern.len == 0 { continue; }
         err.clear();
-        if !syntax::compile_injection(regex,pattern,err) { continue; }
+        if !syntax::compile_injection(regex, pattern, err) { continue; }
         let first = words.len;
         var size = total;
-        let indexed = label_paths(regex,alias_patterns.len,words,size);
+        let indexed = label_paths(regex, alias_patterns.len, words, size);
         var starts: u64 = 0;
         if indexed { total = size; }
         else {
             words.pop_n(words.len-first);
             label_regexes.push(alias_patterns.len);
             if regex.filter_start || regex.prefixes.len > 0 || regex.symbols.len > 0 {
-                for yes,b in regex.leading { if yes { starts |= 1 << (b&63); } }
+                for yes, b in regex.leading { if yes { starts |= 1 << (b&63); } }
             }
         }
         alias_patterns.push(InjectionPattern { language:i, starts:starts, .. });
     }
-    hxre::begin_prefixes(label_trie,total);
-    for &path,rank in words {
+    hxre::begin_prefixes(label_trie, total);
+    for &path, rank in words {
         var state = 0;
-        for b in path.bytes { state = hxre::extend_prefix(label_trie,state,b,rank); }
+        for b in path.bytes { state = hxre::extend_prefix(label_trie, state, b, rank); }
         var result = path.output;
         result.next = label_trie.prefixes[state].terminal;
         label_trie.prefixes[state].terminal = rank;
         label_outputs.push(result);
     }
     hxre::prefix_links(label_trie);
-    for &state,b in label_first { state = hxre::prefix_step(label_trie,0,b); }
+    for &state, b in label_first { state = hxre::prefix_step(label_trie, 0, b); }
     alias_generation = syntax::generation;
 }
 
@@ -153,8 +153,8 @@ fn injection_patterns() {
 // can correspond to an earlier start or a higher-priority alternative.
 fn scan_labels(name: const u8[:]) {
     var state = 0;
-    for b,i in name {
-        state = if state == 0 { label_first[b] } else { hxre::prefix_step(label_trie,state,b) };
+    for b, i in name {
+        state = if state == 0 { label_first[b] } else { hxre::prefix_step(label_trie, state, b) };
         if state == 0 { continue; }
         var id = label_trie.prefixes[state].output;
         while id != 0 {
@@ -163,8 +163,8 @@ fn scan_labels(name: const u8[:]) {
             var rank = prefix.terminal;
             while rank >= 0 {
                 let item = label_outputs[rank];
-                if (item.before < 0 || hxre::check_assertion(name,start,item.before,item.before_flags)) &&
-                   (item.after < 0 || hxre::check_assertion(name,i+1,item.after,item.after_flags)) {
+                if (item.before < 0 || hxre::check_assertion(name, start, item.before, item.before_flags)) &&
+                   (item.after < 0 || hxre::check_assertion(name, i+1, item.after, item.after_flags)) {
                     let p .= alias_patterns[item.pattern];
                     if p.start < 0 { label_matches.push(item.pattern); }
                     if p.start < 0 || start < p.start || (start == p.start && rank < p.rank) {
@@ -229,8 +229,8 @@ fn injection_match(name: const u8[:]) -> InjectionMatch {
             let p = alias_patterns[i];
             if p.starts != 0 && (p.starts&bytes) == 0 { continue; }
             err.clear();
-            if !syntax::compile_injection(regex,syntax::language(p.language).injection_regex,err) { continue; }
-            let hit = hxre::find_match(regex,machine,name,0,name.len,false);
+            if !syntax::compile_injection(regex, syntax::language(p.language).injection_regex, err) { continue; }
+            let hit = hxre::find_match(regex, machine, name, 0, name.len, false);
             if hit.start < 0 || hit.end <= hit.start { continue; }
             let length = hit.end-hit.start;
             if length > best.length || (length == best.length && i < winner) {

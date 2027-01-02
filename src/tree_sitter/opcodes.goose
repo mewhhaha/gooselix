@@ -416,7 +416,7 @@ const LEXER_LOG = 48;
 const NATIVE_COUNT = 49;
 
 // Class bits as glibc returns them, in the order of the names above.
-let CLASS_BITS: i64[12] = [8,1024,1,2,2048,32768,512,16384,4,8192,256,4096];
+let CLASS_BITS: i64[12] = [8, 1024, 1, 2, 2048, 32768, 512, 16384, 4, 8192, 256, 4096];
 
 let CLASSES: u16[128] = character_classes();
 

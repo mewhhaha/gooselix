@@ -114,12 +114,12 @@ fn drop_replies(oldest: i64) {
 // of a document, if any.
 fn be_patient(revision: i64, limit: i64, first: i64 = 0, past: i64 = 0) {
     stopped = false;
-    visible = early_look(first,past);
+    visible = early_look(first, past);
     // Only a revision tells replies about different text apart.
     if !interactive || revision < 0 { return; }
     if waiting_since == 0 { waiting_since = clock_ns(); }
     patient = true;
-    limit_ns = if crowded { max(limit,REPLY_NS) } else { limit };
+    limit_ns = if crowded { max(limit, REPLY_NS) } else { limit };
 }
 
 fn postpone() {
@@ -140,16 +140,16 @@ fn early_look(first: i64, past: i64) -> Early {
 
 // Early colors wait among the other replies until the final ones arrive.
 fn early_key(language: i64, kind: Kind, revision: i64, size: i64, early: Early) -> i64 {
-    request_key([language,slot(kind),early.first,early.past,revision,size,-1],no_ranges)
+    request_key([language, slot(kind), early.first, early.past, revision, size, -1], no_ranges)
 }
 
 fn keep_early(p: Parser&, kind: Kind) {
     assemble(p.handle);
     let asked = p.asked;
     var error: u8[>..] = [];
-    if !check_query(kind,error) { return; }
+    if !check_query(kind, error) { return; }
     p.loaded |= 1 << slot(kind);
-    keep_reply(early_key(p.language,kind,asked.source,p.source_size,asked.early));
+    keep_reply(early_key(p.language, kind, asked.source, p.source_size, asked.early));
     early_arrived = kind == Kind.Highlights;
 }
 
@@ -202,21 +202,21 @@ fn await_until(p: Parser&, deadline: i64) -> Arrival {
         let arrival = collect(p);
         if arrival != Arrival.Waiting || (patient && early_arrived) { return arrival; }
         let now = clock_ns();
-        if p.asked.got > before { until = max(until,now+FLOW_NS); }
+        if p.asked.got > before { until = max(until, now+FLOW_NS); }
         if now >= until { return Arrival.Waiting; }
-        let ready = unix::hx_poll(proc::children[p.handle-1].io,cancel_fd,1,(until-now+999999)/1000000);
+        let ready = unix::hx_poll(proc::children[p.handle-1].io, cancel_fd, 1, (until-now+999999)/1000000);
         if ready > 0 && (ready & 2) != 0 { return Arrival.Broken; }
     }
 }
 
 fn await_reply(p: Parser&) -> Arrival {
     if patient { await_in_frame(p) } else if interactive { await_in_command(p) }
-    else if await_until(p,p.asked.since+REPLY_NS) == Arrival.Complete { Arrival.Complete }
+    else if await_until(p, p.asked.since+REPLY_NS) == Arrival.Complete { Arrival.Complete }
     else { Arrival.Broken }
 }
 
 fn await_in_frame(p: Parser&) -> Arrival {
-    let arrival = await_until(p,min(p.asked.since+SLOW_NS,waiting_since+limit_ns));
+    let arrival = await_until(p, min(p.asked.since+SLOW_NS, waiting_since+limit_ns));
     if arrival != Arrival.Waiting { return arrival; }
     if clock_ns() > p.asked.since+LOST_NS { return Arrival.Broken; }
     stopped = true;
@@ -229,7 +229,7 @@ fn await_in_frame(p: Parser&) -> Arrival {
 // ask, so that a worker that does not answer cannot hold up the keys.
 fn await_in_command(p: Parser&) -> Arrival {
     let start = clock_ns();
-    let arrival = await_until(p,min(p.asked.since,start-wasted_ns)+PARSE_NS);
+    let arrival = await_until(p, min(p.asked.since, start-wasted_ns)+PARSE_NS);
     if arrival == Arrival.Waiting { wasted_ns += clock_ns()-start; }
     arrival
 }
@@ -239,7 +239,7 @@ fn settle(p: Parser&) -> bool {
     let arrival = await_reply(p);
     if arrival == Arrival.Waiting { return false; }
     let key = p.asked.key;
-    if finish(p,arrival) && key != 0 { keep_reply(key); }
+    if finish(p, arrival) && key != 0 { keep_reply(key); }
     p.handle > 0
 }
 
@@ -252,9 +252,9 @@ fn replies_arrived() -> bool {
     for &p in parsers {
         if p.handle <= 0 || p.asked.since == 0 { continue; }
         let key = p.asked.key;
-        let arrival = await_until(p,0);
+        let arrival = await_until(p, 0);
         if arrival == Arrival.Waiting && clock_ns() <= p.asked.since+LOST_NS { busy = true; continue; }
-        if finish(p,arrival) && key != 0 { keep_reply(key); }
+        if finish(p, arrival) && key != 0 { keep_reply(key); }
         changed = true;
     }
     changed || early_arrived || !busy

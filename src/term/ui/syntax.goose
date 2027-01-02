@@ -52,24 +52,24 @@ const LEXED_NS = 400000000;
 // Fetch a branch at the cursor so a redraw never needs the whole tree.
 fn document_match(f: const Frame&, path: const u8[:], text: const u8[:],
                   at: i64, opts: const Options&) -> i64 {
-    if !opts.syntax || at < 0 || at >= text.len || !hx::is_valid_pair(hx::char_at(text,at)) ||
-       scope_exact(f.theme,"ui.cursor.match") < 0 { return -1; }
-    let id = if opts.language == AUTO_LANGUAGE { syntax::detect(path,text) } else { opts.language };
+    if !opts.syntax || at < 0 || at >= text.len || !hx::is_valid_pair(hx::char_at(text, at)) ||
+       scope_exact(f.theme, "ui.cursor.match") < 0 { return -1; }
+    let id = if opts.language == AUTO_LANGUAGE { syntax::detect(path, text) } else { opts.language };
     let language = if id == GOOSE_LANGUAGE { "goose" } else { syntax::language_name(id) };
     var layers: ts::Layer[>..] = [];
     var spans: ts::Span[>..] = [];
-    ts::be_patient(opts.revision,COLORED_NS);
+    ts::be_patient(opts.revision, COLORED_NS);
     defer { ts::impatient(); }
     if !ts::available(language) ||
-       !ts::layers(language,text,at,hx::next_char(text,at),opts.revision,layers,spans) { return -1; }
-    var index = hx::layer_for_range(layers,spans,at,at);
+       !ts::layers(language, text, at, hx::next_char(text, at), opts.revision, layers, spans) { return -1; }
+    var index = hx::layer_for_range(layers, spans, at, at);
     while index >= 0 {
         let origin = layers[index].start;
         var question: u8[>..] = [];
-        for n in tsworker::encode(tsworker::Question { motion: tsworker::Motion.Bracket, .. }) { ts::put_u32(question,n); }
-        for _ in 2 { ts::put_u32(question,at-origin); }
-        let source = ts::layer_source(layers[index],spans,text,opts.revision);
-        if ts::request(source,ts::Ask.Motions,question) {
+        for n in tsworker::encode(tsworker::Question { motion: tsworker::Motion.Bracket, .. }) { ts::put_u32(question, n); }
+        for _ in 2 { ts::put_u32(question, at-origin); }
+        let source = ts::layer_source(layers[index], spans, text, opts.revision);
+        if ts::request(source, ts::Ask.Motions, question) {
             var r = ts::Read {};
             return if ts::number(r) > 0 { origin+ts::number(r) } else { -1 };
         }
@@ -80,12 +80,12 @@ fn document_match(f: const Frame&, path: const u8[:], text: const u8[:],
 
 fn lexer(queries: captures::Index&, path: const u8[:], text: const u8[:],
          selected: i64, rainbow: bool) -> Lexer {
-    let id = if selected == AUTO_LANGUAGE { syntax::detect(path,text) } else { selected };
+    let id = if selected == AUTO_LANGUAGE { syntax::detect(path, text) } else { selected };
     let profile = syntax::language_name(id);
-    let goose = id == GOOSE_LANGUAGE || (id < 0 && ends_with(path,".goose")) || profile == "goose";
+    let goose = id == GOOSE_LANGUAGE || (id < 0 && ends_with(path, ".goose")) || profile == "goose";
     let name: const u8[:] = if goose { "goose" } else { profile };
     let html = name == "html" || name == "xml" || name == "vue" || name == "svelte";
-    let query = captures::compile(queries,name);
+    let query = captures::compile(queries, name);
     let comment: const u8[:] = if goose { "//" } else if id >= 0 { syntax::language(id).comment } else { "" };
     let open: const u8[:] = if goose { "/*" } else if html { "<!--" }
         else if id >= 0 { syntax::language(id).block_start } else { "" };
@@ -102,8 +102,8 @@ fn lexer(queries: captures::Index&, path: const u8[:], text: const u8[:],
 }
 
 fn token_style(f: Frame&, start: i64, end: i64, scope: const u8[:]) {
-    if scope.len == 0 || end <= start || (protocol.uncolored && !starts_with(scope,"rainbow.")) { return; }
-    let style = get_style(f.theme,scope);
+    if scope.len == 0 || end <= start || (protocol.uncolored && !starts_with(scope, "rainbow.")) { return; }
+    let style = get_style(f.theme, scope);
     if style == (Style {}) { return; }
     let n = f.syntax_spans.len;
     if n > 0 && f.syntax_spans[n - 1].end == start && f.syntax_spans[n - 1].style == style {
@@ -120,7 +120,7 @@ fn identifier_end(text: const u8[:], start: i64, end: i64) -> i64 {
     while p < end {
         let c = text[p];
         if plain_word(c) { p += 1; }
-        else if c >= 128 && hx::char_is_word(hx::char_at(text,p)) { p = hx::next_char(text,p); }
+        else if c >= 128 && hx::char_is_word(hx::char_at(text, p)) { p = hx::next_char(text, p); }
         else { break; }
     }
     p
@@ -148,14 +148,14 @@ fn word_scope(index: const captures::Index&, lex: const Lexer&, state: LexicalSt
         return "";
     }
     if lex.data && (next == '=' || next == ':') { return "variable.other.member"; }
-    let literal = captures::scope(index,lex.query,word);
+    let literal = captures::scope(index, lex.query, word);
     if literal.len != 0 { return literal; }
     if lex.name == "sql" {
         var lower: u8[..80] = "";
         if word.len <= lower.cap {
             lower.append(word);
             to_lower(lower);
-            let name = captures::scope(index,lex.query,lower);
+            let name = captures::scope(index, lex.query, lower);
             if name.len != 0 { return name; }
         }
     }
@@ -205,11 +205,11 @@ fn number_end(text: const u8[:], start: i64, end: i64) -> i64, bool {
 fn block_comment(text: const u8[:], p: i64&, end: i64, lex: const Lexer&, state: LexicalState&) {
     let nested = (lex.name == "rust" || lex.name == "swift" || lex.name == "haskell") && lex.open.len > 0;
     while p < end {
-        if starts_with(text[p..end],lex.close) {
+        if starts_with(text[p..end], lex.close) {
             state.comment_depth -= 1;
             p += lex.close.len;
             if state.comment_depth == 0 { return; }
-        } else if nested && starts_with(text[p..end],lex.open) {
+        } else if nested && starts_with(text[p..end], lex.open) {
             p += lex.open.len;
             state.comment_depth += 1;
         } else { p += 1; }
@@ -223,10 +223,10 @@ fn quoted_string(f: Frame&, text: const u8[:], start: i64, p: i64&, end: i64,
     while p < end {
         let c = text[p];
         if c == '\\' && p + 1 < end {
-            if visible && p > show_from { token_style(f,part,p,"string"); }
+            if visible && p > show_from { token_style(f, part, p, "string"); }
             let escape = p;
-            p = hx::next_char(text,p + 1);
-            if visible && p > show_from { token_style(f,escape,p,"constant.character.escape"); }
+            p = hx::next_char(text, p + 1);
+            if visible && p > show_from { token_style(f, escape, p, "constant.character.escape"); }
             part = p;
             continue;
         }
@@ -243,29 +243,29 @@ fn quoted_string(f: Frame&, text: const u8[:], start: i64, p: i64&, end: i64,
     }
     if !state.triple && quote != 96 && lex.name != "rust" && lex.name != "bash" { state.quote = 0; }
     if visible && p > show_from {
-        let next = next_nonspace(text,p,end);
+        let next = next_nonspace(text, p, end);
         if lex.data && next < end && (text[next] == ':' || text[next] == '=') {
-            token_style(f,part,p,"variable.other.member");
+            token_style(f, part, p, "variable.other.member");
         } else if quote == '\'' && (lex.name == "rust" || lex.name == "goose" || lex.name == "c") {
-            token_style(f,part,p,"constant.character");
-        } else { token_style(f,part,p,"string"); }
+            token_style(f, part, p, "constant.character");
+        } else { token_style(f, part, p, "string"); }
     }
 }
 
 fn markdown_line(f: Frame&, text: const u8[:], start: i64, end: i64, state: LexicalState&, visible: bool) {
-    let pos = next_nonspace(text,start,end);
+    let pos = next_nonspace(text, start, end);
     let line = text[pos..end];
-    if starts_with(line,"~~~") || (line.len >= 3 && line[0] == 96 && line[1] == 96 && line[2] == 96) {
+    if starts_with(line, "~~~") || (line.len >= 3 && line[0] == 96 && line[1] == 96 && line[2] == 96) {
         state.fenced = !state.fenced;
-        if visible { token_style(f,pos,end,"markup.raw.block"); }
+        if visible { token_style(f, pos, end, "markup.raw.block"); }
         return;
     }
     if !visible || line.len == 0 { return; }
-    if state.fenced { token_style(f,pos,end,"markup.raw.block"); return; }
-    if line[0] == '#' { token_style(f,pos,end,"markup.heading"); return; }
-    if line[0] == '>' { token_style(f,pos,end,"markup.quote"); return; }
-    if starts_with(line,"- ") || starts_with(line,"* ") || starts_with(line,"+ ") {
-        token_style(f,pos,pos+1,"markup.list.unnumbered");
+    if state.fenced { token_style(f, pos, end, "markup.raw.block"); return; }
+    if line[0] == '#' { token_style(f, pos, end, "markup.heading"); return; }
+    if line[0] == '>' { token_style(f, pos, end, "markup.quote"); return; }
+    if starts_with(line, "- ") || starts_with(line, "* ") || starts_with(line, "+ ") {
+        token_style(f, pos, pos+1, "markup.list.unnumbered");
     }
     var p = pos;
     while p < end {
@@ -273,26 +273,26 @@ fn markdown_line(f: Frame&, text: const u8[:], start: i64, end: i64, state: Lexi
         if c != 96 && c != '*' && c != '_' && c != '[' { p += 1; continue; }
         let count = if c != '[' && p + 1 < end && text[p + 1] == c { 2 } else { 1 };
         let marker = if c == '[' { "]" } else { text[p..p + count] };
-        let close = find(text[p + count..end],marker);
+        let close = find(text[p + count..end], marker);
         if close <= 0 { p += count; continue; }
         let past = p + count + close + count;
         let name: const u8[:] = if c == 96 { "markup.raw.inline" }
             else if c == '[' { "markup.link.text" }
             else if count == 2 { "markup.bold" } else { "markup.italic" };
-        token_style(f,p,past,name);
+        token_style(f, p, past, name);
         p = past;
     }
 }
 
 fn lex_line(f: Frame&, text: const u8[:], start: i64, end: i64, lex: const Lexer&,
             state: LexicalState&, visible: bool, show_from: i64 = 0) {
-    if lex.markdown { markdown_line(f,text,start,end,state,visible); return; }
+    if lex.markdown { markdown_line(f, text, start, end, state, visible); return; }
     if start >= end { return; }
     if lex.diff {
         if visible {
-            if text[start] == '+' { token_style(f,start,end,"diff.plus"); }
-            if text[start] == '-' { token_style(f,start,end,"diff.minus"); }
-            if text[start] == '@' { token_style(f,start,end,"diff.delta"); }
+            if text[start] == '+' { token_style(f, start, end, "diff.plus"); }
+            if text[start] == '-' { token_style(f, start, end, "diff.minus"); }
+            if text[start] == '@' { token_style(f, start, end, "diff.delta"); }
         }
         return;
     }
@@ -303,22 +303,22 @@ fn lex_line(f: Frame&, text: const u8[:], start: i64, end: i64, lex: const Lexer
     while p < end {
         let token = p;
         let c = text[p];
-        if state.quote != 0 { quoted_string(f,text,p,p,end,lex,state,visible,show_from); continue; }
+        if state.quote != 0 { quoted_string(f, text, p, p, end, lex, state, visible, show_from); continue; }
         if c <= 32 { p += 1; continue; }
-        if state.comment_depth > 0 || (lex.open.len > 0 && lex.close.len > 0 && starts_with(text[p..end],lex.open)) {
+        if state.comment_depth > 0 || (lex.open.len > 0 && lex.close.len > 0 && starts_with(text[p..end], lex.open)) {
             if state.comment_depth == 0 { state.comment_depth = 1; p += lex.open.len; }
-            block_comment(text,p,end,lex,state);
-            if visible && p > show_from { token_style(f,token,p,"comment.block"); }
+            block_comment(text, p, end, lex, state);
+            if visible && p > show_from { token_style(f, token, p, "comment.block"); }
             continue;
         }
-        if lex.comment.len > 0 && starts_with(text[p..end],lex.comment) {
-            if visible { token_style(f,p,end,"comment.line"); }
+        if lex.comment.len > 0 && starts_with(text[p..end], lex.comment) {
+            if visible { token_style(f, p, end, "comment.line"); }
             return;
         }
         if c == '\'' && lex.name == "rust" && p + 1 < end && plain_word(text[p+1]) &&
            (p + 2 >= end || text[p+2] != '\'') {
-            p = identifier_end(text,p + 1,end);
-            if visible && p > show_from { token_style(f,token,p,"label"); }
+            p = identifier_end(text, p + 1, end);
+            if visible && p > show_from { token_style(f, token, p, "label"); }
             continue;
         }
         if (c == '"' || c == '\'' || c == 96) && (!lex.html || state.in_tag) {
@@ -326,7 +326,7 @@ fn lex_line(f: Frame&, text: const u8[:], start: i64, end: i64, lex: const Lexer
             state.triple = p + 2 < end && text[p + 1] == c && text[p + 2] == c &&
                 (lex.name == "python" || lex.name == "toml" || lex.name == "julia");
             p += if state.triple { 3 } else { 1 };
-            quoted_string(f,text,token,p,end,lex,state,visible,show_from);
+            quoted_string(f, text, token, p, end, lex, state, visible, show_from);
             before_end = before_start;
             continue;
         }
@@ -335,44 +335,44 @@ fn lex_line(f: Frame&, text: const u8[:], start: i64, end: i64, lex: const Lexer
             if c == '>' { state.in_tag = false; }
         }
         if ascii::is_digit(c) {
-            let stop, decimal = number_end(text,p,end);
+            let stop, decimal = number_end(text, p, end);
             p = stop;
             if visible && p > show_from {
-                token_style(f,token,p,if decimal { "constant.numeric.float" } else { "constant.numeric.integer" });
+                token_style(f, token, p, if decimal { "constant.numeric.float" } else { "constant.numeric.integer" });
             }
             before_end = before_start;
             continue;
         }
-        if plain_word(c) || (c >= 128 && hx::char_is_word(hx::char_at(text,p))) {
-            p = identifier_end(text,p,end);
+        if plain_word(c) || (c >= 128 && hx::char_is_word(hx::char_at(text, p))) {
+            p = identifier_end(text, p, end);
             let word = text[token..p];
             if visible && p > show_from {
-                let after = next_nonspace(text,p,end);
+                let after = next_nonspace(text, p, end);
                 let next: i64 = if after < end { text[after] } else { -1 };
                 let prev: i64 = if token > start { text[token - 1] } else { -1 };
-                let scope = word_scope(f.queries,lex,state,word,text[before_start..before_end],next,prev);
-                token_style(f,token,p,scope);
+                let scope = word_scope(f.queries, lex, state, word, text[before_start..before_end], next, prev);
+                token_style(f, token, p, scope);
             }
             before_start = token;
             before_end = p;
             continue;
         }
-        p = hx::next_char(text,p);
+        p = hx::next_char(text, p);
         before_end = before_start;
         let open = c == '(' || c == '[' || c == '{';
         let close = c == ')' || c == ']' || c == '}';
-        if close { state.bracket_depth = max(0,state.bracket_depth - 1); }
+        if close { state.bracket_depth = max(0, state.bracket_depth - 1); }
         if visible && p > show_from {
             if (open || close) && lex.rainbow && f.theme.rainbow_length > 0 {
                 rainbow.clear();
-                format(rainbow,"rainbow.",state.bracket_depth % f.theme.rainbow_length);
-                token_style(f,token,p,rainbow);
+                format(rainbow, "rainbow.", state.bracket_depth % f.theme.rainbow_length);
+                token_style(f, token, p, rainbow);
             } else {
-                let scope = captures::scope(f.queries,lex.query,text[token..p]);
-                if scope.len != 0 { token_style(f,token,p,scope); }
-                else if open || close { token_style(f,token,p,"punctuation.bracket"); }
-                else if c == ',' || c == '.' || c == ';' || c == ':' { token_style(f,token,p,"punctuation.delimiter"); }
-                else if c < 128 { token_style(f,token,p,"operator"); }
+                let scope = captures::scope(f.queries, lex.query, text[token..p]);
+                if scope.len != 0 { token_style(f, token, p, scope); }
+                else if open || close { token_style(f, token, p, "punctuation.bracket"); }
+                else if c == ',' || c == '.' || c == ';' || c == ':' { token_style(f, token, p, "punctuation.delimiter"); }
+                else if c < 128 { token_style(f, token, p, "operator"); }
             }
         }
         if open { state.bracket_depth += 1; }
@@ -420,27 +420,27 @@ fn carried_byte(at: i64, edits: const ts::SourceEdit[:]) -> i64 {
 // Find the colors of the same document that cover most of these bytes,
 // perhaps from before the last few edits.
 fn earlier_colors(cache: const HighlightCache&, revision: i64, language: i64, first: i64, past: i64,
-                  size: i64, rainbow: bool) -> i64,i64 {
+                  size: i64, rainbow: bool) -> i64, i64 {
     var best = -1;
     var covered = 0;
     var edits: ts::SourceEdit[>..] = [];
-    for &entry,i in cache.entries {
+    for &entry, i in cache.entries {
         if entry.revision < 0 || entry.language != language || entry.rainbow != rainbow { continue; }
         edits.clear();
-        if entry.revision != revision && !ts::edits_between(entry.revision,revision,size,edits) { continue; }
-        let n = min(carried_byte(entry.past,edits),past)-max(carried_byte(entry.first,edits),first);
+        if entry.revision != revision && !ts::edits_between(entry.revision, revision, size, edits) { continue; }
+        let n = min(carried_byte(entry.past, edits), past)-max(carried_byte(entry.first, edits), first);
         if n > covered || (best >= 0 && n == covered && entry.used > cache.entries[best].used) { covered = n; best = i; }
     }
-    return best,covered;
+    return best, covered;
 }
 
 fn carry_colors(f: Frame&, slot: i64, revision: i64, size: i64) {
     let entry = f.native_cache.entries[slot];
     var edits: ts::SourceEdit[>..] = [];
-    let _ = entry.revision == revision || ts::edits_between(entry.revision,revision,size,edits);
+    let _ = entry.revision == revision || ts::edits_between(entry.revision, revision, size, edits);
     for h in f.native_cache.spans[entry.start..entry.end] {
-        let start = carried_byte(h.start,edits);
-        let end = carried_byte(h.end,edits);
+        let start = carried_byte(h.start, edits);
+        let end = carried_byte(h.end, edits);
         if start < end { f.syntax_spans.push(Highlight { start: start, end: end, style: h.style, order: h.order }); }
     }
 }
@@ -456,20 +456,20 @@ fn lexer_due(f: const Frame&, drawing: bool) -> bool {
 // sends ahead. The terminal draws the pane again as soon as there is a reply.
 fn pane_highlights(f: Frame&, language: i64, text: const u8[:],
                    first: i64, past: i64, opts: const Options&, remember: bool) -> bool {
-    let slot,covered = earlier_colors(f.native_cache,opts.revision,language,first,past,text.len,opts.rainbow_brackets);
+    let slot, covered = earlier_colors(f.native_cache, opts.revision, language, first, past, text.len, opts.rainbow_brackets);
     let carry = covered*2 >= past-first;
     let from = f.syntax_spans.len;
     let waiting = f.plain_since > 0 && f.plain_view == opts.diagnostic_view;
-    ts::be_patient(opts.revision,if carry || waiting { COLORED_NS } else { PLAIN_NS },first,past);
-    let ok = native_highlights(f,language,text,first,past,opts,remember);
+    ts::be_patient(opts.revision, if carry || waiting { COLORED_NS } else { PLAIN_NS }, first, past);
+    let ok = native_highlights(f, language, text, first, past, opts, remember);
     ts::impatient();
     if !ts::stopped {
         if waiting { f.plain_since = 0; }
         return ok;
     }
-    if !carry && !ok && early_highlights(f,language,text,first,past,opts.revision) {
+    if !carry && !ok && early_highlights(f, language, text, first, past, opts.revision) {
         if remember {
-            cache_highlights(f.native_cache,opts.revision,language,first,past,opts.rainbow_brackets,f.syntax_spans,EARLY_COLORS);
+            cache_highlights(f.native_cache, opts.revision, language, first, past, opts.rainbow_brackets, f.syntax_spans, EARLY_COLORS);
         }
         return true;
     }
@@ -479,12 +479,12 @@ fn pane_highlights(f: Frame&, language: i64, text: const u8[:],
             f.plain_since = clock_ns();
         }
         // A parse as long as this may still take a while, or fail.
-        f.plain_lexed = !ok && lexer_due(f,true);
+        f.plain_lexed = !ok && lexer_due(f, true);
         if f.plain_lexed { return false; }
     }
     if slot >= 0 && (carry || !ok) {
         f.syntax_spans.pop_n(f.syntax_spans.len-from);
-        carry_colors(f,slot,opts.revision,text.len);
+        carry_colors(f, slot, opts.revision, text.len);
     }
     true
 }
@@ -494,11 +494,11 @@ fn native_highlights(f: Frame&, language: i64, text: const u8[:],
     if language < 0 { return false; }
     var marks: ts::Mark[>..] = [];
     let colors = if opts.rainbow_brackets { f.theme.rainbow_length } else { 0 };
-    if !ts::highlights(language,text,first,past,opts.revision,colors,marks) { return false; }
-    add_marks(f,marks);
+    if !ts::highlights(language, text, first, past, opts.revision, colors, marks) { return false; }
+    add_marks(f, marks);
     if remember && !(ts::patient && ts::stopped) {
-        cache_highlights(f.native_cache,opts.revision,language,first,past,
-                         opts.rainbow_brackets,f.syntax_spans);
+        cache_highlights(f.native_cache, opts.revision, language, first, past,
+                         opts.rainbow_brackets, f.syntax_spans);
     }
     true
 }
@@ -506,14 +506,14 @@ fn native_highlights(f: Frame&, language: i64, text: const u8[:],
 // Outer grammar first, then children. Rendering consumes spans by position
 // but restores this order when several styles overlap.
 fn add_marks(f: Frame&, marks: const ts::Mark[:]) {
-    for &m in marks { token_style(f,m.start,m.end,m.name); }
-    sort(f.syntax_spans) { a,b => a.start < b.start };
+    for &m in marks { token_style(f, m.start, m.end, m.name); }
+    sort(f.syntax_spans) { a, b => a.start < b.start };
 }
 
 fn early_highlights(f: Frame&, language: i64, text: const u8[:], first: i64, past: i64, revision: i64) -> bool {
     var marks: ts::Mark[>..] = [];
-    if !ts::early_highlights(language,text,first,past,revision,marks) { return false; }
-    add_marks(f,marks);
+    if !ts::early_highlights(language, text, first, past, revision, marks) { return false; }
+    add_marks(f, marks);
     true
 }
 
@@ -539,8 +539,8 @@ fn lexical_restore(f: Frame&, size: i64, language: i64, revision: i64,
         f.lexical_language = language;
     }
     if f.lexical_revision != revision || f.lexical_size != size {
-        let keep = ts::unchanged_prefix(f.lexical_revision,revision,f.lexical_size,size);
-        let count = lexical_count(f.lexical_points,keep);
+        let keep = ts::unchanged_prefix(f.lexical_revision, revision, f.lexical_size, size);
+        let count = lexical_count(f.lexical_points, keep);
         f.lexical_points.pop_n(f.lexical_points.len-count);
         f.lexical_revision = revision;
         f.lexical_size = size;
@@ -549,7 +549,7 @@ fn lexical_restore(f: Frame&, size: i64, language: i64, revision: i64,
         f.lexical_stride = LEXICAL_STRIDE;
         return f.lexical_stride;
     }
-    let low = lexical_count(f.lexical_points,first);
+    let low = lexical_count(f.lexical_points, first);
     if low > 0 && f.lexical_points[low-1].byte > pos {
         pos = f.lexical_points[low-1].byte;
         state = f.lexical_points[low-1].state;
@@ -585,12 +585,12 @@ fn ensure_syntax_generation(f: Frame&) {
 // Start the lexer with up to 4 KiB of preceding complete lines.
 fn lex_nearby(f: Frame&, text: const u8[:], first: i64, past: i64, lex: const Lexer&, show_from: i64) {
     var state = LexicalState {};
-    var p = max(0,first-4096);
-    if p > 0 { p += hx::line_pos(text[p..first],1); }
+    var p = max(0, first-4096);
+    if p > 0 { p += hx::line_pos(text[p..first], 1); }
     while p < past && p < text.len {
-        let end = hx::line_end(text[..past],p);
-        lex_line(f,text,p,end,lex,state,p >= first,show_from);
-        p = hx::next_grapheme(text,end);
+        let end = hx::line_end(text[..past], p);
+        lex_line(f, text, p, end, lex, state, p >= first, show_from);
+        p = hx::next_grapheme(text, end);
     }
 }
 
@@ -599,12 +599,12 @@ fn highlight_document(f: Frame&, path: const u8[:], text: const u8[:], first: i6
                       display_start: i64 = -1, remember: bool = true, pane: bool = false) {
     if !opts.syntax || first >= past || first >= text.len { return; }
     ensure_syntax_generation(f);
-    let lex = lexer(f.queries,path,text,opts.language,opts.rainbow_brackets);
-    let show_from = max(first,display_start);
-    if remember && cached_highlights(f.native_cache,opts.revision,lex.id,show_from,past,
-                         opts.rainbow_brackets,f.syntax_spans) { return; }
-    if pane && pane_highlights(f,lex.id,text,show_from,past,opts,remember) { return; }
-    if native && !pane && native_highlights(f,lex.id,text,show_from,past,opts,remember) { return; }
+    let lex = lexer(f.queries, path, text, opts.language, opts.rainbow_brackets);
+    let show_from = max(first, display_start);
+    if remember && cached_highlights(f.native_cache, opts.revision, lex.id, show_from, past,
+                         opts.rainbow_brackets, f.syntax_spans) { return; }
+    if pane && pane_highlights(f, lex.id, text, show_from, past, opts, remember) { return; }
+    if native && !pane && native_highlights(f, lex.id, text, show_from, past, opts, remember) { return; }
     if !has_colors(lex.id) { return; }
     if cache.syntax_start > first || cache.syntax_language != lex.id || cache.syntax_generation != ts::generation {
         cache.syntax_generation = ts::generation;
@@ -616,36 +616,36 @@ fn highlight_document(f: Frame&, path: const u8[:], text: const u8[:], first: i6
     var p = cache.syntax_start;
     let history = opts.revision >= 0 && first > 16384;
     var next = text.len+1;
-    if history && p < first { next = lexical_restore(f,text.len,lex.id,opts.revision,first,p,state); }
+    if history && p < first { next = lexical_restore(f, text.len, lex.id, opts.revision, first, p, state); }
     let deadline = if pane && history && ts::interactive { clock_ns()+LEXER_NS } else { -1 };
     var look = p+65536;
     while p < first {
-        let end = hx::line_end(text,p);
-        lex_line(f,text,p,end,lex,state,false);
-        p = hx::next_grapheme(text,end);
-        if p >= next { next = lexical_record(f,p,state); }
+        let end = hx::line_end(text, p);
+        lex_line(f, text, p, end, lex, state, false);
+        p = hx::next_grapheme(text, end);
+        if p >= next { next = lexical_record(f, p, state); }
         if deadline < 0 || p < look || p >= first { continue; }
         look = p+65536;
         if clock_ns() < deadline { continue; }
         // The next frame continues here. Until then guess that the visible
         // lines do not start inside a comment or a string.
         let points .= f.lexical_points;
-        if points.len == 0 || points[points.len-1].byte < p { let _ = lexical_record(f,p,state); }
+        if points.len == 0 || points[points.len-1].byte < p { let _ = lexical_record(f, p, state); }
         ts::postpone();
-        lex_nearby(f,text,first,past,lex,show_from);
+        lex_nearby(f, text, first, past, lex, show_from);
         return;
     }
     cache.syntax_start = first;
     cache.syntax_state = state;
     p = first;
     while p < past && p < text.len {
-        let end = hx::line_end(text[..past],p);
-        lex_line(f,text,p,end,lex,state,true,show_from);
-        p = hx::next_grapheme(text,end);
+        let end = hx::line_end(text[..past], p);
+        lex_line(f, text, p, end, lex, state, true, show_from);
+        p = hx::next_grapheme(text, end);
     }
     if remember && !ts::stopped {
-        cache_highlights(f.native_cache,opts.revision,lex.id,show_from,past,
-                         opts.rainbow_brackets,f.syntax_spans);
+        cache_highlights(f.native_cache, opts.revision, lex.id, show_from, past,
+                         opts.rainbow_brackets, f.syntax_spans);
     }
 }
 
@@ -656,33 +656,33 @@ fn highlight_rows(f: Frame&, path: const u8[:], text: const u8[:],
                   rows: const VisualLine[:], vp: Viewport&, opts: const Options&) {
     if !opts.syntax || rows.len == 0 { return; }
     let first = rows[0].start;
-    let past = min(text.len,rows[rows.len-1].end);
+    let past = min(text.len, rows[rows.len-1].end);
     var gaps = false;
     for i in 1..rows.len {
         if rows[i].start-rows[i-1].end > 2048 { gaps = true; break; }
     }
     if !gaps {
-        highlight_document(f,path,text,rows[0].line_start,past,vp.cache,opts,true,first,true,true);
+        highlight_document(f, path, text, rows[0].line_start, past, vp.cache, opts, true, first, true, true);
         return;
     }
     ensure_syntax_generation(f);
-    let lex = lexer(f.queries,path,text,opts.language,opts.rainbow_brackets);
-    let save = f.inlays.len == 0 && !wraps(vp.width,opts) && opts.revision >= 0;
+    let lex = lexer(f.queries, path, text, opts.language, opts.rainbow_brackets);
+    let save = f.inlays.len == 0 && !wraps(vp.width, opts) && opts.revision >= 0;
     let left = vp.left/1024*1024;
-    if save && cached_highlights(f.native_cache,opts.revision,lex.id,first,past,
-                                opts.rainbow_brackets,f.syntax_spans,left,vp.width) { return; }
+    if save && cached_highlights(f.native_cache, opts.revision, lex.id, first, past,
+                                opts.rainbow_brackets, f.syntax_spans, left, vp.width) { return; }
     var merged: Highlight[>..] = [];
     var from = 0;
     for i in 1..rows.len+1 {
         if i < rows.len && rows[i].start-rows[i-1].end <= 2048 { continue; }
         let start = rows[from].start;
-        let end = min(text.len,rows[i-1].end);
+        let end = min(text.len, rows[i-1].end);
         if start < end {
-            highlight_document(f,path,text,rows[from].line_start,end,vp.cache,opts,true,start,false,true);
+            highlight_document(f, path, text, rows[from].line_start, end, vp.cache, opts, true, start, false, true);
             let order = merged.len;
             for h in f.syntax_spans {
-                let a = max(h.start,start);
-                let b = min(h.end,end);
+                let a = max(h.start, start);
+                let b = min(h.end, end);
                 if a < b {
                     merged.push(Highlight { start: a, end: b, style: h.style, order: order+h.order });
                 }
@@ -693,8 +693,8 @@ fn highlight_rows(f: Frame&, path: const u8[:], text: const u8[:],
     }
     f.syntax_spans.append(merged);
     if save && !ts::pending {
-        cache_highlights(f.native_cache,opts.revision,lex.id,first,past,
-                         opts.rainbow_brackets,merged,left,vp.width);
+        cache_highlights(f.native_cache, opts.revision, lex.id, first, past,
+                         opts.rainbow_brackets, merged, left, vp.width);
     }
 }
 
@@ -704,21 +704,21 @@ fn highlight_rows(f: Frame&, path: const u8[:], text: const u8[:],
 fn highlight_preview(f: Frame&, path: const u8[:], text: const u8[:],
                      rows: const VisualLine[:], opts: const Options&) {
     if !opts.syntax || rows.len == 0 { return; }
-    let lex = lexer(f.queries,path,text,opts.language,opts.rainbow_brackets);
+    let lex = lexer(f.queries, path, text, opts.language, opts.rainbow_brackets);
     if !has_colors(lex.id) { return; }
     var state = LexicalState {};
     let start = rows[0].line_start;
-    var p = max(0,start-4096);
-    if p > 0 { p += hx::line_pos(text[p..start],1); }
+    var p = max(0, start-4096);
+    if p > 0 { p += hx::line_pos(text[p..start], 1); }
     while p < start {
-        let end = hx::line_end(text,p);
-        lex_line(f,text,p,end,lex,state,false);
-        p = hx::next_grapheme(text,end,true);
+        let end = hx::line_end(text, p);
+        lex_line(f, text, p, end, lex, state, false);
+        p = hx::next_grapheme(text, end, true);
     }
     var line = -1;
     for row in rows {
         if row.line == line { continue; }
         line = row.line;
-        lex_line(f,text,row.line_start,row.line_end,lex,state,true,row.start);
+        lex_line(f, text, row.line_start, row.line_end, lex, state, true, row.start);
     }
 }

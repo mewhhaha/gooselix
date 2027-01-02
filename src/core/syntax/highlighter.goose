@@ -32,12 +32,12 @@ fn ordered(a: Ordered, b: Ordered) -> bool {
 }
 
 fn source_order(caps: const Capture[:], order: Ordered[>..]&) {
-    for &c,i in caps {
+    for &c, i in caps {
         if c.start < c.end {
             order.push(Ordered { start: c.start, end: c.end, pattern: c.pattern, index: i });
         }
     }
-    sort(order) { a,b => ordered(a,b) };
+    sort(order) { a, b => ordered(a, b) };
 }
 
 fn mark_limit() -> i64 {
@@ -66,7 +66,7 @@ fn identifier_bucket(text: const u8[:]) -> i64 {
 fn references(text: const u8[:], captures: const Capture[:], first: i64, past: i64,
               out: Mark[>..]&, locals: Span[>..]&, edge: i64 = 0) -> bool {
     var order: Ordered[>..] = [];
-    source_order(captures,order);
+    source_order(captures, order);
     var scopes: Scope[>..] = [Scope { end: text.len, parent: -1, inherit: true }];
     var defs: Definition[>..] = [];
     var buckets: i64[1024] = [-1;1024];
@@ -80,7 +80,7 @@ fn references(text: const u8[:], captures: const Capture[:], first: i64, past: i
         if c.name == "local.scope" {
             scopes.push(Scope { end: c.end, parent: scope, inherit: c.inherit });
             scope = scopes.len-1;
-        } else if starts_with(c.name,"local.definition.") {
+        } else if starts_with(c.name, "local.definition.") {
             let bucket = (identifier_bucket(text[c.start..c.end])+scope) & 1023;
             defs.push(Definition { scope: scope, kind: event.index, next: buckets[bucket] });
             buckets[bucket] = defs.len-1;
@@ -104,7 +104,7 @@ fn references(text: const u8[:], captures: const Capture[:], first: i64, past: i
                 entered += 1;
                 scope = entered;
             } else if cap.name == "local.reference" { reference = true; }
-            else if starts_with(cap.name,"local.definition.") { definition = true; }
+            else if starts_with(cap.name, "local.definition.") { definition = true; }
             else { reference = false; }
             i += 1;
         }
@@ -132,7 +132,7 @@ fn references(text: const u8[:], captures: const Capture[:], first: i64, past: i
         }
         let c .= captures[found];
         if start >= c.start { locals.push(Span { start: start, end: end, .. }); }
-        if reference && start >= c.end { mark(out,start,end,c.name[17..],LOCAL_REFERENCE); }
+        if reference && start >= c.end { mark(out, start, end, c.name[17..], LOCAL_REFERENCE); }
     }
     complete
 }
@@ -165,7 +165,7 @@ fn prefix_bytes() -> i64 {
 
 fn evict_prefix() {
     var victim = 0;
-    for &entry,i in prefixes {
+    for &entry, i in prefixes {
         if entry.used < prefixes[victim].used { victim = i; }
     }
     let old = prefixes[victim];
@@ -189,15 +189,15 @@ fn evict_prefix() {
 // the window containing its first byte.
 fn prefix_declarations(caps: const Capture[:], from: i64, until: i64, edge: i64,
                        definitions: Capture[>..]&, scopes: i64[>..]&) -> bool {
-    let limit = min(300000,capture_limit());
+    let limit = min(300000, capture_limit());
     var order: Ordered[>..] = [];
-    for &c,i in caps {
+    for &c, i in caps {
         if c.start < c.end && c.start < until &&
-           (c.name == "local.scope" || starts_with(c.name,"local.definition.")) {
+           (c.name == "local.scope" || starts_with(c.name, "local.definition.")) {
             order.push(Ordered { start: c.start, end: c.end, pattern: c.pattern, index: i });
         }
     }
-    sort(order) { a,b => ordered(a,b) };
+    sort(order) { a, b => ordered(a, b) };
     var ends: i64[>..] = [];
     for event in order {
         let c .= caps[event.index];
@@ -208,7 +208,7 @@ fn prefix_declarations(caps: const Capture[:], from: i64, until: i64, edge: i64,
                 if definitions.len+scopes.len >= limit { return false; }
                 scopes.push(c.start);
             }
-        } else if c.start >= from && c.end <= edge && starts_with(c.name,"local.definition.") &&
+        } else if c.start >= from && c.end <= edge && starts_with(c.name, "local.definition.") &&
                   (ends.len == 0 || ends[ends.len-1] > edge) {
             if definitions.len+scopes.len >= limit { return false; }
             definitions.push(c);
@@ -220,7 +220,7 @@ fn prefix_declarations(caps: const Capture[:], from: i64, until: i64, edge: i64,
 fn save_prefix(language: i64, text: const u8[:], edge: i64, revision: i64,
                definitions: const Capture[:], scopes: const i64[:], remember_text: bool = true) {
     let metadata = bytes_of(definitions).len+bytes_of(scopes).len;
-    let limit = min(PREFIX_BYTES,unix::document_limit());
+    let limit = min(PREFIX_BYTES, unix::document_limit());
     if metadata > limit { return; }
     // A transaction can prove this prefix unchanged even if the source
     // cannot be retained for later byte-for-byte comparisons.
@@ -243,17 +243,17 @@ fn scopes_match(caps: const Capture[:], edge: i64, expected: const i64[:]) -> bo
     for &c in caps {
         if c.start < edge && c.end > edge && c.name == "local.scope" { starts.push(c.start); }
     }
-    sort(starts) { a,b => a < b };
+    sort(starts) { a, b => a < b };
     starts == expected
 }
 
 fn matching_prefix(language: i64, text: const u8[:], first: i64, revision: i64,
                    distance: i64 = 16384) -> i64 {
     var best = -1;
-    for &entry,i in prefixes {
+    for &entry, i in prefixes {
         if entry.language != language || entry.edge > first || first-entry.edge > distance { continue; }
         if entry.revision != revision &&
-           unchanged_prefix(entry.revision,revision,entry.size,text.len) < entry.edge &&
+           unchanged_prefix(entry.revision, revision, entry.size, text.len) < entry.edge &&
            (entry.stored != entry.edge || text[..entry.edge] != prefix_source[entry.start..entry.start+entry.edge]) {
             continue;
         }
@@ -273,7 +273,7 @@ var gathered_scopes: i64[>..] = [];
 fn resume_prefix(language: i64, revision: i64, size: i64, edge: i64) -> i64 {
     if gathered.language == language && gathered.edge == edge &&
        (gathered.revision == revision ||
-        unchanged_prefix(gathered.revision,revision,gathered.size,size) >= gathered.until) {
+        unchanged_prefix(gathered.revision, revision, gathered.size, size) >= gathered.until) {
         return gathered.until;
     }
     gathered_definitions.clear();
@@ -289,8 +289,8 @@ fn gather_prefix(layer: Layer, spans: const Span[:], text: const u8[:], edge: i6
     var from = 0;
     if slot >= 0 && prefixes[slot].edge < edge {
         let entry = prefixes[slot];
-        if layer_query(layer,spans,text,Kind.Locals,entry.edge,edge,revision,page) &&
-           scopes_match(page,entry.edge,prefix_scopes[entry.scopes..entry.scopes+entry.depth]) {
+        if layer_query(layer, spans, text, Kind.Locals, entry.edge, edge, revision, page) &&
+           scopes_match(page, entry.edge, prefix_scopes[entry.scopes..entry.scopes+entry.depth]) {
             // An enclosing pattern can return captures outside the query
             // window. Earlier definitions already belong to the cache.
             var count = 0;
@@ -302,19 +302,19 @@ fn gather_prefix(layer: Layer, spans: const Span[:], text: const u8[:], edge: i6
             page.pop_n(page.len-count);
             if page.len+entry.count > capture_limit() { return false; }
             page.append(prefix_definitions[entry.defs..entry.defs+entry.count]);
-            if !prefix_declarations(page,0,edge,edge,definitions,scopes) { return false; }
+            if !prefix_declarations(page, 0, edge, edge, definitions, scopes) { return false; }
             prefix_clock += 1;
             prefixes[slot].used = prefix_clock;
             return true;
         }
     }
-    from = resume_prefix(layer.language,revision,text.len,edge);
+    from = resume_prefix(layer.language, revision, text.len, edge);
     while from < edge {
-        var until = min(edge,from+PREFIX_PAGE);
+        var until = min(edge, from+PREFIX_PAGE);
         while until < edge && (text[until]&192) == 128 { until += 1; }
         page.clear();
-        if !layer_query(layer,spans,text,Kind.Locals,from,until,revision,page) { return false; }
-        if !prefix_declarations(page,from,until,edge,gathered_definitions,gathered_scopes) {
+        if !layer_query(layer, spans, text, Kind.Locals, from, until, revision, page) { return false; }
+        if !prefix_declarations(page, from, until, edge, gathered_definitions, gathered_scopes) {
             gathered = Gathered { .. };
             return false;
         }
@@ -340,34 +340,34 @@ fn local_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64
     }
     var caps: Capture[>..] = [];
     let large = !dump && layer.parent < 0 && revision >= 0 && first > 16384;
-    let slot = if large { matching_prefix(layer.language,text,first,revision) } else { -1 };
+    let slot = if large { matching_prefix(layer.language, text, first, revision) } else { -1 };
     if slot >= 0 {
         let entry = prefixes[slot];
-        if layer_query(layer,spans,text,Kind.Locals,entry.edge,past,revision,caps) &&
+        if layer_query(layer, spans, text, Kind.Locals, entry.edge, past, revision, caps) &&
            caps.len+entry.count <= capture_limit() &&
-           scopes_match(caps,entry.edge,prefix_scopes[entry.scopes..entry.scopes+entry.depth]) {
+           scopes_match(caps, entry.edge, prefix_scopes[entry.scopes..entry.scopes+entry.depth]) {
             caps.append(prefix_definitions[entry.defs..entry.defs+entry.count]);
             prefix_clock += 1;
             prefixes[slot].used = prefix_clock;
             prefixes[slot].revision = revision;
             prefixes[slot].size = text.len;
-            let _ = references(text,caps,first,past,marks,locals);
+            let _ = references(text, caps, first, past, marks, locals);
             return;
         }
         caps.clear();
     }
     if !large {
         let until = if layer.end-layer.start <= 65536 { layer.end } else { past };
-        if layer_query(layer,spans,text,Kind.Locals,layer.start,until,revision,caps) {
-            let _ = references(text,caps,first,past,marks,locals);
+        if layer_query(layer, spans, text, Kind.Locals, layer.start, until, revision, caps) {
+            let _ = references(text, caps, first, past, marks, locals);
             // An unresolved local reference or a discard still starts
             // a new dump span. Keep its position in the owning layer.
             if dump {
                 let limit = mark_limit();
                 for &c in caps {
                     if marks.len >= limit { return; }
-                    if c.name != "local.scope" && !starts_with(c.name,"local.definition.") {
-                        mark(marks,c.start,c.end,"_local",LOCAL_BOUNDARY);
+                    if c.name != "local.scope" && !starts_with(c.name, "local.definition.") {
+                        mark(marks, c.start, c.end, "_local", LOCAL_BOUNDARY);
                     }
                 }
             }
@@ -378,11 +378,11 @@ fn local_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64
     while edge > 0 && (text[edge]&192) == 128 { edge -= 1; }
     var definitions: Capture[>..] = [];
     var scopes: i64[>..] = [];
-    if edge <= PREFIX_PAGE && layer_query(layer,spans,text,Kind.Locals,0,past,revision,caps) {
-        if prefix_declarations(caps,0,edge,edge,definitions,scopes) {
-            save_prefix(layer.language,text,edge,revision,definitions,scopes);
+    if edge <= PREFIX_PAGE && layer_query(layer, spans, text, Kind.Locals, 0, past, revision, caps) {
+        if prefix_declarations(caps, 0, edge, edge, definitions, scopes) {
+            save_prefix(layer.language, text, edge, revision, definitions, scopes);
         }
-        let _ = references(text,caps,first,past,marks,locals);
+        let _ = references(text, caps, first, past, marks, locals);
         return;
     }
 
@@ -390,33 +390,33 @@ fn local_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64
     // names can be resolved within the enclosing function. In that case
     // earlier declarations cannot change the result, even after an edit.
     caps.clear();
-    if !layer_query(layer,spans,text,Kind.Locals,edge,past,revision,caps) { return; }
+    if !layer_query(layer, spans, text, Kind.Locals, edge, past, revision, caps) { return; }
     let before = marks.len;
-    if references(text,caps,first,past,marks,locals,edge) { return; }
+    if references(text, caps, first, past, marks, locals, edge) { return; }
 
     // Otherwise scan the prefix in bounded windows. Keep the viewport's
     // own result if any request fails. No unbounded response is required.
     hurry();
-    var nearby = matching_prefix(layer.language,text,edge,revision,2*PREFIX_PAGE);
+    var nearby = matching_prefix(layer.language, text, edge, revision, 2*PREFIX_PAGE);
     if nearby < 0 && edge > 2*PREFIX_PAGE {
         // A jump deep into the file often precedes a backward scroll.
         // Retain a second checkpoint one page earlier without duplicating
         // the source bytes.
         var earlier = edge-PREFIX_PAGE;
         while earlier > 0 && (text[earlier]&192) == 128 { earlier -= 1; }
-        if !gather_prefix(layer,spans,text,earlier,revision,-1,definitions,scopes) { return; }
-        save_prefix(layer.language,text,earlier,revision,definitions,scopes,false);
-        nearby = matching_prefix(layer.language,text,edge,revision,2*PREFIX_PAGE);
+        if !gather_prefix(layer, spans, text, earlier, revision, -1, definitions, scopes) { return; }
+        save_prefix(layer.language, text, earlier, revision, definitions, scopes, false);
+        nearby = matching_prefix(layer.language, text, edge, revision, 2*PREFIX_PAGE);
         definitions.clear();
         scopes.clear();
     }
-    if !gather_prefix(layer,spans,text,edge,revision,nearby,definitions,scopes) { return; }
-    save_prefix(layer.language,text,edge,revision,definitions,scopes);
+    if !gather_prefix(layer, spans, text, edge, revision, nearby, definitions, scopes) { return; }
+    save_prefix(layer.language, text, edge, revision, definitions, scopes);
     if definitions.len > 0 && caps.len+definitions.len <= capture_limit() {
         marks.pop_n(marks.len-before);
         locals.clear();
         caps.append(definitions);
-        let _ = references(text,caps,first,past,marks,locals);
+        let _ = references(text, caps, first, past, marks, locals);
     }
 }
 
@@ -450,8 +450,8 @@ fn include_mark(out: Mark[>..]&, ranges: const Span[:], m: const Mark&, capacity
     }
     while low < ranges.len && ranges[low].start < m.end {
         var clipped = m;
-        clipped.start = max(m.start,ranges[low].start);
-        clipped.end = min(m.end,ranges[low].end);
+        clipped.start = max(m.start, ranges[low].start);
+        clipped.end = min(m.end, ranges[low].end);
         if clipped.start < clipped.end {
             if out.len >= capacity { return false; }
             out.push(clipped);
@@ -476,19 +476,19 @@ fn mark_before(a: const Mark&, b: const Mark&) -> bool {
 fn layer_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64, past: i64,
                revision: i64, out: Mark[>..]&, child_spans: const Span[:]) -> bool {
     var marks: Mark[>..] = [];
-    if !raw_marks(layer,spans,text,first,past,revision,marks,false) { return false; }
-    resolve_marks(marks,layer_ranges(layer,spans),out,child_spans)
+    if !raw_marks(layer, spans, text, first, past, revision, marks, false) { return false; }
+    resolve_marks(marks, layer_ranges(layer, spans), out, child_spans)
 }
 
 fn raw_marks(layer: Layer, spans: const Span[:], text: const u8[:], first: i64, past: i64,
              revision: i64, marks: Mark[>..]&, dump: bool) -> bool {
     var highlights: Capture[>..] = [];
-    if !layer_query(layer,spans,text,Kind.Highlights,first,past,revision,highlights) { return false; }
+    if !layer_query(layer, spans, text, Kind.Highlights, first, past, revision, highlights) { return false; }
     var locals: Span[>..] = [];
     // Resolve definitions before the viewport. The root and enclosing
     // local scopes are included by Tree-sitter's overlapping byte range.
-    local_marks(layer,spans,text,first,past,revision,marks,locals,dump);
-    add_highlights(highlights,locals,first,past,marks)
+    local_marks(layer, spans, text, first, past, revision, marks, locals, dump);
+    add_highlights(highlights, locals, first, past, marks)
 }
 
 fn add_highlights(captures: const Capture[:], locals: const Span[:], first: i64, past: i64, marks: Mark[>..]&) -> bool {
@@ -496,9 +496,9 @@ fn add_highlights(captures: const Capture[:], locals: const Span[:], first: i64,
     if marks.len >= limit { return false; }
     for &c in captures {
         if c.end <= first || c.start >= past { continue; }
-        if c.negative_local && local_identifier(locals,c.start,c.end) { continue; }
+        if c.negative_local && local_identifier(locals, c.start, c.end) { continue; }
         if marks.len >= limit { return false; }
-        mark(marks,c.start,c.end,c.name,c.pattern,c.subtree);
+        mark(marks, c.start, c.end, c.name, c.pattern, c.subtree);
     }
     true
 }
@@ -506,19 +506,19 @@ fn add_highlights(captures: const Capture[:], locals: const Span[:], first: i64,
 // Colors of the outer language for a frame that still waits for the parser.
 fn early_highlights(language: i64, text: const u8[:], first: i64, past: i64, revision: i64, out: Mark[>..]&) -> bool {
     let source = Source { language: language, text: text, revision: revision, .. };
-    let early = early_look(first,past);
+    let early = early_look(first, past);
     var highlights: Capture[>..] = [];
-    if !recall(early_key(language,Kind.Highlights,revision,text.len,early)) ||
-       !read_captures(source,Kind.Highlights,highlights) { return false; }
+    if !recall(early_key(language, Kind.Highlights, revision, text.len, early)) ||
+       !read_captures(source, Kind.Highlights, highlights) { return false; }
     early_arrived = false;
     var marks: Mark[>..] = [];
     var locals: Span[>..] = [];
     var definitions: Capture[>..] = [];
-    if recall(early_key(language,Kind.Locals,revision,text.len,early)) &&
-       read_captures(source,Kind.Locals,definitions) {
-        let _ = references(text,definitions,first,past,marks,locals);
+    if recall(early_key(language, Kind.Locals, revision, text.len, early)) &&
+       read_captures(source, Kind.Locals, definitions) {
+        let _ = references(text, definitions, first, past, marks, locals);
     }
-    add_highlights(highlights,locals,first,past,marks) && resolve_marks(marks,no_ranges,out)
+    add_highlights(highlights, locals, first, past, marks) && resolve_marks(marks, no_ranges, out)
 }
 
 fn resolve_marks(marks: Mark[>..]&, ranges: const Span[:], out: Mark[>..]&,
@@ -527,7 +527,7 @@ fn resolve_marks(marks: Mark[>..]&, ranges: const Span[:], out: Mark[>..]&,
     let capacity = mark_limit();
     var child = 0;
     var limit = 0;
-    sort(marks) { a,b => mark_before(a,b) };
+    sort(marks) { a, b => mark_before(a, b) };
     var i = 0;
     while i < marks.len {
         // The last capture for a span wins unless a resolved local
@@ -545,11 +545,11 @@ fn resolve_marks(marks: Mark[>..]&, ranges: const Span[:], out: Mark[>..]&,
         // injection boundary, but consumes interior ones while the
         // child layer owns their bytes.
         while child < child_spans.len && child_spans[child].start < start {
-            limit = max(limit,child_spans[child].end);
+            limit = max(limit, child_spans[child].end);
             child += 1;
         }
-        if end > limit && !starts_with(marks[best].name,"_") &&
-           !include_mark(out,ranges,marks[best],capacity) {
+        if end > limit && !starts_with(marks[best].name, "_") &&
+           !include_mark(out, ranges, marks[best], capacity) {
             out.pop_n(out.len-before);
             return false;
         }
@@ -566,8 +566,8 @@ fn merge_marks(out: Mark[>..]&, first: i64) {
         let m .= out[i];
         order.push(Ordered { start: m.start, end: m.end, pattern: 0, index: i });
     }
-    sort(order) { a,b => ordered(a,b) };
-    for event,i in order {
+    sort(order) { a, b => ordered(a, b) };
+    for event, i in order {
         if i+1 < order.len && order[i+1].start == event.start && order[i+1].end == event.end {
             out[event.index].start = -1;
         }
@@ -583,15 +583,15 @@ fn merge_marks(out: Mark[>..]&, first: i64) {
 
 fn highlights(language: const u8[:], text: const u8[:], first: i64, past: i64,
               revision: i64, colors: i64, out: Mark[>..]&) -> bool {
-    highlights(syntax::language_id(language),text,first,past,revision,colors,out)
+    highlights(syntax::language_id(language), text, first, past, revision, colors, out)
 }
 
 fn highlights(language: i64, text: const u8[:], first: i64, past: i64,
               revision: i64, colors: i64, out: Mark[>..]&) -> bool {
     var stack: Layer[>..] = [];
     var spans: Span[>..] = [];
-    if !layers(language,text,first,past,revision,stack,spans) { return false; }
-    return highlight_stack(stack,spans,text,first,past,revision,colors,out);
+    if !layers(language, text, first, past, revision, stack, spans) { return false; }
+    return highlight_stack(stack, spans, text, first, past, revision, colors, out);
 }
 
 fn highlight_stack(stack: const Layer[:], spans: const Span[:], text: const u8[:], first: i64,
@@ -600,7 +600,7 @@ fn highlight_stack(stack: const Layer[:], spans: const Span[:], text: const u8[:
     let begin = out.len;
     var children: Span[>..] = [];
     var next = 1;
-    for layer,i in stack {
+    for layer, i in stack {
         children.clear();
         // Layer construction visits parents breadth first. The ranges of
         // a combined injection can interleave with other children.
@@ -609,12 +609,12 @@ fn highlight_stack(stack: const Layer[:], spans: const Span[:], text: const u8[:
             children.append(spans[item.first..item.past]);
             next += 1;
         }
-        sort(children) { a,b => a.start < b.start };
-        if layer_marks(layer,spans,text,first,past,revision,out,children) { parsed = true; }
+        sort(children) { a, b => a.start < b.start };
+        if layer_marks(layer, spans, text, first, past, revision, out, children) { parsed = true; }
     }
-    if stack.len > 1 { merge_marks(out,begin); }
+    if stack.len > 1 { merge_marks(out, begin); }
     // A rainbow style patches the existing syntax style. Never discard an
     // exact-span punctuation capture just because its color is overlaid.
-    if colors > 0 { rainbows(stack,spans,text,first,past,revision,colors,out); }
+    if colors > 0 { rainbows(stack, spans, text, first, past, revision, colors, out); }
     parsed
 }

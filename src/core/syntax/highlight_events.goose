@@ -68,7 +68,7 @@ fn injection_parts(q: HighlightQuery&, stack: const Layer[:], spans: const Span[
         }
         next += 1;
     }
-    sort(q.parts[start..]) { a,b =>
+    sort(q.parts[start..]) { a, b =>
         a.sequence < b.sequence || (a.sequence == b.sequence && a.start < b.start)
     };
     true
@@ -78,19 +78,19 @@ fn highlight_query(q: HighlightQuery&, language: const u8[:], text: const u8[:],
                    first: i64, past: i64, revision: i64, dump: bool = false) -> bool {
     var stack: Layer[>..] = [];
     var spans: Span[>..] = [];
-    if !layers(language,text,first,past,revision,stack,spans) { return false; }
+    if !layers(language, text, first, past, revision, stack, spans) { return false; }
     var next = 1;
     var parsed = false;
     var marks: Mark[>..] = [];
-    for layer,i in stack {
+    for layer, i in stack {
         let start = q.parts.len;
-        if !injection_parts(q,stack,spans,i,first,next) { return false; }
+        if !injection_parts(q, stack, spans, i, first, next) { return false; }
         let begin = q.marks.len;
         marks.clear();
-        if raw_marks(layer,spans,text,first,past,revision,marks,dump) {
+        if raw_marks(layer, spans, text, first, past, revision, marks, dump) {
             parsed = true;
             if marks.len > mark_limit()-begin { return false; }
-            sort(marks) { a,b => event_before(a,b) };
+            sort(marks) { a, b => event_before(a, b) };
             q.marks.append(marks);
         }
         q.layers.push(HighlightLayer {
@@ -98,7 +98,7 @@ fn highlight_query(q: HighlightQuery&, language: const u8[:], text: const u8[:],
             child: start, child_end: q.parts.len, ..
         });
     }
-    q.next.resize(q.marks.len,-1);
+    q.next.resize(q.marks.len, -1);
     q.layers.len > 0 && (parsed || last_error.len == 0)
 }
 
@@ -153,7 +153,7 @@ fn enter_highlights(q: HighlightQuery&, id: i64) {
 
 fn exit_highlights(q: HighlightQuery&, event: HighlightEvent) {
     let layer .= q.layers[event.index];
-    let inherited = min(layer.inherited,q.active.len);
+    let inherited = min(layer.inherited, q.active.len);
     if event.finished {
         var complete = true;
         for i in q.active[inherited..] {
@@ -168,7 +168,7 @@ fn exit_highlights(q: HighlightQuery&, event: HighlightEvent) {
         q.next[i] = layer.dormant;
         layer.dormant = i;
     }
-    end_highlights(q,event.at);
+    end_highlights(q, event.at);
 }
 
 // Precedence applies to highlights added during this advance only.
@@ -202,23 +202,23 @@ fn start_highlight(q: HighlightQuery&, index: i64, previous: i64) {
 // at the same offset before reporting the next visible range.
 fn highlight_offset(q: const HighlightQuery&, event: HighlightEvent) -> i64 {
     if q.active.len == 0 { return event.at; }
-    min(event.at,q.marks[q.active[q.active.len-1]].end)
+    min(event.at, q.marks[q.active[q.active.len-1]].end)
 }
 
 fn advance_highlights(q: HighlightQuery&, peeked: HighlightEvent) -> HighlightEvent {
     var event = peeked;
-    let at = highlight_offset(q,event);
-    end_highlights(q,at);
+    let at = highlight_offset(q, event);
+    end_highlights(q, at);
     let previous = q.active.len;
     var local = -1;
     var first = true;
     while event.at == at && event.kind != HighlightKind.Done {
         let id = event.index;
-        if event.kind == HighlightKind.Enter { enter_highlights(q,id); }
-        else if event.kind == HighlightKind.Exit { exit_highlights(q,event); }
+        if event.kind == HighlightKind.Enter { enter_highlights(q, id); }
+        else if event.kind == HighlightKind.Exit { exit_highlights(q, event); }
         else if q.marks[id].pattern == LOCAL_REFERENCE { local = id; }
         else if q.marks[id].pattern != LOCAL_BOUNDARY {
-            if !first { start_highlight(q,id,previous); }
+            if !first { start_highlight(q, id, previous); }
             else if q.scopes[id] >= 0 {
                 q.active.push(id);
                 first = false;
@@ -226,7 +226,7 @@ fn advance_highlights(q: HighlightQuery&, peeked: HighlightEvent) -> HighlightEv
         }
         event = next_highlight(q);
     }
-    if local >= 0 && q.scopes[local] >= 0 { start_highlight(q,local,previous); }
+    if local >= 0 && q.scopes[local] >= 0 { start_highlight(q, local, previous); }
     event
 }
 
@@ -234,7 +234,7 @@ fn advance_highlights(q: HighlightQuery&, peeked: HighlightEvent) -> HighlightEv
 // with no style in this theme. q.active contains indices into both arrays.
 fn highlights_at(q: HighlightQuery&, pos: i64) {
     var event = next_highlight(q);
-    while highlight_offset(q,event) <= pos {
-        event = advance_highlights(q,event);
+    while highlight_offset(q, event) <= pos {
+        event = advance_highlights(q, event);
     }
 }

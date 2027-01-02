@@ -80,23 +80,23 @@ fn known_property(kind: Kind, op: const u8[:], args: const Step[:]) -> bool {
 // predicates for other editors, and tags two that are not in use yet.
 fn check_predicate(kind: Kind, op: const u8[:], args: const Step[:], error: u8[>..]&) -> bool {
     var known = -1;
-    for o,i in OPERATORS { if o.name == op && (o.kind == Kind.Nodes || o.kind == kind) { known = i; } }
+    for o, i in OPERATORS { if o.name == op && (o.kind == Kind.Nodes || o.kind == kind) { known = i; } }
     if known < 0 {
         if kind == Kind.Textobjects || (kind == Kind.Tags && (op == "strip!" || op == "select-adjacent!")) { return true; }
-        format(error,"unknown predicate #",op);
+        format(error, "unknown predicate #", op);
         return false;
     }
-    if !arguments_fit(args,OPERATORS[known].arguments) {
-        format(error,"invalid arguments for #",op);
+    if !arguments_fit(args, OPERATORS[known].arguments) {
+        format(error, "invalid arguments for #", op);
         return false;
     }
-    if OPERATORS[known].arguments == "s?" && kind != Kind.Textobjects && !known_property(kind,op,args) {
-        format(error,"unknown property '",args[0].text,"'");
+    if OPERATORS[known].arguments == "s?" && kind != Kind.Textobjects && !known_property(kind, op, args) {
+        format(error, "unknown property '", args[0].text, "'");
         return false;
     }
-    if !ends_with(op,"match?") { return true; }
+    if !ends_with(op, "match?") { return true; }
     var regex = hxre::Program {};
-    hxre::compile(regex,args[1].text,false,false,error,false,false)
+    hxre::compile(regex, args[1].text, false, false, error, false, false)
 }
 
 // Check the query in the latest reply, which starts with its metadata.
@@ -105,14 +105,14 @@ fn check_query(kind: Kind, error: u8[>..]&) -> bool {
     var patterns: Pattern[>..] = [];
     var steps: Step[>..] = [];
     var r = Read {};
-    if !metadata(r,names,patterns,steps) { return true; }
+    if !metadata(r, names, patterns, steps) { return true; }
     for &pattern in patterns {
         var i = pattern.first;
         while i < pattern.past {
             let op = steps[i].text;
             let begin = i+1;
             while i < pattern.past && steps[i].kind != 0 { i += 1; }
-            if begin <= i && !check_predicate(kind,op,steps[begin..i],error) { return false; }
+            if begin <= i && !check_predicate(kind, op, steps[begin..i], error) { return false; }
             i += 1;
         }
     }

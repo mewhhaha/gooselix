@@ -25,12 +25,12 @@ fn rainbow_query(q: HighlightQuery&, stack: const Layer[:], spans: const Span[:]
                  first: i64, past: i64, revision: i64, events: RainbowCapture[>..]&) -> bool {
     var captures: Capture[>..] = [];
     var next = 1;
-    for layer,i in stack {
+    for layer, i in stack {
         let child = q.parts.len;
-        if !injection_parts(q,stack,spans,i,first,next) { return false; }
+        if !injection_parts(q, stack, spans, i, first, next) { return false; }
         let begin = q.marks.len;
         captures.clear();
-        if layer_query(layer,spans,text,Kind.Rainbows,first,past,revision,captures) {
+        if layer_query(layer, spans, text, Kind.Rainbows, first, past, revision, captures) {
             if captures.len > mark_limit()-begin { return false; }
             for &c in captures {
                 let scope = c.name == "rainbow.scope";
@@ -55,7 +55,7 @@ fn rainbows(stack: const Layer[:], spans: const Span[:], text: const u8[:], firs
             revision: i64, colors: i64, out: Mark[>..]&) {
     var q = HighlightQuery {};
     var events: RainbowCapture[>..] = [];
-    if !rainbow_query(q,stack,spans,text,first,past,revision,events) { return; }
+    if !rainbow_query(q, stack, spans, text, first, past, revision, events) { return; }
     let limit = mark_limit();
     var open: i64[>..] = [];
     var name: u8[>..] = [];
@@ -69,10 +69,10 @@ fn rainbows(stack: const Layer[:], spans: const Span[:], text: const u8[:], firs
         if cap.scope { open.push(i); continue; }
         if open.len == 0 { continue; }
         let scope .= events[open[open.len-1]];
-        if !scope.include_children && !directly_inside(cap,scope) { continue; }
+        if !scope.include_children && !directly_inside(cap, scope) { continue; }
         if out.len >= limit { return; }
         name.clear();
-        format(name,"rainbow.",(open.len-1) % colors);
-        mark(out,cap.start,cap.end,name,2000000);
+        format(name, "rainbow.", (open.len-1) % colors);
+        mark(out, cap.start, cap.end, name, 2000000);
     }
 }

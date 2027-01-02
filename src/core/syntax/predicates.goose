@@ -41,7 +41,7 @@ fn is_one_of(word: const u8[:], args: const Step[:]) -> bool {
     false
 }
 
-fn has_break(text: const u8[:], first: i64, past: i64) -> bool { find(text[first..past],"\n") >= 0 }
+fn has_break(text: const u8[:], first: i64, past: i64) -> bool { find(text[first..past], "\n") >= 0 }
 
 // Capture i itself, or the next one with the same name, or the end.
 fn next_operand(raw: const RawCapture[:], group: const Group&, id: i64, i: i64) -> i64 {
@@ -54,22 +54,22 @@ fn next_operand(raw: const RawCapture[:], group: const Group&, id: i64, i: i64) 
 // but tree-house overlooks a single surplus node of the first capture.
 fn equal_operands(text: const u8[:], raw: const RawCapture[:], group: const Group&,
                   a: i64, b: i64, negated: bool, any: bool) -> bool {
-    var i = next_operand(raw,group,a,group.first);
-    var j = next_operand(raw,group,b,group.first);
+    var i = next_operand(raw, group, a, group.first);
+    var j = next_operand(raw, group, b, group.first);
     while i < group.past && j < group.past {
         let equal = text[raw[i].start..raw[i].end] == text[raw[j].start..raw[j].end];
         if (equal != negated) == any { return any; }
-        i = next_operand(raw,group,a,i+1);
-        j = next_operand(raw,group,b,j+1);
+        i = next_operand(raw, group, a, i+1);
+        j = next_operand(raw, group, b, j+1);
     }
     if any || j < group.past { return false; }
-    i == group.past || next_operand(raw,group,a,i+1) == group.past
+    i == group.past || next_operand(raw, group, a, i+1) == group.past
 }
 
 fn same_line(text: const u8[:], a: const RawCapture&, b: const RawCapture&, newline: i64) -> bool {
-    let first = min(a.start,b.start);
-    let last = max(a.start,b.start);
-    !(first < newline && newline <= last) && !has_break(text,first,last)
+    let first = min(a.start, b.start);
+    let last = max(a.start, b.start);
+    !(first < newline && newline <= last) && !has_break(text, first, last)
 }
 
 // The predicates of tree-house. They test the text of every node with the
@@ -77,22 +77,22 @@ fn same_line(text: const u8[:], a: const RawCapture&, b: const RawCapture&, newl
 fn text_predicate(text: const u8[:], raw: const RawCapture[:], group: const Group&, op: const u8[:],
                   args: const Step[:], regex: const hxre::Program&, machine: hxre::Machine&) -> bool {
     let set = op == "any-of?" || op == "not-any-of?";
-    let any = set || starts_with(op,"any-");
-    let test = if starts_with(op,"any-") { op[4..] } else { op };
+    let any = set || starts_with(op, "any-");
+    let test = if starts_with(op, "any-") { op[4..] } else { op };
     let pattern = test == "match?" || test == "not-match?";
     if !set && !pattern && test != "eq?" && test != "not-eq?" { return true; }
     // tree-house reads any-not-eq? as any-eq?.
-    let negated = starts_with(test,"not-") && op != "any-not-eq?";
+    let negated = starts_with(test, "not-") && op != "any-not-eq?";
     if args.len == 2 && args[1].kind == CAPTURE {
-        return equal_operands(text,raw,group,args[0].id,args[1].id,negated,any);
+        return equal_operands(text, raw, group, args[0].id, args[1].id, negated, any);
     }
-    var i = next_operand(raw,group,args[0].id,group.first);
+    var i = next_operand(raw, group, args[0].id, group.first);
     while i < group.past {
         let word = text[raw[i].start..raw[i].end];
-        let found = if pattern { hxre::find_match(regex,machine,word,0,word.len,false).start >= 0 }
-            else { is_one_of(word,args[1..]) };
+        let found = if pattern { hxre::find_match(regex, machine, word, 0, word.len, false).start >= 0 }
+            else { is_one_of(word, args[1..]) };
         if (found != negated) == any { return any; }
-        i = next_operand(raw,group,args[0].id,i+1);
+        i = next_operand(raw, group, args[0].id, i+1);
     }
     !any
 }
@@ -102,18 +102,18 @@ fn text_predicate(text: const u8[:], raw: const RawCapture[:], group: const Grou
 // editor has inserted it into the source document.
 fn indent_predicate(text: const u8[:], raw: const RawCapture[:], group: const Group&, op: const u8[:],
                     args: const Step[:], newline: i64) -> bool {
-    let negated = starts_with(op,"not-");
+    let negated = starts_with(op, "not-");
     let test = if negated { op[4..] } else { op };
     if test != "kind-eq?" && test != "one-line?" && test != "same-line?" { return true; }
-    let i = next_operand(raw,group,args[0].id,group.first);
+    let i = next_operand(raw, group, args[0].id, group.first);
     if test == "kind-eq?" { return i == group.past || raw[i].kind != args[1].text; }
     if i == group.past { return false; }
     let a .= raw[i];
     if test == "one-line?" {
-        return ((a.start < newline && newline < a.end) || has_break(text,a.start,a.end)) == negated;
+        return ((a.start < newline && newline < a.end) || has_break(text, a.start, a.end)) == negated;
     }
-    let other = next_operand(raw,group,args[1].id,group.first);
-    other < group.past && same_line(text,a,raw[other],newline) != negated
+    let other = next_operand(raw, group, args[1].id, group.first);
+    other < group.past && same_line(text, a, raw[other], newline) != negated
 }
 
 fn apply_predicates(text: const u8[:], raw: const RawCapture[:], groups: Group[:],
@@ -150,15 +150,15 @@ fn apply_predicates(text: const u8[:], raw: const RawCapture[:], groups: Group[:
                 pattern.negative_local = true;
                 continue;
             }
-            if ends_with(op,"match?") && args.len >= 2 {
+            if ends_with(op, "match?") && args.len >= 2 {
                 error.clear();
-                let _ = hxre::compile(regex,args[1].text,false,false,error,false,false);
+                let _ = hxre::compile(regex, args[1].text, false, false, error, false, false);
             }
             var item = pattern.tail;
             while item >= 0 {
                 let group .= groups[item];
-                if group.keep { group.keep = text_predicate(text,raw,group,op,args,regex,machine); }
-                if group.keep && indents { group.keep = indent_predicate(text,raw,group,op,args,newline); }
+                if group.keep { group.keep = text_predicate(text, raw, group, op, args, regex, machine); }
+                if group.keep && indents { group.keep = indent_predicate(text, raw, group, op, args, newline); }
                 item = group.next;
             }
         }
@@ -200,12 +200,12 @@ fn matches(text: const u8[:], names: const u8[:][>..]&, patterns: Pattern[>..]&,
     children.clear();
     var steps: Step[>..] = [];
     var r = Read {};
-    if !metadata(r,names,patterns,steps) { return false; }
+    if !metadata(r, names, patterns, steps) { return false; }
     // RawCapture contains a borrowed kind slice, so bytes_of cannot be
     // applied to it. Budget eleven 64-bit words per raw record.
     let budget = unix::document_limit();
-    let raw_limit = min(300000,budget/88);
-    let group_limit = min(300000,budget/56);
+    let raw_limit = min(300000, budget/88);
+    let group_limit = min(300000, budget/56);
     let span = [Span { .. }];
     let child_limit = budget/bytes_of(span).len;
     while r.at < reply.len {
@@ -256,6 +256,6 @@ fn matches(text: const u8[:], names: const u8[:][>..]&, patterns: Pattern[>..]&,
         patterns[id].tail = groups.len - 1;
     }
     if r.failed { return false; }
-    apply_predicates(text,raw,groups,patterns,steps,kind == Kind.Indents,newline);
+    apply_predicates(text, raw, groups, patterns, steps, kind == Kind.Indents, newline);
     true
 }
