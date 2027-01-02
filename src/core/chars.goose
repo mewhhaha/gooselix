@@ -14,7 +14,9 @@ fn valid_bytes(text: const u8[:]) -> i64 {
     while p < text.len {
         if text[p] < 128 {
             const HIGH: u64 = 0x8080808080808080;
-            while p+8 <= text.len && (binary::u64le(text,p)&HIGH) == 0 { p += 8; }
+            while p+32 <= text.len && ((binary::u64le(text, p) | binary::u64le(text, p+8) |
+                                        binary::u64le(text, p+16) | binary::u64le(text, p+24)) & HIGH) == 0 { p += 32; }
+            while p+8 <= text.len && (binary::u64le(text, p) & HIGH) == 0 { p += 8; }
             if p < text.len && text[p] < 128 { p += 1; }
             continue;
         }

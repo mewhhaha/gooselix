@@ -67,6 +67,11 @@ fn restore(h: const History&, s: State, ranges: Range[>..]&, primary: i64&) {
     primary = s.primary;
 }
 
+// Steps of many cursors are combined once this many wait. Their memory
+// then depends on the number of cursors, not of keys.
+let MANY_STEPS = 32;
+let MANY_PATCHES = 65536;
+
 // Record each constituent transaction of the current edit, before it is
 // applied. Finishing an insert, changing views or pressing Ctrl-s commits all
 // these steps at once.
@@ -111,6 +116,10 @@ fn record<F>(h: History&, branch: Branch&, ranges: const Range[:], primary: i64,
     h.revisions[branch.current].end = h.steps.len;
     h.revisions[branch.current].delta += offset;
     if h.revisions[branch.current].delta < 0 { h.revisions[branch.current].can_cancel = false; }
+    if h.steps.len-h.revisions[branch.current].first >= MANY_STEPS &&
+       h.patches.len-h.steps[h.revisions[branch.current].first].first >= MANY_PATCHES {
+        compose_revision(h, branch.current);
+    }
 }
 
 fn replace_steps(h: History&, revision: i64, batch: const Batch&) {

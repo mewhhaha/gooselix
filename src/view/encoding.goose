@@ -151,9 +151,9 @@ fn decode(data: const u8[:], preferred: const u8[:], out: u8[>..]&,
 
 // The file reader can keep a valid UTF-8 buffer. Copy source bytes only
 // when transcoding or replacing malformed input changes their length.
-fn decode_in_place(data: u8[>..]&, preferred: const u8[:], name: u8[>..]&, bom: bool&) -> bool {
+fn decode_in_place(data: u8[>..]&, preferred: const u8[:], name: u8[>..]&, bom: bool&, checked: bool = false) -> bool {
     var start = 0;
-    if !decode_window(data,preferred,name,bom,start) { return false; }
+    if !decode_window(data, preferred, name, bom, start, checked) { return false; }
     if start > 0 {
         data[..data.len-start].move_from(data[start..]);
         data.pop_n(start);
@@ -161,11 +161,12 @@ fn decode_in_place(data: u8[>..]&, preferred: const u8[:], name: u8[>..]&, bom: 
     return true;
 }
 
-fn decode_window(data: u8[>..]&, preferred: const u8[:], name: u8[>..]&, bom: bool&, start: i64&) -> bool {
+fn decode_window(data: u8[>..]&, preferred: const u8[:], name: u8[>..]&, bom: bool&, start: i64&,
+                 checked: bool = false) -> bool {
     let offset = identify(data[start..],preferred,name);
     bom = offset != 0;
     start += offset;
-    if utf8(name) && valid_utf8(data[start..]) { return true; }
+    if utf8(name) && (checked || valid_utf8(data[start..])) { return true; }
     var raw: u8[>..] = [];
     raw.append(data[start..]);
     data.clear();

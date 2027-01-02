@@ -27,7 +27,7 @@ fn open_error(name: const u8[:]) -> i64 {
 
 fn read(name: const u8[:], meta: path::Metadata, data: u8[>..]&) -> bool {
     var start = 0;
-    return read_prefixed(name,meta,data,start) == 0;
+    return read_prefixed(name,meta,data,start) { _ => } == 0;
 }
 
 // Copying what is there is several times faster than resize, which sets
@@ -39,8 +39,8 @@ fn extend(data: u8[>..]&, size: i64) {
 }
 
 // Return zero, the error that stopped the read or EFBIG for a document
-// over the size limit.
-fn read_prefixed(name: const u8[:], meta: path::Metadata, data: u8[>..]&, start: i64&) -> i64 {
+// over the size limit. F gets what has been read each time there is more.
+fn read_prefixed<F>(name: const u8[:], meta: path::Metadata, data: u8[>..]&, start: i64&) -> i64 {
     let fd = unix::hx_open(name,0x800,0);
     if fd < 0 { return fd; }
     defer { let _ = unix::hx_close(fd); }
@@ -54,6 +54,7 @@ fn read_prefixed(name: const u8[:], meta: path::Metadata, data: u8[>..]&, start:
         if n < 0 { return n; }
         if n == 0 { data.pop_n(data.len-pos); return 0; }
         pos += n;
+        F(data[start..pos]);
     }
     return read_extra(fd,data,start);
 }

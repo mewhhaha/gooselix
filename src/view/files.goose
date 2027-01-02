@@ -47,15 +47,22 @@ fn read_document(e: Editor&, name: const u8[:], meta: path::Metadata, preferred:
         return false;
     }
     var start = if active { hx::head_room(meta.size, unix::document_limit()) } else { 0 };
-    let status = disk::read_prefixed(name,meta,text,start);
+    var valid = 0;
+    let status = disk::read_prefixed(name, meta, text, start) { part =>
+        valid += hx::valid_bytes(part[valid..]);
+        if active { hx::index_start(part); }
+    };
+    let checked = status == 0 && valid == text.len-start;
+    if active && !checked { hx::invalidate_lines(); }
     if status < 0 {
         var reason: u8[>..] = [];
         path::os_error(reason,status);
         fail(e,reason);
         return false;
     }
-    let decoded = if active { encoding::decode_window(text,preferred,label,bom,start) }
-                  else { encoding::decode_in_place(text,preferred,label,bom) };
+    let decoded = if active { encoding::decode_window(text, preferred, label, bom, start, checked) }
+                  else { encoding::decode_in_place(text, preferred, label, bom, checked) };
+    if active && (bom || !encoding::utf8(label)) { hx::invalidate_lines(); }
     if !decoded {
         fail(e,if text.len > unix::document_limit() { "Decoded text exceeds the document size limit for this build" }
                else { "Could not decode file with the requested encoding" });

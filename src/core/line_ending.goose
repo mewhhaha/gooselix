@@ -124,6 +124,8 @@ var line_boundaries: LineBoundary[>..] = [];
 // the larger untouched run fixed when edits shift most chunk boundaries.
 var line_origin = LineBoundary {};
 var line_revision = -1;
+// The revision while index_start() has seen only a part of the text.
+const UNFINISHED = -2;
 var line_epoch = 0;
 var line_size = 0;
 
@@ -170,11 +172,20 @@ fn append_boundaries<F>(out: LineBoundary[>..]&, past: i64) {
     }
 }
 
+// Index the start of a text that is still being read, while it is in the
+// cache. index_lines() then adds the rest.
+fn index_start(text: const u8[:]) {
+    if line_revision != UNFINISHED { invalidate_lines(); line_revision = UNFINISHED; }
+    let past = line_boundaries.len*LINE_CHUNK;
+    let whole = (text.len-past)/LINE_CHUNK*LINE_CHUNK;
+    append_boundaries(line_boundaries, past+whole) { a, b => count_newlines(text[a..b]) };
+}
+
 fn index_lines(text: const u8[:], revision: i64) {
     if lines_indexed(text.len, revision) && text.len == line_size { return; }
-    invalidate_lines();
+    if line_revision != UNFINISHED || revision < 0 { invalidate_lines(); }
     if revision < 0 { return; }
-    append_boundaries(line_boundaries, text.len) { a, b => count_newlines(text[a..b], b-a) };
+    append_boundaries(line_boundaries, text.len) { a, b => count_newlines(text[a..b]) };
     line_revision = revision;
     line_size = text.len;
 }
