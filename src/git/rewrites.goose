@@ -160,35 +160,33 @@ fn open_failure(t: Tracker&, file: const u8[:]) -> bool {
 // Read the content of a new file the way it would enter the repository.
 // A missing file counts as an empty one, which is similar to nothing. A
 // file that does not fit in memory gets the same treatment.
-fn load_file(t: Tracker&, w: Worktree&, f: Filters&, s: AttributeStack&, repo: Repo&, map: const BlobMap&,
-             file: const u8[:], id: Id, out: u8[>..]&) -> bool {
-    let v, ok = conversion_at(f, s, repo, map, file, t.error);
+fn load_file(t: Tracker&, co: Checkout, file: const u8[:], id: Id, out: u8[>..]&) -> bool {
+    let v, ok = conversion_at(co.filters, co.attributes, co.repo, co.blobs, file, t.error);
     if !ok { return false; }
-    let parent = enter_directory(w, parent_dir(file));
+    let parent = enter_directory(co.work, parent_dir(file));
     let status = if parent < 0 { parent } else { read_all(file_name(file), out, false, parent) };
     if status == unix::EFBIG { out.clear(); }
     if status == unix::ENOENT || status == unix::EFBIG { return true; }
     if status < 0 { return open_failure(t, file); }
-    raw(v) || to_git(f, repo, v, file, id, out, t.error)
+    raw(v) || to_git(co.filters, co.repo, v, file, id, out, t.error)
 }
 
 // Load an item and return the driver for its path. Binary files get no text.
-fn load_item(t: Tracker&, i: i64, c: const Changes&, w: Worktree&, f: Filters&, s: AttributeStack&, repo: Repo&,
-             map: const BlobMap&, config: const Config&) -> DiffDriver, bool {
+fn load_item(t: Tracker&, i: i64, c: const Changes&, co: Checkout) -> DiffDriver, bool {
     let item = t.items[i];
     let file = change_path(c, item.change);
-    if !find_attributes(s, repo, map, file) {
+    if !find_attributes(co.attributes, co.repo, co.blobs, file) {
         format(t.error, "Failed to obtain attributes for ", if item.added { "new" } else { "old" }, " resource at '", file, "'");
         return DiffDriver {}, false;
     }
-    var driver = diff_driver(config, s);
+    var driver = diff_driver(co.config, co.attributes);
     if item.loaded { return driver, true; }
     var data: u8[>..] = [];
     if item.added && t.worktree {
-        if !load_file(t, w, f, s, repo, map, file, item.id, data) { return driver, false; }
-    } else if read_object(repo, item.id, data) != Kind.Blob {
+        if !load_file(t, co, file, item.id, data) { return driver, false; }
+    } else if read_object(co.repo, item.id, data) != Kind.Blob {
         t.error.append("An object with id ");
-        write_id(t.error, item.id, repo.id_size);
+        write_id(t.error, item.id, co.repo.id_size);
         t.error.append(" could not be found");
         return driver, false;
     }
@@ -227,17 +225,16 @@ fn similar(old: const u8[:], new: const u8[:], algorithm: diff::Algorithm) -> bo
 
 // Compare the files that are left in the order of their blobs. The first
 // source that shares half of its content wins.
-fn pair_similar(t: Tracker&, c: Changes&, w: Worktree&, f: Filters&, s: AttributeStack&, repo: Repo&,
-                map: const BlobMap&, config: const Config&) -> bool {
+fn pair_similar(t: Tracker&, c: Changes&, co: Checkout) -> bool {
     for target in t.items.len {
-        if !t.items[target].added || t.items[target].done || t.items[target].link || t.items[target].id == w.empty { continue; }
+        if !t.items[target].added || t.items[target].done || t.items[target].link || t.items[target].id == co.work.empty { continue; }
         for source in t.items.len {
             if t.items[source].added || t.items[source].done || t.items[source].link { continue; }
             if !t.items[target].loaded {
-                let _, ready = load_item(t, target, c, w, f, s, repo, map, config);
+                let _, ready = load_item(t, target, c, co);
                 if !ready { return false; }
             }
-            let driver, ok = load_item(t, source, c, w, f, s, repo, map, config);
+            let driver, ok = load_item(t, source, c, co);
             if !ok { return false; }
             let old = t.items[source].text;
             let new = t.items[target].text;
@@ -252,14 +249,13 @@ fn pair_similar(t: Tracker&, c: Changes&, w: Worktree&, f: Filters&, s: Attribut
 }
 
 // Find renames among the changes. On failure t.error has the reason.
-fn track_renames(t: Tracker&, c: Changes&, w: Worktree&, f: Filters&, s: AttributeStack&, repo: Repo&,
-                 map: const BlobMap&, config: const Config&) -> bool {
-    if !add_rewrites(t, c) || !pair_identical(t, c, w.empty) { return true; }
+fn track_renames(t: Tracker&, c: Changes&, co: Checkout) -> bool {
+    if !add_rewrites(t, c) || !pair_identical(t, c, co.work.empty) { return true; }
     var sources = 0;
     var targets = 0;
     for item in t.items {
         if item.done { continue; }
         if item.added { targets++; } else { sources++; }
     }
-    sources*targets > RENAME_PAIRS || pair_similar(t, c, w, f, s, repo, map, config)
+    sources*targets > RENAME_PAIRS || pair_similar(t, c, co)
 }

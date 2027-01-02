@@ -238,42 +238,41 @@ fn leave_level(walk: Visit&) -> bool {
 
 // Look at the next name of the current directory. Enter it if it is a
 // directory with something to find. Return false on failure.
-fn visit_name(walk: Visit&, w: Worktree&, repo: Repo&, index: const Index&, f: const FoldedIndex&, s: IgnoreStack&, map: const BlobMap&,
-              a: AttributeStack&, blobs: const BlobMap&, scope: Scope, out: Changes&) -> bool {
+fn visit_name(walk: Visit&, co: Checkout, f: const FoldedIndex&, scope: Scope, out: Changes&) -> bool {
     let level .= walk.levels[walk.levels.len-1];
     let kind = walk.names[level.at];
     let start = level.at+1;
     let end = start+find(walk.names[start..], "\0");
     level.at = end+1;
     let name = walk.names[start..end];
-    if same_name(name, ".git", w.options.fold) || kind == 0 { return true; }
+    if same_name(name, ".git", co.work.options.fold) || kind == 0 { return true; }
     var file: u8[>..] = [];
     path::join(walk.dir, name, file);
-    let t = if w.options.fold { folded_entry(index, f, file) } else { tracked_entry(index, level, name, kind == ENTRY_DIRECTORY) };
+    let t = if co.work.options.fold { folded_entry(co.index, f, file) } else { tracked_entry(co.index, level, name, kind == ENTRY_DIRECTORY) };
     if t.skipped { return true; }
     // gix does not look at files that Git was told not to check.
     let directory = if t.fixed { directory_mode(t.mode) } else { kind == ENTRY_DIRECTORY };
     let known = t.found && directory_mode(t.mode) == directory;
     let module = known && t.mode & MODE_TYPE == MODE_COMMIT;
-    if (known && !directory) || (module && nested_repository(repo, walk.dir, name)) {
+    if (known && !directory) || (module && nested_repository(co.repo, walk.dir, name)) {
         level.kept++;
         return true;
     }
     if !known {
         // gix also reads the attributes there, without a use for them.
-        if !enter_ignores(s, repo, map, walk.dir) || !enter_attributes(a, repo, blobs, walk.dir) {
-            w.error.clear();
-            w.error.append("Failed to update the excludes stack to see if a path is excluded");
+        if !enter_ignores(co.ignores, co.repo, co.skipped, walk.dir) || !enter_attributes(co.attributes, co.repo, co.blobs, walk.dir) {
+            co.work.error.clear();
+            co.work.error.append("Failed to update the excludes stack to see if a path is excluded");
             return false;
         }
-        if ignored(s, file, directory) { return true; }
-        let repository = directory && nested_repository(repo, walk.dir, name);
+        if ignored(co.ignores, file, directory) { return true; }
+        let repository = directory && nested_repository(co.repo, walk.dir, name);
         if !directory || repository {
             level.untracked++;
             if !repository && kind != ENTRY_FILE && kind != ENTRY_LINK { return true; }
             if scope != Scope.All && out.list.len > 0 { return true; }
             let mode = if repository { 0 } else if kind == ENTRY_LINK { MODE_LINK } else { MODE_FILE };
-            return if add_change(out, file, Found.Untracked, mode) { true } else { read_failure(w, walk) };
+            return if add_change(out, file, Found.Untracked, mode) { true } else { read_failure(co.work, walk) };
         }
     }
     let fd = unix::hx_opendir_at(name, level.fd);
@@ -281,25 +280,24 @@ fn visit_name(walk: Visit&, w: Worktree&, repo: Repo&, index: const Index&, f: c
     if fd < 0 && gone(fd) { return true; }
     walk.dir.clear();
     walk.dir.append(file);
-    if fd < 0 || !enter_level(walk, fd, t.first, t.last, known) { read_failure(w, walk) } else { true }
+    if fd < 0 || !enter_level(walk, fd, t.first, t.last, known) { read_failure(co.work, walk) } else { true }
 }
 
 // Find files that are neither in the index nor ignored. A repository in
 // the worktree counts as one entry.
-fn walk_untracked(w: Worktree&, repo: Repo&, index: const Index&, s: IgnoreStack&, map: const BlobMap&,
-                  a: AttributeStack&, blobs: const BlobMap&, scope: Scope, out: Changes&) -> bool {
+fn walk_untracked(co: Checkout, scope: Scope, out: Changes&) -> bool {
     var walk = Visit {};
     var f = FoldedIndex {};
-    if w.options.fold { fold_index(index, f); }
+    if co.work.options.fold { fold_index(co.index, f); }
     defer { close_walk(walk); }
-    let root = unix::hx_open(w.root, unix::O_NONBLOCK, 0);
-    if root < 0 || !enter_level(walk, root, 0, index.entries.len, true) { return read_failure(w, walk); }
+    let root = unix::hx_open(co.work.root, unix::O_NONBLOCK, 0);
+    if root < 0 || !enter_level(walk, root, 0, co.index.entries.len, true) { return read_failure(co.work, walk); }
     while walk.levels.len > 0 {
         if walk.levels[walk.levels.len-1].at == walk.names.len {
             if leave_level(walk) && scope == Scope.AnyEntry && out.list.len == 0 { let _ = add_change(out, "", Found.Untracked); }
             continue;
         }
-        if !visit_name(walk, w, repo, index, f, s, map, a, blobs, scope, out) { return false; }
+        if !visit_name(walk, co, f, scope, out) { return false; }
     }
     true
 }
