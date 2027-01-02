@@ -22,7 +22,7 @@ import std;
 import tree_sitter.opcodes;
 import tree_sitter.vm;
 
-const LEAST_COUNT = 16;         // of iterations that are worth it
+const LEAST_COUNT = 32;         // of iterations that are worth it
 const MOST_WAIT = 32;
 const BATCH_STEP = 8;           // iterations that take the time of a step
 // Of values that change, and of the change, so that no sum overflows.
