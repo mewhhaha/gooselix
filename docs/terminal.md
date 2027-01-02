@@ -14,7 +14,7 @@ Tree-sitter setup below enables query-based coloring and syntax-aware motions.
 | `helix-tui/src/widgets/` | `src/tui/widgets/` draws borders, paragraphs, lists, and tables with grapheme-aware reflow. |
 | `helix-core/src/doc_formatter.rs` and `helix-view/src/view.rs` | `src/term/ui/formatter.goose` translates logical lines to wrapped screen rows, including tabs and inlay widths. |
 | `helix-term/src/ui/` | `src/term/ui/` draws documents, prompts, pickers, completions, popups, status lines, color previews, and cursor effects. |
-| `helix-core/src/syntax.rs` and `syntax/` | `src/core/syntax/` loads queries, runs predicates, resolves embedded languages and local references, and exposes captures and trees. `src/term/ui/syntax.goose` maps capture names to theme styles and provides the lexical fallback. |
+| `helix-core/src/syntax.rs` and `syntax/` | `src/core/syntax/` loads queries, runs predicates, resolves embedded languages and local references, and exposes captures and trees. `src/term/ui/syntax.goose` maps capture names to theme styles. `src/term/ui/lexer.goose` colors text without a parser. |
 | `helix-loader/src/grammar.rs` | `src/loader/grammar.goose` reads grammar sources, fetches pinned revisions, and compiles them. |
 
 The editor uses UTF-8 byte offsets. Each terminal cell keeps its source byte
@@ -158,6 +158,10 @@ as `�`. The document keeps its original bytes.
 
 Ordinary keys that are already there share one frame for up to 8 ms of key
 handling. Mouse, focus and paste events get separate frames.
+In Insert mode, letters, digits and underscores that wait together are
+[one edit](../src/term/application/read_ahead.goose) if no key binding,
+completion menu, macro recording or language server has to see the text
+in between.
 Prompts, completion menus and pickers also render between keys, so a page
 command sent with the opening key uses the actual menu height. Buffered
 events resume immediately after rendering. Incomplete events wait for more
@@ -807,6 +811,8 @@ dialect. A build stamp records content digests and the size and time of the
 Gooselix executable, so another version builds the grammars anew. If a build
 fails, the previous grammar stays in place. Concurrent builds use a separate
 lock for each grammar. A waiting builder checks the stamp again before starting.
+The builder also checks every index in the tables of a grammar. The editor
+only compares the digest in the file when it loads one.
 
 An external scanner may be written in C11 with the usual GNU extensions, or in
 C++ with classes, single inheritance, overloads, references, templates of
@@ -889,6 +895,12 @@ More than 4,096 parts go as one, from the first to the last. The worker
 edits its previous tree and reads the new source through a gap buffer. A new
 worker, another document or an injection receives the full source and parses
 it from scratch.
+
+Comments that form one Markdown text, such as `///` in Rust, have to be found in
+the whole document before the first of them gets colors. The worker
+[marks](../src/tree_sitter/query_marks.goose) the parts of its tree that have any,
+as soon as the editor has asked for nothing for 20 ms. After an edit
+only new parts need this.
 
 Workers store compiled queries in `gooselix-queries` in Helix's cache directory,
 because compiling one takes up to 25 ms. [A file](../src/tree_sitter/query_cache.goose)

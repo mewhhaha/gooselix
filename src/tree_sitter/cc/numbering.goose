@@ -19,53 +19,53 @@ const OPAQUE = 255;         // the operation of a value with an unknown origin
 struct Value {
     op: u8 = OPAQUE,
     size: u8 = 0,
-    b: i32 = -1,            // values
-    c: i32 = -1,
+    b: i64 = -1,            // values
+    c: i64 = -1,
     imm: i64 = 0,           // also the value of a constant
-    home: i32 = -1,         // a register that holds it, if it still does
-    next: i32 = -1,         // with the same hash
+    home: i64 = -1,         // a register that holds it, if it still does
+    next: i64 = -1,         // with the same hash
 }
 
 // A place in memory as values: base+index*size+offset.
 // `class` is what access_class gives.
-struct Address { base: i32 = -1, index: i32 = -1, size: i64 = 0, offset: i64 = 0, class: i32 = 0 }
+struct Address { base: i64 = -1, index: i64 = -1, size: i64 = 0, offset: i64 = 0, class: i64 = 0 }
 
-const IN_VALUE = 0;
-const IN_PLACE = 1;         // the same bytes are at `from`
-const IS_ZERO = 2;
+// What the bytes at an address are: a value, the same as those at `from`, or zero.
+enum Content { Value, Place, Zero }
 
 struct Fact {
-    kind: i32,
+    content: Content,
     at: Address,
     width: i64,
-    op: i32 = 0,            // the load that would give `value`
-    value: i32 = -1,
+    op: i64 = 0,            // the load that would give `value`
+    value: i64 = -1,
     from: Address = Address {},
     known: bool = true,
 }
 
 // How to take back a change when the walk leaves a block.
-const REGISTER_CHANGE = 0;
-const HOME_CHANGE = 1;
-const FACT_END = 2;
-const HASH_ENTRY = 3;
-struct Change { kind: i32, index: i32, value: i32 = 0, epoch: i32 = 0 }
+enum Change {
+    Register { register: i64, value: i64, epoch: i64 },
+    Home { value: i64, home: i64 },
+    Fact { index: i64 },
+    Slot { slot: i64, value: i64 },
+}
 
 const VALUE_SLOTS = 1 << 10;
 
 root struct Numbers {
     values: Value[>..<] = [],
-    slots: i32[>..] = [],
-    held: i32[>..<] = [],           // value of each register
-    held_epoch: i32[>..<] = [],
-    epoch: i32 = 0,                 // since when values of other registers count
-    epochs: i32 = 0,
+    slots: i64[>..] = [],
+    held: i64[>..<] = [],           // value of each register
+    held_epoch: i64[>..<] = [],
+    epoch: i64 = 0,                 // since when values of other registers count
+    epochs: i64 = 0,
     facts: Fact[>..<] = [],
     changes: Change[>..<] = [],
-    frame: i32 = -1,                // the value that points at the stack frame
-    payload: i32 = -1,              // the value of the scanner's payload
-    region: i32[>..<] = [],         // see forget_between
-    visits: i32 = 0,
+    frame: i64 = -1,                // the value that points at the stack frame
+    payload: i64 = -1,              // the value of the scanner's payload
+    region: i64[>..<] = [],         // see forget_between
+    visits: i64 = 0,
     early: Early[>..<] = [],
 }
 
@@ -86,7 +86,7 @@ fn number_values(u: Unit&, f: Flow&, n: Numbers&) {
     n.visits = 0;
     n.frame = -1;
     n.payload = -1;
-    if f.has_payload && f.definitions[0] == 1 { n.payload = value_in(f, n, 0) as i32; }
+    if f.has_payload && f.definitions[0] == 1 { n.payload = value_in(f, n, 0); }
     number_block(u, f, n, 0);
 }
 
@@ -101,7 +101,7 @@ recursive fn number_block(u: Unit&, f: Flow&, n: Numbers&, here: i64) {
         forget_between(u, f, n, here);
         if is_loop(f, here) { find_loads(u, f, n, here); }
     }
-    for at in b.first as i64..b.past { number_instruction(u, f, n, f.code[at]); }
+    for at in b.first..b.past { number_instruction(u, f, n, f.code[at]); }
     var child: i64 = b.child;
     while child >= 0 {
         number_block(u, f, n, child);
@@ -113,11 +113,11 @@ recursive fn number_block(u: Unit&, f: Flow&, n: Numbers&, here: i64) {
 }
 
 fn take_back(n: Numbers&, change: Change) {
-    match change.kind {
-        REGISTER_CHANGE => { n.held[change.index] = change.value; n.held_epoch[change.index] = change.epoch; },
-        HOME_CHANGE => { n.values[change.index].home = change.value; },
-        FACT_END => { n.facts[change.index].known = true; },
-        _ => { n.slots[change.index] = change.value; },
+    match change {
+        Register c => { n.held[c.register] = c.value; n.held_epoch[c.register] = c.epoch; },
+        Home c => { n.values[c.value].home = c.home; },
+        Fact c => { n.facts[c.index].known = true; },
+        Slot c => { n.slots[c.slot] = c.value; },
     }
 }
 
@@ -128,13 +128,13 @@ fn holds(f: const Flow&, n: const Numbers&, register: i64, value: i64) -> bool {
 }
 
 fn hold(f: Flow&, n: Numbers&, register: i64, value: i64) {
-    n.changes.push(Change { kind: REGISTER_CHANGE, index: register as i32, value: n.held[register], epoch: n.held_epoch[register] });
-    n.held[register] = value as i32;
+    n.changes.push(Change.Register { register: register, value: n.held[register], epoch: n.held_epoch[register] });
+    n.held[register] = value;
     n.held_epoch[register] = n.epoch;
-    let home: i64 = n.values[value].home;
+    let home = n.values[value].home;
     if home >= 0 && holds(f, n, home, value) && (f.definitions[home] <= 1 || f.definitions[register] > 1) { return; }
-    n.changes.push(Change { kind: HOME_CHANGE, index: value as i32, value: home as i32, .. });
-    n.values[value].home = register as i32;
+    n.changes.push(Change.Home { value: value, home: home });
+    n.values[value].home = register;
 }
 
 fn new_value(n: Numbers&, value: Value) -> i64 {
@@ -143,7 +143,7 @@ fn new_value(n: Numbers&, value: Value) -> i64 {
 }
 
 fn value_in(f: Flow&, n: Numbers&, register: i64) -> i64 {
-    let value: i64 = n.held[register];
+    let value = n.held[register];
     if value >= 0 && holds(f, n, register, value) { return value; }
     let fresh = new_value(n, Value {});
     hold(f, n, register, fresh);
@@ -153,7 +153,7 @@ fn value_in(f: Flow&, n: Numbers&, register: i64) -> i64 {
 // A register that holds the value here, or -1.
 fn home_of(f: const Flow&, n: const Numbers&, value: i64) -> i64 {
     if value < 0 { return -1; }
-    let home: i64 = n.values[value].home;
+    let home = n.values[value].home;
     if home >= 0 && holds(f, n, home, value) { home } else { -1 }
 }
 
@@ -173,15 +173,15 @@ fn slot_of(op: i64, size: i64, b: i64, c: i64, imm: i64) -> i64 {
 // The number of what an operation gives for these values.
 fn number_of(n: Numbers&, op: i64, size: i64, b: i64, c: i64, imm: i64) -> i64 {
     let slot = slot_of(op, size, b, c, imm);
-    var i: i64 = n.slots[slot];
+    var i = n.slots[slot];
     while i >= 0 {
         let v .= n.values[i];
         if v.op == op && v.size == size && v.b == b && v.c == c && v.imm == imm { return i; }
         i = v.next;
     }
-    let value = new_value(n, Value { op: op as! u8, size: size as! u8, b: b as i32, c: c as i32, imm: imm, next: n.slots[slot], .. });
-    n.changes.push(Change { kind: HASH_ENTRY, index: slot as i32, value: n.slots[slot], .. });
-    n.slots[slot] = value as i32;
+    let value = new_value(n, Value { op: op as! u8, size: size as! u8, b: b, c: c, imm: imm, next: n.slots[slot], .. });
+    n.changes.push(Change.Slot { slot: slot, value: n.slots[slot] });
+    n.slots[slot] = value;
     value
 }
 
@@ -218,7 +218,7 @@ fn number_instruction(u: Unit&, f: Flow&, n: Numbers&, i: code::Instruction&) {
             return;
         },
         code::ENTER => {
-            n.frame = new_value(n, Value { op: code::ENTER, .. }) as i32;
+            n.frame = new_value(n, Value { op: code::ENTER, .. });
             hold(f, n, i.a, n.frame);
             return;
         },
@@ -264,9 +264,15 @@ fn commutes(op: i64) -> bool {
 fn evaluate(op: i64, b: i64, c: i64) -> i64, bool {
     let unsigned = b as! u64;
     match op {
-        code::ADD => { return b+c, true; }, code::ADD_S32 => { return (b+c) as! i32, true; }, code::ADD_U32 => { return (b+c) & 0xffffffff, true; },
-        code::SUB => { return b-c, true; }, code::SUB_S32 => { return (b-c) as! i32, true; }, code::SUB_U32 => { return (b-c) & 0xffffffff, true; },
-        code::MUL => { return b*c, true; }, code::MUL_S32 => { return (b*c) as! i32, true; }, code::MUL_U32 => { return (b*c) & 0xffffffff, true; },
+        code::ADD => { return b+c, true; },
+        code::ADD_S32 => { return (b+c) as! i32, true; },
+        code::ADD_U32 => { return (b+c) & 0xffffffff, true; },
+        code::SUB => { return b-c, true; },
+        code::SUB_S32 => { return (b-c) as! i32, true; },
+        code::SUB_U32 => { return (b-c) & 0xffffffff, true; },
+        code::MUL => { return b*c, true; },
+        code::MUL_S32 => { return (b*c) as! i32, true; },
+        code::MUL_U32 => { return (b*c) & 0xffffffff, true; },
         code::SHL => { return b << (c & 63), true; },
         code::SHL_S32 => { return (b << (c & 31)) as! i32, true; },
         code::SHL_U32 => { return (b << (c & 31)) & 0xffffffff, true; },
@@ -303,7 +309,9 @@ fn range_of(u: const Unit&, n: const Numbers&, value: i64) -> i64, i64 {
         code::EQ..code::DIV_S, code::EQ_I..code::DIV_S_I, code::RANGE_START, code::AT_EOF => { return 0, 1; },
         code::AND_I => { if v.imm >= 0 { return 0, v.imm; } },
         code::CLASSIFY => { return 0, 0xffff; },
-        code::ADD_S32, code::SUB_S32, code::MUL_S32, code::ADD_S32_I, code::SUB_S32_I, code::MUL_S32_I => { return -0x80000000, 0x7fffffff; },
+        code::ADD_S32, code::SUB_S32, code::MUL_S32, code::ADD_S32_I, code::SUB_S32_I, code::MUL_S32_I => {
+            return -0x80000000, 0x7fffffff;
+        },
         code::ADD_U32, code::SUB_U32, code::MUL_U32, code::ADD_U32_I, code::SUB_U32_I, code::MUL_U32_I => { return 0, 0xffffffff; },
         _ => {},
     }
@@ -368,9 +376,14 @@ fn fold_constant(u: Unit&, f: Flow&, n: Numbers&, i: code::Instruction&) {
         let result, valid = if subtracts { evaluate(op, i.imm, constant) } else { evaluate(op, constant, i.imm) };
         if valid { set_constant(u, i, result); return; }
     }
-    if i.imm == 0 && (op == code::ADD || (op == code::ADD_S32 && fits_kind(u, n, value, 4)) || (op == code::ADD_U32 && fits_kind(u, n, value, 5)) ||
-                      op == code::OR || op == code::XOR || op == code::SHL || op == code::SHR_S || op == code::SHR_U) { set_move(i, i.b); return; }
-    if i.imm == 1 && (op == code::MUL || op == code::DIV_S || op == code::DIV_U) { set_move(i, i.b); return; }
+    let changes_nothing = match op {
+        code::ADD, code::OR, code::XOR, code::SHL, code::SHR_S, code::SHR_U => i.imm == 0,
+        code::ADD_S32 => i.imm == 0 && fits_kind(u, n, value, 4),
+        code::ADD_U32 => i.imm == 0 && fits_kind(u, n, value, 5),
+        code::MUL, code::DIV_S, code::DIV_U => i.imm == 1,
+        _ => false,
+    };
+    if changes_nothing { set_move(i, i.b); return; }
     let v = n.values[value];
     let low, high = range_of(u, n, value);
     if op == code::AND && i.imm >= 0 && low >= 0 && high <= i.imm && i.imm & (i.imm+1) == 0 { set_move(i, i.b); return; }

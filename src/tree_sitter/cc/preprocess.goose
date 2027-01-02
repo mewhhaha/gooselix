@@ -109,7 +109,7 @@ fn read_line(u: Unit&, file: File&, index: i64) -> Span {
     loop {
         let saved = file;
         let token = read_token(u, file, index);
-        if token.kind == END || token.flags & STARTS_LINE != 0 { file = saved; break; }
+        if token.kind == TokenKind.End || token.flags & STARTS_LINE != 0 { file = saved; break; }
         u.pool.push(token);
     }
     Span { first: first, past: u.pool.len }
@@ -128,34 +128,35 @@ fn directive(u: Unit&, hash: Token) {
     let file .= u.files[index];
     let saved = file;
     let name = read_token(u, file, index);
-    if name.kind == END || name.flags & STARTS_LINE != 0 { file = saved; return; }
-    let word = spelling(u, name);
-    if word == "include" { include(u, file, name); return; }
+    if name.kind == TokenKind.End || name.flags & STARTS_LINE != 0 { file = saved; return; }
+    if name.kind != TokenKind.Name { fail_at(u, name, "unknown directive"); }
+    if name.word == KW_INCLUDE { include(u, file, name); return; }
     let line = read_line(u, file, index);
-    if word == "define" { define_macro(u, line, name); }
-    else if word == "undef" {
-        if line.first == line.past { fail_at(u, name, "expected a macro name"); }
-        u.macro_of[u.pool[line.first].word] = -1;
+    match name.word {
+        KW_DEFINE => { define_macro(u, line, name); },
+        KW_UNDEF => { u.macro_of[macro_name(u, line, name).word] = -1; },
+        KW_IF => { branch(u, evaluate_line(u, line, name)); },
+        KW_IFDEF, KW_IFNDEF => { branch(u, is_defined(u, macro_name(u, line, name).word) == (name.word == KW_IFDEF)); },
+        KW_ELIF, KW_ELSE => {
+            // Reached at the end of a branch that was taken.
+            if u.conditions.len == 0 { fail_at(u, name, "unexpected conditional"); }
+            skip_branch(u);
+        },
+        KW_ENDIF => {
+            if u.conditions.len == 0 { fail_at(u, name, "unexpected conditional"); }
+            let _ = u.conditions.pop();
+        },
+        KW_ERROR => { fail_directive(u, hash, line); },
+        KW_PRAGMA => { if line.first < line.past && is_name(u.pool[line.first], KW_ONCE) { file.once = true; } },
+        KW_LINE_1, KW_WARNING, KW_IDENT => {},
+        _ => { fail_at(u, name, "unknown directive"); },
     }
-    else if word == "if" { branch(u, evaluate_line(u, line, name)); }
-    else if word == "ifdef" || word == "ifndef" {
-        if line.first == line.past || u.pool[line.first].kind != NAME { fail_at(u, name, "expected a macro name"); }
-        branch(u, is_defined(u, u.pool[line.first].word) == (word == "ifdef"));
-    }
-    else if word == "elif" || word == "else" {
-        // Reached at the end of a branch that was taken.
-        if u.conditions.len == 0 { fail_at(u, name, "unexpected conditional"); }
-        skip_branch(u);
-    }
-    else if word == "endif" {
-        if u.conditions.len == 0 { fail_at(u, name, "unexpected conditional"); }
-        let _ = u.conditions.pop();
-    }
-    else if word == "error" { fail_directive(u, hash, line); }
-    else if word == "pragma" {
-        if line.first < line.past && is_name(u.pool[line.first], KW_ONCE) { file.once = true; }
-    }
-    else if word != "line" && word != "warning" && word != "ident" { fail_at(u, name, "unknown directive"); }
+}
+
+// The name that a directive starts with.
+fn macro_name(u: Unit&, line: Span, directive: Token) -> Token {
+    if line.first == line.past || u.pool[line.first].kind != TokenKind.Name { fail_at(u, directive, "expected a macro name"); }
+    u.pool[line.first]
 }
 
 fn is_defined(u: const Unit&, word: i64) -> bool {
@@ -176,31 +177,32 @@ fn skip_branch(u: Unit&) {
     var depth = 0;
     loop {
         let hash = read_token(u, file, index);
-        if hash.kind == END { fail_at(u, hash, "unterminated conditional"); }
+        if hash.kind == TokenKind.End { fail_at(u, hash, "unterminated conditional"); }
         if hash.flags & STARTS_LINE == 0 || !is_punctuator(hash, '#') { continue; }
         let saved = file;
         let name = read_token(u, file, index);
         if name.flags & STARTS_LINE != 0 { file = saved; continue; }
-        let word = spelling(u, name);
-        if word == "if" || word == "ifdef" || word == "ifndef" { depth += 1; continue; }
-        if word == "endif" {
-            if depth > 0 { depth -= 1; continue; }
-            let _ = u.conditions.pop();
-            return;
-        }
-        if depth > 0 || (word != "else" && word != "elif") { continue; }
-        let taken = u.conditions[u.conditions.len-1];
-        let line = read_line(u, file, index);
-        if !taken && (word == "else" || evaluate_line(u, line, name)) {
-            u.conditions[u.conditions.len-1] = true;
-            return;
+        if name.kind != TokenKind.Name { continue; }
+        match name.word {
+            KW_IF, KW_IFDEF, KW_IFNDEF => { depth += 1; },
+            KW_ENDIF => {
+                if depth == 0 { let _ = u.conditions.pop(); return; }
+                depth -= 1;
+            },
+            KW_ELSE, KW_ELIF => {
+                if depth > 0 { continue; }
+                let line = read_line(u, file, index);
+                if u.conditions[u.conditions.len-1] || (name.word == KW_ELIF && !evaluate_line(u, line, name)) { continue; }
+                u.conditions[u.conditions.len-1] = true;
+                return;
+            },
+            _ => {},
         }
     }
 }
 
 fn define_macro(u: Unit&, line: Span, at: Token) {
-    if line.first == line.past || u.pool[line.first].kind != NAME { fail_at(u, at, "expected a macro name"); }
-    let name = u.pool[line.first];
+    let name = macro_name(u, line, at);
     var entry = Macro { word: name.word, first: line.first+1, past: line.past, .. };
     if entry.first < line.past && is_punctuator(u.pool[entry.first], '(') && u.pool[entry.first].flags & AFTER_SPACE == 0 {
         entry.first_parameter = u.parameter_words.len;
@@ -215,16 +217,16 @@ fn define_macro(u: Unit&, line: Span, at: Token) {
             if is_punctuator(token, ELLIPSIS) {
                 entry.variadic = true;
                 // `args...` names the parameter itself.
-                if i-2 > entry.first && u.pool[i-2].kind == NAME { continue; }
+                if i-2 > entry.first && u.pool[i-2].kind == TokenKind.Name { continue; }
                 u.parameter_words.push(KW_VA_ARGS);
-            } else if token.kind == NAME { u.parameter_words.push(token.word); }
+            } else if token.kind == TokenKind.Name { u.parameter_words.push(token.word); }
             else { fail_at(u, token, "bad macro parameter"); }
             entry.parameters += 1;
         }
         if entry.parameters > MAX_PARAMETERS { fail_at(u, name, "too many macro parameters"); }
         entry.first = i;
     }
-    u.macro_of[name.word] = u.macros.len as i32;
+    u.macro_of[name.word] = u.macros.len;
     u.macros.push(entry);
 }
 
@@ -236,10 +238,10 @@ fn predefine(u: Unit&, name: const u8[:], body: const u8[:]) {
     let first = u.pool.len;
     loop {
         let token = read_token(u, file, 0);
-        if token.kind == END { break; }
+        if token.kind == TokenKind.End { break; }
         u.pool.push(token);
     }
-    u.macro_of[word] = u.macros.len as i32;
+    u.macro_of[word] = u.macros.len;
     u.macros.push(Macro { word: word, first: first, past: u.pool.len, .. });
 }
 
@@ -261,7 +263,7 @@ recursive fn next_raw(u: Unit&) -> Token {
         }
         let index = u.open_files[u.open_files.len-1];
         let token = read_token(u, u.files[index], index);
-        if token.kind == END {
+        if token.kind == TokenKind.End {
             if u.open_files.len == 1 {
                 if u.conditions.len > 0 { fail_at(u, token, "unterminated conditional"); }
                 return token;
@@ -277,9 +279,9 @@ recursive fn next_raw(u: Unit&) -> Token {
 recursive fn next_expanded(u: Unit&) -> Token {
     loop {
         var token = next_raw(u);
-        if token.kind != NAME || token.flags & FROZEN != 0 { return token; }
+        if token.kind != TokenKind.Name || token.flags & FROZEN != 0 { return token; }
         if token.word == KW_LINE || token.word == KW_COUNTER || token.word == KW_FILE { return builtin_macro(u, token); }
-        let index: i64 = u.macro_of[token.word];
+        let index = u.macro_of[token.word];
         if index < 0 { return token; }
         if u.macros[index].busy > 0 { token.flags |= FROZEN; return token; }
         if !expand_macro(u, token, index) { return token; }
@@ -291,19 +293,19 @@ fn builtin_macro(u: Unit&, token: Token) -> Token {
     let at = u.text.len;
     if token.word == KW_FILE {
         let file .= u.files[token.file];
-        result.kind = STRING;
+        result.kind = TokenKind.Text;
         // Without the directories, so that the code is the same wherever
         // the sources are.
         let name = u.text[file.name_at..file.name_at+file.name_len];
         format(u.text, "\"", name[rfind(name, "/")+1..], "\"");
     } else {
-        result.kind = NUMBER;
+        result.kind = TokenKind.Number;
         var number: i64 = token.line;
         if token.word == KW_COUNTER { number = u.counter; u.counter += 1; }
         format(u.text, number);
     }
-    result.at = at as i32;
-    result.len = (u.text.len-at) as i32;
+    result.at = at;
+    result.len = u.text.len-at;
     result
 }
 
@@ -332,7 +334,7 @@ recursive fn expand_macro(u: Unit&, name: Token, index: i64) -> bool {
     }
     let open = next_raw(u);
     if !is_punctuator(open, '(') {
-        if open.kind != END {
+        if open.kind != TokenKind.End {
             u.pool.push(open);
             push_tokens(u, Span { first: u.pool.len-1, past: u.pool.len }, -1, false);
         }
@@ -347,7 +349,7 @@ recursive fn expand_macro(u: Unit&, name: Token, index: i64) -> bool {
         let mark = u.expanded.len;
         loop {
             let token = next_expanded(u);
-            if token.kind == END { break; }
+            if token.kind == TokenKind.End { break; }
             u.expanded.push(token);
         }
         pop_context(u);
@@ -364,7 +366,7 @@ recursive fn collect_arguments(u: Unit&, entry: Macro, name: Token, raw: Span[..
     var depth = 0;
     loop {
         var token = next_raw(u);
-        if token.kind == END { fail_at(u, name, "unterminated macro arguments"); }
+        if token.kind == TokenKind.End { fail_at(u, name, "unterminated macro arguments"); }
         let rest = entry.variadic && raw.len == entry.parameters-1;
         if depth == 0 && (is_punctuator(token, ')') || (is_punctuator(token, ',') && !rest)) {
             if raw.len == MAX_PARAMETERS { fail_at(u, name, "too many macro arguments"); }
@@ -372,11 +374,13 @@ recursive fn collect_arguments(u: Unit&, entry: Macro, name: Token, raw: Span[..
             if token.word == ')' { break; }
             continue;
         }
-        if token.kind == PUNCTUATION {
+        if token.kind == TokenKind.Punctuator {
             if token.word == '(' { depth += 1; }
             if token.word == ')' { depth -= 1; }
         }
-        if token.kind == NAME && u.macro_of[token.word] >= 0 && u.macros[u.macro_of[token.word]].busy > 0 { token.flags |= FROZEN; }
+        if token.kind == TokenKind.Name && u.macro_of[token.word] >= 0 && u.macros[u.macro_of[token.word]].busy > 0 {
+            token.flags |= FROZEN;
+        }
         u.expanded.push(token);
     }
     if entry.parameters == 0 && raw.len == 1 && raw[0].first == raw[0].past { raw.pop_n(1); }
@@ -386,7 +390,7 @@ recursive fn collect_arguments(u: Unit&, entry: Macro, name: Token, raw: Span[..
 }
 
 fn parameter_index(u: const Unit&, entry: Macro, token: Token) -> i64 {
-    if token.kind != NAME { return -1; }
+    if token.kind != TokenKind.Name { return -1; }
     for i in entry.parameters { if u.parameter_words[entry.first_parameter+i] == token.word { return i; } }
     -1
 }
@@ -418,7 +422,7 @@ fn substitute(u: Unit&, entry: Macro, name: Token, raw: const Span[:], full: con
             if span.first == span.past { let _ = u.expanded.pop(); continue; }
         }
         if span.first == span.past {
-            if paste || pasted_next { insert(u, Token { kind: PLACEMARKER, .. }, paste); }
+            if paste || pasted_next { insert(u, Token { kind: TokenKind.Placemarker, .. }, paste); }
             paste = false;
             continue;
         }
@@ -433,7 +437,7 @@ fn substitute(u: Unit&, entry: Macro, name: Token, raw: const Span[:], full: con
     var kept = mark;
     for k in mark..u.expanded.len {
         var token = u.expanded[k];
-        if token.kind == PLACEMARKER { continue; }
+        if token.kind == TokenKind.Placemarker { continue; }
         token.flags &= ~STARTS_LINE;
         if kept == mark { token.flags = (token.flags & ~AFTER_SPACE) | (name.flags & AFTER_SPACE); }
         token.line = name.line;
@@ -448,8 +452,8 @@ fn insert(u: Unit&, token: Token, paste: bool) {
     if u.expanded.len > MAX_EXPANSION { fail_at(u, token, "macro expansion is too large"); }
     if !paste { u.expanded.push(token); return; }
     let left = u.expanded.pop();
-    if left.kind == PLACEMARKER { u.expanded.push(token); return; }
-    if token.kind == PLACEMARKER { u.expanded.push(left); return; }
+    if left.kind == TokenKind.Placemarker { u.expanded.push(token); return; }
+    if token.kind == TokenKind.Placemarker { u.expanded.push(left); return; }
     let at = u.text.len;
     make_room(u, left.len+token.len);
     u.text.append(spelling(u, left));
@@ -470,7 +474,7 @@ fn stringify(u: Unit&, span: Span, hash: Token) -> Token {
     for i in span.first..span.past {
         let token = u.pool[i];
         if i > span.first && token.flags & AFTER_SPACE != 0 { u.text.push(' '); }
-        let quoted = token.kind == STRING || token.kind == CHARACTER;
+        let quoted = token.kind == TokenKind.Text || token.kind == TokenKind.Character;
         make_room(u, token.len);
         for ch in spelling(u, token) {
             if quoted && (ch == '"' || ch == '\\') { u.text.push('\\'); }
@@ -478,7 +482,7 @@ fn stringify(u: Unit&, span: Span, hash: Token) -> Token {
         }
     }
     u.text.push('"');
-    Token { kind: STRING, flags: hash.flags, at: at as i32, len: (u.text.len-at) as i32, .. }
+    Token { kind: TokenKind.Text, flags: hash.flags, at: at, len: u.text.len-at, .. }
 }
 
 // ---- conditions ----------------------------------------------------------
@@ -486,7 +490,7 @@ fn stringify(u: Unit&, span: Span, hash: Token) -> Token {
 fn number_token(u: Unit&, like: Token, value: bool) -> Token {
     let at = u.text.len;
     u.text.push(if value { '1' } else { '0' });
-    Token { kind: NUMBER, file: like.file, at: at as i32, len: 1, line: like.line, .. }
+    Token { kind: TokenKind.Number, file: like.file, at: at, len: 1, line: like.line, .. }
 }
 
 // Resolves `defined` and the __has_ operators, which must see the names
@@ -497,7 +501,7 @@ fn evaluate_line(u: Unit&, line: Span, at: Token) -> bool {
     while i < line.past {
         let token = u.pool[i];
         i += 1;
-        if token.kind != NAME || (token.word != KW_DEFINED && token.word != KW_HAS_INCLUDE &&
+        if token.kind != TokenKind.Name || (token.word != KW_DEFINED && token.word != KW_HAS_INCLUDE &&
            token.word != KW_HAS_ATTRIBUTE && token.word != KW_HAS_BUILTIN && token.word != KW_HAS_FEATURE) {
             u.expanded.push(token);
             continue;
@@ -505,7 +509,7 @@ fn evaluate_line(u: Unit&, line: Span, at: Token) -> bool {
         let open = i < line.past && is_punctuator(u.pool[i], '(');
         if open { i += 1; }
         if i >= line.past { fail_at(u, token, "expected a name"); }
-        let known = token.word == KW_DEFINED && u.pool[i].kind == NAME && is_defined(u, u.pool[i].word);
+        let known = token.word == KW_DEFINED && u.pool[i].kind == TokenKind.Name && is_defined(u, u.pool[i].word);
         i += 1;
         while open && i < line.past && !is_punctuator(u.pool[i-1], ')') { i += 1; }
         u.expanded.push(number_token(u, token, known));
@@ -513,7 +517,7 @@ fn evaluate_line(u: Unit&, line: Span, at: Token) -> bool {
     push_tokens(u, settle(u, mark), -1, true);
     loop {
         let token = next_expanded(u);
-        if token.kind == END { break; }
+        if token.kind == TokenKind.End { break; }
         u.expanded.push(token);
     }
     pop_context(u);
@@ -527,7 +531,7 @@ fn evaluate_line(u: Unit&, line: Span, at: Token) -> bool {
 
 // Binding strength of a binary operator, zero for anything else.
 fn precedence(token: Token) -> i64 {
-    if token.kind != PUNCTUATION { return 0; }
+    if token.kind != TokenKind.Punctuator { return 0; }
     match token.word {
         '?' => 1, OR_OR => 2, AND_AND => 3, '|' => 4, '^' => 5, '&' => 6, EQUAL, NOT_EQUAL => 7,
         '<', '>', LESS_EQUAL, GREATER_EQUAL => 8, SHIFT_LEFT, SHIFT_RIGHT => 9, '+', '-' => 10,
@@ -575,10 +579,10 @@ recursive fn condition_operand(u: Unit&, at: i64&, past: i64) -> i64 {
     if at >= past { fail_at(u, u.pool[past-1], "incomplete condition"); }
     let token = u.pool[at];
     at += 1;
-    if token.kind == NAME { return if token.word == KW_TRUE && u.cplusplus { 1 } else { 0 }; }
-    if token.kind == CHARACTER { return character_value(u, token); }
-    if token.kind == NUMBER { return integer_text(spelling(u, token)); }
-    if token.kind == PUNCTUATION {
+    if token.kind == TokenKind.Name { return if token.word == KW_TRUE && u.cplusplus { 1 } else { 0 }; }
+    if token.kind == TokenKind.Character { return character_value(u, token); }
+    if token.kind == TokenKind.Number { return integer_text(spelling(u, token)); }
+    if token.kind == TokenKind.Punctuator {
         match token.word {
             '!' => { return if condition_operand(u, at, past) == 0 { 1 } else { 0 }; },
             '~' => { return ~condition_operand(u, at, past); },
@@ -608,7 +612,7 @@ fn integer_text(text: const u8[:]) -> i64 {
     }
     var value = 0;
     while at < text.len {
-        let digit = hex_value(text[at]);
+        let digit = ascii::hex_value(text[at]);
         if text[at] != '\'' {
             if digit < 0 || digit >= base { break; }
             value = value*base+digit;
@@ -640,12 +644,12 @@ fn preprocess(u: Unit&, file: const u8[:]) {
     var depth = 0;
     loop {
         let token = next_expanded(u);
-        if token.kind == PUNCTUATION {
+        if token.kind == TokenKind.Punctuator {
             match token.word { '(', '[', '{' => { depth += 1; }, ')', ']', '}' => { depth -= 1; }, _ => {}, }
             if depth > MAX_NESTING { fail_at(u, token, "brackets are nested too deeply"); }
         }
         if u.tokens.len > MAX_EXPANSION { fail_at(u, token, "the scanner is too large"); }
         u.tokens.push(token);
-        if token.kind == END { break; }
+        if token.kind == TokenKind.End { break; }
     }
 }

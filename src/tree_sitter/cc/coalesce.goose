@@ -13,10 +13,10 @@ root struct Lives {
     // For each register the others that are live where it gets a value.
     rows: u64[>..<] = [],
     words: i64 = 0,
-    number: i32[>..<] = [],     // final one by web
-    slot: i32[>..<] = [],       // of an argument, -1 for others
-    defined: i32[>..<] = [],    // where, in the current block
-    uses: i32[>..<] = [],
+    number: i64[>..<] = [],     // final one by web
+    slot: i64[>..<] = [],       // of an argument, -1 for others
+    defined: i64[>..<] = [],    // where, in the current block
+    uses: i64[>..<] = [],
     taken: u64[>..<] = [],
 }
 
@@ -37,7 +37,7 @@ fn find_conflicts(f: Flow&, l: Lives&) {
     for here in f.ordered {
         start_back(f, here);
         let b = f.blocks[here];
-        for k in (b.past-b.first) as i64 {
+        for k in b.past-b.first {
             let i .= f.code[b.past-1-k];
             if is_nothing(i) { continue; }
             if has_shape(i, code::DEFINES) {
@@ -59,21 +59,21 @@ fn place_arguments(f: Flow&, l: Lives&) {
     l.defined.resize(f.registers, -1);
     for i in f.code { if !is_nothing(i) { each_use(i) { register => l.uses[register] += 1; }; } }
     for b in f.blocks {
-        var from = b.first as i64;
-        for at in b.first as i64..b.past {
+        var from = b.first;
+        for at in b.first..b.past {
             let i .= f.code[at];
             if i.op == code::ARGUMENT && l.uses[i.b] == 1 && f.definitions[i.b] == 1 && l.defined[i.b] >= from { l.slot[i.b] = i.c; }
             if i.op == code::CALL || i.op == code::CALL_POINTER { from = at+1; }
-            if has_shape(i, code::DEFINES) { l.defined[i.a] = at as i32; }
+            if has_shape(i, code::DEFINES) { l.defined[i.a] = at; }
         }
         // Not known in other blocks.
-        for at in b.first as i64..b.past { if has_shape(f.code[at], code::DEFINES) { l.defined[f.code[at].a] = -1; } }
+        for at in b.first..b.past { if has_shape(f.code[at], code::DEFINES) { l.defined[f.code[at].a] = -1; } }
     }
 }
 
 fn join_moves(f: Flow&, l: Lives&) {
     f.parent.clear();
-    for i in f.registers { f.parent.push(i as i32); }
+    for i in f.registers { f.parent.push(i); }
     for i in f.code {
         if i.op != code::MOVE || l.slot[i.a] >= 0 || l.slot[i.b] >= 0 { continue; }
         let a = root_of(f, i.a);
@@ -83,7 +83,7 @@ fn join_moves(f: Flow&, l: Lives&) {
         let gone = max(a, b);
         for word, at in row(l, gone) { row(l, kept)[at] |= word; }
         each_bit(row(l, gone)) { other => set_bit(row(l, other), kept); };
-        f.parent[gone] = kept as i32;
+        f.parent[gone] = kept;
     }
 }
 
@@ -94,7 +94,7 @@ fn number_registers(f: Flow&, l: Lives&) -> i64 {
     l.number.resize(f.registers, -1);
     for web in f.registers {
         if root_of(f, web) != web || l.slot[web] >= 0 { continue; }
-        if web < f.parameters { l.number[web] = web as i32; continue; }
+        if web < f.parameters { l.number[web] = web; continue; }
         l.taken.clear();
         l.taken.resize(f.words+1, 0);
         each_bit(row(l, web)) { other =>
@@ -103,11 +103,11 @@ fn number_registers(f: Flow&, l: Lives&) -> i64 {
         };
         var number = 0;
         while has_bit(l.taken, number) { number += 1; }
-        l.number[web] = number as i32;
+        l.number[web] = number;
         count = max(count, number+1);
     }
     for web in f.registers {
-        l.number[web] = if l.slot[web] >= 0 { (count+l.slot[web]) as i32 } else { l.number[root_of(f, web)] };
+        l.number[web] = if l.slot[web] >= 0 { (count+l.slot[web]) } else { l.number[root_of(f, web)] };
     }
     count
 }

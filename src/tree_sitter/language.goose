@@ -26,8 +26,8 @@
 //   function starts and where the five entry points do. scan_port tells
 //   whether a port runs in place of it (see external.goose).
 //
-// The hash rejects damaged files. `valid` then checks every index stored in
-// a table, so the parser may follow them without further tests.
+// The hash rejects damaged files. Before the builder writes one, `valid` checks
+// every index stored in a table, so the parser follows them without tests.
 namespace language;
 import std;
 import os;
@@ -533,20 +533,24 @@ fn read(r: Reader&, data: const u8[:], out: code::Instruction[>..]&) {
     }
 }
 
-// False leaves `lang` unusable. Load it again before anything else.
-fn decode(lang: Language&, data: const u8[:]) -> bool {
+// Take the tables of a file with a proper hash. False leaves `lang` unusable.
+// Load it again before anything else.
+fn unpack(lang: Language&, data: const u8[:]) -> bool {
     if data.len < HEADER || !starts_with(data, MAGIC) || binary::u64le(data, 8) != VERSION ||
        binary::u64le(data, 16) != hash(data[HEADER..]) { return false; }
     renew(lang);
     var r = Reader { at: HEADER, .. };
     scalars(lang) { value => { value = take_word(r, data) as! i64; } };
     sections(lang) { table => read(r, data, table) };
-    r.ok && r.at == data.len && valid(lang)
+    r.ok && r.at == data.len
 }
+
+// The same with a check of every index, for a grammar that is new.
+fn decode(lang: Language&, data: const u8[:]) -> bool { unpack(lang, data) && valid(lang) }
 
 fn load(lang: Language&, file: const u8[:]) -> bool {
     var data: u8[>..] = [];
-    path::load(file, data) && decode(lang, data)
+    path::load(file, data) && unpack(lang, data)
 }
 
 // ---- validation ----------------------------------------------------------

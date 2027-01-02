@@ -110,7 +110,7 @@ fn copy_set(auto: Automata&, first: i64, past: i64, eof: bool) -> Set {
 fn named_set(src: Source&, auto: Automata&, name: const u8[:]) -> Set {
     let found = find_name(src, name);
     guard found else { fail(src, "undefined character set"); return Set {}; }
-    if found.kind != CHARACTER_SET { fail(src, "expected a character set"); }
+    if found.kind != Kind.CharacterSet { fail(src, "expected a character set"); }
     let set = auto.named[found.value];
     let first = auto.edges.len;
     for edge in auto.named_edges[set.first..set.past] { auto.edges.push(edge); }
@@ -120,7 +120,7 @@ fn named_set(src: Source&, auto: Automata&, name: const u8[:]) -> Set {
 fn save_set(src: Source&, auto: Automata&, set: Set, at: i64, len: i64) {
     let first = auto.named_edges.len;
     auto.named_edges.append(auto.edges[set.first..set.past]);
-    define_at(src, at, len, CHARACTER_SET, auto.named.len);
+    define_at(src, at, len, Kind.CharacterSet, auto.named.len);
     auto.named.push(Set { first: first, past: auto.named_edges.len, eof: set.eof });
     auto.edges.clear();
 }
@@ -195,37 +195,35 @@ recursive fn test(src: Source&, auto: Automata&) -> Set {
     let left = value(src);
     let op = comparison(src);
     if !is_lookahead(word(src)) { fail(src, "expected the lookahead character"); }
-    let mirrored = match op { LESS => GREATER, LESS_EQUAL => GREATER_EQUAL, GREATER => LESS,
-                              GREATER_EQUAL => LESS_EQUAL, _ => op };
-    compare(auto, mirrored, left)
+    compare(auto, match op {
+        Less => Comparison.Greater,
+        LessEqual => Comparison.GreaterEqual,
+        Greater => Comparison.Less,
+        GreaterEqual => Comparison.LessEqual,
+        _ => op,
+    }, left)
 }
 
-const EQUAL = 0;
-const DIFFERENT = 1;
-const LESS = 2;
-const LESS_EQUAL = 3;
-const GREATER = 4;
-const GREATER_EQUAL = 5;
+enum Comparison { Equal, Different, Less, LessEqual, Greater, GreaterEqual }
 
-fn comparison(src: Source&) -> i64 {
-    if accept_text(src, "==") { return EQUAL; }
-    if accept_text(src, "!=") { return DIFFERENT; }
-    if accept_text(src, "<=") { return LESS_EQUAL; }
-    if accept_text(src, ">=") { return GREATER_EQUAL; }
-    if accept_text(src, "<") { return LESS; }
-    if accept_text(src, ">") { return GREATER; }
-    fail(src, "expected a comparison");
-    EQUAL
+fn comparison(src: Source&) -> Comparison {
+    if accept_text(src, "==") { return Comparison.Equal; }
+    if accept_text(src, "!=") { return Comparison.Different; }
+    if accept_text(src, "<=") { return Comparison.LessEqual; }
+    if accept_text(src, ">=") { return Comparison.GreaterEqual; }
+    if accept_text(src, "<") { return Comparison.Less; }
+    if !accept_text(src, ">") { fail(src, "expected a comparison"); }
+    Comparison.Greater
 }
 
-fn compare(auto: Automata&, op: i64, with: i64) -> Set {
+fn compare(auto: Automata&, op: Comparison, with: i64) -> Set {
     match op {
-        EQUAL => interval(auto, with, with+1),
-        DIFFERENT => complement(auto, interval(auto, with, with+1)),
-        LESS => interval(auto, -1, with),
-        LESS_EQUAL => interval(auto, -1, with+1),
-        GREATER => interval(auto, with+1, LAST),
-        _ => interval(auto, with, LAST),
+        Equal => interval(auto, with, with+1),
+        Different => complement(auto, interval(auto, with, with+1)),
+        Less => interval(auto, -1, with),
+        LessEqual => interval(auto, -1, with+1),
+        Greater => interval(auto, with+1, LAST),
+        GreaterEqual => interval(auto, with, LAST),
     }
 }
 

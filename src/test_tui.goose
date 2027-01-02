@@ -634,7 +634,8 @@ fn test_chrome() {
     assert(out == "●   2 ▍");
     assert(tui::cell_at(f, 0, 0).style.fg == tui::get_style(f.theme, "error").fg);
     out.clear();
-    tui::statusline(f, length, tui::rect(0, 3, 50, 1), "hello.txt", editor::Mode.Insert, true, true, 13, 16, 2, 1, opts);
+    tui::statusline(f, length, tui::rect(0, 3, 50, 1),
+                    tui::StatusContext { "hello.txt", editor::Mode.Insert, true, true, 13, 16, 2, 1, .. }, opts);
     tui::snapshot(f, tui::rect(0, 3, 50, 1), out);
     assert(starts_with(out, " INS   hello.txt [+]") && ends_with(out, " 2/2 sels  14:17 "));
     out.clear();
@@ -1680,19 +1681,22 @@ fn test_status_config() {
     assert(out == "[\"mode\", \"file-base-name\", \"separator\", \"version-control\"]");
     out.clear();
     tui::begin_frame(f, 90, 3, "default");
-    tui::statusline(f, length, tui::rect(0, 0, 90, 1), "src/lib.rs", editor::Mode.Normal, false, true, 2, 4, 1, 0, opts, 6, "猫a");
+    tui::statusline(f, length, tui::rect(0, 0, 90, 1),
+                    tui::StatusContext { "src/lib.rs", editor::Mode.Normal, false, true, 2, 4, 1, 0, 6, "猫a", 0, 4, .. }, opts);
     tui::snapshot(f, tui::rect(0, 0, 90, 1), out);
     assert(starts_with(out, " NORMAL  lib.rs ╎main"));
     assert(find(out, "2 chars") > 30 && ends_with(out, " CRLF  rust  UTF-16 50%"));
     out.clear();
-    tui::statusline(f, length, tui::rect(0, 1, 35, 1), "src/lib.rs", editor::Mode.Normal, false, false, 2, 4, 1, 0, opts, 6, "猫a");
+    tui::statusline(f, length, tui::rect(0, 1, 35, 1),
+                    tui::StatusContext { "src/lib.rs", editor::Mode.Normal, false, false, 2, 4, 1, 0, 6, "猫a", 0, 4, .. }, opts);
     tui::snapshot(f, tui::rect(0, 1, 35, 1), out);
     assert(find(out, "2 chars") < 0 && find(out, "NORMAL") < 0 && ends_with(out, " UTF-16 50%"));
     out.clear();
     assert(tui::view_option(opts, data, tui::Setting.StatuslineLeft, tui::Access.Set { "['file-modification-indicator','version-control','spacer','spinner']" }));
     opts.encoding = "utf-16le";
     opts.spinner_ms = 80;
-    tui::statusline(f, length, tui::rect(0, 2, 90, 1), "src/lib.rs", editor::Mode.Normal, true, true, 2, 4, 1, 0, opts, 6, "猫a");
+    tui::statusline(f, length, tui::rect(0, 2, 90, 1),
+                    tui::StatusContext { "src/lib.rs", editor::Mode.Normal, true, true, 2, 4, 1, 0, 6, "猫a", 0, 4, .. }, opts);
     tui::snapshot(f, tui::rect(0, 2, 90, 1), out);
     assert(starts_with(out, "[+]main ⣽") && ends_with(out, " UTF-16LE 50%"));
 
@@ -1703,13 +1707,13 @@ fn test_status_config() {
     tui::begin_frame(f, 90, 3, "default");
     tui::diagnostic(f, 0, 0, 1, 1);
     tui::diagnostic_counts(f, [416, 32, 8, 2]);
-    tui::statusline(f, length, tui::rect(0, 0, 90, 1), "a", editor::Mode.Normal, false, true, 0, 0, 1, 0, opts);
+    tui::statusline(f, length, tui::rect(0, 0, 90, 1), tui::StatusContext { "a", editor::Mode.Normal, false, true, 0, 0, .. }, opts);
     tui::snapshot(f, tui::rect(0, 0, 90, 1), out);
     assert(starts_with(out, "● 32 ● 416 "));
     out.clear();
     tui::begin_frame(f, 90, 3, "default");
     tui::diagnostic(f, 0, 0, 1, 2);
-    tui::statusline(f, length, tui::rect(0, 0, 90, 1), "b", editor::Mode.Normal, false, false, 0, 0, 1, 0, opts);
+    tui::statusline(f, length, tui::rect(0, 0, 90, 1), tui::StatusContext { "b", editor::Mode.Normal, false, false, 0, 0, .. }, opts);
     tui::snapshot(f, tui::rect(0, 0, 90, 1), out);
     assert(starts_with(out, "● 1    "));
 }

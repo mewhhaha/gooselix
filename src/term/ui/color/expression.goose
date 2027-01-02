@@ -20,12 +20,14 @@ fn decimal(s: const u8[:]) -> f32, bool {
 }
 
 fn channel_names(mode: Model) -> const u8[:] {
-    if mode == Model.Rgb { return "rgb"; }
-    if mode == Model.Hsl { return "hsl"; }
-    if mode == Model.Hsv { return "hsv"; }
-    if mode == Model.Hwb { return "hwb"; }
-    if mode == Model.Lab || mode == Model.Oklab { return "lab"; }
-    "lch"
+    match mode {
+        Rgb => "rgb",
+        Hsl => "hsl",
+        Hsv => "hsv",
+        Hwb => "hwb",
+        Lab, Oklab => "lab",
+        Lch, Oklch => "lch",
+    }
 }
 
 fn scalar(s: const u8[:], names: const u8[:], vars: const f32[4]&) -> f32, bool {
@@ -73,11 +75,12 @@ recursive fn calc(s: const u8[:], names: const u8[:], vars: const f32[4]&, depth
     if !ok { return 0.0, false; }
     let y, valid = calc(right, names, vars, depth+1);
     if !valid { return 0.0, false; }
-    if op == '+' { return x+y, true; }
-    if op == '-' { return x-y, true; }
-    if op == '*' { return x*y, true; }
-    if y == 0.0 { return 0.0, false; }
-    return x/y, true;
+    match op {
+        '+' => { return x+y, true; },
+        '-' => { return x-y, true; },
+        '*' => { return x*y, true; },
+        _ => { return if y == 0.0 { 0.0 } else { x/y }, y != 0.0; },
+    }
 }
 
 fn evaluate(s: const u8[:], names: const u8[:], vars: const f32[4]&) -> f32, bool {

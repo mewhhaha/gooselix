@@ -30,28 +30,28 @@ fn parse(u: Unit&, file: const u8[:], include_dir: const u8[:]) {
     open_types(u);
     preprocess(u, file);
     if u.cplusplus { flatten_namespaces(u); }
-    while token(u).kind != END { external_declaration(u); }
+    while token(u).kind != TokenKind.End { external_declaration(u); }
     parse_demanded(u);
 }
 
 // A function that runs the initializers of static objects, then creates
 // the scanner.
 fn started(u: Unit&, create: i64) -> i64 {
-    let ty: i64 = u.functions[create].ty;
-    u.functions.push(Function { word: KW_STATIC, ty: ty as i32, .. });
+    let ty = u.functions[create].ty;
+    u.functions.push(Function { word: KW_STATIC, ty: ty, .. });
     let function = u.functions.len-1;
     let outer = begin_function(u, function, ty);
     var list = list_block(u);
     for step in u.startup { add_statement(u, list, wrap_expression(u, plain_call_node(u, step))); }
-    add_statement(u, list, new_node(u, RETURN, VOID, plain_call_node(u, create)));
+    add_statement(u, list, new_node(u, Op.Return, VOID, plain_call_node(u, create)));
     end_function(u, function, list.compound, outer);
     function
 }
 
 fn plain_call_node(u: Unit&, function: i64) -> i64 {
-    let ty: i64 = u.functions[function].ty;
-    let callee = new_node(u, FUNCTION_NODE, ty, function);
-    new_node(u, CALL, base_of(u, ty), callee, -1, -1, 0)
+    let ty = u.functions[function].ty;
+    let callee = new_node(u, Op.Function, ty, function);
+    new_node(u, Op.Call, base_of(u, ty), callee, -1, -1, 0)
 }
 
 // Fills the scanner's part of `lang` with the five functions named in
@@ -70,7 +70,7 @@ fn compile(u: Unit&, file: const u8[:], include_dir: const u8[:], entries: const
     }
     count_calls(u);
     note_entries(u, lang.scan_entries);
-    u.homes.resize(u.locals.len, Home {});
+    u.homes.resize(u.locals.len, Home.None);
     for i in u.functions.len { if u.functions[i].needed { need(u, i); } }
     var next = 0;
     while next < u.queue.len {
@@ -80,7 +80,7 @@ fn compile(u: Unit&, file: const u8[:], include_dir: const u8[:], entries: const
     give_answers(u);
     if u.output.len > code::MAX_CODE || u.output_tables.len > code::MAX_TABLES || u.constants.len > code::MAX_CONSTANTS ||
        u.data.len+lang.external_states.len > code::MAX_DATA { fail(u, "scanner is too large"); }
-    for &i in u.output { if i.op == code::CALL || i.op == code::ASK { i.target = u.functions[i.target].entry; } }
+    for &i in u.output { if i.op == code::CALL || i.op == code::ASK { i.target = u.functions[i.target].entry as i32; } }
     lang.scan_code.append(u.output);
     lang.scan_constants.append(u.constants);
     lang.scan_tables.append(u.output_tables);
@@ -94,7 +94,7 @@ fn compile(u: Unit&, file: const u8[:], include_dir: const u8[:], entries: const
 
 fn count_calls(u: Unit&) {
     for node in u.nodes {
-        if node.op == CALL && u.nodes[node.a].op == FUNCTION_NODE { u.functions[u.nodes[node.a].a].calls += 1; }
+        if node.op == Op.Call && u.nodes[node.a].op == Op.Function { u.functions[u.nodes[node.a].a].calls += 1; }
     }
 }
 

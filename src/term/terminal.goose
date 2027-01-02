@@ -34,6 +34,7 @@ import term.handlers.shell;
 import term.commands.typed;
 import term.application.handlers;
 import term.application.event_batch;
+import term.application.read_ahead;
 import term.input;
 import term.mouse;
 import term.commands.edit;
@@ -161,7 +162,10 @@ fn process_input(e: Editor&, frame: tui::Frame&, input: TerminalEvents&, final: 
             frame.provisional_mouse = false;
             frame.provisional = false;
             if !picking(e) && !prompting(e) { svc::defer_inlays(e.config.idle_timeout); }
+            if batch { read_ahead(e, input); }
             dispatch(e, key, input.decoder.shifted_char);
+            input.size += e.typed_ahead.len;
+            e.typed_ahead.clear();
         } else if key == "paste" {
             if !picking(e) && !prompting(e) { svc::defer_inlays(e.config.idle_timeout); }
             let start = input.offset+tui::PASTE_START.len;

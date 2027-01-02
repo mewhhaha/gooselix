@@ -332,6 +332,12 @@ fn send_changes(c: Connection) {
     }
 }
 
+// Whether a server sees the edits of the focused document.
+fn attached() -> bool {
+    for c in connections { if c.client.focused { return true; } }
+    false
+}
+
 fn incremental() -> bool {
     for c in connections {
         if c.client.focused && c.client.initialized && c.client.sync_kind == 2 { return true; }

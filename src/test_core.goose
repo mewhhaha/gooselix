@@ -462,15 +462,15 @@ fn indent_tests() {
     assert(hx::indent_level_for_line("\t\t\tfn new", 4, 4) == 3);
     assert(hx::indent_level_for_line("\t    \tfn new", 4, 4) == 3);
     assert(hx::indent_level_for_line("                                fn new", 16, 16) == 2);
-    var unit: u8[>..] = [];
-    assert(hx::normalize_indentation("X", "\t  abc", unit, 0, 4) == 3 && unit == "\t ");
     assert(hx::dedent("a\n    x", 6, 4, 4) == 2);
     assert(hx::dedent("\t  x", 3, 4, 4) == 1);
     assert(hx::dedent(" a ", 3, 4, 4) == -1);
     var text: u8[>..] = [];
     text.append("fn f() {}\r\n");
     var t = hx::Transaction {};
-    hx::insert_newline(text, [hx::range(9, 8)], "\r\n", 4, 4, true, "//\xff", hx::DEFAULT_PAIRS, t);
+    let syntax = hx::IndentOptions { style: 4, tab_width: 4, .. };
+    let plain = hx::IndentOptions { style: 4, tab_width: 4, heuristic: hx::IndentHeuristic.Simple, .. };
+    hx::insert_newline(text, [hx::range(9, 8)], "\r\n", "//\xff", hx::DEFAULT_PAIRS, syntax, t);
     assert(hx::prepare(t, text.len));
     hx::apply_text(text, t);
     assert(text == "fn f() {\r\n    \r\n}\r\n");
@@ -478,12 +478,12 @@ fn indent_tests() {
     hx::reset(t);
     text.clear();
     text.append("  /// docs     \n");
-    hx::insert_newline(text, [hx::range(16, 15)], "\n", 4, 4, true, "//\xff///\xff", hx::DEFAULT_PAIRS, t);
+    hx::insert_newline(text, [hx::range(16, 15)], "\n", "//\xff///\xff", hx::DEFAULT_PAIRS, syntax, t);
     assert(hx::prepare(t, text.len));
     hx::apply_text(text, t);
     assert(text == "  /// docs\n  /// \n");
     hx::reset(t);
-    hx::open_lines(text, [hx::range(0, 1)], false, 1, "\n", 4, 4, true, "//\xff///\xff", t);
+    hx::open_lines(text, [hx::range(0, 1)], false, 1, "\n", "//\xff///\xff", syntax, t);
     assert(hx::prepare(t, text.len));
     hx::apply_text(text, t);
     assert(text == "  /// \n  /// docs\n  /// \n");
@@ -507,7 +507,7 @@ fn indent_tests() {
     // between this cursor and its anchor. Both ranges must stay aligned.
     text.clear();
     text.append("a   z");
-    hx::insert_newline(text, [hx::range(4, 1), hx::range(7, 6)], "\n", 4, 4, false, "", [], t);
+    hx::insert_newline(text, [hx::range(4, 1), hx::range(7, 6)], "\n", "", [], plain, t);
     assert(t.selection[0] == hx::range(3, 2) && t.selection[1] == hx::range(4, 3));
     assert(hx::prepare(t, text.len));
     hx::apply_text(text, t);
@@ -517,7 +517,7 @@ fn indent_tests() {
     // anchor is now on the second LF rather than the old nonbreaking space.
     text.clear();
     text.append("  x");
-    hx::insert_newline(text, [hx::range(2, 0), hx::range(3, 2)], "\n", 4, 4, false, "", [], t);
+    hx::insert_newline(text, [hx::range(2, 0), hx::range(3, 2)], "\n", "", [], plain, t);
     assert(t.selection[0] == hx::range(2, 1) && t.selection[1] == hx::range(5, 4));
     hx::reset(t);
     // Appending LF near EOF can remove more trailing spaces than fit
@@ -528,7 +528,7 @@ fn indent_tests() {
     var pending: hx::Range[>..] = [];
     pending.append([hx::range(0, 2), hx::range(9, 11)]);
     var primary = 1;
-    hx::insert_newline(text, pending, "\n", 4, 4, false, "", [], t);
+    hx::insert_newline(text, pending, "\n", "", [], plain, t);
     hx::normalize(t.selection, primary);
     assert(hx::prepare(t, text.len));
     hx::apply_changes(text, pending, primary, t);

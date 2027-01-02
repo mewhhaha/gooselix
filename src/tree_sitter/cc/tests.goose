@@ -88,17 +88,17 @@ fn list_values(f: Flow&, here: i64, register: i64, values: i64[>..<]&) {
     values.push(CHARACTERS);
     values.push(0x7fffffffffffffff);
     f.stack.clear();
-    f.stack.push(here as i32);
+    f.stack.push(here);
     var next = 0;
     while next < f.stack.len && next < 4*MOST_TESTS {
-        let at: i64 = f.stack[next];
+        let at = f.stack[next];
         next += 1;
         let i = f.code[f.blocks[at].past-1];
         if !tests_class(f, at) {
             for k in [-1, 0, 1] { note_value(values, i.imm+k); }
             if i.op == code::SWITCH { for k in i.b as i64+1 { note_value(values, i.imm+k); } }
         }
-        each_successor(f, at) { to => if only_tests(f, to, register) && position(f.stack, to as i32) < 0 { f.stack.push(to as i32); } };
+        each_successor(f, at) { to => if only_tests(f, to, register) && position(f.stack, to) < 0 { f.stack.push(to); } };
     }
 }
 
@@ -167,8 +167,8 @@ fn likely_choice(u: const Unit&, f: Flow&, here: i64, register: i64) -> Choice, 
 // a copy of the test. A negative number stands for it.
 fn emit_table(u: const Unit&, f: Flow&, here: i64, register: i64) {
     let first = f.next_tables.len;
-    for value in CHARACTERS { f.next_tables.push(way_of(u, f, here, register, value, LONGEST_CHAIN) as i32); }
-    f.next_tables.push((-here-1) as i32);
+    for value in CHARACTERS { f.next_tables.push(way_of(u, f, here, register, value, LONGEST_CHAIN)); }
+    f.next_tables.push(-here-1);
     f.next_code.push(code::Instruction { op: code::SWITCH, a: register as u16, b: CHARACTERS, target: first as i32, .. });
 }
 // Needs what is live. Leaves blocks behind that nothing reaches.
@@ -182,7 +182,7 @@ fn join_tests(u: Unit&, f: Flow&) {
     f.renumbered.clear();
     begin_move(f);
     for here in f.blocks.len {
-        f.renumbered.push(f.next_blocks.len as i32);
+        f.renumbered.push(f.next_blocks.len);
         begin_block(f);
         let b = f.blocks[here];
         let register = if b.order < 0 { -1 } else { tested(f, here) };
@@ -190,7 +190,7 @@ fn join_tests(u: Unit&, f: Flow&) {
         let is_chain = register >= 0 && !found && !f.in_chain[here] && f.stack.len > 1;
         let has_table = is_chain && is_long_chain(u, f, here, register);
         let likely, is_likely = if is_chain && !has_table { likely_choice(u, f, here, register) } else { choose_nothing() };
-        for at in b.first as i64..(if found || has_table || is_likely { b.past-1 } else { b.past }) { emit_copy(f, f.code[at]); }
+        for at in b.first..(if found || has_table || is_likely { b.past-1 } else { b.past }) { emit_copy(f, f.code[at]); }
         if has_table || is_likely {
             for skipped in f.stack { f.in_chain[skipped] = true; }
             if has_table { emit_table(u, f, here, register); }
@@ -206,7 +206,8 @@ fn join_tests(u: Unit&, f: Flow&) {
             let set = set_constants(u, choice.set) as i32;
             let falls_inside = choice.inside == here+1;
             let operation = if falls_inside { code::JUMP_OUT } else { code::JUMP_IN };
-            emit_copy(f, code::Instruction { op: operation as! u8, a: register as u16, imm: set, target: (if falls_inside { choice.outside } else { choice.inside }) as i32, .. });
+            emit_copy(f, code::Instruction { op: operation as! u8, a: register as u16, imm: set,
+                target: (if falls_inside { choice.outside } else { choice.inside }) as i32, .. });
             if !falls_inside && choice.outside != here+1 {
                 end_block(f);
                 begin_block(f);
@@ -215,8 +216,7 @@ fn join_tests(u: Unit&, f: Flow&) {
         }
         end_block(f);
     }
-    for &i in f.next_code { if has_shape(i, code::JUMPS) { i.target = f.renumbered[i.target]; } }
-    for &target in f.next_tables { target = if target < 0 { f.renumbered[-target-1]+1 } else { f.renumbered[target] }; }
+    retarget(f) { target => if target < 0 { f.renumbered[-target-1]+1 } else { f.renumbered[target] } };
     end_move(f);
 }
 

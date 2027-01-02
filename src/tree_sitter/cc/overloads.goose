@@ -20,7 +20,7 @@ const CONSTRUCTED = 20;     // of one that a constructor converts
 
 fn is_null(u: const Unit&, node: i64) -> bool {
     var i = node;
-    while op_of(u, i) == CAST_NODE { i = u.nodes[i].a; }
+    while op_of(u, i) == Op.Cast { i = u.nodes[i].a; }
     is_number(u, i) && u.nodes[i].value == 0
 }
 
@@ -36,7 +36,9 @@ fn pointer_cost(u: const Unit&, node: i64, from: i64, to: i64) -> i64 {
 
 // How far an argument is from a parameter's type.
 recursive fn conversion_cost(u: Unit&, node: i64, to: i64) -> i64 {
-    if op_of(u, node) == LIST_NODE { return if is_record(u, if is_reference(u, to) { base_of(u, to) } else { to }) { CONSTRUCTED } else { 6 }; }
+    if op_of(u, node) == Op.List {
+        return if is_record(u, if is_reference(u, to) { base_of(u, to) } else { to }) { CONSTRUCTED } else { 6 };
+    }
     if is_reference(u, to) {
         let base = base_of(u, to);
         if same_type(u, type_of(u, node), base) { return 0; }
@@ -61,7 +63,7 @@ recursive fn converts(u: Unit&, node: i64, ty: i64) -> bool {
         let kind = u.types[u.functions[i].ty];
         let least = required(u, kind);
         if kind.count >= 2 && least <= 2 {
-            let parameter: i64 = u.parameters[kind.first+PARAMETER];
+            let parameter = u.parameters[kind.first+PARAMETER];
             let target = if is_reference(u, parameter) { base_of(u, parameter) } else { parameter };
             if target != ty && conversion_cost(u, node, target) < CONSTRUCTED { return true; }
         }
@@ -90,8 +92,8 @@ recursive fn call_cost(u: Unit&, function: i64, mark: i64) -> i64 {
     if kind.count >= 0 && (count < required(u, kind) || (count > kind.count && !kind.variadic)) { return -1; }
     var cost = 0;
     for i in skipped..min(count, max(kind.count, 0)) {
-        let argument: i64 = u.arguments[mark+i-skipped];
-        let parameter: i64 = u.parameters[kind.first+i*PARAMETER];
+        let argument = u.arguments[mark+i-skipped];
+        let parameter = u.parameters[kind.first+i*PARAMETER];
         cost += conversion_cost(u, argument, parameter);
     }
     if count > kind.count { cost += 10; }
@@ -118,15 +120,15 @@ recursive fn overloaded_call(u: Unit&, first: i64, object: i64, mark: i64) -> i6
     if function < 0 { fail(u, "no function takes these arguments"); }
     if is_method(u, function) && object < 0 { fail(u, "method called without an object"); }
     demand(u, function);
-    let ty: i64 = u.functions[function].ty;
-    let callee = new_node(u, FUNCTION_NODE, ty, function);
+    let ty = u.functions[function].ty;
+    let callee = new_node(u, Op.Function, ty, function);
     known_call(u, callee, ty, if is_method(u, function) { object } else { -1 }, mark)
 }
 
 fn link_argument(u: Unit&, first: i64&, last: i64&, node: i64) {
     // A node may be linked already where a default argument is reused.
-    let value = if u.nodes[node].next >= 0 { new_node(u, COMMA, type_of(u, node), number(u, 0), node) } else { node };
-    if last < 0 { first = value; } else { u.nodes[last].next = value as i32; }
+    let value = if u.nodes[node].next >= 0 { new_node(u, Op.Comma, type_of(u, node), number(u, 0), node) } else { node };
+    if last < 0 { first = value; } else { u.nodes[last].next = value; }
     last = value;
 }
 
@@ -139,7 +141,7 @@ recursive fn known_call(u: Unit&, callee: i64, ty: i64, object: i64, mark: i64) 
     if object >= 0 && kind.count == 0 { fail(u, "expected a method"); }
     if object >= 0 { link_argument(u, first, last, cast(u, object, u.parameters[kind.first])); count = 1; }
     for i in given {
-        let node: i64 = u.arguments[mark+i];
+        let node = u.arguments[mark+i];
         var value = 0;
         if count < kind.count { value = passed_value(u, node, u.parameters[kind.first+count*PARAMETER]); }
         else if kind.count < 0 || kind.variadic { value = default_promotion(u, decay(u, node)); }
@@ -148,7 +150,7 @@ recursive fn known_call(u: Unit&, callee: i64, ty: i64, object: i64, mark: i64) 
         count += 1;
     }
     while count < kind.count {
-        let default: i64 = u.parameters[kind.first+count*PARAMETER+2];
+        let default = u.parameters[kind.first+count*PARAMETER+2];
         if default < 0 { fail(u, "too few arguments"); }
         let past = u.at;
         u.at = default;
@@ -166,19 +168,19 @@ recursive fn object_call_expression(u: Unit&, callee: i64) -> i64 {
     let entry = u.nodes[callee];
     let mark = u.arguments.len;
     read_arguments(u, ')');
-    if entry.op == METHOD_NODE {
+    if entry.op == Op.Method {
         if entry.value == 0 { return overloaded_call(u, entry.b, entry.a, mark); }
         // A pointer to a method.
         let ty = base_of(u, type_of(u, entry.b));
         return known_call(u, dereference(u, entry.b), ty, entry.a, mark);
     }
-    if entry.op == FUNCTION_NODE { return overloaded_call(u, entry.a, -1, mark); }
+    if entry.op == Op.Function { return overloaded_call(u, entry.a, -1, mark); }
     if is_record(u, entry.ty) {
         let method = find_method(u, entry.ty, operator_word(u, CALL_OPERATOR));
         if method < 0 { fail(u, "expected a function"); }
         return overloaded_call(u, method, address_of(u, callee), mark);
     }
-    var ty: i64 = entry.ty;
+    var ty = entry.ty;
     if is_pointer(u, ty) { ty = base_of(u, ty); }
     if kind_of(u, ty) != FUNCTION { fail(u, "expected a function"); }
     known_call(u, callee, ty, -1, mark)
@@ -200,10 +202,10 @@ recursive fn object_member(u: Unit&, object: i64) -> i64 {
     if !is_record(u, ty) { fail(u, "expected a structure"); }
     if find_member(u, ty, word).member >= 0 { return select(u, object, word); }
     let method = find_method(u, ty, word);
-    if method >= 0 { return new_node(u, METHOD_NODE, VOID, address_of(u, object), method); }
+    if method >= 0 { return new_node(u, Op.Method, VOID, address_of(u, object), method); }
     let nested = find_nested(u, ty, word);
     if nested >= 0 { return nested_value(u, nested); }
-    if word_text(u, word) == "emplace_back" { return emplaced(u, object); }
+    if word == KW_EMPLACE_BACK { return emplaced(u, object); }
     u.at -= 1;
     fail(u, "no such member");
     0
@@ -212,22 +214,22 @@ recursive fn object_member(u: Unit&, object: i64) -> i64 {
 // Constructs the element here and pushes it, which only differs in the
 // number of moves.
 recursive fn emplaced(u: Unit&, object: i64) -> i64 {
-    let push = find_method(u, type_of(u, object), intern_name(u, "push_back"));
+    let push = find_method(u, type_of(u, object), KW_PUSH_BACK);
     if push < 0 { fail(u, "no such member"); }
-    let element: i64 = u.parameters[u.types[u.functions[push].ty].first+PARAMETER];
+    let element = u.parameters[u.types[u.functions[push].ty].first+PARAMETER];
     let mark = u.arguments.len;
     expect(u, '(');
     read_arguments(u, ')');
     let value = made(u, base_of(u, element), mark);
-    u.arguments.push(value as i32);
+    u.arguments.push(value);
     overloaded_call(u, push, address_of(u, object), mark)
 }
 
 fn nested_value(u: Unit&, index: i64) -> i64 {
     let nested = u.nested[index];
     match nested.kind {
-        CONSTANT_SYMBOL => number(u, nested.value, nested.ty),
-        GLOBAL_SYMBOL => new_node(u, STATIC, nested.ty, -1, -1, -1, nested.value),
+        Constant => number(u, nested.value, nested.ty),
+        Global => new_node(u, Op.Static, nested.ty, -1, -1, -1, nested.value),
         _ => { fail(u, "unexpected type name"); 0 },
     }
 }
@@ -259,7 +261,7 @@ fn operator_word(u: Unit&, operator: i64) -> i64 {
 // Past `operator`: the characters up to the parameters.
 fn operator_name(u: Unit&) -> i64 {
     let first = token(u);
-    if first.kind != PUNCTUATION { fail(u, "conversion operators are not supported"); }
+    if first.kind != TokenKind.Punctuator { fail(u, "conversion operators are not supported"); }
     u.at += 1;
     if first.word == '(' { expect(u, ')'); return operator_word(u, CALL_OPERATOR); }
     if first.word == '[' { expect(u, ']'); return operator_word(u, INDEX_OPERATOR); }
@@ -268,7 +270,7 @@ fn operator_name(u: Unit&) -> i64 {
 
 fn free_operator(u: const Unit&, name: i64) -> i64 {
     let symbol = lookup(u, name);
-    if symbol >= 0 && u.symbols[symbol].kind == FUNCTION_SYMBOL { u.symbols[symbol].value } else { -1 }
+    if symbol >= 0 && u.symbols[symbol].kind == SymbolKind.Function { u.symbols[symbol].value } else { -1 }
 }
 
 // Calls the operator that fits best, a method of `left` or a function.
@@ -277,20 +279,20 @@ recursive fn try_operator(u: Unit&, operator: i64, left: i64, right: i64) -> i64
     let name = operator_word(u, operator);
     let mark = u.arguments.len;
     let method = find_method(u, type_of(u, left), name);
-    u.arguments.push(right as i32);
+    u.arguments.push(right);
     let own = if method >= 0 { chosen(u, method, mark) } else { -1 };
     let own_cost = if own >= 0 { call_cost(u, own, mark) } else { IMPOSSIBLE };
     u.arguments.pop_n(1);
     let free = free_operator(u, name);
     if free >= 0 {
-        u.arguments.push(left as i32);
-        u.arguments.push(right as i32);
+        u.arguments.push(left);
+        u.arguments.push(right);
         let other = chosen(u, free, mark);
         if other >= 0 && call_cost(u, other, mark) < own_cost { return overloaded_call(u, free, -1, mark); }
         u.arguments.pop_n(2);
     }
     if own < 0 { return -1; }
-    u.arguments.push(right as i32);
+    u.arguments.push(right);
     overloaded_call(u, method, address_of(u, left), mark)
 }
 
@@ -316,7 +318,7 @@ recursive fn unary_operator(u: Unit&, operator: i64, value: i64) -> i64 {
     if method >= 0 { return overloaded_call(u, method, address_of(u, value), mark); }
     let free = free_operator(u, name);
     if free < 0 { fail(u, "no such operator"); }
-    u.arguments.push(value as i32);
+    u.arguments.push(value);
     overloaded_call(u, free, -1, mark)
 }
 
@@ -326,6 +328,6 @@ recursive fn postfix_operator(u: Unit&, operator: i64, value: i64) -> i64 {
     let method = find_method(u, type_of(u, value), operator_word(u, operator));
     if method < 0 { fail(u, "no such operator"); }
     let zero = number(u, 0);
-    u.arguments.push(zero as i32);
+    u.arguments.push(zero);
     overloaded_call(u, method, address_of(u, value), mark)
 }

@@ -29,10 +29,10 @@ fn function_name(u: const Unit&, function: i64) -> const u8[:] { word_text(u, u.
 fn need(u: Unit&, function: i64) {
     if u.functions[function].entry != -1 { return; }
     let native = if u.functions[function].body < 0 { native_index(function_name(u, function)) } else { -1 };
-    if native >= 0 { u.functions[function].entry = (language::NATIVE_ENTRY+native) as i32; return; }
+    if native >= 0 { u.functions[function].entry = language::NATIVE_ENTRY+native; return; }
     if u.functions[function].body < 0 { fail_undefined(u, u.functions[function].word); }
     u.functions[function].entry = -2;
-    u.queue.push(function as i32);
+    u.queue.push(function);
 }
 
 fn function_address(u: Unit&, function: i64) -> i64 {
@@ -55,17 +55,17 @@ fn needs_memory(u: const Unit&, local: i64) -> bool {
 }
 
 fn give_home(u: Unit&, local: i64) {
-    let ty: i64 = u.locals[local].ty;
+    let ty = u.locals[local].ty;
     if needs_memory(u, local) {
         let offset = frame_space(u, ty);
-        u.homes[local] = Home { kind: IN_FRAME, value: offset, .. };
-    } else { u.homes[local] = Home { kind: IN_REGISTER, register: grab(u) as i32, .. }; }
+        u.homes[local] = Home.Frame { offset: offset };
+    } else { u.homes[local] = Home.Register { register: grab(u) }; }
 }
 
 // `result` holds the address for a returned record.
 fn give_homes(u: Unit&, function: Function, first: i64, result: i64) {
     for local in function.first_local+first..function.first_local+function.locals {
-        if local == function.returned { u.homes[local] = Home { kind: AT_POINTER, register: result as i32, .. }; }
+        if local == function.returned { u.homes[local] = Home.Pointer { register: result }; }
         else { give_home(u, local); }
     }
 }
@@ -88,15 +88,15 @@ fn function_code(u: Unit&, function: i64) {
     u.objects.clear();
     put(u, code::ENTER, count);
     for i in count {
-        let local: i64 = entry.first_local+i;
-        let ty: i64 = u.locals[local].ty;
+        let local = entry.first_local+i;
+        let ty = u.locals[local].ty;
         let is_buffer = entry.has_buffer && i == 1 && !u.locals[local].addressed && u.locals[local].writes == 0;
-        if is_buffer { u.homes[local] = Home { kind: IS_CONSTANT, value: code::BUFFER_BASE, .. }; }
-        else if is_record(u, ty) { u.homes[local] = Home { kind: AT_POINTER, register: i as i32, .. }; }
+        if is_buffer { u.homes[local] = Home.Constant { value: code::BUFFER_BASE }; }
+        else if is_record(u, ty) { u.homes[local] = Home.Pointer { register: i }; }
         else if u.locals[local].addressed {
             give_home(u, local);
-            store_place(u, Place { register: count, offset: u.homes[local].value, .. }, ty, i);
-        } else { u.homes[local] = Home { kind: IN_REGISTER, register: i as i32, .. }; }
+            store_place(u, home_place(u, local), ty, i);
+        } else { u.homes[local] = Home.Register { register: i }; }
     }
     give_homes(u, entry, count, 0);
     u.functions[function].active = true;
@@ -104,25 +104,28 @@ fn function_code(u: Unit&, function: i64) {
     u.functions[function].active = false;
     put(u, code::RETURN, 0);
     u.code[0].imm = align_up(u.emit.frame_size, 16) as i32;
-    u.functions[function].entry = finish_function(u, function, count, entry.has_payload) as i32;
+    u.functions[function].entry = finish_function(u, function, count, entry.has_payload);
 }
 
 // ---- calls ---------------------------------------------------------------
+
+fn variable_arguments(u: Unit&, wanted: i64) -> i64 {
+    load_place(u, home_place(u, u.functions[u.emit.function].rest), U64, wanted)
+}
 
 // A returned record goes to the address in the register `place`, or to space of its own.
 recursive fn call_value(u: Unit&, node: i64, wanted: i64, place: i64 = -1) -> i64 {
     let entry = u.nodes[node];
     let callee = u.nodes[entry.a];
-    if callee.op != FUNCTION_NODE {
+    if callee.op != Op.Function {
         let method = lexer_method(u, callee);
         if method >= 0 { return lexer_call(u, entry, method, wanted); }
         return plain_call(u, entry, -1, wanted, place);
     }
     let function: i64 = callee.a;
     if u.functions[function].body < 0 {
-        let name = function_name(u, function);
-        if name == "__variable_arguments" { return into(u, u.homes[u.functions[u.emit.function].rest].register, wanted); }
-        let native = native_index(name);
+        if u.functions[function].word == KW_VARIABLE_ARGUMENTS { return variable_arguments(u, wanted); }
+        let native = native_index(function_name(u, function));
         if native < 0 { fail_undefined(u, u.functions[function].word); }
         return native_call(u, entry, native, wanted);
     }
@@ -154,7 +157,7 @@ recursive fn plain_call(u: Unit&, entry: Node, function: i64, wanted: i64, place
     let mark = u.emit.top;
     let pointer = if function < 0 { value(u, entry.a) } else { -1 };
     let first = u.arguments.len;
-    if is_record(u, entry.ty) { u.arguments.push((if place >= 0 { place } else { result_space(u, entry.ty) }) as i32); }
+    if is_record(u, entry.ty) { u.arguments.push((if place >= 0 { place } else { result_space(u, entry.ty) })); }
     var fixed = entry.value;
     if function >= 0 { fixed = u.functions[function].parameters; }
     else {
@@ -163,19 +166,19 @@ recursive fn plain_call(u: Unit&, entry: Node, function: i64, wanted: i64, place
     }
     let rest_count = entry.value-fixed;
     let rest = if rest_count > 0 { frame_space(u, I64, rest_count) } else { 0 };
-    var i: i64 = entry.b;
+    var i = entry.b;
     var at = 0;
     while i >= 0 {
         let register = argument(u, i);
         if at >= fixed { put(u, code::STORE_64, register, u.emit.frame_register, 0, rest+(at-fixed)*8); }
-        else { u.arguments.push(register as i32); }
+        else { u.arguments.push(register); }
         at += 1;
         i = u.nodes[i].next;
     }
     if rest_count > 0 {
         let d = grab(u);
         put_constant(u, code::ADD, d, u.emit.frame_register, rest);
-        u.arguments.push(d as i32);
+        u.arguments.push(d);
     }
     for register, slot in u.arguments[first..] { put(u, code::ARGUMENT, 0, register, slot); }
     if u.arguments.len-first > MOST_ARGUMENTS { fail(u, "too many arguments"); }
@@ -197,7 +200,8 @@ recursive fn native_call(u: Unit&, entry: Node, native: i64, wanted: i64) -> i64
         // makes no difference.
         let argument = u.nodes[entry.b];
         let is_class = native >= code::ISALNUM;
-        let source = value(u, if is_class && argument.op == CAST_NODE && kind_of(u, type_of(u, argument.a)) == I32 { argument.a as i64 } else { entry.b });
+        let source = value(u, if is_class && argument.op == Op.Cast && kind_of(u, type_of(u, argument.a)) == I32 { argument.a }
+            else { entry.b });
         u.emit.top = window;
         let d = target_register(u, wanted);
         if native == code::TOLOWER || native == code::TOWLOWER { put(u, code::LOWER, d, source); return d; }
@@ -208,7 +212,7 @@ recursive fn native_call(u: Unit&, entry: Node, native: i64, wanted: i64) -> i64
     let known = known_native(u, entry, native, wanted);
     if known >= 0 { return known; }
     var registers = [0, 0, 0];
-    var i: i64 = entry.b;
+    var i = entry.b;
     for &register, at in registers {
         // Missing ones have the value of the last.
         if i < 0 { if at > 0 { register = registers[at-1]; } continue; }
@@ -224,7 +228,7 @@ recursive fn native_call(u: Unit&, entry: Node, native: i64, wanted: i64) -> i64
 // memcpy and memset of a constant size need no call. Returns -1 for others.
 recursive fn known_native(u: Unit&, entry: Node, native: i64, wanted: i64) -> i64 {
     if (native != code::MEMCPY && native != code::MEMSET) || entry.value != 3 { return -1; }
-    let second: i64 = u.nodes[entry.b].next;
+    let second = u.nodes[entry.b].next;
     let size, constant = known_value(u, u.nodes[second].next);
     let byte, cleared = known_value(u, second);
     if !constant || size < 0 || size >= LARGE || (native == code::MEMSET && (!cleared || byte & 0xff != 0)) { return -1; }
@@ -239,9 +243,9 @@ recursive fn known_native(u: Unit&, entry: Node, native: i64, wanted: i64) -> i6
 // Whether a callee is a method of TSLexer, as nearly every one is that is
 // not a function's name. -1 if not.
 fn lexer_method(u: const Unit&, callee: Node) -> i64 {
-    if callee.op != MEMBER || !is_record(u, type_of(u, callee.a)) { return -1; }
-    let word: i64 = u.types[type_of(u, callee.a)].word;
-    if word < 0 || word_text(u, word) != "TSLexer" || callee.value < code::LEXER_METHODS { return -1; }
+    if callee.op != Op.Member || !is_record(u, type_of(u, callee.a)) { return -1; }
+    let word = u.types[type_of(u, callee.a)].word;
+    if word != KW_TS_LEXER || callee.value < code::LEXER_METHODS { return -1; }
     (callee.value-code::LEXER_METHODS)/8
 }
 
@@ -249,7 +253,7 @@ recursive fn lexer_call(u: Unit&, entry: Node, method: i64, wanted: i64) -> i64 
     if entry.b < 0 { fail(u, "lexer method without its lexer"); }
     effect(u, entry.b);
     let mark = u.emit.top;
-    let second: i64 = u.nodes[entry.b].next;
+    let second = u.nodes[entry.b].next;
     if method == 0 {
         if second < 0 { fail(u, "advance without its argument"); }
         let skip, known = known_value(u, second);
@@ -273,8 +277,9 @@ recursive fn lexer_call(u: Unit&, entry: Node, method: i64, wanted: i64) -> i64 
 
 fn can_inline(u: const Unit&, function: i64, arguments: i64) -> bool {
     let entry .= u.functions[function];
-    entry.parameters == arguments && !entry.nested && !entry.searches && entry.weight <= (if entry.calls == 1 { SINGLE_WEIGHT } else { INLINE_WEIGHT }) && !entry.active && entry.rest < 0 && u.emit.depth < INLINE_DEPTH &&
-        u.emit.top+entry.locals < MAX_REGISTERS/2
+    entry.parameters == arguments && !entry.nested && !entry.searches &&
+        entry.weight <= (if entry.calls == 1 { SINGLE_WEIGHT } else { INLINE_WEIGHT }) && !entry.active && entry.rest < 0 &&
+        u.emit.depth < INLINE_DEPTH && u.emit.top+entry.locals < MAX_REGISTERS/2
 }
 
 // Gives the parameters of an inlined function their values.
@@ -284,24 +289,24 @@ recursive fn bind_arguments(u: Unit&, first: i64, function: i64) {
     let start = entry.first_local+(if entry.result >= 0 { 1 } else { 0 });
     for i in entry.parameters {
         let local = start+i;
-        let ty: i64 = u.locals[local].ty;
+        let ty = u.locals[local].ty;
         let constant, known = known_value(u, node);
         let writable = u.locals[local].addressed || u.locals[local].writes > 0;
         if is_record(u, ty) {
-            u.homes[local] = Home { kind: AT_POINTER, register: argument(u, node) as i32, .. };
-        } else if known && !writable { u.homes[local] = Home { kind: IS_CONSTANT, value: constant, .. }; }
-        else if !writable { u.homes[local] = Home { kind: IN_REGISTER, register: value(u, node) as i32, .. }; }
+            u.homes[local] = Home.Pointer { register: argument(u, node) };
+        } else if known && !writable { u.homes[local] = Home.Constant { value: constant }; }
+        else if !writable { u.homes[local] = Home.Register { register: value(u, node) }; }
         else if u.locals[local].addressed {
             let mark = u.emit.top;
             let from = value(u, node);
             give_home(u, local);
-            store_place(u, Place { register: u.emit.frame_register, offset: u.homes[local].value, .. }, ty, from);
+            store_place(u, home_place(u, local), ty, from);
             u.emit.top = mark;
         } else {
             let slot = u.emit.top;
             move(u, slot, value(u, node));
             u.emit.top = slot+1;
-            u.homes[local] = Home { kind: IN_REGISTER, register: slot as i32, .. };
+            u.homes[local] = Home.Register { register: slot };
         }
         node = u.nodes[node].next;
     }
@@ -319,7 +324,7 @@ recursive fn inlined_call(u: Unit&, entry: Node, function: i64, wanted: i64, pla
         put_constant(u, code::ADD, result, u.emit.frame_register, offset);
     }
     bind_arguments(u, entry.b, function);
-    if target.result >= 0 { u.homes[target.result] = Home { kind: IN_REGISTER, register: result as i32, .. }; }
+    if target.result >= 0 { u.homes[target.result] = Home.Register { register: result }; }
     let count = argument_count(u, function);
     give_homes(u, target, count, result);
     u.emit.first_label = u.label_at.len-target.first_label;
@@ -349,10 +354,10 @@ recursive fn inlined_call(u: Unit&, entry: Node, function: i64, wanted: i64, pla
 recursive fn branch_on_call(u: Unit&, node: i64, label: i64, sense: bool) -> bool {
     let entry = u.nodes[node];
     let callee = u.nodes[entry.a];
-    if callee.op != FUNCTION_NODE || u.functions[callee.a].body < 0 || !can_inline(u, callee.a, entry.value) { return false; }
+    if callee.op != Op.Function || u.functions[callee.a].body < 0 || !can_inline(u, callee.a, entry.value) { return false; }
     let function: i64 = callee.a;
-    let first: i64 = u.nodes[u.functions[function].body].a;
-    if first < 0 || op_of(u, first) != RETURN || u.functions[function].locals != argument_count(u, function) { return false; }
+    let first = u.nodes[u.functions[function].body].a;
+    if first < 0 || op_of(u, first) != Op.Return || u.functions[function].locals != argument_count(u, function) { return false; }
     let outer = u.emit;
     bind_arguments(u, entry.b, function);
     u.emit.body = function;

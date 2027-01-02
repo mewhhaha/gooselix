@@ -63,7 +63,7 @@ fn finish_function(u: Unit&, function: i64, parameters: i64, has_payload: bool) 
     fuse(f);
     mark_batches(f);
     if parameter >= 0 && !has_payload {
-        u.candidates.push(Candidate { function: function as i32, place: u.output.len as i32, parameter: parameter as i32 });
+        u.candidates.push(Candidate { function: function, place: u.output.len, parameter: parameter });
         u.output.push(code::Instruction {});
     }
     write_code(u, f)

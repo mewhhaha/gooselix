@@ -57,6 +57,8 @@ var parse_ns: i64 = 500000000;
 const PACE_NS = 500000000;
 // The editor waits two seconds for a reply.
 const QUERY_NS = 2000000000;
+// Longer than between the requests of one frame.
+const QUIET_MS = 20;
 const KEEP_SOURCE = 0xffffffff;
 const HIGH = 0x80000000;
 
@@ -875,8 +877,20 @@ fn save_query() {
 fn serve(fd: i64, source: const u8[:] = "") {
     channel = fd;
     var layered = false;
-    if !answer(layered, source) { return; }
-    while answer(layered) {}
+    var open = answer(layered, source);
+    while open {
+        prepare_search();
+        open = answer(layered);
+    }
+}
+
+// Mark a new tree for find_combined() while the editor asks for nothing, so
+// that the first view with such content does not wait for it.
+fn prepare_search() {
+    let combined = any(contents) { it.combined };
+    if !combined || tree.root == 0 || taken < inbox.len || sitter::has(forest, sitter::tree_root(forest, tree), sitter::SEARCHED) ||
+       unix::hx_poll(channel, -1, 1, QUIET_MS) != 0 { return; }
+    let _ = query::mark_fertile(forest, lang, combining, sitter::tree_root(forest, tree));
 }
 
 // The body of a forked child. It gets the socket to the editor and shares

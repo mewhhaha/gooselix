@@ -5,6 +5,7 @@ namespace generated;
 import std;
 import os;
 import tree_sitter.language;
+import tree_sitter.cc.characters;
 import tree_sitter.cc.source;
 import tree_sitter.cc.automata;
 
@@ -33,7 +34,7 @@ fn directive(src: Source&) {
         // Only numbers matter. The rest are function-like macros and
         // attributes that differ between compilers.
         while src.text[src.at] == ' ' || src.text[src.at] == '\t' { src.at += 1; }
-        if CLASS[src.text[src.at]] & DIGIT != 0 { define_at(src, first, past-first, CONSTANT, number(src)); }
+        if cc::CLASS[src.text[src.at]] & cc::DIGIT != 0 { define_at(src, first, past-first, Kind.Constant, number(src)); }
     }
     skip_line(src);
 }
@@ -46,7 +47,7 @@ fn enumerators(src: Source&) {
         let name = word(src);
         let at = src.at-name.len;
         if accept(src, '=') { next = value(src); }
-        define_at(src, at, name.len, CONSTANT, next);
+        define_at(src, at, name.len, Kind.Constant, next);
         next += 1;
         if !accept(src, ',') { expect(src, '}'); break; }
     }
@@ -149,12 +150,12 @@ fn rows<T>(src: Source&, out: T[>..]&, width: i64) {
 fn cell(src: Source&) -> i64 {
     let text = src.text[..];
     var at = src.at;
-    while CLASS[text[at]] == SPACE { at += 1; }
+    while cc::CLASS[text[at]] == cc::SPACE { at += 1; }
     if text[at] == 'A' && text[at..at+8] == "ACTIONS(" { at += 8; }
     else if text[at] == 'S' && text[at..at+6] == "STATE(" { at += 6; }
     else { return value(src); }
     var number = 0;
-    while CLASS[text[at]] & DIGIT != 0 { number = number*10+(text[at]-'0'); at += 1; }
+    while cc::CLASS[text[at]] & cc::DIGIT != 0 { number = number*10+(text[at]-'0'); at += 1; }
     src.at = at;
     if text[at] != ')' { number = value(src); }
     expect(src, ')');
@@ -210,11 +211,8 @@ fn names(src: Source&, at: u32[>..]&, out: u8[>..]&, count: i64) {
 fn metadata(src: Source&, out: u8[>..]&) {
     each_item(src) { symbol =>
         var flags = 0;
-        each_field(src) { name, position =>
-            if value(src) == 0 {}
-            else if name == "visible" || (name.len == 0 && position == 0) { flags |= language::VISIBLE; }
-            else if name == "named" || (name.len == 0 && position == 1) { flags |= language::NAMED; }
-            else { flags |= language::SUPERTYPE; }
+        each_field(src, ["visible", "named", "supertype"]) { field =>
+            if value(src) != 0 { flags |= [language::VISIBLE, language::NAMED, language::SUPERTYPE][field]; }
         };
         store(src, out, symbol, flags);
     };
@@ -223,10 +221,7 @@ fn metadata(src: Source&, out: u8[>..]&) {
 fn slices(src: Source&, out: u32[>..]&) {
     each_item(src) { index =>
         var slice = 0;
-        each_field(src) { name, position =>
-            let length = name == "length" || (name.len == 0 && position == 1);
-            slice |= (value(src) & 0xffff) << (if length { 16 } else { 0 });
-        };
+        each_field(src, ["index", "length"]) { field => slice |= (value(src) & 0xffff) << (field*16); };
         store(src, out, index, slice);
     };
 }
@@ -234,10 +229,7 @@ fn slices(src: Source&, out: u32[>..]&) {
 fn field_entries(src: Source&, out: u32[>..]&) {
     each_item(src) { index =>
         var entry = 0;
-        each_field(src) { name, position =>
-            let shift = if name == "inherited" { 24 } else { position*16 };
-            entry |= value(src) << (if shift == 32 { 24 } else { shift });
-        };
+        each_field(src, ["field_id", "child_index", "inherited"]) { field => entry |= value(src) << [0, 16, 24][field]; };
         store(src, out, index, entry);
     };
 }
@@ -245,10 +237,8 @@ fn field_entries(src: Source&, out: u32[>..]&) {
 fn lex_modes(src: Source&, out: u16[>..]&) {
     each_item(src) { state =>
         store(src, out, state*3+2, 0);
-        each_field(src) { name, position =>
-            let column = if name == "external_lex_state" { 1 } else if name == "reserved_word_set_id" { 2 }
-                else if name.len > 0 { 0 } else { position };
-            store(src, out, state*3+column, value(src));
+        each_field(src, ["lex_state", "external_lex_state", "reserved_word_set_id"]) { field =>
+            store(src, out, state*3+field, value(src));
         };
     };
 }
@@ -265,10 +255,9 @@ fn actions(src: Source&, out: u64[>..]&) {
 fn action_entry(src: Source&) -> u64 {
     var count = 0;
     var is_reusable = false;
-    each_field(src) { outer, _ =>
-        each_field(src) { name, position =>
-            let item = value(src);
-            if name == "count" || (name.len == 0 && position == 0) { count = item; } else { is_reusable = item != 0; }
+    each_field(src, ["entry"]) { _ =>
+        each_field(src, ["count", "reusable"]) { field =>
+            if field == 0 { count = value(src); } else { is_reusable = value(src) != 0; }
         };
     };
     if count < 0 || count > 255 { fail(src, "too many actions"); }
@@ -327,7 +316,7 @@ fn language_record(src: Source&, lang: language::Language&, scanner: u8[>..]&) {
         if src.text[src.at] == 0 { fail(src, "expected a language record"); }
         if at_word(src) { let _ = word(src); } else { src.at += 1; }
     }
-    each_field(src) { name, _ => language_field(src, lang, scanner, name) };
+    each_member(src) { name, _ => language_field(src, lang, scanner, name) };
     expect(src, ';');
     expect_word(src, "return");
     let _ = skip_value(src);
@@ -360,7 +349,7 @@ fn language_field(src: Source&, lang: language::Language&, scanner: u8[>..]&, na
     else if name == "metadata" { version_fields(src, lang); }
     else if name == "external_scanner" {
         // States, symbol map, create, destroy, scan, serialize, deserialize.
-        each_field(src) { _, position =>
+        each_member(src) { _, position =>
             let function = skip_value(src);
             if position >= 2 { scanner.append(function); scanner.push(0); }
         };
@@ -368,11 +357,9 @@ fn language_field(src: Source&, lang: language::Language&, scanner: u8[>..]&, na
 }
 
 fn version_fields(src: Source&, lang: language::Language&) {
-    each_field(src) { part, position =>
+    each_field(src, ["major_version", "minor_version", "patch_version"]) { field =>
         let item = value(src);
-        if part == "major_version" || (part.len == 0 && position == 0) { lang.major_version = item; }
-        else if part == "minor_version" || (part.len == 0 && position == 1) { lang.minor_version = item; }
-        else { lang.patch_version = item; }
+        match field { 0 => { lang.major_version = item; }, 1 => { lang.minor_version = item; }, _ => { lang.patch_version = item; } }
     };
 }
 

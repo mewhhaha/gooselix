@@ -127,10 +127,12 @@ fn draw_view(f: Frame&, area: Rect, vp: Viewport&, text: const u8[:],
         }
     }
     right_border(f, a);
-    let first = if ranges.len > 0 { clamp(hx::lo(ranges[index]), 0, text.len) } else { 0 };
-    let past = if ranges.len > 0 { clamp(hx::hi(ranges[index]), 0, text.len) } else { 0 };
+    let r = if ranges.len > 0 { ranges[index] } else { hx::point(0) };
+    let status = StatusContext {
+        path, mode, modified, focused, vp.cache.row, vp.cache.raw_column, ranges.len, index, lines,
+        text, clamp(hx::lo(r), 0, text.len), clamp(hx::hi(r), 0, text.len), absolute_path
+    };
     // A pane without any height still has a statusline, over its neighbors.
-    statusline(f, vp.cache.selection, rect(a.x, max(a.y, bottom(a)-1), a.width, 1), path, mode, modified,
-        focused, vp.cache.row, vp.cache.raw_column, ranges.len, index, opts, lines, text, absolute_path, first, past);
+    statusline(f, vp.cache.selection, rect(a.x, max(a.y, bottom(a)-1), a.width, 1), status, opts);
     clear_decorations(f);
 }

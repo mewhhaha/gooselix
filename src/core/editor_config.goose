@@ -38,26 +38,19 @@ fn inherit(closer: Properties&, ancestor: Properties) {
     }
 }
 
+// A property with a fixed set of values holds the index of one of them.
 fn property_value(key: i64, value: const u8[:]) -> i64 {
-    if key == STYLE {
-        if value == "tab" { return 0; }
-        if value == "space" { return 1; }
-    } else if key == SIZE || key == TAB_WIDTH || key == LINE_LENGTH {
-        if key == SIZE && value == "tab" { return 0; }
-        let max_value = if key == LINE_LENGTH { 65535 } else { 255 };
-        let number, ok = parse_int(value);
-        if ok && number > 0 && number <= max_value { return number; }
-    } else if key == LINE_ENDING {
-        if value == "lf" { return 0; }
-        if value == "crlf" { return 1; }
-    } else if key == CHARSET {
-        if value == "latin1" { return 0; }
-        for encoding, i in ENCODINGS { if i > 0 && value == encoding { return i; } }
-    } else if key == TRIM || key == FINAL_NEWLINE {
-        if value == "true" { return 1; }
-        if value == "false" { return 0; }
+    match key {
+        STYLE => position(["tab", "space"], value),
+        LINE_ENDING => position(["lf", "crlf"], value),
+        CHARSET => position(["latin1", "utf-8", "utf-16le", "utf-16be"], value),
+        TRIM, FINAL_NEWLINE => position(["false", "true"], value),
+        _ => {
+            if key == SIZE && value == "tab" { return 0; }
+            let number, ok = parse_int(value);
+            if ok && number > 0 && number <= (if key == LINE_LENGTH { 65535 } else { 255 }) { number } else { -1 }
+        },
     }
-    return -1;
 }
 
 // Rust str::trim also recognizes Unicode White_Space.
@@ -101,13 +94,10 @@ fn properties(pathname: const u8[:], source: const u8[:]) -> Properties, bool {
             if key == "root" { props.root = value == "true"; }
             continue;
         }
-        for name, i in KEYS {
-            if name == key {
-                props.assigned[i] = true;
-                props.values[i] = property_value(i, value);
-                break;
-            }
-        }
+        let i = position(KEYS, key);
+        if i < 0 { continue; }
+        props.assigned[i] = true;
+        props.values[i] = property_value(i, value);
     }
     return props, true;
 }

@@ -53,6 +53,7 @@ fn indent_file(file: const u8[:], revision: i64, report: IndentReport&) -> bool 
     var start = 0;
     var row = 0;
     var suggested: u8[>..] = [];
+    let options = hx::IndentOptions { style: style, tab_width: 4, revision: revision, .. };
     while start < text.len {
         let line = start;
         row += 1;
@@ -60,7 +61,7 @@ fn indent_file(file: const u8[:], revision: i64, report: IndentReport&) -> bool 
         let pos = content_start(text, line, lang.comment_tokens);
         if pos < 0 { continue; }
         suggested.clear();
-        if !hx::treesitter_indent_for_pos(text, pos, style, 4, false, suggested, revision) {
+        if !hx::treesitter_indent_for_pos(text, pos, false, options, suggested) {
             print(file, ":", row, ": failed to calculate indent ", ts::last_error);
             return false;
         }
@@ -76,7 +77,7 @@ fn indent_file(file: const u8[:], revision: i64, report: IndentReport&) -> bool 
         let next = content_start(text, start, lang.comment_tokens);
         if next < 0 || hx::is_opaque_interior(text, next, revision) { continue; }
         suggested.clear();
-        if !hx::treesitter_indent_for_pos(text, hx::prev_char(text, start), style, 4, true, suggested, revision) {
+        if !hx::treesitter_indent_for_pos(text, hx::prev_char(text, start), true, options, suggested) {
             print(file, ":", row, ": failed to calculate typing indent ", ts::last_error);
             return false;
         }

@@ -215,17 +215,7 @@ fn option(c: editor::Config&, setting: tui::Setting, access: tui::Access) -> boo
         FilePickerParents => tui::flag(c.files.parents, access),
         GuttersLineNumbersMinWidth => unsigned(c, setting, v.min_line_width, access, MAX_SIZE),
         IdleTimeout => unsigned(c, setting, c.idle_timeout, access, MAX_DELAY_MS),
-        IndentHeuristic => {
-            match access {
-                Get to => { to.out.append(c.indent_heuristic); },
-                Set from => {
-                    if !contains(["hybrid", "tree-sitter", "simple"], from.value) { return false; }
-                    c.indent_heuristic.clear();
-                    c.indent_heuristic.append(from.value);
-                },
-            }
-            return true;
-        },
+        IndentHeuristic => tui::choice(c.indent_heuristic, hx::INDENT_HEURISTICS, access),
         InlineDiagnosticsMaxDiagnostics => unsigned(c, setting, v.diagnostics.max_diagnostics, access,
                                                     MAX_SIZE),
         InsertFinalNewline => tui::flag(c.insert_final_newline, access),

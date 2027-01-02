@@ -84,16 +84,20 @@ fn study_frame(f: Flow&, slots: Slot[>..<]&, frame: i64) {
     for &how in f.uses { how = 0; }
     for i in f.code {
         if is_nothing(i) { continue; }
-        let is_plain = (i.op >= code::LOAD && i.op < code::LOAD_AT) || (i.op >= code::STORE && i.op < code::STORE_AT);
+        let is_plain = is_plain_load(i.op) || is_plain_store(i.op);
         let is_indexed = (i.op >= code::INDEX && i.op < code::STORE) || (i.op >= code::STORE_INDEX && i.op < code::STORE_CONSTANT);
         if is_plain && is_load(i.op) && i.b == frame { mark_loaded(f, i.imm, width_of(i.op)); }
-        if is_plain && i.b == frame { note_access(f, slots, i.imm, width_of(i.op), if is_load(i.op) { kind_of_result(i.op) } else { -1 }, i.target); }
+        if is_plain && i.b == frame {
+            note_access(f, slots, i.imm, width_of(i.op), if is_load(i.op) { kind_of_result(i.op) } else { -1 }, i.target);
+        }
         else if is_indexed && i.b == frame { mark_pointed(f, i.imm, INDEXED); }
         else if (i.op == code::ADD_I || i.op == code::ADDRESS_INDEX) && i.b == frame { mark_pointed(f, i.imm, ESCAPES); }
         else if i.op == code::COPY && i.b == frame { mark_pointed(f, i.target, COPIED); }
         else if i.op != code::COPY && has_shape(i, code::USES_B) && i.b == frame { mark_pointed(f, 0, ESCAPES); }
         if has_shape(i, code::USES_A) && i.a == frame && i.op != code::COPY && i.op != code::CLEAR { mark_pointed(f, 0, ESCAPES); }
-        if (has_shape(i, code::USES_C) && i.c == frame) || (has_shape(i, code::USES_TARGET) && i.target == frame) { mark_pointed(f, 0, ESCAPES); }
+        if (has_shape(i, code::USES_C) && i.c == frame) || (has_shape(i, code::USES_TARGET) && i.target == frame) {
+            mark_pointed(f, 0, ESCAPES);
+        }
     }
 }
 
@@ -110,7 +114,9 @@ fn note_range(f: Flow&, slots: const Slot[>..<]&, offset: i64, width: i64) {
     if object < 0 { return; }
     if offset+width > f.objects[object].past { f.uses[object] |= MIXED; }
     for slot in slots {
-        if overlap(slot.offset, slot.width, offset, width) && (slot.offset < offset || slot.offset+slot.width > offset+width) { f.uses[object] |= MIXED; }
+        if overlap(slot.offset, slot.width, offset, width) && (slot.offset < offset || slot.offset+slot.width > offset+width) {
+            f.uses[object] |= MIXED;
+        }
     }
 }
 
@@ -133,7 +139,9 @@ recursive fn add_slots(u: const Unit&, slots: Slot[>..<]&, ty: i64, offset: i64)
         for i in entry.count { if !add_slots(u, slots, entry.base, offset+i*size_of(u, entry.base)) { return false; } }
         return true;
     }
-    for slot in slots { if overlap(slot.offset, slot.width, offset, entry.size) { return slot.offset == offset && slot.width == entry.size; } }
+    for slot in slots {
+        if overlap(slot.offset, slot.width, offset, entry.size) { return slot.offset == offset && slot.width == entry.size; }
+    }
     slots.push(Slot { offset: offset, width: entry.size, .. });
     slots.len < 4*MOST_SLOTS
 }
@@ -172,7 +180,7 @@ fn is_promoted(f: const Flow&, offset: i64) -> bool {
 // Whether nobody reads what an instruction writes to a variable.
 fn is_unused(f: const Flow&, i: const code::Instruction&, frame: i64) -> bool {
     let is_range = (i.op == code::COPY || i.op == code::CLEAR) && i.a == frame;
-    if !is_range && (i.op < code::STORE || i.op >= code::STORE_AT || i.b != frame) { return false; }
+    if !is_range && (!is_plain_store(i.op) || i.b != frame) { return false; }
     let object = object_at(f, i.imm);
     object >= 0 && f.uses[object] & UNUSED != 0 && i.imm+(if is_range { i.c } else { width_of(i.op) }) <= f.objects[object].past
 }
@@ -180,7 +188,7 @@ fn is_unused(f: const Flow&, i: const code::Instruction&, frame: i64) -> bool {
 // Returns whether a variable got a register or was not used.
 fn promote(u: const Unit&, f: Flow&) -> bool {
     if f.code.len == 0 || f.code[0].op != code::ENTER { return false; }
-    let frame: i64 = f.code[0].a;
+    let frame = f.code[0].a;
     var slots: Slot[>..<] = [];
     study_frame(f, slots, frame);
     study_ranges(f, slots, frame);
@@ -192,7 +200,7 @@ fn promote(u: const Unit&, f: Flow&) -> bool {
     begin_move(f);
     for here in f.blocks.len {
         begin_block(f);
-        for at in f.blocks[here].first as i64..f.blocks[here].past { promote_access(f, slots, f.code[at], frame); }
+        for at in f.blocks[here].first..f.blocks[here].past { promote_access(f, slots, f.code[at], frame); }
         end_block(f);
     }
     end_move(f);
@@ -215,7 +223,7 @@ fn drop_objects(f: Flow&) {
 
 fn promote_access(f: Flow&, slots: const Slot[>..<]&, i: code::Instruction, frame: i64) {
     if is_nothing(i) || is_unused(f, i, frame) { return; }
-    if (i.op >= code::LOAD && i.op < code::LOAD_AT) || (i.op >= code::STORE && i.op < code::STORE_AT) {
+    if is_plain_load(i.op) || is_plain_store(i.op) {
         if i.b != frame || !is_promoted(f, i.imm) { emit_copy(f, i); return; }
         for slot in slots {
             if slot.offset != i.imm { continue; }
@@ -234,10 +242,12 @@ fn promote_access(f: Flow&, slots: const Slot[>..<]&, i: code::Instruction, fram
         if i.op == code::CLEAR { emit_copy(f, code::Instruction { op: code::SET, a: slot.register as u16, .. }); continue; }
         if is_target {
             let from = i.target+slot.offset-start;
-            emit_copy(f, code::Instruction { op: (code::LOAD+kind) as! u8, a: slot.register as u16, b: i.b, imm: from as i32, target: slot.class as i32, .. });
+            emit_copy(f, code::Instruction { op: (code::LOAD+kind) as! u8, a: slot.register as u16, b: i.b, imm: from as i32,
+                target: slot.class as i32, .. });
         } else {
             let to = i.imm+slot.offset-start;
-            emit_copy(f, code::Instruction { op: (code::STORE+(kind >> 1)) as! u8, a: slot.register as u16, b: i.a, imm: to as i32, target: slot.class as i32, .. });
+            emit_copy(f, code::Instruction { op: (code::STORE+(kind >> 1)) as! u8, a: slot.register as u16, b: i.a, imm: to as i32,
+                target: slot.class as i32, .. });
         }
     }
 }

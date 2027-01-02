@@ -16,9 +16,20 @@ fn check_indent(text: const u8[:], marker: const u8[:], style: i64,
     assert(p >= 0);
     if newline { p += marker.len; }
     var out: u8[>..] = [];
-    assert(hx::treesitter_indent_for_pos(text, p, style, 4, newline, out));
+    assert(hx::treesitter_indent_for_pos(text, p, newline, options(style), out));
     if out != expected { print(marker, " expected ", expected.len, " got ", out.len); }
     assert(out == expected);
+}
+
+// A document with a parser.
+fn options(style: i64, tab: i64 = 4, heuristic: hx::IndentHeuristic = hx::IndentHeuristic.Hybrid,
+           revision: i64 = -1) -> hx::IndentOptions {
+    hx::IndentOptions { style: style, tab_width: tab, heuristic: heuristic, comments: true, revision: revision }
+}
+
+fn split_at(text: const u8[:], pos: i64, o: hx::IndentOptions, out: u8[>..]&) {
+    var tree = hx::IndentTree { revision: o.revision, .. };
+    hx::indent_newline_in(tree, text, pos, text[hx::line_start(text, pos)..hx::line_end(text, pos)], o, out);
 }
 
 fn check_split(text: const u8[:], marker: const u8[:], revision: i64,
@@ -27,10 +38,10 @@ fn check_split(text: const u8[:], marker: const u8[:], revision: i64,
     assert(start >= 0);
     let pos = start + marker.len;
     var out: u8[>..] = [];
-    hx::indent_for_newline(text, pos, 4, 4, true, out, "tree-sitter", revision);
+    split_at(text, pos, options(4, 4, hx::IndentHeuristic.TreeSitter, revision), out);
     assert(out == tree_sitter);
     out.clear();
-    hx::indent_for_newline(text, pos, 4, 4, true, out, "hybrid", revision);
+    split_at(text, pos, options(4, 4, hx::IndentHeuristic.Hybrid, revision), out);
     assert(out == hybrid);
 }
 
@@ -54,8 +65,9 @@ fn compare_newlines() {
         for at in split(points, ',') {
             let pos, good = parse_int(at);
             assert(good);
-            for h in ["tree-sitter", "hybrid"] {
-                hx::indent_newline_in(tree, text, pos, width, 4, true, out, h);
+            for h in [hx::IndentHeuristic.TreeSitter, hx::IndentHeuristic.Hybrid] {
+                let line = text[hx::line_start(text, pos)..hx::line_end(text, pos)];
+                hx::indent_newline_in(tree, text, pos, line, options(width, 4, h, revision), out);
                 out.push(0);
             }
         }
@@ -108,12 +120,14 @@ fn check_shared_splits(text: const u8[:], revision: i64) {
             if at > 0 && at < text.len && text[at-1] == '\r' && text[at] == '\n' { continue; }
             let tab = if pass == 0 { 4 } else { 8 };
             let style = if pass == 0 || i%11 == 0 { 4 } else { 2 };
-            for h in ["tree-sitter", "hybrid"] {
+            for h in [hx::IndentHeuristic.TreeSitter, hx::IndentHeuristic.Hybrid] {
                 shared.clear();
                 fresh.clear();
-                hx::indent_newline_in(tree, text, at, style, tab, true, shared, h);
-                hx::indent_for_newline(text, at, style, tab, true, fresh, h, revision);
-                if shared != fresh { print("split ", at, " ", h, " expected ", fresh.len, " got ", shared.len); }
+                let o = options(style, tab, h, revision);
+                let line = text[hx::line_start(text, at)..hx::line_end(text, at)];
+                hx::indent_newline_in(tree, text, at, line, o, shared);
+                split_at(text, at, o, fresh);
+                if shared != fresh { print("split ", at, " expected ", fresh.len, " got ", shared.len); }
                 assert(shared == fresh);
             }
         }
@@ -144,19 +158,19 @@ fn main() {
     let custom = "fn one() {\n  if true {\n      ok();\n  }\n}\n";
     var result: u8[>..] = [];
     let at = find(custom, "true {")+6;
-    hx::indent_for_newline(custom, at, 4, 4, true, result, "simple");
+    split_at(custom, at, options(4, 4, hx::IndentHeuristic.Simple), result);
     assert(result == "");
-    hx::indent_for_newline(custom, at, 4, 4, true, result, "tree-sitter");
+    split_at(custom, at, options(4, 4, hx::IndentHeuristic.TreeSitter), result);
     assert(result == "        ");
     result.clear();
-    hx::indent_for_newline(custom, at, 4, 4, true, result, "hybrid");
+    split_at(custom, at, options(4, 4, hx::IndentHeuristic.Hybrid), result);
     assert(result == "      ");
     let blank = "fn f() {\n    if true {\n\n    }\n}\n";
     let empty = find(blank, "\n\n")+1;
     result.clear();
-    hx::indent_for_empty_line(blank, empty, 4, 4, true, result, "simple", 201);
+    hx::indent_for_empty_line(blank, empty, options(4, 4, hx::IndentHeuristic.Simple, 201), result);
     assert(result == "");
-    hx::indent_for_empty_line(blank, empty, 4, 4, true, result, "hybrid", 201);
+    hx::indent_for_empty_line(blank, empty, options(4, 4, hx::IndentHeuristic.Hybrid, 201), result);
     assert(result == "        ");
     check_indent(code, "if f() {", 4, "        ", true);
     check_indent("fn a() {}", "fn a() {", 4, "", true);
@@ -187,10 +201,13 @@ fn main() {
     ts::activate("html");
     check_shared_splits("<div>\n  <script>\n    function f() {\n      return value;\n    }\n  </script>\n</div>", 1012);
     let comment = "<script>\n  // test\n</script>";
-    assert(hx::continued_line_comment_token(comment, 9, "", true) == "//");
-    assert(hx::continued_line_comment_token(comment, 9, "", false) == "");
+    for injections in [true, false] {
+        var tree = hx::IndentTree {};
+        let token, _ = hx::continued_comment_in(tree, comment, 9, "", injections);
+        assert(token == (if injections { "//" } else { "" }));
+    }
     var t = hx::Transaction {};
-    hx::insert_newline(comment, [hx::point(18)], "\n", 2, 4, true, "", hx::DEFAULT_PAIRS, t, "hybrid", true);
+    hx::insert_newline(comment, [hx::point(18)], "\n", "", hx::DEFAULT_PAIRS, options(2), t);
     assert(t.data == "\n  // ");
     check_indent("  <script>let x = 1;</script>", "let", 2, "  ");
     check_indent("<script>\n\n  function f() {\n    function g() {\n\n      run();\n    }\n  }\n</script>", "run", 2, "      ");
@@ -200,7 +217,7 @@ fn main() {
     if ts::available("css") {
         let style = "<html>\n  <head>\n    <style>\n      a { color: red; }\n    </style>\n  </head>\n</html>\n";
         result.clear();
-        hx::indent_for_newline(style, 52, 2, 4, true, result, "hybrid");
+        split_at(style, 52, options(2, 4, hx::IndentHeuristic.Hybrid), result);
         assert(result == "      ");
     }
     ts::shutdown();

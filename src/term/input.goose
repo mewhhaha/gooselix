@@ -262,7 +262,7 @@ fn handle_key(e: Editor&, key: const u8[:]) {
             return;
         }
         let code = keys::printable(key);
-        if code >= 0 { insert_char(e, code); }
+        if code >= 0 { insert_typed(e, code); }
     }
     if e.pending != keys::Waiting.None || e.labels.len > 0 {
         e.pending_keys.clear();

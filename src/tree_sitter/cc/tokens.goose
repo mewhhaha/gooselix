@@ -2,21 +2,8 @@
 namespace cc;
 import std;
 import os;
+import tree_sitter.cc.characters;
 import tree_sitter.cc.unit;
-
-const SPACE = 1;
-const WORD = 2;
-const DIGIT = 4;
-let CLASS: u8[256] = classes();
-
-fn classes() -> u8[256] {
-    var table: u8[256] = [0; 256];
-    for ch in " \t\r\n\x0b\x0c" { table[ch] = SPACE; }
-    for ch in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_$" { table[ch] = WORD; }
-    for ch in "0123456789" { table[ch] = WORD|DIGIT; }
-    for ch in 128..256 { table[ch] = WORD; }
-    return table;
-}
 
 // Punctuators as they appear in Token.word.
 const ELLIPSIS = 0x2e2e2e;
@@ -113,7 +100,7 @@ fn skip_blanks(u: Unit&, file: File&) -> bool {
 // recognized here.
 fn read_token(u: Unit&, file: File&, index: i64) -> Token {
     let spaced = skip_blanks(u, file);
-    var token = Token { file: index as u16, at: file.at as i32, line: file.line as i32, .. };
+    var token = Token { file: index as u16, at: file.at, line: file.line, .. };
     if spaced { token.flags |= AFTER_SPACE; }
     if file.starts_line { token.flags |= STARTS_LINE; file.starts_line = false; }
     if file.at >= file.past { token.flags |= STARTS_LINE; return token; }
@@ -122,27 +109,27 @@ fn read_token(u: Unit&, file: File&, index: i64) -> Token {
     let ch = text[first];
     var past = first+1;
     if CLASS[ch] & DIGIT != 0 || (ch == '.' && CLASS[text[first+1]] & DIGIT != 0) {
-        token.kind = NUMBER;
+        token.kind = TokenKind.Number;
         while CLASS[text[past]] & WORD != 0 || text[past] == '.' ||
               ((text[past] == '+' || text[past] == '-') && exponent(text[past-1])) { past += 1; }
     } else if CLASS[ch] == WORD {
         while CLASS[text[past]] & WORD != 0 { past += 1; }
-        token.kind = NAME;
+        token.kind = TokenKind.Name;
         // Prefixes of character and string literals: L, u, U and u8.
         if past-first <= 2 && (text[past] == '"' || text[past] == '\'') &&
            (ch == 'L' || ch == 'u' || ch == 'U') && (past-first == 1 || text[first+1] == '8') {
-            token.kind = if text[past] == '"' { STRING } else { CHARACTER };
+            token.kind = if text[past] == '"' { TokenKind.Text } else { TokenKind.Character };
             past = literal_end(u, token, past);
         } else { token.word = intern(u, first, past-first); }
     } else if ch == '"' || ch == '\'' {
-        token.kind = if ch == '"' { STRING } else { CHARACTER };
+        token.kind = if ch == '"' { TokenKind.Text } else { TokenKind.Character };
         past = literal_end(u, token, first);
     } else {
-        token.kind = PUNCTUATION;
+        token.kind = TokenKind.Punctuator;
         past = first+punctuator_length(text, first);
-        for i in past-first { token.word |= (text[first+i] as i32) << (i*8); }
+        for i in past-first { token.word |= (text[first+i] as i64) << (i*8); }
     }
-    token.len = (past-first) as i32;
+    token.len = past-first;
     file.at = past;
     token
 }
@@ -161,17 +148,10 @@ fn literal_end(u: Unit&, token: Token, quote: i64) -> i64 {
     at+1
 }
 
-fn is_punctuator(token: Token, word: i64) -> bool { token.kind == PUNCTUATION && token.word == word }
-fn is_name(token: Token, word: i64) -> bool { token.kind == NAME && token.word == word }
+fn is_punctuator(token: Token, word: i64) -> bool { token.kind == TokenKind.Punctuator && token.word == word }
+fn is_name(token: Token, word: i64) -> bool { token.kind == TokenKind.Name && token.word == word }
 
 // ---- literals ------------------------------------------------------------
-
-fn hex_value(ch: u8) -> i64 {
-    if ch >= '0' && ch <= '9' { return ch-'0'; }
-    let low = ch|32;
-    if low >= 'a' && low <= 'f' { return low-'a'+10; }
-    -1
-}
 
 fn decode_character(text: const u8[:], at: i64&) -> i64 {
     let a: i64 = text[at];
@@ -185,38 +165,6 @@ fn decode_character(text: const u8[:], at: i64&) -> i64 {
         at += 1;
     }
     value
-}
-
-// The value after a backslash. \u and \U give code points, the rest give
-// single units.
-fn decode_escape(text: const u8[:], at: i64&, universal: bool&) -> i64 {
-    let kind = text[at];
-    at += 1;
-    universal = kind == 'u' || kind == 'U';
-    if kind == 'x' || universal {
-        let limit = if kind == 'x' { 16 } else if kind == 'u' { 4 } else { 8 };
-        var value = 0;
-        var digits = 0;
-        while digits < limit && at < text.len && hex_value(text[at]) >= 0 {
-            value = value*16+hex_value(text[at]);
-            at += 1;
-            digits += 1;
-        }
-        return value;
-    }
-    if kind >= '0' && kind <= '7' {
-        var value: i64 = kind-'0';
-        for _ in 2 {
-            if at >= text.len || text[at] < '0' || text[at] > '7' { break; }
-            value = value*8+(text[at]-'0');
-            at += 1;
-        }
-        return value;
-    }
-    match kind {
-        'n' => '\n', 't' => '\t', 'r' => '\r', 'a' => 7, 'b' => 8, 'v' => 11, 'f' => 12, 'e' => 27,
-        _ => kind,
-    }
 }
 
 fn opening_quote(text: const u8[:]) -> i64 {

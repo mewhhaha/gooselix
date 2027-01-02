@@ -164,10 +164,15 @@ fn repeat_open(e: Editor&, below: bool, n: i64) -> bool {
         }
     }
     if n*newline.len > unix::document_limit() { let _ = edit_failure(e, hx::EditFailure.Document); return true; }
-    if doc.language >= 0 && (e.config.indent_heuristic != "simple" || e.config.continue_comments) { return false; }
+    if doc.language >= 0 && (e.config.indent_heuristic != hx::IndentHeuristic.Simple || e.config.continue_comments) {
+        return false;
+    }
     var plan = hx::Transaction {};
     plan.budget = edit_budget(e, true);
-    hx::open_lines(active_text(e), e.ranges, below, 1, newline, doc.indent, doc.tab_width, false, "", plan, "simple", false, doc.revision);
+    let options = hx::IndentOptions {
+        style: doc.indent, tab_width: doc.tab_width, heuristic: hx::IndentHeuristic.Simple, revision: doc.revision, ..
+    };
+    hx::open_lines(active_text(e), e.ranges, below, 1, newline, "", options, plan);
     if plan.failure != hx::EditFailure.None { let _ = edit_failure(e, plan.failure); return true; }
     for op in plan.edits {
         if (unit.len == 0 && op.b-op.a != newline.len) ||

@@ -35,7 +35,7 @@ struct Target {
 }
 
 fn add_statement(u: Unit&, target: Target&, node: i64) {
-    if target.last < 0 { u.nodes[target.compound].a = node as i32; } else { u.nodes[target.last].next = node as i32; }
+    if target.last < 0 { u.nodes[target.compound].a = node; } else { u.nodes[target.last].next = node; }
     target.last = node;
 }
 
@@ -64,31 +64,31 @@ recursive fn static_object(u: Unit&, declared: i64) -> i64, i64 {
 recursive fn initialized_object(u: Unit&, ty: i64, address: i64) {
     var target = Target { address: address, .. };
     if !u.cplusplus { initialize(u, target, ty, 0); return; }
-    let first = u.parameters.len as i32;
+    let first = u.parameters.len;
     let kind = new_type(u, Type { kind: FUNCTION, size: 1, base: VOID, count: 0, first: first, .. });
-    u.functions.push(Function { word: KW_STATIC, ty: kind as i32, .. });
+    u.functions.push(Function { word: KW_STATIC, ty: kind, .. });
     let function = u.functions.len-1;
     let outer = begin_function(u, function, kind);
     let mark = u.temporaries.len;
-    target.compound = new_node(u, BLOCK, VOID);
+    target.compound = new_node(u, Op.Block, VOID);
     if !at(u, '(') && !is_object(u, ty) { let _ = accept(u, '='); initialize(u, target, ty, 0); }
     else {
-        let place = new_node(u, STATIC, ty, -1, -1, -1, address);
+        let place = new_node(u, Op.Static, ty, -1, -1, -1, address);
         let bare = !at(u, '(') && !at(u, '{') && !is_punctuator(u.tokens[u.at-1], '=') && !at(u, '=');
         add_statement(u, target, if bare { default_object(u, place) } else { initialized(u, place) });
     }
     end_function(u, function, finish(u, mark, target.compound), outer);
-    if target.last >= 0 { u.startup.push(function as i32); }
+    if target.last >= 0 { u.startup.push(function); }
 }
 
 recursive fn local_initializer(u: Unit&, declared: i64, local: i64) -> i64, i64 {
     let ty = completed(u, declared);
-    u.locals[local].ty = ty as i32;
-    let compound = new_node(u, BLOCK, VOID);
+    u.locals[local].ty = ty;
+    let compound = new_node(u, Op.Block, VOID);
     var target = Target { local: local, compound: compound, .. };
-    if (is_record(u, ty) || kind_of(u, ty) == ARRAY) && (at(u, '{') || token(u).kind == STRING) {
-        let place = new_node(u, LOCAL, ty, local);
-        add_statement(u, target, new_node(u, ZERO, VOID, place));
+    if (is_record(u, ty) || kind_of(u, ty) == ARRAY) && (at(u, '{') || token(u).kind == TokenKind.Text) {
+        let place = new_node(u, Op.Local, ty, local);
+        add_statement(u, target, new_node(u, Op.Zero, VOID, place));
         target.cleared = 0;
     }
     initialize(u, target, ty, 0);
@@ -102,9 +102,9 @@ const COPIED_STORES = 4;
 // it has only constants.
 fn copy_constants(u: Unit&, compound: i64, ty: i64, local: i64) {
     var count = 0;
-    var i: i64 = u.nodes[compound].a;
+    var i = u.nodes[compound].a;
     while i >= 0 {
-        if op_of(u, i) != ZERO {
+        if op_of(u, i) != Op.Zero {
             if !is_constant_store(u, i) { return; }
             count += 1;
         }
@@ -114,42 +114,42 @@ fn copy_constants(u: Unit&, compound: i64, ty: i64, local: i64) {
     let address = allocate(u, size_of(u, ty), u.types[ty].align);
     i = u.nodes[compound].a;
     while i >= 0 {
-        if op_of(u, i) != ZERO {
+        if op_of(u, i) != Op.Zero {
             let assignment = u.nodes[u.nodes[i].a];
             let part = u.nodes[assignment.a];
             let constant, _ = constant_value(u, assignment.b, false);
-            write_constant(u, address+(if part.op == MEMBER { part.value } else { 0 }), assignment.ty, constant);
+            write_constant(u, address+(if part.op == Op.Member { part.value } else { 0 }), assignment.ty, constant);
         }
         i = u.nodes[i].next;
     }
     note_constant(u, address, size_of(u, ty));
-    let copy = new_node(u, ASSIGN, ty, new_node(u, LOCAL, ty, local), new_node(u, STATIC, ty, -1, -1, -1, address));
-    u.nodes[compound].a = new_node(u, EXPRESSION, VOID, copy) as i32;
+    let copy = new_node(u, Op.Assign, ty, new_node(u, Op.Local, ty, local), new_node(u, Op.Static, ty, -1, -1, -1, address));
+    u.nodes[compound].a = new_node(u, Op.Expression, VOID, copy);
 }
 
 // Whether an initializer has only constants.
 fn is_constant_object(u: Unit&, compound: i64) -> bool {
-    if op_of(u, compound) != BLOCK { return false; }
-    var i: i64 = u.nodes[compound].a;
+    if op_of(u, compound) != Op.Block { return false; }
+    var i = u.nodes[compound].a;
     while i >= 0 {
-        if op_of(u, i) != ZERO && !is_constant_store(u, i) && !is_static_copy(u, i) { return false; }
+        if op_of(u, i) != Op.Zero && !is_constant_store(u, i) && !is_static_copy(u, i) { return false; }
         i = u.nodes[i].next;
     }
     true
 }
 
 fn is_static_copy(u: const Unit&, statement: i64) -> bool {
-    if op_of(u, statement) != EXPRESSION || op_of(u, u.nodes[statement].a) != ASSIGN { return false; }
+    if op_of(u, statement) != Op.Expression || op_of(u, u.nodes[statement].a) != Op.Assign { return false; }
     let assignment = u.nodes[u.nodes[statement].a];
-    !is_scalar(u, assignment.ty) && op_of(u, assignment.b) == STATIC
+    !is_scalar(u, assignment.ty) && op_of(u, assignment.b) == Op.Static
 }
 
 // Whether a statement stores a number in a whole part of a local.
 fn is_constant_store(u: Unit&, statement: i64) -> bool {
-    if op_of(u, statement) != EXPRESSION || op_of(u, u.nodes[statement].a) != ASSIGN { return false; }
+    if op_of(u, statement) != Op.Expression || op_of(u, u.nodes[statement].a) != Op.Assign { return false; }
     let assignment = u.nodes[u.nodes[statement].a];
     let part = u.nodes[assignment.a];
-    if !is_scalar(u, assignment.ty) || (part.op == MEMBER && part.b >= 0 && u.members[part.b].bits > 0) { return false; }
+    if !is_scalar(u, assignment.ty) || (part.op == Op.Member && part.b >= 0 && u.members[part.b].bits > 0) { return false; }
     let _, known = constant_value(u, assignment.b, false);
     known
 }
@@ -161,9 +161,9 @@ fn write_constant(u: Unit&, address: i64, ty: i64, constant: i64) {
 
 // The part of the object at an offset.
 fn target_place(u: Unit&, target: const Target&, ty: i64, offset: i64, member: i64) -> i64 {
-    if target.local < 0 { return new_node(u, STATIC, ty, -1, -1, -1, target.address+offset); }
-    let whole = new_node(u, LOCAL, u.locals[target.local].ty, target.local);
-    if type_of(u, whole) == ty && offset == 0 && member < 0 { whole } else { new_node(u, MEMBER, ty, whole, member, -1, offset) }
+    if target.local < 0 { return new_node(u, Op.Static, ty, -1, -1, -1, target.address+offset); }
+    let whole = new_node(u, Op.Local, u.locals[target.local].ty, target.local);
+    if type_of(u, whole) == ty && offset == 0 && member < 0 { whole } else { new_node(u, Op.Member, ty, whole, member, -1, offset) }
 }
 
 fn store(u: Unit&, target: Target&, ty: i64, offset: i64, value: i64, member: i64 = -1) {
@@ -177,12 +177,12 @@ fn store(u: Unit&, target: Target&, ty: i64, offset: i64, value: i64, member: i6
         target.cleared = max(target.cleared, offset+size_of(u, ty));
         let assignment = assign(u, target_place(u, target, ty, offset, member), converted);
         u.nodes[assignment].value = 1;
-        add_statement(u, target, new_node(u, EXPRESSION, VOID, assignment));
+        add_statement(u, target, new_node(u, Op.Expression, VOID, assignment));
         return;
     }
     if is_record(u, ty) {
         // A constant record can only be a copy of a compound literal.
-        let from, known = constant_address(u, if op_of(u, converted) == COMMA { u.nodes[converted].b } else { converted });
+        let from, known = constant_address(u, if op_of(u, converted) == Op.Comma { u.nodes[converted].b } else { converted });
         if !known { store_later(u, target, ty, offset, converted); return; }
         move_object(u, from, target.address+offset, size_of(u, ty));
         return;
@@ -207,7 +207,7 @@ fn store_later(u: Unit&, target: Target&, ty: i64, offset: i64, value: i64) {
 extern fn bits_of_f32(v: f32) -> u32 = "gs_f32_to_bits";
 
 fn is_text(u: const Unit&, ty: i64) -> bool {
-    kind_of(u, ty) == ARRAY && is_integer(u, base_of(u, ty)) && token(u).kind == STRING &&
+    kind_of(u, ty) == ARRAY && is_integer(u, base_of(u, ty)) && token(u).kind == TokenKind.Text &&
         is_wide(spelling(u, token(u))) == (size_of(u, base_of(u, ty)) > 1)
 }
 
@@ -233,18 +233,18 @@ recursive fn initialize(u: Unit&, target: Target&, ty: i64, offset: i64, member:
 
 fn initialize_text(u: Unit&, target: Target&, ty: i64, offset: i64) {
     let literal = string_literal(u);
-    let count: i64 = u.types[type_of(u, literal)].count;
+    let count = u.types[type_of(u, literal)].count;
     if target.counting { target.count = max(target.count, count); return; }
     let size = min(size_of(u, ty), size_of(u, type_of(u, literal)));
     let from = u.nodes[literal].value;
     if target.local < 0 { move_object(u, from, target.address+offset, size); return; }
     // Copy as a record of bytes.
     let bytes = array_of(u, I8, size);
-    let whole = new_node(u, LOCAL, u.locals[target.local].ty, target.local);
-    let place = new_node(u, MEMBER, bytes, whole, -1, -1, offset);
-    let source = new_node(u, STATIC, bytes, -1, -1, -1, from);
+    let whole = new_node(u, Op.Local, u.locals[target.local].ty, target.local);
+    let place = new_node(u, Op.Member, bytes, whole, -1, -1, offset);
+    let source = new_node(u, Op.Static, bytes, -1, -1, -1, from);
     target.cleared = max(target.cleared, offset+size);
-    add_statement(u, target, new_node(u, EXPRESSION, VOID, new_node(u, ASSIGN, bytes, place, source)));
+    add_statement(u, target, new_node(u, Op.Expression, VOID, new_node(u, Op.Assign, bytes, place, source)));
 }
 
 recursive fn initialize_braced(u: Unit&, target: Target&, ty: i64, offset: i64, member: i64) {
@@ -265,7 +265,7 @@ fn at_list_end(u: const Unit&) -> bool {
 recursive fn initialize_elements(u: Unit&, target: Target&, ty: i64, offset: i64, braced: bool) {
     let element = base_of(u, ty);
     let size = size_of(u, element);
-    let count: i64 = u.types[ty].count;
+    let count = u.types[ty].count;
     var index = 0;
     var first = true;
     while !at(u, '}') {
@@ -302,7 +302,7 @@ recursive fn initialize_designated(u: Unit&, target: Target&, first: i64, start:
         if at(u, '[') && kind_of(u, ty) == ARRAY {
             u.at += 1;
             let index = integer_constant(u, ternary(u));
-            let count: i64 = u.types[ty].count;
+            let count = u.types[ty].count;
             if index < 0 || (if count >= 0 { index >= count } else { index >= MAX_DATA }) { fail(u, "array index out of range"); }
             expect(u, ']');
             ty = base_of(u, ty);
@@ -322,7 +322,7 @@ recursive fn initialize_designated(u: Unit&, target: Target&, first: i64, start:
 
 recursive fn initialize_members(u: Unit&, target: Target&, ty: i64, offset: i64, braced: bool) {
     let overlaps = u.types[ty].overlaps;
-    var next: i64 = u.types[ty].first;
+    var next = u.types[ty].first;
     var first = true;
     while !at(u, '}') {
         if !first {
@@ -365,7 +365,7 @@ recursive fn initialize_rest(u: Unit&, target: Target&, offset: i64, first: i64)
 
 // The direct member that is or contains the named one.
 fn member_containing(u: const Unit&, ty: i64, word: i64) -> i64 {
-    var i: i64 = u.types[ty].first;
+    var i = u.types[ty].first;
     while i >= 0 {
         let member .= u.members[i];
         if member.word == word { return i; }
