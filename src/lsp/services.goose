@@ -145,6 +145,7 @@ fn send_edits() {
 // With LIVE, the text is the editor's own and TEXT is not used.
 fn sync(file: const u8[:], given: const u8[:], language: const u8[:], cwd: const u8[:],
         encoding_name: const u8[:] = "", editor_revision: i64 = -1, owner: i64 = -1, number: i64 = -1, live: bool = false) {
+    defer { buffer.annotated = annotated(buffer.path); }
     if cwd != buffer.cwd {
         buffer.cwd.clear();
         buffer.cwd.append(cwd);
@@ -166,8 +167,14 @@ fn sync(file: const u8[:], given: const u8[:], language: const u8[:], cwd: const
         take_text(given, live);
         return;
     }
-    var text = given;
-    if live && switched { text = hx::live_text(); }
+    if !switched {
+        send_edits();
+        begin_transaction(false);
+    }
+    // Usually the changes alone say enough.
+    let whole = switched || current_changes.len == 0 || snippet::running(active) ||
+                (annotated(buffer.path) && edit_steps.len == 0);
+    let text = if live && whole { hx::live_text() } else { given };
     var mapped = false;
     if switched {
         cancel_signature();
@@ -182,11 +189,6 @@ fn sync(file: const u8[:], given: const u8[:], language: const u8[:], cwd: const
         let policy = policy_changed(index, trusted, servers_allowed);
         if policy { closed(file, true); } else { change_directory(index, cwd); }
     } else {
-        send_edits();
-        begin_transaction(false);
-        // Usually the changes alone say enough.
-        if live && (current_changes.len == 0 || snippet::running(active) ||
-                    (annotated(buffer.path) && edit_steps.len == 0)) { text = hx::live_text(); }
         if tracks_words(word_document()) { track_edit(word_document(),text); }
         if annotated(buffer.path) {
             if edit_steps.len > 0 { mapped = map_steps(buffer.path); }
@@ -347,6 +349,7 @@ fn accept(index: i64, budget: hx::EditBudget = hx::EditBudget {}) {
 }
 
 fn poll() -> bool {
+    defer { buffer.annotated = annotated(buffer.path); }
     poll_git(false);
     dap::poll();
     send_prepared_command();

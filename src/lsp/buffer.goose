@@ -3,7 +3,6 @@
 namespace svc;
 
 import lsp.lib;
-import lsp.diagnostics;
 import core.live_text;
 import platform.linux;
 
@@ -14,6 +13,8 @@ root struct Buffer {
     live: bool = false, copied: bool = false, copy: u8[>..] = [],
     // There were too many pending changes to keep.
     lost: bool = false,
+    // Something in the document follows the single steps of an edit.
+    annotated: bool = true,
     length: i64 = 0,
     // The first ROWS entries are the line index without ROW_CHANGES.
     // It is built when something first asks for a row.
@@ -183,7 +184,7 @@ fn keep_removed(changes: const diff::Change[:]) {
 
 fn record_step(length: i64, t: const hx::Transaction&) {
     if steps_lost { return; }
-    if !annotated(buffer.path) || edit_steps.len == MAX_STEPS || step_data.len+t.data.len > MAX_REMOVED {
+    if !buffer.annotated || edit_steps.len == MAX_STEPS || step_data.len+t.data.len > MAX_REMOVED {
         forget_steps();
         steps_lost = true;
         return;
