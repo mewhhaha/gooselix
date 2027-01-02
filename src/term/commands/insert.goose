@@ -417,7 +417,7 @@ fn delete_in_insert(e: Editor&, cmd: const u8[:], repeated: bool = false) {
     if e.ranges.len > 1 {
         if word {
             destinations.append(e.ranges);
-            hx::move_words(text,destinations,count,forward,forward,hx::WORD,false);
+            hx::move_words(text,destinations,count,forward,forward,hx::Words.Word,false);
         } else if cmd == "delete_char_forward" && count > 1 {
             destinations.append(e.ranges);
             hx::move_ranges_horizontally(text,destinations,count,false);
@@ -441,7 +441,7 @@ fn delete_in_insert(e: Editor&, cmd: const u8[:], repeated: bool = false) {
             right = if line.end == pos { min(text.len,line.lf+1) } else { line.end };
         } else if word {
             let dest = if destinations.len > 0 { destinations[i] }
-                       else { hx::move_word(text,r,count,forward,forward,hx::WORD,false) };
+                       else { hx::move_word(text,r,count,forward,forward,hx::Words.Word,false) };
             if forward { right = hx::hi(dest); } else { left = min(pos,hx::lo(dest)); }
         } else if destinations.len > 0 { right = destinations[i].head; }
         else { right = hx::offset_graphemes(text,pos,count,true); }

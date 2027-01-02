@@ -67,7 +67,7 @@ fn typed_letters(text: const u8[:], cursor: i64, needed: i64) -> bool {
 // helix-term/src/handlers/completion/word.rs measures the whole word that
 // the cursor is in, including the letters after the cursor.
 fn long_word(text: const u8[:], cursor: i64, needed: i64) -> bool {
-    var p = hx::move_word(text, hx::point(cursor), 1, false, false, 0, false).head;
+    var p = hx::move_word(text, hx::point(cursor), 1, false, false, hx::Words.Word, false).head;
     if p == cursor { return false; }
     for _ in needed {
         if p >= text.len || !hx::char_is_word(hx::char_at(text, p)) { return false; }

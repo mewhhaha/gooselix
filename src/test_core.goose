@@ -85,7 +85,7 @@ fn main() {
     assert(hx::textobject_pair("(hello)", hx::point(2), 40, false, 1) == hx::range(1,6));
     assert(hx::textobject_pair("a[{2]}\na_", hx::range(0,1), -1, true, 1) == hx::range(0,1));
     assert(hx::find_char("abc",hx::point(0),99,1,true,false) == hx::range(0,3));
-    assert(hx::move_word("abc def", hx::point(0), 1, true, false, 0, false) == hx::range(0,4));
+    assert(hx::move_word("abc def", hx::point(0), 1, true, false, hx::Words.Word, false) == hx::range(0,4));
     assert(hx::move_paragraph("abc\n\ndef", hx::point(0), 1, false) == hx::range(0,5));
     assert(hx::move_vertically("abc\nde", hx::point(0), 1, false, 4).head == 4);
     selection_tests();
@@ -1173,9 +1173,10 @@ fn motion_tests() {
                 for op in 6 {
                     batch.clear();
                     batch.append(originals);
-                    hx::move_words(text,batch,n,forward,op%2 == 1,op/2,extend);
+                    let words = [hx::Words.Word, hx::Words.Long, hx::Words.Sub][op/2];
+                    hx::move_words(text,batch,n,forward,op%2 == 1,words,extend);
                     for r,i in originals {
-                        assert(batch[i] == hx::move_word(text,r,n,forward,op%2 == 1,op/2,extend));
+                        assert(batch[i] == hx::move_word(text,r,n,forward,op%2 == 1,words,extend));
                     }
                 }
             }
@@ -1894,8 +1895,8 @@ fn run_vector(v: vectors::Case) -> hx::Range {
     if starts_with(v.op,"word_") { return hx::textobject_word(v.text,r,v.op == "word_around",false); }
     if starts_with(v.op,"pair_") { return hx::textobject_pair(v.text,r,v.arg,v.op == "pair_around",v.count); }
     assert(starts_with(v.op,"next_") || starts_with(v.op,"prev_"));
-    let kind = if find(v.op,"_sub_") >= 0 { hx::SUB_WORD }
-               else if find(v.op,"_long_") >= 0 { hx::LONG_WORD } else { hx::WORD };
+    let kind = if find(v.op,"_sub_") >= 0 { hx::Words.Sub }
+               else if find(v.op,"_long_") >= 0 { hx::Words.Long } else { hx::Words.Word };
     return hx::move_word(v.text,r,v.count,starts_with(v.op,"next_"),ends_with(v.op,"_end"),kind,false);
 }
 

@@ -73,7 +73,7 @@ fn has_syntax(doc: const Document&) -> bool { ts::available(doc.language) }
 // helix-core/src/indent.rs::IndentStyle::from_str. The first
 // character selects the style and the byte count determines its width.
 fn language_indent(unit: const u8[:]) -> i64 {
-    if starts_with(unit," ") { clamp(unit.len,1,16) } else { 0 }
+    if starts_with(unit, " ") { clamp(unit.len, 1, 16) } else { 0 }
 }
 
 fn set_language(doc: Document&, id: i64) {
@@ -98,8 +98,8 @@ fn display_options(c: const Config&, doc: const Document&) -> tui::Options {
     opts.text_width = if doc.text_width >= 0 { doc.text_width } else { c.text_width };
     opts.indent_width = if doc.indent == 0 { doc.tab_width } else { doc.indent };
     opts.revision = doc.revision;
-    language_options(opts,doc.language,c.layout_bytes);
-    return opts;
+    language_options(opts, doc.language, c.layout_bytes);
+    opts
 }
 
 // Editor panes and picker previews use the same per-language overrides.
@@ -117,11 +117,11 @@ fn language_options(opts: tui::Options&, id: i64, data: const u8[:]) {
             opts.ruler_language = id;
         }
         if lang.wrap_indicator != "\0" {
-            tui::prepare_marker(opts,lang.wrap_indicator,id);
+            tui::prepare_marker(opts, lang.wrap_indicator, id);
             return;
         }
     }
-    tui::global_marker(opts,data);
+    tui::global_marker(opts, data);
 }
 
 fn detect_indent_and_line_ending(doc: Document&, text: const u8[:]) {
@@ -131,47 +131,47 @@ fn detect_indent_and_line_ending(doc: Document&, text: const u8[:]) {
     else if doc.language >= 0 { doc.indent = language_indent(syntax::language(doc.language).unit); }
     else { doc.indent = 0; }
     if settings.line_ending >= 0 { doc.crlf = settings.line_ending == 1; }
-    else if hx::next_lf(text,0) < text.len { doc.crlf = hx::auto_detect_line_ending(text) == "\r\n"; }
+    else if hx::next_lf(text, 0) < text.len { doc.crlf = hx::auto_detect_line_ending(text) == "\r\n"; }
 }
 
 fn detect(doc: Document&, text: const u8[:]) {
-    set_language(doc,syntax::detect(doc.path,text));
-    detect_indent_and_line_ending(doc,text);
+    set_language(doc, syntax::detect(doc.path, text));
+    detect_indent_and_line_ending(doc, text);
 }
 
 fn eol(doc: const Document&) -> const u8[:] { if doc.crlf { "\r\n" } else { "\n" } }
 
 fn comment_token(doc: const Document&) -> const u8[:] {
     if doc.language < 0 { return ""; }
-    return syntax::language(doc.language).comment;
+    syntax::language(doc.language).comment
 }
 
 fn comment_tokens(doc: const Document&) -> const u8[:] {
     if doc.language < 0 { return ""; }
-    return syntax::language(doc.language).comment_tokens;
+    syntax::language(doc.language).comment_tokens
 }
 
 fn load_pairs(pairs: const u8[:], out: hx::Pair[>..]&) {
     if pairs == "default" { out.append(hx::DEFAULT_PAIRS); return; }
     var i = 0;
     while i < pairs.len {
-        let a = hx::char_at(pairs,i);
-        i = hx::next_char(pairs,i);
+        let a = hx::char_at(pairs, i);
+        i = hx::next_char(pairs, i);
         if i >= pairs.len { break; }
-        let b = hx::char_at(pairs,i);
-        i = hx::next_char(pairs,i);
-        out.push(hx::Pair { open:a, close:b });
+        let b = hx::char_at(pairs, i);
+        i = hx::next_char(pairs, i);
+        out.push(hx::Pair { open: a, close: b });
     }
 }
 
 fn stored_ranges(s: ViewState) -> hx::Range[:] {
-    return range_pool.items[s.start..s.end];
+    range_pool.items[s.start..s.end]
 }
 
 fn store_selection(state: ViewState&, ranges: const hx::Range[:], primary: i64) {
     if state.end-state.start != ranges.len {
-        if state.end != state.start { free_slice(range_pool,stored_ranges(state)); }
-        let span = alloc_copy(range_pool,ranges);
+        if state.end != state.start { free_slice(range_pool, stored_ranges(state)); }
+        let span = alloc_copy(range_pool, ranges);
         state.start = range_pool.items.range_index(span);
         state.end = state.start + span.len;
     } else { stored_ranges(state).move_from(ranges); }
@@ -179,17 +179,17 @@ fn store_selection(state: ViewState&, ranges: const hx::Range[:], primary: i64) 
 }
 
 fn release_state(state: ViewState&) {
-    if state.start != state.end { free_slice(range_pool,stored_ranges(state)); }
+    if state.start != state.end { free_slice(range_pool, stored_ranges(state)); }
     state.end = state.start;
     state.view = -1;
 }
 
 fn stored_text(doc: const Document&) -> const u8[:] {
-    return text_pool.items[doc.start..doc.end];
+    text_pool.items[doc.start..doc.end]
 }
 
 fn release_text(doc: Document&) {
-    if doc.start != doc.end { free_slice(text_pool,text_pool.items[doc.start..doc.end]); }
+    if doc.start != doc.end { free_slice(text_pool, text_pool.items[doc.start..doc.end]); }
     doc.end = doc.start;
 }
 
@@ -198,7 +198,7 @@ fn release_text(doc: Document&) {
 // overflow. All stored document references are offsets, updated here.
 fn compact_text(docs: Document[:], id: i64, text: const u8[:]) {
     var packed: u8[>..] = [];
-    for &d,i in docs {
+    for &d, i in docs {
         let start = packed.len;
         if i == id { packed.append(text); }
         else if d.end > d.start { packed.append(stored_text(d)); }
@@ -206,19 +206,19 @@ fn compact_text(docs: Document[:], id: i64, text: const u8[:]) {
         d.end = packed.len;
     }
     recycle_all(text_pool);
-    let used = min(text_pool.items.len,packed.len);
-    if used > 0 { let _ = alloc_copy(text_pool,packed[..used]); }
-    if used < packed.len { let _ = alloc_copy(text_pool,packed[used..]); }
+    let used = min(text_pool.items.len, packed.len);
+    if used > 0 { let _ = alloc_copy(text_pool, packed[..used]); }
+    if used < packed.len { let _ = alloc_copy(text_pool, packed[used..]); }
 }
 
 fn store_text(docs: Document[:], id: i64, text: const u8[:]) {
     release_text(docs[id]);
     if text.len == 0 { return; }
     if text.len > unix::document_limit()-text_pool.items.len {
-        compact_text(docs,id,text);
+        compact_text(docs, id, text);
         return;
     }
-    let span = alloc_copy(text_pool,text);
+    let span = alloc_copy(text_pool, text);
     docs[id].start = text_pool.items.range_index(span);
     docs[id].end = docs[id].start+span.len;
 }

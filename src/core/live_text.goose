@@ -184,7 +184,7 @@ fn divide_edits(d: LiveText&, edits: const Edit[:]) -> i64, i64 {
     if edits[0].start >= d.front && d.rest.len > 0 { return 0, d.front; }
     var n = 1;
     var last = edits[0].end;
-    while true {
+    loop {
         let text = text_through(d, last);
         let end = next_line(text, last+REACH);
         if n == edits.len { return n, end; }
@@ -369,7 +369,7 @@ fn text_between(d: LiveText&, a: i64, b: i64) -> const u8[:] {
 fn lines_around(d: LiveText&, pos: i64) -> const u8[:], i64 {
     if pos+SHORT < d.front || d.rest.len == 0 { return front_text(d), 0; }
     var reach = 256;
-    while true {
+    loop {
         let first = max(0, pos-reach);
         let past = min(d.size, pos+reach);
         let near = text_between(d, first, past);
@@ -430,6 +430,8 @@ fn line_pos(d: LiveText&, row: i64, revision: i64) -> i64 {
 }
 
 fn update_lines(d: LiveText&, t: const Transaction&, old_revision: i64, new_revision: i64) {
-    let updated = update_chunks(d.size, t, old_revision, new_revision) { a, b => count_newlines(text_between(d, a, b)) };
+    let updated = update_chunks(d.size, t, old_revision, new_revision) { a, b =>
+        count_newlines(text_between(d, a, b))
+    };
     if !updated { index_lines(whole_text(d), new_revision); }
 }

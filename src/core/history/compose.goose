@@ -54,13 +54,13 @@ fn compose(a: const Patch[:], b: const Patch[:], data: const u8[:], out: Batch&)
             let p = a[i];
             old.append(data[p.deleted..p.inserted]);
             added = p.end != p.inserted;
-            if !added { i += 1; }
+            if !added { i++; }
         }
         while j < b.len && !deleted && b[j].old_start == y {
             let p = b[j];
             fresh.append(data[p.inserted..p.end]);
             deleted = p.inserted != p.deleted;
-            if !deleted { j += 1; }
+            if !deleted { j++; }
         }
         if i == a.len && j == b.len { break; }
         var a_end = 0x7fffffffffffffff;
@@ -73,11 +73,11 @@ fn compose(a: const Patch[:], b: const Patch[:], data: const u8[:], out: Batch&)
             let p = b[j];
             b_end = p.old_start + (if deleted { p.inserted-p.deleted } else { 0 });
         }
-        let end = min(a_end,b_end);
+        let end = min(a_end, b_end);
         assert(end > y);
         let len = end-y;
         if !added && !deleted {
-            append_patch(out,x,z,old,fresh);
+            append_patch(out, x, z, old, fresh);
             x += old.len+len;
             z += fresh.len+len;
             old.clear();
@@ -90,11 +90,11 @@ fn compose(a: const Patch[:], b: const Patch[:], data: const u8[:], out: Batch&)
             old.append(data[start..start+len]);
         }
         y = end;
-        if added && y == a_end { i += 1; added = false; }
-        if deleted && y == b_end { j += 1; deleted = false; }
+        if added && y == a_end { i++; added = false; }
+        if deleted && y == b_end { j++; deleted = false; }
     }
-    append_patch(out,x,z,old,fresh);
-    out.steps.push(Step { first:first, end:out.patches.len });
+    append_patch(out, x, z, old, fresh);
+    out.steps.push(Step { first: first, end: out.patches.len });
 }
 
 // Pairwise merging avoids repeatedly copying the entire run while typing.
@@ -105,8 +105,8 @@ fn combine_steps(steps: const Step[:], patches: const Patch[:], data: const u8[:
     var i = 0;
     while i < steps.len {
         let a = steps[i];
-        let b = if i+1 < steps.len { steps[i+1] } else { Step { first:0,end:0 } };
-        compose(patches[a.first..a.end],patches[b.first..b.end],data,out);
+        let b = if i+1 < steps.len { steps[i+1] } else { Step { first: 0, end: 0 } };
+        compose(patches[a.first..a.end], patches[b.first..b.end], data, out);
         i += 2;
     }
 }

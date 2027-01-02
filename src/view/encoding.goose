@@ -21,7 +21,7 @@ fn path_label(src: const u8[:], out: u8[>..]&) -> bool {
     let start = out.len;
     for b in src {
         if b < 32 || b >= 127 {
-            append_lossy(src,out);
+            append_lossy(src, out);
             for &ch in out[start..] {
                 if ch < 32 || ch == 127 { ch = 1; }
             }
@@ -37,31 +37,31 @@ fn path_label(src: const u8[:], out: u8[>..]&) -> bool {
 // the second byte excludes overlong sequences, surrogates and > U+10FFFF.
 fn invalid_unit(src: const u8[:], p: i64) -> i64, bool {
     let b = src[p];
-    if b < 194 || b > 244 { return 1,false; }
+    if b < 194 || b > 244 { return 1, false; }
     var end = p+1;
     if b >= 224 && end < src.len {
         let lo = if b == 224 { 160 } else if b == 240 { 144 } else { 128 };
         let hi = if b == 237 { 159 } else if b == 244 { 143 } else { 191 };
         if src[end] >= lo && src[end] <= hi {
-            end += 1;
-            if b >= 240 && end < src.len && (src[end]&192) == 128 { end += 1; }
+            end++;
+            if b >= 240 && end < src.len && (src[end]&192) == 128 { end++; }
         }
     }
-    return end-p,end == src.len;
+    return end-p, end == src.len;
 }
 
 // The text of std::str::Utf8Error for the first malformed byte.
 fn describe_invalid(text: const u8[:], at: i64, out: u8[>..]&) {
-    let size,incomplete = invalid_unit(text,at);
-    if incomplete { format(out,"incomplete utf-8 byte sequence from index ",at); }
-    else { format(out,"invalid utf-8 sequence of ",size," bytes from index ",at); }
+    let size, incomplete = invalid_unit(text, at);
+    if incomplete { format(out, "incomplete utf-8 byte sequence from index ", at); }
+    else { format(out, "invalid utf-8 sequence of ", size, " bytes from index ", at); }
 }
 
 // String::from_utf8_lossy replaces each maximal incomplete prefix with
 // one U+FFFD. Never allow malformed subprocess bytes into document ranges
 // or JSON responses. Preserve contiguous valid spans without re-encoding.
 fn append_lossy(src: const u8[:], out: u8[>..]&) {
-    let _ = append_lossy_checked(src,out);
+    let _ = append_lossy_checked(src, out);
 }
 
 fn append_lossy_checked(src: const u8[:], out: u8[>..]&) -> bool {
@@ -73,14 +73,14 @@ fn append_lossy_checked(src: const u8[:], out: u8[>..]&) -> bool {
         if p == src.len { break; }
         if p-start+3 > limit-out.len { return false; }
         out.append(src[start..p]);
-        push_utf8(out,0xfffd);
-        let size,_ = invalid_unit(src,p);
+        push_utf8(out, 0xfffd);
+        let size, _ = invalid_unit(src, p);
         p += size;
         start = p;
     }
     if src.len-start > limit-out.len { return false; }
     out.append(src[start..]);
-    return true;
+    true
 }
 
 fn utf8(name: const u8[:]) -> bool {
@@ -89,64 +89,64 @@ fn utf8(name: const u8[:]) -> bool {
 
 fn decode_text(src: const u8[:], name: const u8[:], out: u8[>..]&, replace: bool) -> bool {
     if utf8(name) {
-        if replace { return append_lossy_checked(src,out); }
+        if replace { return append_lossy_checked(src, out); }
         if src.len > unix::document_limit()-out.len || !valid_utf8(src) { return false; }
         out.append(src);
         return true;
     }
     let order = utf16_order(name);
-    if order != 0 { return decode_utf16(src,order > 0,out,replace); }
+    if order != 0 { return decode_utf16(src, order > 0, out, replace); }
     let index = single_byte_index(name);
-    if index >= 0 { return decode_single(src,index,out,replace); }
+    if index >= 0 { return decode_single(src, index, out, replace); }
     if name == "replacement" {
-        if src.len > 0 { push_utf8(out,0xfffd); }
+        if src.len > 0 { push_utf8(out, 0xfffd); }
         return true;
     }
-    return decode_multibyte(src,name,out,replace);
+    decode_multibyte(src, name, out, replace)
 }
 
 fn convert(src: const u8[:], from: const u8[:], to: const u8[:], out: u8[>..]&) -> bool {
-    if utf8(to) { return decode_text(src,from,out,false); }
-    return utf8(from) && from_utf8(src,to,out,false);
+    if utf8(to) { return decode_text(src, from, out, false); }
+    utf8(from) && from_utf8(src, to, out, false)
 }
 
 fn from_utf8(src: const u8[:], to: const u8[:], out: u8[>..]&, document: bool) -> bool {
     var ignored = -1;
-    return encode_checked(src,to,out,document,ignored);
+    encode_checked(src, to, out, document, ignored)
 }
 
 // Preserve EncoderResult::Unmappable for strict callers that display the
 // offending scalar. Capacity errors have no associated character.
 fn encode_checked(src: const u8[:], to: const u8[:], out: u8[>..]&, document: bool, unmapped: i64&) -> bool {
     unmapped = -1;
-    if utf8(to) { return decode_text(src,to,out,false); }
+    if utf8(to) { return decode_text(src, to, out, false); }
     let order = utf16_order(to);
-    if order != 0 { return encode_utf16(src,order > 0,out); }
+    if order != 0 { return encode_utf16(src, order > 0, out); }
     let index = single_byte_index(to);
-    if index >= 0 { return encode_single(src,index,out,document,unmapped); }
+    if index >= 0 { return encode_single(src, index, out, document, unmapped); }
     if to == "replacement" {
         if src.len > unix::document_limit()-out.len { return false; }
         out.append(src);
         return true;
     }
-    return encode_multibyte(src,to,out,document,unmapped);
+    encode_multibyte(src, to, out, document, unmapped)
 }
 
 fn identify(data: const u8[:], preferred: const u8[:], name: u8[>..]&) -> i64 {
     var offset = 0;
-    if starts_with(data,"\xef\xbb\xbf") { name.append("utf-8"); offset = 3; }
-    else if starts_with(data,"\xff\xfe") { name.append("utf-16le"); offset = 2; }
-    else if starts_with(data,"\xfe\xff") { name.append("utf-16be"); offset = 2; }
+    if starts_with(data, "\xef\xbb\xbf") { name.append("utf-8"); offset = 3; }
+    else if starts_with(data, "\xff\xfe") { name.append("utf-16le"); offset = 2; }
+    else if starts_with(data, "\xfe\xff") { name.append("utf-16be"); offset = 2; }
     else if preferred.len > 0 { name.append(preferred); }
     else { name.append(detect(data)); }
-    return offset;
+    offset
 }
 
 fn decode(data: const u8[:], preferred: const u8[:], out: u8[>..]&,
           name: u8[>..]&, bom: bool&) -> bool {
-    let offset = identify(data,preferred,name);
+    let offset = identify(data, preferred, name);
     bom = offset > 0;
-    return decode_text(data[offset..],name,out,true);
+    decode_text(data[offset..], name, out, true)
 }
 
 // The file reader can keep a valid UTF-8 buffer. Copy source bytes only
@@ -158,12 +158,12 @@ fn decode_in_place(data: u8[>..]&, preferred: const u8[:], name: u8[>..]&, bom: 
         data[..data.len-start].move_from(data[start..]);
         data.pop_n(start);
     }
-    return true;
+    true
 }
 
 fn decode_window(data: u8[>..]&, preferred: const u8[:], name: u8[>..]&, bom: bool&, start: i64&,
                  checked: bool = false) -> bool {
-    let offset = identify(data[start..],preferred,name);
+    let offset = identify(data[start..], preferred, name);
     bom = offset != 0;
     start += offset;
     if utf8(name) && (checked || valid_utf8(data[start..])) { return true; }
@@ -171,7 +171,7 @@ fn decode_window(data: u8[>..]&, preferred: const u8[:], name: u8[>..]&, bom: bo
     raw.append(data[start..]);
     data.clear();
     start = 0;
-    return decode_text(raw,name,data,true);
+    decode_text(raw, name, data, true)
 }
 
 fn encode(text: const u8[:], name: const u8[:], bom: bool, out: u8[>..]&, document: bool = false) -> bool {
@@ -180,5 +180,5 @@ fn encode(text: const u8[:], name: const u8[:], bom: bool, out: u8[>..]&, docume
         if name == "utf-16le" || name == "UTF-16LE" { out.append("\xff\xfe"); }
         if name == "utf-16be" || name == "UTF-16BE" { out.append("\xfe\xff"); }
     }
-    return from_utf8(text,name,out,document);
+    from_utf8(text, name, out, document)
 }

@@ -56,7 +56,7 @@ inline fn snapshot_text() -> const u8[:] {
     if !buffer.live || buffer.copied { return buffer.copy[..]; }
     if pending_changes.len == 0 { return hx::live_text(); }
     copy_snapshot();
-    return buffer.copy[..];
+    buffer.copy[..]
 }
 
 // The start of the snapshot with all of the line of AT, which costs less
@@ -68,7 +68,7 @@ inline fn snapshot_through(at: i64) -> const u8[:] {
 
 inline fn snapshot_rows() -> const i64[:] {
     if buffer.rows == 0 || buffer.rows_behind { index_rows(); }
-    return buffer.starts[..buffer.rows];
+    buffer.starts[..buffer.rows]
 }
 
 fn removed_bytes(i: i64) -> const u8[:] {
@@ -125,20 +125,20 @@ fn compose_history(prior: const diff::Change[:], edits: const hx::Edit[:], out: 
     var new_shift = 0;
     while i < prior.len || j < edits.len {
         var lo = if i < prior.len { prior[i].a } else { edits[j].start };
-        if j < edits.len { lo = min(lo,edits[j].start); }
+        if j < edits.len { lo = min(lo, edits[j].start); }
         let start = lo+old_shift;
         let a = lo+new_shift;
         var hi = lo;
-        while true {
+        loop {
             if i < prior.len && prior[i].a <= hi {
                 let left = prior[i];
                 old_shift += left.end-left.start-(left.b-left.a);
-                hi = max(hi,left.b);
+                hi = max(hi, left.b);
                 i++;
             } else if j < edits.len && edits[j].start <= hi {
                 let right = edits[j];
                 new_shift += right.b-right.a-(right.end-right.start);
-                hi = max(hi,right.end);
+                hi = max(hi, right.end);
                 j++;
             } else { break; }
         }
@@ -158,7 +158,7 @@ fn keep_removed(changes: const diff::Change[:]) {
     for h in changes {
         starts.push(bytes.len);
         var at = h.start;
-        while true {
+        loop {
             while j < pending_changes.len && pending_changes[j].end <= at {
                 shift = pending_changes[j].b-pending_changes[j].end;
                 j++;
@@ -166,10 +166,10 @@ fn keep_removed(changes: const diff::Change[:]) {
             if at >= h.end { break; }
             var stop = h.end;
             if j < pending_changes.len && pending_changes[j].start <= at {
-                stop = min(stop,pending_changes[j].end);
+                stop = min(stop, pending_changes[j].end);
                 bytes.append(removed_bytes(j)[at-pending_changes[j].start..stop-pending_changes[j].start]);
             } else {
-                if j < pending_changes.len { stop = min(stop,pending_changes[j].start); }
+                if j < pending_changes.len { stop = min(stop, pending_changes[j].start); }
                 hx::append_range(hx::live, at+shift, stop+shift, bytes);
             }
             at = stop;
@@ -193,7 +193,7 @@ fn record_step(length: i64, t: const hx::Transaction&) {
     step_data.append(t.data);
     var size = length;
     for e in t.edits {
-        step_edits.push(hx::Edit { start:e.start, end:e.end, a:e.a+data, b:e.b+data });
+        step_edits.push(hx::Edit { start: e.start, end: e.end, a: e.a+data, b: e.b+data });
         size += e.b-e.a-(e.end-e.start);
     }
     edit_steps.push(EditStep { first, step_edits.len, size });
@@ -211,7 +211,7 @@ fn forget_steps() {
 fn record_change(t: const hx::Transaction&) {
     if !buffer.live || buffer.lost || t.edits.len == 0 { return; }
     var merged: diff::Change[>..] = [];
-    compose_history(pending_changes,t.edits,merged);
+    compose_history(pending_changes, t.edits, merged);
     if merged.len > unix::document_limit()/32 || (pending_changes.len > 0 && removed.len > MAX_REMOVED) {
         if !buffer.copied { copy_snapshot(); }
         pending_changes.clear();
@@ -236,7 +236,7 @@ fn detach_text() {
 // joins one is found again by comparing the texts.
 fn valid_changes() -> bool {
     if !buffer.live || buffer.lost || pending_changes.len == 0 { return false; }
-    for h,i in pending_changes {
+    for h, i in pending_changes {
         if !snapshot_boundary(i, h.start) || !snapshot_boundary(i, h.end) ||
            !live_boundary(h.a) || !live_boundary(h.b) { return false; }
     }
@@ -254,8 +254,8 @@ fn live_unchanged() -> bool {
     if !buffer.live || buffer.lost { return hx::same_text(snapshot_text(), text); }
     var at = 0;
     var shift = 0;
-    for h,i in pending_changes {
-        if shift != 0 && !hx::same_text(text[at+shift..h.a],text[at..h.start]) { return false; }
+    for h, i in pending_changes {
+        if shift != 0 && !hx::same_text(text[at+shift..h.a], text[at..h.start]) { return false; }
         if removed_bytes(i) != text[h.start..h.end] { return false; }
         at = h.end;
         shift = h.b-h.end;
@@ -268,11 +268,12 @@ fn index_rows() {
     buffer.rows_behind = false;
     if buffer.rows > 0 {
         var edits: hx::Edit[>..] = [];
-        for h in buffer.row_changes { edits.push(hx::Edit { start:h.start, end:h.end, a:h.a, b:h.b }); }
-        if lsp::patch_rows(buffer.starts,buffer.rows,edits,text,buffer.breaks_removed,buffer.compact_at) { return; }
+        for h in buffer.row_changes { edits.push(hx::Edit { start: h.start, end: h.end, a: h.a, b: h.b }); }
+        if lsp::patch_rows(buffer.starts, buffer.rows, edits, text, buffer.breaks_removed,
+                           buffer.compact_at) { return; }
     }
     var starts: i64[>..] = [];
-    lsp::index_document(text,starts,buffer.compact_at);
+    lsp::index_document(text, starts, buffer.compact_at);
     while buffer.starts.len < starts.len { buffer.starts.push(0); }
     buffer.starts[..starts.len].move_from(starts);
     buffer.rows = starts.len;
@@ -287,15 +288,15 @@ fn follow_rows(changes: const diff::Change[:]) {
         buffer.breaks_removed = false;
     }
     if buffer.starts[0] < 0 {
-        for h,i in changes {
+        for h, i in changes {
             let old = if buffer.live && !buffer.lost { removed_bytes(i) } else { snapshot_text()[h.start..h.end] };
             for c in old { if c == '\n' || c == '\r' { buffer.breaks_removed = true; } }
         }
     }
     var edits: hx::Edit[>..] = [];
-    for h in changes { edits.push(hx::Edit { start:h.start, end:h.end, a:h.a, b:h.b }); }
+    for h in changes { edits.push(hx::Edit { start: h.start, end: h.end, a: h.a, b: h.b }); }
     var merged: diff::Change[>..] = [];
-    compose_history(buffer.row_changes,edits,merged);
+    compose_history(buffer.row_changes, edits, merged);
     buffer.row_changes.clear();
     buffer.row_changes.append(merged);
     buffer.rows_behind = true;
@@ -318,7 +319,7 @@ fn take_text(text: const u8[:], live: bool) {
 fn refresh_snapshot(text: const u8[:], changes: const diff::Change[:], compact_at: i64 = 0, live: bool = false) {
     buffer.compact_at = compact_at;
     follow_rows(changes);
-    take_text(text,live);
+    take_text(text, live);
 }
 
 fn begin_transaction(switched: bool) {

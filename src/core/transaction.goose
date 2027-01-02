@@ -43,7 +43,7 @@ fn edit_fits(t: Transaction&, added: i64, selections: i64 = 0) -> bool {
     else if added > t.budget.history-t.data.len { t.failure = EditFailure.History; }
     else if selections > t.budget.selections-t.selection.len { t.failure = EditFailure.Selection; }
     else if t.edits.len >= t.budget.edits { t.failure = EditFailure.Changes; }
-    return t.failure == EditFailure.None;
+    t.failure == EditFailure.None
 }
 
 // Copy one normalized unit then double the filled prefix. In particular
@@ -52,13 +52,13 @@ fn repeat_bytes(out: u8[>..]&, unit: const u8[:], count: i64) {
     if unit.len == 0 || count <= 0 { return; }
     let start = out.len;
     let size = unit.len*count;
-    if unit.len == 1 { out.resize(start+size,unit[0]); return; }
+    if unit.len == 1 { out.resize(start+size, unit[0]); return; }
     out.append(unit);
     if count == 1 { return; }
-    out.resize(start+size,0);
+    out.resize(start+size, 0);
     var n = unit.len;
     while n < size {
-        let amount = min(n,size-n);
+        let amount = min(n, size-n);
         out[start+n..start+n+amount].move_from(out[start..start+amount]);
         n += amount;
     }
@@ -71,21 +71,21 @@ fn change_from(t: Transaction&, start: i64, end: i64, a: i64) {
     let b = t.data.len;
     assert(a >= 0 && a <= b);
     if start == end && a == b { return; }
-    if t.budget.bytes >= 0 && !edit_fits(t,0) { return; }
-    t.edits.push(Edit { start:start, end:end, a:a, b:b });
+    if t.budget.bytes >= 0 && !edit_fits(t, 0) { return; }
+    t.edits.push(Edit { start: start, end: end, a: a, b: b });
     t.offset += b-a-(end-start);
 }
 
 fn change(t: Transaction&, start: i64, end: i64, insert: const u8[:]) {
     if start == end && insert.len == 0 { return; }
-    if t.budget.bytes >= 0 && !edit_fits(t,insert.len) { return; }
+    if t.budget.bytes >= 0 && !edit_fits(t, insert.len) { return; }
     let a = t.data.len;
     t.data.append(insert);
-    change_from(t,start,end,a);
+    change_from(t, start, end, a);
 }
 
 fn delete(t: Transaction&, start: i64, end: i64) {
-    if start < end { change(t,start,end,""); }
+    if start < end { change(t, start, end, ""); }
 }
 
 fn reset(t: Transaction&) {
@@ -108,9 +108,9 @@ fn join_insertions(t: Transaction&, prev: Edit&, op: Edit) -> bool {
         if prev.b != t.data.len {
             let first = prev.a;
             prev.a = t.data.len;
-            copy_insertion(t,first,prev.b);
+            copy_insertion(t, first, prev.b);
         }
-        copy_insertion(t,op.a,op.b);
+        copy_insertion(t, op.a, op.b);
         prev.b = t.data.len;
         return true;
     }
@@ -120,7 +120,7 @@ fn join_insertions(t: Transaction&, prev: Edit&, op: Edit) -> bool {
 
 fn copy_insertion(t: Transaction&, start: i64, end: i64) {
     let a = t.data.len;
-    t.data.resize(a+end-start,0);
+    t.data.resize(a+end-start, 0);
     t.data[a..].move_from(t.data[start..end]);
 }
 
@@ -138,7 +138,7 @@ fn prepare(t: Transaction&, len: i64) -> bool {
     // Interactive edits usually arrive in order. Server edits may arrive
     // backwards. Natural merge sort handles both orders in linear time
     // while preserving insertion order for edits sharing a source gap.
-    if !ordered { stable_sort(t.edits) { a,b => a.start < b.start }; }
+    if !ordered { stable_sort(t.edits) { a, b => a.start < b.start }; }
     var n = 0;
     var offset = 0;
     for op in t.edits {
@@ -146,7 +146,7 @@ fn prepare(t: Transaction&, len: i64) -> bool {
             let prev = t.edits[n-1];
             if prev.end > op.start || (prev.end == op.start && prev.a == prev.b && op.a == op.b) {
                 if prev.a != prev.b || op.a != op.b { return false; }
-                let end = max(prev.end,op.end);
+                let end = max(prev.end, op.end);
                 t.edits[n-1].end = end;
                 offset -= end-prev.end;
                 continue;
@@ -154,19 +154,19 @@ fn prepare(t: Transaction&, len: i64) -> bool {
             // ChangeSet inserts before an adjacent deletion and coalesces
             // consecutive inserts. Shared gaps are inside the replacement,
             // so this also affects sticky endpoint mapping.
-            if prev.end == op.start && join_insertions(t,t.edits[n-1],op) {
+            if prev.end == op.start && join_insertions(t, t.edits[n-1], op) {
                 t.edits[n-1].end = op.end;
                 offset += op.b-op.a-(op.end-op.start);
                 continue;
             }
         }
         t.edits[n] = op;
-        n += 1;
+        n++;
         offset += op.b-op.a-(op.end-op.start);
     }
     t.edits.pop_n(t.edits.len-n);
     t.offset = offset;
-    return true;
+    true
 }
 
 enum Assoc { Before, After, BeforeSticky, AfterSticky, BeforeWord, AfterWord }
@@ -201,7 +201,7 @@ fn insertion_offset(data: const u8[:], assoc: Assoc, m: Mapping&) -> i64 {
         cache_edit(m);
         if m.after_word < 0 {
             var i = 0;
-            while i < data.len && char_is_word(char_at(data,i)) { i = next_char(data,i); }
+            while i < data.len && char_is_word(char_at(data, i)) { i = next_char(data, i); }
             m.after_word = i;
         }
         return m.after_word;
@@ -210,12 +210,12 @@ fn insertion_offset(data: const u8[:], assoc: Assoc, m: Mapping&) -> i64 {
         cache_edit(m);
         if m.before_word < 0 {
             var i = data.len;
-            while i > 0 && char_is_word(char_before(data,i)) { i = prev_char(data,i); }
+            while i > 0 && char_is_word(char_before(data, i)) { i = prev_char(data, i); }
             m.before_word = i;
         }
         return m.before_word;
     }
-    return data.len;
+    data.len
 }
 
 // Rust compares character counts, so the byte widths may differ. Check
@@ -230,19 +230,19 @@ fn sticky_offset(source: const u8[:], inserted: const u8[:], target: i64, m: Map
         var b = 0;
         while a < source.len && b < inserted.len {
             if a == target { m.old_byte = a; m.new_byte = b; }
-            a = next_char(source,a);
-            b = next_char(inserted,b);
+            a = next_char(source, a);
+            b = next_char(inserted, b);
         }
         m.same_count = a == source.len && b == inserted.len;
     }
     if !m.same_count { return inserted.len; }
     while m.old_byte > target {
-        m.old_byte = prev_char(source,m.old_byte);
-        m.new_byte = prev_char(inserted,m.new_byte);
+        m.old_byte = prev_char(source, m.old_byte);
+        m.new_byte = prev_char(inserted, m.new_byte);
     }
     while m.old_byte < target {
-        m.old_byte = next_char(source,m.old_byte);
-        m.new_byte = next_char(inserted,m.new_byte);
+        m.old_byte = next_char(source, m.old_byte);
+        m.new_byte = next_char(inserted, m.new_byte);
     }
     if m.old_byte == target { m.new_byte } else { 0 }
 }
@@ -261,14 +261,14 @@ fn map_endpoint<T>(old: const Replaced&, t: const T&, m: Mapping&, pos: i64, ass
         let op = t.edits[m.index-1];
         if pos >= op.end && pos != op.start { break; }
         m.offset -= op.b-op.a-(op.end-op.start);
-        m.index -= 1;
+        m.index--;
     }
     while m.index < t.edits.len {
         let op = t.edits[m.index];
         if pos < op.start { break; }
         let base = op.start+m.offset;
         if op.start == op.end && pos == op.start {
-            return base+insertion_offset(t.data[op.a..op.b],assoc,m);
+            return base+insertion_offset(t.data[op.a..op.b], assoc, m);
         }
         if pos < op.end {
             if op.a == op.b || (pos == op.start && assoc != Assoc.BeforeWord && assoc != Assoc.AfterWord) {
@@ -278,14 +278,14 @@ fn map_endpoint<T>(old: const Replaced&, t: const T&, m: Mapping&, pos: i64, ass
             if assoc == Assoc.AfterSticky {
                 let start = if old.starts.len > 0 { old.starts[m.index] } else { op.start };
                 let source = old.bytes[start..start+op.end-op.start];
-                return base+sticky_offset(source,inserted,pos-op.start,m);
+                return base+sticky_offset(source, inserted, pos-op.start, m);
             }
-            return base+insertion_offset(inserted,assoc,m);
+            return base+insertion_offset(inserted, assoc, m);
         }
         m.offset += op.b-op.a-(op.end-op.start);
-        m.index += 1;
+        m.index++;
     }
-    return pos+m.offset;
+    pos+m.offset
 }
 
 fn map_endpoint<T>(text: const u8[:], t: const T&, m: Mapping&, pos: i64, assoc: Assoc) -> i64 {
@@ -295,7 +295,7 @@ fn map_endpoint<T>(text: const u8[:], t: const T&, m: Mapping&, pos: i64, assoc:
 
 fn map_pos(text: const u8[:], t: const Transaction&, pos: i64, assoc: Assoc) -> i64 {
     var m = Mapping {};
-    return map_endpoint(text,t,m,pos,assoc);
+    map_endpoint(text, t, m, pos, assoc)
 }
 
 // The two endpoints of a nonempty selection stick to the selected text.
@@ -305,7 +305,7 @@ fn map_ranges<T>(old: const Replaced&, t: const T&, ranges: Range[:]) {
     for &r in ranges {
         let left = map_endpoint(old, t, m, lo(r), Assoc.AfterSticky);
         let right = if r.anchor == r.head { left } else { map_endpoint(old, t, m, hi(r), Assoc.BeforeSticky) };
-        r = if r.anchor > r.head { range(right,left) } else { range(left,right) };
+        r = if r.anchor > r.head { range(right, left) } else { range(left, right) };
     }
 }
 
@@ -377,6 +377,6 @@ fn select_after(old: const Replaced&, t: const Transaction&, ranges: Range[>..]&
 fn invert(text: const u8[:], t: const Transaction&, inverse: Transaction&) {
     for op in t.edits {
         let start = op.start-inverse.offset;
-        change(inverse,start,start+op.b-op.a,text[op.start..op.end]);
+        change(inverse, start, start+op.b-op.a, text[op.start..op.end]);
     }
 }

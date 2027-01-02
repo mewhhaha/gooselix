@@ -56,8 +56,8 @@ fn motion(e: Editor&, cmd: const u8[:]) -> bool {
         }
     } else if (starts_with(op,"next_") || starts_with(op,"prev_")) &&
               (ends_with(op,"_word_start") || ends_with(op,"_word_end")) {
-        let kind = if find(op,"_long_") >= 0 { hx::LONG_WORD }
-            else if find(op,"_sub_") >= 0 { hx::SUB_WORD } else { hx::WORD };
+        let kind = if find(op,"_long_") >= 0 { hx::Words.Long }
+            else if find(op,"_sub_") >= 0 { hx::Words.Sub } else { hx::Words.Word };
         move_near(e) { text =>
             hx::move_words(text, e.ranges, n, starts_with(op, "next_"), ends_with(op, "_end"), kind, ext);
         };

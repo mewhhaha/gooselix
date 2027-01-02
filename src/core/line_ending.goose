@@ -14,43 +14,43 @@ fn str_is_line_ending(s: const u8[:]) -> bool {
 fn get_line_ending(line: const u8[:]) -> const u8[:] {
     if line.len == 0 || line[line.len - 1] != '\n' { return ""; }
     if line.len >= 2 && line[line.len - 2] == '\r' { return "\r\n"; }
-    return "\n";
+    "\n"
 }
 
 // Find the nearest LF in eight-byte lanes. Checking the leading or
 // trailing bit picks the correct byte when several lines fit in one word.
 fn next_lf(text: const u8[:], pos: i64) -> i64 {
-    var p = clamp(pos,0,text.len);
+    var p = clamp(pos, 0, text.len);
     while p+8 <= text.len {
-        let lanes = newline_mask(binary::u64le(text,p));
+        let lanes = newline_mask(binary::u64le(text, p));
         if lanes != 0 { return p+ctz(lanes)/8; }
         p += 8;
     }
-    while p < text.len && text[p] != '\n' { p += 1; }
-    return p;
+    while p < text.len && text[p] != '\n' { p++; }
+    p
 }
 
 fn auto_detect_line_ending(text: const u8[:]) -> const u8[:] {
-    let i = next_lf(text,0);
+    let i = next_lf(text, 0);
     if i < text.len && i > 0 && text[i-1] == '\r' { return "\r\n"; }
-    return "\n";
+    "\n"
 }
 
 fn line_start(text: const u8[:], pos: i64) -> i64 {
-    var p = clamp(pos,0,text.len);
+    var p = clamp(pos, 0, text.len);
     while p >= 8 {
-        let lanes = newline_mask(binary::u64le(text,p-8));
+        let lanes = newline_mask(binary::u64le(text, p-8));
         if lanes != 0 { return p-clz(lanes)/8; }
         p -= 8;
     }
-    while p > 0 && text[p-1] != '\n' { p -= 1; }
-    return p;
+    while p > 0 && text[p-1] != '\n' { p--; }
+    p
 }
 
 // First gap after the line containing pos, clamped to EOF.
 fn next_line(text: const u8[:], pos: i64) -> i64 {
-    let p = next_lf(text,pos);
-    return min(p+1,text.len);
+    let p = next_lf(text, pos);
+    min(p+1, text.len)
 }
 
 fn prev_line(text: const u8[:], pos: i64) -> i64 {
@@ -59,9 +59,9 @@ fn prev_line(text: const u8[:], pos: i64) -> i64 {
 
 // The gap before the line ending, or EOF for an unterminated line.
 fn line_end(text: const u8[:], pos: i64) -> i64 {
-    let p = next_lf(text,pos);
+    let p = next_lf(text, pos);
     if p < text.len && p > 0 && text[p - 1] == '\r' { return p - 1; }
-    return p;
+    p
 }
 
 inline fn newline_mask(word: u64) -> u64 {
@@ -76,19 +76,19 @@ fn count_newlines(text: const u8[:], pos: i64) -> i64 {
     var p = 0;
     // The marks of four words fit in one, since each uses one bit per byte.
     while p + 32 <= end {
-        n += popcount(newline_mask(binary::u64le(text,p)) >> 3 | newline_mask(binary::u64le(text,p+8)) >> 2 |
-                      newline_mask(binary::u64le(text,p+16)) >> 1 | newline_mask(binary::u64le(text,p+24)));
+        n += popcount(newline_mask(binary::u64le(text, p)) >> 3 | newline_mask(binary::u64le(text, p+8)) >> 2 |
+                      newline_mask(binary::u64le(text, p+16)) >> 1 | newline_mask(binary::u64le(text, p+24)));
         p += 32;
     }
     while p + 8 <= end {
-        n += popcount(newline_mask(binary::u64le(text,p)));
+        n += popcount(newline_mask(binary::u64le(text, p)));
         p += 8;
     }
     while p < end {
-        if text[p] == '\n' { n += 1; }
-        p += 1;
+        if text[p] == '\n' { n++; }
+        p++;
     }
-    return n;
+    n
 }
 
 fn nth_newline(text: const u8[:], row: i64) -> i64 {
@@ -96,19 +96,19 @@ fn nth_newline(text: const u8[:], row: i64) -> i64 {
     var n = 0;
     var p = 0;
     while p + 8 <= text.len {
-        let count = popcount(newline_mask(binary::u64le(text,p)));
+        let count = popcount(newline_mask(binary::u64le(text, p)));
         if n + count >= row { break; }
         n += count;
         p += 8;
     }
     while p < text.len {
         if text[p] == '\n' {
-            n += 1;
+            n++;
             if n == row { return p + 1; }
         }
-        p += 1;
+        p++;
     }
-    return text.len;
+    text.len
 }
 
 // Only complete documents with a session-unique, nonnegative revision
@@ -130,7 +130,7 @@ var line_epoch = 0;
 var line_size = 0;
 
 fn invalidate_lines() {
-    line_epoch += 1;
+    line_epoch++;
     line_boundaries.clear();
     line_origin = LineBoundary {};
     line_revision = -1;
@@ -144,7 +144,7 @@ fn lines_indexed(size: i64, revision: i64) -> bool {
 
 inline fn line_boundary(i: i64) -> LineBoundary {
     let point = line_boundaries[i];
-    LineBoundary { past:point.past+line_origin.past, rows:point.rows+line_origin.rows }
+    LineBoundary { past: point.past+line_origin.past, rows: point.rows+line_origin.rows }
 }
 
 inline fn before_chunk(i: i64) -> LineBoundary {
@@ -154,21 +154,21 @@ inline fn before_chunk(i: i64) -> LineBoundary {
 
 fn previous_boundary(boundaries: const LineBoundary[:], i: i64) -> LineBoundary {
     if i == 0 { return LineBoundary {}; }
-    return boundaries[i - 1];
+    boundaries[i - 1]
 }
 
 // Split a changed region into nearly equal sized pieces so only the end
 // of the document may have a short final chunk. F counts the line breaks
 // between two bytes.
 fn append_boundaries<F>(out: LineBoundary[>..]&, past: i64) {
-    var previous = previous_boundary(out,out.len);
+    var previous = previous_boundary(out, out.len);
     var parts = (past - previous.past + LINE_CHUNK - 1) / LINE_CHUNK;
     while parts > 0 {
         let n = (past - previous.past) / parts;
         previous.rows += F(previous.past, previous.past+n);
         previous.past += n;
         out.push(previous);
-        parts -= 1;
+        parts--;
     }
 }
 
@@ -201,21 +201,21 @@ fn chunk_at_byte(pos: i64) -> i64 {
         if line_boundaries[mid].past <= target { low = mid + 1; }
         else { high = mid; }
     }
-    return low;
+    low
 }
 
 fn line_number(text: const u8[:], pos: i64, revision: i64 = -1) -> i64 {
-    if !lines_indexed(text.len,revision) { return count_newlines(text,pos); }
-    let p = clamp(pos,0,text.len);
+    if !lines_indexed(text.len, revision) { return count_newlines(text, pos); }
+    let p = clamp(pos, 0, text.len);
     let b = before_chunk(chunk_at_byte(p));
-    return b.rows + count_newlines(text[b.past..p],p-b.past);
+    b.rows + count_newlines(text[b.past..p], p-b.past)
 }
 
 fn line_count(text: const u8[:], revision: i64 = -1) -> i64 {
-    if lines_indexed(text.len,revision) {
+    if lines_indexed(text.len, revision) {
         return before_chunk(line_boundaries.len).rows + 1;
     }
-    return count_newlines(text, text.len) + 1;
+    count_newlines(text, text.len) + 1
 }
 
 fn line_pos(text: const u8[:], row: i64, revision: i64 = -1) -> i64 {
@@ -246,33 +246,33 @@ fn chunk_at_row(row: i64) -> i64 {
 struct LineCursor { start: i64 = 0, end: i64 = 0, lf: i64 = -1 }
 
 fn seek_line(text: const u8[:], line: LineCursor&, pos: i64, revision: i64 = -1) -> bool {
-    let p = clamp(pos,0,text.len);
+    let p = clamp(pos, 0, text.len);
     if p >= line.start && p <= line.lf { return false; }
     // A short scan is cheaper than an index lookup for ordinary lines.
     // Use the active index when a long line exceeds the scan window.
-    let indexed = text.len > LINE_CHUNK && lines_indexed(text.len,revision);
-    let left = if indexed { max(0,p-128) } else { 0 };
-    let right = if indexed { min(text.len,p+128) } else { text.len };
-    line.start = left+line_start(text[left..],p-left);
-    line.lf = next_lf(text[..right],p);
+    let indexed = text.len > LINE_CHUNK && lines_indexed(text.len, revision);
+    let left = if indexed { max(0, p-128) } else { 0 };
+    let right = if indexed { min(text.len, p+128) } else { text.len };
+    line.start = left+line_start(text[left..], p-left);
+    line.lf = next_lf(text[..right], p);
     var row = -1;
     if line.start == left && left > 0 {
-        row = line_number(text,p,revision);
-        line.start = line_pos(text,row,revision);
+        row = line_number(text, p, revision);
+        line.start = line_pos(text, row, revision);
     }
     if line.lf == right && right < text.len {
-        if row < 0 { row = line_number(text,p,revision); }
-        line.lf = if row+1 < line_count(text,revision) { line_pos(text,row+1,revision)-1 }
+        if row < 0 { row = line_number(text, p, revision); }
+        line.lf = if row+1 < line_count(text, revision) { line_pos(text, row+1, revision)-1 }
                   else { text.len };
     }
     line.end = line.lf;
-    if line.lf > 0 && line.lf < text.len && text[line.lf-1] == '\r' { line.end -= 1; }
-    return true;
+    if line.lf > 0 && line.lf < text.len && text[line.lf-1] == '\r' { line.end--; }
+    true
 }
 
 fn line_without_line_ending(text: const u8[:], row: i64) -> const u8[:] {
     let a = line_pos(text, row);
-    return text[a..line_end(text, a)];
+    text[a..line_end(text, a)]
 }
 
 fn end_without_line_ending(text: const u8[:]) -> i64 {

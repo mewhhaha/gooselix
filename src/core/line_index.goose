@@ -32,8 +32,8 @@ fn shift_one_chunk<F>(t: const Transaction&, i: i64) -> bool {
     if i < line_boundaries.len-i {
         line_origin.past += t.offset;
         line_origin.rows += rows;
-        adjust_chunks(0,i,-t.offset,-rows);
-    } else { adjust_chunks(i,line_boundaries.len,t.offset,rows); }
+        adjust_chunks(0, i, -t.offset, -rows);
+    } else { adjust_chunks(i, line_boundaries.len, t.offset, rows); }
     true
 }
 
@@ -44,7 +44,7 @@ fn shift_one_chunk<F>(t: const Transaction&, i: i64) -> bool {
 fn shift_line_chunks<F>(t: const Transaction&) -> bool {
     let count = line_boundaries.len;
     if count == 0 || t.edits.len == 0 { return false; }
-    var i = min(chunk_at_byte(t.edits[0].start),count-1);
+    var i = min(chunk_at_byte(t.edits[0].start), count-1);
     if t.edits[t.edits.len-1].end <= line_boundary(i).past { return shift_one_chunk(t, i) { a, b => F(a, b) }; }
     var runs: ChunkShift[..128] = [];
     var edit = 0;
@@ -52,7 +52,7 @@ fn shift_line_chunks<F>(t: const Transaction&) -> bool {
     var rows = 0;
     var first = 0;
     var longest = 0;
-    var anchor = ChunkShift { 0,0,0 };
+    var anchor = ChunkShift { 0, 0, 0 };
     while edit < t.edits.len {
         if runs.len == runs.cap { return false; }
         let prev = before_chunk(i);
@@ -75,15 +75,15 @@ fn shift_line_chunks<F>(t: const Transaction&) -> bool {
         rows += F(start, past)-(end.rows-prev.rows);
         first = i;
         runs.push(ChunkShift { first, bytes, rows });
-        if edit < t.edits.len { i = min(chunk_at_byte(t.edits[edit].start),count-1); }
+        if edit < t.edits.len { i = min(chunk_at_byte(t.edits[edit].start), count-1); }
     }
     if count-first > longest { anchor = runs[runs.len-1]; }
     line_origin.past += anchor.bytes;
     line_origin.rows += anchor.rows;
-    adjust_chunks(0,runs[0].first,-anchor.bytes,-anchor.rows);
-    for run,j in runs {
+    adjust_chunks(0, runs[0].first, -anchor.bytes, -anchor.rows);
+    for run, j in runs {
         let past = if j+1 < runs.len { runs[j+1].first } else { count };
-        adjust_chunks(run.first,past,run.bytes-anchor.bytes,run.rows-anchor.rows);
+        adjust_chunks(run.first, past, run.bytes-anchor.bytes, run.rows-anchor.rows);
     }
     true
 }
