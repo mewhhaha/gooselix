@@ -139,8 +139,9 @@ The terminal accepts UTF-8, traditional control and Alt keys, SS3 and CSI
 function keys, Linux console F1 through F5, Kitty keyboard reports, SGR
 mouse events, focus events, and bracketed paste. The input decoder keeps
 incomplete UTF-8, key reports, color replies and paste delimiters across
-slow reads. Only a lone Escape and the Alt-underscore prefix shared with
-Kitty graphics use a 20 ms timeout. An invalid UTF-8 prefix yields a
+slow reads. A lone Escape is a key at once, as in Helix. If the rest of a
+report follows within 20 ms, it is still read as one. The Alt-underscore
+prefix shared with Kitty graphics waits for 20 ms. An invalid UTF-8 prefix yields a
 replacement character and preserves the following key.
 As in Helix, raw bytes 0x1C through 0x1F
 map to `C-4` through `C-7`. For Kitty character keys the shifted alternate

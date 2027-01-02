@@ -413,6 +413,14 @@ fn can_batch_terminal_keys(e: const Editor&) -> bool {
     !prompting(e) && !picking(e) && e.popup.len == 0
 }
 
+// How long the start of a report waits for its rest. Nobody types that fast.
+const PREFIX_NS = 20000000;
+
+// Whether a byte after Escape can belong to a report instead of a key.
+fn begins_report(byte: u8) -> bool {
+    byte == '[' || byte == ']' || byte == 'O' || byte == 'P' || byte == '_'
+}
+
 fn process_input(e: Editor&, frame: tui::Frame&, input: TerminalEvents&, final: bool) -> bool {
     svc::before_input();
     let deadline = clock_ns()+KEY_BATCH_NS;
@@ -519,6 +527,7 @@ fn interactive(e: Editor&) -> bool {
     var signal: u8[128] = [0;128];
     var dirty = true;
     var last_byte = 0;
+    var escaped_at = 0;
     while !e.quit {
         if e.suspended {
             if e.service_active {
@@ -561,7 +570,8 @@ fn interactive(e: Editor&) -> bool {
         // A slow read can split the opening marker of a paste, a Kitty
         // key report or a single character. Only time out ambiguous keys.
         let escape = !input.pending && tui::escape_timeout(input.bytes);
-        var timeout = if escape { max(0, 20-(clock_ns()-last_byte)/1000000) } else { 40 };
+        let wait = if input.bytes == "\x1b_" { PREFIX_NS } else { 0 };
+        var timeout = if escape { max(0, (wait-(clock_ns()-last_byte))/1000000) } else { 40 };
         timeout = save_timeout(e, timeout);
         timeout = completion_wait(e, timeout);
         timeout = svc::transport_timeout(timeout);
@@ -609,10 +619,13 @@ fn interactive(e: Editor&) -> bool {
         if !input.pending && (ready & 1) != 0 {
             let n = unix::hx_read(buf[..], tty.input);
             if n <= 0 { break; }
+            // The Escape key before it was the start of a report after all.
+            if clock_ns()-escaped_at < PREFIX_NS && begins_report(buf[0]) { input.bytes.push(27); }
             input.bytes.append(buf[..n]);
             input.pending = true;
             last_byte = clock_ns();
-        } else if escape && clock_ns()-last_byte >= 20000000 {
+        } else if escape && clock_ns()-last_byte >= wait {
+            if wait == 0 { escaped_at = clock_ns(); }
             input.pending = true;
             final = true;
         }

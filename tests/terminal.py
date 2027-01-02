@@ -1253,6 +1253,17 @@ language-servers = ["log"]
         self.finish()
         self.assertEqual(path.read_bytes(), b"xabc\n")
 
+    def test_escape_before_its_report(self):
+        path = self.file("out.txt", b"one\ntwo\n")
+        self.start(path.name)
+        # The Down key arrives in two parts. Its second half must not be keys.
+        self.send(b"ix\x1b")
+        self.expect(b"NOR")
+        self.send(b"[B")
+        self.send(b"rX:wq\r")
+        self.finish()
+        self.assertEqual(path.read_bytes(), b"xone\ntXo\n")
+
     def test_statusline_absolute_path_literal_tilde(self):
         self.file("config/helix/config.toml",
                   b'[editor.statusline]\nleft=["file-name","file-absolute-path"]\nright=[]\n')
