@@ -125,9 +125,13 @@ fn preview_jobs() {
     assert(opts.rainbow_brackets);
     let defaults = syntax::Profiles {};
     syntax::install_profiles(defaults);
+    // A small file shows its text before its colors.
     assert(write_file_atomic(file,"updated\n"));
-    let _ = pick::request_preview(file,out,-1,config);
-    assert(out == pick::LOADING_PREVIEW);
+    assert(pick::request_preview(file,out,-1,config) == pick::PREVIEW_FILE);
+    assert(out == "updated\n" && pick::preview_timeout() > 0);
+    assert(pick::request_preview(other,out,-1,config) == pick::PREVIEW_FILE);
+    assert(out == "second file" && pick::preview_timeout() < 0);
+    assert(pick::request_preview(file,out,-1,config) == pick::PREVIEW_FILE);
     finish_preview();
     let _ = pick::request_preview(file,out,-1,config);
     assert(out == "updated\n");

@@ -41,7 +41,7 @@ define link
 endef
 # The start of the function that goosew adds for such results.
 PREFIX_LOOKUP := \x02\x40\x03\x40\x23\x0b\x21\x02\x03\x40\x20\x02\x50\x0d\x02\x20\x02\x29\x03\x18
-UNITS := platform encoding transaction history snapshot languages core core_lines core_command_line core_fuzzy core_loader core_syntax \
+UNITS := platform encoding transaction history snapshot languages core core_lines core_command_line core_fuzzy core_search core_loader core_syntax \
          editor tui tui_color tui_preview tui_cursor grammar tree_sitter
 TESTS := $(addprefix $(BUILD)/test_,$(UNITS) keys codecs detector paths core_walk core_parity core_workspace cases config language_config parser_core scanner query worker services words writer lsp_types dap_types store git)
 RUN_FLAGS := --allow-files / --allow-env '*' --

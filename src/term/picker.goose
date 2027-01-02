@@ -837,6 +837,16 @@ fn accept_choice(e: Editor&, accept: Accept, chosen: keys::Bound&) {
     if !stays { hide_picker(e); }
 }
 
+// How long the terminal can wait for input. A search that other processes
+// do wakes it up, and its first rows wait until the next refresh.
+fn picker_timeout(e: const Editor&, timeout: i64) -> i64 {
+    if !e.picker_busy { return timeout; }
+    let waiting = waits_for_leader(e);
+    if waiting && e.picker_published == e.choices.len { return timeout; }
+    let due = if waiting { e.picker_refresh } else { e.picker_due };
+    clamp((due-clock_ns()+999999)/1000000,0,timeout)
+}
+
 fn picker_tick(e: Editor&) -> bool {
     if !advance_picker(e,false) { return false; }
     if e.picker_accept != Accept.Wait && (!e.picker_busy || e.candidates.len > 0) {

@@ -576,8 +576,9 @@ last preview position in an inactive document. A large open file reuses
 its existing syntax tree when available. Previews respect the detected
 language's tab width, text width, and soft-wrap settings. A buffer or
 jump can target the empty line after a
-final newline. An uncached disk preview waits for 75 ms of stable selection,
-then runs in a separate instance of the same Goose executable. The editor
+final newline. Files of up to 32 KiB show their text at once. Everything
+else waits for 75 ms of stable selection, and so do the colors of a grammar.
+Then a separate instance of the same Goose executable loads them. The editor
 keeps processing keys while that worker reads the file or directory, decodes
 the text and queries optional grammars. A new selection cancels the
 previous request and wakes a worker waiting for its parser. Only one request

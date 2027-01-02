@@ -25,10 +25,10 @@ fn retain_preview(runs: PreviewRun[>..]&, index: i64) {
 // can overlap the next one, even across a yield or a source boundary.
 fn append_preview(text: const u8[:], boundaries: GraphemeBoundaryCursor&, r: Range,
                   runs: PreviewRun[>..]&) {
-    var first,_ = boundary_bounds(text,boundaries,r.anchor);
+    var first, _ = boundary_bounds(text, boundaries, r.anchor);
     var past = r.head;
-    if r.anchor == r.head { past = boundary_next(text,boundaries,r.head); }
-    else { let _,end = boundary_bounds(text,boundaries,r.head); past = end; }
+    if r.anchor == r.head { past = boundary_next(text, boundaries, r.head); }
+    else { let _, end = boundary_bounds(text, boundaries, r.head); past = end; }
     if runs.len > 0 {
         let last = runs[runs.len-1];
         if last.width >= 0 {
@@ -51,9 +51,9 @@ fn append_preview(text: const u8[:], boundaries: GraphemeBoundaryCursor&, r: Ran
 fn preview_matches(text: const u8[:], source: const Range[:], runs: PreviewRun[>..]&,
                    state: SelectionScan&, boundaries: GraphemeBoundaryCursor&,
                    limit: i64, deadline_ns: i64) -> MatchProgress {
-    scan_selection_ranges(text,source,state,limit,deadline_ns) { r,original =>
-        if original >= 0 { retain_preview(runs,original); }
-        else { append_preview(text,boundaries,r,runs); }
+    scan_selection_ranges(text, source, state, limit, deadline_ns) { r, original =>
+        if original >= 0 { retain_preview(runs, original); }
+        else { append_preview(text, boundaries, r, runs); }
     }
 }
 
@@ -65,7 +65,7 @@ fn publish_preview(source: const Range[:], runs: const PreviewRun[:], ranges: Ra
         } else {
             var start = run.first;
             for _ in run.count {
-                ranges.push(range(start,start+run.width));
+                ranges.push(range(start, start+run.width));
                 start += run.width;
             }
         }

@@ -88,21 +88,6 @@ struct CharSet {
 
 struct Name { start: i64, end: i64 }
 
-// Literal alternatives share a prefix tree. A failure link finds the
-// longest proper suffix that is also a prefix. Output links skip suffixes
-// without a complete match. Four ranks distinguish the optional leading
-// and trailing word boundaries produced by search_selection_pattern.
-struct Prefix {
-    parent: i64 = 0,
-    symbol: i64 = -1,
-    depth: i64 = 0,
-    earliest: i64 = -1,
-    failure: i64 = 0,
-    output: i64 = 0,
-    terminal: i64 = -1,
-}
-struct Endings { ranks: i64[4] = [-1;4] }
-
 struct Run {
     // Groups outside the quantifier span the match. Groups at or above
     // this index capture the final scalar, if there was a repetition.
@@ -117,15 +102,29 @@ struct Run {
     after_flags: i64 = 0,
 }
 
-struct Wildcard {
-    left: i64 = 0,
-    minimum: i64 = 0,
-    greedy: bool = false,
-    flags: i64 = 0,
+// What comes before a place in the expression: its largest size in bytes,
+// or -1 without a limit, and whether it can include a line break.
+struct Extent { bytes: i64 = 0, breaks: bool = false }
+
+// The two rarest bytes at the start of the literal, and its first eight as a
+// word. The fold bits select lower case.
+struct Probe {
+    a: i64 = 0, first: u64 = 0, first_fold: u64 = 0,
+    b: i64 = 0, second: u64 = 0, second_fold: u64 = 0,
+    head: u64 = 0, head_fold: u64 = 0, head_mask: u64 = 0,
+}
+
+// A text that every match contains, as a part of Program.literal.
+struct Needle {
+    first: i64 = 0, past: i64 = 0,
+    before: Extent = Extent {},
+    worth: i64 = 0,
+    probe: Probe = Probe {},
 }
 
 root struct Program {
-    wildcard: Wildcard = Wildcard {},
+    // Tells machines that the program has changed.
+    id: i64 = 0,
     run: Run = Run {},
     at: i64 = 0,
     nodes: Node[>..] = [],
@@ -143,18 +142,12 @@ root struct Program {
     work: i64 = 0,
     min_bytes: i64 = 0,
     end_window: i64 = -1,
+    // The needles, best first, and their text. Bits in literal_folds make
+    // upper case letters lower. An exact pattern is its only needle.
+    needles: Needle[>..] = [],
     literal: u8[>..] = [],
-    symbols: i64[>..] = [],
-    capture_offsets: i64[>..] = [],
-    boundaries: i64 = 0,
-    failures: i64[>..] = [],
-    prefixes: Prefix[>..] = [],
-    edges: i64[>..] = [],
-    endings: Endings[>..] = [],
-    longest: i64 = 0,
-    literal_flags: i64 = 0,
-    ascii_fold: bool = false,
-    extended_fold: bool = false,
+    literal_folds: u8[>..] = [],
+    exact: bool = false,
     filter_start: bool = false,
     prefix_filter: PrefixFilter = PrefixFilter {},
     workspace: bool = false,
@@ -165,24 +158,10 @@ root struct Program {
     crlf: bool = false,
 }
 
-fn edge_slot(p: const Program&, state: i64, ch: i64) -> i64 {
-    let mask = p.edges.len-1;
-    var slot = (hash((state << 21) | ch) & (mask as u64)) as i64;
-    while p.edges[slot] != 0 {
-        let next = p.prefixes[p.edges[slot]];
-        if next.parent == state && next.symbol == ch { break; }
-        slot = (slot+1)&mask;
-    }
-    return slot;
-}
-
-fn prefix_step(p: const Program&, state: i64, ch: i64) -> i64 {
-    var at = state;
-    loop {
-        let next = p.edges[edge_slot(p,at,ch)];
-        if next != 0 || at == 0 { return next; }
-        at = p.prefixes[at].failure;
-    }
+fn skip_saves(p: const Program&, input: i64) -> i64 {
+    var pc = input;
+    while p.ops[pc].kind == Kind.Save { pc = p.ops[pc].next; }
+    return pc;
 }
 
 fn fail(p: Program&, message: const u8[:]) {
@@ -192,7 +171,7 @@ fn fail(p: Program&, message: const u8[:]) {
 fn fail_size(p: Program&) {
     if p.error.len == 0 {
         p.size_error = true;
-        fail(p,"compiled pattern too large");
+        fail(p, "compiled pattern too large");
     }
 }
 
@@ -202,23 +181,23 @@ fn fail_size(p: Program&) {
 fn has_room<T>(p: const Program&, items: const T[:]) -> bool {
     if items.len < 4096 { return true; }
     let most = (if p.workspace { 10 } else { 4 })*MAX_STATES;
-    return items.len < min(most,unix::document_limit()/bytes_of(items[..1]).len);
+    return items.len < min(most, unix::document_limit()/bytes_of(items[..1]).len);
 }
 
 fn add_node(p: Program&, node: Node) -> i64 {
-    if !has_room(p,p.nodes) { fail_size(p); return -1; }
+    if !has_room(p, p.nodes) { fail_size(p); return -1; }
     p.nodes.push(node);
     return p.nodes.len - 1;
 }
 
 fn member(p: Program&, item: Member) -> i64 {
-    if !has_room(p,p.members) { fail_size(p); return -1; }
+    if !has_room(p, p.members) { fail_size(p); return -1; }
     p.members.push(item);
     return p.members.len - 1;
 }
 
 fn emit(p: Program&, op: Op) -> i64 {
-    if !has_room(p,p.ops) { fail_size(p); return -1; }
+    if !has_room(p, p.ops) { fail_size(p); return -1; }
     p.ops.push(op);
     return p.ops.len - 1;
 }
@@ -274,25 +253,25 @@ fn group_slot(p: const Program&, name: const u8[:]) -> i64 {
 
 fn name_index(p: const Program&, name: const u8[:]) -> i64 {
     if name.len == 0 || p.named == 0 { return -1; }
-    let id = p.name_slots[group_slot(p,name)];
+    let id = p.name_slots[group_slot(p, name)];
     return if id == 0 { -1 } else { id };
 }
 
 fn add_group(p: Program&, name: const u8[:]) -> i64 {
-    if !has_room(p,p.groups) { fail_size(p); return -1; }
+    if !has_room(p, p.groups) { fail_size(p); return -1; }
     if name.len > 0 {
         if 2*(p.named+1) > p.name_slots.len {
-            let size = max(8,p.name_slots.len*2);
+            let size = max(8, p.name_slots.len*2);
             p.name_slots.clear();
-            p.name_slots.resize(size,0);
+            p.name_slots.resize(size, 0);
             for i in p.groups.len {
                 let g = p.groups[i];
                 if g.start == g.end { continue; }
-                let slot = group_slot(p,p.names[g.start..g.end]);
+                let slot = group_slot(p, p.names[g.start..g.end]);
                 p.name_slots[slot] = i;
             }
         }
-        let slot = group_slot(p,name);
+        let slot = group_slot(p, name);
         if p.name_slots[slot] != 0 { fail(p, "duplicate capture name"); return -1; }
         p.name_slots[slot] = p.groups.len;
         p.named += 1;
