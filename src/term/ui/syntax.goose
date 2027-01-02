@@ -1,6 +1,5 @@
-// Highlighting for the viewport when no parser is installed. Literals and
-// builtin names come from Helix's language queries. The lexer carries block
-// comments, string delimiters and bracket depth across visual boundaries.
+// The colors of text: those of the parsers, those from before an edit until
+// they are ready, and those of the lexer where no parser is installed.
 namespace tui;
 import std;
 import core.chars;
@@ -19,20 +18,7 @@ import core.syntax.tree_sitter;
 import tui.queries;
 import tui.buffer;
 import term.ui.formatter;
-
-struct Lexer {
-    id: i64,
-    name: const u8[:],
-    query: i64,
-    comment: const u8[:],
-    open: const u8[:],
-    close: const u8[:],
-    html: bool,
-    data: bool,
-    markdown: bool,
-    diff: bool,
-    rainbow: bool,
-}
+import term.ui.lexer;
 
 // A user-defined language without a parser is shown like plain text.
 fn has_colors(id: i64) -> bool { id == GOOSE_LANGUAGE || syntax::recognized(id) }
@@ -81,307 +67,6 @@ fn document_match(f: const Frame&, path: const u8[:], text: const u8[:],
         index = layers[index].parent;
     }
     -1
-}
-
-fn lexer(queries: captures::Index&, path: const u8[:], text: const u8[:],
-         selected: i64, rainbow: bool) -> Lexer {
-    let id = if selected == AUTO_LANGUAGE { syntax::detect(path, text) } else { selected };
-    let profile = syntax::language_name(id);
-    let goose = id == GOOSE_LANGUAGE || (id < 0 && ends_with(path, ".goose")) || profile == "goose";
-    let name: const u8[:] = if goose { "goose" } else { profile };
-    let html = name == "html" || name == "xml" || name == "vue" || name == "svelte";
-    let query = captures::compile(queries, name);
-    let comment: const u8[:] = if goose { "//" } else if id >= 0 { syntax::language(id).comment } else { "" };
-    let open: const u8[:] = if goose { "/*" } else if html { "<!--" }
-        else if id >= 0 { syntax::language(id).block_start } else { "" };
-    let close: const u8[:] = if goose { "*/" } else if html { "-->" }
-        else if id >= 0 { syntax::language(id).block_end } else { "" };
-    Lexer {
-        id: if goose && id < 0 { GOOSE_LANGUAGE } else { id }, name: name, query: query, comment: comment, open: open, close: close,
-        html: html, data: name == "json" || name == "jsonc" || name == "toml" ||
-            name == "yaml" || name == "css" || name == "scss" || name == "ini",
-        markdown: name == "markdown" || name == "markdown-rustdoc" || name == "quarto",
-        diff: name == "diff" || name == "git-rebase",
-        rainbow: rainbow
-    }
-}
-
-fn token_style(f: Frame&, start: i64, end: i64, scope: const u8[:]) {
-    if scope.len == 0 || end <= start || (protocol.uncolored && !starts_with(scope, "rainbow.")) { return; }
-    let style = get_style(f.theme, scope);
-    if style == (Style {}) { return; }
-    let n = f.syntax_spans.len;
-    if n > 0 && f.syntax_spans[n - 1].end == start && f.syntax_spans[n - 1].style == style {
-        f.syntax_spans[n - 1].end = end;
-    } else {
-        f.syntax_spans.push(Highlight { start: start, end: end, style: style, order: n });
-    }
-}
-
-fn plain_word(b: u8) -> bool { b == '_' || ascii::is_alnum(b) }
-
-fn identifier_end(text: const u8[:], start: i64, end: i64) -> i64 {
-    var p = start;
-    while p < end {
-        let c = text[p];
-        if plain_word(c) { p += 1; }
-        else if c >= 128 && hx::char_is_word(hx::char_at(text, p)) { p = hx::next_char(text, p); }
-        else { break; }
-    }
-    p
-}
-
-fn next_nonspace(text: const u8[:], start: i64, end: i64) -> i64 {
-    var p = start;
-    while p < end && (text[p] == ' ' || text[p] == '\t') { p += 1; }
-    p
-}
-
-fn ascii_upper(word: const u8[:]) -> bool {
-    if word.len == 0 || word[0] < 'A' || word[0] > 'Z' { return false; }
-    for c in word { if c >= 'a' && c <= 'z' { return false; } }
-    true
-}
-
-fn word_scope(index: const captures::Index&, lex: const Lexer&, state: LexicalState,
-              word: const u8[:], before: const u8[:], next: i64, prev: i64) -> const u8[:] {
-    if lex.html {
-        if state.in_tag {
-            if prev == '<' || prev == '/' { return "tag"; }
-            return "attribute";
-        }
-        return "";
-    }
-    if lex.data && (next == '=' || next == ':') { return "variable.other.member"; }
-    let literal = captures::scope(index, lex.query, word);
-    if literal.len != 0 { return literal; }
-    if lex.name == "sql" {
-        var lower: u8[..80] = "";
-        if word.len <= lower.cap {
-            lower.append(word);
-            to_lower(lower);
-            let name = captures::scope(index, lex.query, lower);
-            if name.len != 0 { return name; }
-        }
-    }
-    if word == "true" || word == "false" { return "constant.builtin.boolean"; }
-    if word == "null" || word == "nil" { return "constant.builtin"; }
-    if word == "self" || word == "this" { return "variable.builtin"; }
-    if before == "class" || before == "struct" || before == "type" ||
-       before == "enum" || before == "trait" || before == "interface" { return "type.definition"; }
-    if before == "import" || before == "use" || before == "namespace" ||
-       before == "package" || before == "mod" { return "namespace"; }
-    if prev == '@' { return "attribute"; }
-    if next == '!' && lex.name == "rust" { return "function.macro"; }
-    if next == '(' || before == "fn" || before == "def" || before == "func" || before == "function" {
-        if prev == '.' { return "function.method"; }
-        return "function";
-    }
-    if prev == '.' { return "variable.other.member"; }
-    if word.len > 1 && ascii_upper(word) { return "constant"; }
-    if word[0] >= 'A' && word[0] <= 'Z' { return "type"; }
-    if lex.name == "rust" || lex.name == "goose" {
-        if word == "bool" || word == "char" || word == "str" || word == "usize" || word == "isize" ||
-            ((word[0] == 'i' || word[0] == 'f' || word[0] == 'u') && word.len > 1 && ascii::is_digit(word[1])) {
-            return "type.builtin";
-        }
-    }
-    "variable"
-}
-
-fn number_end(text: const u8[:], start: i64, end: i64) -> i64, bool {
-    var p = start + 1;
-    var decimal = false;
-    while p < end {
-        let c = text[p];
-        if plain_word(c) {
-            if (c == 'e' || c == 'E') && p + 1 < end && (text[p+1] == '-' || text[p+1] == '+') {
-                p += 1;
-                decimal = true;
-            }
-        } else if c == '.' && !decimal && p + 1 < end && ascii::is_digit(text[p+1]) {
-            decimal = true;
-        } else { break; }
-        p += 1;
-    }
-    return p, decimal;
-}
-
-fn block_comment(text: const u8[:], p: i64&, end: i64, lex: const Lexer&, state: LexicalState&) {
-    let nested = (lex.name == "rust" || lex.name == "swift" || lex.name == "haskell") && lex.open.len > 0;
-    while p < end {
-        if starts_with(text[p..end], lex.close) {
-            state.comment_depth -= 1;
-            p += lex.close.len;
-            if state.comment_depth == 0 { return; }
-        } else if nested && starts_with(text[p..end], lex.open) {
-            p += lex.open.len;
-            state.comment_depth += 1;
-        } else { p += 1; }
-    }
-}
-
-fn quoted_string(f: Frame&, text: const u8[:], start: i64, p: i64&, end: i64,
-                 lex: const Lexer&, state: LexicalState&, visible: bool, show_from: i64) {
-    var part = start;
-    let quote = state.quote;
-    while p < end {
-        let c = text[p];
-        if c == '\\' && p + 1 < end {
-            if visible && p > show_from { token_style(f, part, p, "string"); }
-            let escape = p;
-            p = hx::next_char(text, p + 1);
-            if visible && p > show_from { token_style(f, escape, p, "constant.character.escape"); }
-            part = p;
-            continue;
-        }
-        if c == quote {
-            if !state.triple { p += 1; state.quote = 0; break; }
-            if p + 2 < end && text[p + 1] == quote && text[p + 2] == quote {
-                p += 3;
-                state.quote = 0;
-                state.triple = false;
-                break;
-            }
-        }
-        p += 1;
-    }
-    if !state.triple && quote != 96 && lex.name != "rust" && lex.name != "bash" { state.quote = 0; }
-    if visible && p > show_from {
-        let next = next_nonspace(text, p, end);
-        if lex.data && next < end && (text[next] == ':' || text[next] == '=') {
-            token_style(f, part, p, "variable.other.member");
-        } else if quote == '\'' && (lex.name == "rust" || lex.name == "goose" || lex.name == "c") {
-            token_style(f, part, p, "constant.character");
-        } else { token_style(f, part, p, "string"); }
-    }
-}
-
-fn markdown_line(f: Frame&, text: const u8[:], start: i64, end: i64, state: LexicalState&, visible: bool) {
-    let pos = next_nonspace(text, start, end);
-    let line = text[pos..end];
-    if starts_with(line, "~~~") || (line.len >= 3 && line[0] == 96 && line[1] == 96 && line[2] == 96) {
-        state.fenced = !state.fenced;
-        if visible { token_style(f, pos, end, "markup.raw.block"); }
-        return;
-    }
-    if !visible || line.len == 0 { return; }
-    if state.fenced { token_style(f, pos, end, "markup.raw.block"); return; }
-    if line[0] == '#' { token_style(f, pos, end, "markup.heading"); return; }
-    if line[0] == '>' { token_style(f, pos, end, "markup.quote"); return; }
-    if starts_with(line, "- ") || starts_with(line, "* ") || starts_with(line, "+ ") {
-        token_style(f, pos, pos+1, "markup.list.unnumbered");
-    }
-    var p = pos;
-    while p < end {
-        let c = text[p];
-        if c != 96 && c != '*' && c != '_' && c != '[' { p += 1; continue; }
-        let count = if c != '[' && p + 1 < end && text[p + 1] == c { 2 } else { 1 };
-        let marker = if c == '[' { "]" } else { text[p..p + count] };
-        let close = find(text[p + count..end], marker);
-        if close <= 0 { p += count; continue; }
-        let past = p + count + close + count;
-        let name: const u8[:] = if c == 96 { "markup.raw.inline" }
-            else if c == '[' { "markup.link.text" }
-            else if count == 2 { "markup.bold" } else { "markup.italic" };
-        token_style(f, p, past, name);
-        p = past;
-    }
-}
-
-fn lex_line(f: Frame&, text: const u8[:], start: i64, end: i64, lex: const Lexer&,
-            state: LexicalState&, visible: bool, show_from: i64 = 0) {
-    if lex.markdown { markdown_line(f, text, start, end, state, visible); return; }
-    if start >= end { return; }
-    if lex.diff {
-        if visible {
-            if text[start] == '+' { token_style(f, start, end, "diff.plus"); }
-            if text[start] == '-' { token_style(f, start, end, "diff.minus"); }
-            if text[start] == '@' { token_style(f, start, end, "diff.delta"); }
-        }
-        return;
-    }
-    var p = start;
-    var before_start = 0;
-    var before_end = 0;
-    var rainbow: u8[>..] = [];
-    while p < end {
-        let token = p;
-        let c = text[p];
-        if state.quote != 0 { quoted_string(f, text, p, p, end, lex, state, visible, show_from); continue; }
-        if c <= 32 { p += 1; continue; }
-        if state.comment_depth > 0 || (lex.open.len > 0 && lex.close.len > 0 && starts_with(text[p..end], lex.open)) {
-            if state.comment_depth == 0 { state.comment_depth = 1; p += lex.open.len; }
-            block_comment(text, p, end, lex, state);
-            if visible && p > show_from { token_style(f, token, p, "comment.block"); }
-            continue;
-        }
-        if lex.comment.len > 0 && starts_with(text[p..end], lex.comment) {
-            if visible { token_style(f, p, end, "comment.line"); }
-            return;
-        }
-        if c == '\'' && lex.name == "rust" && p + 1 < end && plain_word(text[p+1]) &&
-           (p + 2 >= end || text[p+2] != '\'') {
-            p = identifier_end(text, p + 1, end);
-            if visible && p > show_from { token_style(f, token, p, "label"); }
-            continue;
-        }
-        if (c == '"' || c == '\'' || c == 96) && (!lex.html || state.in_tag) {
-            state.quote = c;
-            state.triple = p + 2 < end && text[p + 1] == c && text[p + 2] == c &&
-                (lex.name == "python" || lex.name == "toml" || lex.name == "julia");
-            p += if state.triple { 3 } else { 1 };
-            quoted_string(f, text, token, p, end, lex, state, visible, show_from);
-            before_end = before_start;
-            continue;
-        }
-        if lex.html {
-            if c == '<' { state.in_tag = true; }
-            if c == '>' { state.in_tag = false; }
-        }
-        if ascii::is_digit(c) {
-            let stop, decimal = number_end(text, p, end);
-            p = stop;
-            if visible && p > show_from {
-                token_style(f, token, p, if decimal { "constant.numeric.float" } else { "constant.numeric.integer" });
-            }
-            before_end = before_start;
-            continue;
-        }
-        if plain_word(c) || (c >= 128 && hx::char_is_word(hx::char_at(text, p))) {
-            p = identifier_end(text, p, end);
-            let word = text[token..p];
-            if visible && p > show_from {
-                let after = next_nonspace(text, p, end);
-                let next: i64 = if after < end { text[after] } else { -1 };
-                let prev: i64 = if token > start { text[token - 1] } else { -1 };
-                let scope = word_scope(captures::words, lex, state, word, text[before_start..before_end], next, prev);
-                token_style(f, token, p, scope);
-            }
-            before_start = token;
-            before_end = p;
-            continue;
-        }
-        p = hx::next_char(text, p);
-        before_end = before_start;
-        let open = c == '(' || c == '[' || c == '{';
-        let close = c == ')' || c == ']' || c == '}';
-        if close { state.bracket_depth = max(0, state.bracket_depth - 1); }
-        if visible && p > show_from {
-            if (open || close) && lex.rainbow && f.theme.rainbow_length > 0 {
-                rainbow.clear();
-                format(rainbow, "rainbow.", state.bracket_depth % f.theme.rainbow_length);
-                token_style(f, token, p, rainbow);
-            } else {
-                let scope = captures::scope(captures::words, lex.query, text[token..p]);
-                if scope.len != 0 { token_style(f, token, p, scope); }
-                else if open || close { token_style(f, token, p, "punctuation.bracket"); }
-                else if c == ',' || c == '.' || c == ';' || c == ':' { token_style(f, token, p, "punctuation.delimiter"); }
-                else if c < 128 { token_style(f, token, p, "operator"); }
-            }
-        }
-        if open { state.bracket_depth += 1; }
-    }
 }
 
 // Keep temporary preview identities separate from real document
@@ -632,7 +317,7 @@ fn highlight_document(f: Frame&, path: const u8[:], text: const u8[:], first: i6
                       display_start: i64 = -1, remember: bool = true, pane: bool = false) {
     if !opts.syntax || first >= past || first >= text.len { return; }
     ensure_syntax_generation(f);
-    let lex = lexer(captures::words, path, text, opts.language, opts.rainbow_brackets);
+    let lex = lexer(path, text, opts.language, opts.rainbow_brackets);
     let show_from = max(first, display_start);
     if remember && cached_highlights(f.native_cache, opts.revision, lex.id, show_from, past,
                          opts.rainbow_brackets, f.syntax_spans) { return; }
@@ -700,7 +385,7 @@ fn highlight_rows(f: Frame&, path: const u8[:], text: const u8[:],
         return;
     }
     ensure_syntax_generation(f);
-    let lex = lexer(captures::words, path, text, opts.language, opts.rainbow_brackets);
+    let lex = lexer(path, text, opts.language, opts.rainbow_brackets);
     let save = f.inlays.len == 0 && !wraps(vp.width, opts) && opts.revision >= 0;
     let left = vp.left/1024*1024;
     if save && cached_highlights(f.native_cache, opts.revision, lex.id, first, past,
@@ -738,7 +423,7 @@ fn highlight_rows(f: Frame&, path: const u8[:], text: const u8[:],
 fn highlight_preview(f: Frame&, path: const u8[:], text: const u8[:],
                      rows: const VisualLine[:], opts: const Options&) {
     if !opts.syntax || rows.len == 0 { return; }
-    let lex = lexer(captures::words, path, text, opts.language, opts.rainbow_brackets);
+    let lex = lexer(path, text, opts.language, opts.rainbow_brackets);
     if !has_colors(lex.id) { return; }
     var state = LexicalState {};
     let start = rows[0].line_start;
