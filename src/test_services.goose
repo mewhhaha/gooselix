@@ -699,16 +699,14 @@ fn test_full_transport(arg: const u8[:]) {
     // Large notifications share immutable snapshots across providers.
     // The control-heavy JSON exceeds the entire 16 MiB test build's
     // stack reserve. Only one encoded packet should exist at a time.
-    var client = lsp::Client { initialized: true, sync_kind: 2, save_text: true, .. };
+    var client = lsp::Client { initialized: true, sync: lsp::TextSync.Incremental, save_text: true, .. };
     assert(lsp::did_open(client, wire, a, "rust", original, 1003));
     assert(lsp::did_save(client, wire, original));
     assert(rpc::shared_texts.len == 1 && rpc::shared_texts[0].refs == 2);
-    client.previous_missing = true;
-    client.previous_end = lsp::advance_position(lsp::Position {}, original, client.encoding);
     var giant: u8[>..] = [];
     giant.resize(3 * 1024 * 1024, 1);
     giant.append("🐈\n");
-    assert(lsp::did_change(client, wire, giant, 1004));
+    assert(lsp::did_change(client, wire, giant, 1004, 0, [lsp::single_change(original, giant)], original));
     assert(lsp::notify_open(client, wire, b, "rust", giant, 8));
     assert(rpc::shared_texts.len == 2 && rpc::shared_texts[1].refs == 2);
     lsp::notify_close(wire, svc_pool::bytes(client.uri));
@@ -2828,10 +2826,10 @@ fn test_client() {
     var strings: u8[>..] = [];
     let init, _ = json::parse("{\"capabilities\":{\"textDocumentSync\":{\"change\":2,\"save\":{\"includeText\":true}},\"hoverProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]}}}", doc, strings);
     assert(lsp::initialized(client, wire, init));
-    assert(client.sync_kind == 2 && client.save_text && svc_pool::bytes(client.triggers) == ".\x00");
+    assert(client.sync == lsp::TextSync.Incremental && client.save_text && svc_pool::bytes(client.triggers) == ".\x00");
     assert(lsp::supports(client, lsp::Method.Hover) && !lsp::supports(client, lsp::Method.Rename));
     assert(lsp::did_open(client, wire, "file:///test", "rust", "😀a\r\n", 1));
-    assert(lsp::did_change(client, wire, "😀b\r\n", 2));
+    assert(lsp::did_change(client, wire, "😀b\r\n", 2, 0, [diff::Change { 4, 5, 4, 5 }], "a"));
     assert(queued_contains(wire, "\"character\":2"));
     assert(queued_contains(wire, "\"text\":\"b\""));
     assert(lsp::did_save(client, wire, "😀b\r\n"));
@@ -4213,14 +4211,14 @@ fn test_word_context() {
         hx::apply_text(text, t);
         hx::apply_text(hx::live, t);
         svc::begin_transaction(false);
-        if svc::current_changes.len > 0 {
+        if svc::exact_changes().len > 0 {
             var old: u8[>..] = [];
             var fresh: u8[>..] = [];
             var edits: diff::Change[>..] = [];
             svc::edit_context(old, fresh, edits);
             word_index::update(old, fresh, edits);
         }
-        svc::refresh_snapshot(hx::live_text(), svc::current_changes, 0, true);
+        svc::refresh_snapshot(hx::live_text(), svc::exact_changes(), 0, true);
         if round % 10 == 9 {
             word_index::adjust(text, -1);
             assert(word_index::words.distinct == 0);
@@ -6327,7 +6325,6 @@ fn test_sessions(root: const u8[:]) {
     assert_reusable(rpc::request_pool);
     assert_reusable(rpc::input_pool);
     assert_reusable(rpc::output_pool);
-    assert_reusable(lsp::snapshot_pool);
     assert_reusable(rpc::text_pool);
     assert(rpc::shared_texts.len == 0);
     assert_reusable(svc::association_pool);
@@ -6618,7 +6615,8 @@ fn test_save_capabilities() {
     let sync = ["", "\"textDocumentSync\":null", "\"textDocumentSync\":0", "\"textDocumentSync\":1",
                 "\"textDocumentSync\":{}", "\"textDocumentSync\":{\"save\":true}",
                 "\"textDocumentSync\":{\"save\":false,\"change\":2}"];
-    let change = [0, 0, 0, 1, 0, 0, 2];
+    let none = lsp::TextSync.None;
+    let change = [none, none, none, lsp::TextSync.Full, none, none, lsp::TextSync.Incremental];
     let save = [false, false, true, true, false, true, false];
     for fields, i in sync {
         var client = lsp::Client {};
@@ -6630,14 +6628,14 @@ fn test_save_capabilities() {
         var bytes: u8[>..] = [];
         let root, _ = json::parse(caps, doc, bytes);
         assert(lsp::initialized(client, wire, root));
-        assert(client.sync_kind == change[i] && client.send_save == save[i] && !client.save_text);
+        assert(client.sync == change[i] && client.send_save == save[i] && !client.save_text);
         assert(lsp::did_open(client, wire, "file:///test", "rust", "old", 1));
-        assert(lsp::did_change(client, wire, "new", 2));
+        assert(lsp::did_change(client, wire, "new", 2, 0, [diff::Change { 0, 3, 0, 3 }], "old"));
         assert(lsp::did_save(client, wire, "new") == save[i]);
         for j in wire.packets.len {
             if rpc::streaming(rpc::packets(wire)[j]) { assert(rpc::fill_snapshot(wire, rpc::packets(wire)[j])); }
         }
-        assert(queued_contains(wire, "didChange") == (change[i] > 0));
+        assert(queued_contains(wire, "didChange") == (change[i] != lsp::TextSync.None));
         assert(queued_contains(wire, "didSave") == save[i]);
         wire.handle = 0;
         rpc::disconnect(wire);
@@ -6645,42 +6643,85 @@ fn test_save_capabilities() {
     }
 }
 
-fn test_incremental_snapshots() {
-    var client = lsp::Client { sync_kind: 2, .. };
-    var second = lsp::Client { sync_kind: 2, .. };
-    var original: u8[>..] = [];
-    original.resize(1024, 'x');
-    lsp::remember_snapshot(client, original);
-    lsp::remember_snapshot(second, "unchanged");
-    // Interleaved insertions, replacements and deletions can move an
-    // unchanged span and later bring the total byte offset back to zero.
-    for step in 160 {
+// What a server makes of the contentChanges of a notification.
+fn follow_changes(text: u8[>..]&, message: const u8[:], encoding: lsp::OffsetEncoding) {
+    var nodes: json::WireNode[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, err = json::parse(message, nodes, decoded);
+    assert(err.len == 0);
+    var item .= rpc::first(json::member(json::member(root, "params"), "contentChanges"));
+    while item {
+        let fresh = rpc::string(item, "text");
+        let range .= json::member(item, "range");
+        var starts: i64[>..] = [];
+        lsp::index_document(text, starts);
+        let doc = lsp::Document { text, starts, encoding };
+        let span = if range { lsp::lsp_range_to_range(doc, lsp::read_range(range)) } else { hx::range(0, text.len) };
         var next: u8[>..] = [];
-        var changes: diff::Change[>..] = [];
-        var p = 0;
-        for i in 7 {
-            let at = (i + 1) * original.len / 8;
-            let end = at + ((i + step * 3) % 7);
-            next.append(original[p..at]);
-            let a = next.len;
-            for k in (3 * i + step + 1) % 7 { next.push(('A' + (i + k + step) % 26) as u8); }
-            changes.push(diff::Change { at, end, a, next.len });
-            p = end;
-        }
-        next.append(original[p..]);
-        if step % 2 == 0 {
-            changes.push(diff::Change { original.len, original.len, next.len, next.len + 1 });
-            next.push('!');
-        }
-        assert(lsp::patch_previous(client, next, changes));
-        assert(svc_pool::view(lsp::snapshot_pool, client.previous) == next);
-        assert(svc_pool::view(lsp::snapshot_pool, second.previous) == "unchanged");
-        original.clear();
-        original.append(next);
+        next.append(text[..span.anchor]);
+        next.append(fresh);
+        next.append(text[span.head..]);
+        text.clear();
+        text.append(next);
+        item .= item.next;
     }
-    lsp::reset(client);
-    lsp::reset(second);
-    assert_reusable(lsp::snapshot_pool);
+}
+
+// The server has to end up with the same text, from the changes alone and
+// from the one range around them.
+fn test_incremental_changes() {
+    var random = rng { 7321 };
+    let parts = ["a", "βc", "\r\n", "\n", "👩‍💻", "x\ty", "\"", "\\"];
+    let fresh = ["", "", "q", "猫", "\r\n", "\n", "one\ntwo", "👋"];
+    for round in 400 {
+        var old: u8[>..] = [];
+        for _ in rand_int(random, 60) { old.append(parts[rand_int(random, parts.len)]); }
+        var text: u8[>..] = [];
+        var removed: u8[>..] = [];
+        var changes: diff::Change[>..] = [];
+        var at = 0;
+        for _ in 1+round % 5 {
+            var from = at+rand_int(random, old.len-at+1);
+            while !lsp::valid_boundary(old, from) { from++; }
+            var past = min(old.len, from+rand_int(random, 9));
+            while !lsp::valid_boundary(old, past) { past++; }
+            text.append(old[at..from]);
+            let a = text.len;
+            text.append(fresh[rand_int(random, fresh.len)]);
+            changes.push(diff::Change { from, past, a, text.len });
+            removed.append(old[from..past]);
+            at = past;
+        }
+        text.append(old[at..]);
+        let last = changes[changes.len-1].b;
+        var starts: i64[>..] = [];
+        lsp::index_document(text, starts);
+        for indexed in [false, true] {
+            let encoding = [lsp::OffsetEncoding.Utf8, lsp::OffsetEncoding.Utf16, lsp::OffsetEncoding.Utf32][round % 3];
+            // The text after the line of the last change may be missing.
+            let near = text[..hx::next_line(text, last)];
+            let rows = starts[..if indexed { starts.len } else { 0 }];
+            var body: u8[>..] = [];
+            body.append("{\"params\":{\"contentChanges\":[{");
+            assert(lsp::changeset_to_changes(body, near, encoding, changes, removed, rows));
+            body.append("}]}}");
+            var copy: u8[>..] = [];
+            copy.append(old);
+            follow_changes(copy, body, encoding);
+            assert(copy == text);
+
+            body.clear();
+            body.append("{\"params\":{\"contentChanges\":[{\"range\":");
+            lsp::write_range(body, lsp::replaced_range(near, encoding, changes, removed, rows));
+            body.append(",\"text\":");
+            rpc::write_string(body, near[changes[0].a..last]);
+            body.append("}]}}");
+            copy.clear();
+            copy.append(old);
+            follow_changes(copy, body, encoding);
+            assert(copy == text);
+        }
+    }
 }
 
 fn test_incremental_stream() {
@@ -6696,12 +6737,11 @@ fn test_incremental_stream() {
     lsp::index_document(text, starts);
     for explicit in [false, true] {
         var wire = rpc::Transport { handle: 1, .. };
-        var client = lsp::Client { initialized: true, sync_kind: 2, encoding: lsp::OffsetEncoding.Utf16, .. };
-        lsp::attach(client, "file:///test", before, 1);
-        let changes = [edit];
-        let edits = if explicit { changes[..] } else { changes[..0] };
-        assert(lsp::did_change(client, wire, text, 2, edits, starts, 2));
-        assert(svc_pool::view(lsp::snapshot_pool, client.previous) == text);
+        var client = lsp::Client { initialized: true, sync: lsp::TextSync.Incremental, encoding: lsp::OffsetEncoding.Utf16, .. };
+        lsp::attach(client, "file:///test", 1);
+        let change = if explicit { edit } else { lsp::single_change(before, text) };
+        let removed = before[change.start..change.end];
+        assert(lsp::did_change(client, wire, text, 2, 2, [change], removed, starts));
         let packet .= rpc::packets(wire)[0];
         assert(packet.text.len == body - prefix.len && rpc::streaming(packet));
         var payload: u8[>..] = [];
@@ -6741,14 +6781,15 @@ fn test_transactions() {
     assert(hx::live_text() == text);
     let before = svc::buffer.version;
     svc::begin_transaction(false);
-    svc::update_buffer("/source", hx::live_text(), "text", "/", false, svc::current_changes, -1, true);
-    svc::changed_to = svc::buffer.version;
+    svc::update_buffer("/source", hx::live_text(), "text", "/", false, svc::exact_changes(), -1, true);
+    svc::delta.to = svc::buffer.version;
     assert(svc::changes_since(before - 1).len == 0 && svc::changes_since(before).len == 4);
     for mode in [lsp::OffsetEncoding.Utf8, lsp::OffsetEncoding.Utf16, lsp::OffsetEncoding.Utf32] {
         let n = if mode == lsp::OffsetEncoding.Utf8 { 4 } else if mode == lsp::OffsetEncoding.Utf16 { 2 } else { 1 };
         var body: u8[>..] = [];
         body.append("[{");
-        assert(lsp::changeset_to_changes(body, old, text, mode, svc::changes_since(before), svc::snapshot_rows()));
+        let changes = svc::changes_since(before);
+        assert(lsp::changeset_to_changes(body, text, mode, changes, svc::delta.removed, svc::snapshot_rows()));
         body.append("}]");
         var nodes: json::WireNode[>..] = [];
         var bytes: u8[>..] = [];
@@ -6775,9 +6816,10 @@ fn test_transactions() {
     svc::record_change(tx);
     hx::apply_text(hx::live, tx);
     svc::begin_transaction(false);
-    assert(svc::current_changes.len == 0);
+    assert(svc::exact_changes().len == 0);
     var fallback: u8[>..] = [];
-    assert(lsp::incremental_change(fallback, "a\r\nb", "a\nb", lsp::OffsetEncoding.Utf16));
+    let change = lsp::single_change("a\r\nb", "a\nb");
+    assert(lsp::changeset_to_changes(fallback, "a\nb", lsp::OffsetEncoding.Utf16, [change], "\r\n"));
     assert(find(fallback, "\"end\":{\"line\":1,\"character\":0}") >= 0);
     assert(ends_with(fallback, "\"text\":\"\\n\""));
 }
@@ -7417,7 +7459,7 @@ fn main() {
     test_format_settings();
     test_save_capabilities();
     test_transactions();
-    test_incremental_snapshots();
+    test_incremental_changes();
     test_incremental_stream();
     print("Service tests passed");
 }

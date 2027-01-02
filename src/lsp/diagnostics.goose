@@ -305,9 +305,9 @@ fn move_annotations(file: const u8[:], old: const u8[:], t: const hx::Transactio
 
 fn map_steps(file: const u8[:]) -> bool {
     var mapped = false;
-    for step in edit_steps {
+    for step in steps.list {
         var t = hx::Transaction {};
-        for e in step_edits[step.first..step.past] { hx::change(t, e.start, e.end, step_data[e.a..e.b]); }
+        for e in steps.edits[step.first..step.past] { hx::change(t, e.start, e.end, steps.data[e.a..e.b]); }
         mapped = move_annotations(file, "", t, step.length);
     }
     mapped

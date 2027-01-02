@@ -27,6 +27,15 @@ fn valid_boundary(text: const u8[:], at: i64) -> bool {
     at >= 0 && at <= text.len && (at == text.len || (text[at] & 192) != 128) && !between_crlf(text, at)
 }
 
+fn single_change(old: const u8[:], text: const u8[:]) -> diff::Change {
+    let prefix, suffix = diff::equal_edges(old, text);
+    // Expand a shared edge if it splits a CRLF. LSP has no position between
+    // the two bytes of a single line ending.
+    let a = prefix - (if between_crlf(old, prefix) || between_crlf(text, prefix) { 1 } else { 0 });
+    let b = suffix - (if between_crlf(old, old.len - suffix) || between_crlf(text, text.len - suffix) { 1 } else { 0 });
+    diff::Change { a, old.len - b, a, text.len - b }
+}
+
 // A file of short or empty lines may fit in the text buffer while one
 // i64 per line would exceed the stack. Compact in place when that happens.
 // In the sampled representation entry zero is the negated line count,

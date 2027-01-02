@@ -113,10 +113,12 @@ fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd:
         map_document_diagnostics(file, stored(doc.text), text);
         let version = revision();
         documents[index].number = if number < 0 { version } else { number };
+        let change = lsp::single_change(stored(doc.text), text);
+        let removed = stored(doc.text)[change.start..change.end];
         for c in connections {
             if !associated(doc, c.client.id) || !c.client.initialized { continue; }
-            let _ = lsp::notify_change(c.client, c.wire, stored(doc.uri), stored(doc.text), text, documents[index].number,
-                                     [], [], version);
+            let _ = lsp::notify_change(c.client, c.wire, stored(doc.uri), text, documents[index].number, version,
+                                     [change], removed);
             schedule_pull(c.client, c.wire, index, 250, true);
             schedule_details(c.client, c.wire, index, 250);
         }
@@ -129,18 +131,8 @@ fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd:
 // The terminal calls this before it handles input. The same work after an
 // edit would need a copy of the old text.
 fn before_input() {
-    send_edits();
     if awaiting_completion() { let _ = hold_positions(); }
     if annotated(buffer.path) { let _ = snapshot_rows(); }
-}
-
-// Preserve the last incremental transaction before another one replaces
-// it. Full synchronization still coalesces rapid edits.
-fn send_edits() {
-    if current_changes.len == 0 { return; }
-    for c in connections {
-        if c.client.sync_kind == 2 { send_changes(c); }
-    }
 }
 
 // With LIVE, the text is the editor's own and TEXT is not used.
@@ -168,13 +160,10 @@ fn sync(file: const u8[:], given: const u8[:], language: const u8[:], cwd: const
         take_text(given, live);
         return;
     }
-    if !switched {
-        send_edits();
-        begin_transaction(false);
-    }
+    if !switched { begin_transaction(false); }
     // Usually the changes alone say enough.
-    let whole = switched || current_changes.len == 0 || snippet::running(active) ||
-                (annotated(buffer.path) && edit_steps.len == 0);
+    let whole = switched || exact_changes().len == 0 || snippet::running(active) ||
+                (annotated(buffer.path) && steps.list.len == 0);
     let text = if live && whole { hx::live_text() } else { given };
     var mapped = false;
     if switched {
@@ -190,13 +179,14 @@ fn sync(file: const u8[:], given: const u8[:], language: const u8[:], cwd: const
         let policy = policy_changed(index, trusted.files, trusted.servers);
         if policy { closed(file, true); } else { change_directory(index, cwd); }
     } else {
+        if exact_changes().len == 0 && incremental() { compare_texts(buffer.version, snapshot_text(), text); }
         if tracks_words(word_document()) { track_edit(word_document(), text); }
         if annotated(buffer.path) {
-            if edit_steps.len > 0 { mapped = map_steps(buffer.path); }
+            if steps.list.len > 0 { mapped = map_steps(buffer.path); }
             else {
                 // Only comparing the texts needs the old one.
-                let old = if current_changes.len > 0 { "" } else { snapshot_text() };
-                mapped = map_diagnostic_bytes(buffer.path, old, text, current_changes);
+                let old = if exact_changes().len > 0 { "" } else { snapshot_text() };
+                mapped = map_diagnostic_bytes(buffer.path, old, text, exact_changes());
             }
         }
     }
@@ -204,13 +194,13 @@ fn sync(file: const u8[:], given: const u8[:], language: const u8[:], cwd: const
     if !keep { cancel_completion(); }
     if !keep { discard_group(lsp::Method.Completion); }
     let rows = if mapped { lsp::indexed_lines(snapshot_rows()) } else { 0 };
-    update_buffer(file, text, language, cwd, switched, current_changes, editor_revision, live);
+    update_buffer(file, text, language, cwd, switched, exact_changes(), editor_revision, live);
     if mapped {
         let doc = lsp::Document { snapshot_text(), snapshot_rows(), lsp::OffsetEncoding.Utf8 };
-        place_diagnostics(file, doc, current_changes, rows);
+        place_diagnostics(file, doc, exact_changes(), rows);
     }
     if keep { continue_completion(); }
-    changed_to = buffer.version;
+    delta.to = buffer.version;
     if switched {
         if file.len > 0 {
             var user = toml::Tree {};
@@ -265,7 +255,11 @@ fn sync(file: const u8[:], given: const u8[:], language: const u8[:], cwd: const
             schedule_pull(c.client, c.wire, foreground, 250, true);
             schedule_details(c.client, c.wire, foreground, 250);
         }
-        if !switched && c.client.focused { event::schedule(c.client.changed, rpc::now(), 0); }
+        if switched || !c.client.focused { continue; }
+        // The text of this version is at hand only now. Whole ones wait for
+        // the end of a burst of edits.
+        if c.client.sync == lsp::TextSync.Incremental { send_changes(c); }
+        else { event::schedule(c.client.changed, rpc::now(), 0); }
     }
 }
 

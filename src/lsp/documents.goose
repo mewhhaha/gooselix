@@ -170,27 +170,28 @@ fn live_floor(at: i64) -> i64 {
 }
 
 fn edit_context(old: u8[>..]&, fresh: u8[>..]&, edits: diff::Change[>..]&) {
+    let changes = exact_changes();
     let size = hx::live.size;
     var at = 0;
     var i = 0;
-    while i < current_changes.len {
+    while i < changes.len {
         // Changes with little text between them share one copy of it.
         var last = i;
         var next = size;
-        while last+1 < current_changes.len {
-            next = current_changes[last+1].a;
-            if next-current_changes[last].b > WORD_GAP { break; }
+        while last+1 < changes.len {
+            next = changes[last+1].a;
+            if next-changes[last].b > WORD_GAP { break; }
             last++;
             next = size;
         }
-        let start = current_changes[i].a;
-        let end = current_changes[last].b;
+        let start = changes[i].a;
+        let end = changes[last].b;
         let first = if start-at <= WORD_GAP { at } else { max(at, context_start(start)) };
         let past = if next-end <= WORD_GAP { next } else { context_end(end, next) };
         let shift = fresh.len-first;
         hx::append_range(hx::live, first, past, fresh);
         at = first;
-        for h, k in current_changes[i..last+1] {
+        for h, k in changes[i..last+1] {
             old.append(fresh[at+shift..h.a+shift]);
             let from = old.len;
             old.append(removed_bytes(i+k));
@@ -204,7 +205,7 @@ fn edit_context(old: u8[>..]&, fresh: u8[>..]&, edits: diff::Change[>..]&) {
 }
 
 fn track_edit(index: i64, text: const u8[:]) {
-    if current_changes.len == 0 { track_words(index, snapshot_text(), text); return; }
+    if exact_changes().len == 0 { track_words(index, snapshot_text(), text); return; }
     var old: u8[>..] = [];
     var fresh: u8[>..] = [];
     var edits: diff::Change[>..] = [];

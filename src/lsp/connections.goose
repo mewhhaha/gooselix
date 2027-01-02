@@ -322,16 +322,23 @@ fn document_provider(index: i64, method: lsp::Method) -> i64 {
 }
 
 fn send_changes(c: Connection) {
-    if foreground >= 0 && c.client.focused && c.client.initialized && svc_pool::bytes(c.client.uri) == buffer.uri && c.client.version != buffer.version {
-        let edits = changes_since(c.client.version);
-        let _ = lsp::did_change(c.client, c.wire, snapshot_text(), documents[foreground].number, edits,
-                                snapshot_rows(), buffer.version);
+    if foreground < 0 || !c.client.focused || !c.client.initialized || c.client.version == buffer.version ||
+       svc_pool::bytes(c.client.uri) != buffer.uri { return; }
+    let number = documents[foreground].number;
+    let changes = changes_since(c.client.version);
+    if c.client.sync == lsp::TextSync.Incremental && changes.len > 0 {
+        let text = snapshot_through(changes[changes.len-1].b);
+        let _ = lsp::did_change(c.client, c.wire, text, number, buffer.version, changes, delta.removed, snapshot_rows());
+        return;
     }
+    // This also goes to a server that missed an edit before the last one.
+    let text = if c.client.sync == lsp::TextSync.None { "" } else { snapshot_text() };
+    let _ = lsp::did_change(c.client, c.wire, text, number, buffer.version);
 }
 
 fn incremental() -> bool {
     for c in connections {
-        if c.client.focused && c.client.initialized && c.client.sync_kind == 2 { return true; }
+        if c.client.focused && c.client.initialized && c.client.sync == lsp::TextSync.Incremental { return true; }
     }
     false
 }
@@ -581,6 +588,10 @@ fn launch_document(index: i64, user: const toml::Tree&) {
 // Make the running servers of a document that gains the focus serve it.
 fn focus_providers(index: i64) {
     let doc = documents[index];
+    if doc.version != buffer.version {
+        compare_texts(doc.version, stored(doc.text), snapshot_text());
+        delta.to = buffer.version;
+    }
     for c in connections {
         let slot = pull_slot(index, c.client.id);
         if slot < 0 { continue; }
@@ -589,7 +600,7 @@ fn focus_providers(index: i64) {
         c.client.priority = link.priority;
         c.client.focused = true;
         if !c.client.initialized { continue; }
-        lsp::attach(c.client, stored(doc.uri), stored(doc.text), doc.version);
+        lsp::attach(c.client, stored(doc.uri), doc.version);
         send_changes(c);
     }
     prioritize_providers();
