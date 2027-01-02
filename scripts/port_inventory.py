@@ -152,9 +152,9 @@ ADDITIONAL = {
     "core/fuzzy": "core/fuzzy_normalize",
     "core/indent": "core/indent/query",
     "core/search": "core/search/compiler core/search/literal core/search/automaton core/search/matcher core/search/workspace",
-    "core/syntax": "core/syntax/tree_sitter core/syntax/layers core/syntax/cursor",
+    "core/syntax": "core/syntax/tree_sitter core/syntax/layers",
     "loader/grammar": "loader/grammar_build loader/grammar_inputs @tests/grammars.py",
-    "lsp_types/semantic_tokens": "lsp_types/schema/semantic_tokens lsp_types/codec @tests/lsp_types.py",
+    "lsp_types/semantic_tokens": "lsp_types/schema lsp_types/codec @tests/lsp_types.py",
     "lsp/client": "lsp/connections lsp/requests lsp/buffer @tests/services/transactions.py",
     "lsp_types/window": "lsp/requests term/application/handlers @tests/lsp_client_requests.py",
     "dap/lib": "dap/progress @tests/dap_progress.py",
@@ -175,17 +175,17 @@ ADDITIONAL = {
     "view/editor": "view/sync view/jump view/writes stdx/write_job",
 }
 GENERATED = {
-    "core/syntax/config": "@scripts/port_tables.py",
-    "term/keymap/default": "@scripts/port_tables.py",
-    "lsp_types/request": "@tests/services/generate.py",
-    "lsp_types/notification": "@tests/services/generate.py",
-    "lsp_types/error_codes": "@tests/services/generate.py",
+    "core/syntax/config": "core/syntax/config @scripts/port_tables.py",
+    "term/keymap/default": "term/keymap/default @scripts/port_tables.py",
+    "lsp_types/request": "lsp_types/request @tests/services/generate.py",
+    "lsp_types/notification": "lsp_types/notification @tests/services/generate.py",
+    "lsp_types/error_codes": "lsp_types/error_codes @tests/services/generate.py",
 }
 for name in (
     "call_hierarchy code_lens folding_range inline_completion inline_value linked_editing "
     "lsif moniker selection_range trace type_hierarchy"
 ).split():
-    GENERATED["lsp_types/" + name] = "lsp_types/codec @scripts/port_protocol.py"
+    GENERATED["lsp_types/" + name] = "lsp_types/schema lsp_types/codec @scripts/port_protocol.py"
 BUILD = {
     "helix-loader/build": "main term/health",
     "helix-term/build": "loader/grammar_build @Makefile",
@@ -215,7 +215,7 @@ def destination(source):
     if key in MOVED:
         return "Adapted", MOVED[key]
     if key in GENERATED:
-        return "Generated", key + " " + GENERATED[key]
+        return "Generated", GENERATED[key]
     if key in ADDITIONAL:
         return "Split", key + " " + ADDITIONAL[key]
     return "Same path", key
