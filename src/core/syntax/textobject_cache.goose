@@ -1,242 +1,250 @@
-// Port of helix-core/src/syntax/textobject_cache.rs. A revision retains
-// up to four capture indexes and 8 MiB of extents. Ties use query order.
+// The text objects of the document that commands work on. The parser answers
+// for a part of a syntax layer at a time, so that a command in a large document
+// costs what is near the cursor. Cached parts hold up to 8 MiB.
 namespace hx;
+
 import std;
-import core.syntax.layer_range;
-import core.line_ending;
 import core.selection;
+import core.syntax.layer_map;
 import core.syntax.layers;
 import core.syntax.predicates;
+import core.syntax.query;
+import core.syntax.query_result;
 import core.syntax.transport;
-import core.syntax.tree_sitter;
 
-const OBJECT_CACHE_ENTRIES = 4;
-const OBJECT_CACHE_RANGES = 8*1024*1024/32;
-struct CaptureRange {
-    start: i64,
-    end: i64,
-    order: i64,
-    prefix: i64 = 0,
-}
-struct ObjectKey {
-    layer: i64,
-    ch: i64,
-    mode: i64,
-}
-struct ObjectEntry {
-    key: ObjectKey,
-    first: i64,
-    past: i64,
-    touched: i64,
-}
+// The first part that is searched around a cursor. Each further one doubles.
+const OBJECT_WINDOW = 16384;
+const MAX_OBJECT_RANGES = 262144;
+const OBJECT_INDEXES = 64;
 
-// An immutable syntax layer has one textobject query. Keep its extents
-// together so changing from a movement to a selection, or asking about
-// a different object, does not traverse the same tree again. The four
-// position indexes still take precedence in the shared 8 MiB budget.
-struct ObjectExtent { start: i64 = 0, end: i64 = 0 }
-struct ObjectCapture {
-    ch: i64, rank: i64,
-    first: i64 = 0, past: i64 = 0,
-    group: i64 = -1,
-}
+// Inside and around the position, or the closest after and before it.
+enum Pick { Inside, Around, Next, Previous }
+
+struct Window { layer: i64, first: i64, past: i64 }
+
+// All ranges of one capture name in a window. `rank` is the last part of the
+// name: movements prefer .movement, then .around, then .inside.
+struct ObjectCapture { ch: i64, rank: i64, first: i64 = 0, past: i64 = 0, group: i64 = -1 }
+
+// What the parser returned last, for all objects.
 root struct ObjectQuery {
-    layer: i64 = -1,
+    window: Window = Window { layer: -1, first: 0, past: 0 },
     captures: ObjectCapture[>..] = [],
-    extents: ObjectExtent[>..] = [],
+    extents: Range[>..] = [],
+}
+
+// The ranges of one object in a window, sorted for one kind of lookup.
+struct ObjectIndex { window: Window, ch: i64, pick: Pick, first: i64 = 0, past: i64 = 0, used: i64 = 0 }
+// Order is the place in the query results, which decides between ranges of the
+// same length. Reach is the largest end up to here.
+struct CaptureRange { start: i64, end: i64, order: i64, reach: i64 = 0 }
+
+root struct ObjectCache {
+    serial: i64 = -1,       // of the layer map
+    clock: i64 = 0,
+    indexes: ObjectIndex[>..] = [],
+    ranges: CaptureRange[>..] = [],
 }
 var object_query = ObjectQuery {};
+var object_cache = ObjectCache {};
 
-fn clear_object_query(q: ObjectQuery&) {
-    q.layer = -1;
-    q.captures.clear();
-    q.extents.clear();
-}
-
-fn fit_object_query(q: ObjectQuery&, indexed: i64) {
-    // Each extent stores two byte positions, half the size of an
-    // indexed range with capture order and prefix maximum.
-    if q.extents.len > 2*(OBJECT_CACHE_RANGES-indexed) { clear_object_query(q); }
-}
-
-var object_revision = -1;
-var object_epoch = -1;
-var object_size = 0;
-var object_clock = 0;
-var object_serial = 0;
-var object_generation = -1;
-var object_language: i64 = -1;
-var object_layers: ts::Layer[>..] = [];
-var object_spans: ts::Span[>..] = [];
-var object_entries: ObjectEntry[>..] = [];
-var object_ranges: CaptureRange[>..] = [];
-
-fn index_capture_ranges(hits: const Range[:], reverse: bool, out: CaptureRange[>..]&) {
-    for h,i in hits { out.push(CaptureRange { start:lo(h),end:hi(h),order:i, .. }); }
-    if reverse {
-        sort(out) { a,b => a.end < b.end || (a.end == b.end && a.start > b.start) };
+fn index_ranges(hits: const Range[:], pick: Pick, out: CaptureRange[>..]&) {
+    for h, i in hits { out.push(CaptureRange { start: lo(h), end: hi(h), order: i, .. }); }
+    if pick == Pick.Previous {
+        sort(out) { a, b => a.end < b.end || (a.end == b.end && a.start > b.start) };
         return;
     }
-    sort(out) { a,b => a.start < b.start || (a.start == b.start && a.order < b.order) };
-    var end = 0;
+    sort(out) { a, b => a.start < b.start || (a.start == b.start && a.order < b.order) };
+    var reach = 0;
     for &item in out {
-        end = max(end,item.end);
-        item.prefix = end;
+        reach = max(reach, item.end);
+        item.reach = reach;
     }
 }
 
-fn capture_for_pos(ranges: const CaptureRange[:], pos: i64, mode: i64) -> Range {
-    var a = 0;
-    var b = ranges.len;
-    while a < b {
-        let mid = a + (b-a)/2;
-        let before = if mode == -2 { ranges[mid].end < pos } else { ranges[mid].start <= pos };
-        if before { a = mid+1; } else { b = mid; }
+fn pick_range(ranges: const CaptureRange[:], pos: i64, pick: Pick) -> Range, bool {
+    match pick {
+        Previous => {
+            let n = lower_bound(ranges) { it.end < pos };
+            if n == 0 { return point(0), false; }
+            return range(ranges[n-1].start, ranges[n-1].end), true;
+        },
+        Next => {
+            var i = lower_bound(ranges) { it.start <= pos };
+            if i == ranges.len { return point(0), false; }
+            let start = ranges[i].start;
+            var end = ranges[i].end;
+            while i < ranges.len && ranges[i].start == start { end = max(end, ranges[i].end); i += 1; }
+            return range(start, end), true;
+        },
+        _ => {
+            var best = -1;
+            var i = lower_bound(ranges) { it.start <= pos };
+            while i > 0 && ranges[i-1].reach > pos {
+                i -= 1;
+                let h = ranges[i];
+                if h.end <= pos { continue; }
+                if best < 0 { best = i; continue; }
+                let old = ranges[best];
+                let len = h.end-h.start;
+                if len < old.end-old.start || (len == old.end-old.start && h.order < old.order) { best = i; }
+            }
+            if best < 0 { return point(0), false; }
+            return range(ranges[best].start, ranges[best].end), true;
+        },
     }
-    if mode == -2 {
-        if a == 0 { return point(-1); }
-        return range(ranges[a-1].start,ranges[a-1].end);
-    }
-    if mode == -1 {
-        if a == ranges.len { return point(-1); }
-        let start = ranges[a].start;
-        var end = ranges[a].end;
-        while a < ranges.len && ranges[a].start == start {
-            end = max(end,ranges[a].end);
-            a += 1;
+}
+
+// A known injection can own this position without having a query for text
+// objects. The language around it must not supply one.
+fn object_at(text: const u8[:], pos: i64, ch: i64, pick: Pick) -> Range, bool {
+    let id = layer_at(text, pos, pos);
+    if id < 0 { return point(0), false; }
+    let layer = layer_map.layers[id];
+    var at = if pick == Pick.Previous { pos-1 } else { pos };
+    var size = OBJECT_WINDOW;
+    loop {
+        at = max(layer.start, min(at, layer.end-1));
+        let index = object_index(text, id, at, size, ch, pick);
+        let w = index.window;
+        let range, found = pick_range(object_cache.ranges[index.first..index.past], pos, pick);
+        // What begins after a window or ends before it can be farther away
+        // than another range that is not known yet.
+        match pick {
+            Next => {
+                if w.past == layer.end || (found && range.anchor < w.past) { return range, found; }
+                at = w.past;
+            },
+            Previous => {
+                if w.first == layer.start || (found && range.head > w.first) { return range, found; }
+                at = w.first-1;
+            },
+            _ => { return range, found; },
         }
-        return range(start,end);
-    }
-    var best = -1;
-    while a > 0 {
-        a -= 1;
-        let h = ranges[a];
-        if h.prefix <= pos { break; }
-        if h.end <= pos { continue; }
-        if best < 0 { best = a; continue; }
-        let old = ranges[best];
-        let len = h.end-h.start;
-        if len < old.end-old.start || (len == old.end-old.start && h.order < old.order) { best = a; }
-    }
-    if best < 0 { return point(-1); }
-    return range(ranges[best].start,ranges[best].end);
-}
-
-fn prepare_object_cache(text: const u8[:], revision: i64) {
-    if revision >= 0 && object_revision == revision && object_size == text.len &&
-       object_epoch == line_epoch && object_language == ts::active &&
-       object_generation == ts::generation { return; }
-    clear_object_query(object_query);
-    object_entries.clear();
-    object_ranges.clear();
-    object_layers.clear();
-    object_spans.clear();
-    object_clock = 0;
-    object_serial += 1;
-    object_generation = ts::generation;
-    object_revision = revision;
-    object_epoch = line_epoch;
-    object_size = text.len;
-    object_language = ts::active;
-    if ts::active >= 0 {
-        let _ = ts::layers(ts::active,text,0,text.len,revision,object_layers,object_spans,true);
+        size *= 2;
     }
 }
 
-fn in_object_span(layer: ts::Layer, pos: i64) -> bool {
-    layer_contains(layer,object_spans,pos)
-}
-
-fn layer_for_object_range(start: i64, end: i64) -> i64 {
-    layer_for_range(object_layers,object_spans,start,end)
-}
-
-fn layer_at_object(pos: i64) -> i64 { layer_for_object_range(pos,pos) }
-
-fn cached_object(key: ObjectKey, pos: i64) -> Range, bool {
-    for &entry in object_entries {
-        if entry.key == key {
-            object_clock += 1;
-            entry.touched = object_clock;
-            return capture_for_pos(object_ranges[entry.first..entry.past],pos,key.mode),true;
-        }
+fn object_index(text: const u8[:], id: i64, at: i64, size: i64, ch: i64, pick: Pick) -> ObjectIndex {
+    let c .= object_cache;
+    if c.serial != layer_map.serial { clear_objects(); }
+    c.clock += 1;
+    for &entry in c.indexes {
+        if entry.ch == ch && entry.pick == pick && in_window(entry.window, id, at) { entry.used = c.clock; return entry; }
     }
-    return point(-1),false;
-}
-
-fn evict_object() {
-    var idx = 0;
-    for entry,i in object_entries {
-        if entry.touched < object_entries[idx].touched { idx = i; }
-    }
-    let item = object_entries[idx];
-    let len = item.past-item.first;
-    object_ranges[item.first..object_ranges.len-len].move_from(object_ranges[item.past..]);
-    object_ranges.pop_n(len);
-    object_entries[idx..object_entries.len-1].move_from(object_entries[idx+1..]);
-    object_entries.pop_n(1);
-    for &entry in object_entries {
-        if entry.first >= item.past { entry.first -= len; entry.past -= len; }
-    }
-}
-
-fn record_object(key: ObjectKey, hits: const Range[:], pos: i64) -> Range {
+    if !in_window(object_query.window, id, at) { query_objects(text, id, at, size); }
+    var hits: Range[>..] = [];
+    select_objects(ch, pick, hits);
     var sorted: CaptureRange[>..] = [];
-    index_capture_ranges(hits,key.mode == -2,sorted);
-    let result = capture_for_pos(sorted,pos,key.mode);
-    if sorted.len <= OBJECT_CACHE_RANGES {
-        while object_entries.len >= OBJECT_CACHE_ENTRIES || object_ranges.len+sorted.len > OBJECT_CACHE_RANGES {
-            evict_object();
-        }
-        object_clock += 1;
-        object_entries.push(ObjectEntry { key:key,first:object_ranges.len,
-                            past:object_ranges.len+sorted.len,touched:object_clock });
-        object_ranges.append(sorted);
-        fit_object_query(object_query,object_ranges.len);
+    index_ranges(hits, pick, sorted);
+    keep_index(ObjectIndex { window: object_query.window, ch: ch, pick: pick, .. }, sorted)
+}
+
+fn keep_index(index: ObjectIndex, sorted: const CaptureRange[:]) -> ObjectIndex {
+    let c .= object_cache;
+    while c.indexes.len > 0 && (c.indexes.len >= OBJECT_INDEXES || c.ranges.len+sorted.len > MAX_OBJECT_RANGES) {
+        evict_object();
     }
-    return result;
+    var entry = index;
+    entry.first = c.ranges.len;
+    entry.past = c.ranges.len+sorted.len;
+    entry.used = c.clock;
+    c.indexes.push(entry);
+    c.ranges.append(sorted);
+    if object_query.extents.len > MAX_OBJECT_RANGES { forget_query(); }
+    entry
+}
+
+fn in_window(w: Window, layer: i64, at: i64) -> bool { w.layer == layer && w.first <= at && at < w.past }
+
+fn clear_objects() {
+    object_cache.serial = layer_map.serial;
+    object_cache.indexes.clear();
+    object_cache.ranges.clear();
+    forget_query();
+}
+
+fn forget_query() {
+    object_query.window.layer = -1;
+    object_query.captures.clear();
+    object_query.extents.clear();
+}
+
+// Drop the index that was not used for the longest time.
+fn evict_object() {
+    let c .= object_cache;
+    var oldest = 0;
+    for entry, i in c.indexes { if entry.used < c.indexes[oldest].used { oldest = i; } }
+    let old = c.indexes[oldest];
+    let len = old.past-old.first;
+    c.ranges[old.first..c.ranges.len-len].move_from(c.ranges[old.past..]);
+    c.ranges.pop_n(len);
+    c.indexes[oldest..c.indexes.len-1].move_from(c.indexes[oldest+1..]);
+    c.indexes.pop_n(1);
+    for &entry in c.indexes { if entry.first >= old.past { entry.first -= len; entry.past -= len; } }
 }
 
 fn object_name(ch: i64) -> const u8[:] {
-    if ch == 'f' { return "function"; }
-    if ch == 't' { return "class"; }
-    if ch == 'a' { return "parameter"; }
-    if ch == 'T' { return "test"; }
-    if ch == 'c' { return "comment"; }
-    if ch == 'x' { return "xml-element"; }
-    if ch == 'e' { return "entry"; }
-    return "";
+    match ch {
+        'f' => "function",
+        't' => "class",
+        'a' => "parameter",
+        'T' => "test",
+        'c' => "comment",
+        'x' => "xml-element",
+        'e' => "entry",
+        _ => "",
+    }
 }
 
-fn capture_rank(suffix: const u8[:]) -> i64 {
-    if suffix == "movement" { return 2; }
-    if suffix == "around" { return 1; }
-    if suffix == "inside" { return 0; }
-    -1
+fn capture_rank(suffix: const u8[:]) -> i64, bool {
+    if suffix == "movement" { return 2, true; }
+    if suffix == "around" { return 1, true; }
+    if suffix == "inside" { return 0, true; }
+    return 0, false;
 }
 
-fn load_object_query(q: ObjectQuery&, layer: i64, base: i64, names: const u8[:][:],
-                     raw: const ts::RawCapture[:], groups: const ts::Group[:]) {
-    clear_object_query(q);
-    q.layer = layer;
+// Ask the parser for all objects that touch a part of a layer.
+fn query_objects(text: const u8[:], id: i64, at: i64, size: i64) {
+    let layer = layer_map.layers[id];
+    let first = layer.start+(at-layer.start)/size*size;
+    forget_query();
+    object_query.window = Window { layer: id, first: first, past: min(layer.end, first+size) };
+    let source = ts::layer_source(layer, layer_map.spans, text, layer_map.revision);
+    let ask = ts::Ask.Captures { kind: ts::Kind.Textobjects, first: first-layer.start,
+                                 past: object_query.window.past-layer.start };
+    var names: const u8[:][>..] = [];
+    var patterns: ts::Pattern[>..] = [];
+    var raw: ts::RawCapture[>..] = [];
+    var groups: ts::Group[>..] = [];
+    var order: i64[>..] = [];
+    if !ts::request(source, ask) ||
+       !ts::matches(source.text, names, patterns, raw, groups, order, ts::Kind.Textobjects, layer.start) {
+        // The language has no objects.
+        object_query.window = Window { layer: id, first: layer.start, past: layer.end };
+        return;
+    }
+    load_objects(names, layer.start, raw, groups);
+}
+
+fn load_objects(names: const u8[:][:], base: i64, raw: const ts::RawCapture[:], groups: const ts::Group[:]) {
+    let q .= object_query;
     var ids: i64[>..] = [];
     for value in names {
-        let name,suffix,ok = split_once(value,'.');
-        let rank = if ok { capture_rank(suffix) } else { -1 };
-        var id = -1;
-        if rank >= 0 {
-            for ch in "ftacTex" {
-                if object_name(ch) != name { continue; }
-                id = q.captures.len;
+        ids.push(-1);
+        let name, suffix, _ = split_once(value, '.');
+        let rank, known = capture_rank(suffix);
+        guard known else { continue; }
+        for ch in "ftacTex" {
+            if object_name(ch) == name {
+                ids[ids.len-1] = q.captures.len;
                 q.captures.push(ObjectCapture { ch: ch, rank: rank, .. });
-                break;
             }
         }
-        ids.push(id);
     }
     // A match may capture the same name more than once, interleaved
     // with other captures. Count each name once per retained match.
-    for g,i in groups {
+    for g, i in groups {
         if !g.keep { continue; }
         for c in raw[g.first..g.past] {
             let id = ids[c.id];
@@ -253,8 +261,8 @@ fn load_object_query(q: ObjectQuery&, layer: i64, base: i64, names: const u8[:][
         entry.group = -1;
         count += size;
     }
-    q.extents.resize(count,ObjectExtent {});
-    for g,i in groups {
+    q.extents.resize(count, point(0));
+    for g, i in groups {
         if !g.keep { continue; }
         for c in raw[g.first..g.past] {
             let id = ids[c.id];
@@ -262,46 +270,24 @@ fn load_object_query(q: ObjectQuery&, layer: i64, base: i64, names: const u8[:][
             let entry .= q.captures[id];
             if entry.group != i {
                 entry.group = i;
-                q.extents[entry.past].start = base+c.start;
+                q.extents[entry.past].anchor = base+c.start;
                 entry.past += 1;
             }
-            q.extents[entry.past-1].end = base+c.end;
+            q.extents[entry.past-1].head = base+c.end;
         }
     }
 }
 
 // Movement uses the first capture *declared* in the grammar, even when
 // the current document happens to contain no matches of that type.
-fn select_objects(q: const ObjectQuery&, key: ObjectKey, hits: Range[>..]&) {
+fn select_objects(ch: i64, pick: Pick, hits: Range[>..]&) {
+    let wanted = match pick { Inside => 0, Around => 1, _ => -1 };
     var selected = -1;
-    for entry,i in q.captures {
-        if entry.ch != key.ch || (key.mode >= 0 && entry.rank != key.mode) { continue; }
-        if selected < 0 || entry.rank > q.captures[selected].rank { selected = i; }
+    for entry, i in object_query.captures {
+        if entry.ch != ch || (wanted >= 0 && entry.rank != wanted) { continue; }
+        if selected < 0 || entry.rank > object_query.captures[selected].rank { selected = i; }
     }
     if selected < 0 { return; }
-    let entry = q.captures[selected];
-    for h in q.extents[entry.first..entry.past] { hits.push(range(h.start,h.end)); }
-}
-
-fn layer_objects(text: const u8[:], key: ObjectKey, hits: Range[>..]&) -> bool {
-    if key.layer < 0 { return false; }
-    if object_query.layer == key.layer {
-        select_objects(object_query,key,hits);
-        return true;
-    }
-    let layer = object_layers[key.layer];
-    let source = text[layer.start..layer.end];
-    if !ts::request_ranges(layer.language,source,"textobjects",0,source.len,
-                           if layer.parent < 0 { object_revision } else { -1 },
-                           ts::layer_ranges(layer,object_spans),layer.start,layer.id,-1,layer.parent >= 0) { return false; }
-    var names: const u8[:][>..] = [];
-    var patterns: ts::Pattern[>..] = [];
-    var raw: ts::RawCapture[>..] = [];
-    var groups: ts::Group[>..] = [];
-    var order: i64[>..] = [];
-    if !ts::matches(source,names,patterns,raw,groups,order,"textobjects",layer.start) { return false; }
-    load_object_query(object_query,key.layer,layer.start,names,raw,groups);
-    select_objects(object_query,key,hits);
-    fit_object_query(object_query,object_ranges.len);
-    return true;
+    let entry = object_query.captures[selected];
+    hits.append(object_query.extents[entry.first..entry.past]);
 }

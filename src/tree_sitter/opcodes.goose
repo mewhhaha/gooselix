@@ -416,7 +416,7 @@ const LEXER_LOG = 48;
 const NATIVE_COUNT = 49;
 
 // Class bits as glibc returns them, in the order of the names above.
-let CLASS_BITS: i64[12] = [8,1024,1,2,2048,32768,512,16384,4,8192,256,4096];
+let CLASS_BITS: i64[12] = [8, 1024, 1, 2, 2048, 32768, 512, 16384, 4, 8192, 256, 4096];
 
 let CLASSES: u16[128] = character_classes();
 
@@ -433,7 +433,7 @@ fn character_classes() -> u16[128] {
                     digit || (i|32 >= 'a' && i|32 <= 'f' && letter)];
         for set, k in bits { if set { table[i] |= CLASS_BITS[k] as! u16; } }
     }
-    return table;
+    table
 }
 
 // All classes of a character.
@@ -467,7 +467,7 @@ fn shape(op: i64) -> i64 { SHAPES[op & 255] }
 fn all_shapes() -> u32[256] {
     var shapes: u32[256] = [0; 256];
     for op in 256 { shapes[op] = shape_of(op) as u32; }
-    return shapes;
+    shapes
 }
 
 // What a loop that a BATCH runs may consist of.

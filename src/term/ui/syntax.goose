@@ -8,12 +8,12 @@ import core.graphemes;
 import core.line_ending;
 import core.match_brackets;
 import core.object;
-import core.structure;
+import tree_sitter.motions;
 import core.syntax.recognized;
 import core.syntax;
 import core.syntax.highlighter;
 import core.syntax.layers;
-import core.syntax.layer_range;
+import core.syntax.layer_map;
 import core.syntax.transport;
 import core.syntax.tree_sitter;
 import tui.queries;
@@ -66,15 +66,17 @@ fn document_match(f: const Frame&, path: const u8[:], text: const u8[:],
     defer { ts::impatient(); }
     if !ts::available(language) ||
        !ts::layers(language,text,at,hx::next_char(text,at),opts.revision,layers,spans) { return -1; }
-    var index = hx::layer_for_range(layers,spans,at,at);
-    var raw: ts::Node[>..] = [];
-    var nodes: hx::SyntaxNode[>..] = [];
+    var index = 0;
+    for layer, i in layers { if layer.parent == index && hx::layer_contains(layer, spans, at) { index = i; } }
     while index >= 0 {
-        raw.clear();
-        nodes.clear();
-        if ts::layer_branch(layers[index],spans,text,raw,at,opts.revision) &&
-           hx::native_tree(text,raw,nodes) {
-            return hx::matching_in_tree(text,nodes,at,false);
+        let origin = layers[index].start;
+        var question: u8[>..] = [];
+        for n in tsworker::encode(tsworker::Question { motion: tsworker::Motion.Bracket, .. }) { ts::put_u32(question, n); }
+        for _ in 2 { ts::put_u32(question, at-origin); }
+        let source = ts::layer_source(layers[index], spans, text, opts.revision);
+        if ts::request(source, ts::Ask.Motions, question) {
+            var r = ts::Read {};
+            return if ts::number(r) > 0 { origin+ts::number(r) } else { -1 };
         }
         index = layers[index].parent;
     }
@@ -438,7 +440,7 @@ fn earlier_colors(cache: const HighlightCache&, revision: i64, language: i64, fi
         edits.clear();
         if entry.revision != revision && !ts::edits_between(entry.revision,revision,size,edits) { continue; }
         let n = min(carried_byte(entry.past,edits),past)-max(carried_byte(entry.first,edits),first);
-        if n > covered { covered = n; best = i; }
+        if n > covered || (best >= 0 && n == covered && entry.used > cache.entries[best].used) { covered = n; best = i; }
     }
     return best,covered;
 }
@@ -480,8 +482,8 @@ fn lines_ahead(cache: const HighlightCache&, text: const u8[:], revision: i64, l
 }
 
 // Colors for a pane of the terminal. If the parser needs more time, use
-// earlier ones, or else those parts that are known by now. The terminal
-// draws the pane again as soon as there is a reply.
+// earlier ones, or else those parts that are known by now, or that the parser
+// sends ahead. The terminal draws the pane again as soon as there is a reply.
 fn pane_highlights(f: Frame&, language: i64, text: const u8[:],
                    first: i64, past: i64, opts: const Options&, remember: bool) -> bool {
     let slot,covered = earlier_colors(f.native_cache,opts.revision,language,first,past,text.len,opts.rainbow_brackets);
@@ -490,13 +492,19 @@ fn pane_highlights(f: Frame&, language: i64, text: const u8[:],
     let waiting = f.plain_since > 0 && f.plain_view == opts.diagnostic_view;
     let limit = if carry || waiting { COLORED_NS }
                 else if known_document(f.native_cache, opts.revision, language) { JUMP_NS } else { PLAIN_NS };
-    ts::be_patient(opts.revision, limit);
-    let from, to = lines_ahead(f.native_cache,text,opts.revision,language,first,past);
-    let ok = native_highlights(f,language,text,from,to,opts,remember);
+    ts::be_patient(opts.revision, limit, first, past);
+    let from, to = lines_ahead(f.native_cache, text, opts.revision, language, first, past);
+    let ok = native_highlights(f, language, text, from, to, opts, remember);
     ts::impatient();
-    if !ts::stopped {
+    if !ts::frame.stopped {
         if waiting { f.plain_since = 0; }
         return ok;
+    }
+    if !carry && !ok && early_highlights(f, language, text, first, past, opts.revision) {
+        if remember {
+            cache_highlights(f.native_cache, opts.revision, language, first, past, opts.rainbow_brackets, f.syntax_spans, EARLY_COLORS);
+        }
+        return true;
     }
     if !carry {
         if !waiting {
@@ -520,14 +528,25 @@ fn native_highlights(f: Frame&, language: i64, text: const u8[:],
     var marks: ts::Mark[>..] = [];
     let colors = if opts.rainbow_brackets { f.theme.rainbow_length } else { 0 };
     if !ts::highlights(language,text,first,past,opts.revision,colors,marks) { return false; }
-    for &m in marks { token_style(f,m.start,m.end,m.name); }
-    // Outer grammar first, then children. Rendering consumes spans by
-    // position but restores this order when several styles overlap.
-    sort(f.syntax_spans) { a,b => a.start < b.start };
-    if remember && !(ts::patient && ts::stopped) {
+    add_marks(f, marks);
+    if remember && !(ts::frame.patient && ts::frame.stopped) {
         cache_highlights(f.native_cache,opts.revision,language,first,past,
                          opts.rainbow_brackets,f.syntax_spans);
     }
+    true
+}
+
+// Outer grammar first, then children. Rendering consumes spans by position
+// but restores this order when several styles overlap.
+fn add_marks(f: Frame&, marks: const ts::Mark[:]) {
+    for &m in marks { token_style(f, m.start, m.end, m.name); }
+    sort(f.syntax_spans) { a, b => a.start < b.start };
+}
+
+fn early_highlights(f: Frame&, language: i64, text: const u8[:], first: i64, past: i64, revision: i64) -> bool {
+    var marks: ts::Mark[>..] = [];
+    if !ts::early_highlights(language, text, first, past, revision, marks) { return false; }
+    add_marks(f, marks);
     true
 }
 
@@ -657,7 +676,7 @@ fn highlight_document(f: Frame&, path: const u8[:], text: const u8[:], first: i6
         lex_line(f,text,p,end,lex,state,true,show_from);
         p = hx::next_grapheme(text,end);
     }
-    if remember && !ts::stopped {
+    if remember && !ts::frame.stopped {
         cache_highlights(f.native_cache,opts.revision,lex.id,show_from,past,
                          opts.rainbow_brackets,f.syntax_spans);
     }
@@ -706,7 +725,7 @@ fn highlight_rows(f: Frame&, path: const u8[:], text: const u8[:],
         from = i;
     }
     f.syntax_spans.append(merged);
-    if save && !ts::pending {
+    if save && !ts::frame.pending {
         cache_highlights(f.native_cache,opts.revision,lex.id,first,past,
                          opts.rainbow_brackets,merged,left,vp.width);
     }

@@ -216,7 +216,7 @@ fn character_callback(e: Editor&, key: const u8[:]) -> bool {
             if first_character(e, waiting, ch) < 0 { return true; }
             replace_surround(e, ch);
         },
-        DeleteSurround => { if prepare_surround(e, ch, false) { change_surround(e, "", ""); } },
+        DeleteSurround => { delete_surround(e, ch); },
         Textobject t => {
             if ch == 'g' {
                 remember(e, keys::Command.Ask { svc::Command.SelectChange }, ch);

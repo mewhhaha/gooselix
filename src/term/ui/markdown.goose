@@ -49,7 +49,7 @@ fn append_markdown(doc: Markdown&, text: const u8[:], style: Style) {
     let start = doc.text.len;
     // Rust TUI treats tabs and line endings within a span as zero-width.
     // Only explicit break events and block boundaries start a display row.
-    if doc.inline_text && (contains(text, '\t') || contains(text, '\n') || contains(text, '\r')) {
+    if doc.inline_text && (contains(text,'\t') || contains(text,'\n') || contains(text,'\r')) {
         for ch in text {
             if ch != '\t' && ch != '\r' && ch != '\n' { doc.text.push(ch); }
         }
@@ -66,39 +66,39 @@ fn append_markdown(doc: Markdown&, text: const u8[:], style: Style) {
 
 fn color_code(doc: Markdown&, theme: const Theme&, text: const u8[:],
               language: const u8[:], base: Style, fenced: bool = false) {
-    let css = lower_equal(language, "css") || lower_equal(language, "scss") ||
-              lower_equal(language, "sass") || lower_equal(language, "less");
-    let plain = language.len == 0 || lower_equal(language, "plaintext");
+    let css = lower_equal(language,"css") || lower_equal(language,"scss") ||
+              lower_equal(language,"sass") || lower_equal(language,"less");
+    let plain = language.len == 0 || lower_equal(language,"plaintext");
     if (!doc.swatches && !doc.values) || (!css && !plain) {
-        append_markdown(doc, text, base);
+        append_markdown(doc,text,base);
         return;
     }
-    let bg = patch(patch(get_style(theme, "ui.background"), get_style(theme, "ui.popup")), base).bg;
+    let bg = patch(patch(get_style(theme,"ui.background"),get_style(theme,"ui.popup")),base).bg;
     var colors: CssColor[>..] = [];
-    if css { css_color_ranges(text, bg, colors); }
+    if css { css_color_ranges(text,bg,colors); }
     else {
         let value = trim(text);
-        let rgb = parse_css_color(value, bg);
+        let rgb = parse_css_color(value,bg);
         if rgb >= 0 {
-            let at = find(text, value);
+            let at = find(text,value);
             colors.push(CssColor { start: at, end: at+value.len, rgb: rgb });
         }
     }
     var p = 0;
     for c in colors {
         if c.start < p { continue; }
-        append_markdown(doc, text[p..c.start], base);
+        append_markdown(doc,text[p..c.start],base);
         if doc.swatches {
             if fenced { doc.offsets.push(c.start); }
-            append_markdown(doc, "■ ", color_swatch(base, c.rgb));
+            append_markdown(doc,"■ ",color_swatch(base,c.rgb));
             if doc.spans.len > 0 { doc.spans[doc.spans.len-1].order = 0x7ffffffe; }
         }
-        let style = if doc.values { patch(base, color_preview(c.rgb)) } else { base };
-        append_markdown(doc, text[c.start..c.end], style);
+        let style = if doc.values { patch(base,color_preview(c.rgb)) } else { base };
+        append_markdown(doc,text[c.start..c.end],style);
         if doc.values && doc.spans.len > 0 { doc.spans[doc.spans.len-1].order = 0x7ffffffe; }
         p = c.end;
     }
-    append_markdown(doc, text[p..], base);
+    append_markdown(doc,text[p..],base);
 }
 
 fn markdown_entity(value: const u8[:]) -> i64 {
@@ -108,7 +108,7 @@ fn markdown_entity(value: const u8[:]) -> i64 {
         var hi = md_entities::NAMES.len;
         while lo < hi {
             let at = lo+(hi-lo)/2;
-            let order = compare(md_entities::NAMES[at], value);
+            let order = compare(md_entities::NAMES[at],value);
             if order == 0 { return md_entities::VALUES[at]; }
             if order < 0 { lo = at+1; } else { hi = at; }
         }
@@ -134,8 +134,8 @@ fn markdown_entity(value: const u8[:]) -> i64 {
 // <code> opener. Breaks, inline tags and the Markdown delimiters still
 // follow the usual parser rules, even across intervening block boundaries.
 fn md_styled(doc: Markdown&, theme: const Theme&, text: const u8[:], style: Style) {
-    if doc.html_code { color_code(doc, theme, text, "", get_style(theme, "markup.raw.inline")); }
-    else { append_markdown(doc, text, style); }
+    if doc.html_code { color_code(doc,theme,text,"",get_style(theme,"markup.raw.inline")); }
+    else { append_markdown(doc,text,style); }
 }
 
 fn md_text(doc: Markdown&, theme: const Theme&, text: const u8[:], style: Style,
@@ -144,23 +144,23 @@ fn md_text(doc: Markdown&, theme: const Theme&, text: const u8[:], style: Style,
     var start = 0;
     while p < text.len {
         if info && text[p] == '\\' && p+1 < text.len && text[p+1] < 128 && hx::char_is_punctuation(text[p+1]) {
-            md_styled(doc, theme, text[start..p], style);
+            md_styled(doc,theme,text[start..p],style);
             start = p+1;
             p += 2;
             continue;
         }
         if text[p] == '&' {
-            let semi = find(text[p..min(p+34, text.len)], ";");
+            let semi = find(text[p..min(p+34,text.len)],";");
             if semi > 1 {
                 let entity = markdown_entity(text[p+1..p+semi]);
                 if entity >= 0 {
                     var bytes: u8[>..] = [];
-                    push_utf8(bytes, entity & 0x1fffff);
-                    if entity > 0x1fffff { push_utf8(bytes, entity >> 21); }
-                    md_styled(doc, theme, text[start..p], style);
+                    push_utf8(bytes,entity & 0x1fffff);
+                    if entity > 0x1fffff { push_utf8(bytes,entity >> 21); }
+                    md_styled(doc,theme,text[start..p],style);
                     // A standalone zero-width entity produces no cell.
                     if info || entity > 0x1fffff || entity < 128 || ((hx::unicode_attrs(entity)>>13)&3) != 0 {
-                        md_styled(doc, theme, bytes, style);
+                        md_styled(doc,theme,bytes,style);
                     }
                     p += semi+1;
                     start = p;
@@ -171,17 +171,17 @@ fn md_text(doc: Markdown&, theme: const Theme&, text: const u8[:], style: Style,
         p += 1;
     }
     if open_heading && start > 0 && trim_start(text[start..]).len == 0 { return; }
-    md_styled(doc, theme, text[start..], style);
+    md_styled(doc,theme,text[start..],style);
 }
 
 // Each byte of a line break becomes a space, two for the breaks in returns.
 // Offset is the position of source in the text that returns refers to.
 fn md_code_span(doc: Markdown&, theme: const Theme&, source: const u8[:], offset: i64, returns: const i64[:]) {
     var normalized: u8[>..] = [];
-    if find(source, "\n") >= 0 {
+    if find(source,"\n") >= 0 {
         var next = 0;
         while next < returns.len && returns[next] < offset { next++; }
-        for c, i in source {
+        for c,i in source {
             normalized.push(if c == '\n' { ' ' } else { c });
             if next < returns.len && returns[next] == offset+i {
                 normalized.push(' ');
@@ -190,10 +190,10 @@ fn md_code_span(doc: Markdown&, theme: const Theme&, source: const u8[:], offset
         }
     }
     let item = if normalized.len > 0 { normalized[..] } else { source };
-    let style = get_style(theme, "markup.raw.inline");
+    let style = get_style(theme,"markup.raw.inline");
     if item.len > 2 && item[0] == ' ' && item[item.len-1] == ' ' && trim(item).len > 0 {
-        color_code(doc, theme, item[1..item.len-1], "", style);
-    } else { color_code(doc, theme, item, "", style); }
+        color_code(doc,theme,item[1..item.len-1],"",style);
+    } else { color_code(doc,theme,item,"",style); }
 }
 
 // Paired link events keep nested images on the same style stack as
@@ -203,13 +203,13 @@ fn inline_markdown(doc: Markdown&, theme: const Theme&, text: const u8[:], base:
     var tokens: InlineToken[>..] = [];
     var pairs: EmphasisPair[>..] = [];
     var styles: Style[>..] = [];
-    inline_tokens(text, doc.references, doc.labels, tokens, pairs);
-    let normal = get_style(theme, "ui.text");
+    inline_tokens(text,doc.references,doc.labels,tokens,pairs);
+    let normal = get_style(theme,"ui.text");
     var style = base;
     var p = 0;
     var last_break = -1;
     for token in tokens {
-        if token.first > p { md_text(doc, theme, text[p..token.first], style); }
+        if token.first > p { md_text(doc,theme,text[p..token.first],style); }
         let start = token.first;
         let end = token.past;
         // Tight items omit paragraph tags. If an inline tag starts the
@@ -217,24 +217,24 @@ fn inline_markdown(doc: Markdown&, theme: const Theme&, text: const u8[:], base:
         if indent > 1 && doc.text.len == 0 &&
            (token.event == InlineEvent.Link || token.event == InlineEvent.Image ||
             token.event == InlineEvent.Auto || (token.starts >= 0 && token.right == end-start)) {
-            md_prefix(doc, indent);
+            md_prefix(doc,indent);
         }
         if token.event == InlineEvent.Delimiter {
             if token.ends > 0 {
                 styles.pop_n(token.ends);
                 style = if styles.len == 0 { base } else { styles[styles.len-1] };
             }
-            md_styled(doc, theme, text[start+token.left..end-token.right], style);
+            md_styled(doc,theme,text[start+token.left..end-token.right],style);
             var pair = token.starts;
             while pair >= 0 {
                 let matched = pairs[pair];
-                style = patch(normal, Style { add: matched.modifier, .. });
+                style = patch(normal,Style { add: matched.modifier, .. });
                 styles.push(style);
                 pair = matched.inner;
             }
         } else if token.event == InlineEvent.Code {
             let first = start+token.value;
-            md_code_span(doc, theme, text[first..end-token.value], offset+first, returns);
+            md_code_span(doc,theme,text[first..end-token.value],offset+first,returns);
         } else if token.event == InlineEvent.Link || token.event == InlineEvent.Image {
             style = normal;
             styles.push(style);
@@ -242,15 +242,15 @@ fn inline_markdown(doc: Markdown&, theme: const Theme&, text: const u8[:], base:
             styles.pop_n(1);
             style = if styles.len == 0 { base } else { styles[styles.len-1] };
         } else if token.event == InlineEvent.Auto {
-            md_styled(doc, theme, text[start+1..end-1], normal);
+            md_styled(doc,theme,text[start+1..end-1],normal);
         } else if token.event == InlineEvent.Break {
             if (doc.text.len > 0 && doc.text.len != last_break) || indent > 0 {
                 doc.text.push('\n');
-                md_prefix(doc, indent);
+                md_prefix(doc,indent);
                 last_break = doc.text.len;
             }
         } else if token.event == InlineEvent.Escape {
-            md_styled(doc, theme, text[start+1..end], style);
+            md_styled(doc,theme,text[start+1..end],style);
         }
         p = end;
     }
@@ -261,19 +261,19 @@ fn inline_markdown(doc: Markdown&, theme: const Theme&, text: const u8[:], base:
         let last = tokens[tokens.len-1];
         if last.event == InlineEvent.Code || last.left == last.past-last.first { p = text.len; }
     }
-    md_text(doc, theme, text[p..], style, false, open_heading);
+    md_text(doc,theme,text[p..],style,false,open_heading);
     if doc.text.len == last_break && indent == 0 { doc.text.pop_n(1); }
 }
 
 // highlighted_code_block uses normal text beneath a grammar's captures.
 // Unrecognized and plain code samples retain the raw Markdown style.
 fn code_base(theme: const Theme&, code: FencedCode&, tag: const u8[:], word: const u8[:]) -> Style {
-    code.goose = word == "goose" || starts_with(word, "goose,");
+    code.goose = word == "goose" || starts_with(word,"goose,");
     if tag.len > 0 && !code.goose {
         let hit = ts::injection_match(tag);
         if hit.language >= 0 && ts::available(syntax::language_name(hit.language)) {
             code.language_id = hit.language;
-            return get_style(theme, "ui.text");
+            return get_style(theme,"ui.text");
         }
         // The lexical fallback is useful for whole language IDs and
         // aliases. A substring alone (e.g. "tex" within "plaintext")
@@ -283,7 +283,7 @@ fn code_base(theme: const Theme&, code: FencedCode&, tag: const u8[:], word: con
             code.language_id = hit.language;
         }
     }
-    get_style(theme, "markup.raw.inline")
+    get_style(theme,"markup.raw.inline")
 }
 
 fn markdown_code(doc: Markdown&, theme: const Theme&, source: const u8[:], tag: const u8[:]) {
@@ -292,20 +292,20 @@ fn markdown_code(doc: Markdown&, theme: const Theme&, source: const u8[:], tag: 
     // Only the color preview uses the first whitespace-delimited word.
     let annotate = tag.len > 0 && doc.code.len < 16;
     var past = 0;
-    while past < tag.len && !hx::char_is_space(hx::char_at(tag, past)) { past = hx::next_char(tag, past); }
+    while past < tag.len && !hx::char_is_space(hx::char_at(tag,past)) { past = hx::next_char(tag,past); }
     let word = tag[..past];
     code.swatch_start = doc.offsets.len;
     code.tab_start = doc.tabs.len;
     // Both Markdown::dimensions and its syntax display replace tabs
     // by four spaces, independent of indentation and tab stops. Keep
     // the original source for grammars where a literal tab matters.
-    let style = if annotate { code_base(theme, code, tag, word) }
-                else { get_style(theme, "markup.raw.inline") };
-    if find(source, "\t") < 0 { color_code(doc, theme, source, word, style, true); }
+    let style = if annotate { code_base(theme,code,tag,word) }
+                else { get_style(theme,"markup.raw.inline") };
+    if find(source,"\t") < 0 { color_code(doc,theme,source,word,style,true); }
     else {
         var expanded: u8[>..] = [];
         var start = 0;
-        for ch, i in source {
+        for ch,i in source {
             if ch != '\t' { continue; }
             if source.len <= 131072 { doc.tabs.push(i); }
             expanded.append(source[start..i]);
@@ -313,7 +313,7 @@ fn markdown_code(doc: Markdown&, theme: const Theme&, source: const u8[:], tag: 
             start = i+1;
         }
         expanded.append(source[start..]);
-        color_code(doc, theme, expanded, word, style, true);
+        color_code(doc,theme,expanded,word,style,true);
     }
     if annotate && code.first < doc.text.len {
         code.past = doc.text.len;
@@ -373,7 +373,7 @@ fn md_completed(doc: Markdown&, pending: Markdown&) {
 }
 
 fn md_prefix(pending: Markdown&, depth: i64) {
-    for _ in max(0, depth-1) { pending.text.append("  "); }
+    for _ in max(0,depth-1) { pending.text.append("  "); }
 }
 
 // Render the events in helix-term's push_line order. A tight list omits
@@ -383,77 +383,77 @@ fn md_render_blocks(doc: Markdown&, theme: const Theme&, plan: const MarkdownBlo
     for ev in plan.events {
         if ev.kind != BlockKind.Definition { continue; }
         let first = pending.labels.len;
-        let hash = reference_key(plan.source[ev.first..ev.past], pending.labels);
+        let hash = reference_key(plan.source[ev.first..ev.past],pending.labels);
         if pending.labels.len > first {
             pending.references.push(MarkdownReference { hash: hash, first: first, past: pending.labels.len });
         }
     }
-    sort(pending.references) { a, b => a.hash < b.hash };
-    let base = get_style(theme, "ui.text");
-    let raw = get_style(theme, "markup.raw.inline");
+    sort(pending.references) { a,b => a.hash < b.hash };
+    let base = get_style(theme,"ui.text");
+    let raw = get_style(theme,"markup.raw.inline");
     var blank = false;
     for ev in plan.events {
         let kind = ev.kind;
         let depth = ev.depth;
         let content = plan.source[ev.first..ev.past];
         if (kind == BlockKind.ListStart && depth > 1) || kind == BlockKind.ItemEnd {
-            if md_pending(doc, pending, false) { blank = false; }
+            if md_pending(doc,pending,false) { blank = false; }
         } else if kind == BlockKind.ListEnd {
             if depth == 0 { doc.text.push('\n'); blank = true; }
         } else if kind == BlockKind.Item {
-            md_prefix(pending, depth);
-            if ev.value < 0 { append_markdown(pending, "• ", get_style(theme, "markup.list.unnumbered")); }
+            md_prefix(pending,depth);
+            if ev.value < 0 { append_markdown(pending,"• ",get_style(theme,"markup.list.unnumbered")); }
             else {
                 var prefix: u8[..32] = "";
-                format(prefix, ev.value, ". ");
-                append_markdown(pending, prefix, get_style(theme, "markup.list.numbered"));
+                format(prefix,ev.value,". ");
+                append_markdown(pending,prefix,get_style(theme,"markup.list.numbered"));
             }
         } else if kind == BlockKind.Rule {
-            md_completed(doc, pending);
-            append_markdown(doc, "───", get_style(theme, "punctuation.special"));
+            md_completed(doc,pending);
+            append_markdown(doc,"───",get_style(theme,"punctuation.special"));
             doc.text.append("\n\n");
             blank = true;
         } else if kind == BlockKind.Html {
-            if pending.text.len == 0 { md_prefix(pending, depth); }
+            if pending.text.len == 0 { md_prefix(pending,depth); }
             if ev.value != 0 { pending.html_code = ev.value > 0; }
-            append_markdown(pending, content, raw);
+            append_markdown(pending,content,raw);
             // The CRLF of a tag is an event that shows nothing in this row.
             if content.len > 0 { pending.started = true; }
         } else if kind == BlockKind.Code {
-            md_completed(doc, pending);
-            if pending.text.len == 0 { md_prefix(pending, depth); }
+            md_completed(doc,pending);
+            if pending.text.len == 0 { md_prefix(pending,depth); }
             if ev.value >= 0 && pending.html_code {
-                color_code(pending, theme, content[ev.value..], "", raw);
+                color_code(pending,theme,content[ev.value..],"",raw);
             } else if ev.value >= 0 {
                 let info = content[..ev.value];
-                if contains(info, '&') || contains(info, '\\') {
+                if contains(info,'&') || contains(info,'\\') {
                     var decoded = Markdown {};
-                    md_text(decoded, theme, info, Style {}, true);
-                    markdown_code(doc, theme, content[ev.value..], decoded.text);
-                } else { markdown_code(doc, theme, content[ev.value..], info); }
+                    md_text(decoded,theme,info,Style {},true);
+                    markdown_code(doc,theme,content[ev.value..],decoded.text);
+                } else { markdown_code(doc,theme,content[ev.value..],info); }
                 doc.text.push('\n');
             }
-            let _ = md_pending(doc, pending, depth > 0);
+            let _ = md_pending(doc,pending,depth > 0);
             doc.text.push('\n');
             blank = true;
         } else if kind == BlockKind.Heading || kind == BlockKind.Paragraph {
             var style = base;
             if kind == BlockKind.Heading {
                 var scope: u8[..32] = "";
-                format(scope, "markup.heading.", ev.value);
-                style = get_style(theme, scope);
+                format(scope,"markup.heading.",ev.value);
+                style = get_style(theme,scope);
             }
             let tight = kind == BlockKind.Paragraph && ev.list >= 0 && !plan.lists[ev.list].loose;
-            if !tight && pending.text.len == 0 { md_prefix(pending, depth); }
-            inline_markdown(pending, theme, content, style, depth, ev.open_heading, ev.first, plan.returns);
+            if !tight && pending.text.len == 0 { md_prefix(pending,depth); }
+            inline_markdown(pending,theme,content,style,depth,ev.open_heading,ev.first,plan.returns);
             if !tight {
-                let _ = md_pending(doc, pending, depth > 0);
+                let _ = md_pending(doc,pending,depth > 0);
                 doc.text.push('\n');
                 blank = true;
             }
         }
     }
-    if md_pending(doc, pending, false) { blank = false; }
+    if md_pending(doc,pending,false) { blank = false; }
     if blank && doc.text.len > 0 { doc.text.pop_n(1); }
     // A block of code may consist of a single empty row.
     if doc.text == "\n" { doc.measured_rows = 1; }
@@ -473,14 +473,14 @@ fn parse_markdown(doc: Markdown&, theme: const Theme&, body: const u8[:],
     doc.values = values;
     doc.references.clear();
     doc.labels.clear();
-    let base = get_style(theme, "ui.text");
+    let base = get_style(theme,"ui.text");
     if (swatches || values) && parse_css_color(body) >= 0 {
-        color_code(doc, theme, body, "", base);
+        color_code(doc,theme,body,"",base);
         return;
     }
     var plan = MarkdownBlocks {};
-    md_blocks(plan, body);
-    md_render_blocks(doc, theme, plan);
+    md_blocks(plan,body);
+    md_render_blocks(doc,theme,plan);
 }
 
 fn code_offset(insertions: const i64[:], byte: i64, size: i64 = 4) -> i64 {
@@ -497,14 +497,14 @@ fn code_offset(insertions: const i64[:], byte: i64, size: i64 = 4) -> i64 {
 // already retains the combined spans, so avoid evicting document
 // highlights for every block in a longer response.
 fn render_markdown(f: Frame&, doc: Markdown&, body: const u8[:], colors: bool = false) {
-    parse_markdown(doc, f.theme, body, colors && f.color_swatches, colors && f.color_values);
-    highlight_markdown(f, doc);
+    parse_markdown(doc,f.theme,body,colors && f.color_swatches,colors && f.color_values);
+    highlight_markdown(f,doc);
 }
 
 fn highlight_markdown(f: Frame&, doc: Markdown&) {
     if doc.code.len == 0 || f.syntax_spans.len > 0 { return; }
     var budget = 131072;
-    for &code, i in doc.code {
+    for &code,i in doc.code {
         let insertions = doc.offsets[code.swatch_start..code.swatch_end];
         let tabs = doc.tabs[code.tab_start..code.tab_end];
         let text = if insertions.len > 0 || tabs.len > 0 { doc.raw[code.raw_start..code.raw_end] }
@@ -516,21 +516,21 @@ fn highlight_markdown(f: Frame&, doc: Markdown&) {
         opts.language = if code.goose { GOOSE_LANGUAGE } else { code.language_id };
         opts.revision = fragment_revision(text);
         var cache = LineCache {};
-        ts::be_patient(opts.revision, POPUP_NS);
-        highlight_document(f, "", text, 0, text.len, cache, opts, true, -1, doc.code.len == 1);
+        ts::be_patient(opts.revision,POPUP_NS);
+        highlight_document(f,"",text,0,text.len,cache,opts,true,-1,doc.code.len == 1);
         ts::impatient();
-        if ts::stopped { doc.unfinished = true; }
+        if ts::frame.stopped { doc.unfinished = true; }
         let order = doc.spans.len;
         for span in f.syntax_spans {
-            let a = code_offset(tabs, span.start, 3);
-            let b = code_offset(tabs, span.end, 3);
-            doc.spans.push(Highlight { start: code.first+code_offset(insertions, a),
-                                      end: code.first+code_offset(insertions, b),
+            let a = code_offset(tabs,span.start,3);
+            let b = code_offset(tabs,span.end,3);
+            doc.spans.push(Highlight { start: code.first+code_offset(insertions,a),
+                                      end: code.first+code_offset(insertions,b),
                                       style: span.style, order: order+span.order });
         }
         f.syntax_spans.clear();
     }
-    sort(doc.spans) { a, b => a.start < b.start };
+    sort(doc.spans) { a,b => a.start < b.start };
 }
 
 // Match the 8 MiB paragraph layout budget across two simultaneous cards.
@@ -538,10 +538,10 @@ fn highlight_markdown(f: Frame&, doc: Markdown&) {
 const MAX_PAGE_BYTES = 4*1024*1024;
 
 fn markdown_rows(text: const u8[:], width: i64, rows: TextLine[>..]&) -> i64 {
-    let widest = wrap_text(text, width, false, rows);
+    let widest = wrap_text(text,width,false,rows);
     // Text joins a vector of lines. A final separator represents an
     // additional empty row, for example at the end of a loose list.
-    if ends_with(text, "\n") { rows.push(TextLine { start: text.len, end: text.len, .. }); }
+    if ends_with(text,"\n") { rows.push(TextLine { start: text.len, end: text.len, .. }); }
     widest
 }
 
@@ -567,11 +567,11 @@ fn layout_markdown(f: Frame&, doc: Markdown&, body: const u8[:], width: i64,
             rows.append(f.popup_rows);
             return f.popup_measure;
         }
-    } else { render_markdown(f, doc, body, colors); }
-    let _ = markdown_rows(doc.text, width, rows);
-    let measure, estimated = text_required_size(doc.text, max(0, width));
+    } else { render_markdown(f,doc,body,colors); }
+    let _ = markdown_rows(doc.text,width,rows);
+    let measure,estimated = text_required_size(doc.text,max(0,width));
     let height = if doc.text.len == 0 { doc.measured_rows }
-                 else if ends_with(doc.text, "\n") { estimated+1 } else { estimated };
+                 else if ends_with(doc.text,"\n") { estimated+1 } else { estimated };
     doc.measured_rows = height;
     if !doc.unfinished && body.len + doc.text.len + bytes_of(doc.spans).len + bytes_of(rows).len <= MAX_PAGE_BYTES {
         if !hit {

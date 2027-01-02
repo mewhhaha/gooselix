@@ -1404,10 +1404,10 @@ fn test_injection_aliases() {
         format(label,"zzz",i);
         assert(ts::injection_language(label) == -1);
     }
-    assert(ts::aliases.len == 512);
+    assert(ts::labels.aliases.len == 512);
     // All bundled expressions fit one trie. The custom expressions
     // below need Unicode case folding and use the general matcher.
-    assert(ts::label_regexes.len == 0 && ts::label_outputs.len > 0);
+    assert(ts::labels.regexes.len == 0 && ts::labels.outputs.len > 0);
     assert(ts::injection_language("XYZZ") == -1);
     var profiles = syntax::Profiles {};
     var err: u8[>..] = [];
@@ -1419,7 +1419,7 @@ fn test_injection_aliases() {
     assert(syntax::language_name(ts::injection_language("XYZZ")) == "rust");
     assert(syntax::language_name(ts::injection_language("BÖRKE")) == "go");
     assert(syntax::language_name(ts::injection_language("Æ")) == "rust");
-    assert(ts::label_regexes.len >= 2);
+    assert(ts::labels.regexes.len >= 2);
     assert(syntax::language_name(ts::injection_language("rust")) == "rust");
     let defaults = syntax::Profiles {};
     syntax::install_profiles(defaults);

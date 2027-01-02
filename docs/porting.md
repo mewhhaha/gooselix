@@ -67,12 +67,14 @@ GOOSELIX_RUNTIME="$PWD/build/ts_check/runtime" make xtask ARGS="indent-check rus
 
 `python3 -B tests/tree_sitter_core.py` runs edit scripts through the
 [Tree-sitter port](../src/tree_sitter/parser.goose) and compares the stored
-subtrees, cursor walks, node functions and changed ranges with recorded output
-of the C library for four small grammars. With grammar sources it builds the
+subtrees, cursor walks and node functions with recorded output of the C library
+for four small grammars. With grammar sources it builds the
 C library and compares both directly, for all grammars or those in
 `--languages`. This needs a C compiler and the
 [tree-house-bindings 0.3.2](https://crates.io/crates/tree-house-bindings/0.3.2)
-crate, unpacked beside the grammar sources:
+crate, unpacked beside the grammar sources. After an edit it leaves out the shape of
+repetitions in hidden nodes and the states in which tokens were read, where the port
+reuses more than the C library:
 
 ```sh
 python3 -B tests/tree_sitter_core.py --sources build/ts_all/runtime/grammars/sources

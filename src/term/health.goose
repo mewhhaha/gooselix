@@ -26,10 +26,10 @@ import term.config;
 import term.config.load;
 import view.clipboard;
 
-let FEATURES = ["highlights","textobjects","indents","tags","rainbows"];
+const FEATURES = [ts::Kind.Highlights, ts::Kind.Textobjects, ts::Kind.Indents, ts::Kind.Tags, ts::Kind.Rainbows];
 let TITLES = ["Highlight","Textobject","Indent","Tags","Rainbow"];
 
-fn has_query(language: const u8[:], kind: const u8[:]) -> bool {
+fn has_query(language: const u8[:], kind: ts::Kind) -> bool {
     var query: u8[>..] = [];
     ts::load_query(language,kind,query)
 }

@@ -32,14 +32,18 @@ struct LabelPath {
     output: LabelOutput,
     bytes: u8[..96] = "",
 }
-var aliases: Alias[>..] = [];
-var alias_patterns: InjectionPattern[>..] = [];
-var alias_generation: i64 = -1;
+// The injection-regex of all languages, and the labels that were looked up.
+root struct Labels {
+    generation: i64 = -1,       // of the languages
+    aliases: Alias[>..] = [],
+    patterns: InjectionPattern[>..] = [],
+    regexes: i64[>..] = [],     // patterns that are not in the trie
+    first: i64[256] = [0; 256], // states of the trie after one byte
+    outputs: LabelOutput[>..] = [],
+    matches: i64[>..] = [],
+}
+var labels = Labels {};
 var label_trie = hxre::Trie {};
-var label_matches: i64[>..] = [];
-var label_regexes: i64[>..] = [];
-var label_outputs: LabelOutput[>..] = [];
-var label_first: i64[256] = [0;256];
 
 // Most injection patterns describe small ordered sets of ASCII words.
 // Walk compiled branches in the same order as the Thompson matcher.
@@ -102,16 +106,16 @@ fn label_paths(p: const hxre::Program&, index: i64, words: LabelPath[>..]&, tota
             } else { return false; }
         }
     }
-    return words.len > first;
+    words.len > first
 }
 
 fn injection_patterns() {
-    aliases.clear();
-    aliases.resize(512,Alias {});
-    alias_patterns.clear();
-    label_outputs.clear();
-    label_matches.clear();
-    label_regexes.clear();
+    labels.aliases.clear();
+    labels.aliases.resize(512, Alias {});
+    labels.patterns.clear();
+    labels.outputs.clear();
+    labels.matches.clear();
+    labels.regexes.clear();
     var regex = hxre::Program {};
     var err: u8[>..] = [];
     var words: LabelPath[>..] = [];
@@ -124,17 +128,17 @@ fn injection_patterns() {
         if !syntax::compile_injection(regex,pattern,err) { continue; }
         let first = words.len;
         var size = total;
-        let indexed = label_paths(regex,alias_patterns.len,words,size);
+        let indexed = label_paths(regex, labels.patterns.len, words, size);
         var starts: u64 = 0;
         if indexed { total = size; }
         else {
             words.pop_n(words.len-first);
-            label_regexes.push(alias_patterns.len);
+            labels.regexes.push(labels.patterns.len);
             if regex.filter_start {
                 for yes,b in regex.leading { if yes { starts |= 1 << (b&63); } }
             }
         }
-        alias_patterns.push(InjectionPattern { language:i, starts:starts, .. });
+        labels.patterns.push(InjectionPattern { language:i, starts:starts, .. });
     }
     hxre::begin_prefixes(label_trie,total);
     for &path,rank in words {
@@ -143,11 +147,11 @@ fn injection_patterns() {
         var result = path.output;
         result.next = label_trie.prefixes[state].terminal;
         label_trie.prefixes[state].terminal = rank;
-        label_outputs.push(result);
+        labels.outputs.push(result);
     }
     hxre::prefix_links(label_trie);
-    for &state,b in label_first { state = hxre::prefix_step(label_trie,0,b); }
-    alias_generation = syntax::generation;
+    for &state, b in labels.first { state = hxre::prefix_step(label_trie, 0, b); }
+    labels.generation = syntax::generation;
 }
 
 // Multiple languages may share a terminal, and a later end position
@@ -155,7 +159,7 @@ fn injection_patterns() {
 fn scan_labels(name: const u8[:]) {
     var state = 0;
     for b,i in name {
-        state = if state == 0 { label_first[b] } else { hxre::prefix_step(label_trie,state,b) };
+        state = if state == 0 { labels.first[b] } else { hxre::prefix_step(label_trie, state, b) };
         if state == 0 { continue; }
         var id = label_trie.prefixes[state].output;
         while id != 0 {
@@ -163,11 +167,11 @@ fn scan_labels(name: const u8[:]) {
             let start = i+1-prefix.depth;
             var rank = prefix.terminal;
             while rank >= 0 {
-                let item = label_outputs[rank];
+                let item = labels.outputs[rank];
                 if (item.before < 0 || hxre::check_assertion(name,start,item.before,item.before_flags)) &&
                    (item.after < 0 || hxre::check_assertion(name,i+1,item.after,item.after_flags)) {
-                    let p .= alias_patterns[item.pattern];
-                    if p.start < 0 { label_matches.push(item.pattern); }
+                    let p .= labels.patterns[item.pattern];
+                    if p.start < 0 { labels.matches.push(item.pattern); }
                     if p.start < 0 || start < p.start || (start == p.start && rank < p.rank) {
                         p.start = start;
                         p.length = prefix.depth;
@@ -191,16 +195,16 @@ fn injection_match(name: const u8[:]) -> InjectionMatch {
     if name.len == 0 { return InjectionMatch {}; }
     let id = syntax::language_id(name);
     if id >= 0 { return InjectionMatch { language:id, length:name.len, .. }; }
-    if alias_generation != syntax::generation { injection_patterns(); }
+    if labels.generation != syntax::generation { injection_patterns(); }
     // Keep accepting new aliases after a file with many distinct fences.
     var slot = -1;
-    if name.len <= aliases[0].name.cap {
+    if name.len <= labels.aliases[0].name.cap {
         let first = (hash(name)&511) as i64;
         slot = first;
         for offset in 4 {
             let i = (first+offset)&511;
-            if aliases[i].name.len == 0 { slot = i; break; }
-            if aliases[i].name == name { return aliases[i].result; }
+            if labels.aliases[i].name.len == 0 { slot = i; break; }
+            if labels.aliases[i].name == name { return labels.aliases[i].result; }
         }
     }
 
@@ -209,25 +213,25 @@ fn injection_match(name: const u8[:]) -> InjectionMatch {
     // regardless of the order in which the hits were discovered.
     scan_labels(name);
     var best = InjectionMatch {};
-    var winner = alias_patterns.len;
-    for i in label_matches {
-        let p .= alias_patterns[i];
+    var winner = labels.patterns.len;
+    for i in labels.matches {
+        let p .= labels.patterns[i];
         if p.length > best.length || (p.length == best.length && i < winner) {
             best = InjectionMatch { language:p.language, start:p.start, length:p.length };
             winner = i;
         }
         p.start = -1;
     }
-    label_matches.clear();
-    if label_regexes.len > 0 {
+    labels.matches.clear();
+    if labels.regexes.len > 0 {
         var bytes: u64 = 0;
         for b in name { bytes |= 1 << (b&63); }
         var regex = hxre::Program {};
         var machine = hxre::Machine {};
         var err: u8[>..] = [];
-        for i in label_regexes {
+        for i in labels.regexes {
             if best.length == name.len && winner < i { break; }
-            let p = alias_patterns[i];
+            let p = labels.patterns[i];
             if p.starts != 0 && (p.starts&bytes) == 0 { continue; }
             err.clear();
             if !syntax::compile_injection(regex,syntax::language(p.language).injection_regex,err) { continue; }
@@ -241,9 +245,9 @@ fn injection_match(name: const u8[:]) -> InjectionMatch {
         }
     }
     if slot >= 0 {
-        aliases[slot].name.clear();
-        aliases[slot].name.append(name);
-        aliases[slot].result = best;
+        labels.aliases[slot].name.clear();
+        labels.aliases[slot].name.append(name);
+        labels.aliases[slot].result = best;
     }
     best
 }

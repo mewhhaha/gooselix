@@ -1,3 +1,5 @@
+import tree_sitter.query_cache;
+import tree_sitter.worker;
 import os;
 import core.syntax;
 import core.history;
@@ -7,12 +9,23 @@ import view.register;
 import term.settings;
 import core.syntax.transport;
 import core.syntax.highlighter;
+import core.syntax.layer_map;
 import core.syntax.highlight_events;
 import core.syntax.tree_sitter;
 import core.object;
 import core.selection;
 import term.ui.editor;
 import platform.process;
+
+fn request_nodes(text: const u8[:], past: i64, revision: i64 = -1) -> bool {
+    let source = ts::Source { language: syntax::language_id("python"), text: text, revision: revision, .. };
+    ts::request(source,ts::Ask.Nodes { first: 0, past: past })
+}
+
+fn ranged(text: const u8[:], ranges: const ts::Span[:], first: i64, out: ts::Capture[>..]&) -> bool {
+    let source = ts::Source { language: syntax::language_id("javascript"), text: text, ranges: ranges, .. };
+    ts::captures_of(source,ts::Kind.Highlights,first,text.len,out)
+}
 
 fn scope_count(text: const u8[:], marks: const ts::Mark[:], scope: const u8[:],
                word: const u8[:]) -> i64 {
@@ -49,13 +62,13 @@ fn fixture(language: const u8[:], text: const u8[:], root: const u8[:],
     assert(scope_count(text,marks,enclosing,"(") >= 1);
     // The function of the HTML page belongs to an embedded language.
     var seen = language == "html";
-    for c in ts::captures(text,"textobjects") {
+    for c in ts::captures(text,ts::Kind.Textobjects) {
         if c.name == "function.around" { assert(text[c.start..c.end] == function); seen = true; }
     }
     assert(seen);
-    for kind in ["highlights","textobjects","locals","injections","indents","rainbows","tags"] {
+    for kind in [ts::Kind.Highlights,ts::Kind.Textobjects,ts::Kind.Locals,ts::Kind.Injections,ts::Kind.Indents,ts::Kind.Rainbows,ts::Kind.Tags] {
         let cs = ts::captures(text,kind);
-        if ts::last_error.len > 0 { print(language,"/",kind," ",ts::last_error); }
+        if ts::last_error.len > 0 { print(language,"/",ts::kind_name(kind)," ",ts::last_error); }
         assert(ts::last_error.len == 0);
         var group = -1;
         for &c in cs {
@@ -103,7 +116,7 @@ fn incremental() {
     ];
     for text,i in samples {
         var seen = false;
-        for c in ts::captures(text,"textobjects") { if c.name == "test.around" { seen = true; } }
+        for c in ts::captures(text,ts::Kind.Textobjects) { if c.name == "test.around" { seen = true; } }
         assert(seen == (i < 3));
         var marks: ts::Mark[>..] = [];
         assert(ts::highlights("python",text,0,text.len,i,0,marks));
@@ -119,7 +132,7 @@ fn incremental() {
         ts::Span { start: 18, end: mixed.len, .. },
     ];
     var filtered: ts::Capture[>..] = [];
-    assert(ts::query_ranges(syntax::language_id("javascript"),mixed,"highlights",0,mixed.len,filtered,-1,ranges,0));
+    assert(ranged(mixed,ranges,0,filtered));
     var identifiers = 0;
     for c in filtered {
         assert(c.end <= 10 || c.start >= 18);
@@ -132,7 +145,7 @@ fn incremental() {
     for pass in 4 {
         let selected = if pass == 1 { ranges[1..] } else if pass == 2 { ranges[..] } else { ranges[..1] };
         filtered.clear();
-        assert(ts::query_ranges(syntax::language_id("javascript"),mixed,"highlights",0,mixed.len,filtered,-1,selected,0));
+        assert(ranged(mixed,selected,0,filtered));
         identifiers = 0;
         for &c in filtered {
             if c.name != "variable" { continue; }
@@ -227,6 +240,8 @@ fn additional_languages() {
     hidden_terminators();
     combined_layers();
     indexed_combined();
+    cached_queries();
+    layers_in_parts();
     highlight_precedence();
     many_languages();
     for language in ["typescript","tsx","markdown","markdown.inline","css","json",
@@ -234,9 +249,9 @@ fn additional_languages() {
         ts::activate(language);
         let text = "a = 1";
         assert(ts::nodes(text).len > 0);
-        for kind in ["highlights","textobjects","locals","injections","indents","rainbows","tags"] {
+        for kind in [ts::Kind.Highlights,ts::Kind.Textobjects,ts::Kind.Locals,ts::Kind.Injections,ts::Kind.Indents,ts::Kind.Rainbows,ts::Kind.Tags] {
             let _ = ts::captures(text,kind);
-            if ts::last_error.len > 0 { print(language,"/",kind," ",ts::last_error); }
+            if ts::last_error.len > 0 { print(language,"/",ts::kind_name(kind)," ",ts::last_error); }
             assert(ts::last_error.len == 0);
         }
     }
@@ -297,7 +312,7 @@ fn large_source() {
     text.append(code);
     let spans = [ts::Span { start: offset, end: text.len, .. }];
     var captures: ts::Capture[>..] = [];
-    assert(ts::query_ranges(syntax::language_id("javascript"),text,"highlights",offset,text.len,captures,-1,spans,0));
+    assert(ranged(text,spans,offset,captures));
     var found = 0;
     for &c in captures {
         assert(c.start >= offset && c.end <= text.len);
@@ -305,8 +320,9 @@ fn large_source() {
     }
     assert(found == 1);
     var injected: ts::Capture[>..] = [];
-    assert(ts::query_ranges(syntax::language_id("javascript"),code,"highlights",0,code.len,injected,-1,spans,
-                            offset,-1,-1,true));
+    let source = ts::Source { language: syntax::language_id("javascript"), text: code, base: offset,
+                              ranges: spans, injected: true, .. };
+    assert(ts::captures_of(source,ts::Kind.Highlights,0,code.len,injected));
     assert(captures == injected);
     ts::shutdown();
 }
@@ -331,12 +347,12 @@ fn decoded_limits() {
     assert(ts::layer_branch(layers[0],spans,text,nodes,12,341));
     assert(nodes.len > 0 && nodes.len < 256);
     var caps: ts::Capture[>..] = [];
-    assert(ts::query("python",text,"highlights",0,16,caps,341));
+    assert(ts::query("python",text,ts::Kind.Highlights,0,16,caps,341));
     let before = caps.len;
     assert(before > 0 && before < 32);
-    assert(!ts::query("python",text,"highlights",0,text.len,caps,341));
+    assert(!ts::query("python",text,ts::Kind.Highlights,0,text.len,caps,341));
     assert(caps.len == before && ts::last_error.len == 0);
-    assert(ts::query("python",text,"highlights",0,16,caps,341));
+    assert(ts::query("python",text,ts::Kind.Highlights,0,16,caps,341));
     assert(caps.len == before*2);
     var marks: ts::Mark[>..] = [];
     assert(ts::highlights("python",text,0,16,341,3,marks));
@@ -355,7 +371,9 @@ fn query_bytes() {
         let language,kind,ok = split_once(line,'\t');
         assert(ok);
         var source: u8[>..] = [];
-        let _ = ts::read_query(language,kind,source);
+        for known in ts::KINDS {
+            if ts::kind_name(known) == kind { let _ = ts::read_query(language,known,source); }
+        }
         ts::put_u32(out,source.len);
         out.append(source);
     }
@@ -371,10 +389,10 @@ fn main() {
     injection_precedence();
     interpreter_markers();
     var source: u8[>..] = [];
-    assert(ts::read_query("javascript","highlights",source));
+    assert(ts::read_query("javascript",ts::Kind.Highlights,source));
     assert(source.len > 2000 && find(source,"@keyword.function") >= 0);
     for name in ["","../rust","./rust","usr/rust","rust/..",".","..","ru\0st"] {
-        assert(!ts::query_directory(name) && !ts::read_query(name,"highlights",source));
+        assert(!ts::query_directory(name) && !ts::read_query(name,ts::Kind.Highlights,source));
     }
     assert(ts::query_directory("Rust 🦀"));
     var name: u8[>..] = [];
@@ -408,11 +426,13 @@ fn main() {
     partial_nodes();
     branch_nodes();
     session_reset();
+    source_changes();
     document_changes();
     parse_deadline();
     large_source();
     interrupted_parser();
     retained_document();
+    early_colors();
     alternating_documents();
     format_injection();
     injection_coordinates();
@@ -507,7 +527,7 @@ fn paged_locals() {
             let earlier = ts::matching_prefix(syntax::language_id("python"),text,edge,2671,4);
             // The earlier page did not save its source. Its declarations
             // are still valid across a tracked edit to the end of the file.
-            assert(earlier >= 0 && ts::prefixes[earlier].stored == 0);
+            assert(earlier >= 0 && ts::prefixes.entries[earlier].stored == 0);
         }
         if i == 2 {
             text[7] = 'P';
@@ -519,8 +539,8 @@ fn paged_locals() {
         assert(scope_count(text,marks,"variable.parameter","hidden") == 0);
         assert(scope_count(text,marks,"namespace","package") == (if i == 2 { 0 } else { 1 }));
         let slot = ts::matching_prefix(syntax::language_id("python"),text,first,2670+i);
-        assert(slot >= 0 && ts::prefixes[slot].count == 2);
-        assert(ts::prefixes[slot].size == text.len);
+        assert(slot >= 0 && ts::prefixes.entries[slot].count == 2);
+        assert(ts::prefixes.entries[slot].size == text.len);
         // Moving back and forward by more than the cache's local window
         // reuses the earlier checkpoint and keeps only open definitions.
         marks.clear();
@@ -529,8 +549,8 @@ fn paged_locals() {
         assert(scope_count(text,marks,"variable.parameter","hidden") == 0);
         assert(scope_count(text,marks,"namespace","package") == (if i == 2 { 0 } else { 1 }));
         let earlier = ts::matching_prefix(syntax::language_id("python"),text,previous,2670+i);
-        assert(earlier >= 0 && ts::prefixes[earlier].count == 2);
-        assert(ts::prefixes.len <= ts::PREFIX_LIMIT && ts::prefix_bytes() <= ts::PREFIX_BYTES);
+        assert(earlier >= 0 && ts::prefixes.entries[earlier].count == 2);
+        assert(ts::prefixes.entries.len <= ts::PREFIX_LIMIT && ts::prefix_bytes() <= ts::PREFIX_BYTES);
     }
 
     // When every visible reference is resolved in its own function,
@@ -562,7 +582,7 @@ fn long_function() {
         assert(ts::highlights("python",text,first,text.len,111+i,0,marks));
         let expected = if i == 2 || i == 4 { 0 } else { 1 };
         assert(scope_count(text,marks,"variable.parameter","long_name") == expected);
-        assert(ts::matching_prefix(syntax::language_id("python"),text,first,111+i) >= 0 && ts::prefix_source.len > 0);
+        assert(ts::matching_prefix(syntax::language_id("python"),text,first,111+i) >= 0 && ts::prefixes.source.len > 0);
     }
 }
 
@@ -584,20 +604,20 @@ fn alternating_documents() {
         assert(ts::highlights("python",source,first,source.len,revision,0,marks));
         assert(scope_count(source,marks,"variable.parameter",name) == 1);
         let prefix = ts::matching_prefix(syntax::language_id("python"),source,first,revision);
-        assert(prefix >= 0 && ts::prefixes[prefix].revision == revision);
-        assert(ts::prefixes.len <= ts::PREFIX_LIMIT && ts::prefix_bytes() <= ts::PREFIX_BYTES);
+        assert(prefix >= 0 && ts::prefixes.entries[prefix].revision == revision);
+        assert(ts::prefixes.entries.len <= ts::PREFIX_LIMIT && ts::prefix_bytes() <= ts::PREFIX_BYTES);
         let parser = ts::parser_for("python",ts::DOCUMENT,revision);
         assert(parser >= 0 && ts::parsers[parser].revision == revision);
         if i < 2 { handles[doc] = ts::parsers[parser].handle; }
         if i == 2 || i == 3 {
             assert(handles[0] != handles[1] && ts::parsers[parser].handle == handles[doc]);
-            assert(ts::prefixes.len == 2);
+            assert(ts::prefixes.entries.len == 2);
         }
         var live = 0;
         for &p in ts::parsers { if p.handle > 0 { live += 1; } }
         assert(live <= ts::MAX_PARSERS);
     }
-    assert(ts::prefixes.len == ts::PREFIX_LIMIT);
+    assert(ts::prefixes.entries.len == ts::PREFIX_LIMIT);
     ts::invalidate();
     assert(ts::documents.len == 0);
 }
@@ -696,7 +716,7 @@ fn combined_layers() {
         var caps: ts::Capture[>..] = [];
         for _ in 2 {
             caps.clear();
-            assert(ts::layer_query(layer,ranges,source,"highlights",0,source.len,320,caps));
+            assert(ts::layer_query(layer,ranges,source,ts::Kind.Highlights,0,source.len,320,caps));
             assert(caps.len > 0 && layer.id >= 0);
             let parser = ts::parser_for("html",ts::INJECTION);
             assert(parser >= 0 && ts::parsers[parser].layer_id == layer.id);
@@ -727,10 +747,120 @@ fn indexed_combined() {
         else { assert(layer.id != child); }
         child = layer.id;
         var caps: ts::Capture[>..] = [];
-        assert(ts::layer_query(layer,spans,text,"highlights",query,query+3,rev,caps));
+        assert(ts::layer_query(layer,spans,text,ts::Kind.Highlights,query,query+3,rev,caps));
         let parser = ts::parser_for("markdown-rustdoc",ts::INJECTION);
         assert(parser >= 0 && ts::parsers[parser].layer_id == child);
     }
+}
+
+// A compiled query survives the way through a file, and a damaged one does not.
+fn cached_queries() {
+    for name in ["rust","html"] {
+        var file: u8[>..] = [];
+        assert(ts::grammar_path(name,file) && language::load(tsworker::lang,file));
+        for kind in [ts::Kind.Highlights, ts::Kind.Injections, ts::Kind.Textobjects] {
+            var source: u8[>..] = [];
+            assert(ts::read_query(name,kind,source));
+            var compiled = query::QueryBuilder {};
+            var restored = query::QueryBuilder {};
+            let error,_ = query::compile(compiled,tsworker::lang,source);
+            assert(error == 0 && compiled.steps.len > 0);
+            var data: u8[>..] = [];
+            var again: u8[>..] = [];
+            query::encode(compiled,7,data);
+            assert(query::decode(restored,7,data) && restored.steps[..] == compiled.steps[..]);
+            query::encode(restored,7,again);
+            assert(again == data);
+            assert(!query::decode(restored,8,data) && !query::decode(restored,7,data[..data.len-1]));
+            data[data.len/2] = 255-data[data.len/2];
+            assert(!query::decode(restored,7,data));
+        }
+    }
+}
+
+// A frame gets the colors of its lines while the parser is busy with the rest
+// of a long text. For lines between complete items they are the final ones.
+fn early_colors() {
+    let pieces = ["fn first(a: u8) -> u8 { let b = a + 1; b }\n", "struct Pair { left: i64, right: String }\n",
+                  "impl Pair { fn sum(&self) -> i64 { self.left } }\n", "const LIMIT: usize = 12;\n",
+                  "enum Kind { One, Two(u8) }\n", "fn text() -> &'static str { \"a\\n\" }\n\n"];
+    var seed = 11;
+    ts::interactive = true;
+    for round in 4 {
+        ts::shutdown();
+        var text: u8[>..] = [];
+        while text.len < 400000 { text.append(pieces[random(seed,pieces.len)]); }
+        let revision = 77000+round;
+        let first = hx::line_start(text,round*30000);
+        let past = hx::line_start(text,first+3000);
+        var marks: ts::Mark[>..] = [];
+        var early: ts::Mark[>..] = [];
+        for _ in 2000 {
+            ts::begin_frame();
+            ts::be_patient(revision,1000000000,first,past);
+            assert(!ts::highlights("rust",text,first,past,revision,0,marks));
+            ts::impatient();
+            if ts::early_highlights(syntax::language_id("rust"),text,first,past,revision,early) { break; }
+            sleep_ms(5);
+        }
+        assert(early.len > 300 && marks.len == 0 && !ts::frame.early_arrived);
+        for _ in 100 { if ts::highlights("rust",text,first,past,revision,0,marks) { break; } }
+        assert(marks.len == early.len);
+        for &mark,i in marks { assert(mark.start == early[i].start && mark.end == early[i].end && mark.name == early[i].name); }
+    }
+    ts::interactive = false;
+}
+
+// The layers that a part of a text needs are the same that touch it if all of
+// the text is resolved together.
+fn layers_in_parts() {
+    let pieces = ["/// Doc *text* with \x60code\x60.\nfn f() { g(1); }\n", "// plain words\n",
+                  "fn m() { println!(\"{x}\", vec![1, /* inner */ 2]); }\n", "outer!(inner!(some(\"a\")), /// odd\n b);\n",
+                  "macro_rules! m { ($a:expr) => { /// doc\n $a }; }\n", "fn j() { json!({\"a\": [1, {}]}); }\n\n"];
+    let fences = ["# Title *x*\n\n", "Text with \x60code\x60 and <b>html</b>.\n\n", "\x60\x60\x60rust\n/// doc *y*\nfn f() {}\n\x60\x60\x60\n\n",
+                  "- item **b**\n  - [link](url)\n\n", "<div>\n\n<script>let x = 1;</script>\n\n</div>\n\n", "> quote _c_\n> more\n\n"];
+    var seed = 7;
+    for language,kind in ["rust","markdown"] {
+        for _ in 3 {
+            var text: u8[>..] = [];
+            for _ in 30 { text.append((if kind == 0 { pieces } else { fences })[random(seed,6)]); }
+            var all: ts::Layer[>..] = [];
+            var all_spans: ts::Span[>..] = [];
+            assert(ts::layers(language,text,0,text.len,-1,all,all_spans));
+            assert(all.len > 10);
+            for _ in 20 {
+                let first = random(seed,text.len);
+                let past = min(text.len,first+1+random(seed,200));
+                var part: ts::Layer[>..] = [];
+                var spans: ts::Span[>..] = [];
+                assert(ts::layers(language,text,first,past,-1,part,spans));
+                var expected = 0;
+                for layer in all {
+                    let wanted = all_spans[layer.first..layer.past];
+                    if layer.parent < 0 || !ts::visible_content(wanted,first,past) { continue; }
+                    expected += 1;
+                    var found = false;
+                    for other in part[1..] {
+                        found = found || (other.language == layer.language && other.depth == layer.depth &&
+                                          same_spans(spans[other.first..other.past],wanted));
+                    }
+                    assert(found);
+                }
+                assert(part.len == expected+1);
+            }
+        }
+    }
+}
+
+fn same_spans(a: const ts::Span[:], b: const ts::Span[:]) -> bool {
+    if a.len != b.len { return false; }
+    for span,i in a { if span.start != b[i].start || span.end != b[i].end { return false; } }
+    true
+}
+
+fn random(seed: i64&, limit: i64) -> i64 {
+    seed = (seed*1103515245+12345)%2147483648;
+    (seed >> 8)%limit
 }
 
 fn partial_nodes() {
@@ -786,7 +916,7 @@ fn interpreter_markers() {
             ts::Capture { start: 0, end: source.len, name: "injection.content", group: 0, injection: syntax::language_id("ruby"), .. },
         ];
         var queue: ts::Candidate[>..] = [];
-        ts::candidates(source,group,0,queue,true);
+        ts::candidates(source,group,0,queue);
         if expected[i].len == 0 { assert(queue.len == 0); }
         else { assert(queue.len == 1 && queue[0].language == syntax::language_id(expected[i])); }
     }
@@ -807,7 +937,7 @@ fn injection_precedence() {
         ts::Capture { start: 25, end: 29, name: "injection.content", group: 3, pattern: 8,
                       injection: syntax::language_id("html"), .. },
     ];
-    assert(ts::add_children(0,"012345678901234567890123456789",content,layers,spans,0,30,true,ts::layer_limits()));
+    assert(ts::add_children(0,"012345678901234567890123456789",content,layers,spans,0,30,ts::layer_limits()));
     assert(layers.len == 4 && layers[1].language == syntax::language_id("json"));
     assert(layers[2].start == 15 && layers[2].end == 22 && layers[2].past-layers[2].first == 2);
     assert(layers[3].start == 25 && layers[3].end == 29);
@@ -816,7 +946,7 @@ fn injection_precedence() {
     for limits in [ts::LayerLimits { layers: 2, spans: 9 },ts::LayerLimits { layers: 8, spans: 2 }] {
         layers.pop_n(layers.len-1);
         spans.clear();
-        assert(!ts::add_children(0,"012345678901234567890123456789",content,layers,spans,0,30,true,limits));
+        assert(!ts::add_children(0,"012345678901234567890123456789",content,layers,spans,0,30,limits));
         assert(layers.len == 2 && spans.len == 1 && spans[0].start == 3 && spans[0].end == 13);
     }
     // A chain of aliases injecting each other at the same offsets must
@@ -829,7 +959,7 @@ fn injection_precedence() {
         let same = [ts::Capture { start: 0, end: 30, name: "injection.content", group: 0,
                                   injection: lang, include_children: true, .. }];
         let parent = layers.len-1;
-        assert(ts::add_children(parent,"012345678901234567890123456789",same,layers,spans,0,30,true,ts::layer_limits()));
+        assert(ts::add_children(parent,"012345678901234567890123456789",same,layers,spans,0,30,ts::layer_limits()));
     }
     assert(layers.len == 2 && spans.len == 1 && layers[1].language == json);
     var adjacent: ts::Span[>..] = [
@@ -871,18 +1001,16 @@ fn many_injections() {
 
 fn format_injection() {
     let source = "fn f() { anyhow!(\"No debug adapter\"); Ok(json!(lsp::ApplyWorkspaceEditResponse { applied: true })) }";
-    var layers: ts::Layer[>..] = [];
-    var spans: ts::Span[>..] = [];
-    assert(ts::layers("rust",source,0,source.len,-1,layers,spans,true));
-    var json = false;
-    var format_args = false;
-    for layer in layers {
-        if layer.language == syntax::language_id("json") { json = source[layer.start..layer.end] == "{ applied: true }"; }
-        if layer.language == syntax::language_id("rust-format-args") {
-            format_args = layer.depth == 2 && layers[layer.parent].language == syntax::language_id("rust-format-args-macro");
-        }
-    }
-    assert(json && format_args);
+    hx::map_layers(source,-1,syntax::language_id("rust"));
+    let fields = find(source,"applied");
+    let json_layer = hx::layer_at(source,fields,fields);
+    let json = hx::layer_map.layers[json_layer];
+    assert(json.language == syntax::language_id("json") && source[json.start..json.end] == "{ applied: true }");
+    let message = find(source,"No debug");
+    let format_layer = hx::layer_at(source,message,message);
+    let format_args = hx::layer_map.layers[format_layer];
+    assert(format_args.language == syntax::language_id("rust-format-args") && format_args.depth == 2);
+    assert(hx::layer_map.layers[format_args.parent].language == syntax::language_id("rust-format-args-macro"));
 }
 
 fn branch_nodes() {
@@ -927,18 +1055,67 @@ fn compare_document(e: const editor::Editor&, edited: bool) {
     let parser = ts::parser_for("python",ts::DOCUMENT,revision);
     assert(parser >= 0);
     if edited {
-        let change = ts::parsers[parser].change;
-        assert(change.revision == revision && change.size == source.len);
-        assert(change.first + change.tail > 20);
+        var runs: ts::Run[>..] = [];
+        let size = ts::parsers[parser].source_size;
+        assert(ts::runs_between(ts::parsers[parser].revision,revision,size,source.len,runs));
+        assert(runs[0].len+runs[runs.len-1].len > 20);
     }
-    assert(ts::request("python",source,"nodes",0,source.len,revision));
+    assert(request_nodes(source,source.len,revision));
     assert(ts::parsers[parser].source_size == source.len);
-    assert(ts::parsers[parser].change.revision == -1);
+    assert(ts::unparsed.runs.len == 1 && ts::unparsed.runs[0].len == source.len);
     var nodes: u8[>..] = [];
     nodes.append(ts::reply);
-    assert(ts::request("python","","nodes",0,0));
-    assert(ts::request("python",source,"nodes",0,source.len));
+    assert(request_nodes("",0));
+    assert(request_nodes(source,source.len));
     assert(nodes == ts::reply);
+}
+
+// Follow random transactions and rebuild the text from what stayed the same.
+fn source_changes() {
+    ts::invalidate();
+    var random = rng { s: 20270201 };
+    for round in 300 {
+        var old: u8[>..] = [];
+        for _ in rand_int(random,40) { old.push('a'+(rand_int(random,26)) as u8); }
+        var text: u8[>..] = [];
+        text.append(old);
+        let first = 1000000+round*100;
+        let steps = 1+rand_int(random,6);
+        for step in steps {
+            var t = hx::Transaction {};
+            var at = 0;
+            while at <= text.len && rand_int(random,5) > 0 {
+                let start = at+rand_int(random,12);
+                let end = start+rand_int(random,4);
+                if end > text.len { break; }
+                hx::change(t,start,end,"0123456789"[..rand_int(random,5)]);
+                at = end+rand_int(random,2);
+            }
+            if t.edits.len == 0 { hx::change(t,0,0,"x"); }
+            let size = text.len;
+            hx::apply_text(text,t);
+            ts::advance_document(first+step,first+step+1,size,text.len,t.edits);
+        }
+        for known in 2 {
+            // Without the parts, the hulls of the last transactions remain.
+            if known == 1 { ts::forget_changes(0,0); }
+            var runs: ts::Run[>..] = [];
+            assert(ts::runs_between(first,first+steps,old.len,text.len,runs));
+            var changes: ts::Replacement[>..] = [];
+            ts::replacements(runs,old.len,text.len,changes);
+            var built: u8[>..] = [];
+            var at = 0;
+            for change in changes {
+                built.append(old[at..change.old]);
+                assert(built.len == change.now);
+                built.append(text[change.now..change.now+change.inserted]);
+                at = change.old+change.removed;
+            }
+            built.append(old[at..]);
+            assert(built == text);
+        }
+    }
+    ts::invalidate();
 }
 
 fn document_changes() {
@@ -982,16 +1159,36 @@ fn document_changes() {
     compare_document(e,true);
     editor::travel(e,2);
     compare_document(e,true);
+    // Each cursor is a change of its own.
+    extra.clear();
+    for i in 200 { format(extra,"def f",i,"(a):\n    return [a, ",i,"]\n"); }
+    hx::reset(t);
+    hx::change(t,0,editor::active_text(e).len,extra);
+    assert(editor::apply(e,t));
+    compare_document(e,false);
+    for text in ["é = a\n    return","return b or","yield"] {
+        hx::reset(t);
+        var at = 0;
+        loop {
+            let found = find(editor::active_text(e)[at..],"return");
+            if found < 0 { break; }
+            at += found+6;
+            hx::change(t,at-6,at,text);
+        }
+        assert(t.edits.len == 200 && editor::apply(e,t));
+        assert(ts::unparsed.runs.len == 201);
+        compare_document(e,false);
+    }
     // A replacement without a tracked transaction must send full text,
     // even if its length is unchanged.
     var replacement: u8[>..] = [];
     replacement.append("# a completely different document\nvalue = 1\n");
     replacement.resize(editor::active_text(e).len,' ');
     ts::bind_document(e.doc,1234567);
-    assert(ts::request("python",replacement,"nodes",0,replacement.len,1234567));
+    assert(request_nodes(replacement,replacement.len,1234567));
     var actual: u8[>..] = [];
     actual.append(ts::reply);
-    assert(ts::request("python",replacement,"nodes",0,replacement.len));
+    assert(request_nodes(replacement,replacement.len));
     assert(actual == ts::reply);
     editor::release(e);
     ts::shutdown();
@@ -1019,20 +1216,20 @@ fn parse_deadline() {
     line.push('\n');
     for _ in 1024 { text.append(line); }
     ts::bind_document(7,212);
-    assert(ts::request("python",text,"nodes",0,16,212));
+    assert(request_nodes(text,16,212));
     var changed: u8[>..] = [];
     changed.push('a');
     changed.append(text);
     ts::advance_document(212,213,text.len,changed.len,0,text.len);
     ts::bind_document(7,213);
-    assert(!ts::request("python",changed,"nodes",0,16,213));
+    assert(!request_nodes(changed,16,213));
     assert(ts::last_error == "Tree-sitter timed out parsing python");
     assert(ts::parser_failures.len == 1 && ts::parser_for("python",ts::DOCUMENT,213) < 0);
     ts::bind_document(8,214);
-    assert(ts::request("python","ok = 1","nodes",0,6,214));
+    assert(request_nodes("ok = 1",6,214));
     ts::parser_failures[0].until = 0;
     ts::bind_document(7,215);
-    assert(ts::request("python","ok = 2","nodes",0,6,215));
+    assert(request_nodes("ok = 2",6,215));
     assert(ts::parser_failures.len == 0);
     ts::shutdown();
 }

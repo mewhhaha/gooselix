@@ -212,6 +212,9 @@ document, which is enough for most files, 10 ms after a jump, and 4 ms when it
 already has colors to show. Later frames don't wait for the same reply again.
 It stays in the pipe until the main loop finds it and draws the pane again. A parser gets one request at a time. A
 later frame or command that needs the parser reads the outstanding reply first.
+For a new document of more than 64 KiB the parser pauses a little after the visible
+lines and sends their colors ahead. They can differ from the final ones where
+a construct ends further down, and the next frame replaces them.
 Replies are stored under the revision and range that they answer, so a late one
 never colors newer text. Headless runs wait for every reply.
 
@@ -853,7 +856,10 @@ from there when it is needed, so they cost nothing at start.
 The parser and query engine in [src/tree_sitter](../src/tree_sitter) are a
 port of Tree-sitter's C library as pinned by Helix (`tree-house-bindings`
 0.3.2). Trees, error recovery, incremental parsing, query analysis and
-capture order match the original. The [license](../src/tree_sitter/LICENSE-tree-sitter)
+capture order match the original, with [one difference](../src/tree_sitter/repetition.goose):
+after an edit, the C library visits each item of every list around it, such as all
+functions of a file. The port reuses the unchanged parts of a list as a whole.
+The [license](../src/tree_sitter/LICENSE-tree-sitter)
 applies to these files, and those of the grammars to the
 [ported scanners](../src/tree_sitter/scanners).
 
@@ -868,12 +874,17 @@ selection, query inheritance, predicate evaluation, nested injections, local
 names, rainbow brackets, and styling run in the editor process.
 
 A worker accepts sources up to the editor’s document limit or 1 GiB,
-whichever is smaller. The editor tracks the unchanged prefix and suffix of a
-document through transactions, undo and redo. It sends the intervening bytes
-and the starting row and byte column on the next syntax request. The worker
+whichever is smaller. The editor [notes each change](../src/core/syntax/source_change.goose)
+of a document in transactions, undo and redo. The next syntax request sends
+the new bytes of each changed part, with the row and byte column of the first.
+More than 4,096 parts go as one, from the first to the last. The worker
 edits its previous tree and reads the new source through a gap buffer. A new
 worker, another document or an injection receives the full source and parses
 it from scratch.
+
+Workers store compiled queries in `gooselix-queries` in Helix's cache directory,
+because compiling one takes up to 25 ms. [A file](../src/tree_sitter/query_cache.goose)
+serves only the same query, grammar file and executable.
 
 A pool retains up to six active parser processes. Injected code
 and transient previews use different trees from edited documents. For
@@ -902,12 +913,12 @@ suggestions on the same document revision use the lexical fallback for
 five seconds. This delay leaves the underlying document, later revisions
 and unrelated previews free to use their own parsers.
 
-Combined injections such as Rust documentation comments can span an
-entire file. For an unchanged document, the editor reuses the resolved
-source ranges and tree when scrolling. It maintains one index for display
-and another for requests that need metadata about missing grammars.
-Queries exceeding 32,767 captures or 65,536 captures plus child ranges
-skip this cache. Edits invalidate the index. A change to a file with many
+Injections are looked up in the visible part of a document, and further
+ahead while the view scrolls. The worker extends the search to whatever takes part in
+the same decisions: everything that a combined injection such as Rust
+documentation comments captures, and the text of captures that include their
+children, where another pattern can win. The editor keeps the source ranges that it found
+until the next edit. A change to a file with many
 combined injections can still require parsing all the embedded text.
 
 Ranged node requests for indentation seek to the relevant subtree and retain ancestors,

@@ -6,7 +6,6 @@ import core.increment.integer;
 import core.object;
 import core.syntax.textobject_cache;
 import core.syntax.predicates;
-import core.structure;
 import std;
 import core.search.matcher;
 import core.search.compiler;
@@ -1904,7 +1903,7 @@ fn upstream_vectors() {
     print(vectors::CASES.len," upstream selection, movement, search and text object cases passed");
 }
 
-struct PredicateCase { op: const u8[:], id: i64, kind: i64, value: const u8[:], pass: bool }
+struct PredicateCase { op: const u8[:], id: i64, kind: ts::StepKind, value: const u8[:], pass: bool }
 
 // One match has the nodes "a", "b" and "a\nb" as @x and "a" as @y. Predicates
 // without "any" hold for every node. The others need one, also any-of.
@@ -1917,62 +1916,70 @@ fn predicate_tests() {
         ts::RawCapture { id: 0, start: 4, end: 7, kind: "name", child_first: 0, child_end: 0, .. },
     ];
     let cases = [
-        PredicateCase { op: "eq?", id: 0, kind: 2, value: "a", pass: false },
-        PredicateCase { op: "not-eq?", id: 0, kind: 2, value: "x", pass: true },
-        PredicateCase { op: "any-eq?", id: 0, kind: 2, value: "b", pass: true },
-        PredicateCase { op: "any-not-eq?", id: 0, kind: 2, value: "x", pass: false },
-        PredicateCase { op: "eq?", id: 2, kind: 2, value: "a", pass: true },
-        PredicateCase { op: "any-eq?", id: 2, kind: 2, value: "a", pass: false },
-        PredicateCase { op: "match?", id: 0, kind: 2, value: "^(a|b)", pass: true },
-        PredicateCase { op: "match?", id: 0, kind: 2, value: "^.$", pass: false },
-        PredicateCase { op: "not-match?", id: 0, kind: 2, value: "^b", pass: false },
-        PredicateCase { op: "any-match?", id: 0, kind: 2, value: "^.$", pass: true },
-        PredicateCase { op: "any-not-match?", id: 0, kind: 2, value: "^.$", pass: true },
-        PredicateCase { op: "any-of?", id: 0, kind: 2, value: "b", pass: true },
-        PredicateCase { op: "any-of?", id: 2, kind: 2, value: "b", pass: false },
-        PredicateCase { op: "not-any-of?", id: 0, kind: 2, value: "b", pass: true },
-        PredicateCase { op: "eq?", id: 1, kind: 1, value: "", pass: false },
-        PredicateCase { op: "any-eq?", id: 1, kind: 1, value: "", pass: true },
-        PredicateCase { op: "not-kind-eq?", id: 0, kind: 2, value: "name", pass: false },
-        PredicateCase { op: "offset!", id: 0, kind: 2, value: "1", pass: true },
+        PredicateCase { op: "eq?", id: 0, kind: ts::StepKind.Text, value: "a", pass: false },
+        PredicateCase { op: "not-eq?", id: 0, kind: ts::StepKind.Text, value: "x", pass: true },
+        PredicateCase { op: "any-eq?", id: 0, kind: ts::StepKind.Text, value: "b", pass: true },
+        PredicateCase { op: "any-not-eq?", id: 0, kind: ts::StepKind.Text, value: "x", pass: false },
+        PredicateCase { op: "eq?", id: 2, kind: ts::StepKind.Text, value: "a", pass: true },
+        PredicateCase { op: "any-eq?", id: 2, kind: ts::StepKind.Text, value: "a", pass: false },
+        PredicateCase { op: "match?", id: 0, kind: ts::StepKind.Text, value: "^(a|b)", pass: true },
+        PredicateCase { op: "match?", id: 0, kind: ts::StepKind.Text, value: "^.$", pass: false },
+        PredicateCase { op: "not-match?", id: 0, kind: ts::StepKind.Text, value: "^b", pass: false },
+        PredicateCase { op: "any-match?", id: 0, kind: ts::StepKind.Text, value: "^.$", pass: true },
+        PredicateCase { op: "any-not-match?", id: 0, kind: ts::StepKind.Text, value: "^.$", pass: true },
+        PredicateCase { op: "any-of?", id: 0, kind: ts::StepKind.Text, value: "b", pass: true },
+        PredicateCase { op: "any-of?", id: 2, kind: ts::StepKind.Text, value: "b", pass: false },
+        PredicateCase { op: "not-any-of?", id: 0, kind: ts::StepKind.Text, value: "b", pass: true },
+        PredicateCase { op: "eq?", id: 1, kind: ts::StepKind.Capture, value: "", pass: false },
+        PredicateCase { op: "any-eq?", id: 1, kind: ts::StepKind.Capture, value: "", pass: true },
+        PredicateCase { op: "not-kind-eq?", id: 0, kind: ts::StepKind.Text, value: "name", pass: false },
+        PredicateCase { op: "offset!", id: 0, kind: ts::StepKind.Text, value: "1", pass: true },
     ];
     for case in cases {
         var groups = [ts::Group { pattern: 0, first: 0, past: raw.len, next: -1, .. }];
         var patterns = [ts::Pattern { first: 0, past: 4, tail: 0, .. }];
-        let steps = [ts::Step { kind: 2, text: case.op, .. }, ts::Step { kind: 1, id: case.id, .. },
-                     ts::Step { kind: case.kind, id: 0, text: case.value }, ts::Step { kind: 0, .. }];
-        ts::apply_predicates(text,raw,groups,patterns,steps,true,-1);
+        let steps = [ts::Step { kind: ts::StepKind.Text, text: case.op, .. }, ts::Step { kind: ts::StepKind.Capture, id: case.id, .. },
+                     ts::Step { kind: case.kind, id: 0, text: case.value }, ts::Step { kind: ts::StepKind.End, .. }];
+        ts::apply_predicates(text,raw,groups,patterns,steps,ts::Kind.Indents,-1);
         assert(groups[0].keep == case.pass);
     }
+    // An unknown predicate does not hide the next one.
+    var groups = [ts::Group { pattern: 0, first: 0, past: raw.len, next: -1, .. }];
+    var patterns = [ts::Pattern { first: 0, past: 6, tail: 0, .. }];
+    let steps = [ts::Step { kind: ts::StepKind.Text, text: "offset!", .. }, ts::Step { kind: ts::StepKind.End, .. },
+                 ts::Step { kind: ts::StepKind.Text, text: "eq?", .. }, ts::Step { kind: ts::StepKind.Capture, id: 0, .. },
+                 ts::Step { kind: ts::StepKind.Text, text: "a", .. }, ts::Step { kind: ts::StepKind.End, .. }];
+    ts::apply_predicates(text,raw,groups,patterns,steps,ts::Kind.Textobjects,-1);
+    assert(!groups[0].keep);
 }
 
 // The fork drops a query with a predicate it does not know there.
 fn query_check_tests() {
-    let name = ts::Step { kind: 1, id: 0, .. };
-    let word = ts::Step { kind: 2, text: "a", .. };
-    let local = ts::Step { kind: 2, text: "local", .. };
+    let name = ts::Step { kind: ts::StepKind.Capture, id: 0, .. };
+    let word = ts::Step { kind: ts::StepKind.Text, text: "a", .. };
+    let local = ts::Step { kind: ts::StepKind.Text, text: "local", .. };
     var error: u8[>..] = [];
-    assert(ts::check_predicate("tags","eq?",[name,word],error) && ts::check_predicate("tags","eq?",[name,name],error));
-    assert(ts::check_predicate("highlights","any-of?",[name],error));
-    assert(ts::check_predicate("highlights","is-not?",[local],error));
-    assert(ts::check_predicate("textobjects","offset!",[name,word],error));
-    assert(ts::check_predicate("indents","not-one-line?",[name],error));
-    assert(!ts::check_predicate("highlights","is-not?",[local,word],error) && error == "unknown property 'local'");
+    assert(ts::check_predicate(ts::Kind.Tags,"eq?",[name,word],error) && ts::check_predicate(ts::Kind.Tags,"eq?",[name,name],error));
+    assert(ts::check_predicate(ts::Kind.Highlights,"any-of?",[name],error));
+    assert(ts::check_predicate(ts::Kind.Highlights,"is-not?",[local],error));
+    assert(ts::check_predicate(ts::Kind.Textobjects,"offset!",[name,word],error));
+    assert(ts::check_predicate(ts::Kind.Indents,"not-one-line?",[name],error));
+    assert(!ts::check_predicate(ts::Kind.Highlights,"is-not?",[local,word],error) && error == "unknown property 'local'");
     error.clear();
-    assert(!ts::check_predicate("highlights","one-line?",[name],error) && error == "unknown predicate #one-line?");
+    assert(!ts::check_predicate(ts::Kind.Highlights,"one-line?",[name],error) && error == "unknown predicate #one-line?");
     error.clear();
-    assert(!ts::check_predicate("tags","eq?",[name],error) && error == "invalid arguments for #eq?");
-    assert(!ts::check_predicate("tags","match?",[name,name],error) && !ts::check_predicate("tags","any-of?",[word],error));
-    assert(!ts::check_predicate("injections","set!",[word],error));
+    assert(!ts::check_predicate(ts::Kind.Tags,"eq?",[name],error) && error == "invalid arguments for #eq?");
+    assert(!ts::check_predicate(ts::Kind.Tags,"match?",[name,name],error) && !ts::check_predicate(ts::Kind.Tags,"any-of?",[word],error));
+    assert(!ts::check_predicate(ts::Kind.Injections,"set!",[word],error));
     error.clear();
-    let pattern = ts::Step { kind: 2, text: "(", .. };
-    assert(!ts::check_predicate("tags","match?",[name,pattern],error) && error.len > 0);
+    let pattern = ts::Step { kind: ts::StepKind.Text, text: "(", .. };
+    assert(!ts::check_predicate(ts::Kind.Tags,"match?",[name,pattern],error) && error.len > 0);
 }
 
 // Repeated names in one match form one extent. A declared movement
 // capture wins over an around capture even if no movement survived.
 fn grouped_object_tests() {
-    var query = hx::ObjectQuery {};
+    let query .= hx::object_query;
     let names = ["function.inside","function.around","function.movement",
                  "comment.around","_helper","wrong.around","class.invalid"];
     let groups = [ts::Group { first: 0, past: 4, .. },
@@ -1988,28 +1995,21 @@ fn grouped_object_tests() {
         ts::RawCapture { id: 1, start: 15, end: 21, kind: "", .. },
         ts::RawCapture { id: 0, start: 18, end: 20, kind: "", .. },
     ];
-    hx::load_object_query(query,9,100,names,raw,groups);
-    assert(query.layer == 9 && query.captures.len == 4 && query.extents.len == 5);
+    hx::load_objects(names,100,raw,groups);
+    assert(query.captures.len == 4 && query.extents.len == 5);
     var hits: hx::Range[>..] = [];
-    var key = hx::ObjectKey { layer: 9, ch: 'f', mode: -1 };
-    hx::select_objects(query,key,hits);
+    hx::select_objects('f',hx::Pick.Next,hits);
     assert(hits.len == 0);
-    key.mode = 1;
-    hx::select_objects(query,key,hits);
+    hx::select_objects('f',hx::Pick.Around,hits);
     assert(hits.len == 2 && hits[0] == hx::range(102,111) && hits[1] == hx::range(115,121));
     hits.clear();
-    key.mode = 0;
-    hx::select_objects(query,key,hits);
+    hx::select_objects('f',hx::Pick.Inside,hits);
     assert(hits.len == 2 && hits[0] == hx::range(107,110) && hits[1] == hx::range(118,120));
     hits.clear();
-    key.mode = -2;
-    key.ch = 'c';
-    hx::select_objects(query,key,hits);
+    hx::select_objects('c',hx::Pick.Previous,hits);
     assert(hits.len == 1 && hits[0] == hx::range(102,104));
-    hx::fit_object_query(query,hx::OBJECT_CACHE_RANGES-3);
-    assert(query.layer == 9);
-    hx::fit_object_query(query,hx::OBJECT_CACHE_RANGES-2);
-    assert(query.layer < 0 && query.extents.len == 0 && query.captures.len == 0);
+    hx::clear_objects();
+    assert(query.extents.len == 0 && query.captures.len == 0);
 }
 
 fn capture_cache_tests() {
@@ -2023,7 +2023,7 @@ fn capture_cache_tests() {
         hx::range(30,40),hx::range(90,110),hx::range(110,110),
     ];
     var idx: hx::CaptureRange[>..] = [];
-    hx::index_capture_ranges(hits,false,idx);
+    hx::index_ranges(hits,hx::Pick.Around,idx);
     for p in 0..221 {
         var want = hx::point(-1);
         for h in hits {
@@ -2031,28 +2031,34 @@ fn capture_cache_tests() {
                 want = h;
             }
         }
-        assert(hx::capture_for_pos(idx,p,1) == want);
+        let picked,found = hx::pick_range(idx,p,hx::Pick.Around);
+        assert(found == (want.anchor >= 0) && (!found || picked == want));
     }
     hits.clear();
     idx.clear();
     for i in 10000 { hits.push(hx::range(i*10,i*10+5)); }
-    hx::index_capture_ranges(hits,false,idx);
-    assert(hx::capture_for_pos(idx,99993,1) == hx::range(99990,99995));
-    assert(hx::capture_for_pos(idx,99995,1).head < 0);
-    assert(hx::capture_for_pos(idx,100000,1).head < 0);
-    hx::prepare_object_cache("",-1);
-    for i in 6 {
-        let key = hx::ObjectKey { layer:0,ch:i,mode:1 };
-        let _ = hx::record_object(key,hits,4);
+    hx::index_ranges(hits,hx::Pick.Around,idx);
+    let last,_ = hx::pick_range(idx,99993,hx::Pick.Around);
+    assert(last == hx::range(99990,99995));
+    for pos in [99995,100000] {
+        let _,found = hx::pick_range(idx,pos,hx::Pick.Around);
+        assert(!found);
     }
-    assert(hx::object_entries.len == 4 && hx::object_ranges.len == 40000);
-    for i in 6 {
-        let key = hx::ObjectKey { layer:0,ch:i,mode:1 };
-        let value,found = hx::cached_object(key,123);
-        assert(found == (i >= 2));
-        if found { assert(value == hx::range(120,125)); }
+    // 27 indexes of this size reach the limit, and the oldest ones leave.
+    let cache .= hx::object_cache;
+    hx::clear_objects();
+    for i in 30 {
+        cache.clock += 1;
+        let _ = hx::keep_index(hx::ObjectIndex { window: hx::Window { layer: i, first: 0, past: 100000 },
+                                                ch: 'f', pick: hx::Pick.Around, .. },idx);
     }
-    hx::prepare_object_cache("",-1);
+    assert(cache.indexes.len == 26 && cache.ranges.len == 260000);
+    for index in cache.indexes {
+        assert(index.window.layer >= 4 && index.past-index.first == 10000);
+        let picked,_ = hx::pick_range(cache.ranges[index.first..index.past],123,hx::Pick.Around);
+        assert(picked == hx::range(120,125));
+    }
+    hx::clear_objects();
 }
 
 // Word jump labels alternate from the cursor. Skipped one-grapheme words

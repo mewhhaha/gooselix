@@ -45,7 +45,7 @@ fn indent_file(file: const u8[:], revision: i64, report: IndentReport&) -> bool 
     if !ts::available(name) { print(file,": missing grammar for ",name); return false; }
     ts::activate(name);
     var query: u8[>..] = [];
-    if !ts::read_query(name,"indents",query) {
+    if !ts::read_query(name,ts::Kind.Indents,query) {
         print(file,": language '",name,"' has no indent query");
         return false;
     }

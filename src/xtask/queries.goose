@@ -16,15 +16,16 @@ fn query_check() -> bool {
         let name = language.name;
         if !selected(name) { continue; }
         if !ts::available(name) { skipped += 1; continue; }
-        for kind in ["highlights","locals","injections","indents","textobjects","tags","rainbows"] {
+        for kind in [ts::Kind.Highlights, ts::Kind.Locals, ts::Kind.Injections, ts::Kind.Indents,
+                     ts::Kind.Textobjects, ts::Kind.Tags, ts::Kind.Rainbows] {
             var query: u8[>..] = [];
             if !ts::read_query(name,kind,query) {
-                if query.len > 0 && trim(query).len > 0 { print("Invalid query inheritance in ",name,"/",kind); return false; }
+                if query.len > 0 && trim(query).len > 0 { print("Invalid query inheritance in ",name,"/",ts::kind_name(kind)); return false; }
                 continue;
             }
             var captures: ts::Capture[>..] = [];
             if !ts::query(name,"\n",kind,0,1,captures) {
-                print("Failed to compile ",name,"/",kind,".scm ",ts::last_error);
+                print("Failed to compile ",name,"/",ts::kind_name(kind),".scm ",ts::last_error);
                 return false;
             }
             count += 1;

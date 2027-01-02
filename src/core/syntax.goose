@@ -17,17 +17,20 @@ struct FileTypeGlob {
     length: i64,
     next: i64 = -1,
 }
-var file_types: FileTypeGlob[>..] = [];
 // File globs have one of three kinds of required literals. Index
 // suffixes by their final two bytes and other literals by a pair that
 // must occur somewhere in the path. Only patterns with no such pair
 // need checking for every path. Collisions just add candidates.
-var suffixes: i64[512] = [-1;512];
-var fragments: i64[512] = [-1;512];
-var unindexed = -1;
-var visited: i64[512] = [0;512];
-var search_id = 0;
-var matcher = glob::Set {};
+root struct FileTypes {
+    globs: FileTypeGlob[>..] = [],
+    suffixes: i64[512] = [-1; 512],
+    fragments: i64[512] = [-1; 512],
+    unindexed: i64 = -1,
+    visited: i64[512] = [0; 512],   // by the latest search
+    searches: i64 = 0,
+}
+var file_types = FileTypes {};
+var matcher = glob::Set {};     // for all of them
 // Own the keys. A config reload can replace the source arena, and
 // retaining slices into it would leave the previous index dangling.
 struct Entry { start:i64, end:i64, id:i64, next:i64 }
@@ -59,7 +62,7 @@ fn lookup(index: const Index&, word: const u8[:]) -> i64 {
         if index.bytes[entry.start..entry.end] == word { return entry.id; }
         n = entry.next;
     }
-    return -1;
+    -1
 }
 
 fn insert(index: Index&, word: const u8[:], id: i64) {
@@ -104,26 +107,26 @@ fn index_glob(pattern: const u8[:], id: i64) {
     var entry,ok = compile_file_type(matcher,pattern,id);
     if !ok { return; }
     let literal,suffix = glob::required_literal(matcher,entry.pattern);
-    let index = file_types.len;
+    let index = file_types.globs.len;
     if literal.len < 2 {
-        entry.next = unindexed;
-        unindexed = index;
+        entry.next = file_types.unindexed;
+        file_types.unindexed = index;
     } else {
         let n = pair_hash(literal[literal.len-2],literal[literal.len-1]);
         if suffix {
-            entry.next = suffixes[n];
-            suffixes[n] = index;
+            entry.next = file_types.suffixes[n];
+            file_types.suffixes[n] = index;
         } else {
-            entry.next = fragments[n];
-            fragments[n] = index;
+            entry.next = file_types.fragments[n];
+            file_types.fragments[n] = index;
         }
     }
-    file_types.push(entry);
+    file_types.globs.push(entry);
 }
 
 fn file_type_matches(g: glob::Set&, entry: FileTypeGlob, name: const u8[:], file: const u8[:]) -> bool {
     if !entry.full && file.len == name.len { return false; }
-    return glob::matches(g,entry.pattern,if entry.full { name } else { file });
+    glob::matches(g, entry.pattern, if entry.full { name } else { file })
 }
 
 // Each index is built when it is first needed.
@@ -132,7 +135,7 @@ fn index_names() {
     for n in language_count() {
         let id = configured_id(n);
         let name = language(id).name;
-        if lookup(by_name,name) < 0 { insert(by_name,name,id); }
+        if lookup(by_name, name) < 0 { insert(by_name, name, id); }
     }
 }
 
@@ -140,16 +143,16 @@ fn index_shebangs() {
     if !outdated(by_shebang) { return; }
     for n in language_count() {
         let id = configured_id(n);
-        insert_all(by_shebang,language(id).shebangs,id);
+        insert_all(by_shebang, language(id).shebangs, id);
     }
 }
 
 fn index_file_types() {
     if !outdated(by_extension) { return; }
-    file_types.clear();
-    for &head in suffixes { head = -1; }
-    for &head in fragments { head = -1; }
-    unindexed = -1;
+    file_types.globs.clear();
+    for &head in file_types.suffixes { head = -1; }
+    for &head in file_types.fragments { head = -1; }
+    file_types.unindexed = -1;
     glob::restore(matcher,glob::Mark { code:0,intervals:0,bytes:0 });
     for n in language_count() {
         let id = configured_id(n);
@@ -163,11 +166,11 @@ fn index_file_types() {
 fn language_id(name: const u8[:]) -> i64 {
     if name.len == 0 { return -1; }
     index_names();
-    return lookup(by_name,name);
+    lookup(by_name, name)
 }
 
 fn language_name(id: i64) -> const u8[:] {
-    return if id < 0 { "text" } else { language(id).name };
+    if id < 0 { "text" } else { language(id).name }
 }
 
 // A scope such as "source.rust" does not name a language in :lang,
@@ -177,7 +180,7 @@ fn language_for_scope(scope: const u8[:]) -> i64 {
         let id = configured_id(n);
         if language(id).scope == scope { return id; }
     }
-    return -1;
+    -1
 }
 
 var shebang_regex = hxre::Program {};
@@ -222,11 +225,11 @@ fn filename_extension(name: const u8[:]) -> const u8[:],bool {
 fn match_candidates(first: i64, best: i64&, name: const u8[:], file: const u8[:]) {
     var n = first;
     while n >= 0 {
-        let size = file_types[n].length;
-        let prior = if best < 0 { -1 } else { file_types[best].length };
+        let size = file_types.globs[n].length;
+        let prior = if best < 0 { -1 } else { file_types.globs[best].length };
         if (size > prior || (size == prior && n > best)) &&
-                file_type_matches(matcher,file_types[n],name,file) { best = n; }
-        n = file_types[n].next;
+                file_type_matches(matcher, file_types.globs[n], name, file) { best = n; }
+        n = file_types.globs[n].next;
     }
 }
 
@@ -235,25 +238,25 @@ fn detect(name: const u8[:], text: const u8[:]) -> i64 {
     index_file_types();
     let file = path::basename(name);
     var found = -1;
-    match_candidates(unindexed,found,name,file);
+    match_candidates(file_types.unindexed, found, name, file);
     if name.len >= 2 {
         let tail = pair_hash(name[name.len-2],name[name.len-1]);
-        match_candidates(suffixes[tail],found,name,file);
-        search_id += 1;
+        match_candidates(file_types.suffixes[tail], found, name, file);
+        file_types.searches += 1;
         for i in 1..name.len {
             let n = pair_hash(name[i-1],name[i]);
-            if fragments[n] >= 0 && visited[n] != search_id {
-                visited[n] = search_id;
-                match_candidates(fragments[n],found,name,file);
+            if file_types.fragments[n] >= 0 && file_types.visited[n] != file_types.searches {
+                file_types.visited[n] = file_types.searches;
+                match_candidates(file_types.fragments[n], found, name, file);
             }
         }
     }
-    if found >= 0 { return file_types[found].language; }
+    if found >= 0 { return file_types.globs[found].language; }
     let ext,present = filename_extension(name);
     if present {
         let id = lookup(by_extension,ext);
         if id >= 0 { return id; }
     }
     let interpreter,_ = shebang_marker(text);
-    return interpreter;
+    interpreter
 }

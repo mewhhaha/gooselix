@@ -41,10 +41,8 @@ struct Capture {
     parent_subtree: i64 = -1,
 }
 
-fn capture_limit() -> i64 {
-    let exemplar = [Capture { .. }];
-    unix::document_limit()/bytes_of(exemplar).len
-}
+const CAPTURE_BYTES = 200;  // that one takes at most
+fn capture_limit() -> i64 { unix::document_limit()/CAPTURE_BYTES }
 
 fn append_capture(out: Capture[>..]&, name: const u8[:], start: i64, end: i64,
                   group: i64, id: i64, pattern: const Pattern&,
@@ -61,16 +59,19 @@ fn append_capture(out: Capture[>..]&, name: const u8[:], start: i64, end: i64,
     out.push(value);
 }
 
-fn query_ranges(language: i64, text: const u8[:], kind: const u8[:], first: i64, past: i64,
-         out: Capture[>..]&, revision: i64, ranges: const Span[:], base: i64, newline: i64 = -1,
-         layer_id: i64 = -1, injected: bool = false) -> bool {
-    if !request_ranges(language,text,kind,first,past,revision,ranges,base,layer_id,-1,injected) { return false; }
+fn captures_of(source: const Source&, kind: Kind, first: i64, past: i64, out: Capture[>..]&, newline: i64 = -1) -> bool {
+    request(source, Ask.Captures { kind: kind, first: first, past: past }) && read_captures(source, kind, out, newline)
+}
+
+// Read the captures in the latest reply.
+fn read_captures(source: const Source&, kind: Kind, out: Capture[>..]&, newline: i64 = -1) -> bool {
+    let base = source.base;
     var names: const u8[:][>..] = [];
     var patterns: Pattern[>..] = [];
     var raw: RawCapture[>..] = [];
     var groups: Group[>..] = [];
     var order: i64[>..] = [];
-    if !matches(text,names,patterns,raw,groups,order,kind,base,newline-base) { return false; }
+    if !matches(source.text, names, patterns, raw, groups, order, kind, base, newline-base) { return false; }
     // A caller can accumulate several layers in one array. Keep all
     // earlier layers intact when a new one exceeds the reserve.
     let saved = out.len;
@@ -87,14 +88,15 @@ fn query_ranges(language: i64, text: const u8[:], kind: const u8[:], first: i64,
         for j in begin..end {
             let c = raw[j];
             if out.len >= limit { out.pop_n(out.len-saved); return false; }
-            append_capture(out,names[c.id],base+c.start,base+c.end,n,group.pattern,pattern,
-                           c.child_first,c.child_end,c.subtree,c.parent_start,c.parent_subtree);
+            append_capture(out, names[c.id], base+c.start, base+c.end, n, group.pattern, pattern,
+                           c.child_first, c.child_end, c.subtree, c.parent_start, c.parent_subtree);
         }
     }
     true
 }
 
-fn query(language: const u8[:], text: const u8[:], kind: const u8[:], first: i64, past: i64,
+fn query(language: const u8[:], text: const u8[:], kind: Kind, first: i64, past: i64,
          out: Capture[>..]&, revision: i64 = -1) -> bool {
-    return query_ranges(syntax::language_id(language),text,kind,first,past,out,revision,no_ranges,0);
+    let source = Source { language: syntax::language_id(language), text: text, revision: revision, .. };
+    captures_of(source, kind, first, past, out)
 }
