@@ -157,10 +157,44 @@ fn jumps() {
     editor::clear_jumps(list);
 }
 
+// Long typing with many cursors combines its steps before it ends.
+fn many_cursors() {
+    var text: u8[>..] = [];
+    for _ in 3000 { text.append("a\n"); }
+    var before: u8[>..] = [];
+    before.append(text);
+    var ranges: hx::Range[>..] = [hx::point(0)];
+    var primary = 0;
+    var h = hx::History {};
+    var b = hx::new_history(h);
+    var t = hx::Transaction {};
+    var starts: i64[>..] = [];
+    for key in 100 {
+        // Every third key replaces the last one instead of adding to it.
+        let removed = if key%3 == 2 { 1 } else { 0 };
+        hx::reset(t);
+        for p in text.len { if text[p] == '\n' { hx::change(t, p-removed, p, "xyz"[key%3..key%3+1]); } }
+        hx::record(h, b, text, ranges, primary, t);
+        starts.clear();
+        hx::replaced_starts(h, starts);
+        assert(starts.len == t.edits.len);
+        for op, i in t.edits { assert(h.data[starts[i]..starts[i]+removed] == text[op.start..op.end]); }
+        hx::apply_changes(text, ranges, primary, t);
+        assert(h.patches.len <= (hx::MANY_STEPS+1)*3000);
+    }
+    hx::checkpoint(h, b, ranges, primary);
+    assert(h.steps.len == 1 && h.patches.len == 3000);
+    var after: u8[>..] = [];
+    after.append(text);
+    assert(hx::travel(h, b, text, ranges, primary, -1) && text == before);
+    assert(hx::travel(h, b, text, ranges, primary, 1) && text == after);
+}
+
 fn main() {
     var seed = rng { s: 71062 };
     for _ in 5000 { batch(seed); }
     counted_travel();
+    many_cursors();
     cancelled_branch();
     jumps();
     print("5000 randomized history batches, cancelled edits and jump navigation passed");

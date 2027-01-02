@@ -101,6 +101,10 @@ fn record<F>(h: History&, branch: Branch&, ranges: const Range[:], primary: i64,
         branch.latest = id;
         branch.current = id;
         branch.pending = true;
+    } else {
+        let revision = h.revisions[branch.current];
+        let waiting = h.patches.len-h.steps[revision.first].first;
+        if h.steps.len-revision.first >= MANY_STEPS && waiting >= MANY_PATCHES { compose_revision(h, branch.current); }
     }
     let first = h.patches.len;
     var offset = 0;
@@ -117,8 +121,6 @@ fn record<F>(h: History&, branch: Branch&, ranges: const Range[:], primary: i64,
     revision.end = h.steps.len;
     revision.delta += offset;
     if revision.delta < 0 { revision.can_cancel = false; }
-    let waiting = h.patches.len-h.steps[revision.first].first;
-    if h.steps.len-revision.first >= MANY_STEPS && waiting >= MANY_PATCHES { compose_revision(h, branch.current); }
 }
 
 fn replace_steps(h: History&, revision: i64, batch: const Batch&) {
