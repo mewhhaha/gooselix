@@ -43,6 +43,8 @@ root struct History {
     revisions: Revision[>..] = [],
     ranges: Range[>..] = [],
     steps: Step[>..] = [],
+    // See mark_step().
+    mark: i64 = 0,
     patches: Patch[>..] = [],
     data: u8[>..] = [],
 }
@@ -71,6 +73,21 @@ fn restore(h: const History&, s: State, ranges: Range[>..]&, primary: i64&) {
 // then depends on the number of cursors, not of keys.
 let MANY_STEPS = 32;
 let MANY_PATCHES = 65536;
+
+fn combine_waiting(h: History&, branch: Branch) {
+    let first = h.revisions[branch.current].first;
+    if branch.pending && h.mark <= first && h.steps.len-first >= MANY_STEPS &&
+       h.patches.len-h.steps[first].first >= MANY_PATCHES { compose_revision(h, branch.current); }
+}
+
+// A later command may split the pending revision at the returned step, so
+// the steps around it stay apart.
+fn mark_step(h: History&, branch: Branch) -> i64 {
+    h.mark = 0;
+    combine_waiting(h, branch);
+    h.mark = h.steps.len;
+    h.mark
+}
 
 // Record each constituent transaction of the current edit, before it is
 // applied. Finishing an insert, changing views or pressing Ctrl-s commits all
@@ -102,9 +119,7 @@ fn record<F>(h: History&, branch: Branch&, ranges: const Range[:], primary: i64,
         branch.current = id;
         branch.pending = true;
     } else {
-        let revision = h.revisions[branch.current];
-        let waiting = h.patches.len-h.steps[revision.first].first;
-        if h.steps.len-revision.first >= MANY_STEPS && waiting >= MANY_PATCHES { compose_revision(h, branch.current); }
+        combine_waiting(h, branch);
     }
     let first = h.patches.len;
     var offset = 0;

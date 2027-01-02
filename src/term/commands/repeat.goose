@@ -443,7 +443,7 @@ fn completion_point(e: Editor&) {
     e.completion_doc = e.doc;
     e.completion_revision = e.docs[e.doc].revision;
     e.completion_pending = if branch.pending { branch.current } else { -1 };
-    e.completion_step = e.history.steps.len;
+    e.completion_step = hx::mark_step(e.history, branch);
     e.completion_event = e.last_insert.len;
     if branch.pending { e.completion_before = e.history.revisions[branch.current]; }
     e.completion_ranges.clear();
