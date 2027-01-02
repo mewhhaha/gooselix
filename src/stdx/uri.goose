@@ -42,13 +42,6 @@ fn from_file_path(path: const u8[:], out: u8[>..]&, directory: bool = false) -> 
     return true;
 }
 
-fn hex(c: u8) -> i64 {
-    if ascii::is_digit(c) { return c-'0'; }
-    if c >= 'A' && c <= 'F' { return c-'A'+10; }
-    if c >= 'a' && c <= 'f' { return c-'a'+10; }
-    return -1;
-}
-
 fn to_file_path(input: const u8[:], out: u8[>..]&) -> bool {
     if !starts_with(input, "file://") { return false; }
     var i = 7;
@@ -67,8 +60,8 @@ fn to_file_path(input: const u8[:], out: u8[>..]&) -> bool {
         if c == '#' || c == '?' { break; }
         if c == 0 { return false; }
         if c == '%' && i+2 < input.len {
-            let a = hex(input[i+1]);
-            let b = hex(input[i+2]);
+            let a = ascii::hex_value(input[i+1]);
+            let b = ascii::hex_value(input[i+2]);
             // Linux paths cannot contain NUL. Keep malformed percent
             // escapes literally, as percent_decode does.
             if a == 0 && b == 0 { return false; }

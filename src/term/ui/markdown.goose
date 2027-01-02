@@ -119,9 +119,7 @@ fn markdown_entity(value: const u8[:]) -> i64 {
     if start >= value.len || value.len > 8 { return -1; }
     var number = 0;
     for c in value[start..] {
-        let digit = if ascii::is_digit(c) { (c-'0') as i64 }
-                    else if c >= 'a' && c <= 'f' { 10+(c-'a') as i64 }
-                    else if c >= 'A' && c <= 'F' { 10+(c-'A') as i64 } else { -1 };
+        let digit = ascii::hex_value(c);
         if digit < 0 || (!hex && digit > 9) { return -1; }
         number = number*(if hex { 16 } else { 10 })+digit;
         if number > 0x10ffff { return 0xfffd; }
@@ -214,43 +212,49 @@ fn inline_markdown(doc: Markdown&, theme: const Theme&, text: const u8[:], base:
         let end = token.past;
         // Tight items omit paragraph tags. If an inline tag starts the
         // next row after a heading or code block, it supplies the indent.
-        if indent > 1 && doc.text.len == 0 &&
-           (token.event == InlineEvent.Link || token.event == InlineEvent.Image ||
-            token.event == InlineEvent.Auto || (token.starts >= 0 && token.right == end-start)) {
-            md_prefix(doc, indent);
-        }
-        if token.event == InlineEvent.Delimiter {
-            if token.ends > 0 {
-                styles.pop_n(token.ends);
-                style = if styles.len == 0 { base } else { styles[styles.len-1] };
-            }
-            md_styled(doc, theme, text[start+token.left..end-token.right], style);
-            var pair = token.starts;
-            while pair >= 0 {
-                let matched = pairs[pair];
-                style = patch(normal, Style { add: matched.modifier, .. });
+        let tag = match token.event { Link, Image, Auto => true, _ => token.starts >= 0 && token.right == end-start };
+        if indent > 1 && doc.text.len == 0 && tag { md_prefix(doc, indent); }
+        match token.event {
+            Delimiter => {
+                if token.ends > 0 {
+                    styles.pop_n(token.ends);
+                    style = if styles.len == 0 { base } else { styles[styles.len-1] };
+                }
+                md_styled(doc, theme, text[start+token.left..end-token.right], style);
+                var pair = token.starts;
+                while pair >= 0 {
+                    let matched = pairs[pair];
+                    style = patch(normal, Style { add: matched.modifier, .. });
+                    styles.push(style);
+                    pair = matched.inner;
+                }
+            },
+            Code => {
+                let first = start+token.value;
+                md_code_span(doc, theme, text[first..end-token.value], offset+first, returns);
+            },
+            Link, Image => {
+                style = normal;
                 styles.push(style);
-                pair = matched.inner;
-            }
-        } else if token.event == InlineEvent.Code {
-            let first = start+token.value;
-            md_code_span(doc, theme, text[first..end-token.value], offset+first, returns);
-        } else if token.event == InlineEvent.Link || token.event == InlineEvent.Image {
-            style = normal;
-            styles.push(style);
-        } else if token.event == InlineEvent.LinkEnd {
-            styles.pop_n(1);
-            style = if styles.len == 0 { base } else { styles[styles.len-1] };
-        } else if token.event == InlineEvent.Auto {
-            md_styled(doc, theme, text[start+1..end-1], normal);
-        } else if token.event == InlineEvent.Break {
-            if (doc.text.len > 0 && doc.text.len != last_break) || indent > 0 {
-                doc.text.push('\n');
-                md_prefix(doc, indent);
-                last_break = doc.text.len;
-            }
-        } else if token.event == InlineEvent.Escape {
-            md_styled(doc, theme, text[start+1..end], style);
+            },
+            LinkEnd => {
+                styles.pop_n(1);
+                style = if styles.len == 0 { base } else { styles[styles.len-1] };
+            },
+            Auto => {
+                md_styled(doc, theme, text[start+1..end-1], normal);
+            },
+            Break => {
+                if (doc.text.len > 0 && doc.text.len != last_break) || indent > 0 {
+                    doc.text.push('\n');
+                    md_prefix(doc, indent);
+                    last_break = doc.text.len;
+                }
+            },
+            Escape => {
+                md_styled(doc, theme, text[start+1..end], style);
+            },
+            Tag => {},
         }
         p = end;
     }
@@ -396,61 +400,70 @@ fn md_render_blocks(doc: Markdown&, theme: const Theme&, plan: const MarkdownBlo
         let kind = ev.kind;
         let depth = ev.depth;
         let content = plan.source[ev.first..ev.past];
-        if (kind == BlockKind.ListStart && depth > 1) || kind == BlockKind.ItemEnd {
-            if md_pending(doc, pending, false) { blank = false; }
-        } else if kind == BlockKind.ListEnd {
-            if depth == 0 { doc.text.push('\n'); blank = true; }
-        } else if kind == BlockKind.Item {
-            md_prefix(pending, depth);
-            if ev.value < 0 { append_markdown(pending, "• ", get_style(theme, "markup.list.unnumbered")); }
-            else {
-                var prefix: u8[..32] = "";
-                format(prefix, ev.value, ". ");
-                append_markdown(pending, prefix, get_style(theme, "markup.list.numbered"));
-            }
-        } else if kind == BlockKind.Rule {
-            md_completed(doc, pending);
-            append_markdown(doc, "───", get_style(theme, "punctuation.special"));
-            doc.text.append("\n\n");
-            blank = true;
-        } else if kind == BlockKind.Html {
-            if pending.text.len == 0 { md_prefix(pending, depth); }
-            if ev.value != 0 { pending.html_code = ev.value > 0; }
-            append_markdown(pending, content, raw);
-            // The CRLF of a tag is an event that shows nothing in this row.
-            if content.len > 0 { pending.started = true; }
-        } else if kind == BlockKind.Code {
-            md_completed(doc, pending);
-            if pending.text.len == 0 { md_prefix(pending, depth); }
-            if ev.value >= 0 && pending.html_code {
-                color_code(pending, theme, content[ev.value..], "", raw);
-            } else if ev.value >= 0 {
-                let info = content[..ev.value];
-                if contains(info, '&') || contains(info, '\\') {
-                    var decoded = Markdown {};
-                    md_text(decoded, theme, info, Style {}, true);
-                    markdown_code(doc, theme, content[ev.value..], decoded.text);
-                } else { markdown_code(doc, theme, content[ev.value..], info); }
-                doc.text.push('\n');
-            }
-            let _ = md_pending(doc, pending, depth > 0);
-            doc.text.push('\n');
-            blank = true;
-        } else if kind == BlockKind.Heading || kind == BlockKind.Paragraph {
-            var style = base;
-            if kind == BlockKind.Heading {
-                var scope: u8[..32] = "";
-                format(scope, "markup.heading.", ev.value);
-                style = get_style(theme, scope);
-            }
-            let tight = kind == BlockKind.Paragraph && ev.list >= 0 && !plan.lists[ev.list].loose;
-            if !tight && pending.text.len == 0 { md_prefix(pending, depth); }
-            inline_markdown(pending, theme, content, style, depth, ev.open_heading, ev.first, plan.returns);
-            if !tight {
+        match kind {
+            ListStart, ItemEnd => {
+                if (kind == BlockKind.ItemEnd || depth > 1) && md_pending(doc, pending, false) { blank = false; }
+            },
+            ListEnd => {
+                if depth == 0 { doc.text.push('\n'); blank = true; }
+            },
+            Item => {
+                md_prefix(pending, depth);
+                if ev.value < 0 { append_markdown(pending, "• ", get_style(theme, "markup.list.unnumbered")); }
+                else {
+                    var prefix: u8[..32] = "";
+                    format(prefix, ev.value, ". ");
+                    append_markdown(pending, prefix, get_style(theme, "markup.list.numbered"));
+                }
+            },
+            Rule => {
+                md_completed(doc, pending);
+                append_markdown(doc, "───", get_style(theme, "punctuation.special"));
+                doc.text.append("\n\n");
+                blank = true;
+            },
+            Html => {
+                if pending.text.len == 0 { md_prefix(pending, depth); }
+                if ev.value != 0 { pending.html_code = ev.value > 0; }
+                append_markdown(pending, content, raw);
+                // The CRLF of a tag is an event that shows nothing in this row.
+                if content.len > 0 { pending.started = true; }
+            },
+            Code => {
+                md_completed(doc, pending);
+                if pending.text.len == 0 { md_prefix(pending, depth); }
+                if ev.value >= 0 && pending.html_code {
+                    color_code(pending, theme, content[ev.value..], "", raw);
+                } else if ev.value >= 0 {
+                    let info = content[..ev.value];
+                    if contains(info, '&') || contains(info, '\\') {
+                        var decoded = Markdown {};
+                        md_text(decoded, theme, info, Style {}, true);
+                        markdown_code(doc, theme, content[ev.value..], decoded.text);
+                    } else { markdown_code(doc, theme, content[ev.value..], info); }
+                    doc.text.push('\n');
+                }
                 let _ = md_pending(doc, pending, depth > 0);
                 doc.text.push('\n');
                 blank = true;
-            }
+            },
+            Heading, Paragraph => {
+                var style = base;
+                if kind == BlockKind.Heading {
+                    var scope: u8[..32] = "";
+                    format(scope, "markup.heading.", ev.value);
+                    style = get_style(theme, scope);
+                }
+                let tight = kind == BlockKind.Paragraph && ev.list >= 0 && !plan.lists[ev.list].loose;
+                if !tight && pending.text.len == 0 { md_prefix(pending, depth); }
+                inline_markdown(pending, theme, content, style, depth, ev.open_heading, ev.first, plan.returns);
+                if !tight {
+                    let _ = md_pending(doc, pending, depth > 0);
+                    doc.text.push('\n');
+                    blank = true;
+                }
+            },
+            Definition => {},
         }
     }
     if md_pending(doc, pending, false) { blank = false; }

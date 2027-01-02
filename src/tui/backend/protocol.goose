@@ -227,7 +227,7 @@ fn background_report(color: const u8[:]) {
             digits = 0;
             channels += 1;
         } else {
-            if digits == 4 || nibble(c) < 0 { return; }
+            if digits == 4 || ascii::hex_value(c) < 0 { return; }
             digits += 1;
         }
     }

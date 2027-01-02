@@ -3,6 +3,7 @@
 // Helix hover text and normalizes ASCII whitespace and case.
 namespace css;
 import std;
+import stdx.named;
 import math;
 import view.graphics;
 import term.ui.color.channels;
@@ -10,17 +11,14 @@ import term.ui.color.coordinates;
 import term.ui.color.expression;
 import term.ui.css_names;
 
-fn model(name: const u8[:], nested: bool) -> Model {
-    if name == "rgb" || name == "rgba" { return Model.Rgb; }
-    if name == "hsl" || name == "hsla" { return Model.Hsl; }
-    if name == "hwb" || nested && name == "hwba" { return Model.Hwb; }
-    if nested && (name == "hsv" || name == "hsva") { return Model.Hsv; }
-    if name == "lab" { return Model.Lab; }
-    if name == "lch" { return Model.Lch; }
-    if name == "oklab" { return Model.Oklab; }
-    if name == "oklch" { return Model.Oklch; }
-    Model.Unknown
-}
+let MODELS: Named<Model>[12] = [
+    Named { "rgb", Model.Rgb }, Named { "rgba", Model.Rgb }, Named { "hsl", Model.Hsl }, Named { "hsla", Model.Hsl },
+    Named { "hwb", Model.Hwb }, Named { "lab", Model.Lab }, Named { "lch", Model.Lch },
+    Named { "oklab", Model.Oklab }, Named { "oklch", Model.Oklch },
+    // Only the origin of a relative color has these names.
+    Named { "hwba", Model.Hwb }, Named { "hsv", Model.Hsv }, Named { "hsva", Model.Hsv },
+];
+const OUTER_MODELS = 9;
 
 fn invalid() -> Channels, bool { return rgba(0.0, 0.0, 0.0, 0.0), false; }
 
@@ -33,7 +31,7 @@ fn hex_color(digits: const u8[:]) -> Channels, bool {
     if n != 3 && n != 4 && n != 6 && n != 8 { return invalid(); }
     var color = 0;
     for digit in digits {
-        let v = tui::nibble(digit);
+        let v = ascii::hex_value(digit);
         if v < 0 { return invalid(); }
         color = if n <= 4 { color*256+v*17 } else { color*16+v };
     }
@@ -41,7 +39,7 @@ fn hex_color(digits: const u8[:]) -> Channels, bool {
     return from_bytes(color, 255), true;
 }
 
-fn named(name: const u8[:]) -> Channels, bool {
+fn named_color(name: const u8[:]) -> Channels, bool {
     if name == "transparent" { return rgba(0.0, 0.0, 0.0, 0.0), true; }
     var lo = 0;
     var hi = tui::CSS_COLORS.len;
@@ -134,19 +132,14 @@ fn assemble(mode: Model, values: const f32[4]&, relative: bool) -> Channels {
     let y = values[1];
     let z = values[2];
     let a = if relative { values[3] } else { values[3].clamp(0.0, 1.0) };
-    if mode == Model.Rgb {
-        if relative { return rgba(x/255.0, y/255.0, z/255.0, a); }
-        return rgba(x.clamp(0.0, 1.0), y.clamp(0.0, 1.0), z.clamp(0.0, 1.0), a);
+    match mode {
+        Rgb => if relative { rgba(x/255.0, y/255.0, z/255.0, a) }
+               else { rgba(x.clamp(0.0, 1.0), y.clamp(0.0, 1.0), z.clamp(0.0, 1.0), a) },
+        Hsl, Hsv, Hwb => if relative { hue_color(x, y/100.0, z/100.0, mode, a) }
+                         else { hue_color(x, y, z, mode, a) },
+        Lch, Oklch => lch_color(max(x, 0.0), max(y, 0.0), z, mode == Model.Oklch, a),
+        Lab, Oklab => lab_color(max(x, 0.0), y, z, mode == Model.Oklab, a),
     }
-    if mode == Model.Hsl || mode == Model.Hsv || mode == Model.Hwb {
-        if relative { return hue_color(x, y/100.0, z/100.0, mode, a); }
-        return hue_color(x, y, z, mode, a);
-    }
-    let light = max(x, 0.0);
-    if mode == Model.Lch || mode == Model.Oklch {
-        return lch_color(light, max(y, 0.0), z, mode == Model.Oklch, a);
-    }
-    lab_color(light, y, z, mode == Model.Oklab, a)
 }
 
 fn relative_color(mode: Model, origin: Channels, params: const u8[:]) -> Channels, bool {
@@ -182,12 +175,12 @@ recursive fn parse(value: const u8[:], depth: i64 = 0) -> Channels, bool {
             let color, ok = hex_color(value);
             if ok { return color, true; }
         }
-        return named(value);
+        return named_color(value);
     }
     let open = find(value, "(");
     if open <= 0 { return invalid(); }
-    let mode = model(value[..open], depth > 0);
-    if mode == Model.Unknown { return invalid(); }
+    let mode, known = MODELS[..if depth > 0 { MODELS.len } else { OUTER_MODELS }].named(value[..open]);
+    guard known else { return invalid(); }
     let params = value[open+1..value.len-1];
     var at = 0;
     let _ = space(params, at);

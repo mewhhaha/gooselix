@@ -2,6 +2,7 @@
 // The renderer receives the already matched rows plus the unfiltered count.
 namespace tui;
 import std;
+import stdx.named;
 import stdx.path;
 import core.line_ending;
 import tui.layout;
@@ -329,20 +330,23 @@ fn picker(f: Frame&, table: pick::Table, query: const u8[:], items: const u8[:],
     }
 }
 
+let CHANGE_SCOPES: Named<const u8[:]>[6] = [
+    Named { "modified", "diff.delta" }, Named { "added", "diff.plus" }, Named { "untracked", "diff.plus" },
+    Named { "conflict", "diff.delta.conflict" }, Named { "deleted", "diff.minus" },
+    Named { "renamed", "diff.delta.moved" },
+];
+let SEVERITY_SCOPES: Named<const u8[:]>[4] = [
+    Named { "ERROR", "error" }, Named { "WARN", "warning" }, Named { "INFO", "info" }, Named { "HINT", "hint" },
+];
+
 fn change_column_style(f: const Frame&, value: const u8[:]) -> Style {
-    if value == "added" || value == "untracked" { return themed(f, "diff.plus"); }
-    if value == "conflict" { return themed(f, "diff.delta.conflict"); }
-    if value == "deleted" { return themed(f, "diff.minus"); }
-    if value == "renamed" { return themed(f, "diff.delta.moved"); }
-    themed(f, "diff.delta")
+    let scope, _ = CHANGE_SCOPES.named(value);
+    themed(f, scope)
 }
 
 fn diagnostic_column_style(f: const Frame&, value: const u8[:]) -> Style {
-    if value == "ERROR" { return themed(f, "error"); }
-    if value == "WARN" { return themed(f, "warning"); }
-    if value == "INFO" { return themed(f, "info"); }
-    if value == "HINT" { return themed(f, "hint"); }
-    f.base
+    let scope, known = SEVERITY_SCOPES.named(value);
+    if known { themed(f, scope) } else { f.base }
 }
 
 // A picker that returns from below another one keeps its measured widths.

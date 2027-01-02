@@ -44,7 +44,7 @@ fn parse_ref(text: const u8[:], size: i64, id: Id&, target: u8[>..]&) -> Ref {
         return Ref.Symbolic;
     }
     let digits = size*2;
-    if text.len < digits || (text.len > digits && hex_value(text[digits]) >= 0) { return Ref.Broken; }
+    if text.len < digits || (text.len > digits && ascii::hex_value(text[digits]) >= 0) { return Ref.Broken; }
     let value, ok = parse_id(text[..digits], size);
     id = value;
     if ok { Ref.Direct } else { Ref.Broken }

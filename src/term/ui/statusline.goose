@@ -9,10 +9,11 @@ import tui.text;
 import view.gutter;
 import term.ui.spinner;
 
+// What the elements show. The primary selection runs from first to past.
 struct StatusContext {
-    path: const u8[:], absolute_path: const u8[:], mode: editor::Mode, modified: bool, focused: bool,
-    row: i64, column: i64, count: i64, primary: i64, lines: i64,
-    text: const u8[:], first: i64, past: i64, base: Style, diagnostics: i64[4] = [0;4],
+    path: const u8[:], mode: editor::Mode, modified: bool, focused: bool,
+    row: i64, column: i64, count: i64 = 1, primary: i64 = 0, lines: i64 = 1,
+    text: const u8[:] = "", first: i64 = 0, past: i64 = 0, absolute_path: const u8[:] = "",
 }
 
 struct StatusSpan { start: i64, end: i64, style: Style }
@@ -103,7 +104,7 @@ fn selected_length(m: SelectionLength&, text: const u8[:], first: i64, past: i64
 }
 
 fn status_parts(f: const Frame&, ctx: const StatusContext&, length: SelectionLength&, opts: const Options&,
-                elements: const u8[:], parts: StatusParts&) {
+                elements: const u8[:], base: Style, diagnostics: i64[4], parts: StatusParts&) {
     let c .= opts.status;
     for id in elements {
         // Only a prefix of each part can be visible, even when the editor
@@ -111,13 +112,13 @@ fn status_parts(f: const Frame&, ctx: const StatusContext&, length: SelectionLen
         if parts.width >= f.bounds.width { break; }
         let start = parts.text.len;
         let element = STATUS_ELEMENTS[id].value;
-        var style = ctx.base;
+        var style = base;
         match element {
             Mode => {
                 let label = mode_label(f, opts, ctx.mode);
                 if ctx.focused {
                     format(parts.text, " ", label, " ");
-                    if opts.color_modes { style = mode_style(f, ctx.base, ctx.mode); }
+                    if opts.color_modes { style = mode_style(f, base, ctx.mode); }
                 } else { parts.text.resize(start+span_width(label)+2, ' '); }
             },
             Spinner => parts.text.append(spinner(opts.spinner_ms)),
@@ -145,7 +146,7 @@ fn status_parts(f: const Frame&, ctx: const StatusContext&, length: SelectionLen
             },
             Diagnostics => {
                 let show = layout_value(opts.layout, f.layout_bytes, LAYOUT_DIAGNOSTICS, c.diagnostics);
-                status_diagnostics(f, parts, style, ctx.diagnostics, show, false);
+                status_diagnostics(f, parts, style, diagnostics, show, false);
                 continue;
             },
             WorkspaceDiagnostics => {
@@ -163,7 +164,7 @@ fn status_parts(f: const Frame&, ctx: const StatusContext&, length: SelectionLen
             Position => format(parts.text, " ", ctx.row+1, ":", ctx.column+1, " "),
             Separator => {
                 parts.text.append(layout_value(opts.layout, f.layout_bytes, LAYOUT_SEPARATOR, c.separator));
-                style = patch(ctx.base, get_style(f.theme, "ui.statusline.separator"));
+                style = patch(base, get_style(f.theme, "ui.statusline.separator"));
             },
             PositionPercentage => format(parts.text, (ctx.row+1)*100/max(1, ctx.lines), "%"),
             TotalLineNumbers => format(parts.text, " ", ctx.lines, " "),
@@ -193,32 +194,23 @@ fn display_status(f: Frame&, x: i64, y: i64, width: i64, parts: const StatusPart
     }
 }
 
-fn statusline(f: Frame&, length: SelectionLength&, a: Rect, path: const u8[:], mode: editor::Mode,
-              modified: bool, focused: bool, row: i64, column: i64,
-              count: i64, primary: i64, opts: const Options&,
-              lines: i64 = 1, text: const u8[:] = "", absolute_path: const u8[:] = "",
-              first: i64 = 0, past: i64 = -1) {
+fn statusline(f: Frame&, length: SelectionLength&, a: Rect, ctx: StatusContext, opts: const Options&) {
     if area(a) == 0 { return; }
-    let base = get_style(f.theme, if focused { "ui.statusline" } else { "ui.statusline.inactive" });
+    let base = get_style(f.theme, if ctx.focused { "ui.statusline" } else { "ui.statusline.inactive" });
     set_style(f, a, base);
-    var context = StatusContext {
-        path: path, absolute_path: absolute_path, mode: mode, modified: modified,
-        focused: focused, row: row, column: column,
-        count: count, primary: primary, lines: lines, base: base,
-        text: text, first: first, past: if past < 0 { text.len } else { past }, ..
-    };
-    if f.document_diagnostics[0] >= 0 { context.diagnostics = f.document_diagnostics; }
-    else {
-        for d in f.diagnostics { context.diagnostics[if d.level_present { d.severity-1 } else { 3 }] += 1; }
-    }
+    var diagnostics = [0;4];
+    if f.document_diagnostics[0] >= 0 { diagnostics = f.document_diagnostics; }
+    else { for d in f.diagnostics { diagnostics[if d.level_present { d.severity-1 } else { 3 }] += 1; } }
     var lhs = StatusParts {};
     var rhs = StatusParts {};
     var middle = StatusParts {};
-    status_parts(f, context, length, opts, layout_value(opts.layout, f.layout_bytes, LAYOUT_LEFT, opts.status.left),
-                 lhs);
-    status_parts(f, context, length, opts, layout_value(opts.layout, f.layout_bytes, LAYOUT_RIGHT, opts.status.right),
-                 rhs);
-    status_parts(f, context, length, opts, layout_value(opts.layout, f.layout_bytes, LAYOUT_CENTER, opts.status.center), middle);
+    let data = f.layout_bytes[..];
+    status_parts(f, ctx, length, opts, layout_value(opts.layout, data, LAYOUT_LEFT, opts.status.left), base,
+                 diagnostics, lhs);
+    status_parts(f, ctx, length, opts, layout_value(opts.layout, data, LAYOUT_RIGHT, opts.status.right), base,
+                 diagnostics, rhs);
+    status_parts(f, ctx, length, opts, layout_value(opts.layout, data, LAYOUT_CENTER, opts.status.center), base,
+                 diagnostics, middle);
     let rw = min(rhs.width, a.width);
     let lw = min(lhs.width, a.width-rw);
     let mw = min(middle.width, max(0, a.width-2*max(lw, rw)-2));

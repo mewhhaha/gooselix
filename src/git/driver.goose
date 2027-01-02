@@ -248,7 +248,7 @@ fn read_packet(d: Filters&, handle: i64) -> Packet, Span {
         if d.input.len-d.at >= 4 {
             var n = 0;
             for c in d.input[d.at..d.at+4] {
-                let digit = hex_value(c);
+                let digit = ascii::hex_value(c);
                 if digit < 0 { return Packet.Broken, Span {}; }
                 n = n*16+digit;
             }

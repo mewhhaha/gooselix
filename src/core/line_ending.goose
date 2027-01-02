@@ -270,11 +270,6 @@ fn seek_line(text: const u8[:], line: LineCursor&, pos: i64, revision: i64 = -1)
     true
 }
 
-fn line_without_line_ending(text: const u8[:], row: i64) -> const u8[:] {
-    let a = line_pos(text, row);
-    text[a..line_end(text, a)]
-}
-
 fn end_without_line_ending(text: const u8[:]) -> i64 {
     text.len - get_line_ending(text).len
 }

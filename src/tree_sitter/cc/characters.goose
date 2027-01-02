@@ -16,13 +16,6 @@ fn classes() -> u8[256] {
     return table;
 }
 
-fn hex_value(ch: u8) -> i64 {
-    if ch >= '0' && ch <= '9' { return ch-'0'; }
-    let low = ch|32;
-    if low >= 'a' && low <= 'f' { return low-'a'+10; }
-    -1
-}
-
 // The value after a backslash. \u and \U give code points, the rest give
 // single units.
 fn decode_escape(text: const u8[:], at: i64&, universal: bool&) -> i64 {
@@ -33,8 +26,8 @@ fn decode_escape(text: const u8[:], at: i64&, universal: bool&) -> i64 {
         let limit = if kind == 'x' { 16 } else if kind == 'u' { 4 } else { 8 };
         var value = 0;
         var digits = 0;
-        while digits < limit && at < text.len && hex_value(text[at]) >= 0 {
-            value = value*16+hex_value(text[at]);
+        while digits < limit && at < text.len && ascii::hex_value(text[at]) >= 0 {
+            value = value*16+ascii::hex_value(text[at]);
             at += 1;
             digits += 1;
         }

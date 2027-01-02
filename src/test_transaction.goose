@@ -313,7 +313,8 @@ fn branching() {
     assert(text == "x" && !hx::modified(b));
     assert(hx::travel(h, b, text, ranges, primary, 2));
     assert(text == "!x");
-    let n, duration, ok = hx::parse_undo_kind("2m 20s");
+    var err: u8[>..] = [];
+    let n, duration, ok = hx::parse_undo_kind("2m 20s", err);
     assert(ok && duration && n == 140000000000);
 }
 

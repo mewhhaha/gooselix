@@ -612,7 +612,7 @@ fn integer_text(text: const u8[:]) -> i64 {
     }
     var value = 0;
     while at < text.len {
-        let digit = hex_value(text[at]);
+        let digit = ascii::hex_value(text[at]);
         if text[at] != '\'' {
             if digit < 0 || digit >= base { break; }
             value = value*base+digit;

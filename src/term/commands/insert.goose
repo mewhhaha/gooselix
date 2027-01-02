@@ -213,6 +213,16 @@ fn insert_mode(e: Editor&, append: bool) {
     normalize(e);
 }
 
+fn indent_options(e: const Editor&, comments: bool = false) -> hx::IndentOptions {
+    let doc .= e.docs[e.doc];
+    let syntax = has_syntax(doc);
+    hx::IndentOptions {
+        style: doc.indent, tab_width: doc.tab_width,
+        heuristic: if syntax { e.config.indent_heuristic } else { hx::IndentHeuristic.Simple },
+        comments: syntax && comments, revision: doc.revision
+    }
+}
+
 fn insert_with_indent(e: Editor&, end_of_line: bool) {
     let text = near_text(e);
     let ext = e.mode == Mode.Select;
@@ -220,6 +230,7 @@ fn insert_with_indent(e: Editor&, end_of_line: bool) {
     var t = hx::Transaction {};
     var indent: u8[>..] = [];
     let doc .= e.docs[e.doc];
+    let options = indent_options(e);
     var line = hx::LineCursor {};
     var target = 0;
     for r in e.ranges {
@@ -229,8 +240,7 @@ fn insert_with_indent(e: Editor&, end_of_line: bool) {
         let end = line.end;
         if start == end {
             indent.clear();
-            hx::indent_for_empty_line(text, start, doc.indent, doc.tab_width, has_syntax(doc), indent,
-                                      e.config.indent_heuristic, doc.revision);
+            hx::indent_for_empty_line(text, start, options, indent);
             t.selection.push(hx::point(t.offset+start+indent.len));
             hx::change(t, start, start, indent);
         } else {
@@ -246,11 +256,11 @@ fn insert_with_indent(e: Editor&, end_of_line: bool) {
 
 fn open_lines(e: Editor&, below: bool, comments: bool) {
     let doc .= e.docs[e.doc];
-    let tokens = if comments && e.config.continue_comments { comment_tokens(doc) } else { "" };
+    let continued = comments && e.config.continue_comments;
+    let tokens = if continued { comment_tokens(doc) } else { "" };
     var t = hx::Transaction {};
     t.budget = edit_budget(e, true);
-    hx::open_lines(near_text(e), e.ranges, below, count(e), eol(doc), doc.indent, doc.tab_width,
-                   has_syntax(doc), tokens, t, e.config.indent_heuristic, comments && e.config.continue_comments, doc.revision);
+    hx::open_lines(near_text(e), e.ranges, below, count(e), eol(doc), tokens, indent_options(e, continued), t);
     if apply(e, t) { e.mode = Mode.Insert; }
 }
 
@@ -494,9 +504,9 @@ fn insert_newline(e: Editor&) {
     t.budget = edit_budget(e, false);
     refresh_pairs(e, -1);
     let doc .= e.docs[e.doc];
-    let tokens = if e.config.continue_comments { comment_tokens(doc) } else { "" };
-    hx::insert_newline(near_text(e), e.ranges, eol(doc), doc.indent, doc.tab_width, has_syntax(doc), tokens, e.pairs, t,
-                       e.config.indent_heuristic, e.config.continue_comments, doc.revision, true);
+    let comments = e.config.continue_comments;
+    let tokens = if comments { comment_tokens(doc) } else { "" };
+    hx::insert_newline(near_text(e), e.ranges, eol(doc), tokens, e.pairs, indent_options(e, comments), t, true);
     // Selection::new merges overlaps in the computed coordinates
     // before ensure_invariants clips the endpoints to EOF.
     t.primary = e.primary;

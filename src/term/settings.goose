@@ -40,7 +40,7 @@ root struct Config {
     tab_smart: bool = true,
     tab_supersede: bool = false,
     continue_comments: bool = true,
-    indent_heuristic: u8[..16] = "hybrid",
+    indent_heuristic: hx::IndentHeuristic = hx::IndentHeuristic.Hybrid,
     wrap_search: bool = true,
     smart_case: bool = true,
     clipboard: clipboard::Options = clipboard::Options {},

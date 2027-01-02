@@ -112,7 +112,7 @@ fn check_filters(root: const u8[:], out: u8[>..]&) {
         data.clear();
         made.clear();
         var i = tab+1;
-        while i < line.len { data.push((git::hex_value(line[i])*16+git::hex_value(line[i+1])) as! u8); i += 2; }
+        while i < line.len { data.push((ascii::hex_value(line[i])*16+ascii::hex_value(line[i+1])) as! u8); i += 2; }
         let v, ok = git::conversion_at(f, stack, repo, map, file, error);
         let id = index_id(index, file);
         if ok && line[0] == 'c' && git::to_git(f, repo, v, file, id, data, error) { made.append(data); }

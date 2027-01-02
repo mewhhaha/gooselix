@@ -21,12 +21,6 @@ fn traverse(start: Position, text: const u8[:]) -> Position {
     p
 }
 
-fn first_non_whitespace(text: const u8[:], pos: i64) -> i64 {
-    var i = line_start(text, pos);
-    while i < text.len && char_is_whitespace(char_at(text, i)) { i = next_grapheme(text, i); }
-    i
-}
-
 // Each of eight lines has a dense, movable window and a sparse index
 // over the entire measured prefix. Both keep complete grapheme boundaries.
 // Both counters are needed for tabs, wide glyphs and combining marks.

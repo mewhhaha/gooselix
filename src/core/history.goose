@@ -3,6 +3,7 @@
 // move in creation order, even when that crosses a branch point.
 namespace hx;
 import os;
+import stdx.named;
 import core.chars;
 import core.transaction;
 import core.history.compose;
@@ -409,6 +410,20 @@ fn duration_spaces(s: const u8[:], at: i64) -> i64 {
     p
 }
 
+struct TimeUnit { name: const u8[:], seconds: u64 }
+
+const TIME_UNITS: TimeUnit[4] = [
+    TimeUnit { "seconds", 1 }, TimeUnit { "minutes", 60 }, TimeUnit { "hours", 3600 }, TimeUnit { "days", 86400 },
+];
+
+// Names of each unit and its index above.
+const TIME_NAMES: Named<i64>[15] = [
+    Named { "s", 0 }, Named { "sec", 0 }, Named { "second", 0 }, Named { "seconds", 0 },
+    Named { "m", 1 }, Named { "min", 1 }, Named { "minute", 1 }, Named { "minutes", 1 },
+    Named { "h", 2 }, Named { "hr", 2 }, Named { "hour", 2 }, Named { "hours", 2 },
+    Named { "d", 3 }, Named { "day", 3 }, Named { "days", 3 },
+];
+
 struct DurationPart { number: i64, end: i64, unit: i64, next: i64 }
 
 fn duration_part(s: const u8[:], start: i64) -> DurationPart {
@@ -424,15 +439,7 @@ fn duration_part(s: const u8[:], start: i64) -> DurationPart {
     DurationPart { number: start, end: p, unit: a, next: b }
 }
 
-// The index into the units below.
-fn duration_unit(name: const u8[:]) -> i64, bool {
-    if name == "s" || name == "sec" || name == "second" || name == "seconds" { return 0, true; }
-    if name == "m" || name == "min" || name == "minute" || name == "minutes" { return 1, true; }
-    if name == "h" || name == "hr" || name == "hour" || name == "hours" { return 2, true; }
-    if name == "d" || name == "day" || name == "days" { return 3, true; }
-    return 0, false;
-}
-
+// A number of revisions or, if the second result is true, of nanoseconds.
 fn parse_undo_kind(spec: const u8[:], err: u8[>..]&) -> i64, bool, bool {
     let a = duration_spaces(spec, 0);
     var b = spec.len;
@@ -457,9 +464,7 @@ fn parse_undo_kind(spec: const u8[:], err: u8[>..]&) -> i64, bool, bool {
         }
         i = duration_spaces(s, part.next);
     }
-    var seen: bool[4] = [false;4];
-    let units = ["seconds", "minutes", "hours", "days"];
-    let mult: u64[4] = [1, 60, 3600, 86400];
+    var seen = [false;4];
     let limit: u64 = 18446744073709551615;
     var seconds: u64 = 0;
     i = 0;
@@ -469,12 +474,13 @@ fn parse_undo_kind(spec: const u8[:], err: u8[>..]&) -> i64, bool, bool {
         let value, valid = parse_uint(number);
         if !valid { format(err, "integer too large: ", number); return 0, false, false; }
         let name = s[part.unit..part.next];
-        let id, known = duration_unit(name);
+        let id, known = TIME_NAMES.named(name);
         guard known else { format(err, "incorrect time unit: ", name); return 0, false, false; }
-        if seen[id] { format(err, units[id], " specified more than once"); return 0, false, false; }
+        let unit = TIME_UNITS[id];
+        if seen[id] { format(err, unit.name, " specified more than once"); return 0, false, false; }
         seen[id] = true;
-        if value > (limit-seconds)/mult[id] { err.append("duration too large"); return 0, false, false; }
-        seconds += value*mult[id];
+        if value > (limit-seconds)/unit.seconds { err.append("duration too large"); return 0, false, false; }
+        seconds += value*unit.seconds;
         i = duration_spaces(s, part.next);
     }
     // A nanosecond offset this large encompasses every reachable revision.
@@ -482,7 +488,3 @@ fn parse_undo_kind(spec: const u8[:], err: u8[>..]&) -> i64, bool, bool {
     return (seconds as i64)*1000000000, true, true;
 }
 
-fn parse_undo_kind(spec: const u8[:]) -> i64, bool, bool {
-    var err: u8[>..] = [];
-    parse_undo_kind(spec, err)
-}

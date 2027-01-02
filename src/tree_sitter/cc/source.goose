@@ -174,7 +174,7 @@ fn number(src: Source&) -> i64 {
     var value = 0;
     if text[at] == '0' && text[at+1]|32 == 'x' {
         at += 2;
-        while cc::hex_value(text[at]) >= 0 { value = value*16+cc::hex_value(text[at]); at += 1; }
+        while ascii::hex_value(text[at]) >= 0 { value = value*16+ascii::hex_value(text[at]); at += 1; }
     } else {
         while cc::CLASS[text[at]] & cc::DIGIT != 0 { value = value*10+(text[at]-'0'); at += 1; }
     }

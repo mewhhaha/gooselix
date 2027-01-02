@@ -8,7 +8,7 @@ import binary;
 import view.graphics;
 import term.ui.color.angle;
 
-enum Model { Rgb, Hsl, Hwb, Hsv, Lab, Lch, Oklab, Oklch, Unknown }
+enum Model { Rgb, Hsl, Hwb, Hsv, Lab, Lch, Oklab, Oklch }
 
 struct Channels { r: f32, g: f32, b: f32, a: f32 }
 

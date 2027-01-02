@@ -331,22 +331,3 @@ fn plain_pairs(text: const u8[:], ranges: const Range[:], ch: i64, count: i64, p
         if pair.anchor < 0 || pair.head < 0 { pair = point(-1); }
     }
 }
-
-// Collect complete pairs atomically. Duplicate delimiter positions would
-// cause two cursor edits to change the same byte.
-fn get_surround_pos(text: const u8[:], ranges: const Range[:], ch: i64,
-                    count: i64, positions: i64[>..]&) -> bool {
-    var result: i64[>..] = [];
-    var seen = dictionary<i64, bool> {};
-    var pairs: Range[>..] = [];
-    plain_pairs(text, ranges, ch, count, pairs);
-    for pair in pairs {
-        let a = pair.anchor;
-        let b = pair.head;
-        if a < 0 || b < 0 || !seen.insert(a, true) || !seen.insert(b, true) { return false; }
-        result.push(a);
-        result.push(b);
-    }
-    positions.append(result);
-    return true;
-}
