@@ -1,4 +1,4 @@
-"""Black-box checks against the installed launcher and wtime executable."""
+"""Black-box checks against the installed executable."""
 import codecs
 import itertools
 import json

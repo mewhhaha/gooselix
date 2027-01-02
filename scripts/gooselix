@@ -1,5 +1,0 @@
-#!/bin/sh
-# A native editor needs the caller's working directory, files and environment.
-set -eu
-dir=$(dirname -- "$(readlink -f -- "$0")")
-exec "$dir/gooselix.elf" --allow-files / --allow-env '*' -- "$@"

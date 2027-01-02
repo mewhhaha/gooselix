@@ -561,7 +561,7 @@ The [training script](../contrib/pgo.py) adapts the fork’s `contrib/pgo.py` to
 | `make pgo-merge` | Merge current standard and manual profiles without running the workload |
 | `make pgo` | Build, train and compile `build/pgo/hx` using `--pgo-use` |
 | `make test-pgo` | Run the optimized binary through CLI, terminal and integrated service tests |
-| `make install-pgo` | Install the optimized launcher and ELF under `$(DESTDIR)$(PREFIX)/bin` |
+| `make install-pgo` | Install the optimized executable under `$(DESTDIR)$(PREFIX)/bin` |
 
 Training uses an isolated temporary home and generated source files. It drives a 120-column, 40-row pseudo-terminal with xterm, Kitty and Ghostty settings. Each session edits a buffer, opens a completion menu, undoes the change, scrolls, searches, filters file and buffer pickers, switches buffers and opens and closes split views. The two large Rust fixtures each have 24,000 assignments. Language servers stay disabled during training.
 

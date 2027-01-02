@@ -124,10 +124,8 @@ def main():
         home = work / "home"
         home.mkdir()
         home.chmod(0o777)
-        # The checkout may be in a private directory. The launcher runs the
-        # binary next to it.
-        for name in (buffers.EXE.name, "gooselix.elf"):
-            shutil.copy2(buffers.EXE.with_name(name), work / name)
+        # The checkout may be in a private directory.
+        shutil.copy2(buffers.EXE, work / buffers.EXE.name)
         for start in range(0, len(cases), 32):
             part = cases[start:start + 32]
             batch = work / str(start)

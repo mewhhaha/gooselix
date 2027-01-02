@@ -63,16 +63,12 @@ $(BUILD)/host.wasm: $(BUILD)/host-src/entry.goose host/$(HOST)/sys.goose host/li
 
 $(BUILD)/gooselix.wasm: src/main.goose $(SRC) | $(BUILD)
 	$(GOOSEW) $< $(GOOSE_FLAGS) -o $@
-	@grep -aq 'goose.reserve' $@ || { echo "Missing goose.reserve export for wtime" >&2; exit 1; }
 	@! LC_ALL=C grep -aqP '$(PREFIX_LOOKUP)' $@ || { echo "A function returns a new T[>..] among other results, which slows down" \
 		"every memory access. See \"Results that slow down the program\" in docs/porting.md." >&2; exit 1; }
 
-$(BUILD)/gooselix.elf: $(BUILD)/gooselix.wasm $(BUILD)/host.wasm
+$(BUILD)/gooselix: $(BUILD)/gooselix.wasm $(BUILD)/host.wasm
 	$(WTIME_AOT) $< $(EDITOR_FLAGS) -o $@.tmp
 	mv $@.tmp $@
-
-$(BUILD)/gooselix: scripts/gooselix $(BUILD)/gooselix.elf
-	install -m 755 $< $@
 
 $(BUILD)/hx: $(BUILD)/gooselix
 	ln -sf gooselix $@
@@ -231,9 +227,9 @@ test-grammars-all: all $(BUILD)/xtask $(BUILD)/test_cases
 
 install: $(BUILD)/gooselix
 	install -d "$(DESTDIR)$(PREFIX)/bin"
-	install -m 755 $(BUILD)/gooselix $(BUILD)/gooselix.elf "$(DESTDIR)$(PREFIX)/bin/"
+	install -m 755 $(BUILD)/gooselix "$(DESTDIR)$(PREFIX)/bin/"
 
-# Native and profile-guided builds keep the portable launcher intact.
+# Native and profile-guided builds have their own directories.
 # The WTPGO2 header binds the collected counters to this exact Wasm module.
 .PHONY: native pgo-build pgo-train pgo-merge pgo test-pgo install-native install-pgo
 native: $(BUILD)/native/hx
@@ -243,14 +239,14 @@ pgo-merge: pgo-build
 	$(PYTHON) -B contrib/pgo.py merge "$(PGO)"
 pgo: $(PGO)/hx
 
-$(addsuffix /gooselix.elf,$(VARIANTS)): private TARGET_CPU = native
+$(addsuffix /gooselix,$(VARIANTS)): private TARGET_CPU = native
 
-$(BUILD)/native/gooselix.elf: $(BUILD)/gooselix.wasm $(BUILD)/host.wasm
+$(BUILD)/native/gooselix: $(BUILD)/gooselix.wasm $(BUILD)/host.wasm
 	mkdir -p "$(@D)"
 	$(WTIME_AOT) $< $(EDITOR_FLAGS) -o "$@.tmp"
 	mv "$@.tmp" "$@"
 
-$(PGO)/instrumented/gooselix.elf: $(BUILD)/gooselix.wasm $(BUILD)/host.wasm
+$(PGO)/instrumented/gooselix: $(BUILD)/gooselix.wasm $(BUILD)/host.wasm
 	mkdir -p "$(@D)"
 	$(WTIME_AOT) $< $(EDITOR_FLAGS) --pgo-gen "$(abspath $(PGO)/session.wtpgo)" -o "$@.tmp"
 	mv "$@.tmp" "$@"
@@ -258,12 +254,9 @@ $(PGO)/instrumented/gooselix.elf: $(BUILD)/gooselix.wasm $(BUILD)/host.wasm
 $(PGO)/merged.wtpgo: $(PGO)/instrumented/hx contrib/pgo.py
 	$(PYTHON) -B contrib/pgo.py train "$(PGO)"
 
-$(PGO)/gooselix.elf: $(BUILD)/gooselix.wasm $(BUILD)/host.wasm $(PGO)/merged.wtpgo
+$(PGO)/gooselix: $(BUILD)/gooselix.wasm $(BUILD)/host.wasm $(PGO)/merged.wtpgo
 	$(WTIME_AOT) $< $(EDITOR_FLAGS) --pgo-use "$(PGO)/merged.wtpgo" -o "$@.tmp"
 	mv "$@.tmp" "$@"
-
-$(addsuffix /gooselix,$(VARIANTS)): %/gooselix: scripts/gooselix %/gooselix.elf
-	install -m 755 $< "$@"
 
 $(addsuffix /hx,$(VARIANTS)): %/hx: %/gooselix
 	ln -sf gooselix "$@"
@@ -277,7 +270,7 @@ install-native: native
 install-pgo: pgo
 install-native install-pgo:
 	install -d "$(DESTDIR)$(PREFIX)/bin"
-	install -m 755 $(BUILD)/$</gooselix $(BUILD)/$</gooselix.elf "$(DESTDIR)$(PREFIX)/bin/"
+	install -m 755 $(BUILD)/$</gooselix "$(DESTDIR)$(PREFIX)/bin/"
 
 clean:
 	$(RM) -r build

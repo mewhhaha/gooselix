@@ -90,7 +90,7 @@ fn session(e: editor::Editor&, a: const cli::Args&) -> i32 {
 }
 
 fn run() -> i32 {
-    let argv = args();
+    let argv = command_line();
     if argv.len == 2 && argv[1] == "--gooselix-preview-worker" { return pick::preview_worker(); }
     // A real file named "review" remains editable unless a subcommand follows.
     if argv.len > 1 && argv[1] == "review" &&
