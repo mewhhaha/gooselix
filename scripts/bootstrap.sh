@@ -1,7 +1,7 @@
 #!/bin/sh
 # Install the pinned Linux build tools under .tools without changing the user's PATH.
 set -eu
-goose=v2026.6-40
+goose=v2026.6-41
 wtime=v0.18.65
 tools=$(dirname -- "$(readlink -f -- "$0")")/../.tools
 
@@ -38,6 +38,6 @@ fi
 mkdir -p "$tools/bin"
 asset=goose-to-wasm-$goose-linux-x64
 install goose-to-wasm "$goose" "$asset" \
-    a403f6e2a02e4fdeb5cc3b96187b6ff8bf26b0457ecd24e3dfb529a75a01b5d0 "$asset/bin/goosew"
+    16c4b57d051ca3bb9c91587a3387063cfa27291536206fb7de69992e116d01b0 "$asset/bin/goosew"
 install wtime "$wtime" "wtime-aot-$wtime-x86_64-unknown-linux-gnu" \
     62a5ca696b9565ffd3756fd30122954d5f3151fb494e958086fbd6c766283cbb wtime-aot
