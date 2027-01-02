@@ -82,15 +82,21 @@ fn compare_scans(seed: rng&, pattern: const u8[:], p: const hxre::Program&, m: h
     if p.needles.len > 1 { it.sought = from; it.measured = true; it.needle = p.needles[rand_int(seed, p.needles.len)]; }
     var reference = hxre::Iter { at:from, .. };
     let deadline = rand_int(seed, 2);
+    let capture = p.groups.len > 1 && rand_int(seed, 2) == 0;
     loop {
-        var hit = hxre::next_match(p, m, text, it, to, false, deadline);
-        while hit.start == -2 { hit = hxre::next_match(p, m, text, it, to, false, deadline); }
-        let expected = hxre::next_match(plain, slow, text, reference, to, false);
-        if hit != expected || it.at != reference.at {
+        var hit = hxre::next_match(p, m, text, it, to, capture, deadline);
+        while hit.paused() { hit = hxre::next_match(p, m, text, it, to, capture, deadline); }
+        let expected = hxre::next_match(plain, slow, text, reference, to, capture);
+        if capture && hit.found() {
+            hxre::capture_slots(m, hit.trail, p.groups.len);
+            hxre::capture_slots(slow, expected.trail, p.groups.len);
+        }
+        if hit.start != expected.start || hit.end != expected.end || it.at != reference.at ||
+           (capture && hit.found() && m.slots != slow.slots) {
             print("pattern ", pattern, "\ntext ", text, "\nfrom ", from, " to ", to, ": ", hit, " instead of ", expected, "\n");
             assert(false);
         }
-        if hit.start < 0 { return; }
+        if !hit.found() { return; }
     }
 }
 
