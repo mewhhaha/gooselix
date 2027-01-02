@@ -55,6 +55,9 @@ struct Rule {
     directory: bool,
     anchored: bool,
     negate: bool,
+    // The bytes that a name must start and end with, or 0 for any.
+    first: u8,
+    last: u8,
 }
 
 root struct Rules {
@@ -94,8 +97,10 @@ fn add_pattern(r: Rules&, raw: const u8[:], base: i64, source: i64) {
     if ends_with(actual,"/**") { actual.append("/*"); }
     let pattern,ok = glob::compile_set(r.patterns,actual,glob::Mode.Ignore);
     if !ok { return; }
+    let first, last = glob::end_bytes(r.patterns,pattern);
+    // An anchored pattern starts with the path instead of the name.
     r.list.push(Rule { pattern:pattern,base:base,source:source,directory:directory,
-                       anchored:anchored,negate:negate });
+                       anchored:anchored,negate:negate,first:if anchored { 0 } else { first },last:last });
 }
 
 // Canonicalize every path component for WalkBuilder's symlink filter.
@@ -160,8 +165,11 @@ fn ignored(r: Rules&, full: const u8[:], name: const u8[:], directory: bool, git
            logical: const u8[:] = "") -> bool {
     var priority = 0;
     var skip = false;
+    let first, last = name[0], name[name.len-1];
     for offset in r.list.len {
-        let rule = r.list[r.list.len - offset - 1];
+        let rule .= r.list[r.list.len - offset - 1];
+        // Most rules are ruled out by one byte.
+        if (rule.last != 0 && rule.last != last) || (rule.first != 0 && rule.first != first) { continue; }
         if rule.source == CUSTOM && rule.base == -1 { continue; }
         if rule.source <= priority || (rule.directory && !directory) { continue; }
         if rule.source <= GIT && (git_root < 0 || (rule.source > GLOBAL && rule.base < git_root)) { continue; }

@@ -325,6 +325,19 @@ fn required_literal(g: const Set&, p: Pattern) -> const u8[:],bool {
     return g.bytes[p.prefix..p.middle],false;
 }
 
+// The bytes that each match starts and ends with, or 0 for any.
+fn end_bytes(g: const Set&, p: Pattern) -> u8, u8 {
+    if p.fast == Fast.Program {
+        for ins in g.code[p.start..p.end] { if ins.op == Op.Split { return 0, 0; } }
+        // The last instruction is the end itself.
+        let final = if p.end-p.start > 1 { g.code[p.end-2] } else { g.code[p.end-1] };
+        return 0, if final.op == Op.Literal { final.a as u8 } else { 0 };
+    }
+    let starts = p.middle > p.prefix && (p.fast == Fast.Exact || p.fast == Fast.Component || p.fast == Fast.Span);
+    let ending,at_end = required_literal(g,p);
+    return if starts { g.bytes[p.prefix] } else { 0 }, if at_end && ending.len > 0 { ending[ending.len-1] } else { 0 };
+}
+
 fn matches(g: Set&, pattern: Pattern, name: const u8[:]) -> bool {
     if pattern.fast != Fast.Program { return simple_match(g.bytes,pattern,name); }
     if pattern.stop > pattern.prefix {
