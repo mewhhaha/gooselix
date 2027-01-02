@@ -5,11 +5,15 @@ import os;
 import stdx.path;
 import stdx.fs;
 import platform.linux;
+import core.chars;
 
 struct Writer { pid: i64 = -1, fd: i64 = -1 }
 
+let UNREPRESENTABLE = "Cannot represent text in the selected encoding";
+
+// With TEXT the data has to be valid UTF-8, which the writer makes sure of.
 fn submit(name: const u8[:], data: const u8[:], expected: path::Metadata,
-          force: bool, atomic: bool) -> Writer {
+          force: bool, atomic: bool, text: bool = false) -> Writer {
     var fd: i32[1] = [-1];
     let pid = unix::hx_writer_start(fd[..]);
     if pid != 0 { return Writer { pid: pid, fd: fd[0] }; }
@@ -19,7 +23,8 @@ fn submit(name: const u8[:], data: const u8[:], expected: path::Metadata,
     let _ = unix::hx_worker_isolate(fd[0]);
     var error: u8[>..] = [];
     var stat: u8[256] = [0;256];
-    if save(name, data, expected, force, atomic, error) {
+    if text && !hx::valid_utf8(data) { let _ = unix::hx_send(UNREPRESENTABLE, fd[0]); }
+    else if save(name, data, expected, force, atomic, error) {
         if unix::hx_stat(name, stat[..], 0) == 0 && unix::hx_send(stat[..], fd[0]) == stat.len {
             unix::hx_writer_exit(0);
         }

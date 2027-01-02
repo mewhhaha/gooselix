@@ -141,10 +141,9 @@ fn write_snapshot(e: Editor&, id: i64, name: const u8[:], force: bool, backgroun
     let contents = if id == e.doc { active_text(e)[..] } else { stored_text(doc) };
     var converted: u8[>..] = [];
     let direct = !doc.bom && encoding::utf8(doc.encoding);
-    if (direct && !encoding::valid_utf8(contents)) ||
-       (!direct && !encoding::encode(contents, doc.encoding, doc.bom, converted, true)) {
+    if !direct && !encoding::encode(contents, doc.encoding, doc.bom, converted, true) {
         fail(e, if converted.len > unix::document_limit() { "Encoded file exceeds the document size limit for this build" }
-               else { "Cannot represent text in the selected encoding" });
+               else { disk::UNREPRESENTABLE });
         return false;
     }
     let expected = expected_file(e, id, name);
@@ -167,10 +166,11 @@ fn write_snapshot(e: Editor&, id: i64, name: const u8[:], force: bool, backgroun
     // Limit simultaneous forks for a large :write-all. A synchronous
     // fallback also keeps saving available if the OS cannot fork.
     if background && e.async_writes && e.writes.len < 4 {
-        job.writer = disk::submit(name, data, expected, force, atomic);
+        job.writer = disk::submit(name, data, expected, force, atomic, direct);
         if job.writer.pid > 0 { e.writes.push(job); return true; }
     }
     var err: u8[>..] = [];
+    if direct && !encoding::valid_utf8(data) { fail(e, disk::UNREPRESENTABLE); return false; }
     if !disk::save(name, data, expected, force, atomic, err) {
         svc::wrote(job.notice, false);
         fail(e, err);
