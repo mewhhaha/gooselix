@@ -55,7 +55,7 @@ fn search<F>(program: const u8[:], launch: bool) -> i64 {
         candidate.append(program);
         if candidate.len >= 4096 { continue; }
         var status = unix::hx_access(candidate, 1);
-        if status == 0 && path::directory(candidate) { status = -13; }
+        if status == 0 && path::directory(candidate) { status = unix::EACCES; }
         if status == 0 {
             status = F(candidate[..]);
             if status > 0 || !launch { return status; }
@@ -63,9 +63,10 @@ fn search<F>(program: const u8[:], launch: bool) -> i64 {
         if !launch { continue; }
         // Like posix_spawnp, skip missing components and stale mounts,
         // but surface errors such as ELOOP or ENOEXEC immediately.
-        if status == -13 { error = status; }
-        else if status != unix::ENOENT && status != unix::ENOTDIR && status != -116 && status != -19 && status != unix::ETIMEDOUT {
-            return status;
+        match status {
+            unix::EACCES => { error = status; },
+            unix::ENOENT, unix::ENOTDIR, unix::ESTALE, unix::ENODEV, unix::ETIMEDOUT => {},
+            _ => { return status; },
         }
     }
     error
@@ -124,7 +125,7 @@ fn alive(handle: i64) -> bool {
 }
 
 // At most one packet per call to keep the UI responsive to keystrokes.
-// Zero means "try later", -1 is EOF, -27 is an oversized response.
+// Zero means "try later", -1 is EOF, EFBIG an oversized response.
 // Validate the next packet before extending the caller's sparse stack.
 fn drain(fd: i64, out: u8[>..]&, limit: i64 = 268435456, pipe: bool = false) -> i64 {
     var buf: u8[32768] = [0;32768];
@@ -281,7 +282,7 @@ fn run(program: const u8[:], arguments: const u8[:], cwd: const u8[:],
 // A transport that keeps its own queue can make progress without blocking.
 // Return zero for EAGAIN, a negative errno on failure or the bytes written.
 fn try_send(handle: i64, data: const u8[:]) -> i64 {
-    if !alive(handle) { return -9; }
+    if !alive(handle) { return unix::EBADF; }
     let n = unix::hx_send(data, children[handle-1].io);
     if n == unix::EAGAIN { 0 } else { n }
 }
@@ -300,7 +301,7 @@ fn tcp_begin(host: const u8[:], port: i64) -> i64 {
 // Return zero when connected or -EINPROGRESS while waiting. After any
 // other negative errno the owner must close the handle before retrying.
 fn tcp_status(handle: i64) -> i64 {
-    if !alive(handle) || children[handle-1].pid != -1 { return -9; }
+    if !alive(handle) || children[handle-1].pid != -1 { return unix::EBADF; }
     unix::hx_tcp_status(children[handle-1].io, 0)
 }
 

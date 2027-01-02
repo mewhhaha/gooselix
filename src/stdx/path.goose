@@ -1,6 +1,7 @@
 // helix-stdx/src/path.rs and env.rs, Linux path semantics.
 namespace path;
 import os;
+import binary;
 import platform.linux;
 import core.chars;
 
@@ -299,12 +300,6 @@ struct Metadata {
     mtime: i64 = 0,
 }
 
-fn number(data: const u8[:], start: i64, size: i64) -> i64 {
-    var n = 0;
-    for i in size { n = (n << 8) | data[start+size-i-1]; }
-    n
-}
-
 fn metadata_result(name: const u8[:], follow: bool = true) -> Metadata, i64 {
     var data: u8[256] = [0;256];
     let status = unix::hx_stat(name, data[..], if follow { 0 } else { 256 });
@@ -347,11 +342,11 @@ fn descriptor(fd: i64) -> Metadata {
 }
 
 fn stat_fields(data: const u8[:]) -> Metadata {
-    return Metadata {
-        exists: true, mode: number(data, 28, 2), links: number(data, 16, 4),
-        uid: number(data, 20, 4), gid: number(data, 24, 4), inode: number(data, 32, 8), device: number(data, 136, 8),
-        size: number(data, 40, 8), mtime: number(data, 112, 8)*1000000000+number(data, 120, 4),
-    };
+    Metadata {
+        exists: true, mode: binary::u16le(data, 28), links: binary::u32le(data, 16), uid: binary::u32le(data, 20),
+        gid: binary::u32le(data, 24), inode: binary::u64le(data, 32) as! i64, device: binary::u64le(data, 136) as! i64,
+        size: binary::u64le(data, 40) as! i64, mtime: binary::u64le(data, 112) as! i64*1000000000+binary::u32le(data, 120),
+    }
 }
 
 fn same_file(a: Metadata, b: Metadata) -> bool {

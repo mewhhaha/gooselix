@@ -1,6 +1,7 @@
 // helix-term/src/health.rs. Report resolved commands and query files for
 // the same merged language profiles used by the editor.
 namespace cli;
+import binary;
 import os;
 import core.chars;
 import core.syntax;
@@ -203,7 +204,7 @@ fn included(plan: const grammar::Plan&, name: const u8[:]) -> bool {
 fn languages(tree: const toml::Tree&, all: bool, out: u8[>..]&) {
     var size: u8[8] = [0;8];
     let tty = unix::hx_tty(size[..], 1, 0x5413) == 0;
-    let cols = if tty { path::number(size, 2, 2) } else { 80 };
+    let cols: i64 = if tty { binary::u16le(size, 2) } else { 80 };
     let table = HealthTable { width: cols/(4+FEATURES.len), tty: tty, color: tty && health_colors() };
     for name in ["Language", "Language servers", "Debug adapter", "Formatter"] { column(table, out, name, "1"); }
     for name in TITLES { column(table, out, name, "1"); }

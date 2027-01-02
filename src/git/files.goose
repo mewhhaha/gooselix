@@ -11,7 +11,7 @@ import stdx.path;
 let DEVICE_LIMIT = 1 << 20;
 
 // Append the whole file or return a negative Linux error.
-fn read_all(name: const u8[:], out: u8[>..]&, follow: bool = true, parent: i64 = -100) -> i64 {
+fn read_all(name: const u8[:], out: u8[>..]&, follow: bool = true, parent: i64 = unix::AT_FDCWD) -> i64 {
     let fd = unix::hx_open_at(name, parent, if follow { 1 } else { 0 });
     if fd < 0 { return fd; }
     let limit = if path::regular(path::descriptor(fd)) { unix::document_limit() } else { out.len+DEVICE_LIMIT };

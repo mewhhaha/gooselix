@@ -8,17 +8,26 @@ extern fn hx_stack_limit() -> i64;
 const ENOENT = -2;
 const EINTR = -4;
 const EIO = -5;
+const EBADF = -9;
 const EAGAIN = -11;
+const ENOMEM = -12;
+const EACCES = -13;
 const EEXIST = -17;
+const ENODEV = -19;
 const ENOTDIR = -20;
 const EISDIR = -21;
 const EINVAL = -22;
 const EFBIG = -27;
+const EPIPE = -32;
 const ENAMETOOLONG = -36;
 const ELOOP = -40;
 const EOPNOTSUPP = -95;
 const ETIMEDOUT = -110;
 const EINPROGRESS = -115;
+const ESTALE = -116;
+
+// The directory of a relative path.
+const AT_FDCWD = -100;
 
 // Flags of hx_open with their values on x86-64. The host translates them, and
 // adds O_CLOEXEC.

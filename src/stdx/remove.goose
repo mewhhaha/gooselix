@@ -3,6 +3,7 @@
 // dependence on UTF-8, line delimiters, PATH_MAX below the root, or d_type.
 namespace disk;
 
+import binary;
 import platform.linux;
 import stdx.path;
 
@@ -18,7 +19,7 @@ struct Removal {
 fn next_entry(data: const u8[:], offset: i64&) -> const u8[:] {
     let a = offset;
     if data.len-a < 20 { return ""; }
-    let bytes = path::number(data, a+16, 2);
+    let bytes: i64 = binary::u16le(data, a+16);
     if bytes < 20 || data.len-a < bytes { return ""; }
     offset += bytes;
     var end = a+19;
@@ -71,12 +72,11 @@ fn close_directories(stack: const Removal[:]) {
 // std::fs::remove_dir and remove_dir_all. A link to a directory is itself
 // removed by the recursive form and refused by the other.
 fn remove_directory(file: const u8[:], recurse: bool) -> i64 {
-    let AT_FDCWD = -100;
-    if !recurse { return unix::hx_unlink_at(file, AT_FDCWD, 1); }
+    if !recurse { return unix::hx_unlink_at(file, unix::AT_FDCWD, 1); }
     let entry, missing = path::metadata_result(file, false);
     if missing < 0 { return missing; }
-    if !path::directory(entry) { return unix::hx_unlink_at(file, AT_FDCWD, 0); }
-    let root = unix::hx_opendir_at(file, AT_FDCWD);
+    if !path::directory(entry) { return unix::hx_unlink_at(file, unix::AT_FDCWD, 0); }
+    let root = unix::hx_opendir_at(file, unix::AT_FDCWD);
     if root < 0 { return root; }
     var stack: Removal[>..] = [];
     stack.push(Removal { fd: root });
@@ -87,12 +87,12 @@ fn remove_directory(file: const u8[:], recurse: bool) -> i64 {
         let fd = stack[i].fd;
         let base = i*DIRECTORY_BATCH;
         if stack[i].offset == stack[i].end {
-            if base+DIRECTORY_BATCH > unix::document_limit() { return -12; }
+            if base+DIRECTORY_BATCH > unix::document_limit() { return unix::ENOMEM; }
             if records.len < base+DIRECTORY_BATCH { records.resize(base+DIRECTORY_BATCH, 0); }
             let n = unix::hx_getdents(records[base..base+DIRECTORY_BATCH], fd);
             if n < 0 { return n; }
             if n == 0 {
-                let status = if i == 0 { unix::hx_unlink_at(file, AT_FDCWD, 1) }
+                let status = if i == 0 { unix::hx_unlink_at(file, unix::AT_FDCWD, 1) }
                              else { unix::hx_unlink_at(stack[i].name, stack[i-1].fd, 1) };
                 if status < 0 { return status; }
                 let _ = unix::hx_close(fd);

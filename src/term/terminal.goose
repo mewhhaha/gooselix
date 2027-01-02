@@ -2,6 +2,7 @@
 // Terminal state belongs to this layer; commands and renderers never
 // manipulate the tty directly.
 namespace editor;
+import binary;
 import os;
 import core.chars;
 import core.graphemes;
@@ -83,14 +84,14 @@ fn is_terminal(fd: i64) -> bool {
 fn geometry(e: Editor&, tty: Terminal&) {
     var size: u8[8] = [0;8];
     if unix::hx_tty(size[..], tty.output, 0x5413) < 0 { return; }
-    let rows = path::number(size, 0, 2);
-    let cols = path::number(size, 2, 2);
+    let rows: i64 = binary::u16le(size, 0);
+    let cols: i64 = binary::u16le(size, 2);
     if cols > 0 && rows > 0 {
         tty.cols = cols;
         tty.rows = rows;
         if tty.pixels {
-            e.config.view.cell_width = path::number(size, 4, 2)/cols;
-            e.config.view.cell_height = path::number(size, 6, 2)/rows;
+            e.config.view.cell_width = binary::u16le(size, 4)/cols;
+            e.config.view.cell_height = binary::u16le(size, 6)/rows;
         }
     }
     e.redraw = true;
@@ -363,7 +364,7 @@ fn interactive(e: Editor&) -> bool {
         if !sleep(e, tty, frame, input, wakeups) { fail(e, "Input polling failed"); return false; }
         let typed = unix::woken_by(wakeups, KEYS);
         if unix::woken_by(wakeups, SIGNALS) && unix::hx_read(signal[..], tty.signals) == 128 {
-            handle_signal(e, tty, path::number(signal, 0, 4));
+            handle_signal(e, tty, binary::u32le(signal, 0));
             if e.suspended { continue; }
             if e.quit { break; }
             // A resize, resume, or config reload can move panes and their

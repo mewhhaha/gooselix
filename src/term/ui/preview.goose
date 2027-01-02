@@ -1,6 +1,7 @@
 // Port of helix-term/src/ui/picker.rs PreviewCache. The caller bypasses the
 // cache for open documents, whose unsaved text always takes precedence.
 namespace pick;
+import binary;
 import os;
 import slice_pool;
 import stdx.path;
@@ -307,15 +308,15 @@ fn accept_preview(request: const PreviewRequest&, packet: const u8[:]) -> bool {
     if packet.len < PREVIEW_HEADER || packet[..4] != "GPR1" { return false; }
     let kind = -(packet[4] as i64);
     if kind < PREVIEW_PLACEHOLDER || kind > PREVIEW_FILE { return false; }
-    let size = path::number(packet, 8, 4);
+    let size: i64 = binary::u32le(packet, 8);
     let extra = packet.len-PREVIEW_HEADER-size;
     if extra < 0 || extra > PREVIEW_MARK_LIMIT || packet.len > MAX_PREVIEW_REPLY { return false; }
     let info = PreviewSyntax { generation: request.generation, enabled: request.syntax, rainbow: request.rainbow,
-        parsed: packet[6] != 0, first: path::number(packet, 12, 4), past: path::number(packet, 16, 4),
-        from_line: path::number(packet, 20, 4), through_line: path::number(packet, 24, 4) };
-    let meta = path::Metadata { exists: packet[7] != 0, mode: path::number(packet, 28, 4),
-        inode: path::number(packet, 32, 8), device: path::number(packet, 40, 8),
-        size: path::number(packet, 48, 8), mtime: path::number(packet, 56, 8), .. };
+        parsed: packet[6] != 0, first: binary::u32le(packet, 12), past: binary::u32le(packet, 16),
+        from_line: binary::u32le(packet, 20), through_line: binary::u32le(packet, 24) };
+    let meta = path::Metadata { exists: packet[7] != 0, mode: binary::u32le(packet, 28),
+        inode: binary::u64le(packet, 32) as! i64, device: binary::u64le(packet, 40) as! i64,
+        size: binary::u64le(packet, 48) as! i64, mtime: binary::u64le(packet, 56) as! i64, .. };
     preview_clock += 1;
     remember(request.file, meta, kind, packet[PREVIEW_HEADER..], packet[5] != 0, request.options, extra, info);
     true

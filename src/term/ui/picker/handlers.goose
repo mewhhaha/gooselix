@@ -3,6 +3,7 @@
 // socket. The worker opens the file and performs decoding and syntax work.
 // It owns no terminal descriptor or document state.
 namespace pick;
+import binary;
 import os;
 import platform.linux;
 import platform.process;
@@ -133,7 +134,7 @@ fn worker_input(request: PreviewRequest&, name: u8[>..]&) -> bool {
     var buf: u8[8192] = [0;8192];
     var n = 0;
     for pass in 2 {
-        let size = if pass == 0 { 4 } else { path::number(buf, 0, 4) };
+        let size: i64 = if pass == 0 { 4 } else { binary::u32le(buf, 0) };
         if size > buf.len { return false; }
         n = 0;
         while n < size {
@@ -156,7 +157,7 @@ fn worker_input(request: PreviewRequest&, name: u8[>..]&) -> bool {
     }
     name.append(lang);
     request.file.append(file);
-    request.line = path::number(buf, 4, 4)-1;
+    request.line = (binary::u32le(buf, 4) as i64)-1;
     request.options = walk::Options {
         hidden: buf[8] != 0, follow: buf[9] != 0, parents: buf[10] != 0, ignore: buf[11] != 0,
         git_ignore: buf[12] != 0, git_global: buf[13] != 0, git_exclude: buf[14] != 0,

@@ -1,6 +1,7 @@
 // Port of helix-term/src/ui/picker.rs. Filtering stays in the picker model.
 // The renderer receives the already matched rows plus the unfiltered count.
 namespace tui;
+import binary;
 import std;
 import stdx.path;
 import core.line_ending;
@@ -143,8 +144,8 @@ fn preview_styles(f: Frame&, slot: i64, first: i64, past: i64, opts: const Optio
     var rainbow: u8[>..] = [];
     var p = 0;
     while p+9 <= packet.len {
-        let a = path::number(packet, p, 4);
-        let b = path::number(packet, p+4, 4);
+        let a: i64 = binary::u32le(packet, p);
+        let b: i64 = binary::u32le(packet, p+4);
         let n = packet[p+8] as i64;
         p += 9;
         if n > 96 || n > packet.len-p { break; }

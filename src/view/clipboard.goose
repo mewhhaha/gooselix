@@ -161,7 +161,7 @@ fn execute(program: const u8[:], args: const u8[:], src: const u8[:], out: u8[>.
     }
     var messages: u8[>..] = [];
     let status = proc::run(program, args, "", src, out, messages, mode);
-    if status == -32 { err.append("failed to write to clipboard provider's stdin"); }
+    if status == unix::EPIPE { err.append("failed to write to clipboard provider's stdin"); }
     else if status < 0 { path::os_error(err, status); }
     if status > 0 {
         var message: u8[>..] = [];

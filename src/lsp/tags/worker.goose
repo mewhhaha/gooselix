@@ -3,6 +3,7 @@
 // document snapshots on first query, and processes later queries in place.
 namespace svc;
 
+import binary;
 import lsp.tags.cache;
 import platform.worker;
 
@@ -121,7 +122,7 @@ fn tag_worker_main(fd: i64, pattern: const u8[:]) {
             continue;
         }
         if n < 4 { break; }
-        tag_channel.token = path::number(command[..], 0, 4);
+        tag_channel.token = binary::u32le(command, 0);
         worker_query(command[4..n]);
     }
     ts::shutdown();
@@ -207,7 +208,7 @@ fn poll_tag_worker() -> bool {
         if n == -4 { continue; }
         if n == -11 { return false; }
         if n < 5 { failed = true; break; }
-        if path::number(bytes[..], 0, 4) != tag_channel.token { continue; }
+        if binary::u32le(bytes, 0) != tag_channel.token { continue; }
         if bytes[4] == 'E' { pick::query_failed(bytes[5..n]); return true; }
         if bytes[4] == 'D' && tag_channel.partial.len == 0 { return true; }
         if bytes[4] != 'R' || !receive_tag_rows(bytes[5..n]) { failed = true; break; }
