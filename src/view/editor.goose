@@ -116,7 +116,10 @@ struct Expansion { view: i64, start: i64, count: i64, primary: i64 }
 // replacement distances use Unicode scalar counts, like Ropey.
 struct CompletionChange { event: i64, before: i64, after: i64, first: i64, end: i64 }
 
-struct Replay { name: i64, first: i64, pos: i64, end: i64, remaining: i64, enter: bool }
+// Where the keys of a replay come from. Dot repeats the last insert.
+enum ReplaySource { Register { name: i64 }, Mapping, Dot }
+
+struct Replay { source: ReplaySource, first: i64, pos: i64, end: i64, remaining: i64, enter: bool }
 
 // The path is fixed for :write-as, but :write follows any rename
 // requested by a code action. Requests precede the immutable disk jobs.
@@ -504,14 +507,22 @@ fn write_register(e: Editor&, name: i64, values: const reg::Values&) -> bool {
     false
 }
 
-fn refresh_pairs(e: Editor&, ch: i64 = -2) {
+fn refresh_pairs(e: Editor&) { language_pairs(e, e.docs[e.doc].language); }
+
+// The pairs at the primary cursor, where ch is about to be typed or deleted.
+fn refresh_pairs(e: Editor&, ch: i64) {
+    let doc = e.docs[e.doc];
+    let here = e.config.auto_pairs && ts::available(doc.language) && e.ranges.len > 0;
+    language_pairs(e, if here {
+        hx::pair_language(active_text(e), e.ranges[e.primary], doc.language, doc.revision, ch,
+                          e.config.pairs, e.ranges.len > 1)
+    } else { doc.language });
+}
+
+fn language_pairs(e: Editor&, id: i64) {
     e.pairs.clear();
     if !e.config.auto_pairs { return; }
-    let doc = e.docs[e.doc];
-    if !ts::available(doc.language) { load_pairs(e.config.pairs, e.pairs); return; }
-    let id = if ch == -2 || e.ranges.len == 0 { doc.language }
-             else { hx::pair_language(active_text(e), e.ranges[e.primary], doc.language, doc.revision, ch,
-                                      e.config.pairs, e.ranges.len > 1) };
+    if !ts::available(e.docs[e.doc].language) { load_pairs(e.config.pairs, e.pairs); return; }
     // Document::auto_pairs uses the primary syntax layer when available.
     // False and an absent language setting both fall back to the editor.
     // True selects Helix's built-in map, even with custom editor pairs.
@@ -524,7 +535,7 @@ fn refresh_pairs(e: Editor&, ch: i64 = -2) {
 fn finishing_repeat(e: const Editor&) -> bool {
     if e.replaying.len == 0 { return true; }
     let frame = e.replaying[e.replaying.len-1];
-    frame.name != -3 || frame.remaining == 1
+    frame.source != ReplaySource.Dot || frame.remaining == 1
 }
 
 fn checkpoint(e: Editor&) {

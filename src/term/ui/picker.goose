@@ -45,7 +45,7 @@ fn path_header(f: Frame&, a: Rect, query: const u8[:], cursor: i64) {
     let style = themed(f, "ui.picker.header");
     fill(f, row, style);
     let column = if active { "ui.picker.header.column.active" } else { "ui.picker.header.column" };
-    table_row(f, clip_left(row, 3), "path", [4], patch(style, get_style(f.theme, column)), [], true);
+    table_row(f, clip_left(row, 3), "path", [4], patch(style, get_style(f.theme, column)), RowLook { truncate_start: true, .. });
 }
 
 fn render_picker(f: Frame&, a: Rect, table: pick::Table, query: const u8[:],
@@ -98,7 +98,8 @@ fn render_picker(f: Frame&, a: Rect, table: pick::Table, query: const u8[:],
         if paths && !global_search { pick::file_query(query, path); }
         let needle = if global_search { path_query } else if paths { path[..] } else { query };
         prepare_rows(f.picker_rows, table, needle, paths, rows.len);
-        table_page(f, body, items, rows, selected, needle, true, paths, global_search, true);
+        table_page(f, body, items, rows, selected, needle, true,
+                   if global_search { PathStyle.Location } else if paths { PathStyle.Path } else { PathStyle.Plain }, true);
     }
 }
 
@@ -420,7 +421,8 @@ fn column_page(f: Frame&, body: Rect, table: pick::Table, items: const u8[:],
                     else { "ui.picker.header.column" };
         if fields.len > 1 {
             let top = rect(x, header.y, width, 1);
-            table_row(f, top, name, widths[j..j+1], patch(heading, get_style(f.theme, scope)), [], truncate);
+            table_row(f, top, name, widths[j..j+1], patch(heading, get_style(f.theme, scope)),
+                      RowLook { truncate_start: truncate, .. });
         }
         fuzzy::parse(matcher, pick::local_pattern(columns, table, field), pick::column_paths(table));
         for row, i in rows {
@@ -436,8 +438,10 @@ fn column_page(f: Frame&, body: Rect, table: pick::Table, items: const u8[:],
             let style = if field == pick::SEVERITY { diagnostic_column_style(f, value) }
                         else if field == pick::STAGED || field == pick::UNSTAGED { change_column_style(f, value) }
                         else if active { focus } else { f.base };
-            table_row(f, cell, value, widths[j..j+1], style, positions, truncate,
-                      !service && field == pick::PATH, table == pick::Table.Jumps, if active { overlay } else { Style {} }, measured);
+            let path = if service || field != pick::PATH { PathStyle.Plain }
+                       else if table == pick::Table.Jumps { PathStyle.Location } else { PathStyle.Path };
+            table_row(f, cell, value, widths[j..j+1], style,
+                      RowLook { positions, truncate, path, if active { overlay } else { Style {} }, measured });
         }
         x += width+1;
     }

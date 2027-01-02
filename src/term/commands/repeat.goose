@@ -26,7 +26,7 @@ import view.jump;
 import lsp.result;
 
 fn repeating_insert(e: const Editor&) -> bool {
-    for frame in e.replaying { if frame.name == -3 { return true; } }
+    for frame in e.replaying { if frame.source == ReplaySource.Dot { return true; } }
     return false;
 }
 

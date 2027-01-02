@@ -95,7 +95,7 @@ fn menu_rows(f: Frame&, contents: Rect, items: const u8[:], widths: const i64[:]
         let text = clip_right(clip_left(line, 1), 1);
         let style = if i == selected { focus } else { base };
         if i == selected { fill(f, if draw { text } else { line }, style); }
-        table_row(f, text, value, widths, style, [], false, false);
+        table_row(f, text, value, widths, style);
         if completion_items {
             let metadata = if index < styles.len { styles[index] } else { -1 };
             let focus_style = if i == selected { get_style(f.theme, "ui.menu.selected") } else { Style {} };

@@ -412,11 +412,12 @@ fn draw_document(f: Frame&, text: const u8[:], selections: const hx::Range[:],
                        line_has_cursor(text, ranges, row.line_start, row.line_end);
         decorate_line(f, v, opts, row, y, selected && v.focused);
         if v.gutter > 0 {
-            gutter(f, rect(v.body.x - v.gutter, y, v.gutter, 1), row.line, v.current_row,
-                selected, row.part == 0 || (i == 0 && row.start < row.end),
-                row.line_start == text.len,
-                opts.relative && !v.insert, layout_value(opts.layout, f.layout_bytes, LAYOUT_GUTTERS, opts.gutters),
-                opts.code_action_hint, v.focused && f.terminal_focused);
+            gutter(f, rect(v.body.x-v.gutter, y, v.gutter, 1), GutterRow {
+                line: row.line, current: v.current_row, selected: selected,
+                first: row.part == 0 || (i == 0 && row.start < row.end), empty_last: row.line_start == text.len,
+                relative: opts.relative && !v.insert, code_action: opts.code_action_hint,
+                focused: v.focused && f.terminal_focused,
+            }, layout_value(opts.layout, f.layout_bytes, LAYOUT_GUTTERS, opts.gutters));
         }
         var col = row.prefix;
         var p = row.start;

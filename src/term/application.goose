@@ -138,6 +138,96 @@ fn question_key(e: Editor&, key: const u8[:], supersede: bool) -> bool {
     false
 }
 
+// True if the question whether to trust the workspace consumed the key.
+fn trust_key(e: Editor&, key: const u8[:], supersede: bool) -> bool {
+    if select_move(key, e.trust_selection, 2, 2, supersede) { return true; }
+    e.ask_trust = false;
+    if key == "ret" {
+        change_trust(e, if e.trust_selection == 0 { trust::Change.Trust } else { trust::Change.Exclude }, true);
+        sync_services(e);
+        return true;
+    }
+    key == "esc" || key == "C-c"
+}
+
+// True if the menu of code actions consumed the key.
+fn dialog_key(e: Editor&, key: const u8[:], supersede: bool) -> bool {
+    if popup_on_top(e) && popup_input(e, key) { return true; }
+    if select_move(key, e.choice, e.candidates.len, e.picker_page, supersede) { return true; }
+    let choice = e.choice;
+    hide_picker(e);
+    if key == "ret" {
+        svc::accept(choice);
+        service_result(e);
+        return true;
+    }
+    svc::dismiss();
+    if key == "esc" || key == "C-c" { return true; }
+    uncover(e);
+    false
+}
+
+// Show the next signature or the hover text of the next server.
+fn turn_popup(e: Editor&, delta: i64) -> bool {
+    let turned = match e.popup_kind {
+        Signature => svc::move_signature(delta),
+        Hover => svc::move_hover(delta),
+        _ => false,
+    };
+    if !turned { return false; }
+    let offset = e.popup_offset;
+    service_result(e);
+    e.popup_offset = offset;
+    true
+}
+
+fn follow_root(e: Editor&) {
+    e.root_changed = false;
+    var status: u8[>..] = [];
+    status.append(e.status);
+    let dropped = e.project_settings || e.project_profiles;
+    if change_workspace(e) && (e.status.len == 0 || e.status == status) {
+        if dropped { status.append(", settings of the previous project no longer apply"); }
+        message(e, status);
+    }
+}
+
+// The text before a key that filters the completion menu, which may still
+// be on its way.
+struct Filtering {
+    waiting: bool,
+    revision: i64,
+    size: i64,
+}
+
+// Filter the completion menu again after a key, or close it. AHEAD is the
+// text after the cursor that the key may have deleted. True if the key is done.
+fn filter_completion(e: Editor&, key: const u8[:], before: Filtering, ahead: const u8[:]) -> bool {
+    if e.mode == Mode.Insert {
+        // At the edge of the text only deleting backward closes the menu.
+        if before.revision == e.revision {
+            if !deletes_forward(e, key) { dismiss_completion(e); }
+            return true;
+        }
+        svc::selections(e.ranges, e.primary, false, e.request_count);
+        if ahead.len > 0 && svc::hold_completion(cursor(e)) {
+            e.completion_ahead.append(ahead[..clamp(before.size-hx::live.size, 0, ahead.len)]);
+            return true;
+        }
+        if svc::refilter_completion(cursor(e), before.waiting) {
+            if !svc::menu_ready() && e.completion {
+                e.completion = false;
+                e.completion_items.clear();
+                e.completion_selected = -1;
+            }
+            service_result(e);
+            return true;
+        }
+    }
+    dismiss_completion(e);
+    false
+}
+
 fn route_key(e: Editor&, key: const u8[:]) {
     let waiting = !svc::holding_paths() && svc::awaiting_local_completion() &&
                   (!e.completion || e.completion_selected < 0);
@@ -145,45 +235,14 @@ fn route_key(e: Editor&, key: const u8[:]) {
     // directory and can survive another edit to the filename.
     svc::cancel_word_request();
     let supersede = e.config.tab_smart && e.config.tab_supersede;
-    if e.ask_trust && !e.headless {
-        if select_move(key, e.trust_selection, 2, 2, supersede) { return; }
-        e.ask_trust = false;
-        if key == "ret" {
-            change_trust(e, if e.trust_selection == 0 { trust::Change.Trust } else { trust::Change.Exclude }, true);
-            sync_services(e);
-            return;
-        }
-        if key == "esc" || key == "C-c" { return; }
-    }
+    if e.ask_trust && !e.headless && trust_key(e, key, supersede) { return; }
     if question_key(e, key, supersede) { return; }
-    if e.service_dialog && popup_on_top(e) && popup_input(e, key) { return; }
-    if e.service_dialog {
-        if select_move(key, e.choice, e.candidates.len, e.picker_page, supersede) { return; }
-        let choice = e.choice;
-        hide_picker(e);
-        if key == "ret" {
-            svc::accept(choice);
-            service_result(e);
-            return;
-        }
-        svc::dismiss();
-        if key == "esc" || key == "C-c" { return; }
-        uncover(e);
-    }
+    if e.service_dialog && dialog_key(e, key, supersede) { return; }
     // The signature popup is a compositor layer above EditorView's
     // completion menu. A key it consumes never changes the completion.
     let signature = e.popup.len > 0 && e.popup_kind == tui::PopupKind.Signature;
     if e.completion && signature && popup_input(e, key) { return; }
-    if e.popup.len > 0 && (key == "A-n" || key == "A-p") {
-        let delta = if key == "A-n" { 1 } else { -1 };
-        if (signature && svc::move_signature(delta)) ||
-           (e.popup_kind == tui::PopupKind.Hover && svc::move_hover(delta)) {
-            let offset = e.popup_offset;
-            service_result(e);
-            e.popup_offset = offset;
-            return;
-        }
-    }
+    if e.popup.len > 0 && (key == "A-n" || key == "A-p") && turn_popup(e, if key == "A-n" { 1 } else { -1 }) { return; }
     if !e.completion { e.menu_ranges.clear(); e.completion_ahead.clear(); }
     let before = e.revision;
     let inserting = e.mode == Mode.Insert;
@@ -217,46 +276,15 @@ fn route_key(e: Editor&, key: const u8[:]) {
     else { handle_key(e, key); }
     if !repeating_insert(e) { ensure_cursor(e); }
     refresh_panes(e);
-    if e.root_changed {
-        e.root_changed = false;
-        var status: u8[>..] = [];
-        status.append(e.status);
-        let dropped = e.project_settings || e.project_profiles;
-        if change_workspace(e) && (e.status.len == 0 || e.status == status) {
-            if dropped { status.append(", settings of the previous project no longer apply"); }
-            message(e, status);
-        }
-    }
+    if e.root_changed { follow_root(e); }
     if before != e.revision && e.mode == Mode.Insert && e.doc >= 0 && e.ranges.len > 0 {
         svc::stage_completion(cursor(e), e.ranges, e.primary, e.tree.focus);
     }
     if e.request != Request.None { handle_request(e); }
     if e.pending_directories.len > 0 { next_directory(e); }
     if !e.headless || e.service_active { sync_services(e); }
-    if filter && (waiting || e.completion) {
-        if e.mode == Mode.Insert {
-            // At the edge of the text only deleting backward closes the menu.
-            if before == e.revision {
-                if !deletes_forward(e, key) { dismiss_completion(e); }
-                return;
-            }
-            svc::selections(e.ranges, e.primary, false, e.request_count);
-            if ahead.len > 0 && svc::hold_completion(cursor(e)) {
-                e.completion_ahead.append(ahead[..clamp(size-hx::live.size, 0, ahead.len)]);
-                return;
-            }
-            if svc::refilter_completion(cursor(e), waiting) {
-                if !svc::menu_ready() && e.completion {
-                    e.completion = false;
-                    e.completion_items.clear();
-                    e.completion_selected = -1;
-                }
-                service_result(e);
-                return;
-            }
-        }
-        dismiss_completion(e);
-    }
+    if filter && (waiting || e.completion) &&
+       filter_completion(e, key, Filtering { waiting: waiting, revision: before, size: size }, ahead) { return; }
     if e.mode == Mode.Insert && (!inserting || before != e.revision) {
         if !inserting || commands == e.insert_commands { trigger_completion(e); }
         else { text_deleted(e); }
@@ -281,7 +309,7 @@ fn dispatch(e: Editor&, key: const u8[:], shifted: bool = false) {
         if check_stable && e.replaying.len == i+1 && e.primary == primary && before[..] == e.ranges[..] {
             e.replaying[i].remaining = 1;
         }
-        if frame.name == -3 { repeat_completion(e, frame.pos-frame.first); }
+        if frame.source == ReplaySource.Dot { repeat_completion(e, frame.pos-frame.first); }
     }
     if dot { ensure_cursor(e); }
 }

@@ -629,7 +629,7 @@ fn test_chrome() {
     tui::diagnostic(f, 3, 7, 8, 2);
     tui::diagnostic(f, 3, 8, 9, 1);
     tui::hunk(f, 3, 4, "add");
-    tui::gutter(f, tui::rect(0, 0, 7, 1), 3, 5, false, true, false, true);
+    tui::gutter(f, tui::rect(0, 0, 7, 1), tui::GutterRow { line: 3, current: 5, selected: false, relative: true, .. });
     tui::snapshot(f, tui::rect(0, 0, 7, 1), out);
     assert(out == "●   2 ▍");
     assert(tui::cell_at(f, 0, 0).style.fg == tui::get_style(f.theme, "error").fg);
@@ -794,10 +794,10 @@ fn test_gutter_focus() {
     tui::breakpoint(f, 5, true, true, true, true);
     tui::breakpoint(f, 6, true, true, false, false, true);
     for i in 4 {
-        tui::gutter(f, tui::rect(0, i, 7, 1), 3+i, 5, true, true, false, true, opts.gutters, false, false);
+        tui::gutter(f, tui::rect(0, i, 7, 1), tui::GutterRow { line: 3+i, current: 5, relative: true, focused: false, .. }, opts.gutters);
     }
-    tui::gutter(f, tui::rect(0, 4, 7, 1), 5, 5, true, true, false, true);
-    tui::gutter(f, tui::rect(0, 5, 7, 1), 3, 5, true, true, false, true);
+    tui::gutter(f, tui::rect(0, 4, 7, 1), tui::GutterRow { line: 5, current: 5, relative: true, .. });
+    tui::gutter(f, tui::rect(0, 5, 7, 1), tui::GutterRow { line: 3, current: 5, relative: true, .. });
     tui::snapshot(f, tui::rect(0, 0, 7, 6), out);
     assert(out == "●   4  \n◯   5  \n●   6  \n    7  \n▶   6  \n●   2  ");
     assert(tui::cell_at(f, 4, 0).style.bg == 0x112233);
