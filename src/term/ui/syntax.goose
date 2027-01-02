@@ -44,6 +44,8 @@ const MAX_LINES_AHEAD = 32768;
 // longer rather than flicker.
 const COLORED_NS = 4000000;
 const PLAIN_NS = 100000000;
+// Enough for a jump, unless the parser has to read the whole document again.
+const JUMP_NS = 10000000;
 const LEXER_NS = 4000000;
 // A popup shows the colors of the lexer until its parser is ready.
 const POPUP_NS = 30000000;
@@ -418,6 +420,12 @@ fn carried_byte(at: i64, edits: const ts::SourceEdit[:]) -> i64 {
     pos
 }
 
+// Whether the parser has answered for this document before.
+fn known_document(cache: const HighlightCache&, revision: i64, language: i64) -> bool {
+    for &entry in cache.entries { if entry.revision == revision && entry.language == language { return true; } }
+    false
+}
+
 // Find the colors of the same document that cover most of these bytes,
 // perhaps from before the last few edits.
 fn earlier_colors(cache: const HighlightCache&, revision: i64, language: i64, first: i64, past: i64,
@@ -480,7 +488,9 @@ fn pane_highlights(f: Frame&, language: i64, text: const u8[:],
     let carry = covered*2 >= past-first;
     let kept = f.syntax_spans.len;
     let waiting = f.plain_since > 0 && f.plain_view == opts.diagnostic_view;
-    ts::be_patient(opts.revision,if carry || waiting { COLORED_NS } else { PLAIN_NS });
+    let limit = if carry || waiting { COLORED_NS }
+                else if known_document(f.native_cache, opts.revision, language) { JUMP_NS } else { PLAIN_NS };
+    ts::be_patient(opts.revision, limit);
     let from, to = lines_ahead(f.native_cache,text,opts.revision,language,first,past);
     let ok = native_highlights(f,language,text,from,to,opts,remember);
     ts::impatient();

@@ -208,9 +208,9 @@ attributes reply without mode 2026 support disables synchronization.
 Helix parses a document before it shows it, and again before it shows an edit.
 In the terminal, Gooselix [draws the text first](../src/core/syntax/patience.goose)
 if the parser needs more time. A frame waits 100 ms for the first colors of a
-document, which is enough for most files, and 4 ms when it already has colors
-to show. The reply stays in the pipe until the main loop finds it and
-draws the pane again. A parser gets one request at a time. A
+document, which is enough for most files, 10 ms after a jump, and 4 ms when it
+already has colors to show. Later frames don't wait for the same reply again.
+It stays in the pipe until the main loop finds it and draws the pane again. A parser gets one request at a time. A
 later frame or command that needs the parser reads the outstanding reply first.
 Replies are stored under the revision and range that they answer, so a late one
 never colors newer text. Headless runs wait for every reply.

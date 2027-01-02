@@ -179,7 +179,9 @@ fn await_reply(p: Parser&) -> Arrival {
 }
 
 fn await_in_frame(p: Parser&) -> Arrival {
-    let arrival = await_until(p,min(p.asked.since+SLOW_NS,waiting_since+limit_ns));
+    // A reply that an earlier frame has waited for doesn't hold up this one.
+    let since = min(p.asked.since, waiting_since);
+    let arrival = await_until(p, min(p.asked.since+SLOW_NS, since+limit_ns));
     if arrival != Arrival.Waiting { return arrival; }
     if clock_ns() > p.asked.since+LOST_NS { return Arrival.Broken; }
     stopped = true;
