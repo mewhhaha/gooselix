@@ -56,8 +56,9 @@ fn scalar_error(tag: Tag, n: json::WireNode?, err: u8[>..]&) {
     serde::unexpected(n, scalar_name(tag), err, integral && whole);
 }
 
-fn length_error(tag: Tag, found: i64, count: i64, err: u8[>..]&) {
-    format(err, "invalid length ", found, ", expected struct ", record_name(tag), " with ", count,
+fn length_error(spec: const Record&, found: i64, err: u8[>..]&) {
+    let count = spec.fields.len;
+    format(err, "invalid length ", found, ", expected struct ", spec.name, " with ", count,
            if count == 1 { " element" } else { " elements" });
 }
 
@@ -75,38 +76,38 @@ recursive fn explain(tag: Tag, n: json::WireNode?, err: u8[>..]&, optional: bool
         }
         return true;
     }
-    let spec, record = fields(tag);
-    if !record {
+    let spec .= record(tag);
+    guard spec else {
         if scalar(tag, n) { return true; }
         scalar_error(tag, n, err);
         return false;
     }
     var child .= rpc::first(n);
     if rpc::array(n) {
-        for f, i in spec {
-            guard child else { length_error(tag, i, spec.len, err); return false; }
+        for f, i in spec.fields {
+            guard child else { length_error(spec, i, err); return false; }
             if !explain(f.tag, child, err, f.presence != Presence.Required, f.many) { return false; }
             child .= child.next;
         }
         if !child { return true; }
-        var count = spec.len;
+        var count = spec.fields.len;
         while child { count++; child .= child.next; }
         format(err, "invalid length ", count, ", expected fewer elements in array");
         return false;
     }
     if !rpc::object(n) {
         var name: u8[>..] = [];
-        format(name, "struct ", record_name(tag));
+        format(name, "struct ", spec.name);
         serde::unexpected(n, name, err);
         return false;
     }
     while child {
-        for f in spec {
+        for f in spec.fields {
             if f.key == child.key && !explain(f.tag, child, err, f.presence != Presence.Required, f.many) { return false; }
         }
         child .= child.next;
     }
-    for f in spec {
+    for f in spec.fields {
         if f.presence != Presence.Required || json::member(n, f.key) { continue; }
         format(err, "missing field \x60", f.key, "\x60");
         return false;

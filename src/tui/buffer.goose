@@ -299,8 +299,7 @@ root struct Frame {
     preview_revision: i64 = -1,
     preview_lines: LineCache = LineCache {},
     preview_source: u8[>..] = [],
-    // Cache one visible documentation page between frames. Narrowing or
-    // widening the terminal only invalidates its wrapped row boundaries.
+    // The documentation page that layout_markdown() made last.
     popup_source: u8[>..] = [],
     popup_text: u8[>..] = [],
     popup_spans: Highlight[>..] = [],
@@ -309,7 +308,7 @@ root struct Frame {
     popup_values: bool = false,
     popup_width: i64 = -1,
     popup_measure: i64 = 0,
-    popup_measured_rows: i64 = 0,
+    popup_height: i64 = 0,
     signature: PreparedSignature = PreparedSignature {},
     signature_spans: Highlight[>..] = [],
     signature_rows: TextLine[>..] = [],

@@ -8,7 +8,6 @@ import lsp_types.responses;
 import lsp.incoming;
 import stdx.pool;
 
-namespace req = lsp_request;
 
 struct RowBatch {
     ticket: i64 = 0, provider: i64 = 0, id: i64 = 0, next: i64 = -1,
@@ -29,8 +28,11 @@ root struct ProjectedRows {
 // answer belongs to the file it was asked for even when another one has the
 // focus by then. The context of a request is the offset of its file here.
 var outlined: u8[>..] = [];
-var rows = RowBatch {};
-var row_parents: i64[>..] = [];
+root struct StagedRows {
+    batch: RowBatch = RowBatch {},
+    parents: i64[>..] = [],
+}
+var staged_answer = StagedRows {};
 var staged_rows = ProjectedRows {};
 var waiting_items = slice_pool<Item> {};
 var waiting_paths = slice_pool<u8> {};
@@ -89,9 +91,13 @@ fn push_row(projected: ProjectedRows&, c: Connection, location: lsp::Location,
     if projected.items.len >= limit / 128 || projected.paths.len + file.len > limit ||
        projected.labels.len + length > limit { return false; }
     var item = location_item(c, location);
-    item.a = projected.paths.len;
-    projected.paths.append(file);
-    item.b = projected.paths.len;
+    let last = if projected.items.len > 0 { projected.items[projected.items.len-1] } else { Item {} };
+    if projected.paths[last.a..last.b] == file { item.a = last.a; item.b = last.b; }
+    else {
+        item.a = projected.paths.len;
+        projected.paths.append(file);
+        item.b = projected.paths.len;
+    }
     if projected.items.len > 0 { projected.labels.push('\n'); }
     for field, i in columns {
         if i > 0 { projected.labels.push('\t'); }
@@ -102,15 +108,15 @@ fn push_row(projected: ProjectedRows&, c: Connection, location: lsp::Location,
 }
 
 fn remember_outline(uri: const u8[:]) -> i64 {
-    if !awaiting(req::DocumentSymbolRequest) { outlined.clear(); }
+    if !awaiting(lsp::Method.DocumentSymbol) { outlined.clear(); }
     let at = outlined.len;
     format(outlined, uri, "\x00");
     at
 }
 
 fn outline_file(r: rpc::Request) -> const u8[:] {
-    if r.method != req::DocumentSymbolRequest || r.context >= outlined.len { return ""; }
-    let uri, _, _ = split_once(outlined[r.context..], 0);
+    if r.method != lsp::Method.DocumentSymbol || r.subject >= outlined.len { return ""; }
+    let uri, _, _ = split_once(outlined[r.subject..], 0);
     uri
 }
 
@@ -136,8 +142,7 @@ fn project_row(projected: ProjectedRows&, c: Connection, form: lsp::Listing, out
 // A short answer can arrive on another connection between polls of a
 // large frame, so its rows need an arena of their own.
 fn build_rows(projected: ProjectedRows&, c: Connection, r: rpc::Request, value: json::WireNode?) {
-    let workspace = r.method == req::WorkspaceSymbolRequest;
-    let single = rpc::object(value) && !workspace && r.method != req::DocumentSymbolRequest && r.method != req::References;
+    let single = rpc::object(value) && locates(r.method) && r.method != lsp::Method.References;
     let head .= if single { value } else { rpc::first(value) };
     let form = lsp::listing(r.method, head);
     let outline = outline_file(r);
@@ -166,7 +171,7 @@ fn build_rows(projected: ProjectedRows&, c: Connection, r: rpc::Request, value: 
 
 fn collect_rows(c: Connection, r: rpc::Request, value: json::WireNode?, storage: RowStorage&) {
     if has_rows(c, r) {
-        rows.ready = false;
+        staged_answer.batch.ready = false;
         retain_rows(storage, staged_rows);
         return;
     }
@@ -177,61 +182,60 @@ fn collect_rows(c: Connection, r: rpc::Request, value: json::WireNode?, storage:
 
 fn project_rows(c: Connection, r: rpc::Request, array: i64, deadline_ns: i64) -> bool {
     let projected .= staged_rows;
-    let workspace = r.method == req::WorkspaceSymbolRequest;
-    let symbols = workspace || r.method == req::DocumentSymbolRequest;
-    if !symbols && r.method != req::References && r.method != req::GotoDefinition &&
-       r.method != req::GotoDeclaration && r.method != req::GotoImplementation &&
-       r.method != req::GotoTypeDefinition { return true; }
-    if workspace && !current_symbols(r.context) { return true; }
-    if rows.ticket != c.wire.decode_ticket {
+    let workspace = r.method == lsp::Method.WorkspaceSymbol;
+    let symbols = workspace || r.method == lsp::Method.DocumentSymbol;
+    if !symbols && !locates(r.method) { return true; }
+    if workspace && !current_symbols(r) { return true; }
+    if staged_answer.batch.ticket != c.wire.decode_ticket {
         projected.overflow = false;
         projected.malformed = false;
         projected.items.clear();
         projected.paths.clear();
         projected.labels.clear();
-        row_parents.clear();
+        staged_answer.parents.clear();
         let head = incoming::first(array);
-        rows = RowBatch { ticket: c.wire.decode_ticket, provider: c.client.id, id: r.id, next: head,
+        staged_answer.batch = RowBatch { ticket: c.wire.decode_ticket, provider: c.client.id, id: r.id, next: head,
                           form: if head >= 0 { lsp::listing(r.method, incoming::node(head)) } else { lsp::Listing.Locations }, .. };
     }
     var count = 0;
-    while rows.next >= 0 {
-        let node .= incoming::node(rows.next);
-        if !project_row(projected, c, rows.form, outline_file(r), node) {
+    while staged_answer.batch.next >= 0 {
+        let node .= incoming::node(staged_answer.batch.next);
+        if !project_row(projected, c, staged_answer.batch.form, outline_file(r), node) {
             projected.overflow = !projected.malformed;
             break;
         }
-        let children = if rows.form == lsp::Listing.Outline { incoming::member(rows.next, "children") } else { -1 };
-        let next = incoming::following(rows.next);
+        let children = if staged_answer.batch.form == lsp::Listing.Outline { incoming::member(staged_answer.batch.next, "children") } else { -1 };
+        let next = incoming::following(staged_answer.batch.next);
         let child = incoming::first(children);
         if child >= 0 {
-            if next >= 0 { row_parents.push(next); }
-            rows.next = child;
-        } else if next < 0 && row_parents.len > 0 { rows.next = row_parents.pop(); }
-        else { rows.next = next; }
+            if next >= 0 { staged_answer.parents.push(next); }
+            staged_answer.batch.next = child;
+        } else if next < 0 && staged_answer.parents.len > 0 { staged_answer.batch.next = staged_answer.parents.pop(); }
+        else { staged_answer.batch.next = next; }
         count++;
         if count == 64 {
             if clock_ns() >= deadline_ns { return false; }
             count = 0;
         }
     }
-    rows.ready = true;
+    staged_answer.batch.ready = true;
     true
 }
 
 fn has_rows(c: Connection, r: rpc::Request) -> bool {
-    rows.ready && rows.ticket == c.wire.decode_ticket && rows.provider == c.client.id && rows.id == r.id
+    let batch = staged_answer.batch;
+    batch.ready && batch.ticket == c.wire.decode_ticket && batch.provider == c.client.id && batch.id == r.id
 }
 
 fn display_rows(r: rpc::Request) {
-    rows.ready = false;
+    staged_answer.batch.ready = false;
     show_rows(r, staged_rows);
 }
 
 fn show_rows(r: rpc::Request, projected: const ProjectedRows&) {
-    let workspace = r.method == req::WorkspaceSymbolRequest;
-    let symbols = workspace || r.method == req::DocumentSymbolRequest;
-    if symbols { begin_symbols(workspace, workspace && r.context != 0); }
+    let workspace = r.method == lsp::Method.WorkspaceSymbol;
+    let symbols = workspace || r.method == lsp::Method.DocumentSymbol;
+    if symbols { begin_symbols(workspace, r.purpose == rpc::Purpose.Query); }
     else { begin_menu(pick::Table.Locations, buffer.version); }
     if projected.overflow { status("Language server results exceed memory limit", event::Severity.Error); }
     else if !projected.malformed { append_rows(projected.items, projected.paths, projected.labels); }
@@ -241,7 +245,7 @@ fn show_rows(r: rpc::Request, projected: const ProjectedRows&) {
 
 // Goto, references and symbols from a single small response.
 fn receive_rows(c: Connection, r: rpc::Request, value: json::WireNode?) {
-    if r.method == req::WorkspaceSymbolRequest && !current_symbols(r.context) { return; }
+    if r.method == lsp::Method.WorkspaceSymbol && !current_symbols(r) { return; }
     var projected = ProjectedRows {};
     build_rows(projected, c, r, value);
     show_rows(r, projected);

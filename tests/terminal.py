@@ -1267,7 +1267,8 @@ language-servers = ["log"]
     def test_bracket_soon_after_escape(self):
         path = self.file("out.txt", b"one\n")
         self.start(path.name)
-        # Only the byte right behind Escape can belong to it.
+        # A single byte behind Escape is a key. Only a longer rest of a
+        # report belongs to it.
         self.send(b"i\x1b")
         self.expect(b"NOR")
         self.send(b"i")

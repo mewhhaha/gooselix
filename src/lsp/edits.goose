@@ -11,13 +11,19 @@ import platform.linux;
 // Wait for the editor to apply the changes before acknowledging an inbound
 // workspace/applyEdit. If a code action also supplied a command, submit it
 // only after the resulting didChange/didOpen notifications are queued.
-var prepared_command: u8[>..] = [];
-var prepared_provider: i64 = 0;
+root struct PreparedCommand {
+    payload: u8[>..] = [],
+    provider: i64 = 0,
+}
+var prepared_command = PreparedCommand {};
 
 // ApplyEditError. The first failure ends the edit. Changes before it stay
 // applied, as promised by the "abort" failure handling sent at startup.
-var edit_error: u8[>..] = [];
-var failed_change: i64 = -1;
+root struct EditFailure {
+    reason: u8[>..] = [],
+    change: i64 = -1,
+}
+var edit_failure = EditFailure {};
 
 fn edits_applied(ok: bool) {
     if result.workspace_provider > 0 {
@@ -30,8 +36,9 @@ fn edits_applied(ok: bool) {
             format(answer, "{\"applied\":", if ok { "true" } else { "false" });
             if !ok {
                 answer.append(",\"failureReason\":");
-                json::format_string(answer, if edit_error.len > 0 { edit_error[..] } else { "Editor could not apply workspace edit" });
-                if failed_change >= 0 { format(answer, ",\"failedChange\":", failed_change); }
+                json::format_string(answer, if edit_failure.reason.len > 0 { edit_failure.reason[..] }
+                                            else { "Editor could not apply workspace edit" });
+                if edit_failure.change >= 0 { format(answer, ",\"failedChange\":", edit_failure.change); }
             }
             answer.push('}');
             let _ = rpc::reply(c.wire, id, answer);
@@ -41,9 +48,9 @@ fn edits_applied(ok: bool) {
         result.workspace_id.clear();
     }
     if result.command_provider > 0 {
-        prepared_command.clear();
-        prepared_command.append(result.after_command);
-        prepared_provider = result.command_provider;
+        prepared_command.payload.clear();
+        prepared_command.payload.append(result.after_command);
+        prepared_command.provider = result.command_provider;
     }
     result.command_provider = 0;
     result.after_command.clear();
@@ -57,15 +64,15 @@ fn uri_error(target: const u8[:], out: u8[>..]&) {
 }
 
 fn send_prepared_command() {
-    if prepared_provider == 0 { return; }
+    if prepared_command.provider == 0 { return; }
     for c in connections {
-        if c.client.id != prepared_provider || c.wire.handle <= 0 { continue; }
+        if c.client.id != prepared_command.provider || c.wire.handle <= 0 { continue; }
         send_changes(c);
-        let _ = rpc::request(c.wire, lsp_request::ExecuteCommand, prepared_command);
+        let _ = rpc::request(c.wire, lsp::Method.ExecuteCommand, prepared_command.payload);
         break;
     }
-    prepared_provider = 0;
-    prepared_command.clear();
+    prepared_command.provider = 0;
+    prepared_command.payload.clear();
 }
 
 fn changed_size(length: i64, changes: const diff::Change[:]) -> i64 {
@@ -137,14 +144,14 @@ fn workspace_edit(c: Connection, edit: json::WireNode?) -> bool {
 fn take_workspace_edit(out: u8[>..]&) -> i64 {
     out.append(result.workspace);
     result.workspace.clear();
-    edit_error.clear();
-    failed_change = -1;
+    edit_failure.reason.clear();
+    edit_failure.change = -1;
     result.edit_provider
 }
 
 fn edit_failed(change: i64, error: const u8[:]) {
-    failed_change = change;
-    edit_error.append(error);
+    edit_failure.change = change;
+    edit_failure.reason.append(error);
 }
 
 fn provider_encoding(id: i64) -> lsp::OffsetEncoding {

@@ -14,40 +14,46 @@ import platform.linux;
 // slots are one-based, with zero terminating a collision chain.
 // These are set only in isolated dictionary workers. Route all
 // occurrences of a word to the same worker, including later deletions.
-var partitions: i64 = 1;
-var partition: i64 = 0;
+root struct Index {
+    partitions: i64 = 1,
+    partition: i64 = 0,
+    labels: u8[>..] = [],
+    starts: u32[>..] = [],
+    sizes: u8[>..] = [],
+    occurrences: u32[>..] = [],
+    links: u32[>..] = [],
+    heads: u32[>..] = [],
+    distinct: i64 = 0,
+    generation: i64 = 0,
+    // At most fifty Unicode scalar values, up to four bytes each. A free
+    // entry can be reused for a word of the same size without moving labels.
+    free: u32[201] = [0; 201],
+}
+var words = Index {};
 
-var labels: u8[>..] = [];
-var starts: u32[>..] = [];
-var sizes: u8[>..] = [];
-var occurrences: u32[>..] = [];
-var links: u32[>..] = [];
-var heads: u32[>..] = [];
-var distinct: i64 = 0;
-var generation: i64 = 0;
-var cached_generation: i64 = -1;
-var cached_pattern: u8[>..] = [];
-var cached_matches: u32[>..] = [];
+root struct Search {
+    generation: i64 = -1,
+    pattern: u8[>..] = [],
+    matches: u32[>..] = [],
+}
+var cached = Search {};
 
-// At most fifty Unicode scalar values, up to four bytes each. A free
-// entry can be reused for a word of the same size without moving labels.
-var free: u32[201] = [0; 201];
 
 fn label(i: i64) -> const u8[:] {
-    let a = starts[i] as i64;
-    labels[a..a + sizes[i]]
+    let a = words.starts[i] as i64;
+    words.labels[a..a + words.sizes[i]]
 }
 
-fn bucket(key: u64) -> i64 { (key & ((heads.len - 1) as u64)) as i64 }
+fn bucket(key: u64) -> i64 { (key & ((words.heads.len - 1) as u64)) as i64 }
 
 fn find_word(word: const u8[:], key: u64) -> i64, i64 {
-    if heads.len == 0 { return -1, -1; }
+    if words.heads.len == 0 { return -1, -1; }
     var prior = -1;
-    var at = (heads[bucket(key)] as i64) - 1;
+    var at = (words.heads[bucket(key)] as i64) - 1;
     while at >= 0 {
         if label(at) == word { return at, prior; }
         prior = at;
-        at = (links[at] as i64) - 1;
+        at = (words.links[at] as i64) - 1;
     }
     return -1, prior;
 }
@@ -55,107 +61,107 @@ fn find_word(word: const u8[:], key: u64) -> i64, i64 {
 fn count(word: const u8[:]) -> i64 {
     let at, _ = find_word(word, word.hash());
     if at < 0 { return 0; }
-    occurrences[at]
+    words.occurrences[at]
 }
 
 fn chain(i: i64, key: u64) {
     let at = bucket(key);
-    links[i] = heads[at];
-    heads[at] = (i + 1) as u32;
+    words.links[i] = words.heads[at];
+    words.heads[at] = (i + 1) as u32;
 }
 
 fn rehash(n: i64) {
-    heads.clear();
-    heads.resize(n, 0);
-    for value, i in occurrences {
+    words.heads.clear();
+    words.heads.resize(n, 0);
+    for value, i in words.occurrences {
         if value > 0 { chain(i, label(i).hash()); }
     }
 }
 
 fn clear() {
-    generation++;
-    labels.clear();
-    starts.clear();
-    sizes.clear();
-    occurrences.clear();
-    links.clear();
-    heads.clear();
-    distinct = 0;
-    free = [0; 201];
-    cached_matches.clear();
-    cached_pattern.clear();
+    words.generation++;
+    words.labels.clear();
+    words.starts.clear();
+    words.sizes.clear();
+    words.occurrences.clear();
+    words.links.clear();
+    words.heads.clear();
+    words.distinct = 0;
+    words.free = [0; 201];
+    cached.matches.clear();
+    cached.pattern.clear();
 }
 
 // Existing slots are always in ascending label order. Only pack when
 // the incoming word cannot fit in a matching free slot or at the end.
 fn compact_words() {
-    generation++;
+    words.generation++;
     var end = 0;
     var keep = 0;
-    for value, i in occurrences {
+    for value, i in words.occurrences {
         if value == 0 { continue; }
-        let length = sizes[i] as i64;
+        let length = words.sizes[i] as i64;
         if keep != i {
-            labels[end..end + length].move_from(label(i));
-            starts[keep] = end as u32;
-            sizes[keep] = sizes[i];
-            occurrences[keep] = value;
+            words.labels[end..end + length].move_from(label(i));
+            words.starts[keep] = end as u32;
+            words.sizes[keep] = words.sizes[i];
+            words.occurrences[keep] = value;
         }
         keep++;
         end += length;
     }
-    labels.pop_n(labels.len - end);
-    starts.pop_n(starts.len - keep);
-    sizes.pop_n(sizes.len - keep);
-    occurrences.pop_n(occurrences.len - keep);
-    links.pop_n(links.len - keep);
-    free = [0; 201];
-    rehash(if keep == 0 { 0 } else { heads.len });
+    words.labels.pop_n(words.labels.len - end);
+    words.starts.pop_n(words.starts.len - keep);
+    words.sizes.pop_n(words.sizes.len - keep);
+    words.occurrences.pop_n(words.occurrences.len - keep);
+    words.links.pop_n(words.links.len - keep);
+    words.free = [0; 201];
+    rehash(if keep == 0 { 0 } else { words.heads.len });
 }
 
 fn adjust_word(word: const u8[:], delta: i64, limit: i64) {
     let key = word.hash();
-    if partitions > 1 && ((key >> 32) as i64)%partitions != partition { return; }
+    if words.partitions > 1 && ((key >> 32) as i64)%words.partitions != words.partition { return; }
     let at, prior = find_word(word, key);
     if at < 0 {
-        if delta <= 0 || word.len == 0 || word.len >= free.len { return; }
-        if heads.len == 0 { rehash(64); }
-        else if distinct >= heads.len && heads.len * 2 <= limit / 4 { rehash(heads.len * 2); }
-        var i = (free[word.len] as i64) - 1;
+        if delta <= 0 || word.len == 0 || word.len >= words.free.len { return; }
+        if words.heads.len == 0 { rehash(64); }
+        else if words.distinct >= words.heads.len && words.heads.len * 2 <= limit / 4 { rehash(words.heads.len * 2); }
+        var i = (words.free[word.len] as i64) - 1;
         if i >= 0 {
-            free[word.len] = links[i];
-            let start = starts[i] as i64;
-            labels[start..start + word.len].move_from(word);
-            occurrences[i] = delta as u32;
+            words.free[word.len] = words.links[i];
+            let start = words.starts[i] as i64;
+            words.labels[start..start + word.len].move_from(word);
+            words.occurrences[i] = delta as u32;
         } else {
-            if labels.len > limit - word.len || starts.len >= limit / 4 {
-                if distinct == starts.len { return; }
+            if words.labels.len > limit - word.len || words.starts.len >= limit / 4 {
+                if words.distinct == words.starts.len { return; }
                 compact_words();
-                if labels.len > limit - word.len || starts.len >= limit / 4 { return; }
-                if heads.len == 0 { rehash(64); }
+                if words.labels.len > limit - word.len || words.starts.len >= limit / 4 { return; }
+                if words.heads.len == 0 { rehash(64); }
             }
-            i = starts.len;
-            starts.push(labels.len as u32);
-            sizes.push(word.len as u8);
-            occurrences.push(delta as u32);
-            links.push(0);
-            labels.append(word);
+            i = words.starts.len;
+            words.starts.push(words.labels.len as u32);
+            words.sizes.push(word.len as u8);
+            words.occurrences.push(delta as u32);
+            words.links.push(0);
+            words.labels.append(word);
         }
         chain(i, key);
-        distinct++;
-        generation++;
+        words.distinct++;
+        words.generation++;
         return;
     }
-    let n = occurrences[at] + delta;
-    if n > 0 { occurrences[at] = n as u32; return; }
-    if prior >= 0 { links[prior] = links[at]; }
-    else { heads[bucket(key)] = links[at]; }
-    occurrences[at] = 0;
-    links[at] = free[word.len];
-    free[word.len] = (at + 1) as u32;
-    distinct--;
-    generation++;
-    if distinct == 0 { compact_words(); }
+    let n = words.occurrences[at] + delta;
+    if n > 0 { words.occurrences[at] = n as u32; return; }
+    if prior >= 0 { words.links[prior] = words.links[at]; }
+    else { words.heads[bucket(key)] = words.links[at]; }
+    words.occurrences[at] = 0;
+    words.links[at] = words.free[word.len];
+    words.free[word.len] = (at + 1) as u32;
+    words.distinct--;
+    words.generation++;
+    if words.distinct == 0 { compact_words(); }
 }
 
 // A qualifying word spans at least three grapheme clusters, each beginning
@@ -199,9 +205,9 @@ fn update(old: const u8[:], text: const u8[:], edits: const diff::Change[:] = []
 // Only an ASCII extension can safely start from an earlier match set.
 // Appending a combining character can change the preceding grapheme.
 fn can_refine(query: const u8[:]) -> bool {
-    if generation != cached_generation { return false; }
-    if query == cached_pattern { return true; }
-    if !starts_with(query, cached_pattern) { return false; }
+    if words.generation != cached.generation { return false; }
+    if query == cached.pattern { return true; }
+    if !starts_with(query, cached.pattern) { return false; }
     for ch in query {
         if ch >= 128 || !hx::char_is_word(ch) { return false; }
     }
@@ -212,13 +218,13 @@ fn candidates<F>(query: const u8[:], cancel_fd: i64 = -1) {
     var matcher = fuzzy::Matcher {};
     fuzzy::parse(matcher, query, false, false);
     let refine = can_refine(query);
-    let size = if refine { cached_matches.len } else { occurrences.len };
+    let size = if refine { cached.matches.len } else { words.occurrences.len };
     var next: u32[>..] = [];
     var bytes = 0;
     for n in size {
         if cancel_fd >= 0 && (n & 4095) == 0 && unix::hx_poll(cancel_fd, -1, 1, 0) > 0 { return; }
-        let i = if refine { cached_matches[n] as i64 } else { n };
-        if occurrences[i] == 0 { continue; }
+        let i = if refine { cached.matches[n] as i64 } else { n };
+        if words.occurrences[i] == 0 { continue; }
         let word = label(i);
         let score = fuzzy::score(matcher, word);
         if score < 0 { continue; }
@@ -227,18 +233,18 @@ fn candidates<F>(query: const u8[:], cancel_fd: i64 = -1) {
         F(i, score);
     }
     if bytes <= 2097152 && next.len <= 32768 {
-        cached_pattern.clear();
-        cached_pattern.append(query);
-        cached_matches.clear();
-        cached_matches.append(next);
-        cached_generation = generation;
+        cached.pattern.clear();
+        cached.pattern.append(query);
+        cached.matches.clear();
+        cached.matches.append(next);
+        cached.generation = words.generation;
     }
 }
 
 fn tie(a: i64, b: i64) -> bool {
     // The Rust hash map randomizes equal scores. Keep tied labels stable
     // in the editor, using frequency then byte order for repeatable menus.
-    if occurrences[a] != occurrences[b] { return occurrences[a] > occurrences[b]; }
+    if words.occurrences[a] != words.occurrences[b] { return words.occurrences[a] > words.occurrences[b]; }
     alphabetic(label(a), label(b))
 }
 
@@ -254,7 +260,7 @@ fn alphabetic(left: const u8[:], right: const u8[:]) -> bool {
 fn matches<F>(query: const u8[:]) {
     var ids: u32[>..] = [];
     var scores: u16[>..] = [];
-    scores.resize(occurrences.len, 0);
+    scores.resize(words.occurrences.len, 0);
     candidates(query) { id, score =>
         ids.push(id as u32);
         scores[id] = score as u16;

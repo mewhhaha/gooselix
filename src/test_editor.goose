@@ -743,14 +743,14 @@ fn completion_capacity_tests() {
     assert(snippet::render("OLD $1", snippet::Context {}, old));
     snippet::insert(svc::active, old, 0);
     snippet::activate(svc::active);
-    svc::placeholder_pending = true;
+    svc::snippet_state.pending = true;
     let tiny = hx::EditBudget { bytes: 100, history: 8, edits: 2, selections: 2 };
     svc::insert_completion(2, hx::range(0, 2), "print($1)", true, false, null, 0, -1, tiny);
     assert(svc::result.error && svc::result.status == "Edit exceeds the undo history size limit for this build");
     assert(svc::result.edits.len == 0 && svc::result.data.len == 0 && svc::result.selections.len == 0);
-    assert(svc::placeholder_pending && svc::active.stops.len == 2 && svc::active.stops[0].start == 4);
+    assert(svc::snippet_state.pending && svc::active.stops.len == 2 && svc::active.stops[0].start == 4);
     svc::clear_result();
-    svc::placeholder_pending = false;
+    svc::snippet_state.pending = false;
     snippet::clear(svc::active);
 
     // Every line in this short snippet expands to the enclosing indent.

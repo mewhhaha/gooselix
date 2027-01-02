@@ -5,8 +5,6 @@ import lsp.commands;
 import lsp_types.window;
 import stdx.uri;
 
-namespace req = lsp_request;
-namespace notify = lsp_notification;
 
 // helix-term/src/ui/select.rs. Like the layers of the fork's compositor, a
 // newer window/showMessageRequest covers the older ones, which come back once
@@ -79,7 +77,7 @@ fn show_message(c: Connection, id: json::WireNode?, params: json::WireNode?) -> 
         event::request_redraw(redraw);
         return true;
     }
-    if !show_messages { return false; }
+    if !preferences.messages { return false; }
     let title = rpc::text(rpc::field(params, "message", 1));
     let level = rpc::number(rpc::field(params, "type", 0));
     if level == 1 { status(title, event::Severity.Error); }
@@ -93,7 +91,7 @@ fn register_capabilities(c: Connection, params: json::WireNode?, enable: bool) -
     guard entries else { return false; }
     var entry .= rpc::first(entries);
     while entry {
-        if rpc::text(rpc::field(entry, "method", 1)) == notify::DidChangeWatchedFiles {
+        if rpc::text(rpc::field(entry, "method", 1)) == lsp::wire_name(lsp::Notification.DidChangeWatchedFiles) {
             let key = rpc::text(rpc::field(entry, "id", 0));
             if enable { lsp::register(c.files, key, rpc::field(entry, "registerOptions", 2)); }
             else { lsp::unregister(c.files, key); }
@@ -144,66 +142,89 @@ fn show_document(c: Connection, id: json::WireNode?, params: json::WireNode?) ->
     true
 }
 
-fn language_request(c: Connection, id: json::WireNode?, method: const u8[:], params: json::WireNode?) {
+// What a request from a server came to. A deferred one is answered later.
+enum Outcome { Done, Malformed, Deferred }
+
+fn language_request(c: Connection, id: json::WireNode?, name: const u8[:], params: json::WireNode?) {
     var reply: u8[>..] = [];
-    var error: i64 = 0;
-    var malformed = false;
-    if method == req::WorkspaceConfiguration {
-        malformed = !lsp::configuration_params(params);
-        if !malformed { lsp::configuration(c.client, params, reply); }
-    } else if method == req::WorkspaceFoldersRequest { lsp::workspace_folders(c.client, reply); }
-    else if method == req::WorkDoneProgressCreate {
-        malformed = !create_progress(c.client.id, params);
-    } else if method == req::ShowMessageRequest {
-        malformed = !lsp::message_params(params, true);
-        if !malformed && show_message(c, id, params) { return; }
-    } else if method == req::ApplyWorkspaceEdit {
-        let edit .= json::member(params, "edit");
-        if !c.client.initialized && lsp::workspace_edit(edit) {
-            error = rpc::INVALID_REQUEST;
-            reply.append("Server must be initialized to request workspace edits");
-        } else if workspace_edit(c, edit) {
-            result.workspace_provider = c.client.id;
-            rpc::value(result.workspace_id, id);
-            return;
-        } else { malformed = true; }
-    } else if method == req::RegisterCapability || method == req::UnregisterCapability {
-        malformed = !register_capabilities(c, params, method == req::RegisterCapability);
-    } else if method == req::ShowDocument {
-        malformed = !lsp::show_document_params(params);
-        if !malformed && show_document(c, id, params) { return; }
-        reply.append("{\"success\":false}");
-    } else if method == req::WorkspaceDiagnosticRefresh {
-        // The requests leave before the answer to this one.
-        if c.client.diagnostic {
-            event::schedule(c.client.all_pulls, rpc::now(), 0);
-            issue_pulls(c.client, c.wire, rpc::now());
-        }
-    } else if method == req::InlayHintRefreshRequest {
-        reset_inlays(c.client.id);
-    } else {
-        error = rpc::METHOD_NOT_FOUND;
-        format(reply, "Method not found: ", method);
+    let method, known = named(lsp::METHODS, name);
+    guard known else { method_not_found(c, id, name); return; }
+    let outcome = match method {
+        WorkspaceConfiguration => {
+            let valid = lsp::configuration_params(params);
+            if valid { lsp::configuration(c.client, params, reply); }
+            checked(valid)
+        },
+        WorkspaceFolders => { lsp::workspace_folders(c.client, reply); Outcome.Done },
+        WorkDoneProgressCreate => checked(create_progress(c.client.id, params)),
+        ShowMessage => {
+            if !lsp::message_params(params, true) { Outcome.Malformed }
+            else if show_message(c, id, params) { Outcome.Deferred } else { Outcome.Done }
+        },
+        ApplyWorkspaceEdit => {
+            let edit .= json::member(params, "edit");
+            if !c.client.initialized && lsp::workspace_edit(edit) {
+                let _ = rpc::reply(c.wire, id, "Server must be initialized to request workspace edits", rpc::INVALID_REQUEST);
+                return;
+            }
+            if !workspace_edit(c, edit) { Outcome.Malformed }
+            else {
+                result.workspace_provider = c.client.id;
+                rpc::value(result.workspace_id, id);
+                Outcome.Deferred
+            }
+        },
+        RegisterCapability => checked(register_capabilities(c, params, true)),
+        UnregisterCapability => checked(register_capabilities(c, params, false)),
+        ShowDocument => {
+            reply.append("{\"success\":false}");
+            if !lsp::show_document_params(params) { Outcome.Malformed }
+            else if show_document(c, id, params) { Outcome.Deferred } else { Outcome.Done }
+        },
+        WorkspaceDiagnosticRefresh => {
+            // The requests leave before the answer to this one.
+            if lsp::offers(c.client, lsp::Method.DocumentDiagnostic) {
+                event::schedule(c.client.all_pulls, rpc::now(), 0);
+                issue_pulls(c.client, c.wire, rpc::now());
+            }
+            Outcome.Done
+        },
+        InlayHintRefresh => { reset_inlays(c.client.id); Outcome.Done },
+        _ => { method_not_found(c, id, name); return; },
+    };
+    match outcome {
+        Done => { let _ = rpc::reply(c.wire, id, reply); },
+        Malformed => {
+            reply.clear();
+            format(reply, "Malformed method call: ", name);
+            let _ = rpc::reply(c.wire, id, reply, rpc::PARSE_ERROR);
+        },
+        Deferred => {},
     }
-    if malformed {
-        reply.clear();
-        error = rpc::PARSE_ERROR;
-        format(reply, "Malformed method call: ", method);
-    }
-    let _ = rpc::reply(c.wire, id, reply, error);
 }
 
-fn language_notification(c: Connection, method: const u8[:], params: json::WireNode?) {
-    if method == notify::PublishDiagnostics {
-        let version, valid = diagnostic_batch::version(params);
-        if !valid { return; }
-        let items .= json::member(params, "diagnostics");
-        let prepared = work.ready && work.ticket == c.wire.decode_ticket;
-        if !prepared && !diagnostic_batch::valid_items(items) { return; }
-        receive_diagnostics(c, rpc::string(params, "uri"), version, "", items);
-    } else if method == notify::ShowMessage && lsp::message_params(params, false) {
-        let _ = show_message(c, null, params);
-    } else if method == notify::Progress {
-        work_done(c.client, params);
+fn checked(valid: bool) -> Outcome { if valid { Outcome.Done } else { Outcome.Malformed } }
+
+fn method_not_found(c: Connection, id: json::WireNode?, name: const u8[:]) {
+    var reply: u8[>..] = [];
+    format(reply, "Method not found: ", name);
+    let _ = rpc::reply(c.wire, id, reply, rpc::METHOD_NOT_FOUND);
+}
+
+fn language_notification(c: Connection, name: const u8[:], params: json::WireNode?) {
+    let method, known = named(lsp::NOTIFICATIONS, name);
+    guard known else { return; }
+    match method {
+        PublishDiagnostics => {
+            let version, valid = diagnostic_batch::version(params);
+            if !valid { return; }
+            let items .= json::member(params, "diagnostics");
+            let prepared = staging.work.ready && staging.work.ticket == c.wire.decode_ticket;
+            if !prepared && !diagnostic_batch::valid_items(items) { return; }
+            receive_diagnostics(c, rpc::string(params, "uri"), version, "", items);
+        },
+        ShowMessage => { if lsp::message_params(params, false) { let _ = show_message(c, null, params); } },
+        Progress => { work_done(c.client, params); },
+        _ => {},
     }
 }

@@ -74,14 +74,14 @@ fn batch(seed: rng&, sample: i64) {
         svc::begin_transaction(false);
         var last = 0;
         var start = 0;
-        for h in svc::current_changes {
+        for h in svc::exact_changes() {
             assert(old[last..h.start] == text[start..h.a]);
             for at in [h.start, h.end] { assert(lsp::valid_boundary(old, at)); }
             last = h.end;
             start = h.b;
         }
-        if svc::current_changes.len > 0 { assert(old[last..] == text[start..]); }
-        svc::refresh_snapshot(hx::live_text(), svc::current_changes, sample, true);
+        if svc::exact_changes().len > 0 { assert(old[last..] == text[start..]); }
+        svc::refresh_snapshot(hx::live_text(), svc::exact_changes(), sample, true);
         svc::buffer.version += 1;
         // Let some changes of the rows wait together.
         if j%4 != 1 { check_lines(text, sample); }
@@ -259,10 +259,10 @@ fn history_cases() {
             hx::apply_text(text, t);
             svc::record_change(t);
             hx::apply_text(hx::live, t);
-            binary::write_u16le(out, svc::pending_changes.len as u16);
+            binary::write_u16le(out, svc::pending.changes.len as u16);
             var x = 0;
             var z = 0;
-            for edit, j in svc::pending_changes {
+            for edit, j in svc::pending.changes {
                 assert(start[x..edit.start] == text[z..edit.a]);
                 assert(start[edit.start..edit.end] == svc::removed_bytes(j));
                 x = edit.end;

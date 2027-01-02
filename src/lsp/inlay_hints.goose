@@ -23,12 +23,12 @@ var inlay_idle = event::Debounce {};
 
 fn defer_inlays(delay: i64) {
     for &win in inlay_windows { win.failed = false; }
-    if !inlay_hints { event::dismiss(inlay_idle); return; }
+    if !preferences.inlay_hints { event::dismiss(inlay_idle); return; }
     event::schedule(inlay_idle, rpc::now(), delay);
 }
 
 fn inlay_timeout(timeout: i64) -> i64 {
-    if !inlay_hints || inlay_idle.deadline < 0 { return timeout; }
+    if !preferences.inlay_hints || inlay_idle.deadline < 0 { return timeout; }
     clamp(inlay_idle.deadline - rpc::now(), 0, timeout)
 }
 
@@ -72,7 +72,7 @@ fn begin_views() {
 }
 
 fn track_view(view: i64, index: i64, top: i64, height: i64) {
-    if !inlay_hints || index < 0 { return; }
+    if !preferences.inlay_hints || index < 0 { return; }
     let next = InlayWindow { view: view, document: index, top: max(0, top), height: max(1, height), .. };
     for old, i in inlay_windows {
         if old.view != view { continue; }
@@ -127,7 +127,7 @@ fn covers(win: InlayWindow, first: i64, last: i64) -> bool {
 
 // Rust chooses the first configured server with inlayHintProvider, which
 // can differ for each document sharing a pair of processes.
-fn inlay_provider(index: i64) -> i64 { document_provider(index, lsp_request::InlayHintRequest) }
+fn inlay_provider(index: i64) -> i64 { document_provider(index, lsp::Method.InlayHint) }
 
 fn update_inlay(old: InlayWindow) -> InlayWindow {
     let index = old.document;
@@ -143,12 +143,12 @@ fn update_inlay(old: InlayWindow) -> InlayWindow {
     }
     let c = connections[selected];
     let version = documents[index].version;
-    if win.provider != c.client.id || win.limit != inlay_limit || win.version != version {
-        if win.provider != c.client.id || win.limit != inlay_limit { discard_inlay(win); }
+    if win.provider != c.client.id || win.limit != preferences.inlay_limit || win.version != version {
+        if win.provider != c.client.id || win.limit != preferences.inlay_limit { discard_inlay(win); }
         else { cancel_inlay(win); }
         win.provider = c.client.id;
         win.version = version;
-        win.limit = inlay_limit;
+        win.limit = preferences.inlay_limit;
         win.pending = 0;
         win.first = -1;
         win.failed = false;
@@ -176,14 +176,14 @@ fn update_inlay(old: InlayWindow) -> InlayWindow {
     params.append("},\"range\":");
     lsp::write_range(params, lsp::range_to_lsp_range(snapshot, hx::range(a, b)));
     params.push('}');
-    let meta = rpc::Request { version: version, context: win.view + 1, .. };
-    win.pending = rpc::request(c.wire, lsp_request::InlayHintRequest, params, meta);
+    let meta = rpc::Request { version: version, subject: win.view, .. };
+    win.pending = rpc::request(c.wire, lsp::Method.InlayHint, params, meta);
     if win.pending > 0 { let _ = rpc::flush(c.wire); }
     win
 }
 
 fn poll_inlays() {
-    if !inlay_hints { return; }
+    if !preferences.inlay_hints { return; }
     if inlay_idle.deadline >= 0 && !event::due(inlay_idle, rpc::now()) { return; }
     for old, i in inlay_windows {
         let next = update_inlay(old);

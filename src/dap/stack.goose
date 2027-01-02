@@ -5,14 +5,13 @@ import dap.breakpoints;
 import dap.parameters;
 import lsp.symbols;
 
-namespace msg = dap_types;
 
-fn receive_threads(body: json::WireNode?, context: i64) {
+fn receive_threads(body: json::WireNode?, purpose: rpc::Purpose) {
     let items .= json::member(body, "threads");
     var thread .= rpc::first(items);
     let first = if thread { rpc::integer(thread, "id") } else { 0 };
     let only = if thread { thread.next == null } else { false };
-    if context == 3 {
+    if purpose == rpc::Purpose.Refresh {
         guard thread else { return; }
         let reason = session().stop_reason;
         while thread {
@@ -24,7 +23,7 @@ fn receive_threads(body: json::WireNode?, context: i64) {
     }
     if !active() { return; }
     if only {
-        if context == 2 { pause_thread(first); }
+        if purpose == rpc::Purpose.Pause { pause_thread(first); }
         else { select_thread(first); }
         return;
     }
@@ -45,8 +44,9 @@ fn receive_threads(body: json::WireNode?, context: i64) {
             last = frame.last_line;
             break;
         }
-        let item = svc::Item { kind: svc::ItemKind.Thread, row: row, col: context, last_row: last,
-                               index: id, provider: session().stop_generation, .. };
+        let item = svc::Item { kind: svc::ItemKind.Thread, row: row, last_row: last,
+                               index: id, provider: session().stop_generation,
+                               pause: purpose == rpc::Purpose.Pause, .. };
         let name = rpc::string(thread, "name");
         let state = thread_state(id);
         if name.len + state.len + 2 > unix::document_limit() - svc::result.menu.len { break; }
@@ -195,7 +195,7 @@ fn request_variables() {
     invalidate_variables();
     var params: u8[>..] = [];
     format(params, "{\"frameId\":", svc_pool::view(frame_pool, session().frames)[session().selected].id, "}");
-    let _ = guarded(msg::Scopes, params);
+    let _ = guarded(dap_types::Command.Scopes, params);
 }
 
 fn variable_popup() {
@@ -215,7 +215,7 @@ fn variable_popup() {
 fn fetch_variables(reference: u64, scope: i64) -> bool {
     var params: u8[>..] = [];
     format(params, "{\"variablesReference\":", reference, "}");
-    guarded(msg::Variables, params, scope)
+    guarded(dap_types::Command.Variables, params, scope)
 }
 
 // Match helix-dap's buffered(4) window. Hold rows by scope, advancing the
@@ -273,7 +273,7 @@ fn accept(item: svc::Item, payload: const u8[:]) {
     if item.kind == svc::ItemKind.Template { choose_template(payload); return; }
     if item.kind == svc::ItemKind.Thread {
         if item.provider != session().stop_generation { svc::status("The debug context has changed"); return; }
-        if item.col == 2 { pause_thread(item.index); }
+        if item.pause { pause_thread(item.index); }
         else { select_thread(item.index); }
         return;
     }

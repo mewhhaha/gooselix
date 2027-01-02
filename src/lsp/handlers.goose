@@ -8,10 +8,9 @@ import lsp.save;
 import lsp.action_hint;
 import lsp_types.signature_help;
 
-namespace req = lsp_request;
 
 fn pull_diagnostics(c: Connection, r: rpc::Request, value: json::WireNode?, error: json::WireNode?) {
-    let index = r.context - 1;
+    let index = r.subject;
     let slot = pull_slot(index, c.client.id);
     if slot < 0 || r.id <= 0 || providers(documents[index])[slot].pull.pending != r.id { return; }
     providers(documents[index])[slot].pull.pending = 0;
@@ -43,60 +42,63 @@ fn pull_diagnostics(c: Connection, r: rpc::Request, value: json::WireNode?, erro
 
 // Keep the full overloaded signature list while the popup is visible.
 // The renderer consumes byte coordinates in the first (unformatted) label.
-var signature_source: u8[>..] = [];
-var signature_version: i64 = -1;
-var signature_start: i64 = -1;
-var signature_end: i64 = -1;
-var signature_label: i64 = 0;
-var signature_selected: i64 = -1;
-var signature_suggested: i64 = -1;
-var signature_count: i64 = 0;
+root struct SignatureList {
+    source: u8[>..] = [],
+    version: i64 = -1,
+    start: i64 = -1,
+    end: i64 = -1,
+    label: i64 = 0,
+    selected: i64 = -1,
+    suggested: i64 = -1,
+    count: i64 = 0,
+}
+var signature_list = SignatureList {};
 
-fn signature_parameter() -> i64, i64 { return signature_start, signature_end; }
-fn signature_index() -> i64, i64 { return signature_selected, signature_count; }
+fn signature_parameter() -> i64, i64 { return signature_list.start, signature_list.end; }
+fn signature_index() -> i64, i64 { return signature_list.selected, signature_list.count; }
 
 fn render_signature(value: json::WireNode?, out: u8[>..]&) {
     let signatures .= json::member(value, "signatures");
     // A suggested index past the end shows the first signature, although
     // the popup still names and steps from the suggestion.
-    let index = if signature_selected < signature_count { signature_selected } else { 0 };
+    let index = if signature_list.selected < signature_list.count { signature_list.selected } else { 0 };
     let sig .= rpc::nth(signatures, index);
     let a, b = lsp::parameter_span(value, sig);
-    signature_start = a;
-    signature_end = b;
-    signature_label = rpc::string(sig, "label").len;
-    lsp::signature_help(value, out, signature_docs, index);
+    signature_list.start = a;
+    signature_list.end = b;
+    signature_list.label = rpc::string(sig, "label").len;
+    lsp::signature_help(value, out, preferences.signature_docs, index);
     // A signature without any text still opens the popup.
-    if out.len == 0 && signature_count > 0 { out.append("\n\n"); }
+    if out.len == 0 && signature_list.count > 0 { out.append("\n\n"); }
 }
 
 fn receive_signature(value: json::WireNode?, out: u8[>..]&, preserve: bool = false) {
-    signature_source.clear();
-    signature_version = buffer.version;
-    signature_count = 0;
+    signature_list.source.clear();
+    signature_list.version = buffer.version;
+    signature_list.count = 0;
     var entry .= rpc::first(json::member(value, "signatures"));
-    while entry { signature_count++; entry .= entry.next; }
+    while entry { signature_list.count++; entry .= entry.next; }
     let suggested = rpc::integer(value, "activeSignature", -1);
     // Keep an overload selected with Alt-n/Alt-p when the provider keeps
     // suggesting the same index, even if the available list has shrunk.
-    if preserve && signature_selected >= 0 && (suggested < 0 || suggested == signature_suggested) {
-        signature_selected = min(signature_selected, signature_count - 1);
+    if preserve && signature_list.selected >= 0 && (suggested < 0 || suggested == signature_list.suggested) {
+        signature_list.selected = min(signature_list.selected, signature_list.count - 1);
     } else {
-        signature_selected = if signature_count == 0 { -1 } else { max(0, suggested) };
+        signature_list.selected = if signature_list.count == 0 { -1 } else { max(0, suggested) };
     }
-    signature_suggested = suggested;
-    if signature_count > 1 { rpc::value(signature_source, value); }
+    signature_list.suggested = suggested;
+    if signature_list.count > 1 { rpc::value(signature_list.source, value); }
     render_signature(value, out);
 }
 
 fn move_signature(delta: i64) -> bool {
-    if (signature_version != buffer.version && !signature.active) || signature_count < 2 || busy() { return false; }
+    if (signature_list.version != buffer.version && !signature.active) || signature_list.count < 2 || busy() { return false; }
     var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
-    let value, err = json::parse(signature_source, parsed, decoded);
+    let value, err = json::parse(signature_list.source, parsed, decoded);
     if err.len > 0 { return false; }
-    signature_selected = if delta > 0 { (signature_selected + 1) % signature_count }
-                         else if signature_selected > 0 { signature_selected - 1 } else { signature_count - 1 };
+    signature_list.selected = if delta > 0 { (signature_list.selected + 1) % signature_list.count }
+                         else if signature_list.selected > 0 { signature_list.selected - 1 } else { signature_list.count - 1 };
     var content: u8[>..] = [];
     render_signature(value, content);
     if content.len == 0 { return false; }
@@ -106,67 +108,72 @@ fn move_signature(delta: i64) -> bool {
 
 // The answer to a command that asks every provider, when there is only one.
 fn present_answer(c: Connection, r: rpc::Request, value: json::WireNode?) {
-    if r.method == req::HoverRequest {
+    if r.method == lsp::Method.Hover {
         begin_hover();
         if lsp::hover_result(value) { append_hover(svc_pool::bytes(c.client.name), value); }
         show_hover(0);
-    } else if r.method == req::CodeActionRequest { action_picker(c, value); }
+    } else if r.method == lsp::Method.CodeAction { action_picker(c, value); }
     else { receive_rows(c, r, value); }
 }
 
 fn language_response(c: Connection, r: rpc::Request, value: json::WireNode?) {
-    if r.method == req::DocumentDiagnosticRequest { pull_diagnostics(c, r, value, null); return; }
+    if r.method == lsp::Method.DocumentDiagnostic { pull_diagnostics(c, r, value, null); return; }
     if annotation_request(r.method) {
-        let malformed = if prepared_annotations(c, r) { annotations.malformed }
+        let malformed = if prepared_annotations(c, r) { staged_notes.batch.malformed }
                         else { !lsp::annotations_result(r.method, value) };
         if malformed {
-            request_failed(c, r, if r.method == req::InlayHintRequest { "failed to parse: invalid inlay hints" }
+            request_failed(c, r, if r.method == lsp::Method.InlayHint { "failed to parse: invalid inlay hints" }
                                  else { "failed to parse: invalid document highlights" });
         } else { receive_annotations(c, r, value); }
         return;
     }
     if r.id == 0 { return; }
-    if hint_request(r) { receive_action_hint(r, value); return; }
+    if r.purpose == rpc::Purpose.Hint { receive_action_hint(r, value); return; }
     if stale_request(r) { return; }
     if r.generation > 0 { collect(c, r, value); return; }
     if has_rows(c, r) { display_rows(r); return; }
-    let method = r.method;
-    if multiple(method) && method != req::Completion { present_answer(c, r, value); return; }
-    if method == req::Initialize {
-        if !lsp::initialized(c.client, c.wire, value) { rpc::seal(c.wire); return; }
-        open_associated(c);
-        ready_servers++;
-    } else if method == req::SignatureHelpRequest {
-        if r.context == 1 && signature.provider != c.client.id { return; }
-        var text: u8[>..] = [];
-        receive_signature(value, text, signature.visible);
-        signature.pending = false;
-        if signature.provider == c.client.id { signature.active = text.len > 0; }
-        if text.len > 0 { show(tui::PopupKind.Signature, text); }
-        else { result.dismiss_signature = true; event::request_redraw(redraw); }
-    } else if method == req::PrepareRenameRequest {
-        prepared(c, r, value);
-    } else if method == req::Rename {
-        if !rpc::nonnull(value) { return; }
-        if r.target < 0 || documents[r.target].version != r.version {
-            status("Rename target changed before the server responded", event::Severity.Error);
-            return;
-        }
-        if workspace_edit(c, value) { result.renaming = true; }
-        else { status("failed to parse: invalid workspace edit", event::Severity.Error); }
-    } else if method == req::Formatting || method == req::RangeFormatting {
-        let uri = if r.target < 0 { buffer.uri[..] } else { stored(documents[r.target].uri) };
-        if rpc::nonnull(value) { let _ = document_edits(c, uri, value); }
-    } else if method == req::Completion {
-        if r.context == 2 { replace_incomplete(c.client.id, r.cursor, value); }
-        else { complete(value, r.cursor, r.context == 1, c.client.id); }
-    } else if method == req::ResolveCompletionItem {
-        resolved_preview(c, r, value);
-    } else if method == req::CodeActionResolveRequest {
-        perform_action(c, value);
-    } else if method == req::DocumentLinkResolve {
-        resolved_link(r, rpc::string(value, "target"));
+    if multiple(r.method) && r.method != lsp::Method.Completion { present_answer(c, r, value); return; }
+    match r.method {
+        Initialize => {
+            if !lsp::initialized(c.client, c.wire, value) { rpc::seal(c.wire); return; }
+            open_associated(c);
+            greeting.ready++;
+        },
+        SignatureHelp => {
+            if r.purpose == rpc::Purpose.Automatic && signature.provider != c.client.id { return; }
+            var text: u8[>..] = [];
+            receive_signature(value, text, signature.visible);
+            signature.pending = false;
+            if signature.provider == c.client.id { signature.active = text.len > 0; }
+            if text.len > 0 { show(tui::PopupKind.Signature, text); }
+            else { result.dismiss_signature = true; event::request_redraw(redraw); }
+        },
+        PrepareRename => { prepared(c, r, value); },
+        Rename => {
+            if !rpc::nonnull(value) { return; }
+            if r.target < 0 || documents[r.target].version != r.version {
+                status("Rename target changed before the server responded", event::Severity.Error);
+                return;
+            }
+            if workspace_edit(c, value) { result.renaming = true; }
+            else { status("failed to parse: invalid workspace edit", event::Severity.Error); }
+        },
+        Formatting => { formatted(c, r, value); },
+        RangeFormatting => { formatted(c, r, value); },
+        Completion => {
+            if r.purpose == rpc::Purpose.Refill { replace_incomplete(c.client.id, r.cursor, value); }
+            else { complete(value, r.cursor, r.purpose == rpc::Purpose.Automatic, c.client.id); }
+        },
+        ResolveCompletionItem => { resolved_preview(c, r, value); },
+        CodeActionResolve => { perform_action(c, value); },
+        DocumentLinkResolve => { resolved_link(r, rpc::string(value, "target")); },
+        _ => {},
     }
+}
+
+fn formatted(c: Connection, r: rpc::Request, value: json::WireNode?) {
+    let uri = if r.target < 0 { buffer.uri[..] } else { stored(documents[r.target].uri) };
+    if rpc::nonnull(value) { let _ = document_edits(c, uri, value); }
 }
 
 // helix-lsp/src/jsonrpc.rs::ErrorCode and lib.rs::Error.
@@ -175,17 +182,19 @@ let STREAM_CLOSED = "server closed the stream";
 fn protocol_error(error: json::WireNode?, out: u8[>..]&) {
     let code = rpc::integer(error, "code");
     out.append("protocol error: ");
-    if code == rpc::PARSE_ERROR { out.append("ParseError"); }
-    else if code == rpc::INVALID_REQUEST { out.append("InvalidRequest"); }
-    else if code == rpc::METHOD_NOT_FOUND { out.append("MethodNotFound"); }
-    else if code == rpc::INVALID_PARAMS { out.append("InvalidParams"); }
-    else if code == rpc::INTERNAL_ERROR { out.append("InternalError"); }
-    else { format(out, "ServerError(", code, ")"); }
+    match code {
+        rpc::PARSE_ERROR => { out.append("ParseError"); },
+        rpc::INVALID_REQUEST => { out.append("InvalidRequest"); },
+        rpc::METHOD_NOT_FOUND => { out.append("MethodNotFound"); },
+        rpc::INVALID_PARAMS => { out.append("InvalidParams"); },
+        rpc::INTERNAL_ERROR => { out.append("InternalError"); },
+        _ => { format(out, "ServerError(", code, ")"); },
+    }
     format(out, ": ", rpc::string(error, "message"));
 }
 
 fn language_error(c: Connection, r: rpc::Request, error: json::WireNode?) {
-    if r.method == req::DocumentDiagnosticRequest { pull_diagnostics(c, r, null, error); return; }
+    if r.method == lsp::Method.DocumentDiagnostic { pull_diagnostics(c, r, null, error); return; }
     var reason: u8[>..] = [];
     protocol_error(error, reason);
     request_failed(c, r, reason);
@@ -195,30 +204,33 @@ fn language_error(c: Connection, r: rpc::Request, error: json::WireNode?) {
 // result and a timeout alike. Those that merge the answers of several servers
 // log the failure and continue without it. The others report the reason.
 fn request_failed(c: Connection, r: rpc::Request, reason: const u8[:]) {
-    let explicit = r.method == req::DocumentHighlightRequest && r.context == 0;
+    let explicit = r.method == lsp::Method.DocumentHighlight && r.purpose == rpc::Purpose.Command;
     if annotation_request(r.method) && !explicit {
         // The other annotation requests only log a failure.
-        if r.method == req::InlayHintRequest && annotation_target(c.client, r, false).index >= 0 {
+        if r.method == lsp::Method.InlayHint && annotation_target(c.client, r, false).index >= 0 {
             status(reason, event::Severity.Error);
         }
         receive_annotations(c, r, null, true);
         return;
     }
-    if r.id == 0 || stale_request(r) || hint_request(r) { return; }
-    if r.method == req::SignatureHelpRequest {
-        if r.context == 1 && signature.provider == c.client.id { signature.pending = false; }
-        return;
-    }
+    if r.id == 0 || stale_request(r) || r.purpose == rpc::Purpose.Hint { return; }
     if r.generation > 0 { collect(c, r, null); return; }
-    if multiple(r.method) && r.method != req::Completion { present_answer(c, r, null); return; }
-    if r.method == req::DocumentLinkResolve { resolved_link(r, ""); return; }
-    if r.method == req::ResolveCompletionItem { resolved_preview(c, r, null); return; }
-    // As in Helix, the server finds its input closed and is expected to exit.
-    if r.method == req::Initialize { rpc::seal(c.wire); return; }
-    if r.method == req::Completion && r.context != 2 { complete(null, r.cursor, r.context == 1); return; }
-    if r.method == req::PrepareRenameRequest && !preparing_rename(c, r) { return; }
-    if explicit || r.method == req::Rename || r.method == req::PrepareRenameRequest {
-        status(reason, event::Severity.Error);
+    if multiple(r.method) && r.method != lsp::Method.Completion { present_answer(c, r, null); return; }
+    match r.method {
+        // As in Helix, the server finds its input closed and is expected to exit.
+        Initialize => { rpc::seal(c.wire); },
+        SignatureHelp => {
+            if r.purpose == rpc::Purpose.Automatic && signature.provider == c.client.id { signature.pending = false; }
+        },
+        DocumentLinkResolve => { resolved_link(r, ""); },
+        ResolveCompletionItem => { resolved_preview(c, r, null); },
+        Completion => {
+            if r.purpose != rpc::Purpose.Refill { complete(null, r.cursor, r.purpose == rpc::Purpose.Automatic); }
+        },
+        PrepareRename => { if preparing_rename(c, r) { status(reason, event::Severity.Error); } },
+        Rename => { status(reason, event::Severity.Error); },
+        DocumentHighlight => { status(reason, event::Severity.Error); },
+        _ => {},
     }
 }
 
@@ -255,9 +267,8 @@ fn dispatch_parsed(c: Connection, root: json::WireNode?) {
     }
 }
 
-// Yield to the terminal frequently without sleeping between CPU slices or
-// short writes. A peer stalled partway through a frame falls back to the
-// normal wait once the initial burst has passed.
+// What the terminal waits for, so that an answer counts as soon as it is there.
+// Yield to the terminal frequently without sleeping between CPU slices.
 fn transport_timeout(timeout: i64) -> i64 {
     if timeout <= 0 { return timeout; }
     let available = !busy();
@@ -269,12 +280,7 @@ fn transport_timeout(timeout: i64) -> i64 {
     }
     for c in connections {
         if c.wire.gone && c.wire.pending.len > 0 { return 0; }
-        if rpc::queued(c.wire) {
-            if c.wire.more_output { return 0; }
-            if c.wire.last_write >= 0 && now - c.wire.last_write < 80 { next = min(next, 1); }
-        }
-        if available && c.wire.input.len > c.wire.consumed && c.wire.last_read >= 0 &&
-           now - c.wire.last_read < 80 { next = min(next, 1); }
+        if rpc::queued(c.wire) && c.wire.more_output { return 0; }
     }
     next
 }
@@ -282,25 +288,22 @@ fn transport_timeout(timeout: i64) -> i64 {
 // Replies wait in their sockets while the editor asks a question.
 fn watch_servers(w: unix::Wakeups&) {
     w.timeout = transport_timeout(w.timeout);
-    if busy() { return; }
-    for c in connections {
-        if proc::alive(c.wire.handle) && !c.wire.gone && !c.wire.eof { unix::watch(w, proc::children[c.wire.handle-1].io); }
-    }
+    for c in connections { rpc::watch(c.wire, !busy(), w); }
 }
 
 // A tiny update can still replace a large previous report. Route only
 // diagnostic publications through the resumable comparison path in that
 // case, so unrelated short messages continue to dispatch immediately.
 fn large_predecessor(c: Connection, root: json::WireNode?) -> bool {
-    if large_reports == 0 && diagnostic_records().entries.len < 4096 { return false; }
+    if report_counts.large == 0 && live_diagnostics().entries.len < 4096 { return false; }
     let kind = rpc::classify(root);
     if kind == rpc::Kind.Notification {
-        if rpc::string(root, "method") != lsp_notification::PublishDiagnostics { return false; }
+        if rpc::string(root, "method") != lsp::wire_name(lsp::Notification.PublishDiagnostics) { return false; }
     } else if kind == rpc::Kind.Success {
         let id = rpc::integer(root, "id");
         var pull = false;
         for r in rpc::pending(c.wire) {
-            if r.id == id { pull = r.method == req::DocumentDiagnosticRequest; break; }
+            if r.id == id { pull = r.method == lsp::Method.DocumentDiagnostic; break; }
         }
         if !pull { return false; }
     } else { return false; }
@@ -321,7 +324,7 @@ fn prepare_rows(c: Connection, payload: const u8[:], deadline_ns: i64) -> bool {
             return prepare_annotations(c, r, list, payload, deadline_ns);
         }
         if stale_request(r) { continue; }
-        if r.method == req::Completion { return prepare_options(c, list, payload, r.cursor, deadline_ns); }
+        if r.method == lsp::Method.Completion { return prepare_options(c, list, payload, r.cursor, deadline_ns); }
         if result_index == list { return project_rows(c, r, list, deadline_ns); }
         break;
     }
@@ -364,7 +367,7 @@ fn next_frame(c: Connection, deadline_ns: i64) -> bool {
         c.wire.decode_ticket = incoming::claim(len);
         if c.wire.decode_ticket == 0 { return false; }
         for r in rpc::pending(c.wire) {
-            if !r.save && r.method == req::Completion { incoming::expect_completion(r.id); }
+            if !r.save && r.method == lsp::Method.Completion { incoming::expect_completion(r.id); }
         }
     }
     let state = incoming::step(payload, deadline_ns);
@@ -392,7 +395,7 @@ fn next_frame(c: Connection, deadline_ns: i64) -> bool {
 
 fn abandon_reply(c: Connection, r: rpc::Request, reason: const u8[:]) {
     if r.save { save_error(c, r.id, reason); }
-    else if r.method == req::DocumentDiagnosticRequest { pull_diagnostics(c, r, null, null); }
+    else if r.method == lsp::Method.DocumentDiagnostic { pull_diagnostics(c, r, null, null); }
     else { request_failed(c, r, reason); }
 }
 
@@ -462,7 +465,7 @@ fn language_item(item: Item, bytes: const u8[:], budget: hx::EditBudget) -> bool
                 // the next keystroke. A slow or failed resolution falls
                 // back to the original item and never drops the insertion.
                 let id = if item.pending > 0 { item.pending }
-                         else { rpc::request(c.wire, req::ResolveCompletionItem, bytes, meta) };
+                         else { rpc::request(c.wire, lsp::Method.ResolveCompletionItem, bytes, meta) };
                 var answer: u8[>..] = [];
                 if wait_response(c, id, rpc::now() + c.wire.timeout_ms, answer) {
                     var nodes: json::WireNode[>..] = [];
@@ -484,7 +487,7 @@ fn language_item(item: Item, bytes: const u8[:], budget: hx::EditBudget) -> bool
             let _, plain = json::as_string(command);
             if !plain && c.client.resolve_action &&
                (!rpc::nonnull(json::member(value, "edit")) || !rpc::nonnull(command)) {
-                let seq = rpc::request(c.wire, req::CodeActionResolveRequest, bytes, meta);
+                let seq = rpc::request(c.wire, lsp::Method.CodeActionResolve, bytes, meta);
                 var answer: u8[>..] = [];
                 if wait_response(c, seq, rpc::now() + c.wire.timeout_ms, answer) {
                     var nodes: json::WireNode[>..] = [];

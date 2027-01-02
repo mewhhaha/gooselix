@@ -49,7 +49,9 @@ fn language_option(user: const toml::Tree&, lang: const u8[:], key: const u8[:])
 
 fn language_id(user: const toml::Tree&, lang: const u8[:]) -> const u8[:] {
     let id = language_option(user, lang, "language-id");
-    if id >= 0 { toml::text(user, id) } else { language(lang).id }
+    if id >= 0 { return toml::text(user, id); }
+    let builtin = language(lang).id;
+    if builtin.len > 0 { builtin } else { lang }
 }
 
 fn provider_name(t: const toml::Tree&, id: i64) -> const u8[:] {
@@ -75,9 +77,11 @@ fn server_names(user: const toml::Tree&, lang: const u8[:], out: u8[>..]&) {
 fn language_features(user: const toml::Tree&, lang: const u8[:], plan: ServerConfig&) {
     let list = language_option(user, lang, "language-servers");
     if list < 0 {
-        let only, excluded = feature_filters(lang, plan.name);
-        plan.only.append(only);
-        plan.excluded.append(excluded);
+        for filter in FILTERS {
+            if filter.language != lang || filter.server != plan.name { continue; }
+            plan.only.append(filter.only);
+            plan.excluded.append(filter.excluded);
+        }
         return;
     }
     var i = toml::first(user, list);

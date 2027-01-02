@@ -16,24 +16,24 @@ fn lsp_options(snippets: bool = true, include_declaration: bool = true, highligh
                display_messages: bool = true, display_progress: bool = false, hint_limit: i64 = 0) {
     // A running server keeps what it was told when it was initialized.
     lsp::snippets_enabled = snippets;
-    include_declarations = include_declaration;
-    if highlight != auto_highlight {
-        auto_highlight = highlight;
-        let at = view_cursor(foreground, focus_view);
+    preferences.declarations = include_declaration;
+    if highlight != preferences.highlights {
+        preferences.highlights = highlight;
+        let at = view_cursor(foreground, viewpoint.view);
         if highlight && at >= 0 { view_cursors[at].highlight = true; }
         if !highlight { clear_highlights(); }
     }
-    show_messages = display_messages;
-    show_progress = display_progress;
-    if inlay_limit != hint_limit {
-        inlay_limit = clamp(hint_limit, 0, 255);
+    preferences.messages = display_messages;
+    preferences.progress = display_progress;
+    if preferences.inlay_limit != hint_limit {
+        preferences.inlay_limit = clamp(hint_limit, 0, 255);
         reset_inlays();
     }
 }
 
 fn color_options(enabled: bool) {
-    if show_colors == enabled { return; }
-    show_colors = enabled;
+    if preferences.colors == enabled { return; }
+    preferences.colors = enabled;
     if !enabled { colors.clear(); }
     for c in connections { refresh_colors(c.client, c.wire); }
     event::request_redraw(redraw);
@@ -41,11 +41,11 @@ fn color_options(enabled: bool) {
 
 // lsp.enable decides if servers start. Those that run keep running.
 fn set_enabled(enable: bool, display_hints: bool = false) {
-    lsp_enabled = enable;
-    if inlay_hints == display_hints { return; }
-    inlay_hints = display_hints;
+    preferences.servers = enable;
+    if preferences.inlay_hints == display_hints { return; }
+    preferences.inlay_hints = display_hints;
     reset_inlays();
-    if !inlay_hints { inlay_windows.clear(); }
+    if !preferences.inlay_hints { inlay_windows.clear(); }
 }
 
 fn closed(file: const u8[:], revoke: bool = false) {
@@ -114,10 +114,12 @@ fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd:
         map_document_diagnostics(file, stored(doc.text), text);
         let version = revision();
         documents[index].number = if number < 0 { version } else { number };
+        let change = lsp::single_change(stored(doc.text), text);
+        let removed = stored(doc.text)[change.start..change.end];
         for c in connections {
             if !associated(doc, c.client.id) || !c.client.initialized { continue; }
-            let _ = lsp::notify_change(c.client, c.wire, stored(doc.uri), stored(doc.text), text, documents[index].number,
-                                     [], [], version);
+            let _ = lsp::notify_change(c.client, c.wire, stored(doc.uri), text, documents[index].number, version,
+                                     [change], removed);
             schedule_pull(c.client, c.wire, index, 250, true);
             schedule_details(c.client, c.wire, index, 250);
         }
@@ -130,18 +132,8 @@ fn sync_hidden(file: const u8[:], text: const u8[:], language: const u8[:], cwd:
 // The terminal calls this before it handles input. The same work after an
 // edit would need a copy of the old text.
 fn before_input() {
-    send_edits();
     if awaiting_completion() { let _ = hold_positions(); }
     if annotated(buffer.path) { let _ = snapshot_rows(); }
-}
-
-// Preserve the last incremental transaction before another one replaces
-// it. Full synchronization still coalesces rapid edits.
-fn send_edits() {
-    if current_changes.len == 0 { return; }
-    for c in connections {
-        if c.client.sync_kind == 2 { send_changes(c); }
-    }
 }
 
 // With LIVE, the text is the editor's own and TEXT is not used.
@@ -153,13 +145,13 @@ fn sync(file: const u8[:], given: const u8[:], language: const u8[:], cwd: const
         buffer.cwd.append(cwd);
         change_directory(foreground, cwd);
     }
-    let revoked = file == buffer.path && policy_changed(foreground, trusted, servers_allowed);
+    let revoked = file == buffer.path && policy_changed(foreground, trusted.files, trusted.servers);
     let switched = revoked || buffer.version == 0 || file != buffer.path || language != buffer.language ||
                      (foreground < 0 && file.len > 0) ||
                      (file.len == 0 && owner != scratch_owner());
     if switched && (word_document() < 0 || (file.len == 0 && owner < 0)) { stop_word_index(); publish_words(-1); }
     if !switched {
-        ensure_git(foreground, encoding_name, trusted);
+        ensure_git(foreground, encoding_name, trusted.files);
         if reconfiguring && foreground >= 0 { change_language(foreground, language, snapshot_text()); }
     }
     // An edit that leaves the text alone still counts for the servers.
@@ -169,13 +161,10 @@ fn sync(file: const u8[:], given: const u8[:], language: const u8[:], cwd: const
         take_text(given, live);
         return;
     }
-    if !switched {
-        send_edits();
-        begin_transaction(false);
-    }
+    if !switched { begin_transaction(false); }
     // Usually the changes alone say enough.
-    let whole = switched || current_changes.len == 0 || snippet::running(active) ||
-                (annotated(buffer.path) && edit_steps.len == 0);
+    let whole = switched || exact_changes().len == 0 || snippet::running(active) ||
+                (annotated(buffer.path) && steps.list.len == 0);
     let text = if live && whole { hx::live_text() } else { given };
     var mapped = false;
     if switched {
@@ -188,39 +177,40 @@ fn sync(file: const u8[:], given: const u8[:], language: const u8[:], cwd: const
         }
         begin_transaction(true);
         let index = document_index(file);
-        let policy = policy_changed(index, trusted, servers_allowed);
+        let policy = policy_changed(index, trusted.files, trusted.servers);
         if policy { closed(file, true); } else { change_directory(index, cwd); }
     } else {
+        if exact_changes().len == 0 && incremental() { compare_texts(buffer.version, snapshot_text(), text); }
         if tracks_words(word_document()) { track_edit(word_document(), text); }
         if annotated(buffer.path) {
-            if edit_steps.len > 0 { mapped = map_steps(buffer.path); }
+            if steps.list.len > 0 { mapped = map_steps(buffer.path); }
             else {
                 // Only comparing the texts needs the old one.
-                let old = if current_changes.len > 0 { "" } else { snapshot_text() };
-                mapped = map_diagnostic_bytes(buffer.path, old, text, current_changes);
+                let old = if exact_changes().len > 0 { "" } else { snapshot_text() };
+                mapped = map_diagnostic_bytes(buffer.path, old, text, exact_changes());
             }
         }
     }
     let keep = !switched && completion_edit.ranges.len > 0 && completion_request.version == buffer.version;
     if !keep { cancel_completion(); }
-    if !keep { discard_group(lsp_request::Completion); }
+    if !keep { discard_group(lsp::Method.Completion); }
     let rows = if mapped { lsp::indexed_lines(snapshot_rows()) } else { 0 };
-    update_buffer(file, text, language, cwd, switched, current_changes, editor_revision, live);
+    update_buffer(file, text, language, cwd, switched, exact_changes(), editor_revision, live);
     if mapped {
         let doc = lsp::Document { snapshot_text(), snapshot_rows(), lsp::OffsetEncoding.Utf8 };
-        place_diagnostics(file, doc, current_changes, rows);
+        place_diagnostics(file, doc, exact_changes(), rows);
     }
     if keep { continue_completion(); }
-    changed_to = buffer.version;
+    delta.to = buffer.version;
     if switched {
         if file.len > 0 {
             var user = toml::Tree {};
             foreground = document_index(file);
             let fresh = foreground < 0;
             if fresh {
-                lsp::language_config(cwd, file, trusted, user);
+                lsp::language_config(cwd, file, trusted.files, user);
                 let scratch = scratch_index(owner);
-                foreground = new_document(file, cwd, language, user, buffer.version, trusted, servers_allowed, scratch);
+                foreground = new_document(file, cwd, language, user, buffer.version, trusted.files, trusted.servers, scratch);
                 if scratch >= 0 && !bytes::same(stored(documents[scratch].text), text) {
                     track_words(scratch, stored(documents[scratch].text), text);
                 }
@@ -233,7 +223,7 @@ fn sync(file: const u8[:], given: const u8[:], language: const u8[:], cwd: const
                 }
             }
             documents[foreground].number = if number < 0 { buffer.version } else { number };
-            ensure_git(foreground, encoding_name, trusted);
+            ensure_git(foreground, encoding_name, trusted.files);
             if fresh { bind_document(foreground, user); restore_diagnostics(foreground, text); }
             else {
                 focus_providers(foreground);
@@ -245,7 +235,7 @@ fn sync(file: const u8[:], given: const u8[:], language: const u8[:], cwd: const
             documents[foreground].text = TextSpan {};
         } else if owner >= 0 {
             let existing = scratch_index(owner);
-            active_scratch = open_scratch(owner, language, cwd, trusted, buffer.version);
+            active_scratch = open_scratch(owner, language, cwd, trusted.files, buffer.version);
             let snapshot = documents[active_scratch].text;
             if existing >= 0 && !bytes::same(stored(snapshot), text) { track_words(active_scratch, stored(snapshot), text); }
             release_bytes(snapshot);
@@ -266,7 +256,11 @@ fn sync(file: const u8[:], given: const u8[:], language: const u8[:], cwd: const
             schedule_pull(c.client, c.wire, foreground, 250, true);
             schedule_details(c.client, c.wire, foreground, 250);
         }
-        if !switched && c.client.focused { event::schedule(c.client.changed, rpc::now(), 0); }
+        if switched || !c.client.focused { continue; }
+        // The text of this version is at hand only now. Whole ones wait for
+        // the end of a burst of edits.
+        if c.client.sync == lsp::TextSync.Incremental { send_changes(c); }
+        else { event::schedule(c.client.changed, rpc::now(), 0); }
     }
 }
 
@@ -274,10 +268,10 @@ fn sync(file: const u8[:], given: const u8[:], language: const u8[:], cwd: const
 // the decoded text itself is unchanged. Notify registered LSP watchers too.
 fn reload_git(file: const u8[:], encoding_name: const u8[:]) {
     if file.len == 0 { return; }
-    file_event(file, 2);
+    file_event(file, lsp::FileChange.Changed);
     let index = document_index(file);
     if index < 0 { return; }
-    ensure_git(index, encoding_name, if index == foreground { trusted } else { documents[index].git.trusted }, true);
+    ensure_git(index, encoding_name, if index == foreground { trusted.files } else { documents[index].git.trusted }, true);
 }
 
 fn stop() {
@@ -287,7 +281,7 @@ fn stop() {
     discard_notices();
     stop_git();
     view_cursors.clear();
-    hints_enabled = false;
+    preferences.action_hints = false;
     cancel_symbol_query();
     stop_tags();
     reap_tags(true);
@@ -326,23 +320,23 @@ fn command(command: Command, arg: const u8[:], cursor: i64, start: i64, end: i64
     let to = clamp(end, 0, buffer.length);
     match command {
         Goto g => { goto_place(g.place, at, from, to); },
-        References => { ask_servers(lsp_request::References, "No references found.", at, from, to); },
+        References => { ask_servers(lsp::Method.References, "No references found.", at, from, to); },
         SelectReferences => {
-            ask_servers(lsp_request::DocumentHighlightRequest,
+            ask_servers(lsp::Method.DocumentHighlight,
                         "No configured language server supports document-highlight", at, from, to);
         },
-        Hover => { ask_servers(lsp_request::HoverRequest, "No configured language server supports hover", at, from, to); },
+        Hover => { ask_servers(lsp::Method.Hover, "No configured language server supports hover", at, from, to); },
         SignatureHelp => {
-            ask_servers(lsp_request::SignatureHelpRequest,
+            ask_servers(lsp::Method.SignatureHelp,
                         "No configured language server supports signature-help", at, from, to);
         },
         Complete c => { request_completion(at, from, to, c.auto); },
         CodeAction => {
-            ask_servers(lsp_request::CodeActionRequest,
+            ask_servers(lsp::Method.CodeAction,
                         "No configured language server supports code actions", at, from, to);
         },
         Format => {
-            ask_servers(lsp_request::Formatting,
+            ask_servers(lsp::Method.Formatting,
                 "'format': A formatter isn't available, and no language server provides formatting capabilities",
                 at, from, to);
         },
@@ -350,7 +344,7 @@ fn command(command: Command, arg: const u8[:], cursor: i64, start: i64, end: i64
             if buffer.ranges.len > 1 {
                 status("format_selections only supports a single selection for now", event::Severity.Error);
             } else {
-                ask_servers(lsp_request::RangeFormatting,
+                ask_servers(lsp::Method.RangeFormatting,
                             "No configured language server supports range formatting", at, from, to);
             }
         },

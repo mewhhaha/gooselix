@@ -140,7 +140,7 @@ function keys, Linux console F1 through F5, Kitty keyboard reports, SGR
 mouse events, focus events, and bracketed paste. The input decoder keeps
 incomplete UTF-8, key reports, color replies and paste delimiters across
 slow reads. A lone Escape is a key at once, as in Helix. If the rest of a
-report follows within 20 ms, it is still read as one. The Alt-underscore
+report, at least two bytes of it, follows within 20 ms, it is still read as one. The Alt-underscore
 prefix shared with Kitty graphics waits for 20 ms. An invalid UTF-8 prefix yields a
 replacement character and preserves the following key.
 As in Helix, raw bytes 0x1C through 0x1F
@@ -489,9 +489,10 @@ Without a grammar, a complete language ID
 or alias at the start of the label can still select lexical highlighting.
 
 The renderer caches signature help separately so scrolling through it
-can reuse the completion documentation. Each cache retains up to 4 MiB
-of content, styles and line breaks. Theme, syntax and color settings
-invalidate the cached content. A resize reflows it.
+can reuse the completion documentation. Hover and completion
+documentation keep the last page with its styles and line breaks, whatever
+its size. Signature help keeps up to 4 MiB. Theme, syntax and color
+settings invalidate the cached content. A resize reflows it.
 The `editor.popup-border` choices are `"none"`, `"all"`, `"menu"`, and
 `"popup"`. As in Helix, a popup in an area of up to three rows or columns
 has no border.

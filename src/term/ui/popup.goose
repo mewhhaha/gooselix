@@ -80,15 +80,13 @@ fn shell_popup(f: Frame&, body: const u8[:], half_pages: i64) {
     markdown.append("```sh\n");
     markdown.append(body);
     markdown.append("\n```");
-    var doc = Markdown {};
-    var rows: TextLine[>..] = [];
-    let width = layout_markdown(f, doc, markdown, max(0, limit.width-2), rows);
+    let width = layout_markdown(f, markdown, max(0, limit.width-2));
     let style = popup_style(f);
-    let height = doc.measured_rows+2;
+    let height = f.popup_height+2;
     let a = popup_panel(f, width+2, height, false, draw, style, PopupKind.Shell);
     let viewport = inner(a, Margin { horizontal: 1, vertical: 1 });
     let offset = popup_scroll(f, height, a.height, half_pages);
-    paragraph(f, viewport, doc.text, rows, offset, style, doc.spans);
+    paragraph(f, viewport, f.popup_text, f.popup_rows, offset, style, f.popup_spans);
     scrollbar(f, a, height, offset, style, draw, draw);
 }
 

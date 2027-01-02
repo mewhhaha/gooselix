@@ -51,10 +51,14 @@ extern fn hx_read(data: u8[:], fd: i64) -> i64;
 extern fn hx_pread(data: u8[:], fd: i64, offset: i64) -> i64;
 extern fn hx_write(data: const u8[:], fd: i64) -> i64;
 // struct pollfd. The kernel fills in the upper half of events.
-struct Watched { fd: i32, events: i32 = 1 }
+struct Watched { fd: i32, events: i32 = POLL_IN }
 extern fn hx_poll_list(list: Watched[:], timeout: i64) -> i64;
 extern fn hx_poll3(fd: i64, other: i64, worker: i64, events: i64, timeout: i64) -> i64;
 extern fn hx_poll(fd: i64, other: i64, events: i64, timeout: i64) -> i64;
+
+const POLL_IN: i32 = 1;
+const POLL_OUT: i32 = 4;
+
 extern fn hx_tty(data: u8[:], fd: i64, request: i64) -> i64;
 extern fn hx_tty_open() -> i64;
 extern fn hx_signals(on: i64) -> i64;
@@ -105,10 +109,10 @@ extern fn hx_stop(pid: i64, force: i64) -> i64;
 extern fn hx_stop_group(pid: i64, force: i64) -> i64;
 
 // What can end the sleep of the editor: a file descriptor with something to
-// read, or the time in milliseconds after which some work is due.
+// read or write, or the time in milliseconds after which some work is due.
 root struct Wakeups { list: Watched[>..] = [], timeout: i64 = 0 }
 
-fn watch(w: Wakeups&, fd: i64) { if fd >= 0 { w.list.push(Watched { fd: fd as i32, .. }); } }
+fn watch(w: Wakeups&, fd: i64, events: i32 = POLL_IN) { if fd >= 0 { w.list.push(Watched { fd: fd as i32, events: events }); } }
 fn wake_within(w: Wakeups&, milliseconds: i64) { w.timeout = clamp(milliseconds, 0, w.timeout); }
 fn sleep(w: Wakeups&) -> bool { hx_poll_list(w.list[..], w.timeout) >= 0 }
 fn woken_by(w: const Wakeups&, index: i64) -> bool { w.list[index].events >> 16 != 0 }

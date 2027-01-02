@@ -191,7 +191,8 @@ fn next_replay(e: Editor&, key: u8[>..]&, check_stable: bool&) -> bool {
             fail(e, "Invalid macro");
             return false;
         }
-        if frame.source == (ReplaySource.Register { .. }) && frame.remaining > 1 && frame.pos == frame.first && next == frame.end {
+        let recorded = match frame.source { Register => true, _ => false };
+        if recorded && frame.remaining > 1 && frame.pos == frame.first && next == frame.end {
             let strategy = motion_replay(e, key);
             if strategy == MotionReplay.Counted {
                 e.count = frame.remaining;

@@ -7,19 +7,22 @@ import stdx.string_list;
 import platform.process;
 import platform.linux;
 
-var terminal_command: u8[>..] = [];
-var terminal_args: u8[>..] = [];
+root struct TerminalCommand {
+    command: u8[>..] = [],
+    args: u8[>..] = [],
+}
+var terminal = TerminalCommand {};
 var terminals: i64[>..] = [];
 
 fn terminal(command: const u8[:], arguments: const u8[:]) {
-    terminal_command.clear();
-    terminal_command.append(command);
-    terminal_args.clear();
-    terminal_args.append(arguments);
-    if arguments.len > 0 && arguments[arguments.len - 1] != 0 { terminal_args.push(0); }
+    terminal.command.clear();
+    terminal.command.append(command);
+    terminal.args.clear();
+    terminal.args.append(arguments);
+    if arguments.len > 0 && arguments[arguments.len - 1] != 0 { terminal.args.push(0); }
 }
 
-fn terminal_available() -> bool { terminal_command.len > 0 }
+fn terminal_available() -> bool { terminal.command.len > 0 }
 
 fn refuse_terminal(t: rpc::Transport&, message: json::WireNode?, reason: const u8[:]) {
     svc::status(reason, event::Severity.Error);
@@ -52,8 +55,8 @@ fn run_terminal(t: rpc::Transport&, message: json::WireNode?) {
         return;
     }
     var arguments: u8[>..] = [];
-    arguments.append(terminal_args);
-    var valid = string_list::usable(terminal_args);
+    arguments.append(terminal.args);
+    var valid = string_list::usable(terminal.args);
     var item .= rpc::first(json::member(input, "args"));
     while item {
         let value = rpc::text(item);
@@ -62,7 +65,7 @@ fn run_terminal(t: rpc::Transport&, message: json::WireNode?) {
         arguments.push(0);
         item .= item.next;
     }
-    let handle = if valid { proc::spawn(terminal_command, arguments, svc::buffer.cwd) } else { -22 };
+    let handle = if valid { proc::spawn(terminal.command, arguments, svc::buffer.cwd) } else { -22 };
     var result: u8[>..] = [];
     if handle <= 0 {
         result.append("Error starting external terminal: ");

@@ -7,11 +7,14 @@ import platform.worker;
 import stdx.remove;
 import core.chars;
 
-var pid: i64 = -1;
-var socket: i64 = -1;
-var exited: i64[>..] = [];
+root struct Worker {
+    pid: i64 = -1,
+    socket: i64 = -1,
+    exited: i64[>..] = [],
+}
+var worker = Worker {};
 
-fn active() -> bool { pid > 0 }
+fn active() -> bool { worker.pid > 0 }
 
 fn collect<F>(directory: const u8[:], capacity: i64) -> bool {
     var target: u8[>..] = [];
@@ -54,12 +57,12 @@ fn produce(fd: i64, directory: const u8[:], capacity: i64) -> bool {
 
 fn cancel(wait: bool = false) {
     if active() {
-        let _ = unix::hx_close(socket);
-        unix::retire_child(exited, pid);
-        pid = -1;
-        socket = -1;
+        let _ = unix::hx_close(worker.socket);
+        unix::retire_child(worker.exited, worker.pid);
+        worker.pid = -1;
+        worker.socket = -1;
     }
-    unix::reap_children(exited, wait);
+    unix::reap_children(worker.exited, wait);
 }
 
 fn start(directory: const u8[:], capacity: i64) -> bool {
@@ -72,27 +75,27 @@ fn start(directory: const u8[:], capacity: i64) -> bool {
         unix::hx_writer_exit(if ok { 0 } else { 1 });
         abort("path worker did not exit");
     }
-    pid = child;
-    socket = channel[0];
+    worker.pid = child;
+    worker.socket = channel[0];
     true
 }
 
 // Only the last packet and a normal exit make the snapshot visible.
 // Bound each turn even when the child stays ahead of the terminal.
 fn receive<F>() -> bool {
-    unix::reap_children(exited);
+    unix::reap_children(worker.exited);
     if !active() { return false; }
     var packet: u8[32768] = [0;32768];
     for _ in 8 {
-        let n = unix::hx_receive(packet[..], socket);
+        let n = unix::hx_receive(packet[..], worker.socket);
         if n == -4 { continue; }
         if n == -11 { return false; }
         if n == 0 {
-            let code = unix::wait_child(pid, false);
+            let code = unix::wait_child(worker.pid, false);
             if code == -11 { return false; }
-            let _ = unix::hx_close(socket);
-            socket = -1;
-            pid = -1;
+            let _ = unix::hx_close(worker.socket);
+            worker.socket = -1;
+            worker.pid = -1;
             return code == 0;
         }
         if n < 0 { cancel(); return false; }

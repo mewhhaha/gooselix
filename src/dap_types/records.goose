@@ -4,7 +4,6 @@ namespace dap_wire;
 import dap_types.lib;
 
 enum Tag {
-    Unknown,
     Boolean,
     Byte,
     ConnectionType,
@@ -79,690 +78,439 @@ enum Tag {
 }
 
 enum Presence { Required, Optional, Nullable }
-struct Field { key: const u8[:], tag: Tag, presence: Presence, many: bool }
+struct Field { key: const u8[:], tag: Tag, presence: Presence = Presence.Required, many: bool = false }
+struct Record { tag: Tag, name: const u8[:], fields: const Field[:] }
+
 let EMPTY: Field[0] = [];
-
-let FIELDS_ColumnDescriptor: Field[5] = [
-    Field { "attributeName", Tag.Text, Presence.Required, false },
-    Field { "label", Tag.Text, Presence.Required, false },
-    Field { "format", Tag.Text, Presence.Optional, false },
-    Field { "type", Tag.Text, Presence.Optional, false },
-    Field { "width", Tag.Unsigned, Presence.Optional, false },
+let COLUMN_DESCRIPTOR = [
+    Field { "attributeName", Tag.Text, .. },
+    Field { "label", Tag.Text, .. },
+    Field { "format", Tag.Text, Presence.Optional, .. },
+    Field { "type", Tag.Text, Presence.Optional, .. },
+    Field { "width", Tag.Unsigned, Presence.Optional, .. },
 ];
-
-let FIELDS_ExceptionBreakpointsFilter: Field[6] = [
-    Field { "filter", Tag.Text, Presence.Required, false },
-    Field { "label", Tag.Text, Presence.Required, false },
-    Field { "description", Tag.Text, Presence.Optional, false },
-    Field { "default", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsCondition", Tag.Boolean, Presence.Optional, false },
-    Field { "conditionDescription", Tag.Text, Presence.Optional, false },
+let EXCEPTION_BREAKPOINTS_FILTER = [
+    Field { "filter", Tag.Text, .. },
+    Field { "label", Tag.Text, .. },
+    Field { "description", Tag.Text, Presence.Optional, .. },
+    Field { "default", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsCondition", Tag.Boolean, Presence.Optional, .. },
+    Field { "conditionDescription", Tag.Text, Presence.Optional, .. },
 ];
-
-let FIELDS_DebuggerCapabilities: Field[38] = [
-    Field { "supportsConfigurationDoneRequest", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsFunctionBreakpoints", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsConditionalBreakpoints", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsHitConditionalBreakpoints", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsEvaluateForHovers", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsStepBack", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsSetVariable", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsRestartFrame", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsGotoTargetsRequest", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsStepInTargetsRequest", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsCompletionsRequest", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsModulesRequest", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsRestartRequest", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsExceptionOptions", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsValueFormattingOptions", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsExceptionInfoRequest", Tag.Boolean, Presence.Optional, false },
-    Field { "supportTerminateDebuggee", Tag.Boolean, Presence.Optional, false },
-    Field { "supportSuspendDebuggee", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsDelayedStackTraceLoading", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsLoadedSourcesRequest", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsLogPoints", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsTerminateThreadsRequest", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsSetExpression", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsTerminateRequest", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsDataBreakpoints", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsReadMemoryRequest", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsWriteMemoryRequest", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsDisassembleRequest", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsCancelRequest", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsBreakpointLocationsRequest", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsClipboardContext", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsSteppingGranularity", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsInstructionBreakpoints", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsExceptionFilterOptions", Tag.Boolean, Presence.Optional, false },
+let DEBUGGER_CAPABILITIES = [
+    Field { "supportsConfigurationDoneRequest", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsFunctionBreakpoints", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsConditionalBreakpoints", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsHitConditionalBreakpoints", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsEvaluateForHovers", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsStepBack", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsSetVariable", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsRestartFrame", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsGotoTargetsRequest", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsStepInTargetsRequest", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsCompletionsRequest", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsModulesRequest", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsRestartRequest", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsExceptionOptions", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsValueFormattingOptions", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsExceptionInfoRequest", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportTerminateDebuggee", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportSuspendDebuggee", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsDelayedStackTraceLoading", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsLoadedSourcesRequest", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsLogPoints", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsTerminateThreadsRequest", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsSetExpression", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsTerminateRequest", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsDataBreakpoints", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsReadMemoryRequest", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsWriteMemoryRequest", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsDisassembleRequest", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsCancelRequest", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsBreakpointLocationsRequest", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsClipboardContext", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsSteppingGranularity", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsInstructionBreakpoints", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsExceptionFilterOptions", Tag.Boolean, Presence.Optional, .. },
     Field { "exceptionBreakpointFilters", Tag.ExceptionBreakpointsFilter, Presence.Optional, true },
     Field { "completionTriggerCharacters", Tag.Text, Presence.Optional, true },
     Field { "additionalModuleColumns", Tag.ColumnDescriptor, Presence.Optional, true },
     Field { "supportedChecksumAlgorithms", Tag.Text, Presence.Optional, true },
 ];
-
-let FIELDS_Checksum: Field[2] = [
-    Field { "algorithm", Tag.Text, Presence.Required, false },
-    Field { "checksum", Tag.Text, Presence.Required, false },
-];
-
-let FIELDS_Source: Field[8] = [
-    Field { "name", Tag.Text, Presence.Optional, false },
-    Field { "path", Tag.Path, Presence.Optional, false },
-    Field { "sourceReference", Tag.Unsigned, Presence.Optional, false },
-    Field { "presentationHint", Tag.Text, Presence.Optional, false },
-    Field { "origin", Tag.Text, Presence.Optional, false },
+let CHECKSUM = [Field { "algorithm", Tag.Text, .. }, Field { "checksum", Tag.Text, .. }];
+let SOURCE = [
+    Field { "name", Tag.Text, Presence.Optional, .. },
+    Field { "path", Tag.Path, Presence.Optional, .. },
+    Field { "sourceReference", Tag.Unsigned, Presence.Optional, .. },
+    Field { "presentationHint", Tag.Text, Presence.Optional, .. },
+    Field { "origin", Tag.Text, Presence.Optional, .. },
     Field { "sources", Tag.Source, Presence.Optional, true },
-    Field { "adapterData", Tag.Json, Presence.Optional, false },
+    Field { "adapterData", Tag.Json, Presence.Optional, .. },
     Field { "checksums", Tag.Checksum, Presence.Optional, true },
 ];
-
-let FIELDS_SourceBreakpoint: Field[5] = [
-    Field { "line", Tag.Unsigned, Presence.Required, false },
-    Field { "column", Tag.Unsigned, Presence.Optional, false },
-    Field { "condition", Tag.Text, Presence.Optional, false },
-    Field { "hitCondition", Tag.Text, Presence.Optional, false },
-    Field { "logMessage", Tag.Text, Presence.Optional, false },
+let SOURCE_BREAKPOINT = [
+    Field { "line", Tag.Unsigned, .. },
+    Field { "column", Tag.Unsigned, Presence.Optional, .. },
+    Field { "condition", Tag.Text, Presence.Optional, .. },
+    Field { "hitCondition", Tag.Text, Presence.Optional, .. },
+    Field { "logMessage", Tag.Text, Presence.Optional, .. },
 ];
-
-let FIELDS_Breakpoint: Field[10] = [
-    Field { "id", Tag.Unsigned, Presence.Optional, false },
-    Field { "verified", Tag.Boolean, Presence.Required, false },
-    Field { "message", Tag.Text, Presence.Optional, false },
-    Field { "source", Tag.Source, Presence.Optional, false },
-    Field { "line", Tag.Unsigned, Presence.Optional, false },
-    Field { "column", Tag.Unsigned, Presence.Optional, false },
-    Field { "endLine", Tag.Unsigned, Presence.Optional, false },
-    Field { "endColumn", Tag.Unsigned, Presence.Optional, false },
-    Field { "instructionReference", Tag.Text, Presence.Optional, false },
-    Field { "offset", Tag.Unsigned, Presence.Optional, false },
+let BREAKPOINT = [
+    Field { "id", Tag.Unsigned, Presence.Optional, .. },
+    Field { "verified", Tag.Boolean, .. },
+    Field { "message", Tag.Text, Presence.Optional, .. },
+    Field { "source", Tag.Source, Presence.Optional, .. },
+    Field { "line", Tag.Unsigned, Presence.Optional, .. },
+    Field { "column", Tag.Unsigned, Presence.Optional, .. },
+    Field { "endLine", Tag.Unsigned, Presence.Optional, .. },
+    Field { "endColumn", Tag.Unsigned, Presence.Optional, .. },
+    Field { "instructionReference", Tag.Text, Presence.Optional, .. },
+    Field { "offset", Tag.Unsigned, Presence.Optional, .. },
 ];
-
-let FIELDS_StackFrameFormat: Field[7] = [
-    Field { "parameters", Tag.Boolean, Presence.Optional, false },
-    Field { "parameterTypes", Tag.Boolean, Presence.Optional, false },
-    Field { "parameterNames", Tag.Boolean, Presence.Optional, false },
-    Field { "parameterValues", Tag.Boolean, Presence.Optional, false },
-    Field { "line", Tag.Boolean, Presence.Optional, false },
-    Field { "module", Tag.Boolean, Presence.Optional, false },
-    Field { "includeAll", Tag.Boolean, Presence.Optional, false },
+let STACK_FRAME_FORMAT = [
+    Field { "parameters", Tag.Boolean, Presence.Optional, .. },
+    Field { "parameterTypes", Tag.Boolean, Presence.Optional, .. },
+    Field { "parameterNames", Tag.Boolean, Presence.Optional, .. },
+    Field { "parameterValues", Tag.Boolean, Presence.Optional, .. },
+    Field { "line", Tag.Boolean, Presence.Optional, .. },
+    Field { "module", Tag.Boolean, Presence.Optional, .. },
+    Field { "includeAll", Tag.Boolean, Presence.Optional, .. },
 ];
-
-let FIELDS_StackFrame: Field[11] = [
-    Field { "id", Tag.Unsigned, Presence.Required, false },
-    Field { "name", Tag.Text, Presence.Required, false },
-    Field { "source", Tag.Source, Presence.Optional, false },
-    Field { "line", Tag.Unsigned, Presence.Required, false },
-    Field { "column", Tag.Unsigned, Presence.Required, false },
-    Field { "endLine", Tag.Unsigned, Presence.Optional, false },
-    Field { "endColumn", Tag.Unsigned, Presence.Optional, false },
-    Field { "canRestart", Tag.Boolean, Presence.Optional, false },
-    Field { "instructionPointerReference", Tag.Text, Presence.Optional, false },
-    Field { "moduleId", Tag.Json, Presence.Optional, false },
-    Field { "presentationHint", Tag.Text, Presence.Optional, false },
+let STACK_FRAME = [
+    Field { "id", Tag.Unsigned, .. },
+    Field { "name", Tag.Text, .. },
+    Field { "source", Tag.Source, Presence.Optional, .. },
+    Field { "line", Tag.Unsigned, .. },
+    Field { "column", Tag.Unsigned, .. },
+    Field { "endLine", Tag.Unsigned, Presence.Optional, .. },
+    Field { "endColumn", Tag.Unsigned, Presence.Optional, .. },
+    Field { "canRestart", Tag.Boolean, Presence.Optional, .. },
+    Field { "instructionPointerReference", Tag.Text, Presence.Optional, .. },
+    Field { "moduleId", Tag.Json, Presence.Optional, .. },
+    Field { "presentationHint", Tag.Text, Presence.Optional, .. },
 ];
-
-let FIELDS_Thread: Field[2] = [
-    Field { "id", Tag.ThreadId, Presence.Required, false },
-    Field { "name", Tag.Text, Presence.Required, false },
+let THREAD = [Field { "id", Tag.ThreadId, .. }, Field { "name", Tag.Text, .. }];
+let SCOPE = [
+    Field { "name", Tag.Text, .. },
+    Field { "presentationHint", Tag.Text, Presence.Optional, .. },
+    Field { "variablesReference", Tag.Unsigned, .. },
+    Field { "namedVariables", Tag.Unsigned, Presence.Optional, .. },
+    Field { "indexedVariables", Tag.Unsigned, Presence.Optional, .. },
+    Field { "expensive", Tag.Boolean, .. },
+    Field { "source", Tag.Source, Presence.Optional, .. },
+    Field { "line", Tag.Unsigned, Presence.Optional, .. },
+    Field { "column", Tag.Unsigned, Presence.Optional, .. },
+    Field { "endLine", Tag.Unsigned, Presence.Optional, .. },
+    Field { "endColumn", Tag.Unsigned, Presence.Optional, .. },
 ];
-
-let FIELDS_Scope: Field[11] = [
-    Field { "name", Tag.Text, Presence.Required, false },
-    Field { "presentationHint", Tag.Text, Presence.Optional, false },
-    Field { "variablesReference", Tag.Unsigned, Presence.Required, false },
-    Field { "namedVariables", Tag.Unsigned, Presence.Optional, false },
-    Field { "indexedVariables", Tag.Unsigned, Presence.Optional, false },
-    Field { "expensive", Tag.Boolean, Presence.Required, false },
-    Field { "source", Tag.Source, Presence.Optional, false },
-    Field { "line", Tag.Unsigned, Presence.Optional, false },
-    Field { "column", Tag.Unsigned, Presence.Optional, false },
-    Field { "endLine", Tag.Unsigned, Presence.Optional, false },
-    Field { "endColumn", Tag.Unsigned, Presence.Optional, false },
-];
-
-let FIELDS_ValueFormat: Field[1] = [
-    Field { "hex", Tag.Boolean, Presence.Optional, false },
-];
-
-let FIELDS_VariablePresentationHint: Field[3] = [
-    Field { "kind", Tag.Text, Presence.Optional, false },
+let VALUE_FORMAT = [Field { "hex", Tag.Boolean, Presence.Optional, .. }];
+let VARIABLE_PRESENTATION_HINT = [
+    Field { "kind", Tag.Text, Presence.Optional, .. },
     Field { "attributes", Tag.Text, Presence.Optional, true },
-    Field { "visibility", Tag.Text, Presence.Optional, false },
+    Field { "visibility", Tag.Text, Presence.Optional, .. },
 ];
-
-let FIELDS_Variable: Field[9] = [
-    Field { "name", Tag.Text, Presence.Required, false },
-    Field { "value", Tag.Text, Presence.Required, false },
-    Field { "type", Tag.Text, Presence.Optional, false },
-    Field { "presentationHint", Tag.VariablePresentationHint, Presence.Optional, false },
-    Field { "evaluateName", Tag.Text, Presence.Optional, false },
-    Field { "variablesReference", Tag.Unsigned, Presence.Required, false },
-    Field { "namedVariables", Tag.Unsigned, Presence.Optional, false },
-    Field { "indexedVariables", Tag.Unsigned, Presence.Optional, false },
-    Field { "memoryReference", Tag.Text, Presence.Optional, false },
+let VARIABLE = [
+    Field { "name", Tag.Text, .. },
+    Field { "value", Tag.Text, .. },
+    Field { "type", Tag.Text, Presence.Optional, .. },
+    Field { "presentationHint", Tag.VariablePresentationHint, Presence.Optional, .. },
+    Field { "evaluateName", Tag.Text, Presence.Optional, .. },
+    Field { "variablesReference", Tag.Unsigned, .. },
+    Field { "namedVariables", Tag.Unsigned, Presence.Optional, .. },
+    Field { "indexedVariables", Tag.Unsigned, Presence.Optional, .. },
+    Field { "memoryReference", Tag.Text, Presence.Optional, .. },
 ];
-
-let FIELDS_Module: Field[10] = [
-    Field { "id", Tag.ModuleId, Presence.Required, false },
-    Field { "name", Tag.Text, Presence.Required, false },
-    Field { "path", Tag.Path, Presence.Optional, false },
-    Field { "isOptimized", Tag.Boolean, Presence.Optional, false },
-    Field { "isUserCode", Tag.Boolean, Presence.Optional, false },
-    Field { "version", Tag.Text, Presence.Optional, false },
-    Field { "symbolStatus", Tag.Text, Presence.Optional, false },
-    Field { "symbolFilePath", Tag.Text, Presence.Optional, false },
-    Field { "dateTimeStamp", Tag.Text, Presence.Optional, false },
-    Field { "addressRange", Tag.Text, Presence.Optional, false },
+let MODULE = [
+    Field { "id", Tag.ModuleId, .. },
+    Field { "name", Tag.Text, .. },
+    Field { "path", Tag.Path, Presence.Optional, .. },
+    Field { "isOptimized", Tag.Boolean, Presence.Optional, .. },
+    Field { "isUserCode", Tag.Boolean, Presence.Optional, .. },
+    Field { "version", Tag.Text, Presence.Optional, .. },
+    Field { "symbolStatus", Tag.Text, Presence.Optional, .. },
+    Field { "symbolFilePath", Tag.Text, Presence.Optional, .. },
+    Field { "dateTimeStamp", Tag.Text, Presence.Optional, .. },
+    Field { "addressRange", Tag.Text, Presence.Optional, .. },
 ];
-
-let FIELDS_InitializeArguments: Field[13] = [
-    Field { "clientID", Tag.Text, Presence.Optional, false },
-    Field { "clientName", Tag.Text, Presence.Optional, false },
-    Field { "adapterID", Tag.Text, Presence.Required, false },
-    Field { "locale", Tag.Text, Presence.Optional, false },
-    Field { "linesStartAt1", Tag.Boolean, Presence.Optional, false },
-    Field { "columnsStartAt1", Tag.Boolean, Presence.Optional, false },
-    Field { "pathFormat", Tag.Text, Presence.Optional, false },
-    Field { "supportsVariableType", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsVariablePaging", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsRunInTerminalRequest", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsMemoryReferences", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsProgressReporting", Tag.Boolean, Presence.Optional, false },
-    Field { "supportsInvalidatedEvent", Tag.Boolean, Presence.Optional, false },
+let INITIALIZE_ARGUMENTS = [
+    Field { "clientID", Tag.Text, Presence.Optional, .. },
+    Field { "clientName", Tag.Text, Presence.Optional, .. },
+    Field { "adapterID", Tag.Text, .. },
+    Field { "locale", Tag.Text, Presence.Optional, .. },
+    Field { "linesStartAt1", Tag.Boolean, Presence.Optional, .. },
+    Field { "columnsStartAt1", Tag.Boolean, Presence.Optional, .. },
+    Field { "pathFormat", Tag.Text, Presence.Optional, .. },
+    Field { "supportsVariableType", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsVariablePaging", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsRunInTerminalRequest", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsMemoryReferences", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsProgressReporting", Tag.Boolean, Presence.Optional, .. },
+    Field { "supportsInvalidatedEvent", Tag.Boolean, Presence.Optional, .. },
 ];
-
-let FIELDS_DisconnectArguments: Field[3] = [
-    Field { "restart", Tag.Boolean, Presence.Optional, false },
-    Field { "terminateDebuggee", Tag.Boolean, Presence.Optional, false },
-    Field { "suspendDebuggee", Tag.Boolean, Presence.Optional, false },
+let DISCONNECT_ARGUMENTS = [
+    Field { "restart", Tag.Boolean, Presence.Optional, .. },
+    Field { "terminateDebuggee", Tag.Boolean, Presence.Optional, .. },
+    Field { "suspendDebuggee", Tag.Boolean, Presence.Optional, .. },
 ];
-
-let FIELDS_TerminateArguments: Field[1] = [
-    Field { "restart", Tag.Boolean, Presence.Nullable, false },
-];
-
-let FIELDS_ConfigurationDoneArguments: Field[0] = [
-];
-
-let FIELDS_SetBreakpointsArguments: Field[3] = [
-    Field { "source", Tag.Source, Presence.Required, false },
+let TERMINATE_ARGUMENTS = [Field { "restart", Tag.Boolean, Presence.Nullable, .. }];
+let SET_BREAKPOINTS_ARGUMENTS = [
+    Field { "source", Tag.Source, .. },
     Field { "breakpoints", Tag.SourceBreakpoint, Presence.Optional, true },
-    Field { "sourceModified", Tag.Boolean, Presence.Optional, false },
+    Field { "sourceModified", Tag.Boolean, Presence.Optional, .. },
 ];
-
-let FIELDS_SetBreakpointsResponse: Field[1] = [
-    Field { "breakpoints", Tag.Breakpoint, Presence.Optional, true },
+let SET_BREAKPOINTS_RESPONSE = [Field { "breakpoints", Tag.Breakpoint, Presence.Optional, true }];
+let CONTINUE_ARGUMENTS = [Field { "threadId", Tag.ThreadId, .. }];
+let CONTINUE_RESPONSE = [Field { "allThreadsContinued", Tag.Boolean, Presence.Optional, .. }];
+let STACK_TRACE_ARGUMENTS = [
+    Field { "threadId", Tag.ThreadId, .. },
+    Field { "startFrame", Tag.Unsigned, Presence.Optional, .. },
+    Field { "levels", Tag.Unsigned, Presence.Optional, .. },
+    Field { "format", Tag.StackFrameFormat, Presence.Optional, .. },
 ];
-
-let FIELDS_ContinueArguments: Field[1] = [
-    Field { "threadId", Tag.ThreadId, Presence.Required, false },
-];
-
-let FIELDS_ContinueResponse: Field[1] = [
-    Field { "allThreadsContinued", Tag.Boolean, Presence.Optional, false },
-];
-
-let FIELDS_StackTraceArguments: Field[4] = [
-    Field { "threadId", Tag.ThreadId, Presence.Required, false },
-    Field { "startFrame", Tag.Unsigned, Presence.Optional, false },
-    Field { "levels", Tag.Unsigned, Presence.Optional, false },
-    Field { "format", Tag.StackFrameFormat, Presence.Optional, false },
-];
-
-let FIELDS_StackTraceResponse: Field[2] = [
-    Field { "totalFrames", Tag.Unsigned, Presence.Optional, false },
+let STACK_TRACE_RESPONSE = [
+    Field { "totalFrames", Tag.Unsigned, Presence.Optional, .. },
     Field { "stackFrames", Tag.StackFrame, Presence.Required, true },
 ];
-
-let FIELDS_ThreadsArguments: Field[0] = [
+let THREADS_RESPONSE = [Field { "threads", Tag.Thread, Presence.Required, true }];
+let SCOPES_ARGUMENTS = [Field { "frameId", Tag.Unsigned, .. }];
+let SCOPES_RESPONSE = [Field { "scopes", Tag.Scope, Presence.Required, true }];
+let VARIABLES_ARGUMENTS = [
+    Field { "variablesReference", Tag.Unsigned, .. },
+    Field { "filter", Tag.Text, Presence.Optional, .. },
+    Field { "start", Tag.Unsigned, Presence.Optional, .. },
+    Field { "count", Tag.Unsigned, Presence.Optional, .. },
+    Field { "format", Tag.ValueFormat, Presence.Optional, .. },
 ];
-
-let FIELDS_ThreadsResponse: Field[1] = [
-    Field { "threads", Tag.Thread, Presence.Required, true },
+let VARIABLES_RESPONSE = [Field { "variables", Tag.Variable, Presence.Required, true }];
+let STEP_IN_ARGUMENTS = [
+    Field { "threadId", Tag.ThreadId, .. },
+    Field { "targetId", Tag.Unsigned, Presence.Optional, .. },
+    Field { "granularity", Tag.Text, Presence.Optional, .. },
 ];
-
-let FIELDS_ScopesArguments: Field[1] = [
-    Field { "frameId", Tag.Unsigned, Presence.Required, false },
+let STEP_OUT_ARGUMENTS = [
+    Field { "threadId", Tag.ThreadId, .. },
+    Field { "granularity", Tag.Text, Presence.Optional, .. },
 ];
-
-let FIELDS_ScopesResponse: Field[1] = [
-    Field { "scopes", Tag.Scope, Presence.Required, true },
+let NEXT_ARGUMENTS = [Field { "threadId", Tag.ThreadId, .. }, Field { "granularity", Tag.Text, Presence.Optional, .. }];
+let PAUSE_ARGUMENTS = [Field { "threadId", Tag.ThreadId, .. }];
+let EVALUATE_ARGUMENTS = [
+    Field { "expression", Tag.Text, .. },
+    Field { "frameId", Tag.Unsigned, Presence.Optional, .. },
+    Field { "context", Tag.Text, Presence.Optional, .. },
+    Field { "format", Tag.ValueFormat, Presence.Optional, .. },
 ];
-
-let FIELDS_VariablesArguments: Field[5] = [
-    Field { "variablesReference", Tag.Unsigned, Presence.Required, false },
-    Field { "filter", Tag.Text, Presence.Optional, false },
-    Field { "start", Tag.Unsigned, Presence.Optional, false },
-    Field { "count", Tag.Unsigned, Presence.Optional, false },
-    Field { "format", Tag.ValueFormat, Presence.Optional, false },
+let EVALUATE_RESPONSE = [
+    Field { "result", Tag.Text, .. },
+    Field { "type", Tag.Text, Presence.Optional, .. },
+    Field { "presentationHint", Tag.VariablePresentationHint, Presence.Optional, .. },
+    Field { "variablesReference", Tag.Unsigned, .. },
+    Field { "namedVariables", Tag.Unsigned, Presence.Optional, .. },
+    Field { "indexedVariables", Tag.Unsigned, Presence.Optional, .. },
+    Field { "memoryReference", Tag.Text, Presence.Optional, .. },
 ];
-
-let FIELDS_VariablesResponse: Field[1] = [
-    Field { "variables", Tag.Variable, Presence.Required, true },
+let SET_EXCEPTION_BREAKPOINTS_ARGUMENTS = [Field { "filters", Tag.Text, Presence.Required, true }];
+let SET_EXCEPTION_BREAKPOINTS_RESPONSE = [Field { "breakpoints", Tag.Breakpoint, Presence.Optional, true }];
+let RUN_IN_TERMINAL_RESPONSE = [
+    Field { "processId", Tag.Unsigned32, Presence.Optional, .. },
+    Field { "shellProcessId", Tag.Unsigned32, Presence.Optional, .. },
 ];
-
-let FIELDS_StepInArguments: Field[3] = [
-    Field { "threadId", Tag.ThreadId, Presence.Required, false },
-    Field { "targetId", Tag.Unsigned, Presence.Optional, false },
-    Field { "granularity", Tag.Text, Presence.Optional, false },
-];
-
-let FIELDS_StepOutArguments: Field[2] = [
-    Field { "threadId", Tag.ThreadId, Presence.Required, false },
-    Field { "granularity", Tag.Text, Presence.Optional, false },
-];
-
-let FIELDS_NextArguments: Field[2] = [
-    Field { "threadId", Tag.ThreadId, Presence.Required, false },
-    Field { "granularity", Tag.Text, Presence.Optional, false },
-];
-
-let FIELDS_PauseArguments: Field[1] = [
-    Field { "threadId", Tag.ThreadId, Presence.Required, false },
-];
-
-let FIELDS_EvaluateArguments: Field[4] = [
-    Field { "expression", Tag.Text, Presence.Required, false },
-    Field { "frameId", Tag.Unsigned, Presence.Optional, false },
-    Field { "context", Tag.Text, Presence.Optional, false },
-    Field { "format", Tag.ValueFormat, Presence.Optional, false },
-];
-
-let FIELDS_EvaluateResponse: Field[7] = [
-    Field { "result", Tag.Text, Presence.Required, false },
-    Field { "type", Tag.Text, Presence.Optional, false },
-    Field { "presentationHint", Tag.VariablePresentationHint, Presence.Optional, false },
-    Field { "variablesReference", Tag.Unsigned, Presence.Required, false },
-    Field { "namedVariables", Tag.Unsigned, Presence.Optional, false },
-    Field { "indexedVariables", Tag.Unsigned, Presence.Optional, false },
-    Field { "memoryReference", Tag.Text, Presence.Optional, false },
-];
-
-let FIELDS_SetExceptionBreakpointsArguments: Field[1] = [
-    Field { "filters", Tag.Text, Presence.Required, true },
-];
-
-let FIELDS_SetExceptionBreakpointsResponse: Field[1] = [
-    Field { "breakpoints", Tag.Breakpoint, Presence.Optional, true },
-];
-
-let FIELDS_RunInTerminalResponse: Field[2] = [
-    Field { "processId", Tag.Unsigned32, Presence.Optional, false },
-    Field { "shellProcessId", Tag.Unsigned32, Presence.Optional, false },
-];
-
-let FIELDS_RunInTerminalArguments: Field[5] = [
-    Field { "kind", Tag.Text, Presence.Optional, false },
-    Field { "title", Tag.Text, Presence.Optional, false },
-    Field { "cwd", Tag.Text, Presence.Required, false },
+let RUN_IN_TERMINAL_ARGUMENTS = [
+    Field { "kind", Tag.Text, Presence.Optional, .. },
+    Field { "title", Tag.Text, Presence.Optional, .. },
+    Field { "cwd", Tag.Text, .. },
     Field { "args", Tag.Text, Presence.Required, true },
-    Field { "env", Tag.Environment, Presence.Optional, false },
+    Field { "env", Tag.Environment, Presence.Optional, .. },
 ];
-
-let FIELDS_StartDebuggingArguments: Field[2] = [
-    Field { "request", Tag.ConnectionType, Presence.Required, false },
-    Field { "configuration", Tag.Json, Presence.Required, false },
-];
-
-let FIELDS_StoppedBody: Field[7] = [
-    Field { "reason", Tag.Text, Presence.Required, false },
-    Field { "description", Tag.Text, Presence.Optional, false },
-    Field { "threadId", Tag.ThreadId, Presence.Optional, false },
-    Field { "preserveFocusHint", Tag.Boolean, Presence.Optional, false },
-    Field { "text", Tag.Text, Presence.Optional, false },
-    Field { "allThreadsStopped", Tag.Boolean, Presence.Optional, false },
+let START_DEBUGGING_ARGUMENTS = [Field { "request", Tag.ConnectionType, .. }, Field { "configuration", Tag.Json, .. }];
+let STOPPED_BODY = [
+    Field { "reason", Tag.Text, .. },
+    Field { "description", Tag.Text, Presence.Optional, .. },
+    Field { "threadId", Tag.ThreadId, Presence.Optional, .. },
+    Field { "preserveFocusHint", Tag.Boolean, Presence.Optional, .. },
+    Field { "text", Tag.Text, Presence.Optional, .. },
+    Field { "allThreadsStopped", Tag.Boolean, Presence.Optional, .. },
     Field { "hitBreakpointIds", Tag.Signed32, Presence.Optional, true },
 ];
-
-let FIELDS_ContinuedBody: Field[2] = [
-    Field { "threadId", Tag.ThreadId, Presence.Required, false },
-    Field { "allThreadsContinued", Tag.Boolean, Presence.Optional, false },
+let CONTINUED_BODY = [
+    Field { "threadId", Tag.ThreadId, .. },
+    Field { "allThreadsContinued", Tag.Boolean, Presence.Optional, .. },
+];
+let EXITED_BODY = [Field { "exitCode", Tag.Unsigned, .. }];
+let TERMINATED_BODY = [Field { "restart", Tag.Json, Presence.Optional, .. }];
+let THREAD_BODY = [Field { "reason", Tag.Text, .. }, Field { "threadId", Tag.ThreadId, .. }];
+let OUTPUT_BODY = [
+    Field { "output", Tag.Text, .. },
+    Field { "category", Tag.Text, Presence.Optional, .. },
+    Field { "group", Tag.Text, Presence.Optional, .. },
+    Field { "line", Tag.Unsigned, Presence.Optional, .. },
+    Field { "column", Tag.Unsigned, Presence.Optional, .. },
+    Field { "variablesReference", Tag.Unsigned, Presence.Optional, .. },
+    Field { "source", Tag.Source, Presence.Optional, .. },
+    Field { "data", Tag.Json, Presence.Optional, .. },
+];
+let PROGRESS_START_BODY = [
+    Field { "progressId", Tag.Text, .. },
+    Field { "title", Tag.Text, .. },
+    Field { "requestId", Tag.Unsigned64, Presence.Optional, .. },
+    Field { "cancellable", Tag.Boolean, Presence.Optional, .. },
+    Field { "message", Tag.Text, Presence.Optional, .. },
+    Field { "percentage", Tag.Byte, Presence.Optional, .. },
+];
+let PROGRESS_UPDATE_BODY = [
+    Field { "progressId", Tag.Text, .. },
+    Field { "message", Tag.Text, Presence.Optional, .. },
+    Field { "percentage", Tag.Byte, Presence.Optional, .. },
+];
+let PROGRESS_END_BODY = [Field { "progressId", Tag.Text, .. }, Field { "message", Tag.Text, Presence.Optional, .. }];
+let BREAKPOINT_BODY = [Field { "reason", Tag.Text, .. }, Field { "breakpoint", Tag.Breakpoint, .. }];
+let MODULE_BODY = [Field { "reason", Tag.Text, .. }, Field { "module", Tag.Module, .. }];
+let LOADED_SOURCE_BODY = [Field { "reason", Tag.Text, .. }, Field { "source", Tag.Source, .. }];
+let PROCESS_BODY = [
+    Field { "name", Tag.Text, .. },
+    Field { "systemProcessId", Tag.Unsigned, Presence.Optional, .. },
+    Field { "isLocalProcess", Tag.Boolean, Presence.Optional, .. },
+    Field { "startMethod", Tag.Text, Presence.Optional, .. },
+    Field { "pointerSize", Tag.Unsigned, Presence.Optional, .. },
+];
+let CAPABILITIES_BODY = [Field { "capabilities", Tag.DebuggerCapabilities, .. }];
+let MEMORY_BODY = [
+    Field { "memoryReference", Tag.Text, .. },
+    Field { "offset", Tag.Unsigned, .. },
+    Field { "count", Tag.Unsigned, .. },
 ];
 
-let FIELDS_ExitedBody: Field[1] = [
-    Field { "exitCode", Tag.Unsigned, Presence.Required, false },
+let RECORDS = [
+    Record { Tag.ColumnDescriptor, "ColumnDescriptor", COLUMN_DESCRIPTOR },
+    Record { Tag.ExceptionBreakpointsFilter, "ExceptionBreakpointsFilter", EXCEPTION_BREAKPOINTS_FILTER },
+    Record { Tag.DebuggerCapabilities, "DebuggerCapabilities", DEBUGGER_CAPABILITIES },
+    Record { Tag.Checksum, "Checksum", CHECKSUM },
+    Record { Tag.Source, "Source", SOURCE },
+    Record { Tag.SourceBreakpoint, "SourceBreakpoint", SOURCE_BREAKPOINT },
+    Record { Tag.Breakpoint, "Breakpoint", BREAKPOINT },
+    Record { Tag.StackFrameFormat, "StackFrameFormat", STACK_FRAME_FORMAT },
+    Record { Tag.StackFrame, "StackFrame", STACK_FRAME },
+    Record { Tag.Thread, "Thread", THREAD },
+    Record { Tag.Scope, "Scope", SCOPE },
+    Record { Tag.ValueFormat, "ValueFormat", VALUE_FORMAT },
+    Record { Tag.VariablePresentationHint, "VariablePresentationHint", VARIABLE_PRESENTATION_HINT },
+    Record { Tag.Variable, "Variable", VARIABLE },
+    Record { Tag.Module, "Module", MODULE },
+    Record { Tag.InitializeArguments, "InitializeArguments", INITIALIZE_ARGUMENTS },
+    Record { Tag.DisconnectArguments, "DisconnectArguments", DISCONNECT_ARGUMENTS },
+    Record { Tag.TerminateArguments, "TerminateArguments", TERMINATE_ARGUMENTS },
+    Record { Tag.ConfigurationDoneArguments, "ConfigurationDoneArguments", EMPTY },
+    Record { Tag.SetBreakpointsArguments, "SetBreakpointsArguments", SET_BREAKPOINTS_ARGUMENTS },
+    Record { Tag.SetBreakpointsResponse, "SetBreakpointsResponse", SET_BREAKPOINTS_RESPONSE },
+    Record { Tag.ContinueArguments, "ContinueArguments", CONTINUE_ARGUMENTS },
+    Record { Tag.ContinueResponse, "ContinueResponse", CONTINUE_RESPONSE },
+    Record { Tag.StackTraceArguments, "StackTraceArguments", STACK_TRACE_ARGUMENTS },
+    Record { Tag.StackTraceResponse, "StackTraceResponse", STACK_TRACE_RESPONSE },
+    Record { Tag.ThreadsArguments, "ThreadsArguments", EMPTY },
+    Record { Tag.ThreadsResponse, "ThreadsResponse", THREADS_RESPONSE },
+    Record { Tag.ScopesArguments, "ScopesArguments", SCOPES_ARGUMENTS },
+    Record { Tag.ScopesResponse, "ScopesResponse", SCOPES_RESPONSE },
+    Record { Tag.VariablesArguments, "VariablesArguments", VARIABLES_ARGUMENTS },
+    Record { Tag.VariablesResponse, "VariablesResponse", VARIABLES_RESPONSE },
+    Record { Tag.StepInArguments, "StepInArguments", STEP_IN_ARGUMENTS },
+    Record { Tag.StepOutArguments, "StepOutArguments", STEP_OUT_ARGUMENTS },
+    Record { Tag.NextArguments, "NextArguments", NEXT_ARGUMENTS },
+    Record { Tag.PauseArguments, "PauseArguments", PAUSE_ARGUMENTS },
+    Record { Tag.EvaluateArguments, "EvaluateArguments", EVALUATE_ARGUMENTS },
+    Record { Tag.EvaluateResponse, "EvaluateResponse", EVALUATE_RESPONSE },
+    Record { Tag.SetExceptionBreakpointsArguments, "SetExceptionBreakpointsArguments", SET_EXCEPTION_BREAKPOINTS_ARGUMENTS },
+    Record { Tag.SetExceptionBreakpointsResponse, "SetExceptionBreakpointsResponse", SET_EXCEPTION_BREAKPOINTS_RESPONSE },
+    Record { Tag.RunInTerminalResponse, "RunInTerminalResponse", RUN_IN_TERMINAL_RESPONSE },
+    Record { Tag.RunInTerminalArguments, "RunInTerminalArguments", RUN_IN_TERMINAL_ARGUMENTS },
+    Record { Tag.StartDebuggingArguments, "StartDebuggingArguments", START_DEBUGGING_ARGUMENTS },
+    Record { Tag.StoppedBody, "StoppedBody", STOPPED_BODY },
+    Record { Tag.ContinuedBody, "ContinuedBody", CONTINUED_BODY },
+    Record { Tag.ExitedBody, "ExitedBody", EXITED_BODY },
+    Record { Tag.TerminatedBody, "TerminatedBody", TERMINATED_BODY },
+    Record { Tag.ThreadBody, "ThreadBody", THREAD_BODY },
+    Record { Tag.OutputBody, "OutputBody", OUTPUT_BODY },
+    Record { Tag.ProgressStartBody, "ProgressStartBody", PROGRESS_START_BODY },
+    Record { Tag.ProgressUpdateBody, "ProgressUpdateBody", PROGRESS_UPDATE_BODY },
+    Record { Tag.ProgressEndBody, "ProgressEndBody", PROGRESS_END_BODY },
+    Record { Tag.BreakpointBody, "BreakpointBody", BREAKPOINT_BODY },
+    Record { Tag.ModuleBody, "ModuleBody", MODULE_BODY },
+    Record { Tag.LoadedSourceBody, "LoadedSourceBody", LOADED_SOURCE_BODY },
+    Record { Tag.ProcessBody, "ProcessBody", PROCESS_BODY },
+    Record { Tag.CapabilitiesBody, "CapabilitiesBody", CAPABILITIES_BODY },
+    Record { Tag.MemoryBody, "MemoryBody", MEMORY_BODY },
 ];
 
-let FIELDS_TerminatedBody: Field[1] = [
-    Field { "restart", Tag.Json, Presence.Optional, false },
-];
-
-let FIELDS_ThreadBody: Field[2] = [
-    Field { "reason", Tag.Text, Presence.Required, false },
-    Field { "threadId", Tag.ThreadId, Presence.Required, false },
-];
-
-let FIELDS_OutputBody: Field[8] = [
-    Field { "output", Tag.Text, Presence.Required, false },
-    Field { "category", Tag.Text, Presence.Optional, false },
-    Field { "group", Tag.Text, Presence.Optional, false },
-    Field { "line", Tag.Unsigned, Presence.Optional, false },
-    Field { "column", Tag.Unsigned, Presence.Optional, false },
-    Field { "variablesReference", Tag.Unsigned, Presence.Optional, false },
-    Field { "source", Tag.Source, Presence.Optional, false },
-    Field { "data", Tag.Json, Presence.Optional, false },
-];
-
-let FIELDS_ProgressStartBody: Field[6] = [
-    Field { "progressId", Tag.Text, Presence.Required, false },
-    Field { "title", Tag.Text, Presence.Required, false },
-    Field { "requestId", Tag.Unsigned64, Presence.Optional, false },
-    Field { "cancellable", Tag.Boolean, Presence.Optional, false },
-    Field { "message", Tag.Text, Presence.Optional, false },
-    Field { "percentage", Tag.Byte, Presence.Optional, false },
-];
-
-let FIELDS_ProgressUpdateBody: Field[3] = [
-    Field { "progressId", Tag.Text, Presence.Required, false },
-    Field { "message", Tag.Text, Presence.Optional, false },
-    Field { "percentage", Tag.Byte, Presence.Optional, false },
-];
-
-let FIELDS_ProgressEndBody: Field[2] = [
-    Field { "progressId", Tag.Text, Presence.Required, false },
-    Field { "message", Tag.Text, Presence.Optional, false },
-];
-
-let FIELDS_BreakpointBody: Field[2] = [
-    Field { "reason", Tag.Text, Presence.Required, false },
-    Field { "breakpoint", Tag.Breakpoint, Presence.Required, false },
-];
-
-let FIELDS_ModuleBody: Field[2] = [
-    Field { "reason", Tag.Text, Presence.Required, false },
-    Field { "module", Tag.Module, Presence.Required, false },
-];
-
-let FIELDS_LoadedSourceBody: Field[2] = [
-    Field { "reason", Tag.Text, Presence.Required, false },
-    Field { "source", Tag.Source, Presence.Required, false },
-];
-
-let FIELDS_ProcessBody: Field[5] = [
-    Field { "name", Tag.Text, Presence.Required, false },
-    Field { "systemProcessId", Tag.Unsigned, Presence.Optional, false },
-    Field { "isLocalProcess", Tag.Boolean, Presence.Optional, false },
-    Field { "startMethod", Tag.Text, Presence.Optional, false },
-    Field { "pointerSize", Tag.Unsigned, Presence.Optional, false },
-];
-
-let FIELDS_CapabilitiesBody: Field[1] = [
-    Field { "capabilities", Tag.DebuggerCapabilities, Presence.Required, false },
-];
-
-let FIELDS_MemoryBody: Field[3] = [
-    Field { "memoryReference", Tag.Text, Presence.Required, false },
-    Field { "offset", Tag.Unsigned, Presence.Required, false },
-    Field { "count", Tag.Unsigned, Presence.Required, false },
-];
-
-fn fields(tag: Tag) -> const Field[:], bool {
-    match tag {
-        ColumnDescriptor => { return FIELDS_ColumnDescriptor[..], true; },
-        ExceptionBreakpointsFilter => { return FIELDS_ExceptionBreakpointsFilter[..], true; },
-        DebuggerCapabilities => { return FIELDS_DebuggerCapabilities[..], true; },
-        Checksum => { return FIELDS_Checksum[..], true; },
-        Source => { return FIELDS_Source[..], true; },
-        SourceBreakpoint => { return FIELDS_SourceBreakpoint[..], true; },
-        Breakpoint => { return FIELDS_Breakpoint[..], true; },
-        StackFrameFormat => { return FIELDS_StackFrameFormat[..], true; },
-        StackFrame => { return FIELDS_StackFrame[..], true; },
-        Thread => { return FIELDS_Thread[..], true; },
-        Scope => { return FIELDS_Scope[..], true; },
-        ValueFormat => { return FIELDS_ValueFormat[..], true; },
-        VariablePresentationHint => { return FIELDS_VariablePresentationHint[..], true; },
-        Variable => { return FIELDS_Variable[..], true; },
-        Module => { return FIELDS_Module[..], true; },
-        InitializeArguments => { return FIELDS_InitializeArguments[..], true; },
-        DisconnectArguments => { return FIELDS_DisconnectArguments[..], true; },
-        TerminateArguments => { return FIELDS_TerminateArguments[..], true; },
-        ConfigurationDoneArguments => { return FIELDS_ConfigurationDoneArguments[..], true; },
-        SetBreakpointsArguments => { return FIELDS_SetBreakpointsArguments[..], true; },
-        SetBreakpointsResponse => { return FIELDS_SetBreakpointsResponse[..], true; },
-        ContinueArguments => { return FIELDS_ContinueArguments[..], true; },
-        ContinueResponse => { return FIELDS_ContinueResponse[..], true; },
-        StackTraceArguments => { return FIELDS_StackTraceArguments[..], true; },
-        StackTraceResponse => { return FIELDS_StackTraceResponse[..], true; },
-        ThreadsArguments => { return FIELDS_ThreadsArguments[..], true; },
-        ThreadsResponse => { return FIELDS_ThreadsResponse[..], true; },
-        ScopesArguments => { return FIELDS_ScopesArguments[..], true; },
-        ScopesResponse => { return FIELDS_ScopesResponse[..], true; },
-        VariablesArguments => { return FIELDS_VariablesArguments[..], true; },
-        VariablesResponse => { return FIELDS_VariablesResponse[..], true; },
-        StepInArguments => { return FIELDS_StepInArguments[..], true; },
-        StepOutArguments => { return FIELDS_StepOutArguments[..], true; },
-        NextArguments => { return FIELDS_NextArguments[..], true; },
-        PauseArguments => { return FIELDS_PauseArguments[..], true; },
-        EvaluateArguments => { return FIELDS_EvaluateArguments[..], true; },
-        EvaluateResponse => { return FIELDS_EvaluateResponse[..], true; },
-        SetExceptionBreakpointsArguments => { return FIELDS_SetExceptionBreakpointsArguments[..], true; },
-        SetExceptionBreakpointsResponse => { return FIELDS_SetExceptionBreakpointsResponse[..], true; },
-        RunInTerminalResponse => { return FIELDS_RunInTerminalResponse[..], true; },
-        RunInTerminalArguments => { return FIELDS_RunInTerminalArguments[..], true; },
-        StartDebuggingArguments => { return FIELDS_StartDebuggingArguments[..], true; },
-        StoppedBody => { return FIELDS_StoppedBody[..], true; },
-        ContinuedBody => { return FIELDS_ContinuedBody[..], true; },
-        ExitedBody => { return FIELDS_ExitedBody[..], true; },
-        TerminatedBody => { return FIELDS_TerminatedBody[..], true; },
-        ThreadBody => { return FIELDS_ThreadBody[..], true; },
-        OutputBody => { return FIELDS_OutputBody[..], true; },
-        ProgressStartBody => { return FIELDS_ProgressStartBody[..], true; },
-        ProgressUpdateBody => { return FIELDS_ProgressUpdateBody[..], true; },
-        ProgressEndBody => { return FIELDS_ProgressEndBody[..], true; },
-        BreakpointBody => { return FIELDS_BreakpointBody[..], true; },
-        ModuleBody => { return FIELDS_ModuleBody[..], true; },
-        LoadedSourceBody => { return FIELDS_LoadedSourceBody[..], true; },
-        ProcessBody => { return FIELDS_ProcessBody[..], true; },
-        CapabilitiesBody => { return FIELDS_CapabilitiesBody[..], true; },
-        MemoryBody => { return FIELDS_MemoryBody[..], true; },
-        _ => { return EMPTY[..], false; },
+// Also whether it may be absent.
+fn body_type(value: dap_types::Event) -> Tag, bool {
+    match value {
+        Initialized => { return Tag.DebuggerCapabilities, true; },
+        Stopped => { return Tag.StoppedBody, false; },
+        Continued => { return Tag.ContinuedBody, false; },
+        Exited => { return Tag.ExitedBody, false; },
+        Terminated => { return Tag.TerminatedBody, true; },
+        Thread => { return Tag.ThreadBody, false; },
+        Output => { return Tag.OutputBody, false; },
+        ProgressStart => { return Tag.ProgressStartBody, false; },
+        ProgressUpdate => { return Tag.ProgressUpdateBody, false; },
+        ProgressEnd => { return Tag.ProgressEndBody, false; },
+        Breakpoint => { return Tag.BreakpointBody, false; },
+        Module => { return Tag.ModuleBody, false; },
+        LoadedSource => { return Tag.LoadedSourceBody, false; },
+        Process => { return Tag.ProcessBody, false; },
+        Capabilities => { return Tag.CapabilitiesBody, false; },
+        Memory => { return Tag.MemoryBody, false; },
     }
 }
 
-fn record_name(tag: Tag) -> const u8[:] {
-    match tag {
-        ColumnDescriptor => { return "ColumnDescriptor"; },
-        ExceptionBreakpointsFilter => { return "ExceptionBreakpointsFilter"; },
-        DebuggerCapabilities => { return "DebuggerCapabilities"; },
-        Checksum => { return "Checksum"; },
-        Source => { return "Source"; },
-        SourceBreakpoint => { return "SourceBreakpoint"; },
-        Breakpoint => { return "Breakpoint"; },
-        StackFrameFormat => { return "StackFrameFormat"; },
-        StackFrame => { return "StackFrame"; },
-        Thread => { return "Thread"; },
-        Scope => { return "Scope"; },
-        ValueFormat => { return "ValueFormat"; },
-        VariablePresentationHint => { return "VariablePresentationHint"; },
-        Variable => { return "Variable"; },
-        Module => { return "Module"; },
-        InitializeArguments => { return "InitializeArguments"; },
-        DisconnectArguments => { return "DisconnectArguments"; },
-        TerminateArguments => { return "TerminateArguments"; },
-        ConfigurationDoneArguments => { return "ConfigurationDoneArguments"; },
-        SetBreakpointsArguments => { return "SetBreakpointsArguments"; },
-        SetBreakpointsResponse => { return "SetBreakpointsResponse"; },
-        ContinueArguments => { return "ContinueArguments"; },
-        ContinueResponse => { return "ContinueResponse"; },
-        StackTraceArguments => { return "StackTraceArguments"; },
-        StackTraceResponse => { return "StackTraceResponse"; },
-        ThreadsArguments => { return "ThreadsArguments"; },
-        ThreadsResponse => { return "ThreadsResponse"; },
-        ScopesArguments => { return "ScopesArguments"; },
-        ScopesResponse => { return "ScopesResponse"; },
-        VariablesArguments => { return "VariablesArguments"; },
-        VariablesResponse => { return "VariablesResponse"; },
-        StepInArguments => { return "StepInArguments"; },
-        StepOutArguments => { return "StepOutArguments"; },
-        NextArguments => { return "NextArguments"; },
-        PauseArguments => { return "PauseArguments"; },
-        EvaluateArguments => { return "EvaluateArguments"; },
-        EvaluateResponse => { return "EvaluateResponse"; },
-        SetExceptionBreakpointsArguments => { return "SetExceptionBreakpointsArguments"; },
-        SetExceptionBreakpointsResponse => { return "SetExceptionBreakpointsResponse"; },
-        RunInTerminalResponse => { return "RunInTerminalResponse"; },
-        RunInTerminalArguments => { return "RunInTerminalArguments"; },
-        StartDebuggingArguments => { return "StartDebuggingArguments"; },
-        StoppedBody => { return "StoppedBody"; },
-        ContinuedBody => { return "ContinuedBody"; },
-        ExitedBody => { return "ExitedBody"; },
-        TerminatedBody => { return "TerminatedBody"; },
-        ThreadBody => { return "ThreadBody"; },
-        OutputBody => { return "OutputBody"; },
-        ProgressStartBody => { return "ProgressStartBody"; },
-        ProgressUpdateBody => { return "ProgressUpdateBody"; },
-        ProgressEndBody => { return "ProgressEndBody"; },
-        BreakpointBody => { return "BreakpointBody"; },
-        ModuleBody => { return "ModuleBody"; },
-        LoadedSourceBody => { return "LoadedSourceBody"; },
-        ProcessBody => { return "ProcessBody"; },
-        CapabilitiesBody => { return "CapabilitiesBody"; },
-        MemoryBody => { return "MemoryBody"; },
-        _ => { return ""; },
+// Also whether it may be absent.
+fn argument_type(value: dap_types::Command) -> Tag, bool {
+    match value {
+        Initialize => { return Tag.InitializeArguments, false; },
+        Launch => { return Tag.Json, false; },
+        Attach => { return Tag.Json, false; },
+        Restart => { return Tag.Json, false; },
+        Disconnect => { return Tag.DisconnectArguments, true; },
+        Terminate => { return Tag.TerminateArguments, true; },
+        ConfigurationDone => { return Tag.ConfigurationDoneArguments, true; },
+        SetBreakpoints => { return Tag.SetBreakpointsArguments, false; },
+        Continue => { return Tag.ContinueArguments, false; },
+        StackTrace => { return Tag.StackTraceArguments, false; },
+        Threads => { return Tag.ThreadsArguments, true; },
+        Scopes => { return Tag.ScopesArguments, false; },
+        Variables => { return Tag.VariablesArguments, false; },
+        StepIn => { return Tag.StepInArguments, false; },
+        StepOut => { return Tag.StepOutArguments, false; },
+        Next => { return Tag.NextArguments, false; },
+        Pause => { return Tag.PauseArguments, false; },
+        Evaluate => { return Tag.EvaluateArguments, false; },
+        SetExceptionBreakpoints => { return Tag.SetExceptionBreakpointsArguments, false; },
+        RunInTerminal => { return Tag.RunInTerminalArguments, false; },
+        StartDebugging => { return Tag.StartDebuggingArguments, false; },
     }
 }
 
-fn lookup(name: const u8[:]) -> Tag {
-    if name == "Boolean" { return Tag.Boolean; }
-    if name == "Byte" { return Tag.Byte; }
-    if name == "ConnectionType" { return Tag.ConnectionType; }
-    if name == "Environment" { return Tag.Environment; }
-    if name == "Json" { return Tag.Json; }
-    if name == "ModuleId" { return Tag.ModuleId; }
-    if name == "Path" { return Tag.Path; }
-    if name == "Signed32" { return Tag.Signed32; }
-    if name == "Text" { return Tag.Text; }
-    if name == "ThreadId" { return Tag.ThreadId; }
-    if name == "Unit" { return Tag.Unit; }
-    if name == "Unsigned" { return Tag.Unsigned; }
-    if name == "Unsigned32" { return Tag.Unsigned32; }
-    if name == "Unsigned64" { return Tag.Unsigned64; }
-    if name == "ColumnDescriptor" { return Tag.ColumnDescriptor; }
-    if name == "ExceptionBreakpointsFilter" { return Tag.ExceptionBreakpointsFilter; }
-    if name == "DebuggerCapabilities" { return Tag.DebuggerCapabilities; }
-    if name == "Checksum" { return Tag.Checksum; }
-    if name == "Source" { return Tag.Source; }
-    if name == "SourceBreakpoint" { return Tag.SourceBreakpoint; }
-    if name == "Breakpoint" { return Tag.Breakpoint; }
-    if name == "StackFrameFormat" { return Tag.StackFrameFormat; }
-    if name == "StackFrame" { return Tag.StackFrame; }
-    if name == "Thread" { return Tag.Thread; }
-    if name == "Scope" { return Tag.Scope; }
-    if name == "ValueFormat" { return Tag.ValueFormat; }
-    if name == "VariablePresentationHint" { return Tag.VariablePresentationHint; }
-    if name == "Variable" { return Tag.Variable; }
-    if name == "Module" { return Tag.Module; }
-    if name == "InitializeArguments" { return Tag.InitializeArguments; }
-    if name == "DisconnectArguments" { return Tag.DisconnectArguments; }
-    if name == "TerminateArguments" { return Tag.TerminateArguments; }
-    if name == "ConfigurationDoneArguments" { return Tag.ConfigurationDoneArguments; }
-    if name == "SetBreakpointsArguments" { return Tag.SetBreakpointsArguments; }
-    if name == "SetBreakpointsResponse" { return Tag.SetBreakpointsResponse; }
-    if name == "ContinueArguments" { return Tag.ContinueArguments; }
-    if name == "ContinueResponse" { return Tag.ContinueResponse; }
-    if name == "StackTraceArguments" { return Tag.StackTraceArguments; }
-    if name == "StackTraceResponse" { return Tag.StackTraceResponse; }
-    if name == "ThreadsArguments" { return Tag.ThreadsArguments; }
-    if name == "ThreadsResponse" { return Tag.ThreadsResponse; }
-    if name == "ScopesArguments" { return Tag.ScopesArguments; }
-    if name == "ScopesResponse" { return Tag.ScopesResponse; }
-    if name == "VariablesArguments" { return Tag.VariablesArguments; }
-    if name == "VariablesResponse" { return Tag.VariablesResponse; }
-    if name == "StepInArguments" { return Tag.StepInArguments; }
-    if name == "StepOutArguments" { return Tag.StepOutArguments; }
-    if name == "NextArguments" { return Tag.NextArguments; }
-    if name == "PauseArguments" { return Tag.PauseArguments; }
-    if name == "EvaluateArguments" { return Tag.EvaluateArguments; }
-    if name == "EvaluateResponse" { return Tag.EvaluateResponse; }
-    if name == "SetExceptionBreakpointsArguments" { return Tag.SetExceptionBreakpointsArguments; }
-    if name == "SetExceptionBreakpointsResponse" { return Tag.SetExceptionBreakpointsResponse; }
-    if name == "RunInTerminalResponse" { return Tag.RunInTerminalResponse; }
-    if name == "RunInTerminalArguments" { return Tag.RunInTerminalArguments; }
-    if name == "StartDebuggingArguments" { return Tag.StartDebuggingArguments; }
-    if name == "StoppedBody" { return Tag.StoppedBody; }
-    if name == "ContinuedBody" { return Tag.ContinuedBody; }
-    if name == "ExitedBody" { return Tag.ExitedBody; }
-    if name == "TerminatedBody" { return Tag.TerminatedBody; }
-    if name == "ThreadBody" { return Tag.ThreadBody; }
-    if name == "OutputBody" { return Tag.OutputBody; }
-    if name == "ProgressStartBody" { return Tag.ProgressStartBody; }
-    if name == "ProgressUpdateBody" { return Tag.ProgressUpdateBody; }
-    if name == "ProgressEndBody" { return Tag.ProgressEndBody; }
-    if name == "BreakpointBody" { return Tag.BreakpointBody; }
-    if name == "ModuleBody" { return Tag.ModuleBody; }
-    if name == "LoadedSourceBody" { return Tag.LoadedSourceBody; }
-    if name == "ProcessBody" { return Tag.ProcessBody; }
-    if name == "CapabilitiesBody" { return Tag.CapabilitiesBody; }
-    if name == "MemoryBody" { return Tag.MemoryBody; }
-    Tag.Unknown
-}
-
-fn event_type(method: const u8[:]) -> Tag, bool {
-    if method == dap_types::Initialized { return Tag.DebuggerCapabilities, true; }
-    if method == dap_types::Stopped { return Tag.StoppedBody, false; }
-    if method == dap_types::Continued { return Tag.ContinuedBody, false; }
-    if method == dap_types::Exited { return Tag.ExitedBody, false; }
-    if method == dap_types::Terminated { return Tag.TerminatedBody, true; }
-    if method == dap_types::Thread { return Tag.ThreadBody, false; }
-    if method == dap_types::Output { return Tag.OutputBody, false; }
-    if method == dap_types::ProgressStart { return Tag.ProgressStartBody, false; }
-    if method == dap_types::ProgressUpdate { return Tag.ProgressUpdateBody, false; }
-    if method == dap_types::ProgressEnd { return Tag.ProgressEndBody, false; }
-    if method == dap_types::Breakpoint { return Tag.BreakpointBody, false; }
-    if method == dap_types::Module { return Tag.ModuleBody, false; }
-    if method == dap_types::LoadedSource { return Tag.LoadedSourceBody, false; }
-    if method == dap_types::Process { return Tag.ProcessBody, false; }
-    if method == dap_types::Capabilities { return Tag.CapabilitiesBody, false; }
-    if method == dap_types::Memory { return Tag.MemoryBody, false; }
-    return Tag.Unknown, false;
-}
-
-fn argument_type(method: const u8[:]) -> Tag, bool {
-    if method == dap_types::Initialize { return Tag.InitializeArguments, false; }
-    if method == dap_types::Launch { return Tag.Json, false; }
-    if method == dap_types::Attach { return Tag.Json, false; }
-    if method == dap_types::Restart { return Tag.Json, false; }
-    if method == dap_types::Disconnect { return Tag.DisconnectArguments, true; }
-    if method == dap_types::Terminate { return Tag.TerminateArguments, true; }
-    if method == dap_types::ConfigurationDone { return Tag.ConfigurationDoneArguments, true; }
-    if method == dap_types::SetBreakpoints { return Tag.SetBreakpointsArguments, false; }
-    if method == dap_types::Continue { return Tag.ContinueArguments, false; }
-    if method == dap_types::StackTrace { return Tag.StackTraceArguments, false; }
-    if method == dap_types::Threads { return Tag.ThreadsArguments, true; }
-    if method == dap_types::Scopes { return Tag.ScopesArguments, false; }
-    if method == dap_types::Variables { return Tag.VariablesArguments, false; }
-    if method == dap_types::StepIn { return Tag.StepInArguments, false; }
-    if method == dap_types::StepOut { return Tag.StepOutArguments, false; }
-    if method == dap_types::Next { return Tag.NextArguments, false; }
-    if method == dap_types::Pause { return Tag.PauseArguments, false; }
-    if method == dap_types::Evaluate { return Tag.EvaluateArguments, false; }
-    if method == dap_types::SetExceptionBreakpoints { return Tag.SetExceptionBreakpointsArguments, false; }
-    if method == dap_types::RunInTerminal { return Tag.RunInTerminalArguments, false; }
-    if method == dap_types::StartDebugging { return Tag.StartDebuggingArguments, false; }
-    return Tag.Unknown, false;
-}
-
-fn response_type(method: const u8[:]) -> Tag, bool {
-    if method == dap_types::Initialize { return Tag.DebuggerCapabilities, false; }
-    if method == dap_types::Launch { return Tag.Unit, false; }
-    if method == dap_types::Attach { return Tag.Unit, false; }
-    if method == dap_types::Restart { return Tag.Unit, false; }
-    if method == dap_types::Disconnect { return Tag.Unit, false; }
-    if method == dap_types::Terminate { return Tag.Unit, false; }
-    if method == dap_types::ConfigurationDone { return Tag.Unit, false; }
-    if method == dap_types::SetBreakpoints { return Tag.SetBreakpointsResponse, false; }
-    if method == dap_types::Continue { return Tag.ContinueResponse, false; }
-    if method == dap_types::StackTrace { return Tag.StackTraceResponse, false; }
-    if method == dap_types::Threads { return Tag.ThreadsResponse, false; }
-    if method == dap_types::Scopes { return Tag.ScopesResponse, false; }
-    if method == dap_types::Variables { return Tag.VariablesResponse, false; }
-    if method == dap_types::StepIn { return Tag.Unit, false; }
-    if method == dap_types::StepOut { return Tag.Unit, false; }
-    if method == dap_types::Next { return Tag.Unit, false; }
-    if method == dap_types::Pause { return Tag.Unit, false; }
-    if method == dap_types::Evaluate { return Tag.EvaluateResponse, false; }
-    if method == dap_types::SetExceptionBreakpoints { return Tag.SetExceptionBreakpointsResponse, false; }
-    if method == dap_types::RunInTerminal { return Tag.RunInTerminalResponse, false; }
-    if method == dap_types::StartDebugging { return Tag.Unit, false; }
-    return Tag.Unknown, false;
+// Also whether it may be absent.
+fn response_type(value: dap_types::Command) -> Tag, bool {
+    match value {
+        Initialize => { return Tag.DebuggerCapabilities, false; },
+        Launch => { return Tag.Unit, false; },
+        Attach => { return Tag.Unit, false; },
+        Restart => { return Tag.Unit, false; },
+        Disconnect => { return Tag.Unit, false; },
+        Terminate => { return Tag.Unit, false; },
+        ConfigurationDone => { return Tag.Unit, false; },
+        SetBreakpoints => { return Tag.SetBreakpointsResponse, false; },
+        Continue => { return Tag.ContinueResponse, false; },
+        StackTrace => { return Tag.StackTraceResponse, false; },
+        Threads => { return Tag.ThreadsResponse, false; },
+        Scopes => { return Tag.ScopesResponse, false; },
+        Variables => { return Tag.VariablesResponse, false; },
+        StepIn => { return Tag.Unit, false; },
+        StepOut => { return Tag.Unit, false; },
+        Next => { return Tag.Unit, false; },
+        Pause => { return Tag.Unit, false; },
+        Evaluate => { return Tag.EvaluateResponse, false; },
+        SetExceptionBreakpoints => { return Tag.SetExceptionBreakpointsResponse, false; },
+        RunInTerminal => { return Tag.RunInTerminalResponse, false; },
+        StartDebugging => { return Tag.Unit, false; },
+    }
 }

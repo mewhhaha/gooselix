@@ -14,26 +14,33 @@ fn hint_kind(kind: i64) -> tui::InlayKind {
 // vertical motion. Otherwise only the visible rows (including crossing
 // spans) and the destination of cursor-follow need complete labels.
 fn large_diagnostics() -> bool {
-    let diagnostics .= diagnostic_records();
+    let diagnostics .= live_diagnostics();
     diagnostics.entries.len > 512 || diagnostics.data.len > 65536
 }
 
 fn decorate_diagnostics(frame: tui::Frame&, file: const u8[:], top: i64 = 0, height: i64 = 24,
                         cursor_line: i64 = -1) {
-    let diagnostics .= diagnostic_records();
-    var counts: i64[4] = [0; 4];
     let clipped = cursor_line >= 0;
+    let diagnostics .= live_diagnostics();
+    let run .= diagnostic::run_of(diagnostics, file);
+    guard run else {
+        if clipped { tui::diagnostic_counts(frame, [0; 4]); }
+        return;
+    }
+    if clipped { tui::diagnostic_counts(frame, run.counts); }
     let index = document_index(file);
     var provider: i64 = -1;
     var served = true;
-    for entry in diagnostics.entries {
-        if diagnostic::field(diagnostics, entry.path) != file { continue; }
-        if clipped {
-            counts[if entry.level_present { clamp(entry.level, 1, 4) - 1 } else { 3 }]++;
-            let last = max(entry.line, entry.last_line);
-            if (last < top - height || entry.line > top + 2 * height) &&
-               (last < cursor_line - height || entry.line > cursor_line + height) { continue; }
-        }
+    let some = clipped && run.rising;
+    let above = min(top, cursor_line) - height - run.tallest;
+    let below = max(top + 2 * height, cursor_line + height);
+    let first = if some { diagnostic::first_entry(diagnostics, run) { _, line => line >= above } } else { run.first };
+    for i in first..run.past {
+        let entry = diagnostic::located(diagnostics, run, i);
+        if some && entry.line > below { break; }
+        let last = max(entry.line, entry.last_line);
+        if clipped && (last < top - height || entry.line > top + 2 * height) &&
+           (last < cursor_line - height || entry.line > cursor_line + height) { continue; }
         if entry.server != provider {
             provider = entry.server;
             served = index < 0 || serves_diagnostics(index, provider);
@@ -42,7 +49,6 @@ fn decorate_diagnostics(frame: tui::Frame&, file: const u8[:], top: i64 = 0, hei
                         diagnostic::field(diagnostics, entry.message), entry.unnecessary,
                         entry.deprecated, entry.level_present, diagnostic::field(diagnostics, entry.code), served);
     }
-    if clipped { tui::diagnostic_counts(frame, counts); }
 }
 
 // ui/picker/handlers.rs, PreviewRequest: a file that no buffer holds takes its
@@ -54,7 +60,7 @@ var preview_marks = PreviewMarks {};
 var preview_records = diagnostic::Diagnostics {};
 
 fn preview_diagnostics(file: const u8[:], text: const u8[:], language: i64, cwd: const u8[:], local: bool) {
-    let asked = PreviewMarks { language, text.len, report_revision };
+    let asked = PreviewMarks { language, text.len, report_counts.revision };
     if preview_file == file && preview_marks == asked { return; }
     preview_file.clear();
     preview_file.append(file);
@@ -75,7 +81,7 @@ fn preview_diagnostics(file: const u8[:], text: const u8[:], language: i64, cwd:
         for c in connections { if c.client.id == d.server { plan.name.append(svc_pool::bytes(c.client.name)); } }
         if plan.name.len == 0 || !token_list::includes(names, plan.name) { continue; }
         lsp::language_features(user, name, plan);
-        if !lsp::has_feature(lsp::plan_features(plan), "diagnostics") { continue; }
+        if !lsp::has_feature(lsp::plan_features(plan), lsp::Feature.Diagnostics) { continue; }
         if starts.len == 0 { lsp::index_document(text, starts); }
         var nodes: json::WireNode[>..] = [];
         var decoded: u8[>..] = [];
@@ -120,12 +126,12 @@ fn decorate(frame: tui::Frame&, file: const u8[:], view: i64 = 0, top: i64 = 0, 
             tui::document_color(frame, color.start, color.end, color.r, color.g, color.b, color.a);
         }
     }
-    if index >= 0 && links.len > 0 {
+    if index >= 0 && link_cache.rows.len > 0 {
         var ranges: hx::Range[>..] = [];
         document_link_ranges(index, ranges);
         for r in ranges { tui::highlight(frame, r.anchor, r.head, "markup.link.url"); }
     }
-    if inlay_hints && index >= 0 {
+    if preferences.inlay_hints && index >= 0 {
         track_view(view, index, top, height);
         // Keep padding outside the three label layers, even where several
         // hints attach to exactly the same grapheme.
@@ -142,7 +148,7 @@ fn decorate(frame: tui::Frame&, file: const u8[:], view: i64 = 0, top: i64 = 0, 
             }
         }
     }
-    if auto_highlight {
+    if preferences.highlights {
         for &win in highlight_windows { if win.view == view { win.visible = true; } }
         for r in document_highlights(index, view) { tui::highlight(frame, r.anchor, r.head, "ui.highlight"); }
     }

@@ -64,7 +64,7 @@ fn pane_options(e: Editor&, f: const tui::Frame&, view: i64) -> tui::Options {
     var opts = display_options(e.config, doc);
     opts.diagnostic_view = (view << 32) | id;
     opts.diagnostic_pause = e.mode == Mode.Insert;
-    opts.diagnostic_report = svc::report_revision;
+    opts.diagnostic_report = svc::report_counts.revision;
     opts.spinner_ms = svc::spinner_ms(doc.path);
     opts.workspace_diagnostics = svc::workspace_diagnostics();
     if focused {
@@ -194,7 +194,7 @@ fn render_popup(e: Editor&, f: tui::Frame&, anchor: tui::Cursor) {
             let a, b = svc::signature_parameter();
             let index, count = svc::signature_index();
             tui::signature_help(f, e.popup, syntax::language_name(e.docs[e.doc].language),
-                                a, b, index, count, e.popup_offset, svc::signature_label);
+                                a, b, index, count, e.popup_offset, svc::signature_list.label);
             if e.completion && !f.popup_attached { e.popup.clear(); }
         },
         Hover => {

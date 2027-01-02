@@ -6,6 +6,10 @@ import lsp.file_operations;
 import lsp.transport;
 import platform.linux;
 
+enum FileChange { Created, Changed, Deleted }
+
+fn change_type(change: FileChange) -> i64 { match change { Created => 1, Changed => 2, Deleted => 3 } }
+
 struct Watcher {
     // Only the first watcher of each registration stores its ID.
     // Later entries share it and move with it during compaction.
@@ -185,39 +189,41 @@ fn watch_suffix(file: const u8[:], base: const u8[:], simple: bool) -> const u8[
 // ticket must never address a new pattern at the same offset.
 struct WatchPattern { pattern: glob::Pattern, valid: bool }
 var compiled_watches = glob::Set {};
-var watch_patterns: WatchPattern[>..] = [];
-var first_ticket: i64 = 0;
-var watch_cost: i64 = 0;
+root struct WatchRules {
+    patterns: WatchPattern[>..] = [],
+    first: i64 = 0,
+    cost: i64 = 0,
+}
+var watch_rules = WatchRules {};
 
 fn discard_patterns() {
-    first_ticket += watch_patterns.len;
-    watch_cost = 0;
-    watch_patterns.clear();
+    watch_rules.first += watch_rules.patterns.len;
+    watch_rules.cost = 0;
+    watch_rules.patterns.clear();
     glob::restore(compiled_watches, glob::Mark { 0, 0, 0 });
 }
 
 fn watch_match(watcher: Watcher&, pattern: const u8[:], file: const u8[:]) -> bool {
-    if watcher.ticket >= first_ticket {
-        let entry = watch_patterns[watcher.ticket-first_ticket];
+    if watcher.ticket >= watch_rules.first {
+        let entry = watch_rules.patterns[watcher.ticket-watch_rules.first];
         return entry.valid && glob::matches(compiled_watches, entry.pattern, file);
     }
     // A very large set can still use the ordinary one-shot matcher.
     // Charge for both the program and the worst-case transient expansion.
     let budget = min(unix::document_limit()/2, 32*1024*1024);
-    if watch_cost+96+pattern.len*64 > budget { return glob(pattern, file, false, true); }
+    if watch_rules.cost+96+pattern.len*64 > budget { return glob(pattern, file, false, true); }
     let before = glob::mark(compiled_watches);
     let code, ok = glob::compile_set(compiled_watches, pattern, glob::Mode.Lsp);
     let after = glob::mark(compiled_watches);
-    watch_cost += 96+32*(after.code-before.code)+16*(after.intervals-before.intervals)+after.bytes-before.bytes;
-    watcher.ticket = first_ticket+watch_patterns.len;
-    watch_patterns.push(WatchPattern { code, ok });
+    watch_rules.cost += 96+32*(after.code-before.code)+16*(after.intervals-before.intervals)+after.bytes-before.bytes;
+    watcher.ticket = watch_rules.first+watch_rules.patterns.len;
+    watch_rules.patterns.push(WatchPattern { code, ok });
     return ok && glob::matches(compiled_watches, code, file);
 }
 
-fn watched(w: const Watchers&, file: const u8[:], typ: i64) -> bool {
-    if typ < 1 || typ > 3 { return false; }
+fn watched(w: const Watchers&, file: const u8[:], change: FileChange) -> bool {
     let bytes = svc_pool::bytes(w.bytes);
-    let bit = 1 << (typ-1);
+    let bit = 1 << (change_type(change) - 1);
     var first = 0;
     var last = 0;
     var simple = false;
@@ -241,37 +247,36 @@ fn watched(w: const Watchers&, file: const u8[:], typ: i64) -> bool {
     false
 }
 
-fn file_event(wire: rpc::Transport&, w: const Watchers&, file: const u8[:], typ: i64) {
-    if !watched(w, file, typ) { return; }
+fn file_event(wire: rpc::Transport&, w: const Watchers&, file: const u8[:], change: FileChange) {
+    if !watched(w, file, change) { return; }
     var uri: u8[>..] = [];
     encode_uri(file, uri);
     var params: u8[>..] = [];
     params.append("{\"changes\":[{\"uri\":");
     json::format_string(params, uri);
-    format(params, ",\"type\":", typ, "}]}");
-    let _ = rpc::notification(wire, lsp_notification::DidChangeWatchedFiles, params);
+    format(params, ",\"type\":", change_type(change), "}]}");
+    let _ = rpc::notification(wire, Notification.DidChangeWatchedFiles, params);
 }
 
 // Match a file operation against static per-server interests advertised at
 // initialization. A post-rename callback matches the destination path.
-fn file_operation(wire: rpc::Transport&, capabilities: const u8[:], key: const u8[:], method: const u8[:],
+fn file_operation(wire: rpc::Transport&, capabilities: const u8[:], key: const u8[:], method: Notification,
                   target: const u8[:], origin: const u8[:], directory: bool) {
     var params: u8[>..] = [];
-    if operation_params(capabilities, key, target, origin, directory, params) {
+    if operation_params(capabilities, key, target, origin, target, directory, params) {
         let _ = rpc::notification(wire, method, params);
     }
 }
 
 fn operation_params(capabilities: const u8[:], key: const u8[:], target: const u8[:],
-                    origin: const u8[:], directory: bool, params: u8[>..]&) -> bool {
+                    origin: const u8[:], matched: const u8[:], directory: bool, params: u8[>..]&) -> bool {
     var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse(capabilities, parsed, decoded);
     if err.len > 0 { return false; }
     let workspace .= json::member(root, "workspace");
     let operations .= json::member(workspace, "fileOperations");
-    let match_path = if key == "willRename" { origin } else { target };
-    if !has_interest(json::member(operations, key), match_path, directory) { return false; }
+    if !has_interest(json::member(operations, key), matched, directory) { return false; }
     var uri: u8[>..] = [];
     params.append("{\"files\":[{");
     if origin.len > 0 {

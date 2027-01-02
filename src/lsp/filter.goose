@@ -60,9 +60,13 @@ var completion_queues: CompletionQueue[>..] = [];
 var pending_positions: CompletionQueue[>..] = [];
 var completion_shifts = slice_pool<lsp::CompletionShift> {};
 var completion_matches = slice_pool<u32> {};
-var filter_version: i64 = -1;
-var filter_cursor: i64 = -1;
-var filter_text: u8[>..] = [];
+root struct Filter {
+    version: i64 = -1,
+    cursor: i64 = -1,
+    text: u8[>..] = [],
+    incremental: bool = false,
+}
+var filter = Filter {};
 
 fn retain_field(data: u8[>..]&, text: const u8[:], base: i64) -> CompletionSpan {
     let a = data.len;
@@ -129,14 +133,14 @@ fn measure_local(label: const u8[:], kind: const u8[:], columns: i64[2]&) {
 fn ranked_item(index: i64, local: const Item[:]) -> Item {
     let entry = menu.ranked[ranked_index(index)];
     if entry.priority > 0 {
-        if entry.order < path_count { return path_item(entry.order, filter_cursor); }
-        return local[entry.order - path_count];
+        if entry.order < listing.count { return path_item(entry.order, filter.cursor); }
+        return local[entry.order - listing.count];
     }
     let provider = -(entry.priority as i64);
     let queue .= completion_queues[provider];
     let option .= svc_pool::view(completion_items, queue.items)[entry.order];
     Item {
-        kind: ItemKind.Completion, index: filter_cursor, provider: queue.provider,
+        kind: ItemKind.Completion, index: filter.cursor, provider: queue.provider,
         completion_queue: provider, completion_option: entry.order,
         resolved: entry.resolved || option.resolved,
         pending: if menu.pending_row == index { menu.pending_request } else { 0 }, ..
@@ -163,7 +167,7 @@ fn mark_resolved(index: i64) {
 
 fn completion_payload(item: Item, preview: i64 = -1) -> const u8[:] {
     if preview >= 0 && preview != menu.preview_index { menu.preview_index = -1; }
-    if item.completion_queue == PATH_QUEUE { return path_names[item.a..item.b]; }
+    if item.completion_queue == PATH_QUEUE { return listing.names[item.a..item.b]; }
     if item.completion_queue < 0 { return menu.data[item.a..item.b]; }
     if item.completion_queue >= completion_queues.len { return ""; }
     let queue .= completion_queues[item.completion_queue];
@@ -211,9 +215,9 @@ fn clear_completion_cache() {
     if menu.paged { dismiss(); }
     for &queue in completion_queues { reset_queue(queue); }
     completion_queues.clear();
-    filter_version = -1;
-    filter_cursor = -1;
-    filter_text.clear();
+    filter.version = -1;
+    filter.cursor = -1;
+    filter.text.clear();
 }
 
 // Ranges are in document order. Prepare a complete set of mapped
@@ -261,11 +265,14 @@ struct CompletionBatch {
     ready: bool = false, overflow: bool = false, scored: i64 = 0,
     version: i64 = -1, cursor: i64 = -1, last: LabelWidth = LabelWidth {},
 }
-var completion_batch = CompletionBatch {};
+root struct StagedOptions {
+    batch: CompletionBatch = CompletionBatch {},
+    options: CachedCompletion[>..] = [],
+    data: u8[>..] = [],
+    labels: u8[>..] = [],
+}
+var staged_menu = StagedOptions {};
 var option_order = ordering::Order {};
-var staged_options: CachedCompletion[>..] = [];
-var staged_data: u8[>..] = [];
-var staged_labels: u8[>..] = [];
 var staged_matcher = fuzzy::Matcher {};
 
 // helix-term/src/handlers/completion/request.rs sorts by sortText
@@ -279,77 +286,77 @@ fn order_options(items: CachedCompletion[:], data: const u8[:],
 }
 
 fn prepare_options(c: Connection, array: i64, payload: const u8[:], cursor: i64, deadline_ns: i64) -> bool {
-    if completion_batch.ticket != c.wire.decode_ticket {
+    if staged_menu.batch.ticket != c.wire.decode_ticket {
         ordering::reset(option_order);
-        staged_options.clear();
-        staged_data.clear();
-        staged_labels.clear();
-        completion_batch = CompletionBatch {
+        staged_menu.options.clear();
+        staged_menu.data.clear();
+        staged_menu.labels.clear();
+        staged_menu.batch = CompletionBatch {
             ticket: c.wire.decode_ticket, provider: c.client.id,
             next: incoming::first(array), ..
         };
     }
     let limit = unix::document_limit();
-    while completion_batch.next >= 0 {
-        let item .= incoming::node(completion_batch.next);
+    while staged_menu.batch.next >= 0 {
+        let item .= incoming::node(staged_menu.batch.next);
         if !lsp::completion_item(item) {
-            staged_options.clear();
-            staged_data.clear();
-            completion_batch.next = -1;
+            staged_menu.options.clear();
+            staged_menu.data.clear();
+            staged_menu.batch.next = -1;
             break;
         }
         let label = rpc::string(item, "label");
-        let wire = incoming::array_item(payload, completion_batch.ordinal);
+        let wire = incoming::array_item(payload, staged_menu.batch.ordinal);
         let room = label.len + rpc::string(item, "filterText").len + rpc::string(item, "sortText").len;
-        if staged_options.len >= limit / 128 || staged_data.len + wire.len + room > limit {
-            completion_batch.overflow = true;
+        if staged_menu.options.len >= limit / 128 || staged_menu.data.len + wire.len + room > limit {
+            staged_menu.batch.overflow = true;
             break;
         }
-        staged_options.push(cache_option(staged_data, item, label, 0, false, wire));
-        completion_batch.next = incoming::following(completion_batch.next);
-        completion_batch.ordinal++;
-        if (completion_batch.ordinal & 63) == 0 && clock_ns() >= deadline_ns { return false; }
+        staged_menu.options.push(cache_option(staged_menu.data, item, label, 0, false, wire));
+        staged_menu.batch.next = incoming::following(staged_menu.batch.next);
+        staged_menu.batch.ordinal++;
+        if (staged_menu.batch.ordinal & 63) == 0 && clock_ns() >= deadline_ns { return false; }
     }
-    if !completion_batch.overflow && !order_options(staged_options, staged_data, option_order, deadline_ns) {
+    if !staged_menu.batch.overflow && !order_options(staged_menu.options, staged_menu.data, option_order, deadline_ns) {
         return false;
     }
-    if completion_batch.version != buffer.version || completion_batch.cursor != cursor {
+    if staged_menu.batch.version != buffer.version || staged_menu.batch.cursor != cursor {
         // The user can keep typing while the initial completion response
         // is being scored. Retain the wire bytes, order and rendered labels
         // and restart just the scores for the new prefix.
         let prefix = hx::fragment(snapshot_through(cursor), completion::word_edit(snapshot_through(cursor), cursor));
         completion::prepare_filter(staged_matcher, prefix);
-        completion_batch.version = buffer.version;
-        completion_batch.cursor = cursor;
-        completion_batch.scored = 0;
+        staged_menu.batch.version = buffer.version;
+        staged_menu.batch.cursor = cursor;
+        staged_menu.batch.scored = 0;
         if staged_queue.ticket == c.wire.decode_ticket {
             svc_pool::release(completion_items, staged_queue.items);
         }
     }
-    while !completion_batch.overflow && completion_batch.scored < staged_options.len {
-        let item .= staged_options[completion_batch.scored];
-        item.score = completion::filter_score(staged_matcher, staged_data[item.filter.a..item.filter.b]);
-        let label = staged_data[item.label.a..item.label.b];
+    while !staged_menu.batch.overflow && staged_menu.batch.scored < staged_menu.options.len {
+        let item .= staged_menu.options[staged_menu.batch.scored];
+        item.score = completion::filter_score(staged_matcher, staged_menu.data[item.filter.a..item.filter.b]);
+        let label = staged_menu.data[item.label.a..item.label.b];
         let kind = lsp::completion_kind(item.kind);
-        let at = staged_labels.len;
+        let at = staged_menu.labels.len;
         // Keeping rows next to each other in sorted order avoids chasing
         // the full JSON payload for every match on every keystroke.
         if item.cells < 0 {
-            let cells, plain = option_width(staged_data, item.label, completion_batch.last);
+            let cells, plain = option_width(staged_menu.data, item.label, staged_menu.batch.last);
             item.cells = cells;
-            measure_option(completion_batch.widths, item, true);
+            measure_option(staged_menu.batch.widths, item, true);
             if plain && at + label.len + 1 + kind.len <= limit {
-                staged_labels.append(label);
-                if kind.len > 0 { staged_labels.push('\t'); staged_labels.append(kind); }
-                item.display = CompletionSpan { at, staged_labels.len };
+                staged_menu.labels.append(label);
+                if kind.len > 0 { staged_menu.labels.push('\t'); staged_menu.labels.append(kind); }
+                item.display = CompletionSpan { at, staged_menu.labels.len };
             }
         }
-        completion_batch.scored++;
-        if (completion_batch.scored & 63) == 0 && clock_ns() >= deadline_ns { return false; }
+        staged_menu.batch.scored++;
+        if (staged_menu.batch.scored & 63) == 0 && clock_ns() >= deadline_ns { return false; }
     }
-    if !completion_batch.overflow && !stage_options(c.wire.decode_ticket, staged_options, staged_data,
-                                                  staged_labels, deadline_ns) { return false; }
-    completion_batch.ready = true;
+    if !staged_menu.batch.overflow && !stage_options(c.wire.decode_ticket, staged_menu.options, staged_menu.data,
+                                                  staged_menu.labels, deadline_ns) { return false; }
+    staged_menu.batch.ready = true;
     true
 }
 
@@ -380,25 +387,25 @@ fn cache_response(queue: CompletionQueue&, source: Response, cursor: i64) -> boo
         }
     }
     if queue.shifts.len == 0 && !cursor_shifts(queue, cursor, true) { return false; }
-    if completion_batch.ready && completion_batch.provider == source.provider &&
-       completion_batch.ticket == incoming::packet.state.ticket {
-        completion_batch.ready = false;
-        queue.widths = completion_batch.widths;
-        queue.score_version = completion_batch.version;
-        queue.score_cursor = completion_batch.cursor;
-        if staged_queue.ticket == completion_batch.ticket {
+    if staged_menu.batch.ready && staged_menu.batch.provider == source.provider &&
+       staged_menu.batch.ticket == incoming::packet.state.ticket {
+        staged_menu.batch.ready = false;
+        queue.widths = staged_menu.batch.widths;
+        queue.score_version = staged_menu.batch.version;
+        queue.score_cursor = staged_menu.batch.cursor;
+        if staged_queue.ticket == staged_menu.batch.ticket {
             queue.data = staged_queue.data;
             queue.items = staged_queue.items;
             queue.rows = staged_queue.rows;
             staged_queue = PendingOptions {};
             return true;
         }
-        if completion_batch.overflow || !commit_queue(queue, staged_options, staged_data) {
+        if staged_menu.batch.overflow || !commit_queue(queue, staged_menu.options, staged_menu.data) {
             status("Completion list exceeds memory limit", event::Severity.Error);
             return false;
         }
-        if pooled::fits(completion_rows, staged_labels.len, unix::document_limit()) {
-            svc_pool::replace(completion_rows, queue.rows, staged_labels);
+        if pooled::fits(completion_rows, staged_menu.labels.len, unix::document_limit()) {
+            svc_pool::replace(completion_rows, queue.rows, staged_menu.labels);
         }
         return true;
     }
@@ -435,7 +442,7 @@ fn cache_completions(sources: const Response[:], cursor: i64) {
 }
 
 fn completion_offsets(provider: i64) -> const lsp::CompletionShift[:] {
-    if filter_version == buffer.version {
+    if filter.version == buffer.version {
         for queue in completion_queues {
             if queue.provider == provider { return svc_pool::view(completion_shifts, queue.shifts); }
         }
@@ -444,7 +451,7 @@ fn completion_offsets(provider: i64) -> const lsp::CompletionShift[:] {
 }
 
 fn filter_active() -> bool {
-    menu.version == filter_version && (menu.paged ||
+    menu.version == filter.version && (menu.paged ||
         (menu.items.len > 0 && menu.items[0].kind == ItemKind.Completion && menu.items[0].row != 3))
 }
 
@@ -452,31 +459,31 @@ fn filter_active() -> bool {
 // Pasted text and deletions ahead leave it alone, and one character leaves it
 // for each deletion, also if the word at the cursor is a different one by now.
 fn change_filter(cursor: i64, waiting: bool = false) -> bool {
-    if !filter_active() && !(waiting && menu.version == filter_version) { return false; }
-    if cursor <= 0 || cursor > buffer.length || filter_version == buffer.version { return false; }
+    if !filter_active() && !(waiting && menu.version == filter.version) { return false; }
+    if cursor <= 0 || cursor > buffer.length || filter.version == buffer.version { return false; }
     let word = completion::word_edit(snapshot_through(cursor), cursor);
     if waiting {
         let prefix = hx::fragment(snapshot_through(cursor), word);
         if prefix.len == 0 ||
-            (!starts_with(prefix, filter_text) && !starts_with(filter_text, prefix)) { return false; }
+            (!starts_with(prefix, filter.text) && !starts_with(filter.text, prefix)) { return false; }
         if !advance_shifts(cursor) { return false; }
         filter_word(cursor);
         return true;
     }
-    if cursor > filter_cursor {
+    if cursor > filter.cursor {
         if word.anchor == cursor || !advance_shifts(cursor) { return false; }
-        filter_text.append(snapshot_through(cursor)[hx::prev_char(snapshot_through(cursor), cursor)..cursor]);
+        filter.text.append(snapshot_through(cursor)[hx::prev_char(snapshot_through(cursor), cursor)..cursor]);
         return true;
     }
-    let kept = if filter_text.len == 0 { 0 } else { hx::prev_char(filter_text, filter_text.len) };
+    let kept = if filter.text.len == 0 { 0 } else { hx::prev_char(filter.text, filter.text.len) };
     if kept == 0 || !advance_shifts(cursor) { return false; }
-    filter_text.resize(kept, 0);
+    filter.text.resize(kept, 0);
     true
 }
 
 fn filter_word(cursor: i64) {
-    filter_text.clear();
-    filter_text.append(hx::fragment(snapshot_through(cursor), completion::word_edit(snapshot_through(cursor), cursor)));
+    filter.text.clear();
+    filter.text.append(hx::fragment(snapshot_through(cursor), completion::word_edit(snapshot_through(cursor), cursor)));
 }
 
 fn advance_shifts(cursor: i64) -> bool {

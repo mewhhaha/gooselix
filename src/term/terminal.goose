@@ -293,6 +293,7 @@ fn sleep(e: Editor&, tty: Terminal, frame: const tui::Frame&, input: const Termi
     if escape >= 0 { unix::wake_within(w, escape/1000000); }
     w.timeout = completion_wait(e, save_timeout(e, w.timeout));
     svc::watch_servers(w);
+    dap::watch_adapters(w);
     w.timeout = svc::inlay_timeout(w.timeout);
     watch_saves(e, w);
     svc::watch_git(w);
@@ -325,8 +326,9 @@ fn read_keys(tty: Terminal, input: TerminalEvents&) -> bool {
     var bytes: u8[32768] = [0;32768];
     let n = unix::hx_read(bytes[..], tty.input);
     if n <= 0 { return false; }
-    // The Escape key before it was the start of a report after all.
-    if clock_ns()-input.escaped_at < PREFIX_NS && begins_report(bytes[0]) { input.bytes.push(27); }
+    // The Escape key before it was the start of a report after all. A single
+    // byte is a key that someone typed.
+    if n > 1 && clock_ns()-input.escaped_at < PREFIX_NS && begins_report(bytes[0]) { input.bytes.push(27); }
     input.escaped_at = -PREFIX_NS;
     input.bytes.append(bytes[..n]);
     input.pending = true;
