@@ -8,19 +8,14 @@ import lsp.reports;
 import lsp.view_events;
 import lsp_types.responses;
 
-// Interactive requests use contexts up to 2.
-var hint_request_id = 2;
-
-fn hint_request(r: rpc::Request) -> bool {
-    r.method == lsp_request::CodeActionRequest && r.context > 2
-}
+var hint_request_id = 0;
 
 fn hint_pending(request: i64, cancel: bool) -> bool {
     for c in connections {
         var i = 0;
         while i < c.wire.pending.len {
             let r = rpc::pending(c.wire)[i];
-            if !hint_request(r) || r.context != request { i++; continue; }
+            if r.purpose != rpc::Purpose.Hint || r.subject != request { i++; continue; }
             if !cancel { return true; }
             let _ = rpc::cancel(c.wire, r.id);
         }
@@ -54,7 +49,7 @@ fn receive_action_hint(r: rpc::Request, items: json::WireNode?) {
         item .= item.next;
     }
     if !found { return; }
-    for &v in view_cursors { if v.request == r.context { v.found = true; } }
+    for &v in view_cursors { if v.request == r.subject { v.found = true; } }
 }
 
 fn request_action_hint(v: ViewCursor&) {
@@ -64,7 +59,7 @@ fn request_action_hint(v: ViewCursor&) {
     v.request = 0;
     for c in connections {
         let slot = pull_slot(index, c.client.id);
-        if slot < 0 || !lsp::supports_document(c.client, lsp_request::CodeActionRequest,
+        if slot < 0 || !lsp::supports_document(c.client, lsp::Method.CodeAction,
                                                providers(doc)[slot].features) { continue; }
         var starts: i64[>..] = [];
         let snapshot = document_snapshot(index, c.client.encoding, starts);
@@ -84,8 +79,8 @@ fn request_action_hint(v: ViewCursor&) {
             v.request = hint_request_id;
             v.found = false;
         }
-        let meta = rpc::Request { version: doc.version, context: v.request, target: index, .. };
-        let _ = rpc::request(c.wire, lsp_request::CodeActionRequest, params, meta);
+        let meta = rpc::Request { purpose: rpc::Purpose.Hint, subject: v.request, version: doc.version, target: index, .. };
+        let _ = rpc::request(c.wire, lsp::Method.CodeAction, params, meta);
     }
     if v.request == 0 { v.request = previous; show_actions(v, false); }
 }

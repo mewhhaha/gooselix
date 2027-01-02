@@ -8,24 +8,23 @@ import lsp.inlay_hints;
 import lsp.incoming;
 import stdx.order;
 
-namespace req = lsp_request;
 
 struct AnnotationTarget {
     index: i64 = -1, priority: i64 = 0, window: i64 = -1,
 }
 
-fn annotation_request(method: const u8[:]) -> bool {
-    method == req::DocumentColor || method == req::DocumentLinkRequest ||
-    method == req::InlayHintRequest || method == req::DocumentHighlightRequest
+fn annotation_request(method: lsp::Method) -> bool {
+    method == lsp::Method.DocumentColor || method == lsp::Method.DocumentLink ||
+    method == lsp::Method.InlayHint || method == lsp::Method.DocumentHighlight
 }
 
 fn highlight_target(client: const lsp::Client&, r: rpc::Request, consume: bool) -> AnnotationTarget {
-    if r.context == 0 {
+    if r.purpose == rpc::Purpose.Command {
         if stale_request(r) { return AnnotationTarget {}; }
         return AnnotationTarget { index: foreground, .. };
     }
     if !auto_highlight || r.target < 0 || pull_slot(r.target, client.id) < 0 { return AnnotationTarget {}; }
-    let index = highlight_window(r.target, r.context - 2);
+    let index = highlight_window(r.target, r.subject);
     if index < 0 { return AnnotationTarget {}; }
     let win .= highlight_windows[index];
     if win.pending != r.id || win.provider != client.id { return AnnotationTarget {}; }
@@ -49,11 +48,11 @@ fn publish_highlights(window: i64, ranges: hx::Range[:]) {
 
 fn annotation_target(client: const lsp::Client&, r: rpc::Request, consume: bool, failed: bool = false) -> AnnotationTarget {
     if r.id <= 0 { return AnnotationTarget {}; }
-    if r.method == req::DocumentHighlightRequest { return highlight_target(client, r, consume); }
-    if r.method == req::InlayHintRequest {
+    if r.method == lsp::Method.DocumentHighlight { return highlight_target(client, r, consume); }
+    if r.method == lsp::Method.InlayHint {
         if !inlay_hints { return AnnotationTarget {}; }
         for win, i in inlay_windows {
-            if win.view + 1 != r.context || win.provider != client.id || win.pending != r.id { continue; }
+            if win.view != r.subject || win.provider != client.id || win.pending != r.id { continue; }
             if consume { inlay_windows[i].pending = 0; }
             if pull_slot(win.document, client.id) < 0 || documents[win.document].version != r.version ||
                win.limit != inlay_limit || !covers(win, win.requested_first, win.requested_last) {
@@ -68,11 +67,11 @@ fn annotation_target(client: const lsp::Client&, r: rpc::Request, consume: bool,
         }
         return AnnotationTarget {};
     }
-    let index = r.context - 1;
+    let index = r.subject;
     let slot = pull_slot(index, client.id);
     if slot < 0 || documents[index].version != r.version { return AnnotationTarget {}; }
     let info .= providers(documents[index])[slot];
-    if r.method == req::DocumentColor {
+    if r.method == lsp::Method.DocumentColor {
         if !show_colors || info.details.colors != r.id { return AnnotationTarget {}; }
         if consume { info.details.colors = 0; }
     } else {
@@ -121,9 +120,9 @@ fn prepare_annotations(c: Connection, r: rpc::Request, array: i64, payload: cons
         staged_hints.items.clear();
         staged_hints.labels.clear();
     }
-    let highlight = r.method == req::DocumentHighlightRequest;
-    let color = r.method == req::DocumentColor;
-    let inlay = r.method == req::InlayHintRequest;
+    let highlight = r.method == lsp::Method.DocumentHighlight;
+    let color = r.method == lsp::Method.DocumentColor;
+    let inlay = r.method == lsp::Method.InlayHint;
     let doc = annotation_document(target.index, c.client.encoding);
     while annotations.next >= 0 {
         let item .= incoming::node(annotations.next);
@@ -181,20 +180,20 @@ fn receive_annotations(c: Connection, r: rpc::Request, value: json::WireNode?, f
     let target = annotation_target(c.client, r, true, failed);
     // Colors and links are replaced even if a server fails. Highlights and
     // hints keep their old ranges.
-    let kept = r.method == req::DocumentHighlightRequest || r.method == req::InlayHintRequest;
+    let kept = r.method == lsp::Method.DocumentHighlight || r.method == lsp::Method.InlayHint;
     if target.index < 0 || (failed && kept) { return; }
     let provider = c.client.id;
     if !failed && prepared_annotations(c, r) {
         annotations.ready = false;
-        if r.method == req::DocumentHighlightRequest { publish_highlights(target.window, staged_highlights); }
-        else if r.method == req::DocumentColor { cache_colors(target.index, provider, staged_colors); }
-        else if r.method == req::InlayHintRequest { cache_inlays(inlay_windows[target.window], staged_hints, true); }
+        if r.method == lsp::Method.DocumentHighlight { publish_highlights(target.window, staged_highlights); }
+        else if r.method == lsp::Method.DocumentColor { cache_colors(target.index, provider, staged_colors); }
+        else if r.method == lsp::Method.InlayHint { cache_inlays(inlay_windows[target.window], staged_hints, true); }
         else { cache_links(target.index, provider, staged_links, staged_targets); }
         return;
     }
     var starts: i64[>..] = [];
     let doc = document_snapshot(target.index, c.client.encoding, starts);
-    if r.method == req::DocumentHighlightRequest {
+    if r.method == lsp::Method.DocumentHighlight {
         var ranges: hx::Range[>..] = [];
         var cursor = lsp::PositionCursor {};
         var item .= rpc::first(value);
@@ -204,11 +203,11 @@ fn receive_annotations(c: Connection, r: rpc::Request, value: json::WireNode?, f
         }
         if target.window >= 0 { sort(ranges) { a, b => before_highlight(a, b) }; }
         publish_highlights(target.window, ranges);
-    } else if r.method == req::DocumentColor {
+    } else if r.method == lsp::Method.DocumentColor {
         var fresh: lsp::DocumentColor[>..] = [];
         lsp::document_colors(doc, value, provider, fresh, target.index, target.priority);
         cache_colors(target.index, provider, fresh);
-    } else if r.method == req::InlayHintRequest {
+    } else if r.method == lsp::Method.InlayHint {
         var parsed = lsp::Inlays {};
         lsp::append_inlay_hints(doc, value, provider, parsed, inlay_limit);
         cache_inlays(inlay_windows[target.window], parsed);

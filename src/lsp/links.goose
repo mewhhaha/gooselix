@@ -4,7 +4,6 @@ namespace svc;
 import lsp.connections;
 import dictionary;
 
-namespace req = lsp_request;
 
 // File and URL targets from a single command are returned in selection order
 // and, within a selection, in the document's stable (start, end) order.
@@ -34,9 +33,9 @@ fn reset_link_requests() {
 fn request_link(link: DocumentLink, split: tui::Split) {
     for c in connections {
         if c.client.id != link.provider || !c.client.initialized || !c.client.resolve_link { continue; }
-        let meta = rpc::Request { cursor: link_batch, context: link_requests.len, .. };
+        let meta = rpc::Request { subject: link_requests.len, cursor: link_batch, .. };
         let payload = link_data[link.a..link.b];
-        if rpc::request(c.wire, req::DocumentLinkResolve, payload, meta) > 0 {
+        if rpc::request(c.wire, lsp::Method.DocumentLinkResolve, payload, meta) > 0 {
             link_requests.push(LinkRequest { batch: link_batch, provider: link.provider, split: split, .. });
         }
         break;
@@ -72,8 +71,8 @@ fn document_links(ranges: const hx::Range[:], split: tui::Split, matched: bool[>
 }
 
 fn resolved_link(r: rpc::Request, target: const u8[:]) {
-    if r.context < 0 || r.context >= link_requests.len { return; }
-    let item .= link_requests[r.context];
+    if r.subject < 0 || r.subject >= link_requests.len { return; }
+    let item .= link_requests[r.subject];
     if item.batch != r.cursor || item.provider == 0 { return; }
     item.provider = 0;
     if target.len == 0 || find(target, "\x00") >= 0 { return; }

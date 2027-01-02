@@ -307,7 +307,7 @@ fn open_associated(c: Connection) {
 }
 
 // A document can have a different provider order from the active view.
-fn document_provider(index: i64, method: const u8[:]) -> i64 {
+fn document_provider(index: i64, method: lsp::Method) -> i64 {
     var chosen = -1;
     var priority = 0;
     for c, i in connections {
@@ -648,7 +648,7 @@ fn change_language(index: i64, language: const u8[:], text: const u8[:]) {
 // still shows the marks of the old one. The gutter does not.
 fn serves_diagnostics(index: i64, provider: i64) -> bool {
     let slot = pull_slot(index, provider);
-    slot >= 0 && lsp::has_feature(providers(documents[index])[slot].features, "diagnostics")
+    slot >= 0 && lsp::has_feature(providers(documents[index])[slot].features, lsp::Feature.Diagnostics)
 }
 
 // helix-term/src/commands/typed.rs::lsp_restart. Every document that lists a
@@ -685,12 +685,12 @@ fn lists_server(doc: OpenDocument, user: const toml::Tree&, names: const u8[:]) 
 // The Rust commands that show a list, a popup or a location use whichever
 // answer arrives, even after an edit or in another file.
 fn outlives_edits(r: rpc::Request) -> bool {
-    r.method == lsp_request::GotoDefinition || r.method == lsp_request::GotoDeclaration ||
-    r.method == lsp_request::GotoImplementation || r.method == lsp_request::GotoTypeDefinition ||
-    r.method == lsp_request::References || r.method == lsp_request::HoverRequest ||
-    r.method == lsp_request::DocumentSymbolRequest || r.method == lsp_request::Rename ||
-    r.method == lsp_request::SignatureHelpRequest ||
-    (r.method == lsp_request::DocumentHighlightRequest || r.method == lsp_request::CodeActionRequest) && r.context == 0
+    r.method == lsp::Method.GotoDefinition || r.method == lsp::Method.GotoDeclaration ||
+    r.method == lsp::Method.GotoImplementation || r.method == lsp::Method.GotoTypeDefinition ||
+    r.method == lsp::Method.References || r.method == lsp::Method.Hover ||
+    r.method == lsp::Method.DocumentSymbol || r.method == lsp::Method.Rename ||
+    r.method == lsp::Method.SignatureHelp ||
+    (r.method == lsp::Method.DocumentHighlight || r.method == lsp::Method.CodeAction) && r.purpose == rpc::Purpose.Command
 }
 
 // Other interactive requests belong to the current view. An explicit
@@ -707,8 +707,8 @@ fn cancel_stale(c: Connection) {
     var i = 0;
     while i < c.wire.pending.len {
         let pending = rpc::pending(c.wire)[i];
-        let repeats = pending.method == lsp_request::Completion || pending.method == lsp_request::WorkspaceSymbolRequest ||
-                      pending.method == lsp_request::ResolveCompletionItem;
+        let repeats = pending.method == lsp::Method.Completion || pending.method == lsp::Method.WorkspaceSymbol ||
+                      pending.method == lsp::Method.ResolveCompletionItem;
         if repeats && stale_request(pending) {
             let _ = rpc::cancel(c.wire, pending.id);
         } else { i++; }
@@ -732,7 +732,7 @@ fn did_move(origin: const u8[:], target: const u8[:], directory: bool, on_disk: 
     file.append(target);
     for c in connections {
         if !c.client.initialized { continue; }
-        lsp::file_operation(c.wire, svc_pool::bytes(c.client.capabilities), "didRename", lsp_notification::DidRenameFiles,
+        lsp::file_operation(c.wire, svc_pool::bytes(c.client.capabilities), "didRename", lsp::Notification.DidRenameFiles,
                             file, old, directory);
     }
     if !on_disk { return; }
@@ -746,7 +746,7 @@ fn did_create(path: const u8[:], directory: bool = false, overwrite: bool = fals
     file.append(path);
     for c in connections {
         if !c.client.initialized { continue; }
-        lsp::file_operation(c.wire, svc_pool::bytes(c.client.capabilities), "didCreate", lsp_notification::DidCreateFiles,
+        lsp::file_operation(c.wire, svc_pool::bytes(c.client.capabilities), "didCreate", lsp::Notification.DidCreateFiles,
                             file, "", directory);
     }
     file_event(file, if overwrite { 2 } else { 1 });
@@ -758,7 +758,7 @@ fn did_delete(path: const u8[:], directory: bool = false) {
     file.append(path);
     for c in connections {
         if !c.client.initialized { continue; }
-        lsp::file_operation(c.wire, svc_pool::bytes(c.client.capabilities), "didDelete", lsp_notification::DidDeleteFiles,
+        lsp::file_operation(c.wire, svc_pool::bytes(c.client.capabilities), "didDelete", lsp::Notification.DidDeleteFiles,
                             file, "", directory);
     }
     file_event(file, 3);

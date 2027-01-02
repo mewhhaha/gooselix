@@ -81,7 +81,7 @@ fn prepare_diagnostics(c: Connection, payload: const u8[:], deadline_ns: i64) ->
     var file: u8[>..] = [];
     var identifier: u8[>..] = [];
     var version = diagnostic_batch::UNVERSIONED;
-    if kind == rpc::Kind.Notification && rpc::string(root, "method") == lsp_notification::PublishDiagnostics {
+    if kind == rpc::Kind.Notification && rpc::string(root, "method") == lsp::wire_name(lsp::Notification.PublishDiagnostics) {
         let params = incoming::member(0, "params");
         if incoming::member(params, "diagnostics") != report ||
            !lsp::decode_uri(rpc::string(incoming::node(params), "uri"), file) { return true; }
@@ -93,8 +93,8 @@ fn prepare_diagnostics(c: Connection, payload: const u8[:], deadline_ns: i64) ->
            rpc::string(incoming::node(result_index), "kind") != "full" { return true; }
         let id = rpc::integer(root, "id");
         for request in rpc::pending(c.wire) {
-            if request.id != id || request.method != lsp_request::DocumentDiagnosticRequest { continue; }
-            let target = request.context - 1;
+            if request.id != id || request.method != lsp::Method.DocumentDiagnostic { continue; }
+            let target = request.subject;
             let slot = pull_slot(target, c.client.id);
             if slot < 0 || providers(documents[target])[slot].pull.pending != id { return true; }
             file.append(stored(documents[target].file));

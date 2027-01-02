@@ -21,9 +21,9 @@ root struct Config {
     port_arg: u8[>..] = [], templates: u8[>..] = [],
     configured: bool = false, has_port_arg: bool = false, absolute_paths: bool = false,
     tcp: bool = false,
-    transport: u8[>..] = [], error: u8[>..] = [],
+    transport: u8[>..] = [], unsupported: bool = false, error: u8[>..] = [],
     host: u8[>..] = [], port: i64 = 0,
-    request: u8[>..] = [], params: u8[>..] = [],
+    request: dap_types::Command = dap_types::Command.Launch, params: u8[>..] = [],
 }
 
 // An advanced completion and an entire template may be specified
@@ -76,7 +76,7 @@ fn configure(c: Config&, language: const u8[:], t: const toml::Tree&) {
         c.arguments.append(builtin.args);
         c.templates.append(builtin.templates);
         c.port_arg.append(builtin.port_arg);
-        c.transport.append(builtin.transport);
+        c.tcp = builtin.tcp;
         c.configured = builtin.name.len > 0;
         c.has_port_arg = builtin.port_arg.len > 0;
         c.absolute_paths = builtin.absolute_paths;
@@ -85,6 +85,8 @@ fn configure(c: Config&, language: const u8[:], t: const toml::Tree&) {
         c.configured = true;
         c.name.append(toml::text(t, toml::field(t, id, "name", 0)));
         c.transport.append(toml::text(t, toml::field(t, id, "transport", 1)));
+        c.tcp = c.transport == "tcp";
+        c.unsupported = !c.tcp && c.transport != "stdio";
         c.program.append(toml::text(t, toml::field(t, id, "command", 2)));
         let _ = string_list::read(t, toml::field(t, id, "args", 3), c.arguments);
         let port = toml::field(t, id, "port-arg", 4);
@@ -94,7 +96,6 @@ fn configure(c: Config&, language: const u8[:], t: const toml::Tree&) {
         let quirks = toml::field(t, id, "quirks", 6);
         c.absolute_paths = toml::flag(t, toml::field(t, quirks, "absolute_paths", 0)) == 1;
     }
-    c.tcp = c.transport == "tcp";
 }
 
 fn read_config(c: Config&, language: const u8[:], cwd: const u8[:], file: const u8[:], trusted: bool) {
@@ -107,8 +108,7 @@ fn read_config(c: Config&, language: const u8[:], cwd: const u8[:], file: const 
         c.program.append(override);
         c.arguments.clear();
         c.tcp = false;
-        c.transport.clear();
-        c.transport.append("stdio");
+        c.unsupported = false;
     }
     if c.name.len == 0 && c.program.len > 0 { c.name.append(language); }
 }
@@ -262,7 +262,7 @@ fn launch_params(c: Config&, input: const u8[:], file: const u8[:], cwd: const u
             c.error.append("TCP debug adapter requires a port-arg");
             return false;
         }
-        if !c.tcp && c.transport != "stdio" {
+        if c.unsupported {
             format(c.error, "Unsupported debug adapter transport '", c.transport, "'");
             return false;
         }
@@ -275,7 +275,7 @@ fn launch_params(c: Config&, input: const u8[:], file: const u8[:], cwd: const u
         let root, err = json::parse(raw, parsed, bytes);
         if err.len > 0 || !rpc::object(root) { return false; }
         let request = rpc::string(root, "request");
-        c.request.append(if request.len == 0 { "launch" } else { request });
+        if request.len > 0 && !read_request(c, request) { return false; }
         var item .= rpc::first(root);
         while item {
             if item.key != "request" && item.key != "cwd" {
@@ -303,7 +303,7 @@ fn launch_params(c: Config&, input: const u8[:], file: const u8[:], cwd: const u
             }
         }
         if selected {
-            c.request.append(rpc::string(selected, "request"));
+            if !read_request(c, rpc::string(selected, "request")) { return false; }
             var values = Params {};
             prepare_dap_params(json::member(selected, "completion"), words, if words.args.len > 0 { 1 } else { 0 },
                                cwd, values);
@@ -324,7 +324,6 @@ fn launch_params(c: Config&, input: const u8[:], file: const u8[:], cwd: const u
             return false;
         } else {
             // An explicit executable also works with a custom stdio adapter.
-            c.request.append("launch");
             c.params.append(",\"program\":");
             json::format_string(c.params, if name.len > 0 { name } else { file });
             if words.args.len > 1 {
@@ -338,9 +337,13 @@ fn launch_params(c: Config&, input: const u8[:], file: const u8[:], cwd: const u
         }
     }
     c.params.push('}');
-    if c.request == "launch" || c.request == "attach" { return true; }
-    format(c.error, "Unsupported request '", c.request, "'");
-    false
+    true
+}
+
+fn read_request(c: Config&, name: const u8[:]) -> bool {
+    if name != "launch" && name != "attach" { format(c.error, "Unsupported request '", name, "'"); return false; }
+    c.request = if name == "launch" { dap_types::Command.Launch } else { dap_types::Command.Attach };
+    true
 }
 
 fn tcp_args(config: const Config&, port: i64, out: u8[>..]&) {

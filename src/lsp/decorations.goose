@@ -70,7 +70,7 @@ fn preview_diagnostics(file: const u8[:], text: const u8[:], language: i64, cwd:
         for c in connections { if c.client.id == d.server { plan.name.append(svc_pool::bytes(c.client.name)); } }
         if plan.name.len == 0 || !token_list::includes(names, plan.name) { continue; }
         lsp::language_features(user, name, plan);
-        if !lsp::has_feature(lsp::plan_features(plan), "diagnostics") { continue; }
+        if !lsp::has_feature(lsp::plan_features(plan), lsp::Feature.Diagnostics) { continue; }
         if starts.len == 0 { lsp::index_document(text, starts); }
         var nodes: json::WireNode[>..] = [];
         var decoded: u8[>..] = [];

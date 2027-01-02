@@ -202,7 +202,7 @@ fn sync(file: const u8[:], given: const u8[:], language: const u8[:], cwd: const
     }
     let keep = !switched && completion_edit.ranges.len > 0 && completion_request.version == buffer.version;
     if !keep { cancel_completion(); }
-    if !keep { discard_group(lsp_request::Completion); }
+    if !keep { discard_group(lsp::Method.Completion); }
     let rows = if mapped { lsp::indexed_lines(snapshot_rows()) } else { 0 };
     update_buffer(file, text, language, cwd, switched, current_changes, editor_revision, live);
     if mapped {
@@ -325,23 +325,23 @@ fn command(command: Command, arg: const u8[:], cursor: i64, start: i64, end: i64
     let to = clamp(end, 0, buffer.length);
     match command {
         Goto g => { goto_place(g.place, at, from, to); },
-        References => { ask_servers(lsp_request::References, "No references found.", at, from, to); },
+        References => { ask_servers(lsp::Method.References, "No references found.", at, from, to); },
         SelectReferences => {
-            ask_servers(lsp_request::DocumentHighlightRequest,
+            ask_servers(lsp::Method.DocumentHighlight,
                         "No configured language server supports document-highlight", at, from, to);
         },
-        Hover => { ask_servers(lsp_request::HoverRequest, "No configured language server supports hover", at, from, to); },
+        Hover => { ask_servers(lsp::Method.Hover, "No configured language server supports hover", at, from, to); },
         SignatureHelp => {
-            ask_servers(lsp_request::SignatureHelpRequest,
+            ask_servers(lsp::Method.SignatureHelp,
                         "No configured language server supports signature-help", at, from, to);
         },
         Complete c => { request_completion(at, from, to, c.auto); },
         CodeAction => {
-            ask_servers(lsp_request::CodeActionRequest,
+            ask_servers(lsp::Method.CodeAction,
                         "No configured language server supports code actions", at, from, to);
         },
         Format => {
-            ask_servers(lsp_request::Formatting,
+            ask_servers(lsp::Method.Formatting,
                 "'format': A formatter isn't available, and no language server provides formatting capabilities",
                 at, from, to);
         },
@@ -349,7 +349,7 @@ fn command(command: Command, arg: const u8[:], cursor: i64, start: i64, end: i64
             if buffer.ranges.len > 1 {
                 status("format_selections only supports a single selection for now", event::Severity.Error);
             } else {
-                ask_servers(lsp_request::RangeFormatting,
+                ask_servers(lsp::Method.RangeFormatting,
                             "No configured language server supports range formatting", at, from, to);
             }
         },

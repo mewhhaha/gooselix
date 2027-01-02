@@ -142,7 +142,7 @@ fn work_done(client: lsp::Client&, params: json::WireNode?) {
         if index >= 0 { clear_progress(client.id, index); }
         var active = false;
         for entry in progress { if entry.provider == client.id { active = true; break; } }
-        if !active && client.diagnostic { event::schedule(client.all_pulls, rpc::now(), 0); }
+        if !active && lsp::offers(client, lsp::Method.DocumentDiagnostic) { event::schedule(client.all_pulls, rpc::now(), 0); }
     }
     event::request_redraw(redraw);
 }

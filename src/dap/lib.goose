@@ -6,7 +6,6 @@ import dap.command;
 import dap.handlers;
 import dap.parameters;
 
-namespace msg = dap_types;
 
 fn launch_picker() {
     cancel_parameters();
@@ -59,12 +58,12 @@ fn control(command: Command, arg: const u8[:]) {
     match command {
         Restart => { restart(); },
         Evaluate => { evaluate(arg); },
-        Continue => { step(msg::Continue); },
-        Pause => { step(msg::Pause); },
-        StepIn => { step(msg::StepIn); },
-        StepOut => { step(msg::StepOut); },
-        Next => { step(msg::Next); },
-        Threads => { thread_picker(); },
+        Continue => { step(dap_types::Command.Continue); },
+        Pause => { request_threads(rpc::Purpose.Pause); },
+        StepIn => { step(dap_types::Command.StepIn); },
+        StepOut => { step(dap_types::Command.StepOut); },
+        Next => { step(dap_types::Command.Next); },
+        Threads => { request_threads(rpc::Purpose.Command); },
         Frames => { frame_picker(); },
         Variables => { request_variables(); },
         Exceptions e => { set_exceptions(e.stop); },

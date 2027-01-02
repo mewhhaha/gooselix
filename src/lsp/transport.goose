@@ -16,14 +16,25 @@ import lsp.option_storage;
 import lsp.diagnostic_rows;
 import lsp.jsonrpc;
 import lsp_types.notification;
+import lsp_types.request;
+import dap_types.lib;
 
+// What the answer to a request is for, if the method alone does not say it. A
+// refill adds to an incomplete list of completions. A hint only shows that
+// there are code actions.
+enum Purpose { Command, Automatic, Refill, Hint, Query, Pause, Refresh }
+
+// One for a debug adapter has a command in place of a method. The subject is
+// the number of the document, view, thread or other thing that it is about.
 struct Request {
     id: i64 = 0,
-    method: u8[..96] = "",
+    method: lsp::Method = lsp::Method.Initialize,
+    command: dap_types::Command = dap_types::Command.Initialize,
+    purpose: Purpose = Purpose.Command,
+    subject: i64 = 0,
     deadline: i64 = 0,
     version: i64 = -1,
     cursor: i64 = 0,
-    context: i64 = 0,
     generation: i64 = 0,
     save: bool = false,
     target: i64 = -1,
@@ -331,11 +342,11 @@ fn full_change(t: Transport&, uri: const u8[:], version: i64, text: const u8[:],
 
 // The caller supplies the params up to and including the colon before
 // the last text field. The transport writes both quotes around the value.
-fn text_notification(t: Transport&, kind: Snapshot, method: const u8[:], params: const u8[:],
+fn text_notification(t: Transport&, kind: Snapshot, method: lsp::Notification, params: const u8[:],
                      text: const u8[:], stamp: i64 = 0,
                      retained: svc_pool::Span = svc_pool::Span {}) -> bool {
     var prefix: u8[>..] = [];
-    message(prefix, method, params);
+    message(prefix, lsp::wire_name(method), params);
     prefix[prefix.len - 1] = '"';
     queue_text(t, "", -1, text, kind, prefix, stamp, retained)
 }
@@ -396,8 +407,7 @@ fn fill_snapshot(t: Transport&, p: Packet&, deadline_ns: i64 = -1) -> bool {
     true
 }
 
-fn register(t: Transport&, method: const u8[:], body: const u8[:], meta: Request) -> bool {
-    if method.len > 96 { return false; }
+fn register(t: Transport&, body: const u8[:], meta: Request) -> bool {
     if !svc_pool::reserve(request_pool, t.pending, t.pending.len + 1, unix::document_limit() / 256) {
         t.failed = true;
         return false;
@@ -405,26 +415,26 @@ fn register(t: Transport&, method: const u8[:], body: const u8[:], meta: Request
     if !enqueue(t, body, t.seq) { return false; }
     var r = meta;
     r.id = t.seq;
-    r.method.clear();
-    r.method.append(method);
     r.deadline = now() + t.timeout_ms;
     svc_pool::push(request_pool, t.pending, r);
     true
 }
 
-fn request(t: Transport&, method: const u8[:], params: const u8[:], meta: Request = Request {}) -> i64 {
-    if method.len > 96 || params.len > unix::document_limit() - 1024 { return -1; }
+fn request(t: Transport&, method: lsp::Method, params: const u8[:], meta: Request = Request {}) -> i64 {
+    if params.len > unix::document_limit() - 1024 { return -1; }
     t.seq++;
     var body: u8[>..] = [];
-    message(body, method, params, t.seq);
-    if !register(t, method, body, meta) { return -1; }
+    message(body, lsp::wire_name(method), params, t.seq);
+    var r = meta;
+    r.method = method;
+    if !register(t, body, r) { return -1; }
     t.seq
 }
 
-fn notification(t: Transport&, method: const u8[:], params: const u8[:]) -> bool {
-    if params.len + 6 * method.len > unix::document_limit() - 128 { return false; }
+fn notification(t: Transport&, method: lsp::Notification, params: const u8[:]) -> bool {
+    if params.len > unix::document_limit() - 1024 { return false; }
     var body: u8[>..] = [];
-    message(body, method, params);
+    message(body, lsp::wire_name(method), params);
     enqueue(t, body)
 }
 
@@ -460,7 +470,7 @@ fn cancel(t: Transport&, id: i64, send_cancel: bool = true) -> bool {
     if send_cancel {
         var params: u8[>..] = [];
         format(params, "{\"id\":", id, "}");
-        let _ = notification(t, lsp_notification::Cancel, params);
+        let _ = notification(t, lsp::Notification.Cancel, params);
     }
     true
 }

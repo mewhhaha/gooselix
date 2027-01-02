@@ -26,17 +26,24 @@ def write(source, dest, namespace, body):
     (OUT / dest).write_text(banner + body.rstrip() + "\n")
 
 
-def wire_names(root, source, dest, namespace):
+def wire_names(root, source, dest, namespace, **kinds):
+    """Enums of the methods, with a table of their names on the wire. Each is
+    made of the types that implement one trait."""
     rust = (root / source).read_text()
-    regex = re.compile(
-        r"impl (?:Request|Notification|Event) for (\w+) \{[^}]*?"
-        r'const (?:METHOD|COMMAND|EVENT):\s*&\'static str\s*=\s*"([^"]+)";',
-        re.DOTALL,
-    )
-    pairs = regex.findall(rust)
-    assert len(pairs) == len(re.findall(r"const (?:METHOD|COMMAND|EVENT): &'static str\s*=", rust))
-    write(source, dest, namespace, "".join(
-        f"let {name}: const u8[:] = {goose(method)};\n" for name, method in pairs))
+    body = ["import stdx.named;", ""]
+    count = 0
+    for enum, trait in kinds.items():
+        pairs = re.findall(rf"impl {trait} for (\w+) \{{[^}}]*?"
+                           r'const (?:METHOD|COMMAND|EVENT):\s*&\'static str\s*=\s*"([^"]+)";', rust, re.DOTALL)
+        pairs = [(name.removesuffix("Request"), method) for name, method in pairs]
+        assert len(dict(pairs)) == len(pairs)
+        count += len(pairs)
+        body += [f"enum {enum} {{", *(f"    {name}," for name, _ in pairs), "}", "",
+                 f"let {enum.upper()}S = [",
+                 *(f"    Named<{enum}> {{ {goose(method)}, {enum}.{name} }}," for name, method in pairs), "];", "",
+                 f"fn wire_name(value: {enum}) -> const u8[:] {{ name_of({enum.upper()}S, value) }}", ""]
+    assert count == len(re.findall(r"const (?:METHOD|COMMAND|EVENT): &'static str\s*=", rust))
+    write(source, dest, namespace, "\n".join(body))
 
 
 def dap_records(root):
@@ -65,11 +72,12 @@ def dap_records(root):
         assert ty in scalar or ty in records, ty
         return scalar.get(ty, ty), optional, many
 
-    body = ["import dap_types.lib;", "", "enum Tag {", "    Unknown,"]
+    body = ["import dap_types.lib;", "", "enum Tag {"]
     body.extend(f"    {t}," for t in tags + list(records))
     body.extend(["}", "", "enum Presence { Required, Optional, Nullable }",
-                 "struct Field { key: const u8[:], tag: Tag, presence: Presence, many: bool }",
-                 "let EMPTY: Field[0] = [];", ""])
+                 "struct Field { key: const u8[:], tag: Tag, presence: Presence = Presence.Required, many: bool = false }",
+                 "struct Record { tag: Tag, name: const u8[:], fields: const Field[:] }", "", "let EMPTY: Field[0] = [];"])
+    table = []
     for name, block in records.items():
         fields = []
         attributes = []
@@ -99,31 +107,27 @@ def dap_records(root):
                 else:
                     raise ValueError(f"Unknown serde attribute on {name}.{key} {attr}")
             attributes.clear()
-            fields.append(f'    Field {{ "{key}", Tag.{tag}, Presence.{presence}, {str(many).lower()} }},')
+            rest = f"Presence.{presence}, true" if many else f"Presence.{presence}, .." if optional else ".."
+            fields.append(f'Field {{ "{key}", Tag.{tag}, {rest} }}')
         assert not attributes
-        body.extend([f"let FIELDS_{name}: Field[{len(fields)}] = [", *fields, "];", ""])
-
-    body.extend(["fn fields(tag: Tag) -> const Field[:],bool {", "    match tag {"])
-    for name in records:
-        body.append(f"        {name} => {{ return FIELDS_{name}[..],true; }},")
-    body.extend(["        _ => { return EMPTY[..],false; },", "    }", "}", ""])
-    body.extend(["fn record_name(tag: Tag) -> const u8[:] {", "    match tag {"])
-    for name in records:
-        body.append(f'        {name} => {{ return "{name}"; }},')
-    body.extend(['        _ => { return ""; },', "    }", "}", ""])
-    body.append("fn lookup(name: const u8[:]) -> Tag {")
-    for name in [*tags, *records]:
-        body.append(f'    if name == "{name}" {{ return Tag.{name}; }}')
-    body.extend(["    Tag.Unknown", "}", ""])
-    for impl, kind, fn in [("Event", "Body", "event_type"), ("Request", "Arguments", "argument_type"),
-                           ("Request", "Result", "response_type")]:
-        body.append(f"fn {fn}(method: const u8[:]) -> Tag,bool {{")
+        if not fields:
+            table.append(f'    Record {{ Tag.{name}, "{name}", EMPTY }},')
+            continue
+        constant = re.sub(r"(?<=[a-z])(?=[A-Z])", "_", name).upper()
+        table.append(f'    Record {{ Tag.{name}, "{name}", {constant} }},')
+        line = f"let {constant} = [{', '.join(fields)}];"
+        body.extend([line] if len(line) <= 120 else [f"let {constant} = [", *(f"    {field}," for field in fields), "];"])
+    body.extend(["", "let RECORDS = [", *table])
+    body.extend(["];", ""])
+    for enum, impl, kind, fn in [("Event", "Event", "Body", "body_type"), ("Command", "Request", "Arguments", "argument_type"),
+                                 ("Command", "Request", "Result", "response_type")]:
+        body.extend(["// Also whether it may be absent.", f"fn {fn}(value: dap_types::{enum}) -> Tag, bool {{", "    match value {"])
         for method, block in re.findall(rf"impl {impl} for (\w+) \{{([^{{}}]*)\}}", rust):
             ty = re.search(rf"type {kind} = (.*?);", block)[1]
             tag, optional, many = wire_type(ty)
             assert not many
-            body.append(f"    if method == dap_types::{method} {{ return Tag.{tag},{str(optional).lower()}; }}")
-        body.extend(["    return Tag.Unknown,false;", "}", ""])
+            body.append(f"        {method} => {{ return Tag.{tag}, {str(optional).lower()}; }},")
+        body.extend(["    }", "}", ""])
     write(source, "dap_types/records.goose", "dap_wire", "\n".join(body))
 
 
@@ -136,72 +140,77 @@ def registry(root):
         '    config: const u8[:] = "null", timeout: i64 = 20,',
         "}",
         "",
-        "fn server(name: const u8[:]) -> Server {",
+        "let SERVERS = [",
     ]
     for name, cfg in defs.items():
-        fields = ["name: name", f'program: {goose(cfg["command"])}']
+        fields = ["name: " + goose(name), f'program: {goose(cfg["command"])}']
         if cfg.get("args"):
             fields.append("args: " + goose("".join(arg + "\0" for arg in cfg["args"])))
         if "config" in cfg:
             fields.append("config: " + goose(compact(cfg["config"])))
         if "timeout" in cfg:
             fields.append("timeout: " + str(cfg["timeout"]))
-        body.append("    if name == " + goose(name) + " { return Server { "
-                    + ", ".join(fields) + ", .. }; }")
+        body.append("    Server { " + ", ".join(fields) + ", .. },")
     body.extend([
-        '    Server { name: name, program: "", .. }',
-        "}",
+        "];",
         "",
+        "// The identifier for servers can differ from the name.",
         "struct Language {",
-        "    id: const u8[:],",
+        '    name: const u8[:], id: const u8[:] = "",',
         '    servers: const u8[:] = "", roots: const u8[:] = "",',
         '    tab_width: i64 = 4, spaces: bool = true, word_trigger: i64 = 0,',
         '    save_actions: const u8[:] = "", persistent_diagnostics: const u8[:] = "",',
         "}",
         "",
-        "fn language(name: const u8[:]) -> Language {",
+        "let LANGUAGES = [",
     ])
     filters = [
         "",
-        "fn feature_filters(lang: const u8[:], server: const u8[:]) -> const u8[:], const u8[:] {",
+        "struct Filter { language: const u8[:], server: const u8[:], only: const u8[:], excluded: const u8[:] }",
+        "",
+        "let FILTERS = [",
     ]
     debug = [
         "struct Adapter {",
-        '    name: const u8[:] = "", program: const u8[:] = "", args: const u8[:] = "",',
+        '    language: const u8[:] = "", name: const u8[:] = "", program: const u8[:] = "", args: const u8[:] = "",',
         '    port_arg: const u8[:] = "", templates: const u8[:] = "[]",',
-        '    transport: const u8[:] = "stdio", absolute_paths: bool = false,',
+        '    tcp: bool = false, absolute_paths: bool = false,',
         "}",
         "",
-        "fn adapter(name: const u8[:]) -> Adapter {",
+        "let ADAPTERS = [",
     ]
     for lang in db["language"]:
         name = goose(lang["name"])
         if "debugger" in lang:
             spec = lang["debugger"]
-            args = "".join(arg + "\0" for arg in spec.get("args", []))
+            fields = ["language: " + name, "name: " + goose(spec["name"]), "program: " + goose(spec.get("command", ""))]
+            if spec.get("args"):
+                fields.append("args: " + goose("".join(arg + "\0" for arg in spec["args"])))
+            if spec.get("port-arg"):
+                fields.append("port_arg: " + goose(spec["port-arg"]))
+            if spec["transport"] == "tcp":
+                fields.append("tcp: true")
+            if spec.get("quirks", {}).get("absolute_paths"):
+                fields.append("absolute_paths: true")
             debug.extend([
-                f"    if name == {name} " + "{",
-                "        return Adapter {",
-                f'            name: {goose(spec["name"])}, program: {goose(spec.get("command", ""))},',
-                f'            args: {goose(args)}, port_arg: {goose(spec.get("port-arg", ""))},',
-                f'            templates: {goose(compact(spec.get("templates", [])))},',
-                f'            transport: {goose(spec["transport"])},',
-                f'            absolute_paths: {goose(spec.get("quirks", {}).get("absolute_paths", False))},',
-                "        };",
-                "    }",
+                "    Adapter {",
+                "        " + ", ".join(fields) + ",",
+                f'        templates: {goose(compact(spec.get("templates", [])))}, ..',
+                "    },",
             ])
         for entry in lang.get("language-servers", []):
             if isinstance(entry, dict):
                 only = goose("\0".join(entry.get("only-features", [])))
                 excluded = goose("\0".join(entry.get("except-features", [])))
-                filters.append(f'    if lang == {name} && server == {goose(entry["name"])} '
-                               + "{ " + f"return {only}, {excluded};" + " }")
+                filters.append(f"    Filter {{ {name}, {goose(entry['name'])}, {only}, {excluded} }},")
         if not any(lang.get(key) for key in ("language-servers", "language-id", "roots", "indent", "word-completion",
                                             "code-actions-on-save", "persistent-diagnostic-sources")):
             continue
         servers = [entry["name"] if isinstance(entry, dict) else entry
                    for entry in lang.get("language-servers", [])]
-        fields = ["id: " + (goose(lang["language-id"]) if "language-id" in lang else "name")]
+        fields = ["name: " + name]
+        if "language-id" in lang:
+            fields.append("id: " + goose(lang["language-id"]))
         if servers:
             fields.append("servers: " + goose("\0".join(servers)))
         roots = lang.get("roots", [])
@@ -219,10 +228,14 @@ def registry(root):
             fields.append(f'tab_width: {indent["tab-width"]}')
         if indent.get("unit") == "\t":
             fields.append("spaces: false")
-        body.append("    if name == " + name + " { return Language { " + ", ".join(fields) + ", .. }; }")
-    body.extend(["    Language { id: name, .. }", "}"])
-    body.extend(filters + ['    return "", "";', "}"])
-    debug.extend(["    Adapter {}", "}"])
+        body.append("    Language { " + ", ".join(fields) + ", .. },")
+    def lookup(function, table, key, result, default):
+        return ["", f"fn {function}({key}: const u8[:]) -> {result} {{",
+                f"    for item in {table} {{ if item.{key} == {key} {{ return item; }} }}", f"    {default}", "}"]
+
+    body.extend(["];", *filters, "];", *lookup("server", "SERVERS", "name", "Server", 'Server { name: name, program: "", .. }'),
+                 *lookup("language", "LANGUAGES", "name", "Language", "Language { name: name, .. }")])
+    debug.extend(["];", *lookup("adapter", "ADAPTERS", "language", "Adapter", "Adapter { .. }")])
     write("languages.toml", "lsp/registry.goose", "lsp", "\n".join(body))
     write("languages.toml", "dap/registry.goose", "dap", "\n".join(debug))
 
@@ -247,10 +260,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkout", type=Path)
     root = parser.parse_args().checkout
-    for module in ["request", "notification"]:
-        wire_names(root, f"helix-lsp-types/src/{module}.rs",
-                   f"lsp_types/{module}.goose", f"lsp_{module}")
-    wire_names(root, "helix-dap-types/src/lib.rs", "dap_types/lib.goose", "dap_types")
+    wire_names(root, "helix-lsp-types/src/request.rs", "lsp_types/request.goose", "lsp", Method="Request")
+    wire_names(root, "helix-lsp-types/src/notification.rs", "lsp_types/notification.goose", "lsp", Notification="Notification")
+    wire_names(root, "helix-dap-types/src/lib.rs", "dap_types/lib.goose", "dap_types", Command="Request", Event="Event")
     dap_records(root)
     source = "helix-lsp-types/src/error_codes.rs"
     rust = (root / source).read_text()

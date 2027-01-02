@@ -4,7 +4,6 @@ namespace dap;
 
 import dap.client;
 
-namespace msg = dap_types;
 
 fn source_path(source: i64) -> const u8[:] {
     return field(points.data, points.sources[source].path);
@@ -95,9 +94,9 @@ fn breakpoint_params(source: i64, params: u8[>..]&) {
 fn send_breakpoints(source: i64) {
     var params: u8[>..] = [];
     breakpoint_params(source, params);
-    let meta = rpc::Request { context: source, generation: source_sync(source).generation, .. };
+    let meta = rpc::Request { subject: source, generation: source_sync(source).generation, .. };
     source_sync(source).queued = false;
-    if request(wire(), msg::SetBreakpoints, params, meta) > 0 {
+    if request(wire(), dap_types::Command.SetBreakpoints, params, meta) > 0 {
         source_sync(source).requested_revision = points.sources[source].revision;
         source_sync(source).pending = true;
         if session().stage == Stage.Configuring { session().pending_configuration++; }
@@ -115,7 +114,7 @@ fn set_breakpoints(source: i64, prefix: const u8[:] = "Failed to set breakpoints
 fn configured() {
     if session().stage != Stage.Configuring || session().pending_configuration > 0 { return; }
     session().stage = Stage.Running;
-    if session().can_configure { let _ = request(wire(), msg::ConfigurationDone, "{}"); }
+    if session().can_configure { let _ = request(wire(), dap_types::Command.ConfigurationDone, "{}"); }
     else { session().configured_notice = true; }
 }
 
@@ -158,7 +157,7 @@ fn apply_breakpoint(index: i64, body: json::WireNode?, changed: bool = false) ->
 }
 
 fn receive_breakpoints(meta: rpc::Request, body: json::WireNode?, error: const u8[:] = "") {
-    let source = meta.context;
+    let source = meta.subject;
     if source < 0 || source >= points.sources.len || !source_sync(source).pending { return; }
     source_sync(source).pending = false;
     if session().pending_configuration > 0 { session().pending_configuration--; }

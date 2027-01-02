@@ -125,7 +125,7 @@ fn debugger(t: const toml::Tree&, name: const u8[:], out: u8[>..]&) {
     out.append("{\"name\":");
     json::format_string(out, c.name);
     out.append(",\"transport\":");
-    json::format_string(out, c.transport);
+    json::format_string(out, if c.unsupported { c.transport[..] } else if c.tcp { "tcp" } else { "stdio" });
     out.append(",\"command\":");
     json::format_string(out, c.program);
     out.append(",\"args\":");

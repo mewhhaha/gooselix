@@ -4,6 +4,11 @@ import os;
 import json;
 import dap_types.errors;
 
+fn lookup(name: const u8[:]) -> dap_wire::Tag {
+    for record in dap_wire::RECORDS { if record.name == name { return record.tag; } }
+    if name == "ThreadId" { dap_wire::Tag.ThreadId } else { dap_wire::Tag.ConnectionType }
+}
+
 fn fixture(line: const u8[:]) {
     let name, text, found = split_once(line, '\t');
     assert(found);
@@ -14,12 +19,18 @@ fn fixture(line: const u8[:]) {
     var out: u8[>..] = [];
     if name == "debug" { dap_wire::debug_value(out, root); print(out); return; }
     let kind, key, message = split_once(name, ':');
-    var tag = dap_wire::Tag.Unknown;
+    var tag = dap_wire::Tag.Json;
     var optional = false;
-    if !message { tag = dap_wire::lookup(name); }
-    else if kind == "event" { tag, optional = dap_wire::event_type(key); }
-    else if kind == "args" { tag, optional = dap_wire::argument_type(key); }
-    else if kind == "reply" { tag, optional = dap_wire::response_type(key); }
+    if !message { tag = lookup(name); }
+    else if kind == "event" {
+        let event, known = named(dap_types::EVENTS, key);
+        assert(known);
+        tag, optional = dap_wire::body_type(event);
+    } else {
+        let command, known = named(dap_types::COMMANDS, key);
+        assert(known);
+        tag, optional = if kind == "args" { dap_wire::argument_type(command) } else { dap_wire::response_type(command) };
+    }
     if err.len > 0 || !dap_wire::decode(tag, root, optional) {
         out.push('!');
         let _ = dap_wire::explain(tag, root, out, optional);

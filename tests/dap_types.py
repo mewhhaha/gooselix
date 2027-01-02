@@ -33,20 +33,24 @@ fn main() {
 def shapes():
     source = ROOT / "src/dap_types"
     data = (source / "records.goose").read_text()
-    constants = dict(re.findall(r'let (\w+): const u8\[:\] = "(.+)";', (source / "lib.goose").read_text()))
+    wire = {name: text for text, name in re.findall(r'\{ "(\w+)", ((?:Command|Event)\.\w+) \}', (source / "lib.goose").read_text())}
+    fields = {"EMPTY": []}
+    for name, body in re.findall(r"^let (\w+) = \[(.*?)\];$", data.split("let RECORDS")[0], re.S | re.M):
+        fields[name] = [(key, tag, presence or "Required", many or "false") for key, tag, presence, many in
+                        re.findall(r'Field \{ "(\w+)", Tag\.(\w+), (?:Presence\.(\w+), )?(?:(\w+)|\.\.) \}', body)]
     records = {}
     types = {"ThreadId": "ThreadId", "ConnectionType": "ConnectionType"}
-    for kind, body in re.findall(r"let FIELDS_(\w+): Field\[\d+\] = \[(.*?)\];", data, re.S):
-        records[kind] = re.findall(r'Field \{ "(\w+)", Tag\.(\w+), Presence\.(\w+), (\w+) \}', body)
+    for kind, constant in re.findall(r'Record \{ Tag\.(\w+), "\w+", (\w+) \}', data):
+        records[kind] = fields[constant]
         prefix = ("events::" if kind.endswith("Body") else "requests::"
                   if kind.endswith(("Arguments", "Response")) else "")
         types[kind] = prefix + kind
     methods = {}
-    for fn, key, member in [("event", "event", "Body"), ("argument", "args", "Arguments"),
-                            ("response", "reply", "Result")]:
+    for fn, enum, key, member in [("body", "Event", "event", "Body"), ("argument", "Command", "args", "Arguments"),
+                                  ("response", "Command", "reply", "Result")]:
         section = data.split(f"fn {fn}_type(", 1)[1].split("\n}", 1)[0]
-        for name, tag in re.findall(r"if method == dap_types::(\w+) \{ return Tag\.(\w+)", section):
-            label = f"{key}:{constants[name]}"
+        for name, tag in re.findall(r"(\w+) => \{ return Tag\.(\w+)", section):
+            label = f"{key}:{wire[f'{enum}.{name}']}"
             methods[label] = tag
             qualified = f"events::{name} as events::Event" if key == "event" else f"requests::{name} as Request"
             types[label] = f"<{qualified}>::{member}"

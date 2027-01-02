@@ -10,17 +10,24 @@ let CHANNEL_CLOSED: const u8[:] = "channel closed";
 
 // serde decodes the envelope of every frame, and a mismatch ends the
 // transport like the end of the stream.
-fn valid_payload(root: json::WireNode?) -> bool {
+enum Payload { Event, Request, Response, Invalid }
+
+fn payload(root: json::WireNode?) -> Payload {
     let kind = rpc::string(root, "type");
-    if kind == "event" { let _, named = json::as_string(json::member(root, "event")); return named; }
-    if kind != "request" && kind != "response" { return false; }
-    let _, named = json::as_string(json::member(root, "command"));
-    let _, numbered = json::as_u64(json::member(root, if kind == "request" { "seq" } else { "request_seq" }));
-    if !named || !numbered { return false; }
-    if kind == "request" { return true; }
-    let _, answered = json::as_bool(json::member(root, "success"));
-    let text .= json::member(root, "message");
-    answered && (text == null || rpc::string_field(text))
+    if kind == "event" && rpc::string_field(json::member(root, "event"), true) { return Payload.Event; }
+    if kind == "request" && numbered(root, "seq") { return Payload.Request; }
+    if kind == "response" && numbered(root, "request_seq") && answered(root) { return Payload.Response; }
+    Payload.Invalid
+}
+
+fn numbered(root: json::WireNode?, key: const u8[:]) -> bool {
+    let _, number = json::as_u64(json::member(root, key));
+    number && rpc::string_field(json::member(root, "command"), true)
+}
+
+fn answered(root: json::WireNode?) -> bool {
+    let _, known = json::as_bool(json::member(root, "success"));
+    known && rpc::string_field(json::member(root, "message"))
 }
 
 // The fork shows the Debug form of the body, not the message beside it.
@@ -31,15 +38,17 @@ fn failure_text(body: json::WireNode?, out: u8[>..]&) {
     out.push(')');
 }
 
-fn request(t: rpc::Transport&, command: const u8[:], arguments: const u8[:],
+fn request(t: rpc::Transport&, command: dap_types::Command, arguments: const u8[:],
            meta: rpc::Request = rpc::Request {}) -> i64 {
     t.seq++;
     var body: u8[>..] = [];
     format(body, "{\"seq\":", t.seq, ",\"type\":\"request\",\"command\":");
-    json::format_string(body, command);
+    json::format_string(body, dap_types::wire_name(command));
     if arguments.len > 0 { format(body, ",\"arguments\":", arguments); }
     body.push('}');
-    if !rpc::register(t, command, body, meta) { return -1; }
+    var r = meta;
+    r.command = command;
+    if !rpc::register(t, body, r) { return -1; }
     t.seq
 }
 

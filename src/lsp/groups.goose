@@ -11,7 +11,6 @@ import lsp.hover;
 import lsp.action;
 import lsp.completion;
 
-namespace req = lsp_request;
 
 struct Answer {
     meta: rpc::Request, provider: i64, a: i64 = 0, b: i64 = 0,
@@ -35,15 +34,15 @@ var completion_window = CompletionWindow {};
 
 fn holding_paths() -> bool { completion_window.paths && !completion_window.published }
 
-fn start_completion_group(group: i64, cursor: i64, auto: bool, words: bool, paths: bool) {
+fn start_completion_group(group: i64, cursor: i64, purpose: rpc::Purpose, words: bool, paths: bool) {
     // The Rust JoinSet starts directory enumeration alongside the server
     // requests. Hold a fast path response for the same 100 ms as an LSP
     // reply, without touching a menu that still owns the previous snapshot.
     let prepare = paths && menu_count() == 0;
     if prepare { cache_paths(cursor, true, true); }
     completion_window = CompletionWindow {
-        meta: rpc::Request { method: req::Completion, generation: group, cursor: cursor,
-                             version: buffer.version, context: if auto { 1 } else { 0 }, .. },
+        meta: rpc::Request { method: lsp::Method.Completion, generation: group, cursor: cursor,
+                             version: buffer.version, purpose: purpose, .. },
         local_due: if words || (prepare && path_count > 0) { rpc::now() + 100 } else { -1 },
         paths: prepare, ..
     };
@@ -56,12 +55,12 @@ fn completion_timeout(limit: i64, now: i64) -> i64 {
     delay
 }
 
-fn multiple(method: const u8[:]) -> bool {
-    method == req::GotoDefinition || method == req::GotoDeclaration ||
-    method == req::GotoImplementation || method == req::GotoTypeDefinition ||
-    method == req::References || method == req::HoverRequest || method == req::Completion ||
-    method == req::CodeActionRequest || method == req::DocumentSymbolRequest ||
-    method == req::WorkspaceSymbolRequest
+fn multiple(method: lsp::Method) -> bool {
+    method == lsp::Method.GotoDefinition || method == lsp::Method.GotoDeclaration ||
+    method == lsp::Method.GotoImplementation || method == lsp::Method.GotoTypeDefinition ||
+    method == lsp::Method.References || method == lsp::Method.Hover || method == lsp::Method.Completion ||
+    method == lsp::Method.CodeAction || method == lsp::Method.DocumentSymbol ||
+    method == lsp::Method.WorkspaceSymbol
 }
 
 fn clear_groups() {
@@ -74,7 +73,7 @@ fn clear_groups() {
 }
 
 // Forget the answers to one method, or only those to one command.
-fn discard_answers(method: const u8[:], generation: i64 = 0) {
+fn discard_answers(method: lsp::Method, generation: i64 = 0) {
     var count = 0;
     var left = false;
     for i in answers.len {
@@ -92,21 +91,21 @@ fn discard_answers(method: const u8[:], generation: i64 = 0) {
     }
     answers.pop_n(answers.len - count);
     if left { return; }
-    if method == req::HoverRequest { waiting_hover.clear(); }
-    if method == req::CodeActionRequest {
+    if method == lsp::Method.Hover { waiting_hover.clear(); }
+    if method == lsp::Method.CodeAction {
         waiting_actions.entries.clear();
         waiting_actions.bytes.clear();
     }
 }
 
-fn discard_group(method: const u8[:], keep_window: bool = false) {
-    if method == req::Completion && !keep_window { completion_window = CompletionWindow {}; }
+fn discard_group(method: lsp::Method, keep_window: bool = false) {
+    if method == lsp::Method.Completion && !keep_window { completion_window = CompletionWindow {}; }
     discard_answers(method);
 }
 
 fn collect(c: Connection, meta: rpc::Request, value: json::WireNode?) {
     var item = Answer { meta: meta, provider: c.client.id, .. };
-    if meta.method == req::Completion {
+    if meta.method == lsp::Method.Completion {
         if rpc::nonnull(value) && !cache_response(item.queue, Response { c.client.id, value }, meta.cursor) {
             reset_queue(item.queue);
             item.queue.provider = 0;
@@ -115,7 +114,7 @@ fn collect(c: Connection, meta: rpc::Request, value: json::WireNode?) {
            (item.queue.items.len > 0 || item.queue.incomplete) {
             completion_window.deadline = rpc::now() + 100;
         }
-    } else if meta.method == req::HoverRequest {
+    } else if meta.method == lsp::Method.Hover {
         var body: u8[>..] = [];
         let found = lsp::hover_result(value) && rpc::nonnull(value);
         if found { lsp::hover(value, body); }
@@ -125,7 +124,7 @@ fn collect(c: Connection, meta: rpc::Request, value: json::WireNode?) {
             waiting_hover.append(body);
             item.b = waiting_hover.len;
         } else { status("Hover documentation exceeds memory limit", event::Severity.Error); }
-    } else if meta.method == req::CodeActionRequest {
+    } else if meta.method == lsp::Method.CodeAction {
         item.a = waiting_actions.entries.len;
         append_actions(c, value, waiting_actions);
         item.b = waiting_actions.entries.len;
@@ -142,12 +141,12 @@ fn pending(group: i64) -> bool {
 
 fn display_group(r: rpc::Request) {
     if stale_request(r) { return; }
-    let symbols = r.method == req::DocumentSymbolRequest || r.method == req::WorkspaceSymbolRequest;
-    let workspace = r.method == req::WorkspaceSymbolRequest;
-    let actions = r.method == req::CodeActionRequest;
-    let docs = r.method == req::HoverRequest;
-    let completion = r.method == req::Completion;
-    if workspace && !current_symbols(r.context) { return; }
+    let symbols = r.method == lsp::Method.DocumentSymbol || r.method == lsp::Method.WorkspaceSymbol;
+    let workspace = r.method == lsp::Method.WorkspaceSymbol;
+    let actions = r.method == lsp::Method.CodeAction;
+    let docs = r.method == lsp::Method.Hover;
+    let completion = r.method == lsp::Method.Completion;
+    if workspace && !current_symbols(r) { return; }
     if docs || actions {
         // The Rust FuturesUnordered collector preserves arrival order for
         // hovers and equally ranked actions.
@@ -196,10 +195,10 @@ fn display_group(r: rpc::Request) {
             if filter_version != buffer.version || filter_cursor != r.cursor { filter_word(r.cursor); }
             render_completions(r.cursor, false);
             result.refresh_menu = true;
-        } else { show_completions(r.cursor, r.context == 1, completion_window.paths); }
+        } else { show_completions(r.cursor, r.purpose == rpc::Purpose.Automatic, completion_window.paths); }
         return;
     }
-    if symbols { begin_symbols(workspace, workspace && r.context != 0); }
+    if symbols { begin_symbols(workspace, r.purpose == rpc::Purpose.Query); }
     else { begin_menu(pick::Table.Locations, buffer.version); }
     for c in connections {
         for answer in answers {
@@ -233,7 +232,7 @@ fn resume_completions() -> bool {
     }
     completion_window.local_due = -1;
     completion_window.deadline = -1;
-    discard_group(req::Completion, more);
+    discard_group(lsp::Method.Completion, more);
     true
 }
 

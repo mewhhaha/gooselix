@@ -249,29 +249,28 @@ fn file_event(wire: rpc::Transport&, w: const Watchers&, file: const u8[:], typ:
     params.append("{\"changes\":[{\"uri\":");
     json::format_string(params, uri);
     format(params, ",\"type\":", typ, "}]}");
-    let _ = rpc::notification(wire, lsp_notification::DidChangeWatchedFiles, params);
+    let _ = rpc::notification(wire, Notification.DidChangeWatchedFiles, params);
 }
 
 // Match a file operation against static per-server interests advertised at
 // initialization. A post-rename callback matches the destination path.
-fn file_operation(wire: rpc::Transport&, capabilities: const u8[:], key: const u8[:], method: const u8[:],
+fn file_operation(wire: rpc::Transport&, capabilities: const u8[:], key: const u8[:], method: Notification,
                   target: const u8[:], origin: const u8[:], directory: bool) {
     var params: u8[>..] = [];
-    if operation_params(capabilities, key, target, origin, directory, params) {
+    if operation_params(capabilities, key, target, origin, target, directory, params) {
         let _ = rpc::notification(wire, method, params);
     }
 }
 
 fn operation_params(capabilities: const u8[:], key: const u8[:], target: const u8[:],
-                    origin: const u8[:], directory: bool, params: u8[>..]&) -> bool {
+                    origin: const u8[:], matched: const u8[:], directory: bool, params: u8[>..]&) -> bool {
     var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse(capabilities, parsed, decoded);
     if err.len > 0 { return false; }
     let workspace .= json::member(root, "workspace");
     let operations .= json::member(workspace, "fileOperations");
-    let match_path = if key == "willRename" { origin } else { target };
-    if !has_interest(json::member(operations, key), match_path, directory) { return false; }
+    if !has_interest(json::member(operations, key), matched, directory) { return false; }
     var uri: u8[>..] = [];
     params.append("{\"files\":[{");
     if origin.len > 0 {

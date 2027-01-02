@@ -127,7 +127,7 @@ fn covers(win: InlayWindow, first: i64, last: i64) -> bool {
 
 // Rust chooses the first configured server with inlayHintProvider, which
 // can differ for each document sharing a pair of processes.
-fn inlay_provider(index: i64) -> i64 { document_provider(index, lsp_request::InlayHintRequest) }
+fn inlay_provider(index: i64) -> i64 { document_provider(index, lsp::Method.InlayHint) }
 
 fn update_inlay(old: InlayWindow) -> InlayWindow {
     let index = old.document;
@@ -176,8 +176,8 @@ fn update_inlay(old: InlayWindow) -> InlayWindow {
     params.append("},\"range\":");
     lsp::write_range(params, lsp::range_to_lsp_range(snapshot, hx::range(a, b)));
     params.push('}');
-    let meta = rpc::Request { version: version, context: win.view + 1, .. };
-    win.pending = rpc::request(c.wire, lsp_request::InlayHintRequest, params, meta);
+    let meta = rpc::Request { version: version, subject: win.view, .. };
+    win.pending = rpc::request(c.wire, lsp::Method.InlayHint, params, meta);
     if win.pending > 0 { let _ = rpc::flush(c.wire); }
     win
 }

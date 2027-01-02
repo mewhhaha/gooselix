@@ -61,7 +61,7 @@ fn send_prepared_command() {
     for c in connections {
         if c.client.id != prepared_provider || c.wire.handle <= 0 { continue; }
         send_changes(c);
-        let _ = rpc::request(c.wire, lsp_request::ExecuteCommand, prepared_command);
+        let _ = rpc::request(c.wire, lsp::Method.ExecuteCommand, prepared_command);
         break;
     }
     prepared_provider = 0;

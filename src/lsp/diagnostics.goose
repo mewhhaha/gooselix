@@ -14,7 +14,7 @@ fn marks_reports(index: i64, client: const lsp::Client&) -> bool {
     for c in connections {
         let slot = pull_slot(index, c.client.id);
         if slot >= 0 && svc_pool::bytes(c.client.name) == svc_pool::bytes(client.name) &&
-           lsp::has_feature(providers(documents[index])[slot].features, "diagnostics") { return true; }
+           lsp::has_feature(providers(documents[index])[slot].features, lsp::Feature.Diagnostics) { return true; }
     }
     false
 }

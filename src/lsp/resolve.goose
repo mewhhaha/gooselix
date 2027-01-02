@@ -39,8 +39,8 @@ fn poll_resolution(now: i64) {
         var i = 0;
         while i < c.wire.pending.len {
             let r = rpc::pending(c.wire)[i];
-            if r.method != lsp_request::ResolveCompletionItem || r.context <= 0 { i++; continue; }
-            let old = r.context - 1;
+            if r.method != lsp::Method.ResolveCompletionItem || r.purpose != rpc::Purpose.Automatic { i++; continue; }
+            let old = r.subject;
             if old < menu_count() && menu_item(old).provider == c.client.id && menu_item(old).pending == r.id {
                 set_pending(old, 0);
             }
@@ -49,8 +49,8 @@ fn poll_resolution(now: i64) {
     }
     for c in connections {
         if c.client.id != item.provider || !c.client.initialized || !c.client.resolve_completion { continue; }
-        let meta = rpc::Request { cursor: item.index, version: buffer.version, context: index + 1, .. };
-        let request = rpc::request(c.wire, lsp_request::ResolveCompletionItem, completion_payload(item), meta);
+        let meta = rpc::Request { cursor: item.index, version: buffer.version, purpose: rpc::Purpose.Automatic, subject: index, .. };
+        let request = rpc::request(c.wire, lsp::Method.ResolveCompletionItem, completion_payload(item), meta);
         if request > 0 { set_pending(index, request); }
         else { mark_resolved(index); }
         return;
@@ -58,7 +58,7 @@ fn poll_resolution(now: i64) {
 }
 
 fn resolved_preview(c: Connection, r: rpc::Request, value: json::WireNode?) {
-    let index = r.context - 1;
+    let index = r.subject;
     if index < 0 || index >= menu_count() || menu.version != r.version { return; }
     let old = menu_item(index);
     if old.pending != r.id || old.provider != c.client.id { return; }

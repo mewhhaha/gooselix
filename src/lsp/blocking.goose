@@ -5,7 +5,6 @@ namespace svc;
 
 import platform.linux;
 import lsp.requests;
-namespace req = lsp_request;
 
 fn blocking_frame(c: Connection, seq: i64, bytes: const u8[:], postponed: u8[>..]&,
                   out: u8[>..]&) -> bool {
@@ -14,7 +13,7 @@ fn blocking_frame(c: Connection, seq: i64, bytes: const u8[:], postponed: u8[>..
     let root, err = json::parse(bytes, nodes, decoded);
     if err.len > 0 { return false; }
     let kind = rpc::classify(root);
-    let method = rpc::string(root, "method");
+    let name = rpc::string(root, "method");
     if kind == rpc::Kind.Success || kind == rpc::Kind.Failure {
         if rpc::integer(root, "id", -1) == seq {
             let _ = rpc::take_request(c.wire, seq);
@@ -22,11 +21,10 @@ fn blocking_frame(c: Connection, seq: i64, bytes: const u8[:], postponed: u8[>..
             return true;
         }
     } else if kind == rpc::Kind.Notification {
-        language_notification(c, method, json::member(root, "params"));
+        language_notification(c, name, json::member(root, "params"));
         return false;
-    } else if kind == rpc::Kind.Request && method != req::ShowMessageRequest && method != req::ShowDocument &&
-              method != req::ApplyWorkspaceEdit {
-        language_request(c, json::member(root, "id"), method, json::member(root, "params"));
+    } else if kind == rpc::Kind.Request && !waits_for_editor(name) {
+        language_request(c, json::member(root, "id"), name, json::member(root, "params"));
         return false;
     }
     if bytes.len + 32 > unix::document_limit() - postponed.len {
@@ -35,6 +33,12 @@ fn blocking_frame(c: Connection, seq: i64, bytes: const u8[:], postponed: u8[>..
     }
     rpc::frame(postponed, bytes);
     false
+}
+
+// The answer to these comes after the editor or the user has done something.
+fn waits_for_editor(name: const u8[:]) -> bool {
+    let method, _ = named(lsp::METHODS, name);
+    method == lsp::Method.ShowMessage || method == lsp::Method.ShowDocument || method == lsp::Method.ApplyWorkspaceEdit
 }
 
 fn wait_response(c: Connection, seq: i64, deadline: i64, response: u8[>..]&) -> bool {

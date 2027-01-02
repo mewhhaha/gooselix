@@ -7,7 +7,6 @@ import dap.transport;
 import dap_types.codec;
 import platform.linux;
 
-namespace msg = dap_types;
 
 struct ProgressState {
     bytes: svc_pool::Span = svc_pool::Span {},
@@ -50,10 +49,10 @@ fn progress_status(task: ProgressState, end: bool, e: ProgressEvent, out: u8[>..
     if !end && task.percentage >= 0 { format(out, " (", task.percentage, "%)"); }
 }
 
-fn update_progress(tasks: svc_pool::Span&, name: const u8[:], body: json::WireNode?,
+fn update_progress(tasks: svc_pool::Span&, event: dap_types::Event, body: json::WireNode?,
                    out: u8[>..]&, limit: i64) {
-    let start = name == msg::ProgressStart;
-    let end = name == msg::ProgressEnd;
+    let start = event == dap_types::Event.ProgressStart;
+    let end = event == dap_types::Event.ProgressEnd;
     let message, present = json::as_string(json::member(body, "message"));
     let e = ProgressEvent {
         id: rpc::string(body, "progressId"), title: rpc::string(body, "title"),

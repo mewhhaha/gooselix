@@ -26,13 +26,13 @@ fn required_text(record: json::WireNode?, key: const u8[:]) -> bool {
     rpc::string_field(json::member(record, key), true)
 }
 
-fn listing(method: const u8[:], first: json::WireNode?) -> Listing {
-    let symbols = method == lsp_request::DocumentSymbolRequest;
-    if symbols || method == lsp_request::WorkspaceSymbolRequest {
+fn listing(method: Method, first: json::WireNode?) -> Listing {
+    let symbols = method == Method.DocumentSymbol;
+    if symbols || method == Method.WorkspaceSymbol {
         return if symbols && !rpc::nonnull(json::member(first, "location")) { Listing.Outline }
                else { Listing.Symbols };
     }
-    if method != lsp_request::References && json::member(first, "targetUri") != null { Listing.Links }
+    if method != Method.References && json::member(first, "targetUri") != null { Listing.Links }
     else { Listing.Locations }
 }
 
@@ -114,20 +114,20 @@ fn color_value(value: json::WireNode?) -> bool {
 }
 
 // One entry of the document highlight, inlay hint, color or link response.
-fn annotation(method: const u8[:], item: json::WireNode?) -> bool {
-    if method == lsp_request::InlayHintRequest {
+fn annotation(method: Method, item: json::WireNode?) -> bool {
+    if method == Method.InlayHint {
         return show_position(json::member(item, "position")) && hint_label(json::member(item, "label")) &&
                rpc::bool_field(json::member(item, "paddingLeft")) &&
                rpc::bool_field(json::member(item, "paddingRight"));
     }
     if !range_field(item, "range") { return false; }
-    if method == lsp_request::DocumentColor { return color_value(json::member(item, "color")); }
-    method != lsp_request::DocumentLinkRequest || (optional_text(item, "target") && optional_text(item, "tooltip"))
+    if method == Method.DocumentColor { return color_value(json::member(item, "color")); }
+    method != Method.DocumentLink || (optional_text(item, "target") && optional_text(item, "tooltip"))
 }
 
-fn annotations_result(method: const u8[:], value: json::WireNode?) -> bool {
+fn annotations_result(method: Method, value: json::WireNode?) -> bool {
     // Only the color response is a plain list. The others may be null.
-    if !rpc::nonnull(value) && method != lsp_request::DocumentColor { return true; }
+    if !rpc::nonnull(value) && method != Method.DocumentColor { return true; }
     if !rpc::array(value) { return false; }
     var item .= rpc::first(value);
     while item {
