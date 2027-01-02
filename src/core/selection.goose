@@ -221,12 +221,3 @@ fn selected_line(text: const u8[:], ranges: const Range[:], it: SelectedLines&) 
     }
     -1
 }
-
-fn selected_line_starts(text: const u8[:], ranges: const Range[:], starts: i64[>..]&) {
-    var it = SelectedLines {};
-    loop {
-        let start = selected_line(text, ranges, it);
-        if start < 0 { break; }
-        starts.push(start);
-    }
-}

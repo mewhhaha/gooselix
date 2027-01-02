@@ -55,7 +55,7 @@ fn regional_indicator(text: const u8[:], pos: i64) -> bool {
 // number of RIs. A random position must scan back to the start.
 fn odd_ri_before(text: const u8[:], pos: i64, origin: i64 = 0) -> bool {
     var p = pos;
-    while p >= origin+4 && regional_indicator(text,p-4) { p -= 4; }
+    while p >= origin+4 && regional_indicator(text, p-4) { p -= 4; }
     ((pos-p) & 4) != 0
 }
 
@@ -106,7 +106,7 @@ fn next_grapheme(text: const u8[:], pos: i64, aligned: bool = false, extended: b
     }
     var p = next_char(text, floor_char(text, pos));
     let origin = if aligned { pos } else { 0 };
-    while p < text.len && !is_grapheme_boundary(text,p,origin,extended) { p = next_char(text, p); }
+    while p < text.len && !is_grapheme_boundary(text, p, origin, extended) { p = next_char(text, p); }
     p
 }
 
@@ -121,9 +121,9 @@ fn prev_grapheme(text: const u8[:], pos: i64, aligned: bool = false, extended: b
         }
     }
     var p = prev_char(text, pos);
-    let origin = if aligned && pos >= 8 && regional_indicator(text,pos) &&
-                    regional_indicator(text,pos-4) { pos-8 } else { 0 };
-    while p > 0 && !is_grapheme_boundary(text,p,origin,extended) { p = prev_char(text, p); }
+    let origin = if aligned && pos >= 8 && regional_indicator(text, pos) &&
+                    regional_indicator(text, pos-4) { pos-8 } else { 0 };
+    while p > 0 && !is_grapheme_boundary(text, p, origin, extended) { p = prev_char(text, p); }
     p
 }
 
@@ -160,56 +160,56 @@ struct GraphemeBoundaryCursor {
 // thousands of times. Every RI occupies four bytes. Remember the first
 // and last verified RI starts so GB12/GB13 need no repeated lookbehind.
 fn batch_floor(text: const u8[:], state: GraphemeBoundaryCursor&, pos: i64) -> i64 {
-    let at = floor_char(text,pos);
-    if !regional_indicator(text,at) || !regional_indicator(text,at-4) {
-        return floor_grapheme(text,at);
+    let at = floor_char(text, pos);
+    if !regional_indicator(text, at) || !regional_indicator(text, at-4) {
+        return floor_grapheme(text, at);
     }
     if at < state.ri_first || at > state.ri_last {
         var first = at-4;
-        while first != state.ri_last && regional_indicator(text,first-4) { first -= 4; }
+        while first != state.ri_last && regional_indicator(text, first-4) { first -= 4; }
         if first != state.ri_last { state.ri_first = first; }
         state.ri_last = at;
     }
     let start = at-((at-state.ri_first)&4);
     // GB9b can attach Prepend scalars to the first pair only.
-    if start == state.ri_first { return floor_grapheme(text,start); }
+    if start == state.ri_first { return floor_grapheme(text, start); }
     start
 }
 
 fn boundary_bounds(text: const u8[:], state: GraphemeBoundaryCursor&, pos: i64) -> i64, i64 {
-    let p = clamp(pos,0,text.len);
-    if p == state.current || p == state.previous { return p,p; }
+    let p = clamp(pos, 0, text.len);
+    if p == state.current || p == state.previous { return p, p; }
     if p == 0 || p == text.len || (text[p] < 128 && text[p-1] < 128 &&
        (text[p-1] != '\r' || text[p] != '\n')) {
         state.current = p;
         state.previous = p;
     } else if p < state.previous || p > state.current + 256 {
-        state.current = batch_floor(text,state,p);
+        state.current = batch_floor(text, state, p);
         state.previous = state.current;
     }
     while state.current < p {
         state.previous = state.current;
-        state.current = next_grapheme(text,state.previous,true);
+        state.current = next_grapheme(text, state.previous, true);
     }
-    if p == state.current || p == state.previous { return p,p; }
-    return state.previous,state.current;
+    if p == state.current || p == state.previous { return p, p; }
+    return state.previous, state.current;
 }
 
 fn boundary_previous(text: const u8[:], state: GraphemeBoundaryCursor&, pos: i64) -> i64 {
-    let start,_ = boundary_bounds(text,state,pos);
+    let start, _ = boundary_bounds(text, state, pos);
     if start < pos || start <= 0 { return start; }
     if state.previous < start { return state.previous; }
     state.current = start;
-    state.previous = prev_grapheme(text,start,true);
+    state.previous = prev_grapheme(text, start, true);
     state.previous
 }
 
 fn boundary_next(text: const u8[:], state: GraphemeBoundaryCursor&, pos: i64) -> i64 {
-    let _,end = boundary_bounds(text,state,pos);
+    let _, end = boundary_bounds(text, state, pos);
     if end > pos { return end; }
     if state.current == pos && pos < text.len {
         state.previous = pos;
-        state.current = next_grapheme(text,pos,true);
+        state.current = next_grapheme(text, pos, true);
     }
     state.current
 }
@@ -227,7 +227,7 @@ struct DisplayCell {
 inline fn single_scalar_after(text: const u8[:], next: i64, attr: i64) -> bool {
     if (attr&15) != ucd::GCB_OTHER { return false; }
     if next == text.len || text[next] < 128 { return true; }
-    let right = unicode_attrs(char_at(text,next));
+    let right = unicode_attrs(char_at(text, next));
     (right&15) == ucd::GCB_OTHER && ((right>>4)&3) != ucd::INCB_CONSONANT
 }
 
@@ -239,15 +239,15 @@ inline fn display_cell(text: const u8[:], pos: i64, column: i64, tab_width: i64,
         let width = if first == '\t' { tab_width_at(column, tab_width) } else { 1 };
         return DisplayCell { after, width, char_is_word(first) };
     }
-    let ch,next = decode_char(text,pos);
+    let ch, next = decode_char(text, pos);
     let attr = unicode_attrs(ch);
-    if (first&192) != 128 && single_scalar_after(text,next,attr) {
+    if (first&192) != 128 && single_scalar_after(text, next, attr) {
         let category = (attr>>16)&31;
         let word = ch == '_' || (attr&128) != 0 || (category >= 9 && category <= 11);
-        return DisplayCell { next, max(1,(attr>>13)&3), word };
+        return DisplayCell { next, max(1, (attr>>13)&3), word };
     }
-    let after = next_grapheme(text,pos,aligned);
-    DisplayCell { after, grapheme_width(text,pos,column,tab_width,after), char_is_word(ch) }
+    let after = next_grapheme(text, pos, aligned);
+    DisplayCell { after, grapheme_width(text, pos, column, tab_width, after), char_is_word(ch) }
 }
 
 // Wrapping visits every scalar of a long line. One byte per scalar of the
@@ -289,41 +289,41 @@ fn scalar_cell(ch: i64) -> i64 {
     if (attr&15) != ucd::GCB_OTHER || ((attr>>4)&3) == ucd::INCB_CONSONANT { return 0; }
     let category = (attr>>16)&31;
     let word = (attr&128) != 0 || (category >= 9 && category <= 11);
-    max(1,(attr>>13)&3) | (if word { CELL_WORD } else { 0 }) | CELL_ALONE
+    max(1, (attr>>13)&3) | (if word { CELL_WORD } else { 0 }) | CELL_ALONE
 }
 
 // The kind and length of a scalar. Malformed bytes have kind zero. The end
 // of the text never joins a cluster.
 inline fn cell_kind(text: const u8[:], pos: i64) -> i64, i64 {
-    if pos >= text.len { return CELL_ALONE,0; }
+    if pos >= text.len { return CELL_ALONE, 0; }
     let b: i64 = text[pos];
-    if b < 128 { return cell_kinds[b],1; }
-    if b < 0xE0 || b >= 0xF0 || pos+4 > text.len { return rare_cell_kind(text,pos); }
-    let word: i64 = binary::u32le(text,pos);
+    if b < 128 { return cell_kinds[b], 1; }
+    if b < 0xE0 || b >= 0xF0 || pos+4 > text.len { return rare_cell_kind(text, pos); }
+    let word: i64 = binary::u32le(text, pos);
     let ch = ((word&15) << 12) | ((word >> 2)&0xFC0) | ((word >> 16)&63);
-    if (word&0xC0C000) == 0x808000 && ch >= 0x800 { return known_cell(ch),3; }
-    return 0,1;
+    if (word&0xC0C000) == 0x808000 && ch >= 0x800 { return known_cell(ch), 3; }
+    return 0, 1;
 }
 
 fn rare_cell_kind(text: const u8[:], pos: i64) -> i64, i64 {
     if text[pos] == 0xF0 && pos+4 <= text.len {
-        let word: i64 = binary::u32le(text,pos);
+        let word: i64 = binary::u32le(text, pos);
         let ch = ((word << 4)&0x3F000) | ((word >> 10)&0xFC0) | (word >> 24)&63;
-        if (word&0xC0C0C000) == 0x80808000 && ch >= 65536 && ch < CELL_KINDS { return known_cell(ch),4; }
+        if (word&0xC0C0C000) == 0x80808000 && ch >= 65536 && ch < CELL_KINDS { return known_cell(ch), 4; }
     }
     if text[pos] >= 0xC2 && text[pos] < 0xE0 && pos+1 < text.len && (text[pos+1]&192) == 128 {
-        return known_cell(((text[pos] as i64)&31) << 6 | (text[pos+1] as i64)&63),2;
+        return known_cell(((text[pos] as i64)&31) << 6 | (text[pos+1] as i64)&63), 2;
     }
-    let ch,after = decode_char(text,pos);
-    if after == pos+1 { return 0,1; }
-    return if ch < CELL_KINDS { known_cell(ch) } else { scalar_cell(ch) },after-pos;
+    let ch, after = decode_char(text, pos);
+    if after == pos+1 { return 0, 1; }
+    return if ch < CELL_KINDS { known_cell(ch) } else { scalar_cell(ch) }, after-pos;
 }
 
 fn grapheme_width(text: const u8[:], pos: i64, col: i64, tab_width: i64, after: i64 = -1) -> i64 {
     if pos < 0 || pos >= text.len { return 1; }
     if text[pos] == '\t' { return tab_width_at(col, tab_width); }
     if text[pos] < 128 { return 1; }
-    let end = if after > pos && after <= text.len { after } else { next_grapheme(text,pos) };
+    let end = if after > pos && after <= text.len { after } else { next_grapheme(text, pos) };
     max(1, unicode_span_width(text, pos, end))
 }
 

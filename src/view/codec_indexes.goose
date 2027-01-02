@@ -3,7 +3,7 @@
 namespace encoding;
 
 // The ranges of each encoding in whatwg.bin.
-struct CodecIndex { forward:i64, size:i64, reverse:i64, count:i64, width:i64 }
+struct CodecIndex { forward: i64, size: i64, reverse: i64, count: i64, width: i64 }
 
 const BIG5 = 0;
 const EUC_KR = 1;
@@ -13,13 +13,13 @@ const JIS0212 = 4;
 const SHIFT_JIS = 5;
 const ISO_2022_JP = 6;
 let CODECS: CodecIndex[7] = [
-    CodecIndex { forward:0, size:19782, reverse:59346, count:14653, width:3 },
-    CodecIndex { forward:132611, size:23940, reverse:180491, count:17048, width:2 },
-    CodecIndex { forward:248683, size:23940, reverse:296563, count:23957, width:2 },
-    CodecIndex { forward:392391, size:8836, reverse:410063, count:7326, width:2 },
-    CodecIndex { forward:439367, size:8836, reverse:457039, count:0, width:2 },
-    CodecIndex { forward:457039, size:11280, reverse:479599, count:7326, width:2 },
-    CodecIndex { forward:392391, size:8836, reverse:508903, count:7389, width:2 },
+    CodecIndex { forward: 0, size: 19782, reverse: 59346, count: 14653, width: 3 },
+    CodecIndex { forward: 132611, size: 23940, reverse: 180491, count: 17048, width: 2 },
+    CodecIndex { forward: 248683, size: 23940, reverse: 296563, count: 23957, width: 2 },
+    CodecIndex { forward: 392391, size: 8836, reverse: 410063, count: 7326, width: 2 },
+    CodecIndex { forward: 439367, size: 8836, reverse: 457039, count: 0, width: 2 },
+    CodecIndex { forward: 457039, size: 11280, reverse: 479599, count: 7326, width: 2 },
+    CodecIndex { forward: 392391, size: 8836, reverse: 508903, count: 7389, width: 2 },
 ];
 
 let GB18030_RANGE_POINTERS: u16[206] = [

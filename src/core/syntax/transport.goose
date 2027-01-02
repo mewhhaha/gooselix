@@ -2,6 +2,7 @@
 // child receives only text and query byte strings, and returns serialized
 // syntax data. Plain editing needs none.
 namespace ts;
+import binary;
 import os;
 import core.syntax;
 import core.line_ending;
@@ -362,7 +363,7 @@ struct Read {
 
 fn number(r: Read&) -> i64 {
     if r.at + 4 > reply.len { r.failed = true; return 0; }
-    let n = path::number(reply, r.at, 4);
+    let n: i64 = binary::u32le(reply, r.at);
     r.at += 4;
     n
 }
@@ -386,12 +387,12 @@ fn collect(p: Parser&) -> Arrival {
         pieces.push(Piece { handle: p.handle, start: start, end: start+n });
         if p.asked.size == 0 {
             if n < 8 { return Arrival.Broken; }
-            p.asked.size = 8+path::number(arrived, start+4, 4);
+            p.asked.size = 8+(binary::u32le(arrived, start+4) as i64);
         }
         p.asked.got += n;
         if p.asked.size > limit || p.asked.got > p.asked.size { return Arrival.Broken; }
         if p.asked.got < p.asked.size { continue; }
-        let status = path::number(arrived, first_piece(p.handle), 4);
+        let status: i64 = binary::u32le(arrived, first_piece(p.handle));
         if status < tsworker::EARLY { return Arrival.Complete; }
         if status-tsworker::EARLY >= KINDS.len { return Arrival.Broken; }
         keep_early(p, KINDS[status-tsworker::EARLY]);
@@ -436,7 +437,7 @@ fn finish(p: Parser&, arrival: Arrival) -> bool {
     }
     frame.wasted_ns = 0;
     assemble(p.handle);
-    let status = path::number(reply, 0, 4);
+    let status: i64 = binary::u32le(reply, 0);
     if status == tsworker::OK {
         let known = (p.loaded & flag) != 0;
         p.loaded |= flag;

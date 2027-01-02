@@ -45,8 +45,8 @@ let NESTED_EDITS: i64 = 32;
 fn push_edit(provider: i64, edit: const u8[:]) {
     let start = edit_stack.bytes.len;
     edit_stack.bytes.append(edit);
-    edit_stack.frames.push(EditFrame { provider:provider, start:start, end:edit_stack.bytes.len,
-                                       servers:edit_stack.servers.len, .. });
+    edit_stack.frames.push(EditFrame { provider: provider, start: start, end: edit_stack.bytes.len,
+                                       servers: edit_stack.servers.len, .. });
 }
 
 fn pop_edit() {
@@ -163,7 +163,7 @@ fn apply_text_edits(e: Editor&, encoding: lsp::OffsetEncoding, edits: const lsp:
     var changes: diff::Change[>..] = [];
     var text: u8[>..] = [];
     lsp::index_document(active_text(e), starts);
-    lsp::generate_transaction_from_edits(lsp::Document { text:active_text(e), starts:starts, encoding:encoding },
+    lsp::generate_transaction_from_edits(lsp::Document { text: active_text(e), starts: starts, encoding: encoding },
                                          edits, changes, text);
     if changes.len == 0 { return true; }
     var t = hx::Transaction {};
@@ -178,7 +178,7 @@ fn begin_operation(e: Editor&, change: json::WireNode?, error: u8[>..]&) -> bool
     let options .= json::member(change, "options");
     var target: u8[>..] = [];
     var origin: u8[>..] = [];
-    var next = PendingOperation { overwrite:rpc::boolean(options, "overwrite"), .. };
+    var next = PendingOperation { overwrite: rpc::boolean(options, "overwrite"), .. };
     if kind == "rename" {
         next.op = svc::FileOperation.Rename;
         if !resource_path(rpc::string(change, "oldUri"), origin, error) ||
@@ -262,7 +262,7 @@ fn failed_status(error: u8[>..]&, status: i64) -> bool {
 fn existing_target(next: PendingOperation, file: const u8[:], error: u8[>..]&) -> i64 {
     if next.overwrite { return -1; }
     let _, status = path::metadata_result(file, false);
-    if status == -2 { return -1; }
+    if status == unix::ENOENT { return -1; }
     if status < 0 { path::os_error(error, status); return 0; }
     if next.ignore { return 1; }
     format(error, if next.op == svc::FileOperation.Create { "cannot create existing file " }
@@ -276,7 +276,7 @@ fn create_file(e: Editor&, next: PendingOperation, file: const u8[:], error: u8[
     let existed = next.overwrite && path::metadata(file).exists;
     let status = disk::create_empty(file, next.overwrite);
     // Another process created the file after the check for it.
-    if status == -17 && next.ignore { return true; }
+    if status == unix::EEXIST && next.ignore { return true; }
     if status < 0 { return failed_status(error, status); }
     if e.service_active { svc::did_create(file, false, existed); }
     true
@@ -309,7 +309,7 @@ fn move_path(e: Editor&, next: PendingOperation, old: const u8[:], new: const u8
     let on_disk = path::metadata(old, false).exists;
     if on_disk {
         let status = if next.overwrite { unix::hx_replace(old, new) } else { unix::hx_rename_new(old, new) };
-        if status == -17 && next.ignore { return true; }
+        if status == unix::EEXIST && next.ignore { return true; }
         if status < 0 { return failed_status(error, status); }
         hxlog::record(hxlog::INFO, "helix_view::editor", "Moved file to ", new);
     }
@@ -330,7 +330,7 @@ fn move_path(e: Editor&, next: PendingOperation, old: const u8[:], new: const u8
 // helix-term/src/commands/typed.rs::move_buffer_impl.
 fn move_document(e: Editor&, old: const u8[:], new: const u8[:], error: u8[>..]&) -> bool {
     push_edit(0, "");
-    let ok = start_operation(e, PendingOperation { op:svc::FileOperation.Rename, overwrite:true, .. }, new, old, error);
+    let ok = start_operation(e, PendingOperation { op: svc::FileOperation.Rename, overwrite: true, .. }, new, old, error);
     if !ok || !edit_stack.frames[0].waiting { pop_edit(); return ok; }
     run_edits(e, error) < 0
 }

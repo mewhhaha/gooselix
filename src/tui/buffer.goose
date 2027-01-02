@@ -106,7 +106,7 @@ fn cache_highlights(cache: HighlightCache&, revision: i64, language: i64,
                     left: i64 = -1, width: i64 = -1) {
     if revision < 0 || (left < 0 && past-first > 4194304) || values.len > 58254 { return; }
     var slot = 0;
-    for &entry,i in cache.entries {
+    for &entry, i in cache.entries {
         if entry.used < cache.entries[slot].used { slot = i; }
     }
     let old = cache.entries[slot];
@@ -129,13 +129,14 @@ fn cache_highlights(cache: HighlightCache&, revision: i64, language: i64,
 struct LexicalCheckpoint { byte: i64, state: LexicalState }
 
 struct ColorSample { start: i64, end: i64, r: f64, g: f64, b: f64, a: f64, order: i64 }
-// An overlay follows all ordinary inlays at the same byte, replacing
-// one source grapheme instead of moving it to the right.
-const JUMP_LABEL = 3;
+
+// A jump label follows all other inlays at the same byte, replacing one
+// source grapheme instead of moving it to the right.
+enum InlayKind { Other, Type, Parameter, Padding, JumpLabel }
 
 struct Inlay {
     pos: i64, start: i64, end: i64, columns: i64 = 0, color: i64 = INHERIT,
-    kind: i64 = 0, // LSP InlayHintKind, 0 for other hints, -1 padding or JUMP_LABEL.
+    kind: InlayKind = InlayKind.Other,
     word: bool = false, tab: bool = false, newline: bool = false, whitespace: bool = false,
 }
 
@@ -298,8 +299,7 @@ root struct Frame {
     preview_revision: i64 = -1,
     preview_lines: LineCache = LineCache {},
     preview_source: u8[>..] = [],
-    // Cache one visible documentation page between frames. Narrowing or
-    // widening the terminal only invalidates its wrapped row boundaries.
+    // The documentation page that layout_markdown() made last.
     popup_source: u8[>..] = [],
     popup_text: u8[>..] = [],
     popup_spans: Highlight[>..] = [],
@@ -308,7 +308,7 @@ root struct Frame {
     popup_values: bool = false,
     popup_width: i64 = -1,
     popup_measure: i64 = 0,
-    popup_measured_rows: i64 = 0,
+    popup_height: i64 = 0,
     signature: PreparedSignature = PreparedSignature {},
     signature_spans: Highlight[>..] = [],
     signature_rows: TextLine[>..] = [],
@@ -356,7 +356,7 @@ fn diagnostic(f: Frame&, line: i64, start: i64, end: i64, severity: i64,
     let split = f.labels.len;
     f.labels.append(code);
     f.diagnostics.push(Diagnostic {
-        line: line, start: start, end: max(end,start), severity: clamp(severity, 1, 4),
+        line: line, start: start, end: max(end, start), severity: clamp(severity, 1, 4),
         message_start: at, message_end: split,
         unnecessary: unnecessary, deprecated: deprecated, level_present: level_present,
         code_start: split, code_end: f.labels.len, in_gutter: in_gutter
@@ -389,17 +389,17 @@ fn highlight_style(f: Frame&, start: i64, end: i64, style: Style, layer: i64 = 0
 }
 
 fn highlight(f: Frame&, start: i64, end: i64, scope: const u8[:]) {
-    var index = scope_exact(f.theme,scope);
+    var index = scope_exact(f.theme, scope);
     var layer = 0;
     if scope == "markup.link.url" {
-        if index < 0 { index = scope_exact(f.theme,"markup.link"); }
+        if index < 0 { index = scope_exact(f.theme, "markup.link"); }
     } else if scope == "ui.highlight" {
         layer = DOCUMENT_HIGHLIGHT_ORDER;
-        if index < 0 { index = scope_exact(f.theme,"ui.selection"); }
-        if index < 0 { index = scope_exact(f.theme,"ui.cursor"); }
+        if index < 0 { index = scope_exact(f.theme, "ui.selection"); }
+        if index < 0 { index = scope_exact(f.theme, "ui.cursor"); }
     } else if scope == "tabstop" { layer = TABSTOP_ORDER; }
-    else if index < 0 { index = scope_index(f.theme,scope); }
-    if index >= 0 { highlight_style(f,start,end,f.theme.entries[index].style,layer); }
+    else if index < 0 { index = scope_index(f.theme, scope); }
+    if index >= 0 { highlight_style(f, start, end, f.theme.entries[index].style, layer); }
 }
 
 fn document_color(f: Frame&, start: i64, end: i64, r: f64, g: f64, b: f64, a: f64) {
@@ -407,7 +407,7 @@ fn document_color(f: Frame&, start: i64, end: i64, r: f64, g: f64, b: f64, a: f6
     f.colors.push(ColorSample { start: start, end: end, r: r, g: g, b: b, a: a, order: f.colors.len });
 }
 
-fn inlay(f: Frame&, pos: i64, label: const u8[:], color: i64 = INHERIT, kind: i64 = 0) {
+fn inlay(f: Frame&, pos: i64, label: const u8[:], color: i64 = INHERIT, kind: InlayKind = InlayKind.Other) {
     if label.len == 0 { return; }
     let start = f.labels.len;
     f.labels.append(label);
@@ -433,7 +433,7 @@ fn themed(f: const Frame&, scope: const u8[:]) -> Style {
 // Buffer::clear_with resets every cell before applying the supplied
 // scope. Absent colors in these layers therefore use terminal defaults.
 fn cleared(f: const Frame&, scope: const u8[:]) -> Style {
-    patch(base_style(),get_style(f.theme,scope))
+    patch(base_style(), get_style(f.theme, scope))
 }
 
 fn frame_layout(f: Frame&, layout: const Layout&, data: const u8[:]) {
@@ -446,7 +446,7 @@ fn frame_layout(f: Frame&, layout: const Layout&, data: const u8[:]) {
 // Editor::set_theme_preview keeps the first theme it replaces in memory.
 fn end_preview(f: Frame&) {
     if !f.previewing { return; }
-    copy_theme(f.theme,f.settled);
+    copy_theme(f.theme, f.settled);
     f.previewing = false;
     protocol.uncolored = false;
 }
@@ -460,18 +460,18 @@ fn configure_theme(f: Frame&, name: const u8[:], preview: bool) {
        (true_color() || is_16_color(f.theme)) { return; }
     var fresh = Theme {};
     var err: u8[>..] = [];
-    if !read_named_theme(fresh,name,err) || (!true_color() && !is_16_color(fresh)) {
-        let _ = read_named_theme(fresh,if true_color() { "default" } else { "base16_default" },err);
+    if !read_named_theme(fresh, name, err) || (!true_color() && !is_16_color(fresh)) {
+        let _ = read_named_theme(fresh, if true_color() { "default" } else { "base16_default" }, err);
     }
     if selectable(fresh) {
-        if preview && !f.previewing { copy_theme(f.settled,f.theme); }
+        if preview && !f.previewing { copy_theme(f.settled, f.theme); }
         f.previewing = preview;
-        copy_theme(f.theme,fresh);
+        copy_theme(f.theme, fresh);
         protocol.uncolored = false;
     } else {
         end_preview(f);
         let first = f.theme.entries.len == 0;
-        if first { let _ = load_theme(f.theme,"default"); }
+        if first { let _ = load_theme(f.theme, "default"); }
         protocol.uncolored = protocol.uncolored || first || protocol.reread;
     }
     protocol.reread = false;
@@ -490,7 +490,7 @@ fn begin_frame(f: Frame&, cols: i64, rows: i64, theme_name: const u8[:], preview
     let width = clamp(cols, 0, 65535);
     let bounds = rect(0, 0, width, min(rows, 1048576 / max(1, width)));
     if bounds != f.bounds { f.force_clear = true; f.bounds = bounds; }
-    let name = requested_theme(theme_name,preview);
+    let name = requested_theme(theme_name, preview);
     if f.theme.name.len == 0 || protocol.reread || f.requested != name || f.protocol_epoch != protocol.epoch {
         f.requested.clear();
         if name.len <= f.requested.cap { f.requested.append(name); }
@@ -503,14 +503,14 @@ fn begin_frame(f: Frame&, cols: i64, rows: i64, theme_name: const u8[:], preview
         f.picker_rows.entries.clear();
         f.popup_source.clear();
         f.signature.bytes.clear();
-        configure_theme(f,name,preview);
+        configure_theme(f, name, preview);
         protocol.theme.clear();
         protocol.theme.append(f.theme.name);
     }
     // EditorView sets the background on the whole surface. Apply ui.text
     // only where a widget actually paints text.
-    f.background = cleared(f,"ui.background");
-    f.base = patch(f.background,get_style(f.theme,"ui.text"));
+    f.background = cleared(f, "ui.background");
+    f.base = patch(f.background, get_style(f.theme, "ui.text"));
     if !f.completion_visible { f.completion_anchor = Cursor {}; }
     if !f.provisional { f.provisional_mouse = false; }
     f.provisional = false;
@@ -541,7 +541,7 @@ fn cell_at(f: const Frame&, x: i64, y: i64) -> Cell {
 // it travels with cached cells without growing every cell in the frame.
 fn virtual_source(pos: i64) -> i32 { (-2-pos) as i32 }
 fn source_offset(value: i64) -> i64 { if value < -1 { -2-value } else { value } }
-fn virtual_row(f: const Frame&, x: i64, y: i64) -> bool { cell_at(f,x,y).source < -1 }
+fn virtual_row(f: const Frame&, x: i64, y: i64) -> bool { cell_at(f, x, y).source < -1 }
 fn source_byte(f: const Frame&, x: i64, y: i64) -> i64 {
     source_offset(cell_at(f, x, y).source)
 }
@@ -594,17 +594,17 @@ fn cover_cells(f: Frame&) {
 // Buffer::clear_with_wide_edges. Only Popup removes both halves of a wide
 // glyph that one of its sides cuts.
 fn erase_edges(f: Frame&, r: Rect) {
-    let a = intersection(f.bounds,r);
+    let a = intersection(f.bounds, r);
     if a.width == 0 { return; }
     for y in a.y..bottom(a) {
         let row = y*f.bounds.width;
-        for edge in [row+a.x,row+right(a)] {
+        for edge in [row+a.x, row+right(a)] {
             if edge == row || edge == row+f.bounds.width { continue; }
             var i = edge-1;
             while i > row && f.cells[i].width <= edge-i && edge-i < SYMBOL_CAPACITY { i -= 1; }
             let width = f.cells[i].width;
             if width <= edge-i { continue; }
-            for &cell in f.cells[i..min(i+width,row+f.bounds.width)] {
+            for &cell in f.cells[i..min(i+width, row+f.bounds.width)] {
                 cell = Cell { style: cell.style, source: cell.source, .. };
             }
         }
@@ -628,13 +628,13 @@ fn display_char(ch: i64) -> i32 {
 fn put(f: Frame&, x: i64, y: i64, glyph: const u8[:], width: i64, style: Style, source: i64 = -1) {
     if !inside(f.bounds, x, y) || width <= 0 || width > f.bounds.width - x { return; }
     let index = y * f.bounds.width + x;
-    note_overlap(f,index,index+width);
+    note_overlap(f, index, index+width);
     let source = source as i32;
     var cell = Cell { style: style, source: source, width: width as i16, .. };
     if glyph.len == 1 && glyph[0] >= 32 && glyph[0] < 127 { cell.glyph = glyph[0]; }
     else if glyph.len > SYMBOL_CAPACITY { cell.glyph = 0xfffd; cell.width = 1; }
     else if glyph.len > 0 {
-        let ch, past = hx::decode_char(glyph,0);
+        let ch, past = hx::decode_char(glyph, 0);
         cell.glyph = display_char(ch);
         if past < glyph.len && cell.glyph == ch && ch != 0xfffd {
             cell.glyph = f.glyphs.len as i32;
@@ -655,7 +655,7 @@ fn fill(f: Frame&, r: Rect, style: Style) {
     for y in a.y..bottom(a) {
         let start = y * f.bounds.width + a.x;
         let end = start + a.width;
-        note_overlap(f,start,end);
+        note_overlap(f, start, end);
         for i in start..end { f.cells[i] = Cell { style: style, .. }; }
     }
 }
@@ -672,7 +672,7 @@ fn append_glyph(out: u8[>..]&, cell: Cell, data: const u8[:]) {
     if cell.width == 0 { return; }
     if cell.size > 0 { out.append(data[cell.glyph..cell.glyph+cell.size]); }
     else if cell.glyph < 128 { out.push(cell.glyph as u8); }
-    else { push_utf8(out,cell.glyph); }
+    else { push_utf8(out, cell.glyph); }
 }
 
 fn same_cell(f: const Frame&, index: i64) -> bool {

@@ -53,8 +53,8 @@ root struct Automata {
 fn interval(auto: Automata&, lo: i64, hi: i64) -> Set {
     // Characters lo to hi-1, where -1 is the smallest.
     let first = auto.edges.len;
-    let from = max(lo+1,0);
-    let to = min(hi+1,LAST+1);
+    let from = max(lo+1, 0);
+    let to = min(hi+1, LAST+1);
     if from < to {
         auto.edges.push(from as u32);
         auto.edges.push(to as u32);
@@ -97,7 +97,7 @@ fn combine(auto: Automata&, a: Set, b: Set, both: bool) -> Set {
     }
     let count = auto.edges.len-b.past;
     for k in count { auto.edges[a.first+k] = auto.edges[b.past+k]; }
-    auto.edges.resize(a.first+count,0);
+    auto.edges.resize(a.first+count, 0);
     Set { first: a.first, past: a.first+count, eof: if both { a.eof && b.eof } else { a.eof || b.eof } }
 }
 
@@ -108,9 +108,9 @@ fn copy_set(auto: Automata&, first: i64, past: i64, eof: bool) -> Set {
 }
 
 fn named_set(src: Source&, auto: Automata&, name: const u8[:]) -> Set {
-    let found = find_name(src,name);
-    guard found else { fail(src,"undefined character set"); return Set {}; }
-    if found.kind != CHARACTER_SET { fail(src,"expected a character set"); }
+    let found = find_name(src, name);
+    guard found else { fail(src, "undefined character set"); return Set {}; }
+    if found.kind != Kind.CharacterSet { fail(src, "expected a character set"); }
     let set = auto.named[found.value];
     let first = auto.edges.len;
     for edge in auto.named_edges[set.first..set.past] { auto.edges.push(edge); }
@@ -120,49 +120,49 @@ fn named_set(src: Source&, auto: Automata&, name: const u8[:]) -> Set {
 fn save_set(src: Source&, auto: Automata&, set: Set, at: i64, len: i64) {
     let first = auto.named_edges.len;
     auto.named_edges.append(auto.edges[set.first..set.past]);
-    define_at(src,at,len,CHARACTER_SET,auto.named.len);
+    define_at(src, at, len, Kind.CharacterSet, auto.named.len);
     auto.named.push(Set { first: first, past: auto.named_edges.len, eof: set.eof });
     auto.edges.clear();
 }
 
 recursive fn condition(src: Source&, auto: Automata&) -> Set {
-    var test = disjunction(src,auto);
-    if !accept(src,'?') { return test; }
+    var test = disjunction(src, auto);
+    if !accept(src, '?') { return test; }
     // t ? a : b is (t && a) || (!t && b).
-    let copy = copy_set(auto,test.first,test.past,test.eof);
-    let yes = combine(auto,copy,condition(src,auto),true);
-    expect(src,':');
+    let copy = copy_set(auto, test.first, test.past, test.eof);
+    let yes = combine(auto, copy, condition(src, auto), true);
+    expect(src, ':');
     // The three sets are test, yes, no. Evaluate no with its own copy of
     // the test, then drop the original below them.
-    let again = copy_set(auto,test.first,test.past,test.eof);
-    let other = complement(auto,again);
-    let no = combine(auto,other,condition(src,auto),true);
-    let result = combine(auto,yes,no,false);
+    let again = copy_set(auto, test.first, test.past, test.eof);
+    let other = complement(auto, again);
+    let no = combine(auto, other, condition(src, auto), true);
+    let result = combine(auto, yes, no, false);
     let count = result.past-result.first;
     for i in count { auto.edges[test.first+i] = auto.edges[result.first+i]; }
-    auto.edges.resize(test.first+count,0);
+    auto.edges.resize(test.first+count, 0);
     Set { first: test.first, past: test.first+count, eof: result.eof }
 }
 
 recursive fn disjunction(src: Source&, auto: Automata&) -> Set {
-    var set = conjunction(src,auto);
-    while accept_text(src,"||") { set = combine(auto,set,conjunction(src,auto),false); }
+    var set = conjunction(src, auto);
+    while accept_text(src, "||") { set = combine(auto, set, conjunction(src, auto), false); }
     set
 }
 
 recursive fn conjunction(src: Source&, auto: Automata&) -> Set {
-    var set = test(src,auto);
-    while accept_text(src,"&&") { set = combine(auto,set,test(src,auto),true); }
+    var set = test(src, auto);
+    while accept_text(src, "&&") { set = combine(auto, set, test(src, auto), true); }
     set
 }
 
 fn is_lookahead(name: const u8[:]) -> bool { name == "lookahead" || name == "c" }
 
 recursive fn test(src: Source&, auto: Automata&) -> Set {
-    if accept(src,'!') { return complement(auto,test(src,auto)); }
-    if accept(src,'(') {
-        let set = condition(src,auto);
-        expect(src,')');
+    if accept(src, '!') { return complement(auto, test(src, auto)); }
+    if accept(src, '(') {
+        let set = condition(src, auto);
+        expect(src, ')');
         return set;
     }
     if at_word(src) {
@@ -170,70 +170,68 @@ recursive fn test(src: Source&, auto: Automata&) -> Set {
         let name = word(src);
         if is_lookahead(name) {
             let op = comparison(src);
-            return compare(auto,op,value(src));
+            return compare(auto, op, value(src));
         }
         if name == "eof" { return Set { first: auto.edges.len, past: auto.edges.len, eof: true }; }
         if name == "set_contains" {
-            expect(src,'(');
-            let set = named_set(src,auto,word(src));
-            expect(src,',');
+            expect(src, '(');
+            let set = named_set(src, auto, word(src));
+            expect(src, ',');
             let _ = value(src);
-            expect(src,',');
-            expect_word(src,"lookahead");
-            expect(src,')');
+            expect(src, ',');
+            expect_word(src, "lookahead");
+            expect(src, ')');
             return set;
         }
         if peek(src) == '(' {
             src.at += 1;
-            if !is_lookahead(word(src)) { fail(src,"expected the lookahead character"); }
-            expect(src,')');
-            return named_set(src,auto,name);
+            if !is_lookahead(word(src)) { fail(src, "expected the lookahead character"); }
+            expect(src, ')');
+            return named_set(src, auto, name);
         }
         src.at = mark;
     }
     // 'a' <= lookahead
     let left = value(src);
     let op = comparison(src);
-    if !is_lookahead(word(src)) { fail(src,"expected the lookahead character"); }
-    let mirrored = match op { LESS => GREATER, LESS_EQUAL => GREATER_EQUAL, GREATER => LESS,
-                              GREATER_EQUAL => LESS_EQUAL, _ => op };
-    compare(auto,mirrored,left)
+    if !is_lookahead(word(src)) { fail(src, "expected the lookahead character"); }
+    compare(auto, match op {
+        Less => Comparison.Greater,
+        LessEqual => Comparison.GreaterEqual,
+        Greater => Comparison.Less,
+        GreaterEqual => Comparison.LessEqual,
+        _ => op,
+    }, left)
 }
 
-const EQUAL = 0;
-const DIFFERENT = 1;
-const LESS = 2;
-const LESS_EQUAL = 3;
-const GREATER = 4;
-const GREATER_EQUAL = 5;
+enum Comparison { Equal, Different, Less, LessEqual, Greater, GreaterEqual }
 
-fn comparison(src: Source&) -> i64 {
-    if accept_text(src,"==") { return EQUAL; }
-    if accept_text(src,"!=") { return DIFFERENT; }
-    if accept_text(src,"<=") { return LESS_EQUAL; }
-    if accept_text(src,">=") { return GREATER_EQUAL; }
-    if accept_text(src,"<") { return LESS; }
-    if accept_text(src,">") { return GREATER; }
-    fail(src,"expected a comparison");
-    EQUAL
+fn comparison(src: Source&) -> Comparison {
+    if accept_text(src, "==") { return Comparison.Equal; }
+    if accept_text(src, "!=") { return Comparison.Different; }
+    if accept_text(src, "<=") { return Comparison.LessEqual; }
+    if accept_text(src, ">=") { return Comparison.GreaterEqual; }
+    if accept_text(src, "<") { return Comparison.Less; }
+    if !accept_text(src, ">") { fail(src, "expected a comparison"); }
+    Comparison.Greater
 }
 
-fn compare(auto: Automata&, op: i64, with: i64) -> Set {
+fn compare(auto: Automata&, op: Comparison, with: i64) -> Set {
     match op {
-        EQUAL => interval(auto,with,with+1),
-        DIFFERENT => complement(auto,interval(auto,with,with+1)),
-        LESS => interval(auto,-1,with),
-        LESS_EQUAL => interval(auto,-1,with+1),
-        GREATER => interval(auto,with+1,LAST),
-        _ => interval(auto,with,LAST),
+        Equal => interval(auto, with, with+1),
+        Different => complement(auto, interval(auto, with, with+1)),
+        Less => interval(auto, -1, with),
+        LessEqual => interval(auto, -1, with+1),
+        Greater => interval(auto, with+1, LAST),
+        GreaterEqual => interval(auto, with, LAST),
     }
 }
 
 // static inline bool sym_x_character_set_1(int32_t c) { return ...; }
 fn character_function(src: Source&, auto: Automata&, at: i64, len: i64) {
-    save_set(src,auto,condition(src,auto),at,len);
-    expect(src,';');
-    expect(src,'}');
+    save_set(src, auto, condition(src, auto), at, len);
+    expect(src, ';');
+    expect(src, '}');
 }
 
 // static const TSCharacterRange sym_x_character_set_1[] = {{'0', '9'}, ...};
@@ -241,13 +239,13 @@ fn character_table(src: Source&, auto: Automata&, at: i64, len: i64) {
     auto.edges.clear();
     var set = Set {};
     each_item(src) { _ =>
-        expect(src,'{');
+        expect(src, '{');
         let lo = value(src);
-        expect(src,',');
+        expect(src, ',');
         let hi = value(src);
-        expect(src,'}');
+        expect(src, '}');
         // set_contains searches sorted ranges.
-        if auto.edges.len > 0 && lo+1 < auto.edges[auto.edges.len-1] { fail(src,"unsorted character set"); }
+        if auto.edges.len > 0 && lo+1 < auto.edges[auto.edges.len-1] { fail(src, "unsorted character set"); }
         if auto.edges.len > 0 && lo+1 == auto.edges[auto.edges.len-1] {
             auto.edges[auto.edges.len-1] = (hi+2) as u32;
         } else {
@@ -257,7 +255,7 @@ fn character_table(src: Source&, auto: Automata&, at: i64, len: i64) {
         if lo == 0 { set.eof = true; }
     };
     set.past = auto.edges.len;
-    save_set(src,auto,set,at,len);
+    save_set(src, auto, set, at, len);
 }
 
 // ---- states --------------------------------------------------------------
@@ -266,34 +264,34 @@ const UNSET = 0xfffffffe;
 
 fn automaton(src: Source&, auto: Automata&, lang: language::Language&, keywords: bool) {
     let base = lang.lex_state_at.len;
-    if keywords != (base > 0) { fail(src,"lexers out of order"); }
+    if keywords != (base > 0) { fail(src, "lexers out of order"); }
     if auto.sets.len == 0 {
-        auto.sets.resize(1 << 17,-1);
-        auto.row_slots.resize(1 << 18,-1);
+        auto.sets.resize(1 << 17, -1);
+        auto.row_slots.resize(1 << 18, -1);
         lang.lex_wide_at.push(0);
     }
-    while !accept_word(src,"switch") {
-        if src.text[src.at] == 0 { fail(src,"expected the lexer states"); }
+    while !accept_word(src, "switch") {
+        if src.text[src.at] == 0 { fail(src, "expected the lexer states"); }
         if at_word(src) { let _ = word(src); } else { src.at += 1; }
     }
-    expect(src,'(');
-    expect_word(src,"state");
-    expect(src,')');
-    expect(src,'{');
+    expect(src, '(');
+    expect_word(src, "state");
+    expect(src, ')');
+    expect(src, '{');
     var states = 0;
-    while accept_word(src,"case") {
-        if value(src) != states { fail(src,"lexer states out of order"); }
-        expect(src,':');
-        state(src,auto,lang,base);
+    while accept_word(src, "case") {
+        if value(src) != states { fail(src, "lexer states out of order"); }
+        expect(src, ':');
+        state(src, auto, lang, base);
         states += 1;
     }
-    expect_word(src,"default");
-    expect(src,':');
-    expect_word(src,"return");
+    expect_word(src, "default");
+    expect(src, ':');
+    expect_word(src, "return");
     let _ = skip_value(src);
-    expect(src,';');
-    expect(src,'}');
-    expect(src,'}');
+    expect(src, ';');
+    expect(src, '}');
+    expect(src, '}');
     if keywords { lang.keyword_states = states; } else { lang.lex_states = states; }
 }
 
@@ -305,40 +303,40 @@ fn state(src: Source&, auto: Automata&, lang: language::Language&, base: i64) {
     loop {
         let name = word(src);
         if name == "END_STATE" {
-            expect(src,'(');
-            expect(src,')');
-            expect(src,';');
+            expect(src, '(');
+            expect(src, ')');
+            expect(src, ';');
             break;
         }
         if name == "if" {
-            expect(src,'(');
-            let set = condition(src,auto);
-            expect(src,')');
-            paint(auto,columns,set,move_to(src,word(src),base));
+            expect(src, '(');
+            let set = condition(src, auto);
+            expect(src, ')');
+            paint(auto, columns, set, move_to(src, word(src), base));
         } else if name == "ADVANCE_MAP" {
-            advance_map(src,auto,columns,base);
+            advance_map(src, auto, columns, base);
         } else if name == "ACCEPT_TOKEN" {
-            expect(src,'(');
+            expect(src, '(');
             symbol = value(src);
-            expect(src,')');
+            expect(src, ')');
         } else {
             // An unconditional move takes every character that is left.
-            paint(auto,columns,complement(auto,Set { first: auto.edges.len, past: auto.edges.len, .. }),
-                  move_to(src,name,base));
+            paint(auto, columns, complement(auto, Set { first: auto.edges.len, past: auto.edges.len, .. }),
+                  move_to(src, name, base));
         }
-        let _ = accept(src,';');
+        let _ = accept(src, ';');
     }
-    let set = character_set(auto,lang,columns);
-    if set > 0xffff { fail(src,"too many character sets"); }
-    lang.lex_state_at.push(state_row(auto,lang,(symbol | set << 16) as u32));
+    let set = character_set(auto, lang, columns);
+    if set > 0xffff { fail(src, "too many character sets"); }
+    lang.lex_state_at.push(state_row(auto, lang, (symbol | set << 16) as u32));
 }
 
 fn move_to(src: Source&, name: const u8[:], base: i64) -> u32 {
     let skips = name == "SKIP";
-    if !skips && name != "ADVANCE" { fail(src,"unknown lexer action"); }
-    expect(src,'(');
+    if !skips && name != "ADVANCE" { fail(src, "unknown lexer action"); }
+    expect(src, '(');
     let target = base+value(src);
-    expect(src,')');
+    expect(src, ')');
     (target | (if skips { language::LEX_SKIP } else { 0 })) as! u32
 }
 
@@ -350,9 +348,9 @@ fn paint(auto: Automata&, columns: u32[130]&, set: Set, move: u32) {
         let lo = auto.edges[i] as i64-1;
         let hi = auto.edges[i+1] as i64-1;
         if lo < 0 && columns[BAD_COLUMN] == UNSET { columns[BAD_COLUMN] = move; }
-        for c in max(lo,0)..min(hi,128) { if columns[c] == UNSET { columns[c] = move; } }
+        for c in max(lo, 0)..min(hi, 128) { if columns[c] == UNSET { columns[c] = move; } }
         i += 2;
-        if hi > 128 { paint_wide(auto,set,move); break; }
+        if hi > 128 { paint_wide(auto, set, move); break; }
     }
     auto.edges.clear();
 }
@@ -366,10 +364,10 @@ fn paint_wide(auto: Automata&, set: Set, move: u32) {
         let past: i64 = if k+1 < auto.pieces.len { auto.pieces[k+1].start } else { LAST };
         var start: i64 = piece.start;
         while start < past {
-            put_piece(auto,start,if inside && piece.move == UNSET { move } else { piece.move });
+            put_piece(auto, start, if inside && piece.move == UNSET { move } else { piece.move });
             let edge = if i < set.past { auto.edges[i] as i64-1 } else { LAST };
             if edge <= past && i < set.past { inside = !inside; i += 1; }
-            start = min(edge,past);
+            start = min(edge, past);
         }
     }
     auto.pieces.clear();
@@ -384,13 +382,13 @@ fn put_piece(auto: Automata&, start: i64, move: u32) {
 // Pairs of a character and its target state. Unlike the other tests a pair
 // for character zero also matches the end of input.
 fn advance_map(src: Source&, auto: Automata&, columns: u32[130]&, base: i64) {
-    expect(src,'(');
-    while !accept(src,')') {
+    expect(src, '(');
+    while !accept(src, ')') {
         let ch = value(src);
-        expect(src,',');
+        expect(src, ',');
         let target = (base+value(src)) as u32;
-        paint(auto,columns,interval(auto,ch,ch+1),target);
-        if !accept(src,',') { expect(src,')'); break; }
+        paint(auto, columns, interval(auto, ch, ch+1), target);
+        if !accept(src, ',') { expect(src, ')'); break; }
     }
 }
 
@@ -411,17 +409,17 @@ fn character_set(auto: Automata&, lang: language::Language&, columns: const u32[
     auto.classes.clear();
     auto.wide_start.clear();
     auto.wide_class.clear();
-    for move in columns { auto.classes.push(class_of(auto,move) as u8); }
+    for move in columns { auto.classes.push(class_of(auto, move) as u8); }
     for piece in auto.pieces {
         auto.wide_start.push(piece.start);
-        auto.wide_class.push(class_of(auto,piece.move) as u16);
+        auto.wide_class.push(class_of(auto, piece.move) as u16);
     }
     let hash = hash_combine(hash(auto.classes[..]),
-                            hash_combine(hash(bytes_of(auto.wide_start)),hash(bytes_of(auto.wide_class))));
+                            hash_combine(hash(bytes_of(auto.wide_start)), hash(bytes_of(auto.wide_class))));
     let mask = auto.sets.len-1;
     var slot = (hash as! i64) & mask;
     while auto.sets[slot] >= 0 {
-        if same_set(auto,lang,auto.sets[slot]) { return auto.sets[slot]; }
+        if same_set(auto, lang, auto.sets[slot]) { return auto.sets[slot]; }
         slot = (slot+1) & mask;
     }
     let set = lang.lex_wide_at.len-1;
@@ -443,7 +441,7 @@ fn same_set(auto: const Automata&, lang: const language::Language&, set: i64) ->
 }
 
 fn state_row(auto: Automata&, lang: language::Language&, head: u32) -> u32 {
-    let hash = hash_combine(hash(head),hash(bytes_of(auto.moves)));
+    let hash = hash_combine(hash(head), hash(bytes_of(auto.moves)));
     let mask = auto.row_slots.len-1;
     var slot = (hash as! i64) & mask;
     while auto.row_slots[slot] >= 0 {

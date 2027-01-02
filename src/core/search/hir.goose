@@ -52,10 +52,10 @@ fn add_term(h: Simplifier&, term: Hir) -> i64 {
     h.terms.len-1
 }
 
-fn empty_term(h: Simplifier&) -> i64 { add_term(h, Hir { kind:Term.Empty, zero_width:true, .. }) }
+fn empty_term(h: Simplifier&) -> i64 { add_term(h, Hir { kind: Term.Empty, zero_width: true, .. }) }
 
 fn literal_term(h: Simplifier&, first: i64) -> i64 {
-    add_term(h, Hir { kind:Term.Literal, first:first, past:h.bytes.len, shortest:1, .. })
+    add_term(h, Hir { kind: Term.Literal, first: first, past: h.bytes.len, shortest: 1, .. })
 }
 
 fn ascii_class(p: const Program&, term: Hir) -> bool {
@@ -71,7 +71,7 @@ fn class_term(p: Program&, h: Simplifier&, first: i64, byte: bool) -> i64 {
         if byte { h.bytes.push(ch as u8); } else { push_utf8(h.bytes, ch); }
         return literal_term(h, start);
     }
-    var term = Hir { kind:Term.Class, first:first, past:p.ranges.len, shortest:1, .. };
+    var term = Hir { kind: Term.Class, first: first, past: p.ranges.len, shortest: 1, .. };
     // Hir::fail is an empty class of bytes in either mode.
     term.value = if byte || size == 0 { 1 } else { 0 };
     if size == 0 { term.shortest = -1; }
@@ -89,10 +89,10 @@ fn repeat_term(h: Simplifier&, child: i64, low: i64, high: i64, greedy: bool) ->
     let first = h.children.len;
     h.children.push(child);
     add_term(h, Hir {
-        kind:Term.Repeat, first:first, past:first+1, low:least, high:most, greedy:greedy,
-        shortest:if sub.shortest < 0 { -1 } else { min(sub.shortest, least) },
-        zero_width:sub.zero_width, variable:sub.variable,
-        at_start:sub.at_start && least > 0, at_end:sub.at_end && least > 0, ..
+        kind: Term.Repeat, first: first, past: first+1, low: least, high: most, greedy: greedy,
+        shortest: if sub.shortest < 0 { -1 } else { min(sub.shortest, least) },
+        zero_width: sub.zero_width, variable: sub.variable,
+        at_start: sub.at_start && least > 0, at_end: sub.at_end && least > 0, ..
     })
 }
 
@@ -101,8 +101,8 @@ fn capture_term(h: Simplifier&, child: i64, group: i64) -> i64 {
     let first = h.children.len;
     h.children.push(child);
     add_term(h, Hir {
-        kind:Term.Capture, first:first, past:first+1, value:group, shortest:sub.shortest,
-        zero_width:sub.zero_width, variable:sub.variable, at_start:sub.at_start, at_end:sub.at_end, ..
+        kind: Term.Capture, first: first, past: first+1, value: group, shortest: sub.shortest,
+        zero_width: sub.zero_width, variable: sub.variable, at_start: sub.at_start, at_end: sub.at_end, ..
     })
 }
 
@@ -139,7 +139,7 @@ fn concat_term(h: Simplifier&, parts: const i64[:]) -> i64 {
 
     let first = h.children.len;
     h.children.append(flat);
-    var term = Hir { kind:Term.Concat, first:first, past:h.children.len, zero_width:true, .. };
+    var term = Hir { kind: Term.Concat, first: first, past: h.children.len, zero_width: true, .. };
     for id in flat {
         let sub = h.terms[id];
         if term.shortest >= 0 { term.shortest = if sub.shortest < 0 { -1 } else { max(term.shortest, sub.shortest) }; }
@@ -195,7 +195,7 @@ fn joined_class(p: Program&, h: Simplifier&, arms: const i64[:]) -> i64 {
             else if text.len == 1 { ch = text[0]; }
             joined = ch >= 0;
             if !joined { break; }
-            p.ranges.push(Interval { low:ch, high:ch+1 });
+            p.ranges.push(Interval { low: ch, high: ch+1 });
         }
         if joined {
             union_ranges(p.ranges, first);
@@ -254,8 +254,8 @@ fn branches(h: Simplifier&, arms: const i64[:]) -> i64 {
     let first = h.children.len;
     h.children.append(arms);
     var term = Hir {
-        kind:Term.Alternation, first:first, past:h.children.len,
-        shortest:1, zero_width:true, at_start:true, at_end:true, ..
+        kind: Term.Alternation, first: first, past: h.children.len,
+        shortest: 1, zero_width: true, at_start: true, at_end: true, ..
     };
     for id in arms {
         let sub = h.terms[id];
@@ -272,7 +272,7 @@ fn branches(h: Simplifier&, arms: const i64[:]) -> i64 {
 fn character_term(p: Program&, h: Simplifier&, ch: i64, flags: i64) -> i64 {
     let byte = (flags & BYTE_MATCH) != 0;
     let first = p.ranges.len;
-    p.ranges.push(Interval { low:ch, high:ch+1 });
+    p.ranges.push(Interval { low: ch, high: ch+1 });
     if (flags & IGNORE_CASE) != 0 && ((flags & ASCII) == 0 || ch < 128) {
         fold_ranges(p.ranges, first, (flags & ASCII) != 0);
     }
@@ -293,7 +293,7 @@ fn named_class(p: Program&, h: Simplifier&, node: Node) -> i64 {
     let first = p.ranges.len;
     compile_class(p.members, node.value, node.flags, p.ranges);
     let term = class_term(p, h, first, (mode & (BYTE_MATCH|ASCII)) != 0);
-    if item.kind == Test.Property { h.properties.push(Property { key:key, term:term }); }
+    if item.kind == Test.Property { h.properties.push(Property { key: key, term: term }); }
     h.classes[node.value] = term;
     return term;
 }
@@ -302,8 +302,8 @@ fn dot_term(p: Program&, h: Simplifier&, flags: i64) -> i64 {
     let byte = (flags & BYTE_MATCH) != 0;
     let first = p.ranges.len;
     if (flags & DOT_ALL) == 0 {
-        p.ranges.push(Interval { low:'\n', high:'\n'+1 });
-        if (flags & CRLF) != 0 { p.ranges.push(Interval { low:'\r', high:'\r'+1 }); }
+        p.ranges.push(Interval { low: '\n', high: '\n'+1 });
+        if (flags & CRLF) != 0 { p.ranges.push(Interval { low: '\r', high: '\r'+1 }); }
     }
     invert_ranges(p.ranges, first, if byte { 256 } else { 0x110000 });
     class_term(p, h, first, byte)
@@ -318,7 +318,7 @@ fn look_term(h: Simplifier&, assertion: i64, flags: i64) -> i64 {
         else if (flags & CRLF) != 0 { look |= CRLF << 8; }
     } else if look >= BOUNDARY { look |= (flags & ASCII) << 8; }
     add_term(h, Hir {
-        kind:Term.Look, value:look, zero_width:true, at_start:look == BEGIN_TEXT, at_end:look == END_TEXT, ..
+        kind: Term.Look, value: look, zero_width: true, at_start: look == BEGIN_TEXT, at_end: look == END_TEXT, ..
     })
 }
 

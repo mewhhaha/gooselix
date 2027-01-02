@@ -54,7 +54,7 @@ fn extend_prefix(t: Trie&, state: i64, symbol: i64) -> i64 {
     let slot = edge_slot(t, state, symbol);
     if t.edges[slot] == 0 {
         t.edges[slot] = t.prefixes.len;
-        t.prefixes.push(Prefix { parent:state, symbol:symbol, depth:t.prefixes[state].depth+1, .. });
+        t.prefixes.push(Prefix { parent: state, symbol: symbol, depth: t.prefixes[state].depth+1, .. });
     }
     t.edges[slot]
 }

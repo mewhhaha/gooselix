@@ -340,7 +340,7 @@ fn execute(e: Editor&, binding: const keys::Bound&, step: keys::Step) {
     if e.mode == Mode.Insert { e.insert_commands++; leave_completion(e); }
     match step {
         Typed s => { typed(e, binding.text[s.first..s.end]); },
-        Macro s => { queue_macro(e, -2, binding.text[s.first..s.end], 1); },
+        Macro s => { queue_macro(e, ReplaySource.Mapping, binding.text[s.first..s.end], 1); },
         Command => {},
     }
 }

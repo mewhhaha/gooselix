@@ -1,33 +1,38 @@
-// The grammar of toml_parser 1.1.2 (MIT, see LICENSE-toml_parser), which
-// Helix uses for config.toml and languages.toml. The reader accepts what
-// this pass accepts. Its first fault explains a rejected document in the
-// words of the toml crate, with the span that the message underlines.
+// Reads TOML into a tree, as toml_parser 1.1.2 and the toml crate do (MIT, see
+// LICENSE-toml_parser), which Helix uses for config.toml and languages.toml.
+// The first fault explains a rejected document in the words of that crate, with
+// the span that the message underlines.
 namespace toml;
 import std;
+import core.chars;
+import loader.toml_tree;
 import loader.toml_number;
+import loader.toml_scalar;
 
-struct Fault {
-    start: i64 = -1,
-    end: i64 = -1,
-    message: u8[..256] = "",
+enum Kind {
+    End, Blank, Newline, Comment,
+    Dot, Equals, Comma, Open, Close, OpenInline, CloseInline,
+    // Anything without quotes, such as a key or a number.
+    Atom,
+    Basic, Literal, BasicBlock, LiteralBlock,
 }
-
-const END = 0;
-const LITERAL_BLOCK = 1;
-const BASIC_BLOCK = 2;
-const ATOM = 3;
-struct Token { kind: i64 = END, start: i64 = 0, end: i64 = 0 }
+struct Token { kind: Kind = Kind.End, start: i64 = 0, end: i64 = 0 }
 
 const MAX_NESTING = 80;
-struct Grammar {
+struct Parser {
+    tree: Tree&,
+    text: const u8[:],
     next: Token = Token {},
     // The end of the last token which is not blank or a comment.
     last: i64 = 0,
     depth: i64 = 0,
+    // What breaks the grammar anywhere comes first. Then it counts whether a
+    // key or scalar is invalid, or a key is defined twice. Nothing more
+    // is added to the tree after that, and an invalid key or scalar explains
+    // an item better than a name which was used before it.
     fault: Fault = Fault {},
-    // Keys and scalars are decoded after the grammar. Their first fault
-    // is reported only if the grammar has none.
     late: Fault = Fault {},
+    clash: Fault = Fault {},
 }
 
 fn set_fault(f: Fault&, message: const u8[:], expected: const u8[:], start: i64, end: i64) {
@@ -35,15 +40,15 @@ fn set_fault(f: Fault&, message: const u8[:], expected: const u8[:], start: i64,
     f.start = start;
     f.end = end;
     f.message.append(message);
-    if expected.len > 0 { format(f.message,", expected ",expected); }
+    if expected.len > 0 { format(f.message, ", expected ", expected); }
 }
 
-fn fail(g: Grammar&, message: const u8[:], expected: const u8[:], start: i64, end: i64) {
-    set_fault(g.fault,message,expected,start,end);
+fn fail(p: Parser&, message: const u8[:], expected: const u8[:], start: i64, end: i64) {
+    set_fault(p.fault, message, expected, start, end);
 }
 
-fn late(g: Grammar&, message: const u8[:], expected: const u8[:], start: i64, end: i64) {
-    set_fault(g.late,message,expected,start,end);
+fn late(p: Parser&, message: const u8[:], expected: const u8[:], start: i64, end: i64) {
+    set_fault(p.late, message, expected, start, end);
 }
 
 fn blank(c: u8) -> bool { c == ' ' || c == '\t' }
@@ -52,7 +57,8 @@ fn blank(c: u8) -> bool { c == ' ' || c == '\t' }
 fn quoted_token(text: const u8[:], at: i64) -> Token {
     let quote = text[at];
     let multiline = at+2 < text.len && text[at+1] == quote && text[at+2] == quote;
-    let kind = if !multiline { quote as i64 } else if quote == '"' { BASIC_BLOCK } else { LITERAL_BLOCK };
+    let kind = if quote == '"' { if multiline { Kind.BasicBlock } else { Kind.Basic } }
+               else { if multiline { Kind.LiteralBlock } else { Kind.Literal } };
     var p = at+(if multiline { 3 } else { 1 });
     while p < text.len {
         let c = text[p];
@@ -71,76 +77,88 @@ fn quoted_token(text: const u8[:], at: i64) -> Token {
             break;
         }
     }
-    Token { kind,at,p }
+    Token { kind, at, p }
+}
+
+fn punctuation(c: u8) -> Kind {
+    match c {
+        '.' => Kind.Dot, '=' => Kind.Equals, ',' => Kind.Comma, '[' => Kind.Open, ']' => Kind.Close,
+        '{' => Kind.OpenInline, '}' => Kind.CloseInline, '\n' => Kind.Newline,
+        ' ', '\t' => Kind.Blank, '#' => Kind.Comment, '\r' => Kind.Newline,
+        _ => Kind.Atom,
+    }
 }
 
 fn lex(text: const u8[:], at: i64) -> Token {
-    if at >= text.len { return Token { END,text.len,text.len }; }
+    if at >= text.len { return Token { Kind.End, text.len, text.len }; }
     let c = text[at];
-    if c == '"' || c == '\'' { return quoted_token(text,at); }
+    if c == '"' || c == '\'' { return quoted_token(text, at); }
+    let kind = punctuation(c);
     var p = at+1;
-    if contains(".=,[]{}\n",c) { return Token { c,at,p }; }
-    if blank(c) {
-        while p < text.len && blank(text[p]) { p += 1; }
-        return Token { ' ',at,p };
+    match kind {
+        Atom => { while p < text.len && punctuation(text[p]) == Kind.Atom { p += 1; } },
+        Blank => { while p < text.len && blank(text[p]) { p += 1; } },
+        Comment => { while p < text.len && text[p] != '\r' && text[p] != '\n' { p += 1; } },
+        Newline => { if c == '\r' && p < text.len && text[p] == '\n' { p += 1; } },
+        _ => {},
     }
-    if c == '\r' { return Token { '\n',at,if p < text.len && text[p] == '\n' { p+1 } else { p } }; }
-    if c == '#' {
-        while p < text.len && text[p] != '\r' && text[p] != '\n' { p += 1; }
-        return Token { c,at,p };
-    }
-    while p < text.len && !contains(".=,[]{} \t#\r\n",text[p]) { p += 1; }
-    Token { ATOM,at,p }
+    Token { kind, at, p }
 }
 
-fn check_trivia(text: const u8[:], g: Grammar&, t: Token) {
-    if t.kind == '#' {
-        for i in t.start..t.end {
-            if (text[i] < 32 && text[i] != '\t') || text[i] == 127 {
-                fail(g,"invalid comment character","printable characters",i,i);
+fn trivia(kind: Kind) -> bool { kind == Kind.Blank || kind == Kind.Comment || kind == Kind.Newline }
+fn quoted_kind(kind: Kind) -> bool {
+    kind == Kind.Basic || kind == Kind.Literal || kind == Kind.BasicBlock || kind == Kind.LiteralBlock
+}
+
+fn check_trivia(p: Parser&, t: Token) {
+    if t.kind == Kind.Comment {
+        for c, i in p.text[t.start..t.end] {
+            if (c < 32 && c != '\t') || c == 127 {
+                fail(p, "invalid comment character", "printable characters", t.start+i, t.start+i);
             }
         }
-    } else if t.kind == '\n' && text[t.end-1] == '\r' {
-        fail(g,"carriage return must be followed by newline","newline",t.end,t.end);
+    } else if t.kind == Kind.Newline && p.text[t.end-1] == '\r' {
+        fail(p, "carriage return must be followed by newline", "newline", t.end, t.end);
     }
 }
 
-fn take(text: const u8[:], g: Grammar&) -> Token {
-    let t = g.next;
-    g.next = lex(text,t.end);
-    if t.kind == ' ' || t.kind == '#' || t.kind == '\n' { check_trivia(text,g,t); }
-    else if t.kind != END { g.last = t.end; }
+fn take(p: Parser&) -> Token {
+    let t = p.next;
+    p.next = lex(p.text, t.end);
+    if trivia(t.kind) { check_trivia(p, t); } else if t.kind != Kind.End { p.last = t.end; }
     t
 }
 
-fn take_blank(text: const u8[:], g: Grammar&) {
-    if g.next.kind == ' ' { let _ = take(text,g); }
-}
+fn take_blank(p: Parser&) { if p.next.kind == Kind.Blank { let _ = take(p); } }
 
-fn block_newline(raw: const u8[:]) -> i64 {
+fn building(p: const Parser&) -> bool { p.late.start < 0 && p.clash.start < 0 }
+
+// Where the text of a multi-line string starts, without the line break after the quotes.
+fn block_start(raw: const u8[:]) -> i64 {
     if raw.len > 3 && raw[3] == '\n' { return 4; }
     if raw.len > 4 && raw[3] == '\r' && raw[4] == '\n' { return 5; }
     3
 }
 
-fn check_literal(raw: const u8[:], at: i64, g: Grammar&, multiline: bool) {
+fn read_literal(p: Parser&, raw: const u8[:], at: i64, multiline: bool, out: u8[>..]&) {
     let name = if multiline { "invalid multi-line literal string" } else { "invalid literal string" };
     let end = raw.len-(if multiline { 3 } else { 1 });
-    let first = if multiline { block_newline(raw) } else { 1 };
-    if end < first || !ends_with(raw,if multiline { "'''" } else { "'" }) {
-        late(g,name,"\x60'\x60",at+raw.len,at+raw.len);
+    let first = if multiline { block_start(raw) } else { 1 };
+    if end < first || !ends_with(raw, if multiline { "'''" } else { "'" }) {
+        late(p, name, "\x60'\x60", at+raw.len, at+raw.len);
         return;
     }
-    for p in first..end {
-        let c = raw[p];
+    for i in first..end {
+        let c = raw[i];
         if multiline && c == '\r' {
-            if p+1 == end || raw[p+1] != '\n' {
-                late(g,"carriage return must be followed by newline","newline",at+p+1,at+p+1);
+            if i+1 == end || raw[i+1] != '\n' {
+                late(p, "carriage return must be followed by newline", "newline", at+i+1, at+i+1);
             }
         } else if c == 127 || (c < 32 && c != '\t' && !(multiline && c == '\n')) {
-            late(g,name,if multiline { "non-single-quote characters" } else { "non-single-quote visible characters" },at+p,at+p);
+            late(p, name, if multiline { "non-single-quote characters" } else { "non-single-quote visible characters" }, at+i, at+i);
         }
     }
+    out.append(raw[first..end]);
 }
 
 fn plain_basic(c: u8, multiline: bool) -> bool {
@@ -148,189 +166,287 @@ fn plain_basic(c: u8, multiline: bool) -> bool {
     c == '\t' || (c >= 32 && c != '\\' && c != 127)
 }
 
-fn check_escape(raw: const u8[:], at: i64, start: i64, end: i64, g: Grammar&) -> i64 {
+fn simple_escape(c: u8) -> u8, bool {
+    match c {
+        'b' => { return 8, true; }, 'e' => { return 27, true; }, 'f' => { return 12, true; },
+        'n' => { return '\n', true; }, 'r' => { return '\r', true; }, 't' => { return '\t', true; },
+        '\\', '"' => { return c, true; },
+        _ => { return 0, false; },
+    }
+}
+
+// Reads the rest of an escape sequence from START and returns its end.
+fn read_escape(p: Parser&, raw: const u8[:], at: i64, start: i64, end: i64, out: u8[>..]&) -> i64 {
     let id = if start < end { raw[start] } else { 0 };
+    let c, known = simple_escape(id);
+    if known { out.push(c); return start+1; }
     let count = if id == 'x' { 2 } else if id == 'u' { 4 } else if id == 'U' { 8 } else { 0 };
     if count == 0 {
-        if id != 0 && contains("befnrt\\\"",id) { return start+1; }
-        late(g,"missing escaped value",
+        late(p, "missing escaped value",
              "\x60b\x60, \x60e\x60, \x60f\x60, \x60n\x60, \x60r\x60, \x60\\\x60, \x60\"\x60, \x60x\x60, \x60u\x60, \x60U\x60",
-             at+start,at+start);
+             at+start, at+start);
         return end;
     }
-    var p = start+1;
-    while p < end && p < start+1+count && parse_digit(raw[p],16) >= 0 { p += 1; }
-    if p != start+1+count {
-        late(g,"too few unicode value digits","unicode hexadecimal value",at+p,at+p);
-    } else {
-        let ch,_ = parse_int(raw[start+1..p],16);
-        if ch > 0x10ffff || (ch >= 0xd800 && ch <= 0xdfff) {
-            late(g,"invalid value","unicode hexadecimal value",at+start+1,at+start+1);
-        }
+    var i = start+1;
+    while i < end && i < start+1+count && parse_digit(raw[i], 16) >= 0 { i += 1; }
+    if i != start+1+count {
+        late(p, "too few unicode value digits", "unicode hexadecimal value", at+i, at+i);
+        return i;
     }
-    p
+    let ch, _ = parse_int(raw[start+1..i], 16);
+    if ch > 0x10ffff || (ch >= 0xd800 && ch <= 0xdfff) {
+        late(p, "invalid value", "unicode hexadecimal value", at+start+1, at+start+1);
+    } else { push_utf8(out, ch); }
+    i
 }
 
 // A backslash can hide a line break and all blanks after it.
-fn check_continuation(raw: const u8[:], at: i64, start: i64, end: i64, g: Grammar&) -> i64 {
-    var p = start;
-    while p < end && blank(raw[p]) { p += 1; }
-    if p == end || (raw[p] != '\n' && raw[p] != '\r') {
-        late(g,"invalid multi-line basic string","newline",at+p,at+p);
+fn skip_hidden(p: Parser&, raw: const u8[:], at: i64, start: i64, end: i64) -> i64 {
+    var i = start;
+    while i < end && blank(raw[i]) { i += 1; }
+    if i == end || (raw[i] != '\n' && raw[i] != '\r') {
+        late(p, "invalid multi-line basic string", "newline", at+i, at+i);
         return end;
     }
-    while p < end && (blank(raw[p]) || raw[p] == '\n' || raw[p] == '\r') {
-        if raw[p] == '\r' && (p+1 == end || raw[p+1] != '\n') {
-            late(g,"carriage return must be followed by newline","newline",at+p+1,at+p+1);
+    while i < end && (blank(raw[i]) || raw[i] == '\n' || raw[i] == '\r') {
+        if raw[i] == '\r' && (i+1 == end || raw[i+1] != '\n') {
+            late(p, "carriage return must be followed by newline", "newline", at+i+1, at+i+1);
         }
-        p += 1;
+        i += 1;
     }
-    p
+    i
 }
 
-fn check_basic(raw: const u8[:], at: i64, g: Grammar&, multiline: bool) {
+fn read_basic(p: Parser&, raw: const u8[:], at: i64, multiline: bool, out: u8[>..]&) {
     let name = if multiline { "invalid multi-line basic string" } else { "invalid basic string" };
     let end = raw.len-(if multiline { 3 } else { 1 });
-    var p = if multiline { block_newline(raw) } else { 1 };
-    if end < p || !ends_with(raw,if multiline { "\"\"\"" } else { "\"" }) {
-        late(g,name,"\x60\"\x60",at+raw.len,at+raw.len);
+    var i = if multiline { block_start(raw) } else { 1 };
+    if end < i || !ends_with(raw, if multiline { "\"\"\"" } else { "\"" }) {
+        late(p, name, "\x60\"\x60", at+raw.len, at+raw.len);
         return;
     }
-    while p < end {
-        let c = raw[p];
-        if plain_basic(c,multiline) { p += 1; }
-        else if c == '\\' {
-            p += 1;
-            let hidden = multiline && p < end && (blank(raw[p]) || raw[p] == '\r' || raw[p] == '\n');
-            p = if hidden { check_continuation(raw,at,p,end,g) } else { check_escape(raw,at,p,end,g) };
-        } else if multiline && c == '\r' {
-            p += 1;
-            if p == end || raw[p] != '\n' {
-                late(g,"carriage return must be followed by newline","newline",at+p,at+p);
+    loop {
+        var start = i;
+        while i < end && plain_basic(raw[i], multiline) { i += 1; }
+        out.append(raw[start..i]);
+        if i == end { return; }
+        if raw[i] == '\\' {
+            i += 1;
+            let hidden = multiline && i < end && (blank(raw[i]) || raw[i] == '\r' || raw[i] == '\n');
+            i = if hidden { skip_hidden(p, raw, at, i, end) } else { read_escape(p, raw, at, i, end, out) };
+        } else if multiline && raw[i] == '\r' {
+            out.push('\r');
+            i += 1;
+            if i == end || raw[i] != '\n' {
+                late(p, "carriage return must be followed by newline", "newline", at+i, at+i);
             }
         } else {
-            let start = p;
-            while p < end && !plain_basic(raw[p],multiline) && raw[p] != '\\' && !(multiline && raw[p] == '\r') { p += 1; }
-            late(g,name,if multiline { "\x60\\\x60, characters" } else { "non-double-quote visible characters, \x60\\\x60" },
-                 at+start,at+p);
+            start = i;
+            while i < end && !plain_basic(raw[i], multiline) && raw[i] != '\\' && !(multiline && raw[i] == '\r') { i += 1; }
+            late(p, name, if multiline { "\x60\\\x60, characters" } else { "non-double-quote visible characters, \x60\\\x60" },
+                 at+start, at+i);
         }
     }
 }
 
-fn check_string(raw: const u8[:], at: i64, kind: i64, g: Grammar&) {
-    if kind == '"' || kind == BASIC_BLOCK { check_basic(raw,at,g,kind == BASIC_BLOCK); }
-    else { check_literal(raw,at,g,kind == LITERAL_BLOCK); }
-}
-
-fn missing_key(g: Grammar&, at: i64) {
-    late(g,"unquoted keys cannot be empty","letters, numbers, \x60-\x60, \x60_\x60",at,at);
-}
-
-fn check_key(text: const u8[:], g: Grammar&, t: Token) {
-    let raw = text[t.start..t.end];
-    if t.kind == BASIC_BLOCK {
-        late(g,"keys cannot be multi-line basic strings","basic string, literal string",t.start,t.end);
-    } else if t.kind == LITERAL_BLOCK {
-        late(g,"keys cannot be multi-line literal strings","basic string, literal string",t.start,t.end);
-    } else if t.kind != ATOM { check_string(raw,t.start,t.kind,g); }
-    else {
-        for c,i in raw {
-            if ascii::is_alnum(c) || c == '-' || c == '_' { continue; }
-            var end = i+1;
-            while end < raw.len && !ascii::is_alnum(raw[end]) && raw[end] != '-' && raw[end] != '_' { end += 1; }
-            late(g,"invalid unquoted key","letters, numbers, \x60-\x60, \x60_\x60",t.start+i,t.start+end);
-            return;
-        }
+// Appends what a quoted token stands for.
+fn read_string(p: Parser&, t: Token, out: u8[>..]&) {
+    let raw = p.text[t.start..t.end];
+    match t.kind {
+        Basic => { read_basic(p, raw, t.start, false, out); },
+        BasicBlock => { read_basic(p, raw, t.start, true, out); },
+        Literal => { read_literal(p, raw, t.start, false, out); },
+        LiteralBlock => { read_literal(p, raw, t.start, true, out); },
+        _ => {},
     }
 }
 
-fn text_token(kind: i64) -> bool {
-    kind == '"' || kind == '\'' || kind == ATOM || kind == BASIC_BLOCK || kind == LITERAL_BLOCK
+fn missing_key(p: Parser&, at: i64) {
+    late(p, "unquoted keys cannot be empty", "letters, numbers, \x60-\x60, \x60_\x60", at, at);
 }
 
-// simple-key *( ws "." ws simple-key ). An absent component is an empty
-// key. Return false if the last component is absent.
-fn check_keys(text: const u8[:], g: Grammar&) -> bool {
+fn key_byte(c: u8) -> bool { ascii::is_alnum(c) || c == '-' || c == '_' }
+
+fn check_bare_key(p: Parser&, t: Token) {
+    let raw = p.text[t.start..t.end];
+    for c, i in raw {
+        if key_byte(c) { continue; }
+        var end = i+1;
+        while end < raw.len && !key_byte(raw[end]) { end += 1; }
+        late(p, "invalid unquoted key", "letters, numbers, \x60-\x60, \x60_\x60", t.start+i, t.start+end);
+        return;
+    }
+}
+
+enum Path { Assignment, Header, List }
+
+// One or more keys with dots between them. An absent one counts as empty.
+// Returns whether the last one is there, and the entry to which the path leads
+// from ROOT, or -1 once the tree is not built any more.
+fn read_path(p: Parser&, root: i64, path: Path) -> bool, i64 {
+    var id = root;
     loop {
-        take_blank(text,g);
-        let found = text_token(g.next.kind);
+        take_blank(p);
+        let t = p.next;
+        let found = quoted_kind(t.kind) || t.kind == Kind.Atom;
+        var decoded: u8[>..] = [];
         if found {
-            check_key(text,g,take(text,g));
-            take_blank(text,g);
-        } else { missing_key(g,g.next.start); }
-        if g.next.kind != '.' { return found; }
-        let _ = take(text,g);
+            let _ = take(p);
+            match t.kind {
+                Atom => { check_bare_key(p, t); },
+                BasicBlock => { late(p, "keys cannot be multi-line basic strings", "basic string, literal string", t.start, t.end); },
+                LiteralBlock => { late(p, "keys cannot be multi-line literal strings", "basic string, literal string", t.start, t.end); },
+                _ => { read_string(p, t, decoded); },
+            }
+            take_blank(p);
+        } else { missing_key(p, t.start); }
+        let more = p.next.kind == Kind.Dot;
+        if id >= 0 && building(p) {
+            let key = if t.kind == Kind.Atom { p.text[t.start..t.end] } else { decoded[..] };
+            id = if more { enter(p, id, key, path, t, root) } else { define(p, id, key, path, t) };
+        } else { id = -1; }
+        if !more { return found, id; }
+        let _ = take(p);
     }
 }
 
-fn check_line_end(text: const u8[:], g: Grammar&) {
-    take_blank(text,g);
-    let t = take(text,g);
-    if t.kind == '#' { let _ = take(text,g); }
-    else if t.kind != '\n' && t.kind != END {
-        fail(g,"unexpected key or value","newline, \x60#\x60",t.start,t.start);
+fn add_entry(p: Parser&, parent: i64, key: const u8[:], value: Value, at: Token) -> i64 {
+    let id = new_entry(p.tree, parent, key, value, span(at.start, at.end));
+    // Without a message, the document is too large.
+    if id < 0 { set_fault(p.clash, "", "", at.start, at.end); }
+    id
+}
+
+fn duplicate(p: Parser&, at: Token) -> i64 {
+    set_fault(p.clash, "duplicate key", "", at.start, at.end);
+    -1
+}
+
+// The table KEY on the way to the last key of a path.
+fn enter(p: Parser&, parent: i64, key: const u8[:], path: Path, at: Token, root: i64) -> i64 {
+    let header = path != Path.Assignment;
+    let id = member(p.tree, parent, key);
+    if id < 0 { return add_entry(p, parent, key, if header { Value.Implicit } else { Value.Dotted }, at); }
+    let entry .= p.tree.entries[id];
+    match entry.value {
+        Implicit, Dotted => {
+            if !header { entry.value = Value.Dotted; }
+            return id;
+        },
+        Table => { if header { return id; } return duplicate(p, at); },
+        Tables => { if header { return entry.last; } return duplicate(p, at); },
+        Inline => { if p.tree.entries[root].value == Value.Inline { return duplicate(p, at); } },
+        _ => {},
+    }
+    if p.clash.start < 0 {
+        set_fault(p.clash, "cannot extend value of type ", "", at.start, at.end);
+        format(p.clash.message, type_name(entry.value), " with a dotted key");
+    }
+    -1
+}
+
+// The last key of a path.
+fn define(p: Parser&, parent: i64, key: const u8[:], path: Path, at: Token) -> i64 {
+    let found = member(p.tree, parent, key);
+    if path == Path.List {
+        let list = if found < 0 { add_entry(p, parent, key, Value.Tables, at) } else { found };
+        if list < 0 { return -1; }
+        if p.tree.entries[list].value != Value.Tables { return duplicate(p, at); }
+        return add_entry(p, list, "", Value.Table, at);
+    }
+    let header = path == Path.Header;
+    if found < 0 { return add_entry(p, parent, key, if header { Value.Table } else { Value.Bool { false } }, at); }
+    let entry .= p.tree.entries[found];
+    if !header || entry.value != Value.Implicit { return duplicate(p, at); }
+    entry.value = Value.Table;
+    entry.name = span(at.start, at.end);
+    found
+}
+
+fn type_name(value: Value) -> const u8[:] {
+    match value {
+        Text => "string", Datetime => "datetime", Bool => "boolean", Integer => "integer", Float => "float",
+        Tables => "array", Array => "array", Inline => "inline table", _ => "table",
     }
 }
 
-fn check_header(text: const u8[:], g: Grammar&) {
-    let _ = take(text,g);
-    let list = g.next.kind == '[';
-    if list { let _ = take(text,g); }
-    let named = check_keys(text,g);
-    if g.next.kind != ']' {
+fn read_line_end(p: Parser&) {
+    take_blank(p);
+    let t = take(p);
+    if t.kind == Kind.Comment { let _ = take(p); }
+    else if t.kind != Kind.Newline && t.kind != Kind.End {
+        fail(p, "unexpected key or value", "newline, \x60#\x60", t.start, t.start);
+    }
+}
+
+// Returns the table that the next lines belong to.
+fn read_header(p: Parser&, root: i64) -> i64 {
+    let open = take(p);
+    let list = p.next.kind == Kind.Open;
+    if list { let _ = take(p); }
+    let named, id = read_path(p, root, if list { Path.List } else { Path.Header });
+    if p.next.kind != Kind.Close {
         // An absent key already explains the header.
         if named {
-            fail(g,if list { "unclosed array table" } else { "unclosed table" },
-                 if list { "\x60]]\x60" } else { "\x60]\x60" },g.last,g.last);
+            fail(p, if list { "unclosed array table" } else { "unclosed table" },
+                 if list { "\x60]]\x60" } else { "\x60]\x60" }, p.last, p.last);
         }
-        while g.next.kind != '\n' && g.next.kind != END { let _ = take(text,g); }
-        return;
+        while p.next.kind != Kind.Newline && p.next.kind != Kind.End { let _ = take(p); }
+        return -1;
     }
-    let close = take(text,g);
+    let close = take(p);
     if list {
-        if g.next.kind != ']' { fail(g,"unclosed array table","\x60]\x60",close.end,close.end); return; }
-        let _ = take(text,g);
+        if p.next.kind != Kind.Close { fail(p, "unclosed array table", "\x60]\x60", close.end, close.end); return -1; }
+        let _ = take(p);
     }
-    check_line_end(text,g);
+    if id >= 0 { p.tree.entries[id].source = span(open.start, p.last); }
+    read_line_end(p);
+    id
 }
 
-fn check_scalar(text: const u8[:], g: Grammar&) {
-    let t = take(text,g);
-    if t.kind != ATOM && t.kind != '.' {
-        check_string(text[t.start..t.end],t.start,t.kind,g);
-        return;
-    }
-    var end = t.end;
+fn read_unquoted(p: Parser&, first: Token) -> Value {
+    var end = first.end;
     loop {
         // Only a date and its time can be separated by blanks.
-        if g.next.kind == ' ' {
-            if lex(text,g.next.end).kind != ATOM { break; }
-            let _ = take(text,g);
-        } else if g.next.kind != ATOM && g.next.kind != '.' { break; }
-        end = take(text,g).end;
+        if p.next.kind == Kind.Blank {
+            if lex(p.text, p.next.end).kind != Kind.Atom { break; }
+            let _ = take(p);
+        } else if p.next.kind != Kind.Atom && p.next.kind != Kind.Dot { break; }
+        end = take(p).end;
     }
-    check_unquoted(text[t.start..end],t.start,g);
+    let raw = p.text[first.start..end];
+    if raw == "true" { return Value.Bool { true }; }
+    if raw == "false" { return Value.Bool { false }; }
+    let n, whole = integer(raw);
+    if whole { return Value.Integer { n }; }
+    let f, decimal = float_value(raw);
+    if decimal { return Value.Float { f }; }
+    check_unquoted(raw, first.start, p);
+    let start = p.tree.data.len;
+    if building(p) && !datetime(raw, p.tree.data) { set_fault(p.clash, "", "", first.start, end); }
+    Value.Datetime { span(start, p.tree.data.len) }
 }
 
-recursive fn check_array(text: const u8[:], g: Grammar&) {
+recursive fn read_array(p: Parser&, id: i64) {
     var separated = true;
-    while g.fault.start < 0 {
-        let kind = g.next.kind;
-        if kind == END { fail(g,"unclosed array","\x60]\x60",g.last,g.last); }
-        else if kind == ' ' || kind == '#' || kind == '\n' { let _ = take(text,g); }
-        else if kind == ']' { let _ = take(text,g); return; }
-        else if kind == '=' {
-            fail(g,"unexpected \x60=\x60 in array","value, \x60]\x60",g.next.start,g.next.end);
-        } else if kind == ',' {
-            if separated { fail(g,"extra comma in array","value",g.next.start,g.next.end); }
-            separated = true;
-            let _ = take(text,g);
-        } else {
-            if !separated {
-                fail(g,"missing comma between array elements","\x60,\x60",g.next.start,g.next.start);
-            }
-            check_value(text,g);
-            separated = false;
+    while p.fault.start < 0 {
+        let t = p.next;
+        match t.kind {
+            End => { fail(p, "unclosed array", "\x60]\x60", p.last, p.last); },
+            Blank, Comment, Newline => { let _ = take(p); },
+            Close => { let _ = take(p); return; },
+            Equals => { fail(p, "unexpected \x60=\x60 in array", "value, \x60]\x60", t.start, t.end); },
+            Comma => {
+                if separated { fail(p, "extra comma in array", "value", t.start, t.end); }
+                separated = true;
+                let _ = take(p);
+            },
+            _ => {
+                if !separated { fail(p, "missing comma between array elements", "\x60,\x60", t.start, t.start); }
+                let nameless = Token { Kind.End, 0, 0 };
+                read_value(p, if id >= 0 && building(p) { add_entry(p, id, "", Value.Bool { false }, nameless) } else { -1 });
+                separated = false;
+            },
         }
     }
 }
@@ -341,87 +457,130 @@ fn needed(n: Need) -> const u8[:] {
     match n { Key => "key", Equals => "\x60=\x60", Value => "value", Comma => "\x60,\x60", }
 }
 
-fn misplaced(kind: i64, need: Need) -> const u8[:] {
-    if kind == ',' { return if need != Need.Comma { "extra comma in inline table" } else { "" }; }
-    if kind == '=' {
-        return if need == Need.Value || need == Need.Comma { "extra assignment between key-value pairs" } else { "" };
+fn misplaced(kind: Kind, need: Need) -> const u8[:] {
+    match kind {
+        Comma => if need != Need.Comma { "extra comma in inline table" } else { "" },
+        Equals => if need == Need.Value || need == Need.Comma { "extra assignment between key-value pairs" } else { "" },
+        Close => if need != Need.Value { "invalid inline table element" } else { "" },
+        OpenInline, Open => if need == Need.Equals { "missing assignment between key-value pairs" }
+                            else if need != Need.Value { "missing key for inline table element" } else { "" },
+        _ => if need == Need.Equals { "missing assignment between key-value pairs" }
+             else if need == Need.Comma { "missing comma between key-value pairs" } else { "" },
     }
-    if kind == ']' { return if need != Need.Value { "invalid inline table element" } else { "" }; }
-    if need == Need.Equals { return "missing assignment between key-value pairs"; }
-    if kind == '{' || kind == '[' {
-        return if need != Need.Value { "missing key for inline table element" } else { "" };
-    }
-    if need == Need.Comma { "missing comma between key-value pairs" } else { "" }
 }
 
-recursive fn check_inline(text: const u8[:], g: Grammar&) {
+recursive fn read_inline(p: Parser&, id: i64) {
     var need = Need.Key;
-    while g.fault.start < 0 {
-        let t = g.next;
-        if t.kind == ' ' || t.kind == '#' || t.kind == '\n' { let _ = take(text,g); continue; }
-        if t.kind == '}' || t.kind == END {
+    var child = -1;
+    while p.fault.start < 0 {
+        let t = p.next;
+        if trivia(t.kind) { let _ = take(p); continue; }
+        if t.kind == Kind.CloseInline || t.kind == Kind.End {
             // The value of a key without one is an empty string.
-            let at = if t.kind == END { g.last } else { t.start };
-            if need == Need.Equals || need == Need.Value { check_literal("",at,g,false); }
-            if t.kind == END { fail(g,"unclosed inline table","\x60}\x60",at,at); }
-            let _ = take(text,g);
+            let at = if t.kind == Kind.End { p.last } else { t.start };
+            if need == Need.Equals || need == Need.Value { late(p, "invalid literal string", "\x60'\x60", at, at); }
+            if t.kind == Kind.End { fail(p, "unclosed inline table", "\x60}\x60", at, at); }
+            let _ = take(p);
             return;
         }
-        let problem = misplaced(t.kind,need);
-        if problem.len > 0 { fail(g,problem,needed(need),t.start,t.start); return; }
-        if need == Need.Value { check_value(text,g); need = Need.Comma; }
-        else if t.kind == ',' { let _ = take(text,g); need = Need.Key; }
-        else if t.kind == '=' {
-            if need == Need.Key { missing_key(g,t.start); }
-            let _ = take(text,g);
+        let problem = misplaced(t.kind, need);
+        if problem.len > 0 { fail(p, problem, needed(need), t.start, t.start); return; }
+        if need == Need.Value { read_value(p, child); need = Need.Comma; }
+        else if t.kind == Kind.Comma { let _ = take(p); need = Need.Key; }
+        else if t.kind == Kind.Equals {
+            if need == Need.Key { missing_key(p, t.start); child = -1; }
+            let _ = take(p);
             need = Need.Value;
-        } else { let _ = check_keys(text,g); need = Need.Equals; }
-    }
-}
-
-recursive fn check_value(text: const u8[:], g: Grammar&) {
-    let t = g.next;
-    if t.kind == '=' { fail(g,"extra \x60=\x60","nothing",t.start,t.end); }
-    else if t.kind == '}' { fail(g,"missing inline table opening","\x60{\x60",t.start,t.start); }
-    else if t.kind == ']' { fail(g,"missing array opening","\x60[\x60",t.start,t.start); }
-    else if t.kind == '{' || t.kind == '[' {
-        if g.depth == MAX_NESTING { fail(g,"cannot recurse further; max recursion depth met","",t.start,t.end); return; }
-        let _ = take(text,g);
-        g.depth += 1;
-        if t.kind == '{' { check_inline(text,g); } else { check_array(text,g); }
-        g.depth -= 1;
-    } else if text_token(t.kind) || t.kind == '.' { check_scalar(text,g); }
-    else { check_unquoted("",t.start,g); }
-}
-
-fn check_assignment(text: const u8[:], g: Grammar&) {
-    if g.next.kind == '=' { missing_key(g,g.next.start); }
-    else {
-        let named = g.next.kind != '.';
-        let _ = check_keys(text,g);
-        if g.next.kind != '=' {
-            fail(g,if named { "key with no value" } else { "missing value for key" },"\x60=\x60",g.next.start,g.next.start);
-            return;
+        } else {
+            let _, found = read_path(p, id, Path.Assignment);
+            child = found;
+            need = Need.Equals;
         }
     }
-    let _ = take(text,g);
-    take_blank(text,g);
-    check_value(text,g);
-    if g.fault.start < 0 { check_line_end(text,g); }
 }
 
-fn check_grammar(text: const u8[:]) -> Fault, bool {
-    var g = Grammar {};
-    g.next = lex(text,if starts_with(text,"\xef\xbb\xbf") { 3 } else { 0 });
-    while g.fault.start < 0 && g.next.kind != END {
-        let t = g.next;
-        if t.kind == '[' { check_header(text,g); }
-        else if t.kind == ']' { fail(g,"missing table open","\x60[\x60",t.start,t.start); }
-        else if t.kind == ',' || t.kind == '{' || t.kind == '}' {
-            fail(g,"invalid key-value pair","key",t.start,t.start);
-        } else if t.kind == ' ' || t.kind == '#' || t.kind == '\n' { let _ = take(text,g); }
-        else { check_assignment(text,g); }
+// Reads a value into an entry, or only checks it if that is -1.
+recursive fn read_value(p: Parser&, id: i64) {
+    let t = p.next;
+    var value = Value.Array;
+    match t.kind {
+        Equals => { fail(p, "extra \x60=\x60", "nothing", t.start, t.end); return; },
+        CloseInline => { fail(p, "missing inline table opening", "\x60{\x60", t.start, t.start); return; },
+        Close => { fail(p, "missing array opening", "\x60[\x60", t.start, t.start); return; },
+        Open, OpenInline => {
+            if p.depth == MAX_NESTING { fail(p, "cannot recurse further; max recursion depth met", "", t.start, t.end); return; }
+            let _ = take(p);
+            p.depth += 1;
+            let map = t.kind == Kind.OpenInline;
+            if map { value = Value.Inline; }
+            if id >= 0 { p.tree.entries[id].value = value; }
+            if map { read_inline(p, id); } else { read_array(p, id); }
+            p.depth -= 1;
+        },
+        Atom, Dot => { value = read_unquoted(p, take(p)); },
+        Basic, Literal, BasicBlock, LiteralBlock => {
+            let start = p.tree.data.len;
+            read_string(p, take(p), p.tree.data);
+            value = Value.Text { span(start, p.tree.data.len) };
+        },
+        _ => { check_unquoted("", t.start, p); return; },
     }
-    if g.fault.start >= 0 { return g.fault,true; }
-    return g.late,false;
+    if id < 0 { return; }
+    p.tree.entries[id].value = value;
+    p.tree.entries[id].source = span(t.start, p.last);
+}
+
+fn read_assignment(p: Parser&, parent: i64) {
+    var id = -1;
+    if p.next.kind == Kind.Equals { missing_key(p, p.next.start); }
+    else {
+        let named = p.next.kind != Kind.Dot;
+        let _, found = read_path(p, parent, Path.Assignment);
+        if p.next.kind != Kind.Equals {
+            fail(p, if named { "key with no value" } else { "missing value for key" }, "\x60=\x60", p.next.start, p.next.start);
+            return;
+        }
+        id = found;
+    }
+    let _ = take(p);
+    take_blank(p);
+    read_value(p, id);
+    if p.fault.start < 0 { read_line_end(p); }
+}
+
+// Adds a document to a tree and returns its root, or -1 and leaves a fault
+// that explain_fault() can write out.
+fn document(t: Tree&, text: const u8[:]) -> i64 {
+    t.fault = Fault {};
+    var p = Parser { tree: t, text: text, .. };
+    let valid = text.len <= unix::document_limit()-t.data.len && hx::valid_bytes(text) == text.len;
+    let root = if valid { new_entry(t, -1, "", Value.Table) } else { -1 };
+    if root >= 0 { t.entries[root].source = span(0, text.len); }
+    var parent = root;
+    p.next = lex(text, if starts_with(text, "\xef\xbb\xbf") { 3 } else { 0 });
+    while p.fault.start < 0 && p.next.kind != Kind.End {
+        let t = p.next;
+        match t.kind {
+            Open => { parent = read_header(p, root); },
+            Close => { fail(p, "missing table open", "\x60[\x60", t.start, t.start); },
+            Comma, OpenInline, CloseInline => { fail(p, "invalid key-value pair", "key", t.start, t.start); },
+            Blank, Comment, Newline => { let _ = take(p); },
+            _ => { read_assignment(p, parent); },
+        }
+        // What follows this item can only break the grammar.
+        if p.late.start < 0 && p.clash.start >= 0 { p.late = p.clash; }
+    }
+    t.fault = if p.fault.start >= 0 { p.fault } else { p.late };
+    if t.fault.start < 0 { return root; }
+    if t.fault.message.len == 0 { t.fault = Fault {}; }
+    -1
+}
+
+// Adds a single value, such as an option which is set while the editor runs.
+fn value(t: Tree&, text: const u8[:]) -> i64 {
+    var p = Parser { tree: t, text: trim(text), .. };
+    let id = new_entry(t, -1, "", Value.Implicit);
+    p.next = lex(p.text, 0);
+    read_value(p, id);
+    if p.next.kind != Kind.End || p.fault.start >= 0 || !building(p) { -1 } else { id }
 }

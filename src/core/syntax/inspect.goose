@@ -46,7 +46,7 @@ fn pretty_print_tree(nodes: const ts::Node[:], root: i64, out: u8[>..]&) {
 
 fn get_scopes(language: const u8[:], text: const u8[:], pos: i64, revision: i64,
               out: u8[>..]&) {
-    let root = ts::Layer { language: syntax::language_id(language), start:0, end:text.len, .. };
+    let root = ts::Layer { language: syntax::language_id(language), start: 0, end: text.len, .. };
     var nodes: ts::Node[>..] = [];
     out.push('[');
     // Indentation scopes come from the host syntax, including the raw

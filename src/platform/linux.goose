@@ -4,15 +4,61 @@ namespace unix;
 
 extern fn hx_stack_limit() -> i64;
 
+// The errors that the editor handles by themselves.
+const ENOENT = -2;
+const EINTR = -4;
+const EIO = -5;
+const EBADF = -9;
+const EAGAIN = -11;
+const ENOMEM = -12;
+const EACCES = -13;
+const EEXIST = -17;
+const ENODEV = -19;
+const ENOTDIR = -20;
+const EISDIR = -21;
+const EINVAL = -22;
+const EFBIG = -27;
+const EPIPE = -32;
+const ENAMETOOLONG = -36;
+const ELOOP = -40;
+const EOPNOTSUPP = -95;
+const ETIMEDOUT = -110;
+const EINPROGRESS = -115;
+const ESTALE = -116;
+
+// The directory of a relative path.
+const AT_FDCWD = -100;
+
+// Flags of hx_open with their values on x86-64. The host translates them, and
+// adds O_CLOEXEC.
+const O_RDONLY = 0;
+const O_WRONLY = 1;
+const O_RDWR = 2;
+const O_CREAT = 0x40;
+const O_EXCL = 0x80;
+const O_TRUNC = 0x200;
+const O_APPEND = 0x400;
+const O_NONBLOCK = 0x800;
+const O_DIRECTORY = 0x10000;
+const O_NOFOLLOW = 0x20000;
+const O_PATH = 0x200000;
+
 // Leave one page available for small temporary values in the same region.
-fn document_limit() -> i64 { return max(0,hx_stack_limit()-65536); }
+fn document_limit() -> i64 { return max(0, hx_stack_limit()-65536); }
 
 extern fn hx_close(fd: i64) -> i64;
 extern fn hx_read(data: u8[:], fd: i64) -> i64;
 extern fn hx_pread(data: u8[:], fd: i64, offset: i64) -> i64;
 extern fn hx_write(data: const u8[:], fd: i64) -> i64;
+// struct pollfd. The kernel fills in the upper half of events.
+struct Watched { fd: i32, events: i32 = POLL_IN }
+extern fn hx_poll_list(list: Watched[:], timeout: i64) -> i64;
 extern fn hx_poll3(fd: i64, other: i64, worker: i64, events: i64, timeout: i64) -> i64;
 extern fn hx_poll(fd: i64, other: i64, events: i64, timeout: i64) -> i64;
+
+const POLL_IN: i32 = 1;
+const POLL_OUT: i32 = 4;
+
 extern fn hx_tty(data: u8[:], fd: i64, request: i64) -> i64;
 extern fn hx_tty_open() -> i64;
 extern fn hx_signals(on: i64) -> i64;
@@ -62,14 +108,23 @@ extern fn hx_wait(pid: i64, flags: i64) -> i64;
 extern fn hx_stop(pid: i64, force: i64) -> i64;
 extern fn hx_stop_group(pid: i64, force: i64) -> i64;
 
+// What can end the sleep of the editor: a file descriptor with something to
+// read or write, or the time in milliseconds after which some work is due.
+root struct Wakeups { list: Watched[>..] = [], timeout: i64 = 0 }
+
+fn watch(w: Wakeups&, fd: i64, events: i32 = POLL_IN) { if fd >= 0 { w.list.push(Watched { fd: fd as i32, events: events }); } }
+fn wake_within(w: Wakeups&, milliseconds: i64) { w.timeout = clamp(milliseconds, 0, w.timeout); }
+fn sleep(w: Wakeups&) -> bool { hx_poll_list(w.list[..], w.timeout) >= 0 }
+fn woken_by(w: const Wakeups&, index: i64) -> bool { w.list[index].events >> 16 != 0 }
+
 fn write_all(fd: i64, data: const u8[:]) -> bool {
     var pos = 0;
     while pos < data.len {
-        let n = hx_write(data[pos..],fd);
+        let n = hx_write(data[pos..], fd);
         if n <= 0 { return false; }
         pos += n;
     }
-    return true;
+    true
 }
 
 fn cwd(out: u8[>..]&) -> bool {
@@ -77,7 +132,7 @@ fn cwd(out: u8[>..]&) -> bool {
     let n = hx_getcwd(buf[..]);
     if n <= 0 { return false; }
     out.append(buf[..n-1]);
-    return true;
+    true
 }
 
 extern fn hx_tcp_begin(address: const u8[:], port: i64, scope: i64) -> i64;

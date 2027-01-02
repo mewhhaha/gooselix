@@ -103,19 +103,86 @@ fn show_document(e: Editor&) -> bool {
         select(e, r);
         if replace { center_jump(e); }
     } else {
-        let view = e.tree.focus;
-        var index = state_index(e, view, id);
-        if index < 0 {
-            index = e.views.len;
-            e.views.push(ViewState { view:view, doc:id, .. });
-        }
         var ranges: hx::Range[>..] = [];
         ranges.push(r);
         var primary = 0;
         hx::ensure_invariants(stored_text(e.docs[id]), ranges, primary);
-        store_selection(e.views[index], ranges, primary);
+        store_selection(own_state(e, e.tree.focus, id), ranges, primary);
     }
     true
+}
+
+fn yank_diagnostics(e: Editor&) {
+    let name = svc::result.yank_register;
+    var msg: u8[>..] = [];
+    if reg::write(e.registers, name, svc::diagnostic_yank) {
+        let count = svc::diagnostic_yank.items.len;
+        format(msg, "Yanked ", count, if count == 1 { " diagnostic" } else { " diagnostics" }, " to register ");
+        push_utf8(msg, name);
+        message(e, msg);
+    } else { command_error(e, "yank-diagnostic", e.registers.error); }
+}
+
+// Open the prompt for a value that a service asks for.
+fn ask_value(e: Editor&) {
+    let prompt = match svc::result.ask { Value q => Prompt.Answer { q.command }, _ => Prompt.Command };
+    cover_picker(e);
+    cover_prompt(e);
+    start_prompt(e, prompt);
+    if prompt == PARAMETER {
+        e.prompt_label.clear();
+        e.prompt_label.append(svc::result.title);
+        // Completions first appear after an edit. An empty answer
+        // stands for the parameter's default.
+        e.prompt_dirty = false;
+    }
+    e.prompt.append(svc::result.prompt);
+    e.prompt_pos = e.prompt.len;
+}
+
+fn show_completion(e: Editor&) {
+    if svc::result.empty_menu { dismiss_completion(e); return; }
+    if e.mode != Mode.Insert || picking(e) || prompting(e) { svc::dismiss(); return; }
+    if svc::result.completion_row >= 0 {
+        if !e.completion { return; }
+        let at = hx::line_pos(e.completion_items, svc::result.completion_row);
+        let end = hx::line_end(e.completion_items, at);
+        var pos = at;
+        line::replace(e.completion_items, pos, at, end, svc::result.menu);
+        return;
+    }
+    let refresh = e.completion && svc::result.refresh_menu;
+    e.completion_due = -1;
+    e.completion = true;
+    e.completion_items.clear();
+    e.completion_items.append(svc::result.menu);
+    e.completion_selected = if refresh {
+        min(e.completion_selected, svc::menu_count() - 1)
+    } else { -1 };
+}
+
+// The rows of a picker or of a menu of code actions.
+fn show_choices(e: Editor&) {
+    if svc::result.refresh_menu {
+        // A workspace-symbol reply replaces its rows while preserving
+        // the user's query, cursor and preview visibility.
+        if e.picker != Picker.Service || e.table != svc::result.table { return; }
+        e.choices.clear();
+        e.targets.clear();
+        e.choice_data.clear();
+        e.preview.clear();
+        e.preview_name.clear();
+        e.preview_index = -1;
+    } else {
+        // A second code action menu replaces the one that is open.
+        if !e.service_dialog || !svc::result.dialog { cover_picker(e); }
+        picker_begin(e, Picker.Service, svc::result.table);
+    }
+    e.dynamic_symbols = svc::result.dynamic_symbols;
+    e.service_dialog = svc::result.dialog;
+    e.service_preview = svc::result.preview;
+    e.choices.append(svc::result.menu);
+    refilter(e);
 }
 
 fn service_result(e: Editor&, late: bool = false) {
@@ -164,77 +231,14 @@ fn service_result(e: Editor&, late: bool = false) {
         let row = hx::line_number(active_text(e), at, e.docs[e.doc].revision);
         tui::show_diagnostic_now(e.tree.nodes[view].vp, (view << 32) | e.doc, row, at);
     }
-    if svc::diagnostic_yank.items.len > 0 {
-        let name = svc::result.yank_register;
-        var msg: u8[>..] = [];
-        if reg::write(e.registers, name, svc::diagnostic_yank) {
-            let count = svc::diagnostic_yank.items.len;
-            format(msg, "Yanked ", count, if count == 1 { " diagnostic" } else { " diagnostics" }, " to register ");
-            push_utf8(msg, name);
-            message(e, msg);
-        } else { command_error(e, "yank-diagnostic", e.registers.error); }
-    }
-    if svc::result.ask != svc::Ask.Nothing {
-        let prompt = match svc::result.ask { Value q => Prompt.Answer { q.command }, _ => Prompt.Command };
-        cover_picker(e);
-        cover_prompt(e);
-        start_prompt(e, prompt);
-        if prompt == PARAMETER {
-            e.prompt_label.clear();
-            e.prompt_label.append(svc::result.title);
-            // Completions first appear after an edit. An empty answer
-            // stands for the parameter's default.
-            e.prompt_dirty = false;
-        }
-        e.prompt.append(svc::result.prompt);
-        e.prompt_pos = e.prompt.len;
-    }
+    if svc::diagnostic_yank.items.len > 0 { yank_diagnostics(e); }
+    if svc::result.ask != svc::Ask.Nothing { ask_value(e); }
     if svc::result.dismiss_signature && e.popup_kind == tui::PopupKind.Signature { e.popup.clear(); }
     // The output of a shell command or a debugger stays until it is closed.
     let covered = e.popup.len > 0 && persistent_popup(e) && svc::result.popup_kind == tui::PopupKind.Signature;
     if svc::result.popup.len > 0 && !covered { show_popup(e, svc::result.popup_kind, svc::result.popup); }
     if svc::menu_ready() || svc::result.empty_menu {
-        if svc::result.completion {
-            if svc::result.empty_menu { dismiss_completion(e); return; }
-            if e.mode != Mode.Insert || picking(e) || prompting(e) { svc::dismiss(); return; }
-            if svc::result.completion_row >= 0 {
-                if !e.completion { return; }
-                let at = hx::line_pos(e.completion_items, svc::result.completion_row);
-                let end = hx::line_end(e.completion_items, at);
-                var pos = at;
-                line::replace(e.completion_items, pos, at, end, svc::result.menu);
-                return;
-            }
-            let refresh = e.completion && svc::result.refresh_menu;
-            e.completion_due = -1;
-            e.completion = true;
-            e.completion_items.clear();
-            e.completion_items.append(svc::result.menu);
-            e.completion_selected = if refresh {
-                min(e.completion_selected, svc::menu_count() - 1)
-            } else { -1 };
-        } else {
-            if svc::result.refresh_menu {
-                // A workspace-symbol reply replaces its rows while preserving
-                // the user's query, cursor and preview visibility.
-                if e.picker != Picker.Service || e.table != svc::result.table { return; }
-                e.choices.clear();
-                e.targets.clear();
-                e.choice_data.clear();
-                e.preview.clear();
-                e.preview_name.clear();
-                e.preview_index = -1;
-            } else {
-                // A second code action menu replaces the one that is open.
-                if !e.service_dialog || !svc::result.dialog { cover_picker(e); }
-                picker_begin(e, Picker.Service, svc::result.table);
-            }
-            e.dynamic_symbols = svc::result.dynamic_symbols;
-            e.service_dialog = svc::result.dialog;
-            e.service_preview = svc::result.preview;
-            e.choices.append(svc::result.menu);
-            refilter(e);
-        }
+        if svc::result.completion { show_completion(e); } else { show_choices(e); }
     }
 }
 

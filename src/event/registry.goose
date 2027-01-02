@@ -33,7 +33,7 @@ fn register_dynamic_hook(reg: Registry&, name: const u8[:], listener: i64) -> bo
     true
 }
 
-fn dispatch<T,F>(reg: const Registry&, name: const u8[:], value: T&) -> bool {
+fn dispatch<T, F>(reg: const Registry&, name: const u8[:], value: T&) -> bool {
     let id = event_id(reg, name);
     if id < 0 { return false; }
     for h in reg.hooks {

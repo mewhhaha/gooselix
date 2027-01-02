@@ -3,6 +3,7 @@
 // definitions and names need not fit in the socket's packet size.
 namespace svc;
 
+import binary;
 import lsp.tags.query;
 import platform.linux;
 
@@ -104,12 +105,12 @@ fn emit_tags(file: const u8[:], text: const u8[:], indexed: const IndexedTag[:],
 fn consume_tag_rows(data: const u8[:]) -> i64 {
     var at = 0;
     while at + 25 <= data.len {
-        let file = path::number(data, at + 17, 4);
-        let name = path::number(data, at + 21, 4);
+        let file: i64 = binary::u32le(data, at + 17);
+        let name: i64 = binary::u32le(data, at + 21);
         let end = at + 25 + file + name;
         if end > data.len { break; }
-        let t = Tag { data[at], path::number(data, at + 1, 4), path::number(data, at + 5, 4), 0, 0 };
-        let row = IndexedTag { t, path::number(data, at + 9, 4), path::number(data, at + 13, 4) };
+        let t = Tag { data[at], binary::u32le(data, at + 1), binary::u32le(data, at + 5), 0, 0 };
+        let row = IndexedTag { t, binary::u32le(data, at + 9), binary::u32le(data, at + 13) };
         if t.kind >= TAG_KINDS.len || t.start > t.end || row.row > row.last_row ||
            !save_tag(data[at + 25..end - name], data[end - name..end], row) { return -1; }
         at = end;

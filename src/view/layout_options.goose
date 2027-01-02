@@ -3,7 +3,9 @@
 // entries share one buffer, copied to the frame only on a layout change.
 namespace tui;
 import std;
-import loader.toml;
+import loader.toml_grammar;
+import loader.toml_tree;
+import loader.toml_value;
 import view.settings;
 
 let LAYOUT_LEFT = 0;
@@ -79,51 +81,48 @@ fn lists_hint<T>(ids: const u8[:], known: const Named<T>[:]) -> bool {
 }
 
 fn layout_list<T>(layout: Layout&, data: u8[>..]&, slot: i64, small: u8[..64]&,
-               known: const Named<T>[:], access: Access, value: const u8[:], out: u8[>..]&) -> bool {
+               known: const Named<T>[:], access: Access) -> bool {
     match access {
-        Get => {
-            out.push('[');
+        Get to => {
+            to.out.push('[');
             for id, i in layout_value(layout, data, slot, small) {
-                if i > 0 { out.append(", "); }
-                format(out, "\"", known[id].name, "\"");
+                if i > 0 { to.out.append(", "); }
+                format(to.out, "\"", known[id].name, "\"");
             }
-            out.push(']');
+            to.out.push(']');
         },
-        Set => {
+        Set from => {
+            var t = toml::Tree {};
             var items: u8[>..] = [];
-            var text: u8[>..] = [];
-            for part in toml::elements(value) {
-                text.clear();
-                if !toml::decode(part, text) || !list_entry(text, known, items) { return false; }
-            }
+            toml::each(t, toml::value(t, from.value)) { item =>
+                if !list_entry(toml::text(t, item), known, items) { return false; }
+            };
             save_layout(layout, data, slot, small, items);
         },
     }
     true
 }
 
-fn layout_text(layout: Layout&, data: u8[>..]&, slot: i64, small: u8[..64]&, access: Access, value: const u8[:], out: u8[>..]&) -> bool {
+fn layout_text(layout: Layout&, data: u8[>..]&, slot: i64, small: u8[..64]&, access: Access) -> bool {
     match access {
-        Get => { out.append(layout_value(layout, data, slot, small)); },
-        Set => { save_layout(layout, data, slot, small, value); },
+        Get to => { to.out.append(layout_value(layout, data, slot, small)); },
+        Set from => {
+            var text: u8[>..] = [];
+            text.append(from.value);
+            save_layout(layout, data, slot, small, text);
+        },
     }
     true
 }
 
 fn ruler_values(value: const u8[:], columns: u16[>..]&) -> bool {
-    var decoded: u8[>..] = [];
-    if starts_with(trim(value), "[") {
-        if !toml::array(value, decoded, ',') { return false; }
-    } else { decoded.append(value); }
-    var first = 0;
-    for at in decoded.len+1 {
-        if at < decoded.len && decoded[at] != ',' { continue; }
-        let item = trim(decoded[first..at]);
-        first = at+1;
-        if item.len == 0 { continue; }
-        let n, ok = toml::integer(item);
-        if !ok || n < 0 || n > 65535 { return false; }
-        columns.push(n as u16);
-    }
+    var t = toml::Tree {};
+    let root = toml::value(t, value);
+    if !toml::is_array(t, root) { return false; }
+    toml::each(t, root) { item =>
+        let column = toml::unsigned(t, item, 65535);
+        if column < 0 { return false; }
+        columns.push(column as! u16);
+    };
     true
 }

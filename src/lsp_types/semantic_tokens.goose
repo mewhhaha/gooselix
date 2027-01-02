@@ -43,9 +43,9 @@ root struct SemanticTokens {
 }
 
 fn token_uint(n: json::WireNode?) -> u32, bool {
-    let v,ok = json::as_i64(n);
-    if !ok || v < 0 || v > 4294967295 { return 0,false; }
-    return v as u32,true;
+    let v, ok = json::as_i64(n);
+    if !ok || v < 0 || v > 4294967295 { return 0, false; }
+    return v as u32, true;
 }
 
 fn read_tokens(n: json::WireNode?, out: SemanticToken[>..]&) -> bool {
@@ -55,7 +55,7 @@ fn read_tokens(n: json::WireNode?, out: SemanticToken[>..]&) -> bool {
     while item {
         var fields: u32[5] = [0;5];
         for i in 5 {
-            let v,ok = token_uint(item);
+            let v, ok = token_uint(item);
             if !ok || item == null {
                 out.pop_n(out.len-at);
                 return false;
@@ -63,20 +63,20 @@ fn read_tokens(n: json::WireNode?, out: SemanticToken[>..]&) -> bool {
             fields[i] = v;
             item .= item.next;
         }
-        out.push(SemanticToken { fields[0],fields[1],fields[2],fields[3],fields[4] });
+        out.push(SemanticToken { fields[0], fields[1], fields[2], fields[3], fields[4] });
     }
     true
 }
 
 fn read_token_edit(n: json::WireNode?, out: SemanticTokens&) -> bool {
-    let start,found = token_uint(json::member(n,"start"));
-    let count,ok = token_uint(json::member(n,"deleteCount"));
+    let start, found = token_uint(json::member(n, "start"));
+    let count, ok = token_uint(json::member(n, "deleteCount"));
     if !found || !ok { return false; }
-    let raw .= json::member(n,"data");
+    let raw .= json::member(n, "data");
     let at = out.data.len;
     let has_data = rpc::nonnull(raw);
-    if has_data && !read_tokens(raw,out.data) { return false; }
-    out.edits.push(SemanticTokensEdit { start,count,has_data,at,out.data.len-at });
+    if has_data && !read_tokens(raw, out.data) { return false; }
+    out.edits.push(SemanticTokensEdit { start, count, has_data, at, out.data.len-at });
     true
 }
 
@@ -89,22 +89,22 @@ fn read_semantic_tokens(n: json::WireNode?, shape: TokenResponse, out: SemanticT
     out.has_id = false;
     out.delta = false;
     if !rpc::object(n) { return false; }
-    let id .= json::member(n,"resultId");
-    let value,present = json::as_string(id);
+    let id .= json::member(n, "resultId");
+    let value, present = json::as_string(id);
     let valid_id = present || !rpc::nonnull(id);
     let choice = shape == TokenResponse.FullDeltaResult;
     if shape != TokenResponse.Delta && (!choice || valid_id) &&
-       read_tokens(json::member(n,"data"),out.data) {
+       read_tokens(json::member(n, "data"), out.data) {
         // Serde tries the full result first, then an untagged partial.
         if shape == TokenResponse.Partial { return true; }
         if !valid_id && shape != TokenResponse.Result { out.data.clear(); return false; }
     } else {
         if !choice && (shape != TokenResponse.Delta || !valid_id) { return false; }
-        let edits .= json::member(n,"edits");
+        let edits .= json::member(n, "edits");
         if !rpc::array(edits) { return false; }
         var cur .= rpc::first(edits);
         while cur {
-            if !read_token_edit(cur,out) {
+            if !read_token_edit(cur, out) {
                 out.data.clear();
                 out.edits.clear();
                 return false;
@@ -120,19 +120,19 @@ fn read_semantic_tokens(n: json::WireNode?, shape: TokenResponse, out: SemanticT
 
 fn write_tokens(out: u8[>..]&, tokens: const SemanticToken[:]) {
     out.push('[');
-    for token,i in tokens {
+    for token, i in tokens {
         if i > 0 { out.push(','); }
-        format(out,token.delta_line,",",token.delta_start,",",token.length,",",
-               token.token_type,",",token.token_modifiers_bitset);
+        format(out, token.delta_line, ",", token.delta_start, ",", token.length, ",",
+               token.token_type, ",", token.token_modifiers_bitset);
     }
     out.push(']');
 }
 
 fn write_token_edit(out: u8[>..]&, edit: SemanticTokensEdit, data: const SemanticToken[:]) {
-    format(out,"{\"start\":",edit.start,",\"deleteCount\":",edit.delete_count);
+    format(out, "{\"start\":", edit.start, ",\"deleteCount\":", edit.delete_count);
     if edit.has_data {
         out.append(",\"data\":");
-        write_tokens(out,data[edit.first..edit.first+edit.count]);
+        write_tokens(out, data[edit.first..edit.first+edit.count]);
     }
     out.push('}');
 }
@@ -140,20 +140,20 @@ fn write_token_edit(out: u8[>..]&, edit: SemanticTokensEdit, data: const Semanti
 fn write_semantic_tokens(out: u8[>..]&, response: const SemanticTokens&) {
     out.push('{');
     if response.has_id {
-        json::format_key(out,"resultId");
-        json::format_string(out,response.result_id);
+        json::format_key(out, "resultId");
+        json::format_string(out, response.result_id);
         out.push(',');
     }
     if response.delta {
         out.append("\"edits\":[");
-        for edit,i in response.edits {
+        for edit, i in response.edits {
             if i > 0 { out.push(','); }
-            write_token_edit(out,edit,response.data);
+            write_token_edit(out, edit, response.data);
         }
         out.push(']');
     } else {
-        json::format_key(out,"data");
-        write_tokens(out,response.data);
+        json::format_key(out, "data");
+        write_tokens(out, response.data);
     }
     out.push('}');
 }

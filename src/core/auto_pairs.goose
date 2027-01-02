@@ -49,15 +49,15 @@ fn should_close(text: const u8[:], pos: i64, pair: Pair) -> bool {
 // An existing closer is skipped one grapheme at a time. This also handles a
 // following CRLF or combining sequence, whose byte length may differ.
 fn skip_auto_pair(text: const u8[:], r: Range, aligned: bool) -> Range {
-    let a = if is_single_grapheme(text,r,aligned) { next_grapheme(text,r.anchor,aligned) } else { r.anchor };
-    return range(a, next_grapheme(text,r.head,aligned));
+    let a = if is_single_grapheme(text, r, aligned) { next_grapheme(text, r.anchor, aligned) } else { r.anchor };
+    return range(a, next_grapheme(text, r.head, aligned));
 }
 
 fn inserted_auto_pair(text: const u8[:], r: Range, left_len: i64, total: i64,
                       p: i64, aligned: bool) -> Range {
     if r.anchor == r.head { return point(p + left_len); }
     let backward = r.head < r.anchor;
-    if is_single_grapheme(text,r,aligned) {
+    if is_single_grapheme(text, r, aligned) {
         return with_direction(range(p + left_len, p + total), !backward);
     }
     if backward { return range(r.anchor + total, p + left_len); }
@@ -71,7 +71,7 @@ fn inserted_auto_pair(text: const u8[:], r: Range, left_len: i64, total: i64,
 fn auto_pair_insert(text: const u8[:], r: Range, ch: i64, out: u8[>..]&,
                     pairs: const Pair[:], at: i64 = -1) -> Range, bool {
     let aligned = at >= 0;
-    let p = if aligned { at } else { cursor(text,r) };
+    let p = if aligned { at } else { cursor(text, r) };
     let candidate, found = auto_pair_for(ch, pairs);
     var pair = candidate;
     if !found {
@@ -79,14 +79,14 @@ fn auto_pair_insert(text: const u8[:], r: Range, ch: i64, out: u8[>..]&,
         pair = Pair { open: ch, close: ch };
     }
     if ch == pair.close && char_at(text, p) == pair.close {
-        return skip_auto_pair(text,r,aligned), true;
+        return skip_auto_pair(text, r, aligned), true;
     }
     if ch != pair.open || !should_close(text, p, pair) { return r, false; }
     let start = out.len;
     push_utf8(out, pair.open);
     let left_len = out.len - start;
     push_utf8(out, pair.close);
-    return inserted_auto_pair(text,r,left_len,out.len-start,p,aligned), true;
+    return inserted_auto_pair(text, r, left_len, out.len-start, p, aligned), true;
 }
 
 fn auto_pair_insert(text: const u8[:], r: Range, ch: i64, out: u8[>..]&) -> Range, bool {
@@ -94,11 +94,11 @@ fn auto_pair_insert(text: const u8[:], r: Range, ch: i64, out: u8[>..]&) -> Rang
 }
 
 fn handle_pair_delete(text: const u8[:], r: Range, p: i64, aligned: bool) -> Range, Range, bool {
-    let start = prev_grapheme(text,p,aligned);
-    let end = next_grapheme(text,p,aligned);
+    let start = prev_grapheme(text, p, aligned);
+    let end = next_grapheme(text, p, aligned);
     let removed = end - start;
-    let single = is_single_grapheme(text,r,aligned);
-    let next_head = max(0, next_grapheme(text,r.head,aligned) - removed);
+    let single = is_single_grapheme(text, r, aligned);
+    let next_head = max(0, next_grapheme(text, r.head, aligned) - removed);
     var next_anchor = r.anchor;
     if single {
         // Helix subtracts the number of scalars on the *opposite* side
@@ -106,13 +106,13 @@ fn handle_pair_delete(text: const u8[:], r: Range, p: i64, aligned: bool) -> Ran
         var left = 0;
         var right = 0;
         var q = start;
-        while q < p { q = next_char(text,q); left += 1; }
-        while q < end { q = next_char(text,q); right += 1; }
+        while q < p { q = next_char(text, q); left += 1; }
+        while q < end { q = next_char(text, q); right += 1; }
         var delta = if r.head >= r.anchor { left-right } else { right };
         next_anchor = start;
-        while delta < 0 && next_anchor > 0 { next_anchor = prev_char(text,next_anchor); delta += 1; }
+        while delta < 0 && next_anchor > 0 { next_anchor = prev_char(text, next_anchor); delta += 1; }
         q = end;
-        while delta > 0 && q < text.len { q = next_char(text,q); delta -= 1; }
+        while delta > 0 && q < text.len { q = next_char(text, q); delta -= 1; }
         next_anchor += q-end;
     } else if r.head < r.anchor { next_anchor = max(0, r.anchor - removed); }
     return range(start, end), range(next_anchor, next_head), true;
@@ -120,17 +120,17 @@ fn handle_pair_delete(text: const u8[:], r: Range, p: i64, aligned: bool) -> Ran
 
 fn auto_pair_delete(text: const u8[:], r: Range, pairs: const Pair[:], at: i64 = -1) -> Range, Range, bool {
     let aligned = at >= 0;
-    let p = if aligned { at } else { cursor(text,r) };
+    let p = if aligned { at } else { cursor(text, r) };
     if p == 0 || p >= text.len { return point(p), r, false; }
-    if between_auto_pair(text, p, pairs, true) { return handle_pair_delete(text,r,p,aligned); }
+    if between_auto_pair(text, p, pairs, true) { return handle_pair_delete(text, r, p, aligned); }
     if char_is_space(char_before(text, p)) && char_is_space(char_at(text, p)) {
-        let before = prev_grapheme(text,p,aligned);
-        let after = next_grapheme(text,p,aligned);
+        let before = prev_grapheme(text, p, aligned);
+        let after = next_grapheme(text, p, aligned);
         if before > 0 && after < text.len {
-            let outer = char_at(text, prev_grapheme(text,before,true));
+            let outer = char_at(text, prev_grapheme(text, before, true));
             let pair, ok = auto_pair_for(outer, pairs);
             if ok && pair.open == outer && pair.close == char_at(text, after) {
-                return handle_pair_delete(text,r,p,aligned);
+                return handle_pair_delete(text, r, p, aligned);
             }
         }
     }
@@ -159,18 +159,18 @@ fn pair_key(ch: i64, configured: const u8[:]) -> bool {
             if keys == "inherit" || keys == "default" { continue; }
             var p = 0;
             while p < keys.len {
-                let key,next = decode_char(keys,p);
-                if !contains(pair_keys,key) { pair_keys.push(key); }
+                let key, next = decode_char(keys, p);
+                if !contains(pair_keys, key) { pair_keys.push(key); }
                 p = next;
             }
         }
         pair_generation = syntax::generation;
     }
-    if contains(pair_keys,ch) { return true; }
+    if contains(pair_keys, ch) { return true; }
     if configured != "default" {
         var p = 0;
         while p < configured.len {
-            let key,next = decode_char(configured,p);
+            let key, next = decode_char(configured, p);
             if ch == key { return true; }
             p = next;
         }
@@ -184,15 +184,15 @@ fn pair_key(ch: i64, configured: const u8[:]) -> bool {
 // configured delimiters, including custom whitespace delimiters.
 fn possible_pair(text: const u8[:], pos: i64, ch: i64, configured: const u8[:]) -> bool {
     if pos == 0 || pos >= text.len { return false; }
-    let prev = char_before(text,pos);
-    let next = char_at(text,pos);
-    if pair_key(prev,configured) && pair_key(next,configured) { return true; }
+    let prev = char_before(text, pos);
+    let next = char_at(text, pos);
+    if pair_key(prev, configured) && pair_key(next, configured) { return true; }
     if ch != -1 || !char_is_space(prev) || !char_is_space(next) { return false; }
-    let before = prev_grapheme(text,pos);
-    let after = next_grapheme(text,pos);
+    let before = prev_grapheme(text, pos);
+    let after = next_grapheme(text, pos);
     return before > 0 && after < text.len &&
-           pair_key(char_at(text,prev_grapheme(text,before)),configured) &&
-           pair_key(char_at(text,after),configured);
+           pair_key(char_at(text, prev_grapheme(text, before)), configured) &&
+           pair_key(char_at(text, after), configured);
 }
 
 // helix-view/src/document.rs::auto_pairs chooses one pair map for all
@@ -201,11 +201,11 @@ fn possible_pair(text: const u8[:], pos: i64, ch: i64, configured: const u8[:]) 
 fn pair_language(text: const u8[:], primary: Range, document: i64, revision: i64 = -1,
                  ch: i64 = -1, configured: const u8[:] = "default", multiple: bool = true) -> i64 {
     if ch == -2 || document < 0 || text.len == 0 || hi(primary) >= text.len { return document; }
-    if !pair_key(ch,configured) {
+    if !pair_key(ch, configured) {
         if ch != -1 && !char_is_space(ch) { return document; }
-        if !multiple && !possible_pair(text,cursor(text,primary),ch,configured) { return document; }
+        if !multiple && !possible_pair(text, cursor(text, primary), ch, configured) { return document; }
     }
-    map_layers(text,revision,document);
-    let layer = layer_at(text,lo(primary),hi(primary));
+    map_layers(text, revision, document);
+    let layer = layer_at(text, lo(primary), hi(primary));
     if layer < 0 { document } else { layer_map.layers[layer].language }
 }

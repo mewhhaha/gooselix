@@ -22,7 +22,7 @@ fn completion_style(item: json::WireNode?, kind: i64) -> i64 {
     if value.len < 7 || value[value.len - 7] != '#' { return fallback; }
     var rgb = 0;
     for c in value[value.len - 6..] {
-        let digit = uri::hex(c);
+        let digit = ascii::hex_value(c);
         if digit < 0 { return fallback; }
         rgb = 16 * rgb + digit;
     }

@@ -78,7 +78,7 @@ fn invalid_config(e: Editor&, err: const u8[:], preserve: bool) -> bool {
         config::copy_paths(c, e.config);
         config::install(e.config, c);
         var user = toml::Tree {};
-        langconfig::publish(user);
+        langconfig::publish(user, true);
         langconfig::clear_projects();
         invalidate_workspaces(e);
         var empty = syntax::Profiles {};
@@ -158,11 +158,13 @@ fn read_languages(e: const Editor&, local: const u8[:], user: toml::Tree&, profi
     err.append("Failed to parse language config: ");
     if !langconfig::read(user, e.cwd, "", false, err) { return false; }
     var merged = toml::Tree {};
-    langconfig::copy_tree(merged, user);
-    if local.len > 0 && !langconfig::add(merged, local, err) { return false; }
+    if local.len > 0 {
+        langconfig::copy_tree(merged, user);
+        if !langconfig::add(merged, local, err) { return false; }
+    }
     // Its message says which language is at fault.
     err.clear();
-    syntax::load_profiles(profiles, merged, err)
+    syntax::load_profiles(profiles, if local.len > 0 { merged } else { user }, err)
 }
 
 // Read the language files and install all settings together. Without a
@@ -182,7 +184,7 @@ fn publish(e: Editor&, c: Config&, settings: const u8[:], project: const trust::
     e.project_profiles = project.languages.len > 0;
     e.user_settings.clear();
     if e.project_settings { e.user_settings.append(settings); }
-    langconfig::publish(user);
+    langconfig::publish(user, project.languages.len == 0);
     clear_status(e);
     apply_profiles(e, profiles, read_editor_config);
     validate_theme(e);
@@ -205,7 +207,7 @@ fn configure(e: Editor&, reload: bool = false) -> bool {
     // selects defaults even for a trusted project with a local keymap.
     // The language loader below has its own startup path.
     let global = path::metadata(config_file).exists;
-    var project = trust::Files { want_config:global, want_languages:true, .. };
+    var project = trust::Files { want_config: global, want_languages: true, .. };
     let state = trust::settings_status(e.root, project);
     // Startup can use defaults without a config. A refresh reports
     // the missing file and leaves the working configuration intact.

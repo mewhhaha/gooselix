@@ -19,7 +19,7 @@ fn float_value(err: u8[>..]&, value: f64) {
 }
 
 fn rust_float(err: u8[>..]&, value: f64) {
-    if is_finite(value) { float_value(err,value); }
+    if is_finite(value) { float_value(err, value); }
     else { err.append(if value != value { "NaN" } else if value < 0.0 { "-inf" } else { "inf" }); }
 }
 
@@ -32,7 +32,7 @@ fn unexpected(node: json::WireNode?, expected: const u8[:], err: u8[>..]&, value
         Int value => { format(err, "integer \x60", value.v, "\x60"); },
         UInt value => { err.append("integer \x60"); format_uint(err, value.v); err.push(96); },
         Num n => { err.append("floating point \x60"); rust_float(err, n.v); err.push(96); },
-        Str s => { err.append("string "); debug::quoted(err,s.s); },
+        Str s => { err.append("string "); debug::quoted(err, s.s); },
         Arr => { err.append("sequence"); },
         Obj => { err.append("map"); },
     }
@@ -115,7 +115,7 @@ fn bad_number(input: const u8[:], at: i64) -> i64 {
         p += 1;
         if p < input.len && (input[p] == '+' || input[p] == '-') { p += 1; }
     }
-    return p;
+    p
 }
 
 fn syntax_error(input: const u8[:], error: const u8[:], err: u8[>..]&, stream: bool = false) {
@@ -148,8 +148,8 @@ fn syntax_error(input: const u8[:], error: const u8[:], err: u8[>..]&, stream: b
     else if why == "expected ',' or '}'" { err.append("expected \x60,\x60 or \x60}\x60"); }
     else if why == "expected ',' or ']'" { err.append("expected \x60,\x60 or \x60]\x60"); }
     else if why == "bad number" {
-        let invalid = bad_number(input,at);
-        end = min(invalid+1,input.len);
+        let invalid = bad_number(input, at);
+        end = min(invalid+1, input.len);
         if invalid == input.len { err.append("EOF while parsing a value"); }
         else { err.append("invalid number"); }
     }
@@ -163,19 +163,19 @@ fn syntax_error(input: const u8[:], error: const u8[:], err: u8[>..]&, stream: b
 }
 
 fn listed(list: const u8[:], name: const u8[:]) -> bool {
-    for item in split(list,' ') { if item == name { return true; } }
+    for item in split(list, ' ') { if item == name { return true; } }
     false
 }
 
 fn unknown(kind: const u8[:], key: const u8[:], list: const u8[:], err: u8[>..]&) {
     var count = 0;
-    for _ in split(list,' ') { count += 1; }
-    format(err,"unknown ",kind," \x60",key,"\x60, expected ");
+    for _ in split(list, ' ') { count += 1; }
+    format(err, "unknown ", kind, " \x60", key, "\x60, expected ");
     if count > 2 { err.append("one of "); }
     var first = true;
-    for variant in split(list,' ') {
+    for variant in split(list, ' ') {
         if !first { err.append(if count == 2 { " or " } else { ", " }); }
-        format(err,"\x60",variant,"\x60");
+        format(err, "\x60", variant, "\x60");
         first = false;
     }
 }
@@ -189,25 +189,25 @@ const NOT_A_VARIANT = "invalid type: unit variant, expected string only";
 // serde also accepts an externally tagged unit variant, e.g. {"bar":null}.
 // TOML encodes a unit as an empty table or array in the tagged form.
 fn unit_variant(node: json::WireNode?, list: const u8[:], err: u8[>..]&, from_toml: bool) -> const u8[:], bool {
-    let text,is_text = json::as_string(node);
+    let text, is_text = json::as_string(node);
     if is_text {
-        if listed(list,text) { return text,true; }
-        unknown("variant",text,list,err);
+        if listed(list, text) { return text, true; }
+        unknown("variant", text, list, err);
     } else if rpc::object(node) {
         let field .= rpc::first(node);
         if field && !field.next {
-            if !listed(list,field.key) { unknown("variant",field.key,list,err); }
+            if !listed(list, field.key) { unknown("variant", field.key, list, err); }
             else if from_toml && !rpc::array(field) && !rpc::object(field) {
-                format(err,"expected table, found ",toml_type(field));
+                format(err, "expected table, found ", toml_type(field));
             }
-            else if from_toml && (rpc::array(field) || rpc::object(field)) && !field.first { return field.key,true; }
-            else if field.val != json::WireValue.Null { unexpected(field,"unit",err); }
-            else { return field.key,true; }
+            else if from_toml && (rpc::array(field) || rpc::object(field)) && !field.first { return field.key, true; }
+            else if field.val != json::WireValue.Null { unexpected(field, "unit", err); }
+            else { return field.key, true; }
         } else if from_toml {
             err.append(if field { "wanted exactly 1 element, more than 1 element" }
                        else { "wanted exactly 1 element, found 0 elements" });
-        } else { unexpected(node,"map with a single key",err,true); }
+        } else { unexpected(node, "map with a single key", err, true); }
     } else if from_toml { err.append(NOT_A_VARIANT); }
-    else { unexpected(node,"string or map",err); }
-    return "",false;
+    else { unexpected(node, "string or map", err); }
+    return "", false;
 }

@@ -138,7 +138,7 @@ fn record_wrap(index: i64, byte: i64, part: i64, hint: i64, retained: i64, throu
                 row.recent--;
             }
             recent_wraps[recent_slot(index, row.recent)] = WrapPoint {
-                byte:byte, part:part, hint:next, retained:retained, through:through,
+                byte: byte, part: part, hint: next, retained: retained, through: through,
             };
             row.recent++;
         }

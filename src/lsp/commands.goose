@@ -7,7 +7,6 @@ import core.textobject;
 import core.command_line;
 import stdx.token_list;
 
-namespace req = lsp_request;
 
 // helix-term/src/handlers/completion.rs. A request outlives the key that
 // issued it. A mode switch or motion cancels the request even if it ends
@@ -29,12 +28,13 @@ fn cancel_completion() {
     completion_request = CompletionTrigger {};
     completion_edit.ranges.clear();
     clear_positions();
-    discard_group(req::Completion);
+    discard_group(lsp::Method.Completion);
     for c in connections {
         var i = 0;
         while i < c.wire.pending.len {
             let r = rpc::pending(c.wire)[i];
-            if r.method == req::Completion || (r.method == req::ResolveCompletionItem && r.context > 0) {
+            let preview = r.method == lsp::Method.ResolveCompletionItem && r.purpose == rpc::Purpose.Automatic;
+            if preview || r.method == lsp::Method.Completion {
                 let _ = rpc::cancel(c.wire, r.id);
             } else { i++; }
         }
@@ -42,10 +42,10 @@ fn cancel_completion() {
 }
 
 fn initial_request(r: rpc::Request) -> bool {
-    r.method == req::Completion && r.context != 2
+    r.method == lsp::Method.Completion && r.purpose != rpc::Purpose.Refill
 }
 
-fn awaiting(method: const u8[:]) -> bool {
+fn awaiting(method: lsp::Method) -> bool {
     for c in connections {
         for r in rpc::pending(c.wire) { if r.method == method { return true; } }
     }
@@ -133,7 +133,7 @@ fn continue_completion() {
 
 fn completion_context(enabled: bool) {
     if completion_request.version >= 0 && (!enabled || completion_request.version != buffer.version ||
-       completion_request.view != focus_view || completion_request.cursor != focus_cursor) {
+       completion_request.view != viewpoint.view || completion_request.cursor != viewpoint.cursor) {
         cancel_completion();
     }
 }
@@ -147,7 +147,6 @@ struct Signature {
     pending: bool = false, visible: bool = false, timer: event::Debounce = event::Debounce {},
 }
 var signature = Signature {};
-var signature_docs = true;
 
 fn signature_trigger(c: Connection, cursor: i64) -> const u8[:] {
     for ch in split(svc_pool::bytes(c.client.signature_triggers), '\x00') {
@@ -165,10 +164,10 @@ fn cancel_signature() {
 }
 
 fn signature_context(cursor: i64, enabled: bool, show_docs: bool = true, visible: bool = false) {
-    signature_docs = show_docs;
+    preferences.signature_docs = show_docs;
     if !enabled || cursor < 0 || cursor > buffer.length { cancel_signature(); return; }
     for c in connections {
-        if !lsp::supports(c.client, req::SignatureHelpRequest) { continue; }
+        if !lsp::supports(c.client, lsp::Method.SignatureHelp) { continue; }
         let now = rpc::now();
         if signature.provider != c.client.id {
             cancel_signature();
@@ -187,7 +186,7 @@ fn signature_context(cursor: i64, enabled: bool, show_docs: bool = true, visible
             signature.cursor = cursor;
         }
         if event::due(signature.timer, now) {
-            signature.pending = send_request(c, req::SignatureHelpRequest, "", cursor, cursor, cursor, true);
+            signature.pending = send_request(c, lsp::Method.SignatureHelp, "", cursor, cursor, cursor, rpc::Purpose.Automatic);
         }
         return;
     }
@@ -216,15 +215,16 @@ fn trigger_character(c: Connection, cursor: i64) -> const u8[:] {
 fn completion_character(cursor: i64) -> bool {
     if cursor <= 0 || cursor > buffer.length { return false; }
     for c in connections {
-        if !c.client.focused || !c.client.initialized || !lsp::has_feature(c.client, "completion") { continue; }
+        if !c.client.focused || !c.client.initialized ||
+           !lsp::has_feature(c.client.features, lsp::Feature.Completion) { continue; }
         if trigger_character(c, cursor).len > 0 { return true; }
     }
     snapshot_through(cursor)[cursor-1] == '/' && paths_enabled()
 }
 
-fn request_params(c: Connection, method: const u8[:], arg: const u8[:],
-                  cursor: i64, start: i64, end: i64, p: u8[>..]&, auto: bool = false, incomplete: bool = false) {
-    if method == req::WorkspaceSymbolRequest {
+fn request_params(c: Connection, method: lsp::Method, arg: const u8[:],
+                  cursor: i64, start: i64, end: i64, p: u8[>..]&, purpose: rpc::Purpose = rpc::Purpose.Command) {
+    if method == lsp::Method.WorkspaceSymbol {
         p.append("{\"query\":");
         json::format_string(p, arg);
         p.push('}');
@@ -233,65 +233,82 @@ fn request_params(c: Connection, method: const u8[:], arg: const u8[:],
     let doc = current_document(c);
     lsp::text_document(p, buffer.uri);
     p.push('}');
-    if method == req::RangeFormatting || method == req::CodeActionRequest || method == req::InlayHintRequest {
-        p.append(",\"range\":");
-        lsp::write_range(p, lsp::range_to_lsp_range(doc, hx::range(start, end)));
+    match method {
+        DocumentSymbol => {},
+        CodeAction => {
+            write_span(p, doc, start, end);
+            p.append(",\"context\":{\"triggerKind\":1,\"diagnostics\":[");
+            diagnostic_context(c, start, end, p);
+            p.append("]}");
+        },
+        Formatting => { write_formatting(c, p); },
+        RangeFormatting => {
+            write_span(p, doc, start, end);
+            write_formatting(c, p);
+        },
+        _ => {
+            p.append(",\"position\":");
+            lsp::write_position(p, lsp::pos_to_lsp_pos(doc, cursor));
+        },
     }
-    if method == req::Formatting || method == req::RangeFormatting {
-        p.append(",\"options\":");
-        lsp::formatting_options(c.client, buffer.tab_width, buffer.spaces, p);
-    } else if method == req::CodeActionRequest {
-        format(p, ",\"context\":{\"triggerKind\":", if auto { 2 } else { 1 }, ",\"diagnostics\":[");
-        diagnostic_context(c, start, end, p);
-        p.append("]}");
-    } else if method != req::DocumentSymbolRequest && method != req::InlayHintRequest &&
-              method != req::DocumentColor && method != req::DocumentLinkRequest {
-        p.append(",\"position\":");
-        lsp::write_position(p, lsp::pos_to_lsp_pos(doc, cursor));
-        if method == req::References {
+    match method {
+        References => {
             p.append(",\"context\":{\"includeDeclaration\":");
-            json::format_bool(p, include_declarations);
+            json::format_bool(p, preferences.declarations);
             p.push('}');
-        }
-        if method == req::Completion {
-            let trigger = trigger_character(c, cursor);
-            if incomplete { p.append(",\"context\":{\"triggerKind\":3}"); }
-            else if auto && trigger.len > 0 {
-                p.append(",\"context\":{\"triggerKind\":2,\"triggerCharacter\":");
-                json::format_string(p, trigger);
-                p.push('}');
-            } else { p.append(",\"context\":{\"triggerKind\":1}"); }
-        }
-        if method == req::Rename {
+        },
+        Completion => { write_completion_context(p, trigger_character(c, cursor), purpose); },
+        Rename => {
             p.append(",\"newName\":");
             json::format_string(p, arg);
-        }
+        },
+        _ => {},
     }
     p.push('}');
 }
 
-fn send_request(c: Connection, method: const u8[:], arg: const u8[:],
-                cursor: i64, start: i64, end: i64, auto: bool = false, group: i64 = 0, incomplete: bool = false) -> bool {
+fn write_span(p: u8[>..]&, doc: lsp::Document, start: i64, end: i64) {
+    p.append(",\"range\":");
+    lsp::write_range(p, lsp::range_to_lsp_range(doc, hx::range(start, end)));
+}
+
+fn write_formatting(c: Connection, p: u8[>..]&) {
+    p.append(",\"options\":");
+    lsp::formatting_options(c.client, buffer.tab_width, buffer.spaces, p);
+}
+
+fn write_completion_context(p: u8[>..]&, trigger: const u8[:], purpose: rpc::Purpose) {
+    if purpose == rpc::Purpose.Refill { p.append(",\"context\":{\"triggerKind\":3}"); }
+    else if purpose == rpc::Purpose.Automatic && trigger.len > 0 {
+        p.append(",\"context\":{\"triggerKind\":2,\"triggerCharacter\":");
+        json::format_string(p, trigger);
+        p.push('}');
+    } else { p.append(",\"context\":{\"triggerKind\":1}"); }
+}
+
+fn send_request(c: Connection, method: lsp::Method, arg: const u8[:],
+                cursor: i64, start: i64, end: i64, purpose: rpc::Purpose = rpc::Purpose.Command, group: i64 = 0) -> bool {
     var params: u8[>..] = [];
-    if method == req::DocumentHighlightRequest && !auto { focus(cursor, start, end, focus_view); }
-    request_params(c, method, arg, cursor, start, end, params, auto, incomplete);
+    if method == lsp::Method.DocumentHighlight { focus(cursor, start, end, viewpoint.view); }
+    request_params(c, method, arg, cursor, start, end, params, purpose);
     send_changes(c);
-    let formatting = method == req::Formatting || method == req::RangeFormatting;
-    let target = if formatting || method == req::Rename { foreground } else { -1 };
+    let formatting = method == lsp::Method.Formatting || method == lsp::Method.RangeFormatting;
+    let target = if formatting || method == lsp::Method.Rename { foreground } else { -1 };
     // As in Helix, the answers to most commands are all used, in the order
     // in which they arrive. These three only keep their latest request.
-    let latest = method == req::Completion || method == req::SignatureHelpRequest || method == req::WorkspaceSymbolRequest;
+    let latest = match method { Completion => true, SignatureHelp => true, WorkspaceSymbol => true, _ => false };
     var i = 0;
     while latest && i < c.wire.pending.len {
         let r = rpc::pending(c.wire)[i];
         if r.method != method || r.save { i++; continue; }
-        if method == req::Completion && auto && r.context == 0 { return false; }
+        let typing = method == lsp::Method.Completion && purpose != rpc::Purpose.Command;
+        if typing && r.purpose == rpc::Purpose.Command { return false; }
         let _ = rpc::cancel(c.wire, r.id);
     }
-    let context = if method == req::WorkspaceSymbolRequest && menu.dynamic_symbols { symbol_generation }
-                  else if method == req::DocumentSymbolRequest { remember_outline(buffer.uri) }
-                  else if incomplete { 2 } else if auto { 1 } else { 0 };
-    let meta = rpc::Request { version: buffer.version, cursor: cursor, context: context, generation: group, target: target, .. };
+    let subject = if method == lsp::Method.WorkspaceSymbol { symbol_search.generation }
+                  else if method == lsp::Method.DocumentSymbol { remember_outline(buffer.uri) } else { 0 };
+    let meta = rpc::Request { purpose: purpose, subject: subject, version: buffer.version, cursor: cursor,
+                              generation: group, target: target, .. };
     return rpc::request(c.wire, method, params, meta) > 0;
 }
 
@@ -300,18 +317,18 @@ fn send_request(c: Connection, method: const u8[:], arg: const u8[:],
 // and none does if the edit left the filter alone.
 fn refilter_completion(cursor: i64, waiting: bool = false) -> bool {
     var before: u8[>..] = [];
-    before.append(filter_text);
-    if !change_filter(cursor,waiting) { return false; }
-    if !awaiting_completion() { completion_request = CompletionTrigger { buffer.version, focus_view, cursor, cursor }; }
-    render_completions(cursor, filter_text.len > before.len);
+    before.append(filter.text);
+    if !change_filter(cursor, waiting) { return false; }
+    if !awaiting_completion() { completion_request = CompletionTrigger { buffer.version, viewpoint.view, cursor, cursor }; }
+    render_completions(cursor, filter.text.len > before.len);
     if menu_count() == 0 && !awaiting_local_completion() { return false; }
-    if filter_text == before { return true; }
+    if filter.text == before { return true; }
     for queue in completion_queues {
         if !queue.incomplete { continue; }
         let provider = queue.provider;
         for c in connections {
-            if c.client.id == provider && lsp::supports(c.client, req::Completion) {
-                let _ = send_request(c, req::Completion, "", cursor, cursor, cursor, true, 0, true);
+            if c.client.id == provider && lsp::supports(c.client, lsp::Method.Completion) {
+                let _ = send_request(c, lsp::Method.Completion, "", cursor, cursor, cursor, rpc::Purpose.Refill);
             }
         }
     }
@@ -324,35 +341,35 @@ fn refilter_completion(cursor: i64, waiting: bool = false) -> bool {
 fn hold_completion(cursor: i64) -> bool {
     if !filter_active() || cursor <= 0 || cursor > buffer.length || !advance_shifts(cursor) { return false; }
     for &item in menu.items {
-        if item.end == filter_cursor { item.end = cursor; }
+        if item.end == filter.cursor { item.end = cursor; }
         item.index = cursor;
     }
-    filter_cursor = cursor;
-    filter_version = buffer.version;
+    filter.cursor = cursor;
+    filter.version = buffer.version;
     menu.version = buffer.version;
     true
 }
 
 fn workspace_query(pattern: const u8[:], paste: bool = false) {
-    if !menu.dynamic_symbols || menu.version != buffer.version || pattern == symbol_query { return; }
-    symbol_generation++;
-    symbol_query.clear();
-    symbol_query.append(pattern);
+    if !menu.dynamic_symbols || menu.version != buffer.version || pattern == symbol_search.query { return; }
+    symbol_search.generation++;
+    symbol_search.query.clear();
+    symbol_search.query.append(pattern);
     cancel_symbol_query();
-    event::schedule(symbol_due, rpc::now(), if paste { 0 } else if menu.syntax_search { 275 } else { 100 });
+    event::schedule(symbol_search.due, rpc::now(), if paste { 0 } else if menu.syntax_search { 275 } else { 100 });
 }
 
 fn cancel_symbol_query() {
     if scan.running { cancel_tag_query(); }
-    event::dismiss(symbol_due);
-    if !symbol_pending { return; }
-    symbol_pending = false;
-    discard_group(req::WorkspaceSymbolRequest);
+    event::dismiss(symbol_search.due);
+    if !symbol_search.pending { return; }
+    symbol_search.pending = false;
+    discard_group(lsp::Method.WorkspaceSymbol);
     for c in connections {
         var i = 0;
         while i < c.wire.pending.len {
             let r = rpc::pending(c.wire)[i];
-            if r.method == req::WorkspaceSymbolRequest && r.context > 0 { let _ = rpc::cancel(c.wire, r.id); }
+            if r.method == lsp::Method.WorkspaceSymbol && r.purpose == rpc::Purpose.Query { let _ = rpc::cancel(c.wire, r.id); }
             else { i++; }
         }
     }
@@ -362,33 +379,33 @@ fn suspend_tags() {
     let restart = scan.running;
     stop_tags();
     reap_tags(true);
-    if restart { event::schedule(symbol_due, rpc::now(), 0); }
+    if restart { event::schedule(symbol_search.due, rpc::now(), 0); }
 }
 
 fn poll_symbols() {
-    if retiring_scans.len > 0 { reap_tags(false); }
-    let current = current_symbols(symbol_generation);
+    if tag_search.retiring.len > 0 { reap_tags(false); }
+    let current = querying_symbols();
     if (!current || !menu.syntax_search) && (scan.workspace.len > 0 || tag_channel.pid > 0) { stop_tags(); }
     if !current { cancel_symbol_query(); return; }
     if busy() { return; }
     if menu.syntax_search {
-        if event::due(symbol_due, rpc::now()) { start_tags(symbol_query); }
+        if event::due(symbol_search.due, rpc::now()) { start_tags(symbol_search.query); }
         if scan.running { advance_tags(); }
         return;
     }
-    if !event::due(symbol_due, rpc::now()) { return; }
+    if !event::due(symbol_search.due, rpc::now()) { return; }
     var providers: Connection[>..] = [];
     for c in connections {
-        if lsp::supports(c.client, req::WorkspaceSymbolRequest) { providers.push(c); }
+        if lsp::supports(c.client, lsp::Method.WorkspaceSymbol) { providers.push(c); }
     }
     var group = 0;
     if providers.len > 1 { group = next_group; next_group++; }
-    symbol_pending = true;
+    symbol_search.pending = true;
     var query: u8[>..] = [];
-    query.append(symbol_query);
+    query.append(symbol_search.query);
     var sent = 0;
     for c in providers {
-        if send_request(c, req::WorkspaceSymbolRequest, query, 0, 0, 0, false, group) { sent++; }
+        if send_request(c, lsp::Method.WorkspaceSymbol, query, 0, 0, 0, rpc::Purpose.Query, group) { sent++; }
     }
     if sent == 0 {
         begin_symbols(true, true);
@@ -413,7 +430,7 @@ fn prepare_rename(cursor: i64, start: i64, end: i64) -> bool {
     rename_target = RenameTarget {};
     var fallback = -1;
     for c, i in connections {
-        if !lsp::supports(c.client, req::Rename) { continue; }
+        if !lsp::supports(c.client, lsp::Method.Rename) { continue; }
         if fallback < 0 { fallback = i; }
         if c.client.prepare_rename { fallback = i; break; }
     }
@@ -421,7 +438,7 @@ fn prepare_rename(cursor: i64, start: i64, end: i64) -> bool {
     let c = connections[fallback];
     rename_target = RenameTarget { c.client.id, buffer.version, cursor, start, end, c.client.prepare_rename };
     if c.client.prepare_rename {
-        if !send_request(c, req::PrepareRenameRequest, "", cursor, start, end) {
+        if !send_request(c, lsp::Method.PrepareRename, "", cursor, start, end) {
             rename_target = RenameTarget {};
             status("Language server unavailable", event::Severity.Error);
         } else { rename_target.request = c.wire.seq; }
@@ -469,8 +486,8 @@ fn submit_rename(arg: const u8[:], cursor: i64, start: i64, end: i64) {
     rename_target = RenameTarget {};
     if !valid { status("Rename target changed", event::Severity.Error); return; }
     for c in connections {
-        if c.client.id != target.provider || !lsp::supports(c.client, req::Rename) { continue; }
-        if send_request(c, req::Rename, arg, cursor, start, end) { return; }
+        if c.client.id != target.provider || !lsp::supports(c.client, lsp::Method.Rename) { continue; }
+        if send_request(c, lsp::Method.Rename, arg, cursor, start, end) { return; }
     }
     status("Rename language server is no longer available", event::Severity.Error);
 }
@@ -478,8 +495,8 @@ fn submit_rename(arg: const u8[:], cursor: i64, start: i64, end: i64) {
 fn execute(c: Connection, command: const u8[:], args: json::WireNode?) {
     if command.len == 0 { return; }
     var raw: u8[>..] = [];
-    if rpc::array(args) { rpc::value(raw,args); }
-    execute_payload(c,command,raw);
+    if rpc::array(args) { rpc::value(raw, args); }
+    execute_payload(c, command, raw);
 }
 
 fn execute_payload(c: Connection, command: const u8[:], args: const u8[:]) {
@@ -489,7 +506,7 @@ fn execute_payload(c: Connection, command: const u8[:], args: const u8[:]) {
     p.append(",\"arguments\":");
     p.append(if args.len > 0 { args } else { "[]" });
     p.push('}');
-    if !lsp::capability(c.client, "executeCommandProvider") {
+    if !lsp::offers(c.client, lsp::Method.ExecuteCommand) {
         status("Language server does not support executing commands", event::Severity.Error);
         return;
     }
@@ -499,22 +516,22 @@ fn execute_payload(c: Connection, command: const u8[:], args: const u8[:]) {
         return;
     }
     send_changes(c);
-    let _ = rpc::request(c.wire, req::ExecuteCommand, p);
+    let _ = rpc::request(c.wire, lsp::Method.ExecuteCommand, p);
 }
 
 // Helix accepts a stream of JSON values following the command. An array
 // is one argument, even when it is the only value in the stream.
 fn workspace_arguments(raw: const u8[:], out: u8[>..]&, err: u8[>..]&) -> bool {
     out.push('[');
-    var pos = json::skip_space(raw,0);
+    var pos = json::skip_space(raw, 0);
     var first = true;
     while pos < raw.len {
         if !first { out.push(','); }
         first = false;
-        if !rpc::stream_value(raw,pos,out,err,"'lsp-workspace-command': failed to parse arguments: ") {
+        if !rpc::stream_value(raw, pos, out, err, "'lsp-workspace-command': failed to parse arguments: ") {
             return false;
         }
-        pos = json::skip_space(raw,pos);
+        pos = json::skip_space(raw, pos);
     }
     out.push(']');
     true
@@ -523,7 +540,7 @@ fn workspace_arguments(raw: const u8[:], out: u8[>..]&, err: u8[>..]&) -> bool {
 // helix-term/src/ui/mod.rs language-server prompt completers. Keep the
 // language's provider order and let the prompt rank names against its query.
 fn prompt_name(name: const u8[:], out: u8[>..]&) {
-    if name.len > 0 { token_list::add(out,name); }
+    if name.len > 0 { token_list::add(out, name); }
 }
 
 fn prompt_names(kind: keys::Completer, out: u8[>..]&) {
@@ -535,7 +552,7 @@ fn prompt_names(kind: keys::Completer, out: u8[>..]&) {
         if !c.client.focused || !rpc::attached(c.wire) { continue; }
         if kind == keys::Completer.ActiveServers { prompt_name(svc_pool::bytes(c.client.name), out); }
         else if kind == keys::Completer.WorkspaceCommand && c.client.initialized &&
-                lsp::has_feature(c.client, "workspace-command") {
+                lsp::has_feature(c.client.features, lsp::Feature.WorkspaceCommand) {
             var parsed: json::WireNode[>..] = [];
             var decoded: u8[>..] = [];
             let caps, _ = json::parse(svc_pool::bytes(c.client.capabilities), parsed, decoded);
@@ -550,14 +567,15 @@ fn workspace_commands(arg: const u8[:]) {
     var name: u8[>..] = [];
     var problem: u8[>..] = [];
     var pos = 0;
-    let token = cmdline::next_token(arg,pos,false,true,name,problem);
-    if token.kind == cmdline::TokenKind.Invalid { status(problem,event::Severity.Error); return; }
+    let token = cmdline::next_token(arg, pos, false, true, name, problem);
+    if token.kind == cmdline::TokenKind.Invalid { status(problem, event::Severity.Error); return; }
     let picker = token.kind == cmdline::TokenKind.End;
     if picker { begin_menu(pick::Table.WorkspaceCommands); }
     var provider = -1;
     var duplicates = false;
     for c, i in connections {
-        if !c.client.focused || !c.client.initialized || !lsp::has_feature(c.client, "workspace-command") { continue; }
+        if !c.client.focused || !c.client.initialized ||
+           !lsp::has_feature(c.client.features, lsp::Feature.WorkspaceCommand) { continue; }
         var parsed: json::WireNode[>..] = [];
         var decoded: u8[>..] = [];
         let caps, _ = json::parse(svc_pool::bytes(c.client.capabilities), parsed, decoded);
@@ -587,10 +605,10 @@ fn workspace_commands(arg: const u8[:]) {
     }
     var values: u8[>..] = [];
     if pos < arg.len && !workspace_arguments(arg[pos+1..], values, problem) {
-        status(problem,event::Severity.Error);
+        status(problem, event::Severity.Error);
         return;
     }
-    execute_payload(connections[provider],name,values);
+    execute_payload(connections[provider], name, values);
 }
 
 fn action_picker(c: Connection, items: json::WireNode?) {
@@ -620,7 +638,7 @@ fn clear_highlights() {
 fn request_highlights(v: ViewCursor&) {
     let doc = documents[v.document];
     var index = highlight_window(v.document, v.view);
-    let chosen = document_provider(v.document, req::DocumentHighlightRequest);
+    let chosen = document_provider(v.document, lsp::Method.DocumentHighlight);
     if chosen < 0 {
         if index < 0 { return; }
         let win .= highlight_windows[index];
@@ -645,10 +663,9 @@ fn request_highlights(v: ViewCursor&) {
     lsp::write_position(params, lsp::pos_to_lsp_pos(snapshot, min(v.cursor, snapshot.text.len)));
     params.push('}');
     if v.document == foreground { send_changes(c); }
-    // Zero is reserved for explicit reference selections. The default
-    // headless view has ID -1 and therefore uses context 1.
-    let meta = rpc::Request { version: doc.version, cursor: v.cursor, context: v.view + 2, target: v.document, .. };
-    win.pending = rpc::request(c.wire, req::DocumentHighlightRequest, params, meta);
+    let meta = rpc::Request { purpose: rpc::Purpose.Automatic, subject: v.view, version: doc.version,
+                              cursor: v.cursor, target: v.document, .. };
+    win.pending = rpc::request(c.wire, lsp::Method.DocumentHighlight, params, meta);
     win.provider = c.client.id;
     win.version = doc.version;
 }
@@ -658,7 +675,7 @@ fn poll_highlights() {
     for &v in view_cursors {
         if !v.highlight { continue; }
         v.highlight = false;
-        if auto_highlight { request_highlights(v); }
+        if preferences.highlights { request_highlights(v); }
     }
 }
 
@@ -680,7 +697,7 @@ fn restart_named_servers(arg: const u8[:]) {
     if !select_servers(arg, true, selected) || selected.len == 0 { return; }
     var at = 0;
     while at < selected.len { unblock_provider(token_list::next(selected, at)); }
-    drop_servers(selected, if lsp_enabled { Leftover.Marks } else { Leftover.Server });
+    drop_servers(selected, if preferences.servers { Leftover.Marks } else { Leftover.Server });
     restart_servers(selected, arg.len > 0);
 }
 
@@ -691,7 +708,7 @@ fn drop_servers(selected: const u8[:], left: Leftover) {
     close_connections(connections, selected, left);
 }
 
-fn providers_of(method: const u8[:], out: Connection[>..]&) {
+fn providers_of(method: lsp::Method, out: Connection[>..]&) {
     for c in connections {
         if !lsp::supports(c.client, method) { continue; }
         out.push(c);
@@ -700,48 +717,49 @@ fn providers_of(method: const u8[:], out: Connection[>..]&) {
 }
 
 // As in Helix, a server that is still starting provides nothing.
-fn ask_servers(method: const u8[:], missing: const u8[:], cursor: i64, start: i64, end: i64, arg: const u8[:] = "") {
+fn ask_servers(method: lsp::Method, missing: const u8[:], cursor: i64, start: i64, end: i64, arg: const u8[:] = "") {
     var providers: Connection[>..] = [];
     providers_of(method, providers);
     if providers.len == 0 { status(missing, event::Severity.Error); return; }
     var group = 0;
     if providers.len > 1 { group = next_group; next_group++; }
     var sent = 0;
-    for c in providers { if send_request(c, method, arg, cursor, start, end, false, group) { sent++; } }
+    for c in providers { if send_request(c, method, arg, cursor, start, end, rpc::Purpose.Command, group) { sent++; } }
     if sent == 0 { status("Language server unavailable"); }
 }
 
 fn request_completion(cursor: i64, start: i64, end: i64, auto: bool) {
     cancel_completion();
-    completion_request = CompletionTrigger { buffer.version, focus_view, cursor, cursor };
+    completion_request = CompletionTrigger { buffer.version, viewpoint.view, cursor, cursor };
     var providers: Connection[>..] = [];
-    providers_of(req::Completion, providers);
+    providers_of(lsp::Method.Completion, providers);
     if providers.len == 0 { complete(null, cursor, auto); return; }
-    discard_group(req::Completion);
-    let words = background_completion && words_enabled() && (if auto {
+    discard_group(lsp::Method.Completion);
+    let words = preferences.background && words_enabled() && (if auto {
         long_word(snapshot_through(cursor), cursor, word_threshold())
     } else { cursor > 0 && typed_letters(snapshot_through(cursor), cursor, 1) });
-    let paths = background_completion && paths_enabled() &&
+    let paths = preferences.background && paths_enabled() &&
                 find(completion::path_prefix(snapshot_through(cursor), cursor), "/") >= 0;
     var group = 0;
     if providers.len > 1 || words || paths { group = next_group; next_group++; }
+    let purpose = if auto { rpc::Purpose.Automatic } else { rpc::Purpose.Command };
     var sent = 0;
-    for c in providers { if send_request(c, req::Completion, "", cursor, start, end, auto, group) { sent++; } }
+    for c in providers { if send_request(c, lsp::Method.Completion, "", cursor, start, end, purpose, group) { sent++; } }
     if sent == 0 { status("Language server unavailable"); }
-    else if group > 0 { start_completion_group(group, cursor, auto, words, paths); }
+    else if group > 0 { start_completion_group(group, cursor, purpose, words, paths); }
 }
 
 fn goto_place(place: Place, cursor: i64, start: i64, end: i64) {
     match place {
-        Definition => { ask_servers(req::GotoDefinition, "No definition found.", cursor, start, end); },
-        Declaration => { ask_servers(req::GotoDeclaration, "No declaration found.", cursor, start, end); },
-        TypeDefinition => { ask_servers(req::GotoTypeDefinition, "No type definition found.", cursor, start, end); },
-        Implementation => { ask_servers(req::GotoImplementation, "No implementation found.", cursor, start, end); },
+        Definition => { ask_servers(lsp::Method.GotoDefinition, "No definition found.", cursor, start, end); },
+        Declaration => { ask_servers(lsp::Method.GotoDeclaration, "No declaration found.", cursor, start, end); },
+        TypeDefinition => { ask_servers(lsp::Method.GotoTypeDefinition, "No type definition found.", cursor, start, end); },
+        Implementation => { ask_servers(lsp::Method.GotoImplementation, "No implementation found.", cursor, start, end); },
     }
 }
 
 fn symbol_picker(workspace: bool, from: SymbolSource, cursor: i64, start: i64, end: i64) {
-    let method = if workspace { req::WorkspaceSymbolRequest } else { req::DocumentSymbolRequest };
+    let method = if workspace { lsp::Method.WorkspaceSymbol } else { lsp::Method.DocumentSymbol };
     var providers: Connection[>..] = [];
     if from != SymbolSource.Syntax { providers_of(method, providers); }
     if providers.len == 0 && from != SymbolSource.Server {
@@ -760,5 +778,5 @@ fn symbol_picker(workspace: bool, from: SymbolSource, cursor: i64, start: i64, e
 fn rename(name: const u8[:], cursor: i64, start: i64, end: i64) {
     if rename_target.provider > 0 { submit_rename(name, cursor, start, end); }
     else if name.len == 0 { status("Expected new symbol name"); }
-    else { ask_servers(req::Rename, "No configured language server supports rename-symbol", cursor, start, end, name); }
+    else { ask_servers(lsp::Method.Rename, "No configured language server supports rename-symbol", cursor, start, end, name); }
 }

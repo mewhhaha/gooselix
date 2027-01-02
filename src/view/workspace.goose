@@ -77,7 +77,7 @@ fn configure_workspaces(e: Editor&, state: trust::Status, languages: const u8[:]
 // workspace as well as other open documents. Do not reload the TOML
 // here, since that would also undo the user's in-session changes.
 fn refresh_workspace_policy(e: Editor&) {
-    var project = trust::Files { want_languages:true, .. };
+    var project = trust::Files { want_languages: true, .. };
     let state = trust::settings_status(e.root, project);
     let local, servers = trust::allowed(e.config, e.root, state);
     if local && state != trust::Status.Trusted { trust::read_implicit(e.root, project); }
@@ -95,7 +95,7 @@ fn document_workspace(e: Editor&, doc: i64) -> Workspace {
 fn workspace_entry(e: Editor&, id: i64) -> Workspace {
     if id < 0 { return Workspace { .. }; }
     if !e.workspaces[id].checked {
-        var project = trust::Files { want_languages:true, .. };
+        var project = trust::Files { want_languages: true, .. };
         let entry = e.workspaces[id];
         let root = e.workspace_names[entry.first..entry.past];
         let state = trust::settings_status(root, project);

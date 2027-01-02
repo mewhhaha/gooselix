@@ -78,17 +78,17 @@ fn open_location(item: Item, path: const u8[:]) {
     if r.anchor >= 0 && r.head >= 0 { reveal(hx::range(r.head, r.anchor)); }
 }
 
-fn location_error(method: const u8[:]) -> bool {
-    if method == lsp_request::GotoDefinition { status("No definition found.", event::Severity.Error); }
-    else if method == lsp_request::GotoDeclaration { status("No declaration found.", event::Severity.Error); }
-    else if method == lsp_request::GotoImplementation { status("No implementation found.", event::Severity.Error); }
-    else if method == lsp_request::GotoTypeDefinition { status("No type definition found.", event::Severity.Error); }
-    else if method == lsp_request::References { status("No references found.", event::Severity.Error); }
+fn location_error(method: lsp::Method) -> bool {
+    if method == lsp::Method.GotoDefinition { status("No definition found.", event::Severity.Error); }
+    else if method == lsp::Method.GotoDeclaration { status("No declaration found.", event::Severity.Error); }
+    else if method == lsp::Method.GotoImplementation { status("No implementation found.", event::Severity.Error); }
+    else if method == lsp::Method.GotoTypeDefinition { status("No type definition found.", event::Severity.Error); }
+    else if method == lsp::Method.References { status("No references found.", event::Severity.Error); }
     else { return false; }
     true
 }
 
-fn finish_locations(method: const u8[:]) {
+fn finish_locations(method: lsp::Method) {
     if menu.items.len == 0 {
         if !location_error(method) { status("No location found.", event::Severity.Error); }
     }
@@ -103,10 +103,13 @@ fn finish_locations(method: const u8[:]) {
 // A dynamic picker is identified by its generation as well as by the
 // document revision. A late server reply cannot reopen a closed picker or
 // replace the rows of a newer query.
-var symbol_query: u8[>..] = [];
-var symbol_generation: i64 = 3;
-var symbol_due = event::Debounce {};
-var symbol_pending = false;
+root struct SymbolSearch {
+    query: u8[>..] = [],
+    generation: i64 = 3,
+    due: event::Debounce = event::Debounce {},
+    pending: bool = false,
+}
+var symbol_search = SymbolSearch {};
 
 fn begin_symbols(workspace: bool, refresh: bool) {
     begin_menu(if workspace { pick::Table.WorkspaceSymbols } else { pick::Table.Symbols }, buffer.version);
@@ -117,21 +120,23 @@ fn begin_symbols(workspace: bool, refresh: bool) {
 }
 
 fn start_workspace_symbols() {
-    symbol_query.clear();
-    symbol_pending = false;
-    symbol_generation++;
-    event::dismiss(symbol_due);
+    symbol_search.query.clear();
+    symbol_search.pending = false;
+    symbol_search.generation++;
+    event::dismiss(symbol_search.due);
     begin_symbols(true, true);
     result.refresh_menu = false;
     result.empty_menu = true;
 }
 
-fn current_symbols(context: i64) -> bool {
-    context == 0 || (context == symbol_generation && menu.dynamic_symbols && menu.version == buffer.version)
+fn current_symbols(r: rpc::Request) -> bool {
+    r.purpose != rpc::Purpose.Query || (r.subject == symbol_search.generation && querying_symbols())
 }
 
+fn querying_symbols() -> bool { menu.dynamic_symbols && menu.version == buffer.version }
+
 fn finish_symbols() {
-    if menu.dynamic_symbols { symbol_pending = false; }
+    if menu.dynamic_symbols { symbol_search.pending = false; }
     if menu.items.len > 0 { return; }
     result.empty_menu = true;
 }
@@ -139,10 +144,10 @@ fn finish_symbols() {
 fn syntax_picker(workspace: bool, missing: const u8[:]) {
     stop_tags();
     if workspace {
-        symbol_generation++;
-        symbol_pending = false;
-        symbol_query.clear();
-        event::dismiss(symbol_due);
+        symbol_search.generation++;
+        symbol_search.pending = false;
+        symbol_search.query.clear();
+        event::dismiss(symbol_search.due);
     } else {
         if !ts::available(buffer.language) {
             status(missing, event::Severity.Error);

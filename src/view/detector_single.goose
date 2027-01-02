@@ -28,7 +28,7 @@ fn pair_score(m: const Model&, prev: i64, current: i64, arabic: bool) -> i64 {
        (side == 4 && letter < m.ascii) || (side == 5 && letter >= m.ascii) {
         return IMPLAUSIBLE;
     }
-    return 0;
+    0
 }
 
 enum Case { Space, Upper, Lower, Caps, Title, Mixed }
@@ -39,7 +39,7 @@ fn latin_case(state: Case&, letter: bool, upper: bool, ascii_pair: bool) -> i64 
     if !upper { state = Case.Lower; }
     else if state == Case.Upper || state == Case.Caps { state = Case.Caps; }
     else { state = Case.Upper; }
-    return if penalty { -180 } else { 0 };
+    if penalty { -180 } else { 0 }
 }
 
 fn cased_word(state: Case&, c: i64, letter: bool, upper: bool, length: i64, koi: bool) -> i64 {
@@ -59,7 +59,7 @@ fn cased_word(state: Case&, c: i64, letter: bool, upper: bool, length: i64, koi:
         else if state == Case.Upper { state = Case.Title; }
         else if state == Case.Caps { state = Case.Mixed; }
     }
-    return 0;
+    0
 }
 
 enum Ordinal {
@@ -106,7 +106,7 @@ fn ordinal(state: Ordinal&, b: u8, c: i64) -> i64 {
             return 300;
         }
     }
-    return 0;
+    0
 }
 
 fn latin_score(input: const u8[:], id: i64) -> i64 {
@@ -125,15 +125,15 @@ fn latin_score(input: const u8[:], id: i64) -> i64 {
         if run == 3 { score -= 5; }
         else if run == 4 { score -= 20; }
         else if run > 4 { score -= 200; }
-        score += latin_case(state,c > 0 && c < m.total,raw >= 128,ascii_pair);
+        score += latin_case(state, c > 0 && c < m.total, raw >= 128, ascii_pair);
         if !ascii_pair && !(ascii && prev == 0) && !(c == 0 && run == 0) {
-            score += pair_score(m,prev,c,false);
+            score += pair_score(m, prev, c, false);
         }
-        if id == WINDOWS_1252 { score += ordinal(mark,b,c); }
+        if id == WINDOWS_1252 { score += ordinal(mark, b, c); }
         run = if ascii { 0 } else { run+1 };
         prev = c;
     }
-    return score;
+    score
 }
 
 fn punctuation(b: u8) -> bool {
@@ -157,12 +157,12 @@ fn other_score(input: const u8[:], id: i64) -> i64, i64 {
     for b in input {
         let ascii = b < 128;
         let raw: i64 = DATA[if ascii { m.lower+b } else { m.upper+b-128 }];
-        if raw == 255 { return INVALID,marks; }
+        if raw == 255 { return INVALID, marks; }
         let c = raw&127;
         let ascii_pair = ascii && prev_byte < 128;
         let letter = c > minimum && c < m.total;
-        if cased { score += cased_word(state,c,letter,raw >= 128,length,id == KOI8_U); }
-        else if arabic { score += latin_case(state,c == LATIN,raw >= 128,ascii_pair); }
+        if cased { score += cased_word(state, c, letter, raw >= 128, length, id == KOI8_U); }
+        else if arabic { score += latin_case(state, c == LATIN, raw >= 128, ascii_pair); }
         if letter { length += 1; }
         else {
             if length >= 2 { qualified = true; }
@@ -172,7 +172,7 @@ fn other_score(input: const u8[:], id: i64) -> i64, i64 {
             let prev_letter = prev > minimum && prev < m.total;
             let skip = id == IBM866 && ((b == 0xa0 && (prev_byte == 0xa0 || prev == 0)) ||
                                         (c == 0 && prev_byte == 0xa0));
-            if !skip { score += pair_score(m,prev,c,arabic); }
+            if !skip { score += pair_score(m, prev, c, arabic); }
             if (prev == LATIN && letter) || (c == LATIN && prev_letter) { score -= 50; }
             if id == WINDOWS_1255 && c == 0 && prev_letter && punctuation(b) { marks += 1; }
             if id == ISO_8859_8 && prev == 0 && letter && punctuation(prev_byte) { marks += 1; }
@@ -180,6 +180,6 @@ fn other_score(input: const u8[:], id: i64) -> i64, i64 {
         prev = c;
         prev_byte = b;
     }
-    if !qualified { return INVALID,marks; }
-    return score,marks;
+    if !qualified { return INVALID, marks; }
+    return score, marks;
 }

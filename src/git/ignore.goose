@@ -62,10 +62,10 @@ fn add_ignore_patterns(s: IgnoreStack&, text: const u8[:], dir: const u8[:]) -> 
     let start = s.text.len;
     s.text.append(dir);
     if dir.len > 0 { s.text.push('/'); }
-    s.lists.push(PatternList { text:start,base:s.text.len,globs:s.globs.len });
+    s.lists.push(PatternList { text: start, base: s.text.len, globs: s.globs.len });
     var at = bom_length(text);
     while at < text.len {
-        let source = next_line(text,at);
+        let source = next_line(text, at);
         if source.len == 0 || source[0] == '#' { continue; }
         var line = source;
         let precious = s.precious && line[0] == '$';
@@ -75,18 +75,18 @@ fn add_ignore_patterns(s: IgnoreStack&, text: const u8[:], dir: const u8[:]) -> 
             if line[0] == '\\' { line = line[1..]; }
         }
         line = trim_ignore_line(line);
-        let g,ok = parse_glob(line,!precious);
+        let g, ok = parse_glob(line, !precious);
         if !ok { continue; }
         if (s.globs.len+1)*64 > limit { return false; }
-        s.globs.push(add_glob(s.text,g,line));
+        s.globs.push(add_glob(s.text, g, line));
     }
     true
 }
 
 fn load_ignore_file(s: IgnoreStack&, file: const u8[:]) -> bool {
     s.data.clear();
-    let status = read_all(file,s.data);
-    return missing_file(status) || (status == 0 && add_ignore_patterns(s,s.data,""));
+    let status = read_all(file, s.data);
+    missing_file(status) || (status == 0 && add_ignore_patterns(s, s.data, ""))
 }
 
 // Load the patterns that apply to the whole worktree.
@@ -96,62 +96,62 @@ fn open_ignores(s: IgnoreStack&, c: const Config&, common_dir: const u8[:]) -> b
     s.lists.clear();
     s.levels.clear();
     s.dir.clear();
-    s.fold = config_flag(c,"core.ignoreCase",false);
-    s.precious = config_flag(c,"gitoxide.parsePrecious",false);
+    s.fold = config_flag(c, "core.ignoreCase", false);
+    s.precious = config_flag(c, "gitoxide.parsePrecious", false);
     var file: u8[>..] = [];
-    let configured,ok = config_path(c,"core.excludesFile",file);
+    let configured, ok = config_path(c, "core.excludesFile", file);
     if !ok { return false; }
-    if (configured || xdg_file("ignore",file)) && !load_ignore_file(s,file) { return false; }
+    if (configured || xdg_file("ignore", file)) && !load_ignore_file(s, file) { return false; }
     file.clear();
-    path::join(common_dir,"info/exclude",file);
-    if !load_ignore_file(s,file) { return false; }
+    path::join(common_dir, "info/exclude", file);
+    if !load_ignore_file(s, file) { return false; }
     s.globals = s.lists.len;
     true
 }
 
 fn list_globs(s: IgnoreStack&, list: i64) -> i64 {
-    return if list+1 < s.lists.len { s.lists[list+1].globs } else { s.globs.len };
+    if list+1 < s.lists.len { s.lists[list+1].globs } else { s.globs.len }
 }
 
 // Newer lists and later patterns come first.
 fn find_ignore(s: IgnoreStack&, file: const u8[:], directory: bool) -> i64 {
-    let name = path::last_separator(file,'/')+1;
+    let name = path::last_separator(file, '/')+1;
     for n in s.lists.len {
         let id = s.lists.len-1-n;
         let list = s.lists[id];
         let base = list.base-list.text;
-        if file.len < base || !same_name(s.text[list.text..list.base],file[..base],s.fold) { continue; }
+        if file.len < base || !same_name(s.text[list.text..list.base], file[..base], s.fold) { continue; }
         let rest = file[base..];
-        let end = list_globs(s,id);
+        let end = list_globs(s, id);
         for k in end-list.globs {
             let at = end-1-k;
             let g = s.globs[at];
-            if glob_matches(g,s.text[g.start..g.end],rest,max(0,name-base),directory,s.fold) { return at; }
+            if glob_matches(g, s.text[g.start..g.end], rest, max(0, name-base), directory, s.fold) { return at; }
         }
     }
     -1
 }
 
 fn push_ignore_directory(s: IgnoreStack&, repo: Repo&, map: const BlobMap&, dir: const u8[:]) -> bool {
-    let matched = find_ignore(s,dir,true);
+    let matched = find_ignore(s, dir, true);
     s.dir.clear();
     s.dir.append(dir);
     var file: u8[>..] = [];
     file.append(repo.work_dir);
     file.push('/');
     let start = file.len;
-    path::join(dir,".gitignore",file);
-    let mapped = find_blob(map,file[start..]);
+    path::join(dir, ".gitignore", file);
+    let mapped .= find_blob(map, file[start..]);
     s.data.clear();
     // Sparse checkouts read the committed file. Its name must not be a link.
-    let status = read_all(file,s.data,mapped < 0);
+    let status = read_all(file, s.data, !mapped);
     if status != 0 {
         if !missing_file(status) { return false; }
         s.data.clear();
-        if mapped >= 0 && !read_mapped(repo,map,mapped,s.data) { return false; }
+        if mapped && !read_mapped(repo, mapped, s.data) { return false; }
     }
-    if !add_ignore_patterns(s,s.data,dir) { return false; }
-    s.levels.push(IgnoreLevel { length:dir.len,matched:matched });
+    if !add_ignore_patterns(s, s.data, dir) { return false; }
+    s.levels.push(IgnoreLevel { length: dir.len, matched: matched });
     true
 }
 
@@ -167,15 +167,15 @@ fn pop_ignore_directory(s: IgnoreStack&) {
 fn enter_ignores(s: IgnoreStack&, repo: Repo&, map: const BlobMap&, dir: const u8[:]) -> bool {
     while s.levels.len > 0 {
         let length = s.levels[s.levels.len-1].length;
-        if path::in_tree(dir,s.dir[..length]) || length == 0 { break; }
+        if path::in_tree(dir, s.dir[..length]) || length == 0 { break; }
         pop_ignore_directory(s);
     }
-    if s.levels.len == 0 && !push_ignore_directory(s,repo,map,"") { return false; }
+    if s.levels.len == 0 && !push_ignore_directory(s, repo, map, "") { return false; }
     var at = s.levels[s.levels.len-1].length;
     while at < dir.len {
         at++;
         while at < dir.len && dir[at] != '/' { at++; }
-        if !push_ignore_directory(s,repo,map,dir[..at]) { return false; }
+        if !push_ignore_directory(s, repo, map, dir[..at]) { return false; }
     }
     true
 }
@@ -189,6 +189,6 @@ fn ignored(s: IgnoreStack&, file: const u8[:], directory: bool) -> bool {
         if parent >= 0 { break; }
     }
     if parent >= 0 && !s.globs[parent].negative { return true; }
-    let found = find_ignore(s,file,directory);
-    return found >= 0 && !s.globs[found].negative;
+    let found = find_ignore(s, file, directory);
+    found >= 0 && !s.globs[found].negative
 }

@@ -63,8 +63,8 @@ fn input_window(text: const u8[:], cursor: i64, width: i64) -> InputWindow {
         remaining -= used;
         end = after;
     }
-    return InputWindow { start:first, end:end, column:column,
-                         elide_left:left, elide_right:end < text.len && remaining > 0 };
+    return InputWindow { start: first, end: end, column: column,
+                         elide_left: left, elide_right: end < text.len && remaining > 0 };
 }
 
 // Parse the full regex so a clipped token retains its syntax context.
@@ -74,7 +74,7 @@ fn prompt_highlights(f: const Frame&, text: const u8[:], window: InputWindow,
     var marks: ts::Mark[>..] = [];
     if protocol.uncolored || !ts::highlights("regex", text, window.start, window.end, -1, 0, marks) { return false; }
     for &m, i in marks {
-        spans.push(Highlight { start:m.start, end:m.end, style:get_style(f.theme, m.name), order:i });
+        spans.push(Highlight { start: m.start, end: m.end, style: get_style(f.theme, m.name), order: i });
     }
     sort(spans) { a, b => a.start < b.start };
     true

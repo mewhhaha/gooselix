@@ -19,7 +19,7 @@ root struct Values {
 fn add(v: Values&, text: const u8[:]) {
     let start = v.data.len;
     v.data.append(text);
-    v.items.push(Span { start:start, end:v.data.len });
+    v.items.push(Span { start: start, end: v.data.len });
 }
 
 // Pasting to more cursors than fragments repeats the last value.
@@ -60,7 +60,7 @@ fn release(entry: Register&) {
     if entry.item_capacity > 0 {
         free_slice(spans, spans.items[entry.items.end-entry.item_capacity..entry.items.end]);
     }
-    entry = Register { name:entry.name, .. };
+    entry = Register { name: entry.name, .. };
 }
 
 fn clear(regs: Registers&, name: i64) {
@@ -79,7 +79,7 @@ fn clear(regs: Registers&, name: i64) {
 
 fn slot(regs: Registers&, name: i64) -> i64 {
     for entry, i in regs.list { if entry.name == name { return i; } }
-    regs.list.push(Register { name:name, .. });
+    regs.list.push(Register { name: name, .. });
     regs.list.len-1
 }
 
@@ -94,10 +94,10 @@ fn run_info(entry: Register, data: bool) -> i64, i64, i64 {
 
 fn set_run(entry: Register&, data: bool, base: i64, used: i64, capacity: i64) {
     if data {
-        entry.data = Span { start:base, end:base+used };
+        entry.data = Span { start: base, end: base+used };
         entry.data_capacity = capacity;
     } else {
-        entry.items = Span { start:base+capacity-used, end:base+capacity };
+        entry.items = Span { start: base+capacity-used, end: base+capacity };
         entry.item_capacity = capacity;
     }
 }
@@ -165,8 +165,8 @@ fn reserve_run<T>(pool: slice_pool<T>&, list: Register[:], index: i64, data: boo
 
 fn reserve_register(regs: Registers&, index: i64, size: i64, count: i64, grow: bool) -> bool {
     let limit = unix::document_limit();
-    return reserve_run(bytes, regs.list, index, true, size, limit, grow) &&
-           reserve_run(spans, regs.list, index, false, count, limit/16, grow);
+    reserve_run(bytes, regs.list, index, true, size, limit, grow) &&
+    reserve_run(spans, regs.list, index, false, count, limit/16, grow)
 }
 
 fn drop_new_slot(regs: Registers&, previous: i64) {
@@ -220,7 +220,7 @@ fn set(regs: Registers&, name: i64, value: const u8[:]) -> bool {
 
 fn stored(regs: const Registers&, name: i64) -> Register {
     for entry in regs.list { if entry.name == name { return entry; } }
-    Register { name:name, .. }
+    Register { name: name, .. }
 }
 
 // A register written with an empty list of values is stored too.
@@ -320,7 +320,7 @@ fn push_value(regs: Registers&, index: i64, value: const u8[:], err: u8[>..]&) -
     bytes.items[entry.data.end..entry.data.end+value.len].move_from(value);
     entry.data.end += value.len;
     entry.items.start -= 1;
-    spans.items[entry.items.start] = Span { start:used, end:used+value.len };
+    spans.items[entry.items.start] = Span { start: used, end: used+value.len };
     true
 }
 

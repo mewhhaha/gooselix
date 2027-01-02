@@ -61,8 +61,8 @@ def generate(source, version):
         name = re.search(r"encoding: &(\w+)_INIT,", body)[1]
         name = name.replace("_", "-").replace("WINDOWS", "windows")
         lines.append(
-            f'    Model {{ name:"{name}", lower:{offsets[lower]}, upper:{offsets[upper]}, '
-            f"frequencies:{offsets[frequencies]}, ascii:{a}, total:{a + b} }}, // {upper}"
+            f'    Model {{ name: "{name}", lower: {offsets[lower]}, upper: {offsets[upper]}, '
+            f"frequencies: {offsets[frequencies]}, ascii: {a}, total: {a + b} }}, // {upper}"
         )
     lines.append("];")
     return buf, "\n".join(lines) + "\n"

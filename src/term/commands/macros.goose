@@ -49,27 +49,30 @@ fn record_macro(e: Editor&) {
 
 // MappableCommand::Macro shares the @ guard with replay_macro. It
 // always schedules its keys once, independently of a command count.
-fn macro_active(e: Editor&, name: i64) -> bool {
-    let reg = if name == -2 { '@' } else { name };
-    for frame in e.replaying {
-        let active = if frame.name == -2 { '@' } else { frame.name };
-        if active != reg { continue; }
-        var msg: u8[>..] = [];
-        if name == -2 {
-            msg.append("Cannot execute macro because the [@] register is already playing a macro");
-        } else if name >= 0 {
-            msg.append("Cannot replay from register [");
-            push_utf8(msg, name);
-            msg.append("] because already replaying from same register");
-        } else { msg.append("Cannot replay a recursive key mapping"); }
-        fail(e, msg);
-        return true;
+fn macro_active(e: Editor&, source: ReplaySource) -> bool {
+    fn guarded(source: ReplaySource) -> ReplaySource {
+        match source { Mapping => ReplaySource.Register { '@' }, _ => source, }
     }
-    false
+    var active = false;
+    for frame in e.replaying { if guarded(frame.source) == guarded(source) { active = true; } }
+    if !active { return false; }
+    var msg: u8[>..] = [];
+    match source {
+        Mapping => msg.append("Cannot execute macro because the [@] register is already playing a macro"),
+        Register of => {
+            msg.append("Cannot replay from register [");
+            push_utf8(msg, of.name);
+            msg.append("] because already replaying from same register");
+        },
+        Dot => msg.append("Cannot replay a recursive key mapping"),
+    }
+    fail(e, msg);
+    true
 }
 
-fn queue_macro(e: Editor&, name: i64, macro: const u8[:], n: i64) {
-    if macro_active(e, name) || (macro.len == 0 && name != -3) { return; }
+fn queue_macro(e: Editor&, source: ReplaySource, macro: const u8[:], n: i64) {
+    let dot = source == ReplaySource.Dot;
+    if macro_active(e, source) || (macro.len == 0 && !dot) { return; }
     // A nested macro may read the entire selection through the virtual
     // dot register even when the caller already owns that many bytes.
     if macro.len > unix::document_limit()-e.queued.len || e.replaying.len >= unix::document_limit()/48 {
@@ -80,7 +83,7 @@ fn queue_macro(e: Editor&, name: i64, macro: const u8[:], n: i64) {
     var pos = 0;
     var error: u8[>..] = [];
     while pos < macro.len {
-        pos = keys::parse_key(macro, pos, key, error, name < 0);
+        pos = keys::parse_key(macro, pos, key, error, source == ReplaySource.Mapping || dot);
         if pos < 0 {
             var msg: u8[>..] = [];
             format(msg, "Invalid macro: ", error);
@@ -91,12 +94,12 @@ fn queue_macro(e: Editor&, name: i64, macro: const u8[:], n: i64) {
     let a = e.queued.len;
     e.queued.append(macro);
     let index = e.replaying.len;
-    let frame = Replay { name:name, first:a, pos:a, end:e.queued.len, remaining:n, enter:name == -3 };
+    let frame = Replay { source: source, first: a, pos: a, end: e.queued.len, remaining: n, enter: dot };
     e.replaying.push(frame);
     // Mapped macros are compositor callbacks. Dot, including its whole
     // count, is one editor event. Defer its callbacks in registration
     // order while leaving their registers marked as active.
-    if index > 0 && e.replaying[index-1].name == -3 {
+    if index > 0 && e.replaying[index-1].source == ReplaySource.Dot {
         let start = e.replaying[index-1].first;
         var pos = index-1;
         while pos > 0 && e.replaying[pos-1].first > start { pos -= 1; }
@@ -107,7 +110,8 @@ fn queue_macro(e: Editor&, name: i64, macro: const u8[:], n: i64) {
 
 fn replay_macro(e: Editor&) {
     let name = selected_register(e, '@');
-    if macro_active(e, name) { return; }
+    let source = ReplaySource.Register { name };
+    if macro_active(e, source) { return; }
     var values = reg::Values {};
     read_register(e, name, values);
     if values.items.len != 1 {
@@ -118,7 +122,7 @@ fn replay_macro(e: Editor&) {
         fail(e, msg);
         return;
     }
-    queue_macro(e, name, reg::get(values, 0), count(e));
+    queue_macro(e, source, reg::get(values, 0), count(e));
 }
 
 // A recorded single movement key can run as one counted motion when
@@ -166,10 +170,10 @@ fn next_replay(e: Editor&, key: u8[>..]&, check_stable: bool&) -> bool {
         if frame.pos >= frame.end {
             if frame.remaining > 1 {
                 e.replaying[i].pos = frame.first;
-                e.replaying[i].enter = frame.name == -3;
+                e.replaying[i].enter = frame.source == ReplaySource.Dot;
                 // The event list was cloned for this iteration. A mapping
                 // which re-enters Insert can clear it for later iterations.
-                if frame.name == -3 && e.last_insert.len == 0 { e.replaying[i].end = frame.first; }
+                if frame.source == ReplaySource.Dot && e.last_insert.len == 0 { e.replaying[i].end = frame.first; }
                 e.replaying[i].remaining -= 1;
             } else {
                 let _ = e.replaying.pop();
@@ -187,7 +191,8 @@ fn next_replay(e: Editor&, key: u8[>..]&, check_stable: bool&) -> bool {
             fail(e, "Invalid macro");
             return false;
         }
-        if frame.name >= 0 && frame.remaining > 1 && frame.pos == frame.first && next == frame.end {
+        let recorded = match frame.source { Register => true, _ => false };
+        if recorded && frame.remaining > 1 && frame.pos == frame.first && next == frame.end {
             let strategy = motion_replay(e, key);
             if strategy == MotionReplay.Counted {
                 e.count = frame.remaining;

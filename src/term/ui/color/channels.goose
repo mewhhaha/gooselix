@@ -8,17 +8,17 @@ import binary;
 import view.graphics;
 import term.ui.color.angle;
 
-enum Model { Rgb, Hsl, Hwb, Hsv, Lab, Lch, Oklab, Oklch, Unknown }
+enum Model { Rgb, Hsl, Hwb, Hsv, Lab, Lch, Oklab, Oklch }
 
 struct Channels { r: f32, g: f32, b: f32, a: f32 }
 
 fn rgba(r: f32, g: f32, b: f32, a: f32) -> Channels {
-    Channels { r:r, g:g, b:b, a:a }
+    Channels { r: r, g: g, b: b, a: a }
 }
 
 fn component(value: f32, alpha: f32, base: i64) -> i64 {
     let source = if is_finite(value) { value.clamp(0.0, 1.0) } else { 0.0 as f32 };
-    let mixed = source*alpha + (base as f32)/255.0*(1.0-alpha);
+    let mixed = source*alpha + base/255.0*(1.0-alpha);
     floor(((mixed*255.0) as f64)+0.5) as i64
 }
 

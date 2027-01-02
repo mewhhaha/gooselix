@@ -55,18 +55,18 @@ fn remember_prefix(m: fuzzy::Matcher&, label: const u8[:]) {
     let atom = m.atoms[0];
     var p = 0;
     var unicode = false;
-    for target,i in m.needle {
+    for target, i in m.needle {
         if p >= label.len || p >= 64 { return; }
-        let ch = hx::char_at(label,p);
+        let ch = hx::char_at(label, p);
         if n == 1 && ch == m.last_miss { return; }
         let folded = fuzzy::case_fold(if atom.normalize { fuzzy::normalize(ch) } else { ch });
         if folded != target || (!atom.normalize && folded != ch && hx::char_is_lowercase(ch)) ||
-           (i == 0 && fuzzy::bonus_for(fuzzy::Class.Space,fuzzy::classify(ch,false,false),false) != 10) {
+           (i == 0 && fuzzy::bonus_for(fuzzy::Class.Space, fuzzy::classify(ch, false, false), false) != 10) {
             if n == 1 { m.last_miss = ch; }
             return;
         }
         unicode = unicode || ch >= 128;
-        p = hx::next_grapheme(label,p,true);
+        p = hx::next_grapheme(label, p, true);
     }
     // With only ASCII bases, attached marks can switch the entire label
     // to byte scoring. Unicode needles cannot match such a label.
@@ -75,7 +75,7 @@ fn remember_prefix(m: fuzzy::Matcher&, label: const u8[:]) {
         // A one-grapheme label gets a separate exact-match bonus. Keep
         // the next scalar as proof of the second grapheme boundary.
         if p == label.len { return; }
-        p = hx::next_char(label,p);
+        p = hx::next_char(label, p);
     }
     if p <= 64 { m.menu_prefix.append(label[..p]); }
 }
@@ -87,9 +87,9 @@ fn filter_score(m: fuzzy::Matcher&, label: const u8[:], single_line: bool = fals
     // first earns that bonus twice. Only multiple-character patterns
     // get the extra eight prefix points on longer labels.
     let ceiling = n*(16+10) + 10 + (if n == 1 { 0 } else { 8 });
-    if m.menu_prefix.len > 0 && starts_with(label,m.menu_prefix) { return ceiling; }
-    let raw = fuzzy::score(m,label,false,single_line);
-    if raw == ceiling && m.menu_prefix.len == 0 { remember_prefix(m,label); }
+    if m.menu_prefix.len > 0 && starts_with(label, m.menu_prefix) { return ceiling; }
+    let raw = fuzzy::score(m, label, false, single_line);
+    if raw == ceiling && m.menu_prefix.len == 0 { remember_prefix(m, label); }
     return raw;
 }
 
@@ -103,7 +103,7 @@ fn words<F>(text: const u8[:], cursor: i64) {
     let r = word_edit(text, cursor);
     let query = hx::fragment(text, r);
     if query.len == 0 { return; }
-    var seen = dictionary<const u8[:],bool> {};
+    var seen = dictionary<const u8[:], bool> {};
     var p = 0;
     while p < text.len && seen.count < 512 {
         let ch, next = hx::decode_char(text, p);
@@ -146,7 +146,7 @@ fn path_prefix(text: const u8[:], cursor: i64) -> const u8[:] {
     }
     if !slash { return ""; }
     if !compiled_suffix {
-        compiled_suffix = path::compile_path_regex(suffix_pattern,false,true);
+        compiled_suffix = path::compile_path_regex(suffix_pattern, false, true);
         if !compiled_suffix { return ""; }
     }
     let source = text[a..cursor];

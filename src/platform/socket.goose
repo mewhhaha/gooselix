@@ -15,11 +15,11 @@ fn unsigned(text: const u8[:], limit: i64) -> i64 {
 }
 
 fn ipv4(text: const u8[:], bytes: u8[..16]&) -> bool {
-    if bytes.len > 12 || text.len == 0 || ends_with(text,".") { return false; }
+    if bytes.len > 12 || text.len == 0 || ends_with(text, ".") { return false; }
     var count = 0;
-    for part in split(text,'.') {
+    for part in split(text, '.') {
         if count >= 4 || part.len > 3 || (part.len > 1 && part[0] == '0') { return false; }
-        let value = unsigned(part,255);
+        let value = unsigned(part, 255);
         if value < 0 { return false; }
         bytes.push(value as u8);
         count++;
@@ -29,12 +29,12 @@ fn ipv4(text: const u8[:], bytes: u8[..16]&) -> bool {
 
 fn groups(text: const u8[:], allow_v4: bool, bytes: u8[..16]&) -> bool {
     if text.len == 0 { return true; }
-    if text[0] == ':' || ends_with(text,":") { return false; }
+    if text[0] == ':' || ends_with(text, ":") { return false; }
     var dotted = false;
-    for item in split(text,':') {
+    for item in split(text, ':') {
         if bytes.len >= 16 || item.len == 0 || dotted { return false; }
-        if allow_v4 && find(item,".") >= 0 {
-            if !ipv4(item,bytes) { return false; }
+        if allow_v4 && find(item, ".") >= 0 {
+            if !ipv4(item, bytes) { return false; }
             dotted = true;
             continue;
         }
@@ -54,10 +54,10 @@ fn groups(text: const u8[:], allow_v4: bool, bytes: u8[..16]&) -> bool {
 }
 
 fn ipv6(text: const u8[:], bytes: u8[..16]&) -> bool {
-    let at = find(text,"::");
-    if at < 0 { return groups(text,true,bytes) && bytes.len == 16; }
+    let at = find(text, "::");
+    if at < 0 { return groups(text, true, bytes) && bytes.len == 16; }
     var suffix: u8[..16] = [];
-    if !groups(text[..at],false,bytes) || !groups(text[at+2..],true,suffix) ||
+    if !groups(text[..at], false, bytes) || !groups(text[at+2..], true, suffix) ||
        bytes.len + suffix.len >= 16 { return false; }
     while bytes.len + suffix.len < 16 { bytes.push(0); }
     bytes.append(suffix);
@@ -69,13 +69,13 @@ fn ipv6(text: const u8[:], bytes: u8[..16]&) -> bool {
 fn numeric_address(host: const u8[:], bytes: u8[..16]&) -> i64 {
     bytes.clear();
     if host.len < 4 || host[0] != '[' || host[host.len-1] != ']' {
-        return if ipv4(host,bytes) { 0 } else { -1 };
+        return if ipv4(host, bytes) { 0 } else { -1 };
     }
     let inside = host[1..host.len-1];
-    let at = find(inside,"%");
-    if at < 0 { return if ipv6(inside,bytes) { 0 } else { -1 }; }
-    if !ipv6(inside[..at],bytes) { return -1; }
-    unsigned(inside[at+1..],4294967295)
+    let at = find(inside, "%");
+    if at < 0 { return if ipv6(inside, bytes) { 0 } else { -1 }; }
+    if !ipv6(inside[..at], bytes) { return -1; }
+    unsigned(inside[at+1..], 4294967295)
 }
 
 // The process API also accepts the loopback alias. The typed debugger
@@ -83,6 +83,6 @@ fn numeric_address(host: const u8[:], bytes: u8[..16]&) -> i64 {
 fn address(host: const u8[:], bytes: u8[..16]&) -> i64 {
     if host != "localhost" { return numeric_address(host, bytes); }
     bytes.clear();
-    bytes.append([127,0,0,1]);
+    bytes.append([127, 0, 0, 1]);
     0
 }

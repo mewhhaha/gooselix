@@ -27,6 +27,15 @@ fn valid_boundary(text: const u8[:], at: i64) -> bool {
     at >= 0 && at <= text.len && (at == text.len || (text[at] & 192) != 128) && !between_crlf(text, at)
 }
 
+fn single_change(old: const u8[:], text: const u8[:]) -> diff::Change {
+    let prefix, suffix = diff::equal_edges(old, text);
+    // Expand a shared edge if it splits a CRLF. LSP has no position between
+    // the two bytes of a single line ending.
+    let a = prefix - (if between_crlf(old, prefix) || between_crlf(text, prefix) { 1 } else { 0 });
+    let b = suffix - (if between_crlf(old, old.len - suffix) || between_crlf(text, text.len - suffix) { 1 } else { 0 });
+    diff::Change { a, old.len - b, a, text.len - b }
+}
+
 // A file of short or empty lines may fit in the text buffer while one
 // i64 per line would exceed the stack. Compact in place when that happens.
 // In the sampled representation entry zero is the negated line count,
@@ -39,7 +48,7 @@ let LINE_STRIDE = 16;
 fn row_breaks<F>(text: const u8[:], start: i64, end: i64) {
     var p = start;
     while p+8 <= end {
-        let w = binary::u64le(text,p);
+        let w = binary::u64le(text, p);
         let lf = hx::newline_mask(w);
         var bits = lf | hx::newline_mask(w ^ 0x0707070707070707);
         while bits != 0 {
@@ -62,7 +71,7 @@ fn index_document(text: const u8[:], starts: i64[>..]&, compact_at: i64 = 0) {
     let limit = if compact_at > 0 { min(compact_at, budget) } else { budget };
     var lines = 1;
     var sampled = false;
-    row_breaks(text,0,text.len) { next =>
+    row_breaks(text, 0, text.len) { next =>
         if !sampled && lines >= limit {
             var j = 1;
             while j * LINE_STRIDE < starts.len {
@@ -108,7 +117,7 @@ fn shift_rows(starts: i64[>..]&, count: i64, edits: const hx::Edit[:], rows: con
     if starts[0] >= 0 && count >= 4096 {
         var shift = 0;
         var longest = rows[0].start-1;
-        for op,i in edits {
+        for op, i in edits {
             shift += op.b-op.a-(op.end-op.start);
             let run = (if i+1 < rows.len { rows[i+1].start } else { count })-rows[i].end;
             if run > longest && abs(bias+shift) < (1<<40) { longest = run; moved = shift; }
@@ -118,7 +127,7 @@ fn shift_rows(starts: i64[>..]&, count: i64, edits: const hx::Edit[:], rows: con
     }
     var i = 1;
     var shift = -moved;
-    for row,n in rows {
+    for row, n in rows {
         let past = row.start+(i-(if n > 0 { rows[n-1].end } else { 1 }));
         if shift != 0 { for j in i..past { starts[j] += shift; } }
         for j in past..past+row.b-row.a { starts[j] -= bias; }
@@ -140,9 +149,9 @@ fn patch_rows(starts: i64[>..]&, count: i64&, edits: const hx::Edit[:], data: co
     var shift = 0;
     for op in edits {
         let a = fresh.len;
-        row_breaks(data[..op.b],op.a,op.b) { at => fresh.push(at-op.a+op.start+shift) };
-        let first = first_row_after(starts[..count],op.start);
-        rows.push(hx::Edit { start:first, end:first_row_after(starts[..count],op.end), a:a, b:fresh.len });
+        row_breaks(data[..op.b], op.a, op.b) { at => fresh.push(at-op.a+op.start+shift) };
+        let first = first_row_after(starts[..count], op.start);
+        rows.push(hx::Edit { start: first, end: first_row_after(starts[..count], op.end), a: a, b: fresh.len });
         shift += op.b-op.a-(op.end-op.start);
     }
     var delta = 0;
@@ -154,12 +163,12 @@ fn patch_rows(starts: i64[>..]&, count: i64&, edits: const hx::Edit[:], data: co
         delta = 0;
     } else {
         let budget = unix::document_limit()/8;
-        if count+delta > (if compact_at > 0 { min(compact_at,budget) } else { budget }) { return false; }
+        if count+delta > (if compact_at > 0 { min(compact_at, budget) } else { budget }) { return false; }
     }
     while starts.len < count+delta { starts.push(0); }
-    hx::move_gaps(starts[..],0,0,count,rows,fresh);
+    hx::move_gaps(starts[..], 0, 0, count, rows, fresh);
     count += delta;
-    shift_rows(starts,count,edits,rows);
+    shift_rows(starts, count, edits, rows);
     true
 }
 
@@ -221,7 +230,7 @@ fn lsp_pos_to_pos(doc: Document, pos: Position) -> i64 {
 }
 
 fn row_for_byte(doc: Document, byte: i64) -> i64, i64 {
-    var a = first_row_after(doc.starts,byte)-1;
+    var a = first_row_after(doc.starts, byte)-1;
     var start = if a == 0 { 0 } else { doc.starts[a]+row_shift(doc.starts) };
     if doc.starts.len > 0 && doc.starts[0] < 0 {
         a *= LINE_STRIDE;
@@ -294,11 +303,11 @@ fn completion_range(text: const u8[:], primary: i64, replacement: hx::Range,
 }
 
 fn encode_uri(path: const u8[:], out: u8[>..]&) {
-    let _ = uri::from_file_path(path,out);
+    let _ = uri::from_file_path(path, out);
 }
 
 // A server may spell a path with repeated slashes, dots or a final slash.
 fn decode_uri(value: const u8[:], out: u8[>..]&) -> bool {
     var raw: u8[>..] = [];
-    uri::to_file_path(value,raw) && path::canonicalize(raw,out)
+    uri::to_file_path(value, raw) && path::canonicalize(raw, out)
 }

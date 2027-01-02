@@ -5,15 +5,14 @@ namespace svc;
 
 import lsp.blocking;
 
-namespace req = lsp_request;
 
 enum FileOperation { Create, Rename, Delete }
 
-fn operation_request(op: FileOperation) -> const u8[:], const u8[:] {
+fn operation_request(op: FileOperation) -> const u8[:], lsp::Method {
     match op {
-        Create => { return "willCreate", req::WillCreateFiles; },
-        Rename => { return "willRename", req::WillRenameFiles; },
-        Delete => { return "willDelete", req::WillDeleteFiles; },
+        Create => { return "willCreate", lsp::Method.WillCreateFiles; },
+        Rename => { return "willRename", lsp::Method.WillRenameFiles; },
+        Delete => { return "willDelete", lsp::Method.WillDeleteFiles; },
     }
 }
 
@@ -21,7 +20,8 @@ fn interested(c: Connection, op: FileOperation, target: const u8[:], origin: con
               params: u8[>..]&) -> bool {
     if !c.client.initialized || c.wire.handle <= 0 { return false; }
     let key, _ = operation_request(op);
-    lsp::operation_params(svc_pool::bytes(c.client.capabilities), key, target, origin, directory, params)
+    let matched = if op == FileOperation.Rename { origin } else { target };
+    lsp::operation_params(svc_pool::bytes(c.client.capabilities), key, target, origin, matched, directory, params)
 }
 
 // Nested edits can open documents and reorder the connections. Visit the

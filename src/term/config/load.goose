@@ -125,12 +125,8 @@ fn theme_name(name: const u8[:]) -> const u8[:] {
 }
 
 // A date is a string for every other setting, but not in an untagged enum.
-fn theme_text(t: const toml::Tree&, id: i64) -> bool {
-    id >= 0 && t.entries[id].kind == toml::Kind.Text
-}
-
 fn read_theme(c: editor::Config&, t: const toml::Tree&, id: i64) -> bool {
-    if theme_text(t, id) {
+    if toml::plain_string(t, id) {
         tui::constant_theme(c.view);
         c.theme.clear();
         c.theme.append(theme_name(toml::text(t, id)));
@@ -141,7 +137,7 @@ fn read_theme(c: editor::Config&, t: const toml::Tree&, id: i64) -> bool {
     for field in ["light", "dark", "fallback"] {
         let value = toml::member(t, id, field);
         if value < 0 && field == "fallback" { continue; }
-        if !theme_text(t, value) { return false; }
+        if !toml::plain_string(t, value) { return false; }
         if !tui::adaptive_name(adaptive, field, theme_name(toml::text(t, value))) { return false; }
     }
     tui::use_adaptive(c.view, adaptive, c.theme);
@@ -218,7 +214,7 @@ fn read_document(c: editor::Config&, t: toml::Tree&, text: const u8[:], err: u8[
     var message: u8[>..] = [];
     var source = Source { tree: t, nodes: nodes, .. };
     if read_general(c, source, root, message) { return root; }
-    toml::explain(text, source.fault, message, err);
+    toml::explain(text, source.fault.start, source.fault.end, message, err);
     -1
 }
 

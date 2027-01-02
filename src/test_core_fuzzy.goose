@@ -346,7 +346,7 @@ fn main() {
     cancel_tests();
     refine_tests();
     sliced_ranking_tests();
-    var prefix = fuzzy::Matcher { prefer_prefix:true, .. };
+    var prefix = fuzzy::Matcher { prefer_prefix: true, .. };
     fuzzy::parse(prefix, "md");
     assert(fuzzy::score(prefix, "Moby Dick") == 64);
     assert(fuzzy::score(prefix, "Though I cannot tell why it was exactly that those stage managers, the Fates, put me down for this shabby part of a whaling voyage") == 58);
@@ -397,7 +397,7 @@ fn rank_tests() {
             let idx = if mode == 4 { 2000-i } else { i };
             let score = if mode == 0 { 0 } else { ((i*613)%23) << (mode*8) };
             let length = if mode == 1 { 1 } else { ((i*19)%201) << (mode*7) };
-            actual.push(pick::Match { idx:idx, start:i, end:i+1, score:score, length:length });
+            actual.push(pick::Match { idx: idx, start: i, end: i+1, score: score, length: length });
         }
         expected.append(actual);
         sort(expected) { a, b => pick::precedes(a, b) };

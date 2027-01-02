@@ -61,26 +61,26 @@ fn nth(n: json::WireNode?, i: i64) -> json::WireNode? {
 // declaration order. Lookups borrow fields from the incoming message.
 fn layout(body: json::WireNode?, count: i64) -> bool {
     if object(body) { return true; }
-    array(body) && nth(body,count-1) != null && nth(body,count) == null
+    array(body) && nth(body, count-1) != null && nth(body, count) == null
 }
 
 fn field(body: json::WireNode?, name: const u8[:], pos: i64) -> json::WireNode? {
-    if array(body) { return nth(body,pos); }
-    json::member(body,name)
+    if array(body) { return nth(body, pos); }
+    json::member(body, name)
 }
 
 fn string_field(n: json::WireNode?, required: bool = false) -> bool {
-    let _,ok = json::as_string(n);
+    let _, ok = json::as_string(n);
     ok || (!required && !nonnull(n))
 }
 
 fn unsigned_field(n: json::WireNode?) -> bool {
-    let _,ok = json::as_u64(n);
+    let _, ok = json::as_u64(n);
     ok || !nonnull(n)
 }
 
 fn bool_field(n: json::WireNode?) -> bool {
-    let _,ok = json::as_bool(n);
+    let _, ok = json::as_bool(n);
     ok || !nonnull(n)
 }
 
@@ -121,14 +121,14 @@ fn stream_value(input: const u8[:], pos: i64&, out: u8[>..]&, err: u8[>..]&,
                 prefix: const u8[:]) -> bool {
     var nodes: json::WireNode[>..] = [];
     var strings: u8[>..] = [];
-    let root,error = json::parse_wire(input,nodes,strings,pos,true,true);
+    let root, error = json::parse_wire(input, nodes, strings, pos, true, true);
     if error.len > 0 {
         err.append(prefix);
-        serde::syntax_error(input,error,err,true);
+        serde::syntax_error(input, error, err, true);
         return false;
     }
     json::order_objects(nodes);
-    value(out,root);
+    value(out, root);
     return true;
 }
 

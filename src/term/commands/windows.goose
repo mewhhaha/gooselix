@@ -100,9 +100,8 @@ fn close_buffer(e: Editor&, id: i64, force: bool) -> bool {
         if previous >= 0 {
             e.tree.nodes[view].doc = previous;
             mark_focused(e, previous);
-            let index = state_index(e, view, previous);
-            if index >= 0 { e.tree.nodes[view].vp = e.views[index].vp; }
-            else { e.tree.nodes[view].vp = tui::Viewport {}; }
+            let state .= view_state(e, view, previous);
+            e.tree.nodes[view].vp = if state { state.vp } else { tui::Viewport {} };
         } else {
             tui::remove(e.tree, view);
             discard_view(e, view);

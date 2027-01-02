@@ -19,7 +19,7 @@ let KEYS: const u8[:][8] = [
     "indent_style", "indent_size", "tab_width", "end_of_line", "charset",
     "trim_trailing_whitespace", "insert_final_newline", "max_line_length",
 ];
-let ENCODINGS: const u8[:][4] = ["windows-1252","utf-8","utf-16le","utf-16be"];
+let ENCODINGS: const u8[:][4] = ["windows-1252", "utf-8", "utf-16le", "utf-16be"];
 
 // A missing property inherits from the ancestor. An explicitly unset or
 // invalid one masks the ancestor and retains the document's own default.
@@ -38,34 +38,27 @@ fn inherit(closer: Properties&, ancestor: Properties) {
     }
 }
 
+// A property with a fixed set of values holds the index of one of them.
 fn property_value(key: i64, value: const u8[:]) -> i64 {
-    if key == STYLE {
-        if value == "tab" { return 0; }
-        if value == "space" { return 1; }
-    } else if key == SIZE || key == TAB_WIDTH || key == LINE_LENGTH {
-        if key == SIZE && value == "tab" { return 0; }
-        let max_value = if key == LINE_LENGTH { 65535 } else { 255 };
-        let number,ok = parse_int(value);
-        if ok && number > 0 && number <= max_value { return number; }
-    } else if key == LINE_ENDING {
-        if value == "lf" { return 0; }
-        if value == "crlf" { return 1; }
-    } else if key == CHARSET {
-        if value == "latin1" { return 0; }
-        for encoding,i in ENCODINGS { if i > 0 && value == encoding { return i; } }
-    } else if key == TRIM || key == FINAL_NEWLINE {
-        if value == "true" { return 1; }
-        if value == "false" { return 0; }
+    match key {
+        STYLE => position(["tab", "space"], value),
+        LINE_ENDING => position(["lf", "crlf"], value),
+        CHARSET => position(["latin1", "utf-8", "utf-16le", "utf-16be"], value),
+        TRIM, FINAL_NEWLINE => position(["false", "true"], value),
+        _ => {
+            if key == SIZE && value == "tab" { return 0; }
+            let number, ok = parse_int(value);
+            if ok && number > 0 && number <= (if key == LINE_LENGTH { 65535 } else { 255 }) { number } else { -1 }
+        },
     }
-    return -1;
 }
 
 // Rust str::trim also recognizes Unicode White_Space.
 fn trim_field(text: const u8[:]) -> const u8[:] {
     var a = 0;
     var b = text.len;
-    while a < b && hx::char_is_space(hx::char_at(text,a)) { a = hx::next_char(text,a); }
-    while b > a && hx::char_is_space(hx::char_before(text,b)) { b = hx::prev_char(text,b); }
+    while a < b && hx::char_is_space(hx::char_at(text, a)) { a = hx::next_char(text, a); }
+    while b > a && hx::char_is_space(hx::char_before(text, b)) { b = hx::prev_char(text, b); }
     return text[a..b];
 }
 
@@ -75,7 +68,7 @@ fn properties(pathname: const u8[:], source: const u8[:]) -> Properties, bool {
     var active = false;
     var patterns = glob::Set {};
     var data: u8[>..] = [];
-    for raw in split(source,'\n') {
+    for raw in split(source, '\n') {
         let line = trim_field(raw);
         if line.len == 0 || line[0] == ';' || line[0] == '#' { continue; }
         if line.len >= 2 && line[0] == '[' && line[line.len - 1] == ']' {
@@ -83,17 +76,17 @@ fn properties(pathname: const u8[:], source: const u8[:]) -> Properties, bool {
             let section = line[1..line.len - 1];
             data.clear();
             if !glob::relative(section) { data.append("**/"); }
-            format_replaced(data,section,"**.","**/*.");
-            let pat,ok = glob::compile_set(patterns,data,glob::Mode.EditorConfig);
-            if !ok { return Properties {},false; }
-            active = glob::matches(patterns,pat,pathname);
+            format_replaced(data, section, "**.", "**/*.");
+            let pat, ok = glob::compile_set(patterns, data, glob::Mode.EditorConfig);
+            if !ok { return Properties {}, false; }
+            active = glob::matches(patterns, pat, pathname);
             continue;
         }
         if !preamble && !active { continue; }
         data.clear();
         data.append(line);
         to_lower(data);
-        let before,after,ok = split_once(data,'=');
+        let before, after, ok = split_once(data, '=');
         if !ok { continue; }
         let key = trim_field(before);
         let value = trim_field(after);
@@ -101,18 +94,15 @@ fn properties(pathname: const u8[:], source: const u8[:]) -> Properties, bool {
             if key == "root" { props.root = value == "true"; }
             continue;
         }
-        for name,i in KEYS {
-            if name == key {
-                props.assigned[i] = true;
-                props.values[i] = property_value(i,value);
-                break;
-            }
-        }
+        let i = position(KEYS, key);
+        if i < 0 { continue; }
+        props.assigned[i] = true;
+        props.values[i] = property_value(i, value);
     }
-    return props,true;
+    return props, true;
 }
 
-fn indent_settings(props: Properties) -> i64,i64 {
+fn indent_settings(props: Properties) -> i64, i64 {
     let size = props.values[SIZE];
     var tabs = props.values[TAB_WIDTH];
     if tabs < 0 && size > 0 { tabs = size; }
@@ -121,9 +111,9 @@ fn indent_settings(props: Properties) -> i64,i64 {
         indent = 4;
         if size > 0 { indent = size; }
         else if size == 0 && tabs > 0 { indent = tabs; }
-        indent = clamp(indent,1,hx::MAX_INDENT);
+        indent = clamp(indent, 1, hx::MAX_INDENT);
     }
-    return indent,tabs;
+    return indent, tabs;
 }
 
 // Each document retains the resolved values. Re-read the files when
@@ -139,9 +129,9 @@ struct Settings {
 }
 
 fn resolve(props: Properties) -> Settings {
-    let indent,tabs = indent_settings(props);
-    return Settings { indent,tabs,props.values[LINE_ENDING],props.values[CHARSET],
-                      props.values[TRIM],props.values[FINAL_NEWLINE],props.values[LINE_LENGTH] };
+    let indent, tabs = indent_settings(props);
+    return Settings { indent, tabs, props.values[LINE_ENDING], props.values[CHARSET],
+                      props.values[TRIM], props.values[FINAL_NEWLINE], props.values[LINE_LENGTH] };
 }
 
 fn charset(settings: Settings) -> const u8[:] {

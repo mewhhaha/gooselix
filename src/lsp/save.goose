@@ -11,7 +11,6 @@ import lsp.handlers;
 import lsp.requests;
 import lsp_types.responses;
 
-namespace req = lsp_request;
 
 struct SaveAction { start: i64, end: i64, resolve: bool }
 enum SaveRequest { Idle, Actions, Resolve, Formatting }
@@ -64,13 +63,13 @@ fn save_pending() -> bool { saving().active }
 
 fn eligible_save(index: i64, format: bool, actions: bool, kinds: u8[>..]&) -> bool {
     if index < 0 || !documents[index].servers { return false; }
-    if actions && document_provider(index, req::CodeActionRequest) >= 0 {
+    if actions && document_provider(index, lsp::Method.CodeAction) >= 0 {
         let doc = documents[index];
         var user = toml::Tree {};
         lsp::language_config(stored(doc.cwd), stored(doc.file), doc.local, user);
         configured_save_actions(user, stored(doc.language), kinds);
     }
-    format && document_provider(index, req::Formatting) >= 0
+    format && document_provider(index, lsp::Method.Formatting) >= 0
 }
 
 fn save_available(format: bool, actions: bool, file: const u8[:] = "") -> bool {
@@ -165,7 +164,7 @@ fn begin_save(use_lsp_format: bool, use_actions: bool, tab_width: i64, spaces: b
     selected_chain
 }
 
-fn send_on_save(c: Connection, operation: SaveRequest, method: const u8[:], params: const u8[:]) -> bool {
+fn send_on_save(c: Connection, operation: SaveRequest, method: lsp::Method, params: const u8[:]) -> bool {
     // Changes to an inactive document are sent immediately by sync_hidden.
     if saving().index == foreground { send_changes(c); }
     let version = documents[saving().index].version;
@@ -192,7 +191,7 @@ fn request_save_actions(c: Connection) -> bool {
     p.append("],\"diagnostics\":[");
     diagnostic_context(saving().path, snapshot, 0, snapshot.text.len, p);
     p.append("]}}");
-    send_on_save(c, SaveRequest.Actions, req::CodeActionRequest, p)
+    send_on_save(c, SaveRequest.Actions, lsp::Method.CodeAction, p)
 }
 
 fn prepare_save_actions(c: Connection, value: json::WireNode?) {
@@ -286,13 +285,18 @@ fn take_save_reply(c: Connection) {
     saving().request = SaveRequest.Idle;
 }
 
+fn answers_at_once(name: const u8[:]) -> bool {
+    let method, _ = named(lsp::METHODS, name);
+    method != lsp::Method.ShowMessage && method != lsp::Method.ShowDocument
+}
+
 fn save_frame(c: Connection, bytes: const u8[:]) -> bool {
     var parsed: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse(bytes, parsed, decoded);
     if err.len > 0 { return false; }
     let kind = rpc::classify(root);
-    let method = rpc::string(root, "method");
+    let name = rpc::string(root, "method");
     if kind == rpc::Kind.Success || kind == rpc::Kind.Failure {
         let id = rpc::integer(root, "id", -1);
         if id == saving().waiting {
@@ -308,13 +312,13 @@ fn save_frame(c: Connection, bytes: const u8[:]) -> bool {
             saving().request = SaveRequest.Idle;
             return true;
         }
-    } else if kind == rpc::Kind.Request && method != req::ShowMessageRequest && method != req::ShowDocument {
+    } else if kind == rpc::Kind.Request && answers_at_once(name) {
         // Servers can request configuration while computing the formatting
         // response. Resolve these immediately to avoid waiting on each other.
-        language_request(c, json::member(root, "id"), method, json::member(root, "params"));
+        language_request(c, json::member(root, "id"), name, json::member(root, "params"));
         return busy();
     } else if kind == rpc::Kind.Notification {
-        language_notification(c, method, json::member(root, "params"));
+        language_notification(c, name, json::member(root, "params"));
         return false;
     }
     // Preserve unrelated interactive replies for the ordinary editor loop.
@@ -383,7 +387,7 @@ fn save_step(blocking: bool = true) -> bool {
             while saving().resolve < saving().actions.len {
                 let step = saving().actions[saving().resolve];
                 saving().resolve++;
-                if step.resolve && send_on_save(c, SaveRequest.Resolve, req::CodeActionResolveRequest,
+                if step.resolve && send_on_save(c, SaveRequest.Resolve, lsp::Method.CodeActionResolve,
                                                 saving().data[step.start..step.end]) { return true; }
             }
             saving().checked = true;
@@ -398,13 +402,13 @@ fn save_step(blocking: bool = true) -> bool {
     }
     while saving().next_kind < saving().kinds.len {
         saving().kind.clear();
-        saving().kind.append(token_list::next(saving().kinds,saving().next_kind));
-        let i = document_provider(index, req::CodeActionRequest);
+        saving().kind.append(token_list::next(saving().kinds, saving().next_kind));
+        let i = document_provider(index, lsp::Method.CodeAction);
         if i >= 0 && request_save_actions(connections[i]) { return true; }
     }
     if saving().format {
         saving().format = false;
-        let i = document_provider(index, req::Formatting);
+        let i = document_provider(index, lsp::Method.Formatting);
         if i >= 0 {
             let c = connections[i];
             var params: u8[>..] = [];
@@ -412,7 +416,7 @@ fn save_step(blocking: bool = true) -> bool {
             params.append("},\"options\":");
             lsp::formatting_options(c.client, saving().tab_width, saving().spaces, params);
             params.push('}');
-            if send_on_save(c, SaveRequest.Formatting, req::Formatting, params) { return true; }
+            if send_on_save(c, SaveRequest.Formatting, lsp::Method.Formatting, params) { return true; }
         }
     }
     cancel_save();

@@ -86,7 +86,7 @@ fn encoded(pattern: const u8[:], hex: const u8[:], out: u8[>..]&, d: hgrep::Deco
 fn ignored(pattern: const u8[:], name: const u8[:], directory: bool) -> bool {
     var patterns = glob::Set {};
     var entries: walk::Rule[>..] = [];
-    var rules = walk::Rules { patterns:patterns, list:entries, options:walk::Options {} };
+    var rules = walk::Rules { patterns: patterns, list: entries, options: walk::Options {} };
     for line in split(pattern, '\n') { walk::add_pattern(rules, line, 1, walk::IGNORE); }
     var path: u8[>..] = [];
     path.push('/');
@@ -178,7 +178,7 @@ fn check_long_lines() {
     text.append("hit");
     text.resize(10*hgrep::BLOCK, 'd');
     for invalid in 2 {
-        scan = hgrep::Scan { invalid:true, .. };
+        scan = hgrep::Scan { invalid: true, .. };
         rows = hgrep::next_rows(p, m, text, scan, false, 1);
         while rows.first == -2 { rows = hgrep::next_rows(p, m, text, scan, false, 1); }
         if invalid == 0 {
@@ -254,9 +254,9 @@ fn check_open_buffers() {
     var config = editor::Config {};
     var history = hx::History {};
     var registers = reg::Registers {};
-    var e = editor::Editor { config:config, history:history, registers:registers, .. };
-    e.docs.push(editor::Document { path:"/project/a.rs", revision:1, .. });
-    e.docs.push(editor::Document { path:"/project/b.rs", revision:2, .. });
+    var e = editor::Editor { config: config, history: history, registers: registers, .. };
+    e.docs.push(editor::Document { path: "/project/a.rs", revision: 1, .. });
+    e.docs.push(editor::Document { path: "/project/b.rs", revision: 2, .. });
     e.doc = 0;
     var text: u8[>..] = "hit\n";
     for i in 12 {
@@ -335,12 +335,12 @@ fn make_tree(root: const u8[:], seed: rng&) {
 
 // What a search finds does not depend on who does it.
 fn check_leader(root: const u8[:]) {
-    var seed = rng { s:61283 };
+    var seed = rng { s: 61283 };
     make_tree(root, seed);
     var config = editor::Config {};
     var history = hx::History {};
     var registers = reg::Registers {};
-    var e = editor::Editor { config:config, history:history, registers:registers, .. };
+    var e = editor::Editor { config: config, history: history, registers: registers, .. };
     assert(path::canonicalize(root, e.picker_root));
     e.picker = editor::Picker.Search;
     var name: u8[>..] = [];
@@ -348,11 +348,11 @@ fn check_leader(root: const u8[:]) {
         tree_name(name, rand_int(seed, 40), rand_int(seed, 25));
         var file: u8[>..] = [];
         path::join(e.picker_root, name, file);
-        e.docs.push(editor::Document { path:file, revision:1, .. });
+        e.docs.push(editor::Document { path: file, revision: 1, .. });
     }
     e.doc = 0;
-    hx::live.bytes.clear();
-    hx::live.bytes.append("open hit\n");
+    hx::slot_bytes(0).clear();
+    hx::slot_bytes(0).append("open hit\n");
     for id in 1..3 { editor::store_text(e.docs[..], id, "x\nhit hit\n🌱\n"); }
     var choices: u8[>..] = [];
     var data: u8[>..] = [];

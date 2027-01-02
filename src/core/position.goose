@@ -21,12 +21,6 @@ fn traverse(start: Position, text: const u8[:]) -> Position {
     p
 }
 
-fn first_non_whitespace(text: const u8[:], pos: i64) -> i64 {
-    var i = line_start(text, pos);
-    while i < text.len && char_is_whitespace(char_at(text, i)) { i = next_grapheme(text, i); }
-    i
-}
-
 // Each of eight lines has a dense, movable window and a sparse index
 // over the entire measured prefix. Both keep complete grapheme boundaries.
 // Both counters are needed for tabs, wide glyphs and combining marks.
@@ -66,11 +60,11 @@ fn column_index(slot: i64, point: i64) -> i64 {
 // a grapheme (including a newly joined CRLF). Earlier gaps remain valid.
 fn invalidate_columns(first: i64, old_revision: i64, new_revision: i64) {
     if column_epoch != line_epoch || column_revision != old_revision { return; }
-    for &line,i in column_lines {
+    for &line, i in column_lines {
         if line.start < 0 { continue; }
         if line.start >= first { line = GraphemePositionCache {}; continue; }
-        if line.last.byte >= first { line.last = Column { byte:line.start, .. }; }
-        while line.count > 0 && column_points[column_index(i,line.count-1)].byte >= first {
+        if line.last.byte >= first { line.last = Column { byte: line.start, .. }; }
+        while line.count > 0 && column_points[column_index(i, line.count-1)].byte >= first {
             line.count--;
         }
         let base = i*COLUMN_SAMPLES;
@@ -91,12 +85,12 @@ fn cached_column_line(start: i64, tab_width: i64, revision: i64) -> i64 {
     }
     column_clock++;
     var oldest = 0;
-    for &line,i in column_lines {
+    for &line, i in column_lines {
         if line.start == start && line.tab == tab_width { line.used = column_clock; return i; }
         if line.used < column_lines[oldest].used { oldest = i; }
     }
     column_lines[oldest] = GraphemePositionCache {
-        start:start, tab:tab_width, used:column_clock, last:Column { byte:start, .. }, ..
+        start: start, tab: tab_width, used: column_clock, last: Column { byte: start, .. }, ..
     };
     oldest
 }
@@ -104,7 +98,7 @@ fn cached_column_line(start: i64, tab_width: i64, revision: i64) -> i64 {
 fn record_column(slot: i64, value: Column) {
     let line .= column_lines[slot];
     if line.count == COLUMN_POINTS { line.first = (line.first+1)%COLUMN_POINTS; line.count--; }
-    column_points[column_index(slot,line.count)] = value;
+    column_points[column_index(slot, line.count)] = value;
     line.count++;
 
     let base = slot*COLUMN_SAMPLES;
@@ -137,22 +131,22 @@ fn lookup_column(slot: i64, target: i64, unit: ColumnUnit) -> Column {
     var b = line.count;
     while a < b {
         let mid = a+(b-a)/2;
-        if column_key(column_points[column_index(slot,mid)],unit) <= target { a = mid+1; }
+        if column_key(column_points[column_index(slot, mid)], unit) <= target { a = mid+1; }
         else { b = mid; }
     }
-    var prev = if a == 0 { Column { byte:line.start, .. } } else { column_points[column_index(slot,a-1)] };
+    var prev = if a == 0 { Column { byte: line.start, .. } } else { column_points[column_index(slot, a-1)] };
     if a == 0 || a == line.count {
         let base = slot*COLUMN_SAMPLES;
         a = 0;
         b = line.samples;
         while a < b {
             let mid = a+(b-a)/2;
-            if column_key(column_samples[base+mid],unit) <= target { a = mid+1; }
+            if column_key(column_samples[base+mid], unit) <= target { a = mid+1; }
             else { b = mid; }
         }
         if a > 0 && column_samples[base+a-1].byte > prev.byte { prev = column_samples[base+a-1]; }
     }
-    if prev.byte < line.last.byte && column_key(line.last,unit) <= target { return line.last; }
+    if prev.byte < line.last.byte && column_key(line.last, unit) <= target { return line.last; }
     prev
 }
 
@@ -169,8 +163,8 @@ inline fn plain_cells(word: u64) -> bool {
 fn plain_run_end(text: const u8[:], from: i64, stop: i64) -> i64 {
     var p = from;
     while p+32 <= stop && text[p+32] < 128 &&
-          plain_cells(binary::u64le(text,p)) && plain_cells(binary::u64le(text,p+8)) &&
-          plain_cells(binary::u64le(text,p+16)) && plain_cells(binary::u64le(text,p+24)) { p += 32; }
+          plain_cells(binary::u64le(text, p)) && plain_cells(binary::u64le(text, p+8)) &&
+          plain_cells(binary::u64le(text, p+16)) && plain_cells(binary::u64le(text, p+24)) { p += 32; }
     p
 }
 
@@ -184,10 +178,10 @@ fn column_run(text: const u8[:], from: Column, target: i64, unit: ColumnUnit, st
     var visual = from.visual;
     var raw = from.raw;
     var spaces = from.leading;
-    var kind,size = cell_kind(text,p);
+    var kind, size = cell_kind(text, p);
     while p < stop {
         let after = p+size;
-        let next,next_size = cell_kind(text,after);
+        let next, next_size = cell_kind(text, after);
         let width = kind&CELL_WIDTH;
         if kind&next&CELL_ALONE == 0 || after > last_byte || visual+width > last_visual || raw == last_raw { break; }
         if text[p] != ' ' { spaces = false; }
@@ -204,15 +198,15 @@ fn column_run(text: const u8[:], from: Column, target: i64, unit: ColumnUnit, st
 fn column_at(text: const u8[:], start: i64, target: i64, unit: ColumnUnit,
              tab_width: i64, revision: i64) -> Column {
     prepare_cells();
-    var col = Column { byte:clamp(start,0,text.len), .. };
+    var col = Column { byte: clamp(start, 0, text.len), .. };
     var slot = -1;
     var next = text.len+1;
-    if lines_indexed(text.len,revision) {
-        slot = cached_column_line(col.byte,tab_width,revision);
-        col = lookup_column(slot,target,unit);
+    if lines_indexed(text.len, revision) {
+        slot = cached_column_line(col.byte, tab_width, revision);
+        col = lookup_column(slot, target, unit);
         let count = column_lines[slot].count;
-        let newest = if count == 0 { start } else { column_points[column_index(slot,count-1)].byte };
-        if count > 0 && (col.byte < column_points[column_index(slot,0)].byte ||
+        let newest = if count == 0 { start } else { column_points[column_index(slot, count-1)].byte };
+        if count > 0 && (col.byte < column_points[column_index(slot, 0)].byte ||
                          col.byte-newest >= COLUMN_INTERVAL) {
             // A jump outside the dense window starts a new one. Do not
             // keep extending only the furthest position ever visited.
@@ -221,7 +215,7 @@ fn column_at(text: const u8[:], start: i64, target: i64, unit: ColumnUnit,
         } else { next = newest + COLUMN_INTERVAL; }
     }
     while col.byte < text.len {
-        let remaining = target - column_key(col,unit);
+        let remaining = target - column_key(col, unit);
         let p = col.byte;
         if remaining <= 0 || text[p] == '\n' ||
            (text[p] == '\r' && p+1 < text.len && text[p+1] == '\n') { break; }
@@ -230,11 +224,11 @@ fn column_at(text: const u8[:], start: i64, target: i64, unit: ColumnUnit,
         // before any non-ASCII scalar for the ordinary grapheme walker.
         var plain_run = false;
         if remaining >= 8 && p+8 < text.len && text[p+8] < 128 {
-            let word = binary::u64le(text,p);
+            let word = binary::u64le(text, p);
             if plain_cells(word) {
                 if word != 0x2020202020202020 { col.leading = false; }
                 var after = p+8;
-                if !col.leading { after = plain_run_end(text,after,min(next,min(p+remaining,text.len-1))); }
+                if !col.leading { after = plain_run_end(text, after, min(next, min(p+remaining, text.len-1))); }
                 col.byte = after;
                 col.visual += after-p;
                 col.raw += after-p;
@@ -243,11 +237,11 @@ fn column_at(text: const u8[:], start: i64, target: i64, unit: ColumnUnit,
         }
         // The first byte of a slice can continue a cluster before it.
         if !plain_run && text[p] >= 128 && p != start {
-            col = column_run(text,col,target,unit,next);
+            col = column_run(text, col, target, unit, next);
             plain_run = col.byte > p;
         }
         if !plain_run {
-            let cell = display_cell(text,p,col.visual,tab_width,p != start);
+            let cell = display_cell(text, p, col.visual, tab_width, p != start);
             let after = cell.after;
             if unit == ColumnUnit.Byte && after > target { break; }
             let width = cell.width;
@@ -258,7 +252,7 @@ fn column_at(text: const u8[:], start: i64, target: i64, unit: ColumnUnit,
             col.visual += width;
         }
         if col.byte >= next {
-            record_column(slot,col);
+            record_column(slot, col);
             next = col.byte + COLUMN_INTERVAL;
         }
     }
@@ -275,12 +269,12 @@ fn column_at_visual(text: const u8[:], start: i64, col: i64, tab_width: i64, rev
 }
 
 fn position_line_start(text: const u8[:], pos: i64, revision: i64) -> i64 {
-    if !lines_indexed(text.len,revision) { return line_start(text,pos); }
+    if !lines_indexed(text.len, revision) { return line_start(text, pos); }
     line_pos(text, line_number(text, pos, revision), revision)
 }
 
 fn raw_col(text: const u8[:], pos: i64, revision: i64 = -1) -> i64 {
-    let start = position_line_start(text,pos,revision);
+    let start = position_line_start(text, pos, revision);
     column_at_byte(text, start, pos, 4, revision).raw
 }
 
@@ -289,7 +283,7 @@ fn coords_at_pos(text: const u8[:], pos: i64, revision: i64 = -1) -> Position {
 }
 
 fn visual_col(text: const u8[:], pos: i64, tab_width: i64, revision: i64 = -1) -> i64 {
-    let start = position_line_start(text,pos,revision);
+    let start = position_line_start(text, pos, revision);
     column_at_byte(text, start, pos, tab_width, revision).visual
 }
 
@@ -301,12 +295,12 @@ fn visual_coords_at_pos(text: const u8[:], pos: i64, tab_width: i64, revision: i
 // one grapheme farther, reaching the start of the following line.
 fn pos_at_coords(text: const u8[:], coords: Position, limit_before_line_ending: bool,
                  revision: i64 = -1) -> i64 {
-    var start = line_pos(text,coords.row,revision);
+    var start = line_pos(text, coords.row, revision);
     if limit_before_line_ending && start == text.len && text.len > 0 {
-        start = position_line_start(text,text.len-1,revision);
+        start = position_line_start(text, text.len-1, revision);
     }
-    let col = column_at(text,start,coords.col,ColumnUnit.Raw,4,revision);
-    if !limit_before_line_ending && col.raw < coords.col { return next_grapheme(text,col.byte); }
+    let col = column_at(text, start, coords.col, ColumnUnit.Raw, 4, revision);
+    if !limit_before_line_ending && col.raw < coords.col { return next_grapheme(text, col.byte); }
     col.byte
 }
 
@@ -317,7 +311,7 @@ fn pos_at_visual_col(text: const u8[:], start: i64, column: i64, tab_width: i64,
 }
 
 fn pos_at_visual_coords(text: const u8[:], coords: Position, tab_width: i64, revision: i64 = -1) -> i64 {
-    let row = clamp(coords.row,0,line_count(text,revision)-1);
-    let start = line_pos(text,row,revision);
+    let row = clamp(coords.row, 0, line_count(text, revision)-1);
+    let start = line_pos(text, row, revision);
     pos_at_visual_col(text, start, coords.col, tab_width, revision)
 }

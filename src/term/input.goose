@@ -156,6 +156,35 @@ fn run_step(e: Editor&, binding: const keys::Bound&, step: keys::Step, key: cons
     e.insert_text.clear();
 }
 
+// A next-key callback consumes an event before Insert sees it.
+fn callback_key(e: Editor&, key: const u8[:]) {
+    // Register, surround, and text-object callbacks drop their help
+    // on completion. The next keymap lookup restores a sticky panel.
+    if e.sticky.len > 0 && tui::has_callback_info(e.pending) { e.sticky_help_hidden = true; }
+    if e.labels.len > 0 { label_key(e, key); }
+    else if !character_callback(e, key) { finish_action(e); }
+    if e.pending != keys::Waiting.None || e.labels.len > 0 { e.pending_keys.push(' '); e.pending_keys.append(key); }
+    else { e.pending_keys.clear(); }
+}
+
+// Counts and dot are not in the keymap. True if the key was one of them.
+fn count_or_dot(e: Editor&, key: const u8[:]) -> bool {
+    let ch = keys::character(key);
+    if ch >= '0' && ch <= '9' && (e.count > 0 || (ch != '0' && !root_binding(e, key))) {
+        let n = 10*e.count+ch-'0';
+        if n <= 100000000 { e.count = n; }
+        return true;
+    }
+    if key != "." || e.prefix.len != e.sticky.len { return false; }
+    let n = count(e);
+    e.count = 0;
+    if repeat_plain(e, n) { return true; }
+    var repeat: u8[>..] = [];
+    repeat.append(e.last_insert);
+    queue_macro(e, ReplaySource.Dot, repeat, n);
+    true
+}
+
 fn handle_key(e: Editor&, key: const u8[:]) {
     if key.len == 0 || e.quit || e.doc < 0 { return; }
     ts::activate(syntax::language_name(e.docs[e.doc].language));
@@ -190,19 +219,9 @@ fn handle_key(e: Editor&, key: const u8[:]) {
             e.popup.clear();
         }
     }
-    // A next-key callback consumes an event before Insert sees it.
     // Dot replays only the recorded Insert events, leaving callbacks
     // created during replay for the next externally dispatched key.
-    if layers && (e.labels.len > 0 || e.pending != keys::Waiting.None) {
-        // Register, surround, and text-object callbacks drop their help
-        // on completion. The next keymap lookup restores a sticky panel.
-        if e.sticky.len > 0 && tui::has_callback_info(e.pending) { e.sticky_help_hidden = true; }
-        if e.labels.len > 0 { label_key(e, key); }
-        else if !character_callback(e, key) { finish_action(e); }
-        if e.pending != keys::Waiting.None || e.labels.len > 0 { e.pending_keys.push(' '); e.pending_keys.append(key); }
-        else { e.pending_keys.clear(); }
-        return;
-    }
+    if layers && (e.labels.len > 0 || e.pending != keys::Waiting.None) { callback_key(e, key); return; }
     // Looking up another replayed key hides the help of the callback, which
     // still waits for the next key typed after the dot.
     if e.pending != keys::Waiting.None { e.callback_help_hidden = true; }
@@ -219,23 +238,7 @@ fn handle_key(e: Editor&, key: const u8[:]) {
     }
     var binding = keys::Bound {};
     let found = input_binding(e, key, binding);
-    let ch = keys::character(key);
-    if mode != Mode.Insert {
-        if ch >= '0' && ch <= '9' && (e.count > 0 || (ch != '0' && !root_binding(e, key))) {
-            let n = 10*e.count+ch-'0';
-            if n <= 100000000 { e.count = n; }
-            return;
-        }
-        if key == "." && e.prefix.len == e.sticky.len {
-            let n = count(e);
-            e.count = 0;
-            if repeat_plain(e, n) { return; }
-            var repeat: u8[>..] = [];
-            repeat.append(e.last_insert);
-            queue_macro(e, -3, repeat, n);
-            return;
-        }
-    }
+    if mode != Mode.Insert && count_or_dot(e, key) { return; }
     e.sticky_help_hidden = false;
     if found && binding.action == keys::Action.Prefix {
         extend_prefix(e, key);
@@ -257,10 +260,9 @@ fn handle_key(e: Editor&, key: const u8[:]) {
             cancelled_insert(e, key);
             finish_action(e);
             return;
-        } else {
-            let code = keys::printable(key);
-            if code >= 0 { insert_char(e, code); }
         }
+        let code = keys::printable(key);
+        if code >= 0 { insert_typed(e, code); }
     }
     if e.pending != keys::Waiting.None || e.labels.len > 0 {
         e.pending_keys.clear();

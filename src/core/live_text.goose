@@ -30,15 +30,45 @@ const MAX_SPARE = 4*1024*1024;
 // piece do not change it.
 struct Piece { from: i64, len: i64, left: i64, spare: bool = false }
 
-root struct LiveText {
+// A large text stays where it is when another document becomes active.
+// There is room for a few of them.
+const SLOTS = 4;
+root struct Slots {
     // Free space, the front, free space and the pieces that are not SPARE.
-    bytes: u8[>..] = [],
+    first: u8[>..] = [], second: u8[>..] = [], third: u8[>..] = [], last: u8[>..] = [],
+    // The line indexes of parked texts.
+    first_lines: LineBoundary[>..] = [], second_lines: LineBoundary[>..] = [],
+    third_lines: LineBoundary[>..] = [], last_lines: LineBoundary[>..] = [],
+}
+var slots = Slots {};
+
+inline fn slot_bytes(i: i64) -> u8[>..]& {
+    match i { 0 => slots.first, 1 => slots.second, 2 => slots.third, _ => slots.last }
+}
+
+fn slot_lines(i: i64) -> LineBoundary[>..]& {
+    match i { 0 => slots.first_lines, 1 => slots.second_lines, 2 => slots.third_lines, _ => slots.last_lines }
+}
+
+struct ParkedText {
+    start: i64 = 0,
+    size: i64 = 0,
+    revision: i64 = -1, // of the line index
+    used: bool = false,
+    // The services read this text as the snapshot of an inactive document.
+    shared: bool = false,
+}
+var parked = [ParkedText {};SLOTS];
+
+root struct LiveText {
+    slot: i64 = 0,
     start: i64 = 0,
     front: i64 = 0,
     size: i64 = 0,
     limit: i64 = 0,
     // The piece behind the front is the last one.
     rest: Piece[>..] = [],
+    found: i64 = 0,                 // where piece_at() found a byte last
     spare: u8[>..] = [],
     // Bytes of SPARE that the pieces used when it was packed last.
     packed: i64 = 0,
@@ -47,7 +77,51 @@ root struct LiveText {
     // Texts below this size stay in one run.
     divide_at: i64 = LARGE_TEXT,
 }
+
+// The text of the active document.
 var live = LiveText {};
+
+// A slot that no document needs, or -1.
+fn free_slot() -> i64 {
+    for text, i in parked { if i != live.slot && !text.used { return i; } }
+    -1
+}
+
+// Keep the active text in its slot, which is the result. Another one has to
+// become active next.
+fn park_text(revision: i64) -> i64 {
+    let size = whole_text(live).len;
+    let text .= parked[live.slot];
+    text.start = live.start;
+    text.size = size;
+    text.used = true;
+    text.revision = copy_lines(slot_lines(live.slot), size, revision);
+    live.slot
+}
+
+// The text in a slot that has not been edited since it was put there.
+fn slot_text(i: i64) -> const u8[:] { slot_bytes(i)[parked[i].start..parked[i].start+parked[i].size] }
+
+// Read a text into the free space of a slot, START bytes from its beginning.
+fn adopt_slot(i: i64, start: i64, limit: i64) {
+    parked[i].start = start;
+    parked[i].size = slot_bytes(i).len-start;
+    if i == live.slot { adopt_bytes(live, start, limit); }
+}
+
+// An inactive document has its text in this slot, without a line index.
+fn hold_slot(i: i64) {
+    parked[i].used = true;
+    parked[i].revision = -1;
+}
+
+fn use_slot(i: i64) {
+    live.slot = i;
+    if !parked[i].used { return; }
+    parked[i].used = false;
+    adopt_bytes(live, parked[i].start, live.limit);
+    restore_lines(slot_lines(i), live.size, parked[i].revision);
+}
 
 fn head_room(size: i64, limit: i64) -> i64 {
     if size < LARGE_TEXT { 0 } else { min(HEAD_ROOM, max(0, limit-size)) }
@@ -55,16 +129,17 @@ fn head_room(size: i64, limit: i64) -> i64 {
 
 fn load_text(d: LiveText&, text: const u8[:], limit: i64) {
     let start = head_room(text.len, limit);
-    d.bytes.clear();
-    d.bytes.resize(start, 0);
-    d.bytes.append(text);
+    let bytes .= slot_bytes(d.slot);
+    bytes.clear();
+    bytes.resize(start, 0);
+    bytes.append(text);
     adopt_bytes(d, start, limit);
 }
 
-// The caller has filled BYTES itself, behind START free ones.
+// The slot has the text behind START free bytes.
 fn adopt_bytes(d: LiveText&, start: i64, limit: i64) {
     d.start = start;
-    d.front = d.bytes.len-start;
+    d.front = slot_bytes(d.slot).len-start;
     d.size = d.front;
     d.limit = limit;
     d.rest.clear();
@@ -72,7 +147,7 @@ fn adopt_bytes(d: LiveText&, start: i64, limit: i64) {
     d.packed = 0;
 }
 
-inline fn front_text(d: const LiveText&) -> const u8[:] { d.bytes[d.start..d.start+d.front] }
+inline fn front_text(d: const LiveText&) -> const u8[:] { slot_bytes(d.slot)[d.start..d.start+d.front] }
 
 fn whole_text(d: LiveText&) -> const u8[:] {
     if d.rest.len > 0 { extend_front(d, d.size); }
@@ -89,7 +164,7 @@ inline fn text_through(d: LiveText&, pos: i64) -> const u8[:] {
 }
 
 inline fn piece_bytes(d: const LiveText&, p: Piece) -> const u8[:] {
-    if p.spare { d.spare[p.from..p.from+p.len] } else { d.bytes[p.from..p.from+p.len] }
+    if p.spare { d.spare[p.from..p.from+p.len] } else { slot_bytes(d.slot)[p.from..p.from+p.len] }
 }
 
 fn first_part(p: Piece, len: i64) -> Piece { Piece { from: p.from, len: len, left: p.left, spare: p.spare } }
@@ -112,7 +187,8 @@ fn extend_front(d: LiveText&, pos: i64) {
         if complete { break; }
     }
     clear_space(d, d.start+end);
-    while d.bytes.len < d.start+end { d.bytes.push(0); }
+    let bytes .= slot_bytes(d.slot);
+    while bytes.len < d.start+end { bytes.push(0); }
     place(d, taken);
     d.front = end;
 }
@@ -121,23 +197,24 @@ fn extend_front(d: LiveText&, pos: i64) {
 // can only cover each other's old places in ascending order, and those that
 // go right in descending order.
 fn place(d: LiveText&, pieces: const Piece[:]) {
+    let bytes .= slot_bytes(d.slot);
     var at = d.start+d.front;
     for p in pieces {
-        if !p.spare && p.from > at { d.bytes[at..at+p.len].move_from(piece_bytes(d, p)); }
+        if !p.spare && p.from > at { bytes[at..at+p.len].move_from(piece_bytes(d, p)); }
         at += p.len;
     }
     for i in pieces.len {
         let p = pieces[pieces.len-1-i];
         at -= p.len;
-        if !p.spare && p.from < at { d.bytes[at..at+p.len].move_from(piece_bytes(d, p)); }
+        if !p.spare && p.from < at { bytes[at..at+p.len].move_from(piece_bytes(d, p)); }
     }
     for p in pieces {
-        if p.spare { d.bytes[at..at+p.len].move_from(piece_bytes(d, p)); }
+        if p.spare { bytes[at..at+p.len].move_from(piece_bytes(d, p)); }
         at += p.len;
     }
 }
 
-// Give BYTES room up to END. Pieces in the way move to SPARE, with some more
+// Give the front room up to END. Pieces in the way move to SPARE, with some more
 // bytes so that this is rare.
 fn clear_space(d: LiveText&, end: i64) {
     var i = d.rest.len-1;
@@ -235,12 +312,13 @@ fn apply_text(d: LiveText&, t: const Transaction&) {
 
 fn edit_front(d: LiveText&, edits: const Edit[:], data: const u8[:], shift: i64, start: i64) {
     let past = start+d.front+shift;
-    if past > d.bytes.len { d.bytes.resize(past, 0); }
-    move_gaps(d.bytes, d.start, start, d.front, edits, data);
+    let bytes .= slot_bytes(d.slot);
+    if past > bytes.len { bytes.resize(past, 0); }
+    move_gaps(bytes, d.start, start, d.front, edits, data);
     d.start = start;
     d.front += shift;
     if d.rest.len == 0 {
-        d.bytes.resize(past, 0);
+        bytes.resize(past, 0);
         d.spare.clear();
         d.packed = 0;
     }
@@ -329,18 +407,27 @@ fn pack_spare(d: LiveText&) {
     d.packed = kept.len;
 }
 
-fn piece_at(d: const LiveText&, pos: i64) -> i64 {
+// The piece with the byte at POS. Edits and cursors go through the text in
+// order, so it is often the one that was found last or the one behind that.
+fn piece_at(d: LiveText&, pos: i64) -> i64 {
     let left = d.size-pos;
+    for i in [d.found, d.found-1] {
+        if i >= 0 && i < d.rest.len && d.rest[i].left >= left && (i == 0 || d.rest[i-1].left < left) {
+            d.found = i;
+            return i;
+        }
+    }
     var low = 0;
     var high = d.rest.len-1;
     while low < high {
         let mid = (low+high)/2;
         if d.rest[mid].left < left { low = mid+1; } else { high = mid; }
     }
+    d.found = low;
     low
 }
 
-fn append_range(d: const LiveText&, a: i64, b: i64, out: u8[>..]&) {
+fn append_range(d: LiveText&, a: i64, b: i64, out: u8[>..]&) {
     if b <= d.front { out.append(front_text(d)[a..b]); return; }
     var at = a;
     if at < d.front { out.append(front_text(d)[at..]); at = d.front; }
@@ -380,25 +467,21 @@ fn lines_around(d: LiveText&, pos: i64) -> const u8[:], i64 {
     }
 }
 
-fn covers(d: LiveText&, r: Range) -> bool {
-    let text, base = lines_around(d, hi(r));
-    base == 0 || (lo(r) > base && text.len <= REACH)
-}
-
 // The same for all of a range. What lies far away is the whole text.
 fn text_around(d: LiveText&, r: Range) -> const u8[:], i64 {
-    if covers(d, r) { return lines_around(d, hi(r)); }
+    let text, base = lines_around(d, hi(r));
+    if base == 0 || (lo(r) > base && text.len <= REACH) { return text, base; }
     return whole_text(d), 0;
 }
 
 fn aligned_range(d: LiveText&, r: Range) -> Range {
-    let text, base = lines_around(d, lo(r));
-    let start = base+floor_grapheme(text, lo(r)-base);
-    var end = base+next_grapheme(text, lo(r)-base);
-    if r.anchor != r.head {
-        let text, base = lines_around(d, hi(r));
-        end = base+ceil_grapheme(text, hi(r)-base);
-    }
+    let text, base = lines_around(d, hi(r));
+    let at = hi(r)-base;
+    let end = base+(if r.anchor == r.head { next_grapheme(text, at) } else { ceil_grapheme(text, at) });
+    let start = if base == 0 || lo(r) > base { base+floor_grapheme(text, lo(r)-base) } else {
+        let above, first = lines_around(d, lo(r));
+        first+floor_grapheme(above, lo(r)-first)
+    };
     var result = with_direction(range(start, end), r.head >= r.anchor);
     if result.anchor == r.anchor { result.old_col = r.old_col; result.old_row = r.old_row; }
     result

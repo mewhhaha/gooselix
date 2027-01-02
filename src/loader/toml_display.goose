@@ -23,15 +23,15 @@ fn escaped(s: const u8[:], multiline: bool, out: u8[>..]&) {
         else if c == '\r' { out.append("\\r"); }
         else if c == 8 { out.append("\\b"); }
         else if c == 12 { out.append("\\f"); }
-        else if (c < 32 && c != '\n') || c == 127 { out.append("\\u00"); push_hex(out,c); }
+        else if (c < 32 && c != '\n') || c == 127 { out.append("\\u00"); push_hex(out, c); }
         else { out.push(c); }
     }
 }
 
 fn write_string(s: const u8[:], delimiter: const u8[:], out: u8[>..]&) {
     out.append(delimiter);
-    if delimiter.len > 1 && contains(s,'\n') { out.push('\n'); }
-    if delimiter[0] == '"' { escaped(s,delimiter.len > 1,out); } else { out.append(s); }
+    if delimiter.len > 1 && contains(s, '\n') { out.push('\n'); }
+    if delimiter[0] == '"' { escaped(s, delimiter.len > 1, out); } else { out.append(s); }
     out.append(delimiter);
 }
 
@@ -43,20 +43,20 @@ fn control(s: const u8[:]) -> bool {
 // toml_writer prefers other delimiters to escapes.
 fn quoted(s: const u8[:], out: u8[>..]&) {
     let plain = !control(s);
-    let pretty = plain && !contains(s,'\\');
-    let short = !contains(s,'\n');
-    let delimiter = if pretty && short && !contains(s,'"') { "\"" }
-                    else if plain && short && !contains(s,'\'') { "'" }
-                    else if pretty && find(s,"\"\"\"") < 0 { "\"\"\"" }
-                    else if plain && find(s,"\'\'\'") < 0 { "\'\'\'" }
+    let pretty = plain && !contains(s, '\\');
+    let short = !contains(s, '\n');
+    let delimiter = if pretty && short && !contains(s, '"') { "\"" }
+                    else if plain && short && !contains(s, '\'') { "'" }
+                    else if pretty && find(s, "\"\"\"") < 0 { "\"\"\"" }
+                    else if plain && find(s, "\'\'\'") < 0 { "\'\'\'" }
                     else if short { "\"" } else { "\"\"\"" };
-    write_string(s,delimiter,out);
+    write_string(s, delimiter, out);
 }
 
 fn quoted_key(s: const u8[:], out: u8[>..]&) {
-    let plain = !control(s) && !contains(s,'\n');
-    let pretty = plain && !contains(s,'\\') && !contains(s,'"');
-    write_string(s,if !pretty && plain && !contains(s,'\'') { "'" } else { "\"" },out);
+    let plain = !control(s) && !contains(s, '\n');
+    let pretty = plain && !contains(s, '\\') && !contains(s, '"');
+    write_string(s, if !pretty && plain && !contains(s, '\'') { "'" } else { "\"" }, out);
 }
 
 fn bare_key(key: const u8[:]) -> bool {
@@ -65,25 +65,30 @@ fn bare_key(key: const u8[:]) -> bool {
 }
 
 recursive fn display(t: const Tree&, id: i64, out: u8[>..]&) {
-    let entry = t.entries[id];
-    if entry.kind == Kind.Datetime { out.append(text(t,id)); return; }
-    if is_string(t,id) { quoted(text(t,id),out); return; }
-    if entry.kind == Kind.Integer { format(out,entry.value); return; }
-    if entry.kind == Kind.Float { serde::rust_float(out,entry.number); return; }
-    if entry.kind == Kind.Bool { out.append(if entry.value == 1 { "true" } else { "false" }); return; }
-    let map = table(entry.kind);
-    if map && entry.first < 0 { out.append("{}"); return; }
+    match t.entries[id].value {
+        Datetime _ => { out.append(text(t, id)); },
+        Text _ => { quoted(text(t, id), out); },
+        Integer n => { format(out, n.v); },
+        Float n => { serde::rust_float(out, n.v); },
+        Bool b => { out.append(if b.v { "true" } else { "false" }); },
+        Array => { display_items(t, id, false, out); },
+        Tables => { display_items(t, id, false, out); },
+        _ => { display_items(t, id, true, out); },
+    }
+}
+
+recursive fn display_items(t: const Tree&, id: i64, map: bool, out: u8[>..]&) {
+    let first = first(t, id);
+    if map && first < 0 { out.append("{}"); return; }
     out.append(if map { "{ " } else { "[" });
-    var i = entry.first;
-    while i >= 0 {
-        if i != entry.first { out.append(", "); }
+    each(t, id) { item =>
+        if item != first { out.append(", "); }
         if map {
-            let key = name(t,i);
-            if bare_key(key) { out.append(key); } else { quoted_key(key,out); }
+            let key = name(t, item);
+            if bare_key(key) { out.append(key); } else { quoted_key(key, out); }
             out.append(" = ");
         }
-        display(t,i,out);
-        i = t.entries[i].next;
-    }
+        display(t, item, out);
+    };
     out.append(if map { " }" } else { "]" });
 }

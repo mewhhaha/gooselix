@@ -39,7 +39,7 @@ fn launch(arg: const u8[:], remote: bool, command: const u8[:] = "") {
     let pos = endpoint(config, arg, remote);
     if pos >= 0 {
         if permitted {
-            read_config(config, svc::buffer.language, svc::buffer.cwd, svc::buffer.path, svc::trusted);
+            read_config(config, svc::buffer.language, svc::buffer.cwd, svc::buffer.path, svc::trusted.files);
             if launch_params(config, arg[pos..], svc::buffer.path, svc::buffer.cwd) {
                 start_adapter(config, svc::buffer.cwd);
                 return;
@@ -91,15 +91,15 @@ fn choose_template(raw: const u8[:]) {
     cancel_parameters();
     if err.len > 0 || !rpc::object(item) { svc::status("Invalid debug template"); return; }
     parameters.active = true;
-    cmdline::push_quoted(parameters.words,rpc::string(item, "name"));
+    cmdline::push_quoted(parameters.words, rpc::string(item, "name"));
     rpc::value(parameters.options, json::member(item, "completion"));
     next_parameter();
 }
 
 fn submit_parameter(input: const u8[:]) {
     if !parameters.active { return; }
-    if input.len == 0 { cmdline::push_quoted(parameters.words,parameters.fallback); }
-    else { cmdline::push_quoted(parameters.words,input); }
+    if input.len == 0 { cmdline::push_quoted(parameters.words, parameters.fallback); }
+    else { cmdline::push_quoted(parameters.words, input); }
     parameters.index++;
     next_parameter();
 }

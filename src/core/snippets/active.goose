@@ -151,8 +151,8 @@ fn insert_subsnippet(outer: Active&, inner: const Active&) {
         return;
     }
     let current = outer.stops[outer.current];
-    var old_ids = dictionary<i64,i64> {};
-    var new_ids = dictionary<i64,i64> {};
+    var old_ids = dictionary<i64, i64> {};
+    var new_ids = dictionary<i64, i64> {};
     let _ = old_ids.get_or_insert(0, 0);
     var next = 1;
     for stop in outer.stops {
@@ -224,9 +224,9 @@ fn map_changes(active: Active&, length: i64, changes: const diff::Change[:], dat
     }
     if empty { clear(active); return; }
     // Placeholders containing the active placeholder grow with it.
-    var parents = dictionary<i64,i64> {};
+    var parents = dictionary<i64, i64> {};
     for stop in active.stops { let _ = parents.get_or_insert(stop.id, stop.parent); }
-    var ancestors = dictionary<i64,bool> {};
+    var ancestors = dictionary<i64, bool> {};
     // The initial selection is installed before any tabstop is activated.
     var id = if active.moved { active.stops[active.current].id } else { -1 };
     while id >= 0 && ancestors.get(id) == null {

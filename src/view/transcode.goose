@@ -7,16 +7,13 @@ import platform.linux;
 import core.chars;
 import core.utf16;
 import view.encoding_labels;
-
-fn label_space(b: u8) -> bool {
-    b == '\t' || b == '\n' || b == 12 || b == '\r' || b == ' '
-}
+import stdx.bytes;
 
 fn for_label(input: const u8[:]) -> const u8[:] {
     var a = 0;
     var b = input.len;
-    while a < b && label_space(input[a]) { a += 1; }
-    while b > a && label_space(input[b-1]) { b -= 1; }
+    while a < b && bytes::blank(input[a]) { a += 1; }
+    while b > a && bytes::blank(input[b-1]) { b -= 1; }
     if a == b || b-a > 64 { return ""; }
     var key: u8[..64] = [];
     key.append(input[a..b]);

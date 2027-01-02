@@ -51,7 +51,7 @@ fn stream_decimal(token: const u8[:], nearest: f64) -> f64 {
         p += 1;
         if c == '.' { fractional = true; continue; }
         if c == 'e' || c == 'E' {
-            let exponent,_ = scan_exponent(token,p);
+            let exponent, _ = scan_exponent(token, p);
             scale += exponent;
             break;
         }
@@ -69,11 +69,11 @@ fn stream_decimal(token: const u8[:], nearest: f64) -> f64 {
     if scale < -308 { value /= 1e308; scale += 308; }
     if scale != 0 {
         var power: u8[..8] = "1e";
-        format(power,abs(scale));
-        let factor = scan_number(power,0).value;
+        format(power, abs(scale));
+        let factor = scan_number(power, 0).value;
         if scale > 0 { value *= factor; } else { value /= factor; }
     }
-    return if negative { -value } else { value };
+    if negative { -value } else { value }
 }
 
 // A container the parser is inside of: its node, its last child so far and
@@ -86,8 +86,8 @@ struct WireOpen { node: WireNode?, last: WireNode?, count: i64, is_obj: bool }
 type WireError = u8[..96];
 fn wire_error(what: const u8[:], pos: i64) -> WireNode?, WireError {
     var message: WireError = [];
-    format(message,"json: ",what," at byte ",pos);
-    return null,message;
+    format(message, "json: ", what, " at byte ", pos);
+    return null, message;
 }
 
 // An escaped surrogate pair decodes to one scalar. Goose also retains
@@ -100,21 +100,21 @@ fn surrogate_error(text: const u8[:], start: i64, end: i64) -> const u8[:], i64 
         p += 2;
         if text[p-1] != 'u' { continue; }
         if p+4 > end { break; }
-        let cp,_ = parse_uint(text[p..p+4],16);
+        let cp, _ = parse_uint(text[p..p+4], 16);
         p += 4;
         if cp < 0xd800 || cp > 0xdfff { continue; }
         if cp < 0xdc00 {
             if p >= end || text[p] != '\\' || text[p+1] != 'u' {
-                return "unexpected end of hex escape",p+(if p < end && text[p] == '\\' { 1 } else { 0 });
+                return "unexpected end of hex escape", p+(if p < end && text[p] == '\\' { 1 } else { 0 });
             }
             if p+6 > end { break; }
-            let low,_ = parse_uint(text[p+2..p+6],16);
+            let low, _ = parse_uint(text[p+2..p+6], 16);
             p += 6;
             if low >= 0xdc00 && low <= 0xdfff { continue; }
         }
-        return "lone leading surrogate in hex escape",p-1;
+        return "lone leading surrogate in hex escape", p-1;
     }
-    return "",0;
+    return "", 0;
 }
 
 // For an enormous positive exponent serde_json stops at the first
@@ -132,7 +132,7 @@ fn number_error_position(text: const u8[:], start: i64, end: i64) -> i64 {
         if value > 2147483647 { return p; }
         p += 1;
     }
-    return end-1;
+    end-1
 }
 
 fn stream_boundary(c: u8) -> bool {
@@ -147,7 +147,7 @@ fn stream_boundary(c: u8) -> bool {
 // as it is pushed.
 fn parse(text: u8[:], doc: WireNode[>..]&, decoded: u8[>..]&, strict: bool = false) -> WireNode?, WireError {
     var pos = 0;
-    return parse_wire(text,doc,decoded,pos,false,strict);
+    parse_wire(text, doc, decoded, pos, false, strict)
 }
 
 // StreamDeserializer stops after one complete value. Keep byte positions
@@ -172,9 +172,9 @@ fn parse_wire(text: u8[:], doc: WireNode[>..]&, decoded: u8[>..]&, pos: i64&,
             pos = end + 1;
             if !escaped { return text[start..end]; }
             let s, ok = decode_string(text, start, end, decoded);
-            if strict && ok && contains(s,0xed) {
-                let why,at = surrogate_error(text,start,end);
-                if why.len > 0 { return wire_error(why,at) from parse_wire; }
+            if strict && ok && contains(s, 0xed) {
+                let why, at = surrogate_error(text, start, end);
+                if why.len > 0 { return wire_error(why, at) from parse_wire; }
             }
             if ok { return s; }
         }
@@ -212,19 +212,19 @@ fn parse_wire(text: u8[:], doc: WireNode[>..]&, decoded: u8[>..]&, pos: i64&,
             return wire_error(what, pos) from parse_wire;
         }
         if strict && n.value - n.value != 0.0 {
-            return wire_error("number out of range", number_error_position(text,pos,n.end)) from parse_wire;
+            return wire_error("number out of range", number_error_position(text, pos, n.end)) from parse_wire;
         }
         let token = text[pos..n.end];
         pos = n.end;
-        let parsed = wire_number(token,n);
+        let parsed = wire_number(token, n);
         if stream {
             match parsed {
                 Num f => {
-                    let scaled = stream_decimal(token,f.v);
+                    let scaled = stream_decimal(token, f.v);
                     if scaled - scaled != 0.0 {
                         return wire_error("number out of range", n.end-1) from parse_wire;
                     }
-                    return WireValue.Num { v:scaled };
+                    return WireValue.Num { v: scaled };
                 },
                 _ => {},
             }
@@ -243,7 +243,7 @@ fn parse_wire(text: u8[:], doc: WireNode[>..]&, decoded: u8[>..]&, pos: i64&,
         last .= node;
         count++;
         if c == '{' || c == '[' {
-            if strict && outer.len >= 127 { return wire_error("recursion limit exceeded",pos); }
+            if strict && outer.len >= 127 { return wire_error("recursion limit exceeded", pos); }
             outer.push(WireOpen { node: parent, last: last, count: count, is_obj: is_obj });
             parent .= node;
             last .= null;
@@ -257,7 +257,7 @@ fn parse_wire(text: u8[:], doc: WireNode[>..]&, decoded: u8[>..]&, pos: i64&,
         } else {
             if stream && outer.len == 0 {
                 if c != '"' && pos < text.len && !stream_boundary(text[pos]) {
-                    return wire_error("trailing input",pos);
+                    return wire_error("trailing input", pos);
                 }
                 return root, "";
             }
@@ -303,7 +303,7 @@ fn member(n: WireNode?, key: u8[:]) -> WireNode? {
         if c.key == key { return c; }
         c .= c.next;
     }
-    return null;
+    null
 }
 
 // A number's value as an f64; false for anything else.
@@ -369,19 +369,19 @@ fn order_objects(doc: WireNode[:]) {
         fields.clear();
         var cur .= node.first;
         while cur {
-            fields.push(ObjectEntry { item:cur, key:cur.key, ordinal:fields.len });
+            fields.push(ObjectEntry { item: cur, key: cur.key, ordinal: fields.len });
             cur .= cur.next;
         }
-        sort(fields) { a,b => compare(a.key,b.key) < 0 || (a.key == b.key && a.ordinal < b.ordinal) };
+        sort(fields) { a, b => compare(a.key, b.key) < 0 || (a.key == b.key && a.ordinal < b.ordinal) };
         var last: WireNode? = null;
         var count = 0;
-        for entry,i in fields {
+        for entry, i in fields {
             if i+1 < fields.len && entry.key == fields[i+1].key { continue; }
             if last { last.next .= entry.item; } else { node.first .= entry.item; }
             last .= entry.item;
             count += 1;
         }
         if last { last.next .= null; }
-        node.val = WireValue.Obj { count:count };
+        node.val = WireValue.Obj { count: count };
     }
 }

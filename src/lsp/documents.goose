@@ -4,6 +4,7 @@
 namespace svc;
 
 import loader.toml_tree;
+import lsp.preferences;
 import lsp.language_options;
 
 import slice_pool;
@@ -22,7 +23,8 @@ import core.diagnostic;
 import vcs.diff.worker;
 
 struct SavedSpan { a: i64 = 0, b: i64 = 0 }
-struct TextSpan { a: i64 = 0, b: i64 = 0 }
+// A part of DOCUMENT_TEXT, or the editor's text in one of its slots.
+struct TextSpan { a: i64 = 0, b: i64 = 0, slot: i64 = -1 }
 struct PullState {
     previous: SavedSpan = SavedSpan {}, has_previous: bool = false,
     deadline: i64 = -1, pending: i64 = 0,
@@ -71,7 +73,7 @@ fn word_document() -> i64 {
 
 fn scratch_index(owner: i64) -> i64 {
     if owner < 0 { return -1; }
-    for doc,i in documents { if doc.scratch == owner { return i; } }
+    for doc, i in documents { if doc.scratch == owner { return i; } }
     -1
 }
 
@@ -81,16 +83,14 @@ fn scratch_owner() -> i64 {
 }
 
 fn prune_scratches<F>() {
-    for doc,i in documents {
+    for doc, i in documents {
         if doc.scratch >= 0 && !F(doc.scratch) { release_document(i); }
     }
 }
 
-var word_completion = true;
-var background_completion = false;
 fn index_enabled(doc: OpenDocument) -> bool {
     if doc.words >= 0 { return doc.words == 1; }
-    word_completion
+    preferences.words
 }
 
 fn indexed_words(index: i64) -> bool {
@@ -103,25 +103,25 @@ fn publish_words(index: i64 = word_delay::ALL) {
 }
 
 fn expire_words(now: i64) {
-    if word_delay::deadline >= 0 && now >= word_delay::deadline { publish_words(); }
+    if word_delay::waiting.deadline >= 0 && now >= word_delay::waiting.deadline { publish_words(); }
 }
 
 // Most documents have no index until the first completion. Callers that
 // must first produce the old text can ask whether anything reads it.
 fn tracks_words(index: i64) -> bool {
-    indexed_words(index) || (background_completion &&
-        (if index < 0 { word_completion } else { index_enabled(documents[index]) }))
+    indexed_words(index) || (preferences.background &&
+        (if index < 0 { preferences.words } else { index_enabled(documents[index]) }))
 }
 
 fn track_words(index: i64, old: const u8[:], fresh: const u8[:], edits: const diff::Change[:] = []) {
-    if background_completion {
+    if preferences.background {
         let now = rpc::now();
         expire_words(now);
-        let enabled = if index < 0 { word_completion } else { index_enabled(documents[index]) };
-        if enabled && word_delay::defer_change(index,old,fresh,edits,now) { return; }
+        let enabled = if index < 0 { preferences.words } else { index_enabled(documents[index]) };
+        if enabled && word_delay::defer_change(index, old, fresh, edits, now) { return; }
         publish_words(index);
     }
-    if indexed_words(index) { word_work::update(old,fresh,edits); }
+    if indexed_words(index) { word_work::update(old, fresh, edits); }
 }
 
 // Words only depend on the text close to an edit. Retain enough of it that
@@ -171,27 +171,28 @@ fn live_floor(at: i64) -> i64 {
 }
 
 fn edit_context(old: u8[>..]&, fresh: u8[>..]&, edits: diff::Change[>..]&) {
+    let changes = exact_changes();
     let size = hx::live.size;
     var at = 0;
     var i = 0;
-    while i < current_changes.len {
+    while i < changes.len {
         // Changes with little text between them share one copy of it.
         var last = i;
         var next = size;
-        while last+1 < current_changes.len {
-            next = current_changes[last+1].a;
-            if next-current_changes[last].b > WORD_GAP { break; }
+        while last+1 < changes.len {
+            next = changes[last+1].a;
+            if next-changes[last].b > WORD_GAP { break; }
             last++;
             next = size;
         }
-        let start = current_changes[i].a;
-        let end = current_changes[last].b;
+        let start = changes[i].a;
+        let end = changes[last].b;
         let first = if start-at <= WORD_GAP { at } else { max(at, context_start(start)) };
         let past = if next-end <= WORD_GAP { next } else { context_end(end, next) };
         let shift = fresh.len-first;
         hx::append_range(hx::live, first, past, fresh);
         at = first;
-        for h, k in current_changes[i..last+1] {
+        for h, k in changes[i..last+1] {
             old.append(fresh[at+shift..h.a+shift]);
             let from = old.len;
             old.append(removed_bytes(i+k));
@@ -205,12 +206,12 @@ fn edit_context(old: u8[>..]&, fresh: u8[>..]&, edits: diff::Change[>..]&) {
 }
 
 fn track_edit(index: i64, text: const u8[:]) {
-    if current_changes.len == 0 { track_words(index,snapshot_text(),text); return; }
+    if exact_changes().len == 0 { track_words(index, snapshot_text(), text); return; }
     var old: u8[>..] = [];
     var fresh: u8[>..] = [];
     var edits: diff::Change[>..] = [];
     edit_context(old, fresh, edits);
-    track_words(index,old,fresh,edits);
+    track_words(index, old, fresh, edits);
 }
 
 fn retain_bytes(text: const u8[:]) -> SavedSpan {
@@ -226,7 +227,9 @@ fn release_bytes(span: SavedSpan) {
     if span.b > span.a { free_slice(document_bytes, document_bytes.items[span.a..span.b]); }
 }
 
-fn stored(span: TextSpan) -> const u8[:] { document_text.items[span.a..span.b] }
+fn stored(span: TextSpan) -> const u8[:] {
+    if span.slot >= 0 { hx::slot_text(span.slot) } else { document_text.items[span.a..span.b] }
+}
 
 fn release_bytes(span: TextSpan) {
     if span.b > span.a { free_slice(document_text, document_text.items[span.a..span.b]); }
@@ -236,7 +239,6 @@ fn release_bytes(span: TextSpan) {
 // budget. Retain the old snapshot intact if the incoming text would exceed
 // that budget. This can happen briefly during a multi-document operation.
 fn store_snapshot(index: i64, text: const u8[:], limit: i64 = unix::document_limit(), edited: bool = false) -> bool {
-    let old = documents[index].text;
     if text.len > limit { return false; }
     if text.len > limit - document_text.items.len {
         var available = limit - text.len;
@@ -245,15 +247,22 @@ fn store_snapshot(index: i64, text: const u8[:], limit: i64 = unix::document_lim
         }
         if available < 0 { return false; }
     }
-    if index != word_document() && (edited || documents[index].indexed) { track_words(index,stored(old),text); }
+    let old = documents[index].text;
+    if index != word_document() && (edited || documents[index].indexed) { track_words(index, stored(old), text); }
     release_bytes(old);
+    copy_text(index, text, limit);
+    true
+}
+
+// There is room for TEXT next to all others, and the old one is released.
+fn copy_text(index: i64, text: const u8[:], limit: i64) {
     documents[index].text = TextSpan {};
-    if text.len == 0 { return true; }
+    if text.len == 0 { return; }
     if pooled::fits(document_text, text.len, limit) {
         let span = alloc_copy(document_text, text);
         let at = document_text.items.range_index(span);
         documents[index].text = TextSpan { at, at + span.len };
-        return true;
+        return;
     }
 
     // All the documents fit, but no single free run is large enough.
@@ -262,6 +271,7 @@ fn store_snapshot(index: i64, text: const u8[:], limit: i64 = unix::document_lim
     for &doc, i in documents {
         let start = packed.len;
         if i == index { packed.append(text); }
+        else if doc.text.slot >= 0 { continue; }
         else { packed.append(stored(doc.text)); }
         doc.text = TextSpan { start, packed.len };
     }
@@ -269,7 +279,6 @@ fn store_snapshot(index: i64, text: const u8[:], limit: i64 = unix::document_lim
     let used = min(document_text.items.len, packed.len);
     if used > 0 { let _ = alloc_copy(document_text, packed[..used]); }
     if used < packed.len { let _ = alloc_copy(document_text, packed[used..]); }
-    true
 }
 
 fn document_index(path: const u8[:]) -> i64 {
@@ -289,12 +298,12 @@ fn new_document(path: const u8[:], cwd: const u8[:], lang: const u8[:], user: co
                 local: bool = false, servers: bool = true, scratch: i64 = -1) -> i64 {
     var uri: u8[>..] = [];
     lsp::encode_uri(path, uri);
-    let language_id = lsp::language_id(user,lang);
+    let language_id = lsp::language_id(user, lang);
     let words, paths, trigger = completion_options(user, lang);
     var persistent: u8[>..] = [];
     let severity = diagnostic_options(user, lang, persistent);
     var project: u8[>..] = [];
-    if local { let _ = langconfig::service_project(cwd,path,project); }
+    if local { let _ = langconfig::service_project(cwd, path, project); }
     let doc = OpenDocument {
         cwd: retain_bytes(cwd), file: retain_bytes(path), uri: retain_bytes(uri),
         language: retain_bytes(lang), language_id: retain_bytes(language_id),
@@ -302,7 +311,7 @@ fn new_document(path: const u8[:], cwd: const u8[:], lang: const u8[:], user: co
         version: version, words: words, paths: paths, trigger: trigger,
         severity: severity, persistent: retain_bytes(persistent), ..
     };
-    register_document(doc,scratch)
+    register_document(doc, scratch)
 }
 
 // Retain the same slot and debounce history across a first save. At this
@@ -311,7 +320,7 @@ fn register_document(doc: OpenDocument, scratch: i64) -> i64 {
     if scratch >= 0 {
         assert(documents[scratch].scratch >= 0 && scratch != active_scratch);
         let old = documents[scratch];
-        if !index_enabled(doc) { index_document_words(scratch,false); }
+        if !index_enabled(doc) { index_document_words(scratch, false); }
         release_bytes(old.language);
         release_bytes(old.cwd);
         let indexed = documents[scratch].indexed;
@@ -352,13 +361,13 @@ fn open_scratch(owner: i64, language: const u8[:], cwd: const u8[:], local: bool
         if stored(doc.language) == language && stored(doc.cwd) == cwd && doc.local == local { return index; }
     }
     var user = toml::Tree {};
-    if language.len > 0 { lsp::language_config(cwd,"",local,user); }
-    let words,paths,trigger = completion_options(user,language);
+    if language.len > 0 { lsp::language_config(cwd, "", local, user); }
+    let words, paths, trigger = completion_options(user, language);
     let doc = OpenDocument {
-        scratch:owner, cwd:retain_bytes(cwd), language:retain_bytes(language), local:local,
-        servers:false, version:version, words:words, paths:paths, trigger:trigger, ..
+        scratch: owner, cwd: retain_bytes(cwd), language: retain_bytes(language), local: local,
+        servers: false, version: version, words: words, paths: paths, trigger: trigger, ..
     };
-    register_document(doc,index)
+    register_document(doc, index)
 }
 
 fn index_document_words(index: i64, enable: bool) {
@@ -368,7 +377,7 @@ fn index_document_words(index: i64, enable: bool) {
     let delta = if enable { 1 } else { -1 };
     if index == word_document() { word_work::adjust(snapshot_text(), delta); }
     else { word_work::adjust(stored(doc.text), delta); }
-    if enable { word_delay::rewind(index,!word_work::active()); }
+    if enable { word_delay::rewind(index, !word_work::active()); }
     documents[index].indexed = enable;
 }
 
@@ -449,19 +458,19 @@ fn forget_provider(provider: i64, replacement: i64 = 0) {
 var stopped_servers: u8[>..] = [];
 
 fn blocked(name: const u8[:]) -> bool {
-    token_list::includes(stopped_servers,name)
+    token_list::includes(stopped_servers, name)
 }
 
 fn block_provider(name: const u8[:]) {
-    if !blocked(name) { token_list::add(stopped_servers,name); }
+    if !blocked(name) { token_list::add(stopped_servers, name); }
 }
 
 fn unblock_provider(name: const u8[:]) {
     var keep: u8[>..] = [];
     var at = 0;
     while at < stopped_servers.len {
-        let entry = token_list::next(stopped_servers,at);
-        if entry != name { token_list::add(keep,entry); }
+        let entry = token_list::next(stopped_servers, at);
+        if entry != name { token_list::add(keep, entry); }
     }
     stopped_servers.clear();
     stopped_servers.append(keep);

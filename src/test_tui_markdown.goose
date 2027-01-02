@@ -11,7 +11,7 @@ fn link_folds() {
         if ch >= 0xd800 && ch <= 0xdfff { continue; }
         let start = out.len;
         out.push(0);
-        tui::md_fold(out,ch);
+        tui::md_fold(out, ch);
         out[start] = (out.len-start-1) as u8;
     }
     write_stdout(out);
@@ -24,12 +24,12 @@ fn main() {
     var doc = tui::Markdown {};
     var theme = tui::Theme {};
     read_stdin(input);
-    for source in split(input,'\0') {
-        tui::parse_markdown(doc,theme,source);
+    for source in split(input, '\0') {
+        tui::parse_markdown(doc, theme, source);
         out.append(doc.text);
         out.push('\0');
         let start = out.len;
-        out.resize(start+doc.text.len,'0');
+        out.resize(start+doc.text.len, '0');
         for span in doc.spans {
             let mods = span.style.add;
             let mask = (mods & 5) | ((mods & tui::CROSSED_OUT) >> 7);

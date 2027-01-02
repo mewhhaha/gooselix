@@ -27,9 +27,9 @@ fn cancel_pull(client: const lsp::Client&, wire: rpc::Transport&, index: i64) {
 
 fn schedule_pull(client: lsp::Client&, wire: rpc::Transport&, index: i64, delay: i64 = 0,
                  changed: bool = false) {
-    if !client.diagnostic || !client.initialized { return; }
+    if !lsp::offers(client, lsp::Method.DocumentDiagnostic) || !client.initialized { return; }
     let slot = pull_slot(index, client.id);
-    if slot < 0 || !lsp::has_feature(providers(documents[index])[slot].features, "pull-diagnostics") { return; }
+    if slot < 0 || !lsp::has_feature(providers(documents[index])[slot].features, lsp::Feature.PullDiagnostics) { return; }
     cancel_pull(client, wire, index);
     let now = rpc::now();
     providers(documents[index])[slot].pull.deadline = now + delay;
@@ -38,12 +38,12 @@ fn schedule_pull(client: lsp::Client&, wire: rpc::Transport&, index: i64, delay:
 }
 
 fn issue_pulls(client: lsp::Client&, wire: rpc::Transport&, now: i64) {
-    if !client.diagnostic || !client.initialized { return; }
+    if !lsp::offers(client, lsp::Method.DocumentDiagnostic) || !client.initialized { return; }
     let all = event::due(client.all_pulls, now);
     if !event::due(client.next_pull, now) && !all { return; }
     for doc, i in documents {
         let slot = pull_slot(i, client.id);
-        if slot < 0 || !lsp::has_feature(providers(doc)[slot].features, "pull-diagnostics") { continue; }
+        if slot < 0 || !lsp::has_feature(providers(doc)[slot].features, lsp::Feature.PullDiagnostics) { continue; }
         let state = providers(doc)[slot].pull;
         if !all {
             if state.deadline < 0 { continue; }
@@ -69,8 +69,8 @@ fn issue_pulls(client: lsp::Client&, wire: rpc::Transport&, now: i64) {
             json::format_string(params, stored(state.previous));
         }
         params.push('}');
-        let r = rpc::Request { version: doc.version, context: i + 1, .. };
-        let request = rpc::request(wire, lsp_request::DocumentDiagnosticRequest, params, r);
+        let r = rpc::Request { version: doc.version, subject: i, .. };
+        let request = rpc::request(wire, lsp::Method.DocumentDiagnostic, params, r);
         providers(documents[i])[slot].pull.pending = request;
     }
 }

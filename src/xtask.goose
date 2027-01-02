@@ -21,9 +21,9 @@ fn run() -> bool {
         return true;
     }
     var task: u8[>..] = [];
-    arg(1,task);
+    arg(1, task);
     var option: u8[>..] = [];
-    if arg_count() > 2 { arg(2,option); }
+    if arg_count() > 2 { arg(2, option); }
     if task == "docgen" && (option.len == 0 || option == "--check") {
         return xtask::docgen(option == "--check");
     }
@@ -32,7 +32,7 @@ fn run() -> bool {
     if task == "query-check" { return xtask::query_check(); }
     if task == "indent-check" { return xtask::indent_check(); }
     if task == "highlight-check" { return xtask::highlight_check(option == "--dump"); }
-    print("Invalid task name: ",task);
+    print("Invalid task name: ", task);
     false
 }
 

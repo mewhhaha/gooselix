@@ -14,7 +14,7 @@ fn marks_reports(index: i64, client: const lsp::Client&) -> bool {
     for c in connections {
         let slot = pull_slot(index, c.client.id);
         if slot >= 0 && svc_pool::bytes(c.client.name) == svc_pool::bytes(client.name) &&
-           lsp::has_feature(providers(documents[index])[slot].features, "diagnostics") { return true; }
+           lsp::has_feature(providers(documents[index])[slot].features, lsp::Feature.Diagnostics) { return true; }
     }
     false
 }
@@ -240,16 +240,21 @@ fn map_document_diagnostics(file: const u8[:], old: const u8[:], text: const u8[
 // only patches its row index, so this can wait for the synced snapshot.
 // Lines before all edits stay the same, and those after them move together.
 fn place_diagnostics(file: const u8[:], doc: lsp::Document, edits: const diff::Change[:], old_rows: i64) {
-    let diagnostics .= diagnostic_records();
+    let diagnostics .= live_diagnostics();
+    let run .= diagnostic::run_of(diagnostics, file);
+    guard run else { return; }
     let first = if edits.len > 0 { edits[0].a } else { 0 };
     let past = if edits.len > 0 { edits[edits.len - 1].b } else { doc.text.len };
     let moved = lsp::indexed_lines(doc.starts) - old_rows;
-    for &entry in diagnostics.entries {
-        if diagnostic::field(diagnostics, entry.path) != file { continue; }
+    let from = diagnostic::first_entry(diagnostics, run) { start, _ => start >= first - run.longest };
+    let behind = diagnostic::first_entry(diagnostics, run) { start, _ => start > past };
+    diagnostic::divide(diagnostics, run, behind);
+    for &entry in diagnostics.entries[from..behind] {
         entry.line = moved_line(doc, entry.line, entry.start, first, past, moved);
         entry.last_line = moved_line(doc, entry.last_line, entry.end, first, past, moved);
+        diagnostic::note_size(run, entry);
     }
-    diagnostic::order(diagnostics);
+    run.lines += moved;
 }
 
 fn moved_line(doc: lsp::Document, line: i64, at: i64, first: i64, past: i64, moved: i64) -> i64 {
@@ -259,11 +264,11 @@ fn moved_line(doc: lsp::Document, line: i64, at: i64, first: i64, past: i64, mov
 struct Annotated { links: bool, colors: bool, inlays: bool, highlights: bool, diagnostics: bool }
 
 fn annotations_of(file: const u8[:]) -> Annotated {
-    let index = if links.len > 0 || colors.len > 0 || hints.items.len > 0 || highlight_windows.len > 0 {
+    let index = if link_cache.rows.len > 0 || colors.len > 0 || hints.items.len > 0 || highlight_windows.len > 0 {
         document_index(file)
     } else { -1 };
-    Annotated { links:index >= 0 && ordered_links(index).len > 0, colors:has_colors(index), inlays:has_inlays(index),
-                highlights:has_highlights(index), diagnostics:diagnostic_records().entries.len > 0 }
+    Annotated { links: index >= 0 && ordered_links(index).len > 0, colors: has_colors(index), inlays: has_inlays(index),
+                highlights: has_highlights(index), diagnostics: live_diagnostics().entries.len > 0 }
 }
 
 fn annotated(file: const u8[:]) -> bool {
@@ -272,7 +277,6 @@ fn annotated(file: const u8[:]) -> bool {
 }
 
 fn move_annotations(file: const u8[:], old: const u8[:], t: const hx::Transaction&, length: i64) -> bool {
-    let diagnostics .= diagnostic_records();
     let index = document_index(file);
     let has = annotations_of(file);
     if has.links { map_links(index, old, t); }
@@ -280,34 +284,18 @@ fn move_annotations(file: const u8[:], old: const u8[:], t: const hx::Transactio
     if has.inlays { map_inlays(index, old, t); }
     if has.highlights { map_highlights(index, old, t, length); }
     if !has.diagnostics { return false; }
-    mapped_revision++;
-    var count = 0;
-    var mapping = hx::Mapping {};
-    for entry in diagnostics.entries {
-        var next = entry;
-        if diagnostic::field(diagnostics, entry.path) == file {
-            next.start = hx::map_endpoint(old, t, mapping, entry.start,
-                if entry.starts_at_word { hx::Assoc.BeforeWord } else { hx::Assoc.After });
-            if entry.zero_width { next.end = next.start; }
-            else {
-                var right = mapping;
-                next.end = hx::map_endpoint(old, t, right, entry.end,
-                    if entry.ends_at_word { hx::Assoc.AfterWord } else { hx::Assoc.Before });
-                if next.start >= next.end { continue; }
-            }
-        }
-        diagnostics.entries[count] = next;
-        count++;
-    }
-    diagnostics.entries.pop_n(diagnostics.entries.len - count);
+    arenas.mapped++;
+    let diagnostics .= live_diagnostics();
+    let run .= diagnostic::run_of(diagnostics, file);
+    if run { diagnostic::map_edits(diagnostics, run, old, t); }
     true
 }
 
 fn map_steps(file: const u8[:]) -> bool {
     var mapped = false;
-    for step in edit_steps {
+    for step in steps.list {
         var t = hx::Transaction {};
-        for e in step_edits[step.first..step.past] { hx::change(t, e.start, e.end, step_data[e.a..e.b]); }
+        for e in steps.edits[step.first..step.past] { hx::change(t, e.start, e.end, steps.data[e.a..e.b]); }
         mapped = move_annotations(file, "", t, step.length);
     }
     mapped

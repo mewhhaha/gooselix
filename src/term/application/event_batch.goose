@@ -8,6 +8,8 @@ import view.input;
 
 // Keys that are ready within this time share one frame.
 const KEY_BATCH_NS = 8000000;
+// How long the start of a report waits for its rest. Nobody types that fast.
+const PREFIX_NS = 20000000;
 
 root struct TerminalEvents {
     bytes: u8[>..] = [],
@@ -16,6 +18,9 @@ root struct TerminalEvents {
     decoder: tui::InputDecoder = tui::InputDecoder {},
     key: u8[>..] = [],
     size: i64 = 0,
+    // When the last byte came, and when a lone Escape counted as a key.
+    last_byte: i64 = 0,
+    escaped_at: i64 = -PREFIX_NS,
 }
 
 fn next_ready(input: TerminalEvents&, final: bool) -> bool {

@@ -17,7 +17,6 @@ struct Work {
 
 var progress: Work[>..] = [];
 var work_bytes = slice_pool<u8> {};
-var show_progress = false;
 var prompting = false;
 
 fn prompt_active(active: bool) { prompting = active; }
@@ -80,9 +79,9 @@ fn spinner_ms(file: const u8[:]) -> i64 {
 // Only workDoneProgress/create starts a spinner. A concurrent token keeps
 // the same start time even after the first token finishes.
 fn create_progress(provider: i64, params: json::WireNode?) -> bool {
-    let token,valid = lsp::progress_token(params,true);
+    let token, valid = lsp::progress_token(params, true);
     if !valid { return false; }
-    let index = work_index(provider,token,true);
+    let index = work_index(provider, token, true);
     if index < 0 { return true; }
     progress[index].begun = false;
     svc_pool::release(work_bytes, progress[index].title);
@@ -119,30 +118,30 @@ fn progress_status(client: const lsp::Client&, index: i64, message: const u8[:],
 
 fn work_done(client: lsp::Client&, params: json::WireNode?) {
     if prompting { return; }
-    let token,valid = lsp::progress_token(params,false);
+    let token, valid = lsp::progress_token(params, false);
     if !valid { return; }
-    let value,kind = lsp::progress_value(params);
-    guard value else { return; }
-    let index = work_index(client.id, token, kind == "begin");
-    if kind == "begin" && index >= 0 {
+    let value, stage = lsp::progress_value(params);
+    if stage == lsp::Stage.Invalid { return; }
+    let index = work_index(client.id, token, stage == lsp::Stage.Begin);
+    if stage == lsp::Stage.Begin && index >= 0 {
         let title = rpc::string(value, "title");
         let entry .= progress[index];
         entry.begun = svc_pool::reserve(work_bytes, entry.title, title.len, unix::document_limit());
         if entry.begun { svc_pool::replace(work_bytes, entry.title, title); }
     }
     let message, present = json::as_string(json::member(value, "message"));
-    if kind == "end" && !present {
+    if stage == lsp::Stage.End && !present {
         // Preserve the order of earlier statuses queued in this poll.
         let _ = event::report(messages, "");
-    } else if show_progress {
-        let percentage = if kind == "end" { -1 } else { rpc::integer(value, "percentage", -1) };
+    } else if preferences.progress {
+        let percentage = if stage == lsp::Stage.End { -1 } else { rpc::integer(value, "percentage", -1) };
         progress_status(client, index, message, present, percentage);
     }
-    if kind == "end" {
+    if stage == lsp::Stage.End {
         if index >= 0 { clear_progress(client.id, index); }
         var active = false;
         for entry in progress { if entry.provider == client.id { active = true; break; } }
-        if !active && client.diagnostic { event::schedule(client.all_pulls, rpc::now(), 0); }
+        if !active && lsp::offers(client, lsp::Method.DocumentDiagnostic) { event::schedule(client.all_pulls, rpc::now(), 0); }
     }
     event::request_redraw(redraw);
 }

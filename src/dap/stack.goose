@@ -5,18 +5,17 @@ import dap.breakpoints;
 import dap.parameters;
 import lsp.symbols;
 
-namespace msg = dap_types;
 
-fn receive_threads(body: json::WireNode?, context: i64) {
-    let items .= json::member(body,"threads");
+fn receive_threads(body: json::WireNode?, purpose: rpc::Purpose) {
+    let items .= json::member(body, "threads");
     var thread .= rpc::first(items);
-    let first = if thread { rpc::integer(thread,"id") } else { 0 };
+    let first = if thread { rpc::integer(thread, "id") } else { 0 };
     let only = if thread { thread.next == null } else { false };
-    if context == 3 {
+    if purpose == rpc::Purpose.Refresh {
         guard thread else { return; }
         let reason = session().stop_reason;
         while thread {
-            remember_thread(rpc::integer(thread,"id"), reason);
+            remember_thread(rpc::integer(thread, "id"), reason);
             thread .= thread.next;
         }
         if active() && !session().has_thread { select_thread(first); }
@@ -24,7 +23,7 @@ fn receive_threads(body: json::WireNode?, context: i64) {
     }
     if !active() { return; }
     if only {
-        if context == 2 { pause_thread(first); }
+        if purpose == rpc::Purpose.Pause { pause_thread(first); }
         else { select_thread(first); }
         return;
     }
@@ -32,7 +31,7 @@ fn receive_threads(body: json::WireNode?, context: i64) {
     svc::result.preview = true;
     svc::result.empty_menu = thread == null;
     while thread {
-        let id = rpc::integer(thread,"id");
+        let id = rpc::integer(thread, "id");
 
         var source: u8[>..] = [];
         var row = 0;
@@ -45,12 +44,13 @@ fn receive_threads(body: json::WireNode?, context: i64) {
             last = frame.last_line;
             break;
         }
-        let item = svc::Item { kind: svc::ItemKind.Thread, row: row, col: context, last_row: last,
-                               index: id, provider: session().stop_generation, .. };
-        let name = rpc::string(thread,"name");
+        let item = svc::Item { kind: svc::ItemKind.Thread, row: row, last_row: last,
+                               index: id, provider: session().stop_generation,
+                               pause: purpose == rpc::Purpose.Pause, .. };
+        let name = rpc::string(thread, "name");
         let state = thread_state(id);
         if name.len + state.len + 2 > unix::document_limit() - svc::result.menu.len { break; }
-        svc::add_row([name,state],item,source);
+        svc::add_row([name, state], item, source);
         thread .= thread.next;
     }
 }
@@ -67,18 +67,18 @@ fn current_line(file: const u8[:]) -> i64 {
 // accepts the position just beyond the last line and maps it to EOF.
 fn frame_position(text: const u8[:], row: i64, column: i64, fallback: i64, revision: i64) -> i64 {
     if row < 0 || row > text.len+1 { return fallback; }
-    let start = hx::line_pos(text,row,revision);
-    if start == text.len && row > hx::line_count(text,revision) { return fallback; }
-    let last = hx::prev_char(text,text.len);
-    let offset = hx::utf8_offset(text[start..],column);
+    let start = hx::line_pos(text, row, revision);
+    if start == text.len && row > hx::line_count(text, revision) { return fallback; }
+    let last = hx::prev_char(text, text.len);
+    let offset = hx::utf8_offset(text[start..], column);
     if offset < 0 { return last; }
-    min(start+offset,last)
+    min(start+offset, last)
 }
 
 fn frame_range(frame: Frame, text: const u8[:], revision: i64 = -1) -> hx::Range {
-    let a = frame_position(text,frame.line,frame.col,0,revision);
-    let b = frame_position(text,frame.last_line,frame.last_col,a,revision);
-    return hx::grapheme_aligned(text,hx::min_width_1(text,hx::range(a,b)));
+    let a = frame_position(text, frame.line, frame.col, 0, revision);
+    let b = frame_position(text, frame.last_line, frame.last_col, a, revision);
+    return hx::grapheme_aligned(text, hx::min_width_1(text, hx::range(a, b)));
 }
 
 fn select_frame(index: i64) {
@@ -98,7 +98,7 @@ fn select_frame(index: i64) {
         text.push('\n');
         readable = true;
     }
-    if readable { svc::reveal(frame_range(frame,text)); }
+    if readable { svc::reveal(frame_range(frame, text)); }
 }
 
 fn show_stack(stack: ThreadStack) {
@@ -122,7 +122,7 @@ fn select_thread(id: i64) {
 }
 
 fn frame_offset(item: json::WireNode?, key: const u8[:], fallback: i64 = 0) -> i64 {
-    let v,present = json::as_u64(json::member(item,key));
+    let v, present = json::as_u64(json::member(item, key));
     if !present { return fallback; }
     if v == 0 { return 0; }
     if v > 0x7FFFFFFFFFFFFFFF { return 0x7FFFFFFFFFFFFFFF; }
@@ -139,11 +139,11 @@ fn receive_stack(body: json::WireNode?, thread: i64) {
         if starts_with(src, "file:") { let _ = lsp::decode_uri(src, file); }
         else if src.len > 0 { path::join(svc_pool::bytes(session().cwd), src, file); }
         let source = store(session().frame_data, file);
-        let id,_ = json::as_u64(json::member(item,"id"));
+        let id, _ = json::as_u64(json::member(item, "id"));
         svc_pool::push(frame_pool, session().cached_frames, Frame {
             id: id, name: name, path: source,
-            line: frame_offset(item,"line"), col: frame_offset(item,"column"),
-            last_line: frame_offset(item,"endLine",-1), last_col: frame_offset(item,"endColumn")
+            line: frame_offset(item, "line"), col: frame_offset(item, "column"),
+            last_line: frame_offset(item, "endLine", -1), last_col: frame_offset(item, "endColumn")
         });
         item .= item.next;
     }
@@ -167,10 +167,10 @@ fn frame_picker() {
     svc::result.empty_menu = session().frames.len == 0;
     let reason = thread_state(session().thread);
     for frame, i in svc_pool::view(frame_pool, session().frames) {
-        let name = field(svc_pool::bytes(session().frame_data),frame.name);
+        let name = field(svc_pool::bytes(session().frame_data), frame.name);
         if name.len + reason.len + 4 > unix::document_limit() - svc::result.menu.len { break; }
         var label: u8[>..] = [];
-        format(label,name," (",reason,")");
+        format(label, name, " (", reason, ")");
         svc::add_item(label, svc::Item { kind: svc::ItemKind.Frame, row: frame.line,
                                          last_row: frame.last_line, index: i, provider: session().generation, .. },
                       field(svc_pool::bytes(session().frame_data), frame.path));
@@ -195,7 +195,7 @@ fn request_variables() {
     invalidate_variables();
     var params: u8[>..] = [];
     format(params, "{\"frameId\":", svc_pool::view(frame_pool, session().frames)[session().selected].id, "}");
-    let _ = guarded(msg::Scopes, params);
+    let _ = guarded(dap_types::Command.Scopes, params);
 }
 
 fn variable_popup() {
@@ -215,7 +215,7 @@ fn variable_popup() {
 fn fetch_variables(reference: u64, scope: i64) -> bool {
     var params: u8[>..] = [];
     format(params, "{\"variablesReference\":", reference, "}");
-    guarded(msg::Variables, params, scope)
+    guarded(dap_types::Command.Variables, params, scope)
 }
 
 // Match helix-dap's buffered(4) window. Hold rows by scope, advancing the
@@ -238,7 +238,7 @@ fn pump_variables() {
 fn receive_scopes(body: json::WireNode?) {
     var item .= rpc::first(json::member(body, "scopes"));
     while item {
-        let reference,_ = json::as_u64(json::member(item,"variablesReference"));
+        let reference, _ = json::as_u64(json::member(item, "variablesReference"));
         var label: u8[>..] = [];
         svc::write_label(label, rpc::string(item, "name"));
         let key = store(session().vars, label);
@@ -257,7 +257,7 @@ fn receive_variables(body: json::WireNode?, scope: i64) {
     while item {
         var label: u8[>..] = [];
         svc::write_label(label, rpc::string(item, "name"));
-        let typ,typed = json::as_string(json::member(item,"type"));
+        let typ, typed = json::as_string(json::member(item, "type"));
         if typed { label.append(": "); svc::write_label(label, typ); }
         label.append(" = ");
         svc::write_label(label, rpc::string(item, "value"));
@@ -273,7 +273,7 @@ fn accept(item: svc::Item, payload: const u8[:]) {
     if item.kind == svc::ItemKind.Template { choose_template(payload); return; }
     if item.kind == svc::ItemKind.Thread {
         if item.provider != session().stop_generation { svc::status("The debug context has changed"); return; }
-        if item.col == 2 { pause_thread(item.index); }
+        if item.pause { pause_thread(item.index); }
         else { select_thread(item.index); }
         return;
     }

@@ -61,6 +61,15 @@ export fn hx_poll3(fd: i64, other: i64, worker: i64, events: i64, timeout: i64) 
         (if host_load32(p+20) >> 16 != 0 { 4 } else { 0 });
 }
 
+// The guest lays out its slice like struct pollfd of Linux.
+export fn hx_poll_list(ptr: i64, count: i64, timeout: i64) -> i64 {
+    var ts: u8[16] = [0;16];
+    let t = host_address(ts[..]);
+    host_store64(t, timeout / 1000);
+    host_store64(t+8, timeout % 1000 * 1000000);
+    return call(sys::PPOLL, span(ptr, count*8), count, if timeout < 0 { 0 } else { t }, 0, 8);
+}
+
 export fn hx_tty(ptr: i64, len: i64, fd: i64, op: i64) -> i64 {
     // TCGETS, TCSETS and TCSETSF use the Linux kernel termios (36 bytes).
     if op == 0x5413 { if len != 8 { return -22; } }
@@ -232,7 +241,9 @@ export fn hx_access(ptr: i64, len: i64, mode: i64) -> i64 {
 export fn hx_open(ptr: i64, len: i64, flags: i64, mode: i64) -> i64 {
     var path: u8[4096] = [0;4096];
     if !path_string(ptr,len,path[..]) { return -22; }
-    return call(sys::OPENAT,-100,host_address(path[..]),flags | 0x80000,mode & 0x1ff);
+    let kind = (if flags & 0x10000 != 0 { sys::DIR_NOFOLLOW-sys::NOFOLLOW } else { 0 }) |
+               (if flags & 0x20000 != 0 { sys::NOFOLLOW } else { 0 });
+    return call(sys::OPENAT,-100,host_address(path[..]),(flags & ~0x30000) | kind | 0x80000,mode & 0x1ff);
 }
 export fn hx_lock(fd: i64, flags: i64) -> i64 { call(sys::FLOCK,fd,flags) }
 export fn hx_fchmod(fd: i64, mode: i64) -> i64 { call(sys::FCHMOD,fd,mode & 0x1ff) }

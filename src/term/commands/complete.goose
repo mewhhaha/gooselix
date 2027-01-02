@@ -148,7 +148,7 @@ fn offer_names(e: Editor&, names: const u8[:], token: const u8[:], offset: i64, 
         let score = if query.len == 0 { 0 } else { fuzzy::score(m, name) };
         if name.len > 0 && score >= 0 {
             let style = if row < styles.len { styles[row] } else { walk::EntryKind.File };
-            matches.push(Suggestion { a:a, b:a+name.len, score:score, style:style });
+            matches.push(Suggestion { a: a, b: a+name.len, score: score, style: style });
         }
         a += name.len+1;
         row += 1;
@@ -325,7 +325,7 @@ fn snapshot_search(e: Editor&) {
         if i > 0 && matches[i-1] == item { continue; }
         let start = e.prompt_original.len;
         e.prompt_original.append(item);
-        e.prompt_matches.push(reg::Span { start:start, end:e.prompt_original.len });
+        e.prompt_matches.push(reg::Span { start: start, end: e.prompt_original.len });
     }
 }
 

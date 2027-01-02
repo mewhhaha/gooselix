@@ -2,6 +2,7 @@
 namespace vcs;
 
 import std;
+import stdx.bytes;
 import vcs.diff.line_cache;
 
 struct Hunk {
@@ -20,7 +21,7 @@ fn kind(h: Hunk) -> const u8[:] {
 fn perform_diff(base: const u8[:], cache: const i64[:], doc: const u8[:], hunks: Hunk[>..]&) -> bool {
     hunks.clear();
     if base.len > MAX_DIFF_BYTES || cache.len < 2 || cache[cache.len - 1] != base.len { return false; }
-    if base == doc { return true; }
+    if bytes::same(base, doc) { return true; }
     var after: i64[>..] = [];
     if !index_document(doc, after) { return false; }
     var changes: diff::Change[>..] = [];

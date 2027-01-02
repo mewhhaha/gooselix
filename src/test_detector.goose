@@ -7,7 +7,7 @@ fn main() {
     var bytes: u8[>..] = [];
     var out: u8[>..] = [];
     read_stdin(input);
-    for line in split(input,'\n') {
+    for line in split(input, '\n') {
         if line.len == 0 { continue; }
         bytes.clear();
         for i in ((line.len-1)/2) {

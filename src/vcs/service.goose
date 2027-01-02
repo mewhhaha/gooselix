@@ -29,11 +29,16 @@ let LOOKUP_PATIENCE_NS = 250000000;
 
 fn set_git_async(enabled: bool) { git_async = enabled; }
 
-fn git_pending() -> bool {
-    if status_task.pid > 0 || vcs::running_diffs > 0 || vcs::retiring.len > 0 { return true; }
-    for lookup in lookups { if lookup.job.ticket != 0 { return true; } }
-    for &doc in documents { if doc.git.queued >= 0 || doc.git.diff.pending.deadline >= 0 { return true; } }
-    false
+fn watch_git(w: unix::Wakeups&) {
+    let now = rpc::now();
+    if vcs::retiring.len > 0 { unix::wake_within(w, 5); }
+    unix::watch(w, status_task.fd);
+    unix::watch(w, git_diff.task.fd);
+    for lookup in lookups { unix::watch(w, lookup.job.fd); }
+    for &doc in documents {
+        unix::watch(w, doc.git.diff.task.fd);
+        for due in [doc.git.queued, doc.git.diff.pending.deadline] { if due >= 0 { unix::wake_within(w, due-now); } }
+    }
 }
 
 fn head() -> const u8[:] {
@@ -180,7 +185,7 @@ fn poll_git(flush: bool) {
     if status_task.pid <= 0 && !status_task.complete { return; }
     if git_async && !menu.changed_files {
         vcs::cancel_status(status_task);
-    } else if vcs::collect_status(status_task,!git_async) && !busy() {
+    } else if vcs::collect_status(status_task, !git_async) && !busy() {
         show_changed_files();
         vcs::cancel_status(status_task);
     }
@@ -189,35 +194,38 @@ fn poll_git(flush: bool) {
 // Reuse the active line index when applying large sets of hunks. LSP also
 // treats standalone CR as a line ending. Materialize absolute offsets
 // only when we need to filter CRs or apply a shared offset adjustment.
-var git_lines_version: i64 = -1;
-var git_lines: i64[>..] = [];
+root struct ChangedLines {
+    version: i64 = -1,
+    rows: i64[>..] = [],
+}
+var git_lines = ChangedLines {};
 
 fn git_line_starts() -> const i64[:] {
-    if git_lines_version != buffer.version {
-        git_lines_version = buffer.version;
-        git_lines.clear();
+    if git_lines.version != buffer.version {
+        git_lines.version = buffer.version;
+        git_lines.rows.clear();
         let text = snapshot_text();
         let starts = snapshot_rows();
         if starts.len > 0 && starts[0] < 0 {
             // A sampled LSP index can have many standalone CRs but few
             // Git lines. Valid diffs always fit in the full LF-only index.
             let bound = unix::document_limit() / 8;
-            git_lines.push(0);
+            git_lines.rows.push(0);
             for c, i in text {
-                if c == '\n' && git_lines.len < bound { git_lines.push(i + 1); }
+                if c == '\n' && git_lines.rows.len < bound { git_lines.rows.push(i + 1); }
             }
-            return git_lines[..];
+            return git_lines.rows[..];
         }
         let bias = lsp::row_shift(starts);
-        if bias != 0 { git_lines.push(0); }
+        if bias != 0 { git_lines.rows.push(0); }
         for i in 1..starts.len {
             let p = starts[i]+bias;
             if p > 0 && text[p - 1] != '\n' {
-                if git_lines.len == 0 { git_lines.append(starts[..i]); }
-            } else if git_lines.len > 0 { git_lines.push(p); }
+                if git_lines.rows.len == 0 { git_lines.rows.append(starts[..i]); }
+            } else if git_lines.rows.len > 0 { git_lines.rows.push(p); }
         }
     }
-    if git_lines.len > 0 { return git_lines[..]; }
+    if git_lines.rows.len > 0 { return git_lines.rows[..]; }
     snapshot_rows()
 }
 
@@ -300,7 +308,7 @@ fn reset_change(start: i64, end: i64) {
 
 fn changed_file_picker() {
     if !path::directory(buffer.cwd) {
-        status("Current working directory does not exist",event::Severity.Error);
+        status("Current working directory does not exist", event::Severity.Error);
         return;
     }
     if git_async {
@@ -310,26 +318,26 @@ fn changed_file_picker() {
         result.preview = true;
         // Say so before the next key can close the picker.
         var git_dir: u8[>..] = [];
-        if !git::discover_git_dir(buffer.cwd,git_dir) {
-            status(vcs::NO_PROVIDER,event::Severity.Error);
+        if !git::discover_git_dir(buffer.cwd, git_dir) {
+            status(vcs::NO_PROVIDER, event::Severity.Error);
             return;
         }
     }
-    vcs::start_status(status_task,buffer.cwd,workspace_trusted);
+    vcs::start_status(status_task, buffer.cwd, trusted.workspace);
 }
 
 fn changed_file_row(change: vcs::FileChange) -> bool {
     var label: u8[>..] = [];
     var name: u8[>..] = [];
-    for source in [change.from,change.via] {
+    for source in [change.from, change.via] {
         if source.len == 0 { continue; }
         name.clear();
-        path::join(status_task.root,source,name);
-        format(label,path::relative(name,buffer.cwd)," -> ");
+        path::join(status_task.root, source, name);
+        format(label, path::relative(name, buffer.cwd), " -> ");
     }
     name.clear();
-    path::join(status_task.root,change.path,name);
-    label.append(path::relative(name,buffer.cwd));
+    path::join(status_task.root, change.path, name);
+    label.append(path::relative(name, buffer.cwd));
     let staged = vcs::label(change.staged);
     let unstaged = vcs::label(change.unstaged);
     let limit = unix::document_limit();
@@ -348,8 +356,8 @@ fn show_changed_files() {
     result.preview = true;
     vcs::status_rows(status_task.rows) { change => changed_file_row(change) };
     result.empty_menu = menu.items.len == 0;
-    if !status_task.valid { status("Unable to read Git status",event::Severity.Error); }
-    else if status_task.failure.len > 0 { status(status_task.failure,event::Severity.Error); }
+    if !status_task.valid { status("Unable to read Git status", event::Severity.Error); }
+    else if status_task.failure.len > 0 { status(status_task.failure, event::Severity.Error); }
 }
 
 // The diff of the active buffer with the latest text.

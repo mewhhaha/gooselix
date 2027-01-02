@@ -273,6 +273,37 @@ def check_special_files(fx):
     fx.expect(repo, "status", "baseline 4", "branch main")
 
 
+def check_many_files(fx, rng):
+    """Several processes compare the files of a large index."""
+    files = {f"d{i % 97}/{i}": b"%d\n" % (i // 7) for i in range(9000)}
+    repo = fx.small("many", files)
+    for name in files:
+        os.utime(repo / name, (1e9, 1e9))
+    fx.git(repo, "update-index", "--refresh", "-q")
+    expected = []
+    for name in sorted(rng.sample(sorted(files), 40)):
+        kind = rng.choice(["modified", "deleted", "chmod", "touch", "directory"])
+        file = repo / name
+        if kind == "modified":
+            file.write_bytes(b"other %d\n" % rng.randrange(1000))
+        elif kind == "chmod":
+            file.chmod(0o755)
+        elif kind == "touch":
+            file.touch()
+        else:
+            file.unlink()
+        if kind == "directory":
+            file.mkdir()
+        if kind != "touch":
+            expected.append(f"\t{'modified' if kind in ('modified', 'chmod') else 'deleted'}\t{name}")
+    for name in ("d5/new", "zzz"):
+        (repo / name).write_bytes(b"something else entirely\n")
+        expected.append(f"\tuntracked\t{name}")
+    found = fx.survey(repo, "d0/0")
+    assert found[0] == "status" and sorted(found[1:-2]) == sorted(expected), found[:9]
+    assert found[-2:] == ["baseline 2", "branch main"], found[-2:]
+
+
 # --- Random damage --------------------------------------------------------
 
 PARTS = [b"../", b"/", b"\0", b"\n", b"99999999999999999999", b"ref: HEAD\n", b"[include]\npath=config\n",
@@ -350,6 +381,7 @@ def main():
         fx = Damage(Path(root))
         for check in (check_index, check_packs, check_trees, check_configuration, check_special_files):
             check(fx)
+        check_many_files(fx, random.Random(options.seed))
         check_random(fx, options.seed, options.cases)
     print("Damaged repositories: OK")
 

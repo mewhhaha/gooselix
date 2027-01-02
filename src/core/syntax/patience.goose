@@ -53,8 +53,8 @@ root struct FrameState {
     patient: bool = false,
     visible: Early = Early {},
     early_arrived: bool = false,    // since this frame began
-// A request did not get its reply in time. No others follow in this part
-// of the frame, and the frame needs to be drawn again.
+    // A request did not get its reply in time. No others follow in this part
+    // of the frame, and the frame needs to be drawn again.
     stopped: bool = false,
     pending: bool = false,
     postponed: bool = false,        // it has left work of its own to the next one
@@ -70,7 +70,7 @@ struct Kept { key: i64, start: i64, end: i64, frame: i64 }
 root struct KeptReplies {
     entries: Kept[>..] = [],
     bytes: u8[>..] = [],
-// A document that needs more than this makes one frame wait to the end.
+    // A document that needs more than this makes one frame wait to the end.
     crowded: bool = false,
 }
 var kept = KeptReplies {};
@@ -207,16 +207,16 @@ fn await_until(p: Parser&, deadline: i64) -> Arrival {
         let arrival = collect(p);
         if arrival != Arrival.Waiting || (frame.patient && frame.early_arrived) { return arrival; }
         let now = clock_ns();
-        if p.asked.got > before { until = max(until,now+FLOW_NS); }
+        if p.asked.got > before { until = max(until, now+FLOW_NS); }
         if now >= until { return Arrival.Waiting; }
-        let ready = unix::hx_poll(proc::children[p.handle-1].io,cancel_fd,1,(until-now+999999)/1000000);
+        let ready = unix::hx_poll(proc::children[p.handle-1].io, cancel_fd, 1, (until-now+999999)/1000000);
         if ready > 0 && (ready & 2) != 0 { return Arrival.Broken; }
     }
 }
 
 fn await_reply(p: Parser&) -> Arrival {
     if frame.patient { await_in_frame(p) } else if interactive { await_in_command(p) }
-    else if await_until(p,p.asked.since+REPLY_NS) == Arrival.Complete { Arrival.Complete }
+    else if await_until(p, p.asked.since+REPLY_NS) == Arrival.Complete { Arrival.Complete }
     else { Arrival.Broken }
 }
 
@@ -246,8 +246,15 @@ fn settle(p: Parser&) -> bool {
     let arrival = await_reply(p);
     if arrival == Arrival.Waiting { return false; }
     let key = p.asked.key;
-    if finish(p,arrival) && key != 0 { keep_reply(key); }
+    if finish(p, arrival) && key != 0 { keep_reply(key); }
     p.handle > 0
+}
+
+// A frame that lacks a reply is drawn again as soon as that arrives.
+fn watch_replies(w: unix::Wakeups&) {
+    if !frame.pending { return; }
+    if frame.postponed { w.timeout = 0; }
+    for p in parsers { if p.handle > 0 && p.asked.since != 0 { unix::watch(w, proc::children[p.handle-1].io); } }
 }
 
 // Whether it is worth drawing a frame again that lacked a reply.
@@ -259,9 +266,9 @@ fn replies_arrived() -> bool {
     for &p in parsers {
         if p.handle <= 0 || p.asked.since == 0 { continue; }
         let key = p.asked.key;
-        let arrival = await_until(p,0);
+        let arrival = await_until(p, 0);
         if arrival == Arrival.Waiting && clock_ns() <= p.asked.since+LOST_NS { busy = true; continue; }
-        if finish(p,arrival) && key != 0 { keep_reply(key); }
+        if finish(p, arrival) && key != 0 { keep_reply(key); }
         changed = true;
     }
     changed || frame.early_arrived || !busy

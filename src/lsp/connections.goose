@@ -3,6 +3,7 @@
 namespace svc;
 
 import loader.toml_tree;
+import lsp.preferences;
 import core.command_line;
 import stdx.token_list;
 
@@ -48,29 +49,25 @@ fn workspace_roots(paths: const u8[:]) {
 }
 
 var next_server = 1;
-var lsp_enabled = true;
-var inlay_hints = false;
-var inlay_limit: i64 = 0;
-var include_declarations = true;
-var auto_highlight = false;
-var show_messages = true;
-
 struct Override { a: i64, program: i64, args: i64, b: i64 }
-var overrides: Override[>..] = [];
-var override_bytes: u8[>..] = [];
+root struct ServerRules {
+    entries: Override[>..] = [],
+    bytes: u8[>..] = [],
+}
+var server_rules = ServerRules {};
 
 fn language_server(language: const u8[:], program: const u8[:], arguments: const u8[:]) {
-    let a = override_bytes.len;
-    override_bytes.append(language);
-    let command = override_bytes.len;
-    override_bytes.append(program);
-    let args = override_bytes.len;
-    override_bytes.append(arguments);
-    overrides.push(Override { a, command, args, override_bytes.len });
+    let a = server_rules.bytes.len;
+    server_rules.bytes.append(language);
+    let command = server_rules.bytes.len;
+    server_rules.bytes.append(program);
+    let args = server_rules.bytes.len;
+    server_rules.bytes.append(arguments);
+    server_rules.entries.push(Override { a, command, args, server_rules.bytes.len });
 }
 
 fn diagnostic_at(cursor: i64) -> const u8[:] {
-    let diagnostics .= diagnostic_records();
+    let diagnostics .= live_diagnostics();
     let i = diagnostic::at(diagnostics, buffer.path, cursor);
     if i < 0 { return ""; }
     diagnostic::field(diagnostics, diagnostics.entries[i].message)
@@ -95,20 +92,20 @@ fn start_connection(c: Connection, plan: const lsp::ServerConfig&, dir: const u8
 fn matches_server(only: const u8[:], name: const u8[:]) -> bool {
     // An empty filter applies to every server. A single terminator
     // selects a provider with an explicitly empty TOML name.
-    only.len == 0 || token_list::includes(only,name)
+    only.len == 0 || token_list::includes(only, name)
 }
 
 // The names of a language's servers. An override takes the language's name.
 fn language_servers(language: const u8[:], user: const toml::Tree&, out: u8[>..]&) {
-    for entry in overrides {
-        if override_bytes[entry.a..entry.program] == language {
-            token_list::add(out,language);
+    for entry in server_rules.entries {
+        if server_rules.bytes[entry.a..entry.program] == language {
+            token_list::add(out, language);
             return;
         }
     }
     var override: u8[>..] = [];
     if env("GOOSELIX_LSP", override) {
-        if override.len > 0 { token_list::add(out,language); }
+        if override.len > 0 { token_list::add(out, language); }
         return;
     }
     lsp::server_names(user, language, out);
@@ -116,7 +113,7 @@ fn language_servers(language: const u8[:], user: const toml::Tree&, out: u8[>..]
 
 fn configured_names(out: u8[>..]&) {
     var user = toml::Tree {};
-    lsp::language_config(buffer.cwd, buffer.path, trusted, user);
+    lsp::language_config(buffer.cwd, buffer.path, trusted.files, user);
     language_servers(buffer.language, user, out);
 }
 
@@ -131,7 +128,7 @@ fn select_servers(arg: const u8[:], restart: bool, out: u8[>..]&) -> bool {
     } else {
         for c in connections {
             if !c.client.focused || !rpc::attached(c.wire) { continue; }
-            token_list::add(names,svc_pool::bytes(c.client.name));
+            token_list::add(names, svc_pool::bytes(c.client.name));
         }
     }
     if arg.len == 0 {
@@ -144,10 +141,10 @@ fn select_servers(arg: const u8[:], restart: bool, out: u8[>..]&) -> bool {
     var err: u8[>..] = [];
     var pos = 0;
     while pos < arg.len {
-        let token = cmdline::next_token(arg,pos,false,true,name,err);
+        let token = cmdline::next_token(arg, pos, false, true, name, err);
         if token.kind == cmdline::TokenKind.End { break; }
-        if token.kind == cmdline::TokenKind.Invalid { status(err,event::Severity.Error); return false; }
-        if token_list::includes(names,name) { token_list::add(out,name); continue; }
+        if token.kind == cmdline::TokenKind.Invalid { status(err, event::Severity.Error); return false; }
+        if token_list::includes(names, name) { token_list::add(out, name); continue; }
         if count > 0 { missing.append(", "); }
         count++;
         missing.append(name);
@@ -175,9 +172,9 @@ fn clear_marks(provider: i64) {
 // Editor.diagnostics keeps the reports of a server that the user stops or
 // restarts. The pickers skip them, but they stay in the totals.
 fn forget_reports(provider: i64) {
-    let totals = report_totals;
+    let totals = report_counts.totals;
     remove_reports(provider);
-    report_totals = totals;
+    report_counts.totals = totals;
     clear_progress(provider);
     event::request_redraw(redraw);
 }
@@ -240,7 +237,7 @@ fn queue_close(clients: Connection[:], only: const u8[:], batch: rpc::Closing[>.
 
 fn close_connections(clients: Connection[:], only: const u8[:] = "", leftover: Leftover = Leftover.Nothing) {
     var batch: rpc::Closing[>..] = [];
-    queue_close(clients,only,batch,leftover);
+    queue_close(clients, only, batch, leftover);
     rpc::close_many(batch);
     if leftover != Leftover.Server { return; }
     for entry in batch { entry.wire.gone = true; }
@@ -257,7 +254,7 @@ fn reset_servers() {
     let diagnostics .= edit_diagnostics();
     diagnostic::clear(diagnostics);
     remove_reports(-1);
-    report_totals = [0; 4];
+    report_counts.totals = [0; 4];
     clear_progress();
     event::request_redraw(redraw);
 }
@@ -297,7 +294,7 @@ fn open_associated(c: Connection) {
     }
     if separate.len == 0 { return; }
     var name: u8[>..] = [];
-    token_list::add(name,svc_pool::bytes(c.client.name));
+    token_list::add(name, svc_pool::bytes(c.client.name));
     var user = toml::Tree {};
     for i in separate {
         let doc = documents[i];
@@ -307,7 +304,7 @@ fn open_associated(c: Connection) {
 }
 
 // A document can have a different provider order from the active view.
-fn document_provider(index: i64, method: const u8[:]) -> i64 {
+fn document_provider(index: i64, method: lsp::Method) -> i64 {
     var chosen = -1;
     var priority = 0;
     for c, i in connections {
@@ -325,16 +322,29 @@ fn document_provider(index: i64, method: const u8[:]) -> i64 {
 }
 
 fn send_changes(c: Connection) {
-    if foreground >= 0 && c.client.focused && c.client.initialized && svc_pool::bytes(c.client.uri) == buffer.uri && c.client.version != buffer.version {
-        let edits = changes_since(c.client.version);
-        let _ = lsp::did_change(c.client, c.wire, snapshot_text(), documents[foreground].number, edits,
-                                snapshot_rows(), buffer.version);
+    if foreground < 0 || !c.client.focused || !c.client.initialized || c.client.version == buffer.version ||
+       svc_pool::bytes(c.client.uri) != buffer.uri { return; }
+    let number = documents[foreground].number;
+    let changes = changes_since(c.client.version);
+    if c.client.sync == lsp::TextSync.Incremental && changes.len > 0 {
+        let text = snapshot_through(changes[changes.len-1].b);
+        let _ = lsp::did_change(c.client, c.wire, text, number, buffer.version, changes, delta.removed, snapshot_rows());
+        return;
     }
+    // This also goes to a server that missed an edit before the last one.
+    let text = if c.client.sync == lsp::TextSync.None { "" } else { snapshot_text() };
+    let _ = lsp::did_change(c.client, c.wire, text, number, buffer.version);
+}
+
+// Whether a server sees the edits of the focused document.
+fn attached() -> bool {
+    for c in connections { if c.client.focused { return true; } }
+    false
 }
 
 fn incremental() -> bool {
     for c in connections {
-        if c.client.focused && c.client.initialized && c.client.sync_kind == 2 { return true; }
+        if c.client.focused && c.client.initialized && c.client.sync == lsp::TextSync.Incremental { return true; }
     }
     false
 }
@@ -342,7 +352,10 @@ fn incremental() -> bool {
 fn suspend_current() -> bool {
     let index = word_document();
     if index >= 0 {
-        if !store_snapshot(index, snapshot_text()) { return false; }
+        if buffer.slot >= 0 {
+            release_bytes(documents[index].text);
+            documents[index].text = TextSpan { slot: buffer.slot, .. };
+        } else if !store_snapshot(index, snapshot_text()) { return false; }
         documents[index].version = buffer.version;
     }
     for c in connections {
@@ -471,11 +484,11 @@ fn bind_provider(index: i64, plan: const lsp::ServerConfig&, dir: const u8[:], r
             return;
         }
         svc_pool::add(connections[slot].client.project, stored(documents[index].project));
-        connections[slot].client.focused = lsp_enabled && index == foreground;
+        connections[slot].client.focused = preferences.servers && index == foreground;
     }
     // :lsp-restart starts a server even if lsp.enable keeps documents from
     // using it for now.
-    if !lsp_enabled { return; }
+    if !preferences.servers { return; }
     let c = connections[slot];
     let doc = documents[index];
     let linked = associated(doc, c.client.id);
@@ -495,7 +508,7 @@ fn bind_document(index: i64, user: const toml::Tree&, only: const u8[:] = "") {
 }
 
 fn bind_document(index: i64, user: const toml::Tree&, only: const u8[:], report: RestartReport&) {
-    if !(lsp_enabled || report.enabled) || !documents[index].servers { return; }
+    if !(preferences.servers || report.enabled) || !documents[index].servers { return; }
     let doc = documents[index];
     var lang: u8[>..] = [];
     lang.append(stored(doc.language));
@@ -504,21 +517,21 @@ fn bind_document(index: i64, user: const toml::Tree&, only: const u8[:], report:
     // supply its own server. Keep that process inside its own workspace.
     let project = stored(doc.project);
     let base = if project.len > 0 { path::parent(path::parent(project)) } else { stored(doc.cwd) };
-    let named = lsp::workspace_info(user,lang,stored(doc.file),base,dir,root_directories);
+    let named = lsp::workspace_info(user, lang, stored(doc.file), base, dir, root_directories);
     documents[index].named_root = named;
     if stored(doc.root) != dir {
         release_bytes(doc.root);
         documents[index].root = retain_bytes(dir);
     }
     // Session-local overrides outrank user config and the default registry.
-    for j in overrides.len {
-        let o = overrides[overrides.len - j - 1];
-        if override_bytes[o.a..o.program] != lang { continue; }
+    for j in server_rules.entries.len {
+        let o = server_rules.entries[server_rules.entries.len - j - 1];
+        if server_rules.bytes[o.a..o.program] != lang { continue; }
         if !matches_server(only, lang) { return; }
         var plan = lsp::ServerConfig {};
         plan.name.append(lang);
-        plan.program.append(override_bytes[o.program..o.args]);
-        plan.arguments.append(override_bytes[o.args..o.b]);
+        plan.program.append(server_rules.bytes[o.program..o.args]);
+        plan.arguments.append(server_rules.bytes[o.args..o.b]);
         bind_provider(index, plan, dir, report);
         return;
     }
@@ -537,9 +550,9 @@ fn bind_document(index: i64, user: const toml::Tree&, only: const u8[:], report:
     var rank = 0;
     var at = 0;
     while at < names.len {
-        let name = token_list::next(names,at);
+        let name = token_list::next(names, at);
         rank++;
-        if !matches_server(only,name) { continue; }
+        if !matches_server(only, name) { continue; }
         var plan = lsp::ServerConfig {};
         lsp::configure(user, name, plan);
         lsp::language_features(user, lang, plan);
@@ -562,7 +575,7 @@ fn prioritize_providers() {
 // Editor::launch_language_servers for a document that is already open. A
 // server selected before and after keeps it open and hears nothing.
 fn launch_document(index: i64, user: const toml::Tree&) {
-    if !lsp_enabled || !documents[index].servers { return; }
+    if !preferences.servers || !documents[index].servers { return; }
     let retired = -1;
     for &link in providers(documents[index]) { link.priority = retired; }
     bind_document(index, user);
@@ -584,6 +597,10 @@ fn launch_document(index: i64, user: const toml::Tree&) {
 // Make the running servers of a document that gains the focus serve it.
 fn focus_providers(index: i64) {
     let doc = documents[index];
+    if doc.version != buffer.version {
+        compare_texts(doc.version, stored(doc.text), snapshot_text());
+        delta.to = buffer.version;
+    }
     for c in connections {
         let slot = pull_slot(index, c.client.id);
         if slot < 0 { continue; }
@@ -592,7 +609,7 @@ fn focus_providers(index: i64) {
         c.client.priority = link.priority;
         c.client.focused = true;
         if !c.client.initialized { continue; }
-        lsp::attach(c.client, stored(doc.uri), stored(doc.text), doc.version);
+        lsp::attach(c.client, stored(doc.uri), doc.version);
         send_changes(c);
     }
     prioritize_providers();
@@ -607,7 +624,7 @@ fn refresh_features(index: i64, user: const toml::Tree&) {
     var rank = 0;
     var at = 0;
     while at < names.len {
-        let name = token_list::next(names,at);
+        let name = token_list::next(names, at);
         rank++;
         for c in connections {
             let slot = pull_slot(index, c.client.id);
@@ -648,7 +665,7 @@ fn change_language(index: i64, language: const u8[:], text: const u8[:]) {
 // still shows the marks of the old one. The gutter does not.
 fn serves_diagnostics(index: i64, provider: i64) -> bool {
     let slot = pull_slot(index, provider);
-    slot >= 0 && lsp::has_feature(providers(documents[index])[slot].features, "diagnostics")
+    slot >= 0 && lsp::has_feature(providers(documents[index])[slot].features, lsp::Feature.Diagnostics)
 }
 
 // helix-term/src/commands/typed.rs::lsp_restart. Every document that lists a
@@ -656,13 +673,13 @@ fn serves_diagnostics(index: i64, provider: i64) -> bool {
 fn restart_servers(names: const u8[:], explicit: bool) {
     if foreground < 0 || !documents[foreground].servers { return; }
     var user = toml::Tree {};
-    lsp::language_config(buffer.cwd, buffer.path, trusted, user);
+    lsp::language_config(buffer.cwd, buffer.path, trusted.files, user);
     var report = RestartReport { enabled: true, explicit: explicit, .. };
     var at = 0;
     while at < names.len {
         let start = at;
-        let _ = token_list::next(names,at);
-        bind_document(foreground,user,names[start..at],report);
+        let _ = token_list::next(names, at);
+        bind_document(foreground, user, names[start..at], report);
     }
     if report.errors.len > 0 { status(report.errors, event::Severity.Error); }
     for doc, i in documents {
@@ -677,20 +694,29 @@ fn lists_server(doc: OpenDocument, user: const toml::Tree&, names: const u8[:]) 
     language_servers(stored(doc.language), user, listed);
     var at = 0;
     while at < listed.len {
-        if token_list::includes(names, token_list::next(listed,at)) { return true; }
+        if token_list::includes(names, token_list::next(listed, at)) { return true; }
     }
     false
+}
+
+// Requests that are answered with one or more places.
+fn locates(method: lsp::Method) -> bool {
+    match method {
+        GotoDefinition => true, GotoDeclaration => true, GotoImplementation => true, GotoTypeDefinition => true,
+        References => true,
+        _ => false,
+    }
 }
 
 // The Rust commands that show a list, a popup or a location use whichever
 // answer arrives, even after an edit or in another file.
 fn outlives_edits(r: rpc::Request) -> bool {
-    r.method == lsp_request::GotoDefinition || r.method == lsp_request::GotoDeclaration ||
-    r.method == lsp_request::GotoImplementation || r.method == lsp_request::GotoTypeDefinition ||
-    r.method == lsp_request::References || r.method == lsp_request::HoverRequest ||
-    r.method == lsp_request::DocumentSymbolRequest || r.method == lsp_request::Rename ||
-    r.method == lsp_request::SignatureHelpRequest ||
-    (r.method == lsp_request::DocumentHighlightRequest || r.method == lsp_request::CodeActionRequest) && r.context == 0
+    match r.method {
+        Hover => true, DocumentSymbol => true, Rename => true, SignatureHelp => true,
+        DocumentHighlight => r.purpose == rpc::Purpose.Command,
+        CodeAction => r.purpose == rpc::Purpose.Command,
+        _ => locates(r.method),
+    }
 }
 
 // Other interactive requests belong to the current view. An explicit
@@ -707,20 +733,20 @@ fn cancel_stale(c: Connection) {
     var i = 0;
     while i < c.wire.pending.len {
         let pending = rpc::pending(c.wire)[i];
-        let repeats = pending.method == lsp_request::Completion || pending.method == lsp_request::WorkspaceSymbolRequest ||
-                      pending.method == lsp_request::ResolveCompletionItem;
+        let repeats = pending.method == lsp::Method.Completion || pending.method == lsp::Method.WorkspaceSymbol ||
+                      pending.method == lsp::Method.ResolveCompletionItem;
         if repeats && stale_request(pending) {
             let _ = rpc::cancel(c.wire, pending.id);
         } else { i++; }
     }
 }
 
-fn file_event(file: const u8[:], kind: i64) {
+fn file_event(file: const u8[:], change: lsp::FileChange) {
     if !file_permitted(file) { return; }
     var path: u8[>..] = [];
     path.append(file);
     for c in connections {
-        if c.client.initialized { lsp::file_event(c.wire, c.files, path, kind); }
+        if c.client.initialized { lsp::file_event(c.wire, c.files, path, change); }
     }
 }
 
@@ -732,12 +758,12 @@ fn did_move(origin: const u8[:], target: const u8[:], directory: bool, on_disk: 
     file.append(target);
     for c in connections {
         if !c.client.initialized { continue; }
-        lsp::file_operation(c.wire, svc_pool::bytes(c.client.capabilities), "didRename", lsp_notification::DidRenameFiles,
+        lsp::file_operation(c.wire, svc_pool::bytes(c.client.capabilities), "didRename", lsp::Notification.DidRenameFiles,
                             file, old, directory);
     }
     if !on_disk { return; }
-    file_event(old, 3);
-    file_event(file, 1);
+    file_event(old, lsp::FileChange.Deleted);
+    file_event(file, lsp::FileChange.Created);
 }
 
 fn did_create(path: const u8[:], directory: bool = false, overwrite: bool = false) {
@@ -746,10 +772,10 @@ fn did_create(path: const u8[:], directory: bool = false, overwrite: bool = fals
     file.append(path);
     for c in connections {
         if !c.client.initialized { continue; }
-        lsp::file_operation(c.wire, svc_pool::bytes(c.client.capabilities), "didCreate", lsp_notification::DidCreateFiles,
+        lsp::file_operation(c.wire, svc_pool::bytes(c.client.capabilities), "didCreate", lsp::Notification.DidCreateFiles,
                             file, "", directory);
     }
-    file_event(file, if overwrite { 2 } else { 1 });
+    file_event(file, if overwrite { lsp::FileChange.Changed } else { lsp::FileChange.Created });
 }
 
 fn did_delete(path: const u8[:], directory: bool = false) {
@@ -758,8 +784,8 @@ fn did_delete(path: const u8[:], directory: bool = false) {
     file.append(path);
     for c in connections {
         if !c.client.initialized { continue; }
-        lsp::file_operation(c.wire, svc_pool::bytes(c.client.capabilities), "didDelete", lsp_notification::DidDeleteFiles,
+        lsp::file_operation(c.wire, svc_pool::bytes(c.client.capabilities), "didDelete", lsp::Notification.DidDeleteFiles,
                             file, "", directory);
     }
-    file_event(file, 3);
+    file_event(file, lsp::FileChange.Deleted);
 }

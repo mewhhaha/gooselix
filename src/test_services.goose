@@ -64,9 +64,9 @@ fn test_registry() {
     assert(lsp::server("typescript-language-server").args == "--stdio\0");
     assert(lsp::server("buf").args == "lsp\x00serve\x00--timeout\x000\0");
     assert(dap::adapter("rust").program == "lldb-dap");
-    assert(dap_types::StepIn == "stepIn");
-    assert(lsp_request::GotoDefinition == "textDocument/definition");
-    assert(lsp_notification::Exit == "exit");
+    assert(dap_types::wire_name(dap_types::Command.StepIn) == "stepIn");
+    assert(lsp::wire_name(lsp::Method.GotoDefinition) == "textDocument/definition");
+    assert(lsp::wire_name(lsp::Notification.Exit) == "exit");
     assert(lsp_errors::REQUEST_CANCELLED == -32800);
 }
 
@@ -296,10 +296,10 @@ fn test_repository(dir: const u8[:]) {
     let worker = baseline.pid;
     vcs::cancel_base(baseline);
     vcs::reap_jobs(true);
-    assert(unix::hx_stop(worker,0) < 0 && baseline.pid < 0 && baseline.fd < 0);
+    assert(unix::hx_stop(worker, 0) < 0 && baseline.pid < 0 && baseline.fd < 0);
     assert(vcs::retiring.len == 0);
     var task = vcs::StatusTask {};
-    vcs::start_status(task,dir,false);
+    vcs::start_status(task, dir, false);
     while !vcs::collect_status(task) { sleep_ms(1); }
     assert(task.valid && task.root == dir && task.failure.len == 0 && task.pid < 0 && task.fd < 0);
     var count = 0;
@@ -312,22 +312,22 @@ fn test_repository(dir: const u8[:]) {
         true
     };
     assert(count == 2);
-    vcs::start_status(task,dir,false);
+    vcs::start_status(task, dir, false);
     let scan = task.pid;
     vcs::cancel_status(task);
     vcs::reap_jobs(true);
-    assert(unix::hx_stop(scan,0) < 0 && !task.complete && task.rows.len == 0);
+    assert(unix::hx_stop(scan, 0) < 0 && !task.complete && task.rows.len == 0);
     // A worker that fails in the middle of a row leaves none.
     var fd: i32[1] = [-1];
     task.pid = unix::hx_writer_start(fd[..]);
     if task.pid == 0 {
-        let sent = vcs::send_part(fd[0],vcs::ROWS,"M");
+        let sent = vcs::send_part(fd[0], vcs::ROWS, "M");
         unix::hx_writer_exit(if sent { 1 } else { 2 });
     }
     task.fd = fd[0];
     while !vcs::collect_status(task) { sleep_ms(1); }
     assert(!task.valid && task.rows.len == 0);
-    vcs::start_status(svc::status_task,dir,false);
+    vcs::start_status(svc::status_task, dir, false);
     svc::suspend_git();
     assert(svc::status_task.pid < 0 && svc::status_task.fd < 0 && vcs::retiring.len == 0);
     assert(review::dirname("/file") == "/" && review::dirname("file") == ".");
@@ -338,12 +338,12 @@ fn test_repository(dir: const u8[:]) {
     assert(workspace == sub);
     workspace.clear();
     var no_roots = toml::Tree {};
-    service_source(no_roots,"[[language]]\nname='test'\nroots=['*.txt','.git']\nworkspace-lsp-roots=[]\n");
+    service_source(no_roots, "[[language]]\nname='test'\nroots=['*.txt','.git']\nworkspace-lsp-roots=[]\n");
     lsp::workspace(no_roots, "test", file, dir, workspace, "sub");
     assert(workspace == dir);
     workspace.clear();
     var sub_root = toml::Tree {};
-    service_source(sub_root,"[[language]]\nname='test'\nroots=['*.txt','.git']\nworkspace-lsp-roots=['sub']\n");
+    service_source(sub_root, "[[language]]\nname='test'\nroots=['*.txt','.git']\nworkspace-lsp-roots=['sub']\n");
     lsp::workspace(sub_root, "test", file, dir, workspace);
     assert(workspace == sub);
     base.clear();
@@ -498,7 +498,7 @@ fn queued_contains(wire: const rpc::Transport&, needle: const u8[:], start: i64 
 
 fn test_transport() {
     var wire = rpc::Transport {};
-    assert(rpc::request(wire, "blocked", "{}") < 0);
+    assert(rpc::request(wire, lsp::Method.Hover, "{}") < 0);
     wire.handle = 1;
     let file = "file:///a.rs";
     for i in 1000 {
@@ -508,23 +508,23 @@ fn test_transport() {
     }
     assert(wire.packets.len == 1 && rpc::packets(wire)[0].version == 999);
     assert(rpc::packets(wire)[0].data.len == 0 && wire.output_size == file.len + 3);
-    let id = rpc::request(wire, "hover", "{}");
+    let id = rpc::request(wire, lsp::Method.Hover, "{}");
     assert(id > 0 && wire.pending.len == 1);
     assert(rpc::full_change(wire, file, 1000, "last"));
     assert(wire.packets.len == 3);
     assert(rpc::cancel(wire, id) && rpc::packets(wire)[1].canceled);
     assert(rpc::take_request(wire, id).id == 0);
-    let id2 = rpc::request(wire, "definition", "{}");
+    let id2 = rpc::request(wire, lsp::Method.GotoDefinition, "{}");
     for i in wire.packets.len { rpc::discard_packet(wire, rpc::packets(wire)[i]); }
     wire.next = wire.packets.len;
     rpc::compact(wire);
     assert(rpc::cancel(wire, id2));
     assert(wire.packets.len == 1 && queued_contains(wire, "$/cancelRequest"));
-    let id3 = rpc::request(wire, "format", "{}");
+    let id3 = rpc::request(wire, lsp::Method.Formatting, "{}");
     let timed_out = rpc::expire(wire, rpc::now() + 30000);
     assert(timed_out.id == id3 && wire.pending.len == 0);
-    let d = dap::request(wire, dap_types::Threads, "{}");
-    assert(d > 0 && rpc::take_request(wire, d).method == "threads");
+    let d = dap::request(wire, dap_types::Command.Threads, "{}");
+    assert(d > 0 && rpc::take_request(wire, d).command == dap_types::Command.Threads);
     assert(queued_contains(wire, "\"command\":\"threads\""));
     wire.handle = 0;
     rpc::disconnect(wire);
@@ -662,7 +662,7 @@ fn test_full_transport(arg: const u8[:]) {
     original.append("🐈");
     for i in 128 { original.push(i as u8); }
     original.resize(original.len + 524288, 'z');
-    assert(rpc::notification(wire, lsp_notification::DidOpenTextDocument, "{}"));
+    assert(rpc::notification(wire, lsp::Notification.DidOpenTextDocument, "{}"));
     assert(rpc::full_change(wire, a, 0, original));
     // Measurement can span multiple CPU slices on a busy or emulated
     // machine. The 256 KiB output budget still guarantees a partial frame.
@@ -685,30 +685,28 @@ fn test_full_transport(arg: const u8[:]) {
     params.resize(params.len + 524288, 'y');
     params.append("\"}");
     let size = wire.output_size;
-    let first = rpc::request(wire, "workspace/symbol", params);
+    let first = rpc::request(wire, lsp::Method.WorkspaceSymbol, params);
     assert(first == 1 && wire.output_size > size + 524288);
     assert(rpc::cancel(wire, first) && wire.output_size == size);
-    assert(rpc::request(wire, "textDocument/hover", "{}") == 2);
+    assert(rpc::request(wire, lsp::Method.Hover, "{}") == 2);
     assert(rpc::full_change(wire, a, 1000, "a1000"));
     assert(rpc::full_change(wire, a, 1001, "a1001"));
-    assert(rpc::notification(wire, lsp_notification::DidSaveTextDocument, "{}"));
+    assert(rpc::notification(wire, lsp::Notification.DidSaveTextDocument, "{}"));
     assert(rpc::full_change(wire, a, 1002, ""));
-    assert(rpc::notification(wire, lsp_notification::DidCloseTextDocument, "{}"));
+    assert(rpc::notification(wire, lsp::Notification.DidCloseTextDocument, "{}"));
     flush_transport(wire);
 
     // Large notifications share immutable snapshots across providers.
     // The control-heavy JSON exceeds the entire 16 MiB test build's
     // stack reserve. Only one encoded packet should exist at a time.
-    var client = lsp::Client { initialized: true, sync_kind: 2, save_text: true, .. };
+    var client = lsp::Client { initialized: true, sync: lsp::TextSync.Incremental, save_text: true, .. };
     assert(lsp::did_open(client, wire, a, "rust", original, 1003));
     assert(lsp::did_save(client, wire, original));
     assert(rpc::shared_texts.len == 1 && rpc::shared_texts[0].refs == 2);
-    client.previous_missing = true;
-    client.previous_end = lsp::advance_position(lsp::Position {}, original, client.encoding);
     var giant: u8[>..] = [];
     giant.resize(3 * 1024 * 1024, 1);
     giant.append("🐈\n");
-    assert(lsp::did_change(client, wire, giant, 1004));
+    assert(lsp::did_change(client, wire, giant, 1004, 0, [lsp::single_change(original, giant)], original));
     assert(lsp::notify_open(client, wire, b, "rust", giant, 8));
     assert(rpc::shared_texts.len == 2 && rpc::shared_texts[1].refs == 2);
     lsp::notify_close(wire, svc_pool::bytes(client.uri));
@@ -717,11 +715,11 @@ fn test_full_transport(arg: const u8[:]) {
     assert(rpc::shared_texts.len == 0);
     assert_reusable(rpc::text_pool);
 
-    let partial = rpc::request(wire, "workspace/symbol", params);
+    let partial = rpc::request(wire, lsp::Method.WorkspaceSymbol, params);
     assert(partial == 3 && rpc::flush(wire) && rpc::queued(wire));
     assert(rpc::packets(wire)[wire.next].pos > 0);
     assert(rpc::cancel(wire, partial));
-    assert(rpc::request(wire, "shutdown", "{}") == 4);
+    assert(rpc::request(wire, lsp::Method.Shutdown, "{}") == 4);
     flush_transport(wire);
     var reply: u8[>..] = [];
     let deadline = rpc::now() + 3000;
@@ -766,14 +764,14 @@ fn test_compact_indexes() {
         }
     }
     var pool = slice_pool<u8> {};
-    let _ = alloc_copy(pool,"abcdeXXXXXfghij");
-    free_slice(pool,pool.items[5..10]);
+    let _ = alloc_copy(pool, "abcdeXXXXXfghij");
+    free_slice(pool, pool.items[5..10]);
     // Test placement on fragmented storage without claiming or modifying
     // the free run. A subsequent real allocation must still get the hole.
     assert(pooled::fits(pool, 5, 15) && !pooled::fits(pool, 6, 15));
     assert(pooled::fits(pool, 10, 15, 0, 5) && !pooled::fits(pool, 11, 15, 0, 5));
     assert(!pooled::fits(pool, 6, 15, 10, 5));
-    let _ = alloc_copy(pool,"12345");
+    let _ = alloc_copy(pool, "12345");
     assert(pool.items == "abcde12345fghij");
 }
 
@@ -1123,7 +1121,7 @@ fn test_incoming_transport() {
     rpc::frame(frames, message);
     rpc::frame(frames, tail);
     rpc::restore_input(c.wire, frames);
-    let revision = svc::report_revision;
+    let revision = svc::report_counts.revision;
     assert(!svc::next_frame(c, 0));
     let ticket = c.wire.decode_ticket;
     assert(ticket != 0 && svc::transport_timeout(40) == 0 && c.wire.consumed == 0);
@@ -1145,11 +1143,11 @@ fn test_incoming_transport() {
     rpc::frame(frames, raw);
     rpc::restore_input(c.wire, frames);
     assert(!svc::next_frame(c, 0) && c.wire.decode_ticket != ticket);
-    while svc::work.ticket != c.wire.decode_ticket {
+    while svc::staging.work.ticket != c.wire.decode_ticket {
         let _ = svc::next_frame(c, 0);
-        assert(c.wire.decode_ticket > 0 && c.wire.consumed == 0 && svc::report_revision == revision);
+        assert(c.wire.decode_ticket > 0 && c.wire.consumed == 0 && svc::report_counts.revision == revision);
     }
-    assert(svc::work.next > 0 && svc::diagnostic_records().entries.len == 0);
+    assert(svc::staging.work.next > 0 && svc::diagnostic_records().entries.len == 0);
     // Unversioned reports restart on the latest document. A UTF-16 offset
     // inside the newly shifted surrogate pair maps to the leading byte.
     var changed: u8[>..] = [];
@@ -1169,15 +1167,15 @@ fn test_incoming_transport() {
     format(message, prefix, "\"version\":", svc::buffer.version, ",\"diagnostics\":", items, "}}");
     rpc::frame(frames, message);
     rpc::restore_input(c.wire, frames);
-    let old = svc::report_revision;
+    let old = svc::report_counts.revision;
     assert(!svc::next_frame(c, 0));
-    while svc::work.ticket != c.wire.decode_ticket {
+    while svc::staging.work.ticket != c.wire.decode_ticket {
         let _ = svc::next_frame(c, 0);
         assert(c.wire.decode_ticket > 0);
     }
     svc::sync("/large.rs", text, "rust", "/");
     assert(!svc::next_frame(c, 0));
-    assert(c.wire.decode_ticket == 0 && svc::report_revision == old);
+    assert(c.wire.decode_ticket == 0 && svc::report_counts.revision == old);
 
     // Pull publication preserves resultId and the normal cancellation guard.
     let index = svc::foreground;
@@ -1185,8 +1183,8 @@ fn test_incoming_transport() {
     let slot = svc::pull_slot(index, c.client.id);
     assert(slot >= 0);
     for pass in 2 {
-        let r = rpc::Request { version: svc::buffer.version, context: index + 1, .. };
-        let request = rpc::request(c.wire, lsp_request::DocumentDiagnosticRequest, "{}", r);
+        let r = rpc::Request { subject: index, version: svc::buffer.version, .. };
+        let request = rpc::request(c.wire, lsp::Method.DocumentDiagnostic, "{}", r);
         assert(request > 0);
         svc::providers(svc::documents[index])[slot].pull.pending = request;
         message.clear();
@@ -1262,9 +1260,9 @@ fn test_ready_reports() {
     report("a", "newer", "2");
     report("a", "");
     rpc::restore_input(c.wire, packet);
-    let initial = svc::report_revision;
+    let initial = svc::report_counts.revision;
     step();
-    assert(svc::report_revision == initial && c.wire.reports.remaining == 3);
+    assert(svc::report_counts.revision == initial && c.wire.reports.remaining == 3);
     step();
     assert(svc::reports.len == 1 && contains_report("/b", "other"));
     step();
@@ -1311,8 +1309,8 @@ fn test_ready_reports() {
     report("a", "last");
     report("a", "next batch");
     rpc::restore_input(c.wire, packet);
-    let before = svc::report_revision;
-    for _ in 63 { step(); assert(svc::report_revision == before); }
+    let before = svc::report_counts.revision;
+    for _ in 63 { step(); assert(svc::report_counts.revision == before); }
     step();
     assert(contains_report("/a", "last"));
     step();
@@ -1341,9 +1339,9 @@ fn test_ready_reports() {
     report("open", "obsolete", "", 65536);
     report("open", "latest", "");
     rpc::restore_input(c.wire, packet);
-    let start = svc::report_revision;
+    let start = svc::report_counts.revision;
     finish_large(c);
-    assert(svc::report_revision == start && svc::diagnostic_at(0) == "");
+    assert(svc::report_counts.revision == start && svc::diagnostic_at(0) == "");
     step();
     assert(svc::diagnostic_at(0) == "latest" && c.wire.consumed == c.wire.input.len);
     c.wire.handle = 0;
@@ -1488,15 +1486,15 @@ fn test_large_diagnostic_label() {
     var packet: u8[>..] = [];
     rpc::frame(packet, body);
     rpc::restore_input(c.wire, packet);
-    let version = svc::report_revision;
+    let version = svc::report_counts.revision;
     for part in [svc::LabelPart.Source, svc::LabelPart.Code, svc::LabelPart.Message] {
         for _ in 100 {
             let _ = svc::next_frame(c, 0);
-            assert(c.wire.decode_ticket > 0 && svc::report_revision == version);
+            assert(c.wire.decode_ticket > 0 && svc::report_counts.revision == version);
             if svc::staged_table.label.part == part { break; }
         }
         assert(svc::staged_table.label.part == part && svc::staged_table.label.pos == incoming::QUANTUM);
-        assert(svc::staged_table.rows.len == 0 && svc::work.counts[1] == 0);
+        assert(svc::staged_table.rows.len == 0 && svc::staging.work.counts[1] == 0);
         rpc::rewind_decode(c.wire);
         assert(svc::staged_table.label.part == svc::LabelPart.Start && svc::staged_table.data.len == 0);
     }
@@ -1504,17 +1502,17 @@ fn test_large_diagnostic_label() {
     // label. Its partial copy must not increment the warning total twice.
     for _ in 100 {
         let _ = svc::next_frame(c, 0);
-        assert(c.wire.decode_ticket > 0 && svc::report_revision == version);
-        if svc::work.ticket == c.wire.decode_ticket && svc::work.partial >= 0 { break; }
+        assert(c.wire.decode_ticket > 0 && svc::report_counts.revision == version);
+        if svc::staging.work.ticket == c.wire.decode_ticket && svc::staging.work.partial >= 0 { break; }
     }
-    assert(svc::work.partial >= 0 && svc::work.counts[1] == 1);
+    assert(svc::staging.work.partial >= 0 && svc::staging.work.counts[1] == 1);
     assert(svc::pending_diagnostics().entries.len == 0 && svc::staged_table.rows.len == 1);
-    assert(svc::pending_diagnostics().data.len == svc::work.partial + diagnostic::COPY_BYTES);
+    assert(svc::pending_diagnostics().data.len == svc::staging.work.partial + diagnostic::COPY_BYTES);
     rpc::rewind_decode(c.wire);
     // A canceled partially copied frame must not leak its wire allocation.
     for _ in 100 {
         let _ = svc::next_frame(c, 0);
-        assert(c.wire.decode_ticket > 0 && svc::report_revision == version);
+        assert(c.wire.decode_ticket > 0 && svc::report_counts.revision == version);
         if svc::staged_table.raw.len > 131072 { break; }
     }
     assert(svc::staged_table.raw.len > 131072 && svc::staged_table.raw.len < body.len);
@@ -1522,7 +1520,7 @@ fn test_large_diagnostic_label() {
     assert(svc::staged_table.raw.capacity == 0);
     assert_reusable(svc::report_bytes);
     finish_large(c);
-    assert(svc::report_revision == version + 1 && svc::diagnostic_at(0) == raw);
+    assert(svc::report_counts.revision == version + 1 && svc::diagnostic_at(0) == raw);
     let index = svc::report_for("/label.txt", c.client.id, "");
     assert(index >= 0 && svc::reports[index].counts[1] == 1);
     let table = svc::reports[index].table;
@@ -1574,22 +1572,22 @@ fn test_large_diagnostic_metadata() {
     queue("old", 3, false, false);
     finish_large(c);
     assert(svc::diagnostic_at(0) == "old");
-    let version = svc::report_revision;
+    let version = svc::report_counts.revision;
     queue("bad tag", 512, true, false);
     finish_large(c);
     queue("bad location", 3, false, true);
     finish_large(c);
-    assert(svc::report_revision == version && svc::diagnostic_at(0) == "old");
+    assert(svc::report_counts.revision == version && svc::diagnostic_at(0) == "old");
     queue("new", 99003, false, false);
     for pause in 3 {
         var reached = false;
         for _ in 3000 {
             let _ = svc::next_frame(c, 0);
-            assert(c.wire.decode_ticket > 0 && svc::report_revision == version);
-            if svc::work.ticket != c.wire.decode_ticket || !svc::work.metadata.started { continue; }
-            let scan = svc::work.metadata;
+            assert(c.wire.decode_ticket > 0 && svc::report_counts.revision == version);
+            if svc::staging.work.ticket != c.wire.decode_ticket || !svc::staging.work.metadata.started { continue; }
+            let scan = svc::staging.work.metadata;
             if (pause == 0 && scan.tag >= 0) || (pause == 1 && scan.tag < 0 && scan.note >= 0) ||
-               (pause == 2 && svc::work.partial >= 0) {
+               (pause == 2 && svc::staging.work.partial >= 0) {
                 reached = true;
                 break;
             }
@@ -1598,7 +1596,7 @@ fn test_large_diagnostic_metadata() {
         rpc::rewind_decode(c.wire);
     }
     finish_large(c);
-    assert(svc::report_revision == version + 1 && svc::diagnostic_at(0) == "new");
+    assert(svc::report_counts.revision == version + 1 && svc::diagnostic_at(0) == "new");
     let records .= svc::diagnostic_records();
     let row = records.entries[0];
     let tags = diagnostic::field(records, row.tags);
@@ -1649,16 +1647,16 @@ fn test_persistent_metadata_replay() {
     queue(false, false);
     finish_large(c);
     svc::sync(file, "new row\nabc xyz\n", "rust", "/");
-    let version = svc::report_revision;
+    let version = svc::report_counts.revision;
     queue(true, false);
     for phase in [report_values::Phase.Array, report_values::Phase.Keys,
                   report_values::Phase.Values, report_values::Phase.Text] {
         var reached = false;
         for _ in 3000 {
             let _ = svc::next_frame(c, 0);
-            assert(c.wire.decode_ticket > 0 && svc::report_revision == version);
-            if svc::comparison.ticket == c.wire.decode_ticket && svc::comparison.comparing >= 0 &&
-               report_values::walk.phase == phase {
+            assert(c.wire.decode_ticket > 0 && svc::report_counts.revision == version);
+            if svc::comparing.state.ticket == c.wire.decode_ticket && svc::comparing.state.comparing >= 0 &&
+               report_values::values.walk.phase == phase {
                 reached = true;
                 break;
             }
@@ -1667,7 +1665,7 @@ fn test_persistent_metadata_replay() {
         rpc::rewind_decode(c.wire);
     }
     finish_large(c);
-    assert(svc::report_revision == version + 1 && svc::diagnostic_at(8) == "compiler");
+    assert(svc::report_counts.revision == version + 1 && svc::diagnostic_at(8) == "compiler");
     assert(svc::diagnostic_at(0) == "" && svc::diagnostic_at(12) == "lint");
     queue(false, true);
     finish_large(c);
@@ -1718,16 +1716,16 @@ fn test_large_persistent_value() {
     finish_large(c);
     assert(svc::diagnostic_at(0) == expected && svc::diagnostic_at(4) == "lint");
     svc::sync(file, "new row\nabc xyz\n", "rust", "/");
-    let version = svc::report_revision;
+    let version = svc::report_counts.revision;
     // The aligned first item is identical including the array separator.
     // Abort and retry after comparing only a prefix of its raw bytes.
     queue(true, false, "changed");
     for _ in 300 {
         let _ = svc::next_frame(c, 0);
-        assert(c.wire.decode_ticket > 0 && svc::report_revision == version);
-        if svc::comparison.ticket == c.wire.decode_ticket && svc::comparison.checked > 0 { break; }
+        assert(c.wire.decode_ticket > 0 && svc::report_counts.revision == version);
+        if svc::comparing.state.ticket == c.wire.decode_ticket && svc::comparing.state.checked > 0 { break; }
     }
-    assert(svc::comparison.checked == incoming::QUANTUM);
+    assert(svc::comparing.state.checked == incoming::QUANTUM);
     rpc::rewind_decode(c.wire);
     finish_large(c);
     assert(svc::diagnostic_at(8) == expected && svc::diagnostic_at(4) == "changed");
@@ -1737,11 +1735,11 @@ fn test_large_persistent_value() {
     for _ in 300 {
         let _ = svc::next_frame(c, 0);
         assert(c.wire.decode_ticket > 0);
-        if svc::comparison.ticket == c.wire.decode_ticket && svc::comparison.reading &&
+        if svc::comparing.state.ticket == c.wire.decode_ticket && svc::comparing.state.reading &&
            incoming::prior.state.pos > incoming::QUANTUM { break; }
     }
     assert(incoming::prior.state.pos < message.len && incoming::prior.state.status == incoming::Result.Pending);
-    assert(svc::diagnostic_at(8) == expected && svc::report_revision == version + 1);
+    assert(svc::diagnostic_at(8) == expected && svc::report_counts.revision == version + 1);
     rpc::rewind_decode(c.wire);
     finish_large(c);
     assert(svc::diagnostic_at(0) == "" && svc::diagnostic_at(8) == expected && svc::diagnostic_at(4) == "changed");
@@ -1791,7 +1789,7 @@ fn diagnostic_source_case(line: const u8[:]) {
     for source in names {
         out.push(if svc::same_source(left, right, source) { '1' } else { '0' });
     }
-    for source in svc::compared_sources {
+    for source in svc::comparing.sources {
         out.push(if !source.changed && source.missing == 0 { '1' } else { '0' });
     }
     print(out);
@@ -1842,7 +1840,7 @@ fn test_persistent_batches() {
     }
     start_report(count, false, false);
     finish_large(c);
-    assert(svc::large_reports == 1 && svc::diagnostic_at(0) == "error0" && svc::diagnostic_at(4) == "lint0");
+    assert(svc::report_counts.large == 1 && svc::diagnostic_at(0) == "error0" && svc::diagnostic_at(4) == "lint0");
     var shifted: u8[>..] = [];
     shifted.append("new row\n");
     shifted.append(text);
@@ -1851,14 +1849,14 @@ fn test_persistent_batches() {
     // Reordering different source positions preserves the entire mapped
     // list. Cancellation midway through comparison cannot publish it.
     start_report(count, true, false);
-    let version = svc::report_revision;
+    let version = svc::report_counts.revision;
     loop {
         let _ = svc::next_frame(c, 0);
-        assert(c.wire.decode_ticket > 0 && svc::report_revision == version);
-        if svc::comparison.ticket == c.wire.decode_ticket && svc::comparison.cursor > 5000 { break; }
+        assert(c.wire.decode_ticket > 0 && svc::report_counts.revision == version);
+        if svc::comparing.state.ticket == c.wire.decode_ticket && svc::comparing.state.cursor > 5000 { break; }
     }
     rpc::rewind_decode(c.wire);
-    assert(svc::report_revision == version && svc::diagnostic_at(12) == "lint0");
+    assert(svc::report_counts.revision == version && svc::diagnostic_at(12) == "lint0");
     finish_large(c);
     assert(svc::diagnostic_at(0) == "" && svc::diagnostic_at(8) == "error0" && svc::diagnostic_at(12) == "lint0");
     // Cancel with an incomplete copy of a sorted report. No unpublished
@@ -1877,13 +1875,13 @@ fn test_persistent_batches() {
     svc::clear_result();
     rpc::rewind_decode(c.wire);
     assert(svc::staged_table.ticket == 0 && svc::staged_table.pending.rows.capacity == 0);
-    assert(svc::staged_table.pending.data.capacity == 0 && svc::report_revision == version + 1);
+    assert(svc::staged_table.pending.data.capacity == 0 && svc::report_counts.revision == version + 1);
     // Changing only one data field remaps the whole Clippy group. Replace
     // a different provider during the merge to force a generation restart.
     loop {
         let _ = svc::next_frame(c, 0);
         assert(c.wire.decode_ticket > 0);
-        if svc::work.ticket == c.wire.decode_ticket && svc::work.mapped >= 0 &&
+        if svc::staging.work.ticket == c.wire.decode_ticket && svc::staging.work.mapped >= 0 &&
            svc::staged_merge.previous > 0 { break; }
     }
     let extra = "[{\"range\":{\"start\":{\"line\":0,\"character\":3},\"end\":{\"line\":0,\"character\":4}},\"message\":\"other\"}]";
@@ -1897,13 +1895,13 @@ fn test_persistent_batches() {
     // checking the old data, and removes only its own provider.
     start_report(1, false, false);
     finish_large(c);
-    assert(svc::large_reports == 0 && svc::diagnostic_records().entries.len == 3);
+    assert(svc::report_counts.large == 0 && svc::diagnostic_records().entries.len == 3);
     assert(svc::diagnostic_at(0) == "error0" && svc::diagnostic_at(4) == "lint0");
     start_report(count, true, false);
     finish_large(c);
     start_report(0, false, false);
     finish_large(c);
-    assert(svc::large_reports == 0 && svc::diagnostic_records().entries.len == 1);
+    assert(svc::report_counts.large == 0 && svc::diagnostic_records().entries.len == 1);
     assert(svc::workspace_diagnostics() == [0, 0, 0, 1] && svc::diagnostic_at(3) == "other");
     c.wire.handle = 0;
     rpc::disconnect(c.wire);
@@ -1924,7 +1922,7 @@ fn test_staged_completion() {
     c.client.id = 800;
     c.client.initialized = true;
     let meta = rpc::Request { version: svc::buffer.version, cursor: 2, .. };
-    let id = rpc::request(c.wire, lsp_request::Completion, "{}", meta);
+    let id = rpc::request(c.wire, lsp::Method.Completion, "{}", meta);
     assert(id > 0);
     var body: u8[>..] = [];
     format(body, "{\"id\":", id, ",\"result\":[");
@@ -1959,7 +1957,7 @@ fn test_staged_completion() {
     rpc::pending(c.wire)[0].cursor = 3;
     finish_large(c);
     assert(svc::staged_queue.ticket == 0 && svc::menu.items.len == 1024);
-    assert(tui::completion_columns() == [tui::text_width("abx文件🪿2046"),0]);
+    assert(tui::completion_columns() == [tui::text_width("abx文件🪿2046"), 0]);
     let queue = svc::completion_queues[0];
     // Restarting scoring must not count the cached widths twice.
     var measured = 0;
@@ -1991,12 +1989,12 @@ fn test_large_provider_lists() {
         c.client.initialized = true;
     }
     let count = 768;
-    fn answer(i: i64, method: const u8[:], generation: i64) {
+    fn answer(i: i64, method: lsp::Method, generation: i64) {
         let c = svc::connections[i];
         let meta = rpc::Request { version: svc::buffer.version, cursor: 2, generation: generation, .. };
         let request = rpc::request(c.wire, method, "{}", meta);
         assert(request > 0);
-        let completion = method == lsp_request::Completion;
+        let completion = method == lsp::Method.Completion;
         let object = completion && i == 1;
         var body: u8[>..] = [];
         format(body, "{\"jsonrpc\":\"2.0\",\"id\":", request, ",\"result\":");
@@ -2007,7 +2005,7 @@ fn test_large_provider_lists() {
             if completion {
                 format(body, "{\"label\":\"ab\\u00e9", j, "\",\"kind\":3,\"detail\":\"test\",",
                        "\"data\": [", i, ",", j, ",\"retained \\\\ opaque payload\"],\"documentation\":\"Doc\"}");
-            } else if method == lsp_request::DocumentSymbolRequest {
+            } else if method == lsp::Method.DocumentSymbol {
                 format(body, "{\"name\":\"P", j, "\",\"kind\":5,",
                        "\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":2}},",
                        "\"selectionRange\":{\"start\":{\"line\":0,\"character\":0},",
@@ -2031,9 +2029,9 @@ fn test_large_provider_lists() {
     }
     // CompletionList and CompletionItem[] may arrive in the opposite order
     // to the configured providers. The opaque data must survive unchanged.
-    answer(1, lsp_request::Completion, 1);
+    answer(1, lsp::Method.Completion, 1);
     assert(svc::menu.items.len == 0 && svc::answers.len == 1);
-    answer(0, lsp_request::Completion, 1);
+    answer(0, lsp::Method.Completion, 1);
     svc::resume_group();
     assert(svc::menu.items.len == count * 2 && svc::completion_queues.len == 2);
     assert(!svc::completion_queues[0].incomplete && svc::completion_queues[1].incomplete);
@@ -2046,25 +2044,25 @@ fn test_large_provider_lists() {
     svc::clear_result();
     svc::update_buffer("/work/item.rs", "abé7\n", "rust", "/work", false);
     svc::filter_word(5);
-    svc::render_completions(5,true);
+    svc::render_completions(5, true);
     assert(svc::menu.items.len > 0 && svc::menu.items.len < count * 2);
     svc::clear_result();
     svc::update_buffer("/work/item.rs", "ab\n", "rust", "/work", false);
     svc::filter_word(2);
-    svc::render_completions(2,false);
+    svc::render_completions(2, false);
     assert(svc::menu.items.len == count * 2);
     svc::dismiss();
     svc::clear_result();
     svc::clear_completion_cache();
-    answer(1, lsp_request::Completion, 2);
-    svc::discard_group(lsp_request::Completion);
+    answer(1, lsp::Method.Completion, 2);
+    svc::discard_group(lsp::Method.Completion);
     assert_reusable(svc::completion_items);
     assert_reusable(svc::completion_rows);
     assert_reusable(svc::completion_data);
     assert_reusable(svc::completion_shifts);
 
-    answer(1, lsp_request::References, 3);
-    answer(0, lsp_request::References, 3);
+    answer(1, lsp::Method.References, 3);
+    answer(0, lsp::Method.References, 3);
     svc::resume_group();
     assert(svc::menu.items.len == 2 * count && svc::result.preview);
     for entry, i in svc::menu.items {
@@ -2080,7 +2078,7 @@ fn test_large_provider_lists() {
 
     svc::outlined.clear();
     svc::outlined.append(svc::buffer.uri);
-    answer(0, lsp_request::DocumentSymbolRequest, 0);
+    answer(0, lsp::Method.DocumentSymbol, 0);
     assert(svc::menu.items.len == 2 * count && svc::menu.items[1].col == 1);
     assert(starts_with(svc::result.menu, "class\tP0\t\nmethod\tC0\t\nclass\tP1\t\n"));
     svc::dismiss();
@@ -2089,7 +2087,7 @@ fn test_large_provider_lists() {
     // and clearing them must leave the pending action payloads intact.
     fn large_dialog(i: i64, action: bool) {
         let c = svc::connections[i];
-        let method = if action { lsp_request::CodeActionRequest } else { lsp_request::HoverRequest };
+        let method = if action { lsp::Method.CodeAction } else { lsp::Method.Hover };
         let request = rpc::request(c.wire, method, "{}", rpc::Request {
             version: svc::buffer.version, generation: if action { 5 } else { 4 }, ..
         });
@@ -2187,8 +2185,8 @@ fn test_large_annotations() {
     let index = svc::foreground;
     svc::sync("/work/elsewhere.rs", "x", "rust", "/work");
     assert(index >= 0 && svc::foreground != index);
-    svc::show_colors = true;
-    svc::inlay_hints = true;
+    svc::preferences.colors = true;
+    svc::preferences.inlay_hints = true;
     while svc::connections.len < 2 { let _ = svc::allocate_connection(); }
     for i in 2 {
         let c = svc::connections[i];
@@ -2199,17 +2197,17 @@ fn test_large_annotations() {
     }
     let c = svc::connections[0];
     let other = svc::connections[1];
-    fn packet(source: svc::Connection, method: const u8[:], n: i64) {
+    fn packet(source: svc::Connection, method: lsp::Method, n: i64) {
         let slot = svc::pull_slot(index, source.client.id);
-        let meta = rpc::Request { version: svc::documents[index].version, context: index + 1, .. };
+        let meta = rpc::Request { subject: index, version: svc::documents[index].version, .. };
         let id = rpc::request(source.wire, method, "{}", meta);
-        let inlay = method == lsp_request::InlayHintRequest;
-        let color = method == lsp_request::DocumentColor;
+        let inlay = method == lsp::Method.InlayHint;
+        let color = method == lsp::Method.DocumentColor;
         if inlay {
             svc::inlay_windows.clear();
             svc::inlay_windows.push(svc::InlayWindow {
                 view: index, document: index, top: 0, height: 1, provider: source.client.id,
-                limit: svc::inlay_limit, lines: 1, pending: id, requested_first: 0, requested_last: 1, ..
+                limit: svc::preferences.inlay_limit, lines: 1, pending: id, requested_first: 0, requested_last: 1, ..
             });
         } else if color { svc::providers(svc::documents[index])[slot].details.colors = id; }
         else { svc::providers(svc::documents[index])[slot].details.links = id; }
@@ -2240,13 +2238,13 @@ fn test_large_annotations() {
         loop {
             let _ = svc::next_frame(c, 0);
             assert(c.wire.decode_ticket > 0);
-            if svc::annotations.ticket == c.wire.decode_ticket { break; }
+            if svc::staged_notes.batch.ticket == c.wire.decode_ticket { break; }
         }
-        assert(svc::annotations.ordinal == 64 && !svc::annotations.ready);
+        assert(svc::staged_notes.batch.ordinal == 64 && !svc::staged_notes.batch.ready);
     }
-    packet(c, lsp_request::DocumentColor, count);
+    packet(c, lsp::Method.DocumentColor, count);
     begin_projection();
-    packet(other, lsp_request::DocumentColor, 1);
+    packet(other, lsp::Method.DocumentColor, 1);
     assert(svc::next_frame(other, 0) && svc::colors.len == 1);
     finish_large(c);
     assert(svc::colors.len == count + 1 && svc::colors[0].server == other.client.id);
@@ -2255,23 +2253,23 @@ fn test_large_annotations() {
         assert(color.document == index && color.start == 10 * i + 4 && color.end == 10 * i + 7);
     }
 
-    packet(c, lsp_request::DocumentLinkRequest, count);
+    packet(c, lsp::Method.DocumentLink, count);
     finish_large(c);
-    assert(svc::links.len == count);
+    assert(svc::link_cache.rows.len == count);
     for i in svc::ordered_links(index) {
-        let item = svc::links[i];
+        let item = svc::link_cache.rows[i];
         assert(item.start == i * 10 + 4 && item.end == i * 10 + 7);
-        let data = svc::link_data[item.a..item.b];
+        let data = svc::link_cache.data[item.a..item.b];
         if i == 35 { assert(!item.resolved && find(data, "\"data\": [\"\\u00e9\", 3]") > 0); }
         else { assert(item.resolved && starts_with(data, "https://example.com/")); }
     }
-    packet(c, lsp_request::InlayHintRequest, count);
+    packet(c, lsp::Method.InlayHint, count);
     begin_projection();
     svc::inlay_windows[0].lines = 10;
     svc::inlay_windows[0].top = 9;
     let _ = svc::next_frame(c, 0);
     assert(c.wire.decode_ticket == 0 && svc::hints.items.len == 0 && svc::inlay_windows[0].pending == 0);
-    packet(c, lsp_request::InlayHintRequest, count);
+    packet(c, lsp::Method.InlayHint, count);
     finish_large(c);
     assert(svc::hints.items.len == count);
     for item, i in svc::hints.items {
@@ -2279,7 +2277,7 @@ fn test_large_annotations() {
         assert(svc::hints.labels[item.a..item.b] == "X💡 ");
     }
     svc::reset_inlays();
-    svc::inlay_hints = false;
+    svc::preferences.inlay_hints = false;
     for i in 2 {
         let source = svc::connections[i];
         source.wire.handle = 0;
@@ -2305,11 +2303,11 @@ fn test_highlight_views() {
     c.client.id = 3300;
     c.client.initialized = true;
     c.client.focused = true;
-    c.client.highlights = true;
+    c.client.offers = lsp::offer_bit(lsp::Method.DocumentHighlight);
     c.client.version = svc::buffer.version;
     svc::associate(index, c.client.id);
-    svc::lsp_enabled = true;
-    svc::auto_highlight = true;
+    svc::preferences.servers = true;
+    svc::preferences.highlights = true;
     fn request(view: i64, pos: i64) -> i64 {
         svc::focus(pos, pos, pos, view);
         svc::poll_highlights();
@@ -2353,7 +2351,7 @@ fn test_highlight_views() {
            [hx::range(0, 4), hx::range(5, 9), hx::range(10, 15), hx::range(16, 19)]);
     // An explicit selection keeps the current cursor's match primary
     // even if the user moved after sending the original request.
-    assert(svc::send_request(c, lsp_request::DocumentHighlightRequest, "", 0, 0, 0));
+    assert(svc::send_request(c, lsp::Method.DocumentHighlight, "", 0, 0, 0));
     let manual = rpc::pending(c.wire)[0].id;
     svc::focus(16, 16, 17, 12);
     reply(manual, 1, [word, end]);
@@ -2428,42 +2426,72 @@ fn test_diagnostic_positions() {
     }
 }
 
-// Edits of the synced document only look up the lines of the diagnostics
-// that they touch. All of them must agree with a new index.
+// What an edit makes of the diagnostics, without the order that lets most of
+// them alone.
+fn map_simply(entries: diagnostic::Diagnostic[>..]&, text: const u8[:], t: const hx::Transaction&) {
+    var kept = 0;
+    for entry in entries {
+        var next = entry;
+        next.start = hx::map_pos(text, t, entry.start, if entry.starts_at_word { hx::Assoc.BeforeWord } else { hx::Assoc.After });
+        next.end = if entry.zero_width { next.start }
+                   else { hx::map_pos(text, t, entry.end, if entry.ends_at_word { hx::Assoc.AfterWord } else { hx::Assoc.Before }) };
+        if !entry.zero_width && next.start >= next.end { continue; }
+        entries[kept] = next;
+        kept++;
+    }
+    entries.pop_n(entries.len-kept);
+    sort(entries) { a, b => if a.start != b.start { a.start < b.start } else if a.end != b.end { a.end < b.end }
+                            else { a.server < b.server } };
+}
+
+// Edits of the synced document only look at the diagnostics that they
+// touch. All of them must agree with a new index and with mapping them all.
 fn test_diagnostic_lines() {
     var random = rng { 77 };
     var text: u8[>..] = [];
-    for i in 60 { format(text,"line ",i,if i % 5 == 1 { "\r" } else if i % 5 == 3 { "\r\n\n" } else { "\n" }); }
+    for i in 60 { format(text, "line ", i, if i % 5 == 1 { "\r" } else if i % 5 == 3 { "\r\n\n" } else { "\n" }); }
     svc::set_enabled(false);
     var revision = 5000;
     hx::load_text(hx::live, text, unix::document_limit());
     svc::sync("/rows.txt", hx::live_text(), "text", "/", "", revision, -1, -1, true);
-    diagnostic::clear(svc::diagnostic_records());
-    let path = diagnostic::store(svc::diagnostic_records(), "/rows.txt");
-    let other = diagnostic::store(svc::diagnostic_records(), "/other.txt");
+    let records .= svc::diagnostic_records();
+    diagnostic::clear(records);
+    let other = diagnostic::store(records, "/other.txt");
+    let path = diagnostic::store(records, "/rows.txt");
+    let third = diagnostic::store(records, "/third.txt");
     var starts: i64[>..] = [];
     lsp::index_document(text, starts);
     let doc = lsp::Document { text, starts, lsp::OffsetEncoding.Utf8 };
-    for at in text.len+1 {
-        let end = min(text.len, at+at%3);
-        svc::diagnostic_records().entries.push(diagnostic::Diagnostic {
-            start: at, end: end, line: lsp::pos_to_lsp_pos(doc, at).line,
-            last_line: lsp::pos_to_lsp_pos(doc, end).line, zero_width: at == end,
-            path: if at%7 == 6 { other } else { path }, ..
-        });
+    var model: diagnostic::Diagnostic[>..] = [];
+    for file in [other, path, third] {
+        for at in text.len+1 {
+            let end = min(text.len, at+(if at == 40 { 300 } else { at%4 }));
+            records.entries.push(diagnostic::Diagnostic {
+                start: at, end: end, line: lsp::pos_to_lsp_pos(doc, at).line,
+                last_line: lsp::pos_to_lsp_pos(doc, end).line,
+                starts_at_word: at != end && hx::char_is_word(text[at]),
+                ends_at_word: at != end && hx::char_is_word(text[end-1]), zero_width: at == end,
+                server: at, path: file, ..
+            });
+            if file == path { model.push(records.entries[records.entries.len-1]); }
+        }
     }
-    for round in 120 {
+    let elsewhere = records.entries.len-model.len;
+    var typing = 0;
+    for round in 500 {
         var t = hx::Transaction {};
-        var from = 0;
-        for i in 1+round%3 {
-            let start = from+rand_int(random, 1+text.len/(3+round%4));
-            let end = start+rand_int(random, 1+5);
+        var from = if round%4 == 0 { 0 } else { typing };
+        for i in 1+(if round%4 == 0 { round%3 } else { 0 }) {
+            let start = from+rand_int(random, if round%4 == 0 { 1+text.len/(3+round%5) } else { 3 });
+            let end = start+(if round%3 == 0 { rand_int(random, 1+5) } else { 0 });
             if end > text.len { break; }
             if !lsp::valid_boundary(text, start) || !lsp::valid_boundary(text, end) { continue; }
             hx::change(t, start, end, ["", "x", "\n", "a\r\nb", "\n\n\n", "yz\r"][rand_int(random, 6)]);
             from = end+1;
+            typing = end;
         }
         if t.edits.len == 0 { continue; }
+        map_simply(model, text, t);
         svc::record_change(t);
         hx::apply_text(text, t);
         hx::apply_text(hx::live, t);
@@ -2471,13 +2499,40 @@ fn test_diagnostic_lines() {
         svc::sync("/rows.txt", hx::live_text(), "text", "/", "", revision, -1, -1, true);
         lsp::index_document(text, starts);
         let edited = lsp::Document { text, starts, lsp::OffsetEncoding.Utf8 };
-        for &entry in svc::diagnostic_records().entries {
-            if diagnostic::field(svc::diagnostic_records(), entry.path) != "/rows.txt" { continue; }
+        let run .= diagnostic::run_of(records, "/rows.txt");
+        guard run else { assert(false); return; }
+        assert(run.past-run.first == model.len && records.entries.len == elsewhere+model.len);
+        for expected, i in model {
+            let entry = diagnostic::located(records, run, run.first+i);
+            assert(entry.start == expected.start && entry.end == expected.end && entry.server == expected.server);
             assert(entry.line == lsp::pos_to_lsp_pos(edited, entry.start).line);
             assert(entry.last_line == lsp::pos_to_lsp_pos(edited, entry.end).line);
         }
+        let cursor = rand_int(random, text.len+1);
+        var inside = -1;
+        var before = -1;
+        var after = -1;
+        for entry, i in model {
+            if inside < 0 && diagnostic::contains(entry, cursor) { inside = run.first+i; }
+            if entry.start < cursor { before = run.first+i; }
+            if after < 0 && entry.start > cursor { after = run.first+i; }
+        }
+        assert(diagnostic::at(records, "/rows.txt", cursor) == inside);
+        assert(diagnostic::nearest(records, "/rows.txt", cursor, false) == before);
+        assert(diagnostic::nearest(records, "/rows.txt", cursor, true) == after);
+        if round%16 == 0 { assert(svc::diagnostic_records().entries[run.past-1].start == model[model.len-1].start); }
+        // What the screen shows is the same as with a look at all of them.
+        let top = rand_int(random, 40);
+        var frame = tui::Frame {};
+        svc::decorate_diagnostics(frame, "/rows.txt", top, 5, top+2);
+        var visible = 0;
+        for entry in model {
+            let line = lsp::pos_to_lsp_pos(edited, entry.start).line;
+            if lsp::pos_to_lsp_pos(edited, entry.end).line >= top-5 && line <= top+10 { visible++; }
+        }
+        assert(frame.diagnostics.len == visible && frame.document_diagnostics[1] == model.len);
     }
-    assert(svc::diagnostic_records().entries.len > 200);
+    assert(model.len > 50);
     svc::stop();
     svc::set_enabled(true);
     svc::clear_result();
@@ -2488,7 +2543,9 @@ fn test_diagnostic_viewport() {
     let path = diagnostic::store(svc::diagnostic_records(), "/sample");
     let other = diagnostic::store(svc::diagnostic_records(), "/other");
     let message = diagnostic::store(svc::diagnostic_records(), "problem");
-    for i in 1001 {
+    // "/other" comes before "/sample".
+    for k in 1001 {
+        let i = (k+1000) % 1001;
         let last = if i == 1 { 110 } else { i };
         svc::diagnostic_records().entries.push(diagnostic::Diagnostic {
             start: i * 10, end: last * 10 + 3, line: i, last_line: last,
@@ -2641,30 +2698,30 @@ fn test_snippets() {
     snippet::insert(active, nested, 4);
     snippet::insert(active, nested, 64);
     snippet::activate(active);
-    assert(snippet::valid_selection(active, [hx::range(6,4), hx::range(67, 70)]));
-    assert(snippet::valid_selection(active, [hx::range(74,76)]));
-    assert(!snippet::valid_selection(active, [hx::range(4,5), hx::range(63, 65)]));
-    assert(!snippet::valid_selection(active, [hx::range(6,67)]));
+    assert(snippet::valid_selection(active, [hx::range(6, 4), hx::range(67, 70)]));
+    assert(snippet::valid_selection(active, [hx::range(74, 76)]));
+    assert(!snippet::valid_selection(active, [hx::range(4, 5), hx::range(63, 65)]));
+    assert(!snippet::valid_selection(active, [hx::range(6, 67)]));
     assert(!snippet::valid_selection(active, [hx::point(4 + nested.text.len)]));
     assert(snippet::primary(active, 74) == 2);
     // Initial stop ends stay before an insertion at the end. Once activated
     // by navigation, the selected stop and its parent expand together.
     while old.len < 64 { old.push(' '); }
     old.append(nested.text);
-    snippet::map_changes(active, old.len, [diff::Change { 18,18,0,1 }], "x");
+    snippet::map_changes(active, old.len, [diff::Change { 18, 18, 0, 1 }], "x");
     assert(active.stops[0].end == 18 && active.stops[4].end == 18);
     assert(snippet::advance(active, true));
     var edited: u8[>..] = [];
     edited.append(old[..18]);
     edited.push('x');
     edited.append(old[18..]);
-    snippet::map_changes(active, edited.len, [diff::Change { 18,18,0,1 }], "x");
+    snippet::map_changes(active, edited.len, [diff::Change { 18, 18, 0, 1 }], "x");
     assert(active.stops[0].end == 19 && active.stops[4].end == 19);
     edited.clear();
     edited.append(old[..18]);
     edited.append("xx");
     edited.append(old[18..]);
-    snippet::map_changes(active, edited.len, [diff::Change { 11,19,0,3 }], "abc");
+    snippet::map_changes(active, edited.len, [diff::Change { 11, 19, 0, 3 }], "abc");
     assert(active.stops[0].start == 11 && active.stops[0].end == 14);
     var cyclic = snippet::Rendered {};
     assert(snippet::render("${1:self $1}", ctx, cyclic) && cyclic.text.len == 0);
@@ -2692,7 +2749,7 @@ fn test_git_shifted_lines() {
         svc::update_buffer("/file", next, "rust", "/", false, [diff::Change { 0, old_len, 0, extra.len }]);
         assert(lsp::row_shift(svc::snapshot_rows()) == extra.len - 2);
         assert(svc::git_line_starts().len == 10001);
-        hx::index_lines(next,svc::buffer.version);
+        hx::index_lines(next, svc::buffer.version);
         assert(svc::git_line_pos(0) == 0);
         for i in 5000 {
             let at = extra.len + 7*i;
@@ -2700,8 +2757,8 @@ fn test_git_shifted_lines() {
             assert(svc::git_line_pos(2*i+2) == at+7);
             assert(svc::git_line_index(at+2) == 2*i);
             assert(svc::git_line_index(at+5) == 2*i+1);
-            assert(lsp::indexed_start(next,svc::snapshot_rows(),3*i+1) == at+2);
-            assert(dap::frame_position(next,2*i+1,0,-1,svc::buffer.version) == at+5);
+            assert(lsp::indexed_start(next, svc::snapshot_rows(), 3*i+1) == at+2);
+            assert(dap::frame_position(next, 2*i+1, 0, -1, svc::buffer.version) == at+5);
         }
     }
     hx::invalidate_lines();
@@ -2779,7 +2836,7 @@ fn test_server_config() {
     assert(!svc::blocked(""));
 
     var user = toml::Tree {};
-    service_source(user,"[[language]]\nname = 'foo'\nlanguage-servers = [ { name = 'my-lsp' }, 'second']\n[language-server.my-lsp]\ncommand = 'fake'\nargs = ['--stdio','foo bar']\ntimeout = 11\n[language-server.my-lsp.config.editor]\ncheck = true\nrules = [1,2,3]\n");
+    service_source(user, "[[language]]\nname = 'foo'\nlanguage-servers = [ { name = 'my-lsp' }, 'second']\n[language-server.my-lsp]\ncommand = 'fake'\nargs = ['--stdio','foo bar']\ntimeout = 11\n[language-server.my-lsp.config.editor]\ncheck = true\nrules = [1,2,3]\n");
     var names: u8[>..] = [];
     lsp::server_names(user, "foo", names);
     assert(names == "my-lsp\xffsecond\xff");
@@ -2790,22 +2847,22 @@ fn test_server_config() {
     assert(plan.settings == "{\"editor\":{\"check\":true,\"rules\":[1,2,3]}}");
     var inline_plan = lsp::ServerConfig {};
     var inline_server = toml::Tree {};
-    service_source(inline_server,"[language-server]\nhello = { command = 'example', args=['ok'], config={one='foo'} }");
+    service_source(inline_server, "[language-server]\nhello = { command = 'example', args=['ok'], config={one='foo'} }");
     lsp::configure(inline_server, "hello", inline_plan);
     assert(inline_plan.program == "example" && inline_plan.arguments == "ok\0");
     assert(inline_plan.settings == "{\"one\":\"foo\"}");
 
     var layers = toml::Tree {};
-    service_source(layers,"[language-server.'tool.v1']\ncommand='run'\nargs=['old']\nconfig.removed=true\ntimeout=9223372036854775807\n");
-    service_source(layers,"[language-server.'tool.v1']\nargs=['']\nconfig.'a.b'=0xA\nconfig.a.b=1.5\n");
+    service_source(layers, "[language-server.'tool.v1']\ncommand='run'\nargs=['old']\nconfig.removed=true\ntimeout=9223372036854775807\n");
+    service_source(layers, "[language-server.'tool.v1']\nargs=['']\nconfig.'a.b'=0xA\nconfig.a.b=1.5\n");
     var dotted = lsp::ServerConfig {};
-    lsp::configure(layers,"tool.v1",dotted);
+    lsp::configure(layers, "tool.v1", dotted);
     assert(dotted.program == "run" && dotted.arguments == "\0");
     assert(dotted.settings == "{\"a\":{\"b\":1.5},\"a.b\":10}");
     assert(dotted.timeout == 9223372036854775807 && lsp::timeout_ms(dotted.timeout) > 0);
     assert(lsp::timeout_ms(0) == 0 && lsp::timeout_ms(7200) == 7200000);
-    service_source(layers,"[[language]]\nname='markdown'\nword-completion=[true]\npath-completion=true\n");
-    let words,paths,trigger = svc::completion_options(layers,"markdown");
+    service_source(layers, "[[language]]\nname='markdown'\nword-completion=[true]\npath-completion=true\n");
+    let words, paths, trigger = svc::completion_options(layers, "markdown");
     assert(words == 1 && paths == 1 && trigger == 0);
 
     var workspace: u8[>..] = [];
@@ -2828,10 +2885,10 @@ fn test_client() {
     var strings: u8[>..] = [];
     let init, _ = json::parse("{\"capabilities\":{\"textDocumentSync\":{\"change\":2,\"save\":{\"includeText\":true}},\"hoverProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\"]}}}", doc, strings);
     assert(lsp::initialized(client, wire, init));
-    assert(client.sync_kind == 2 && client.save_text && svc_pool::bytes(client.triggers) == ".\x00");
-    assert(lsp::supports(client, lsp_request::HoverRequest) && !lsp::supports(client, lsp_request::Rename));
+    assert(client.sync == lsp::TextSync.Incremental && client.save_text && svc_pool::bytes(client.triggers) == ".\x00");
+    assert(lsp::supports(client, lsp::Method.Hover) && !lsp::supports(client, lsp::Method.Rename));
     assert(lsp::did_open(client, wire, "file:///test", "rust", "😀a\r\n", 1));
-    assert(lsp::did_change(client, wire, "😀b\r\n", 2));
+    assert(lsp::did_change(client, wire, "😀b\r\n", 2, 0, [diff::Change { 4, 5, 4, 5 }], "a"));
     assert(queued_contains(wire, "\"character\":2"));
     assert(queued_contains(wire, "\"text\":\"b\""));
     assert(lsp::did_save(client, wire, "😀b\r\n"));
@@ -2871,39 +2928,39 @@ fn test_file_events() {
     lsp::register(watchers, "a", root);
     lsp::register(watchers, "b", root);
     lsp::unregister(watchers, "a");
-    assert(lsp::watched(watchers, "/src/main.rs", 1));
-    assert(lsp::watched(watchers, "/src/main/Cargo.toml", 2));
-    assert(!lsp::watched(watchers, "/src/main.rs", 3));
-    assert(!lsp::watched(watchers, "/other/main.rs", 2));
+    assert(lsp::watched(watchers, "/src/main.rs", lsp::FileChange.Created));
+    assert(lsp::watched(watchers, "/src/main/Cargo.toml", lsp::FileChange.Changed));
+    assert(!lsp::watched(watchers, "/src/main.rs", lsp::FileChange.Deleted));
+    assert(!lsp::watched(watchers, "/other/main.rs", lsp::FileChange.Changed));
     var wire = rpc::Transport {};
     wire.handle = 1;
-    lsp::file_event(wire, watchers, "/src/foo.rs", 2);
+    lsp::file_event(wire, watchers, "/src/foo.rs", lsp::FileChange.Changed);
     assert(queued_contains(wire, "workspace/didChangeWatchedFiles"));
     lsp::unregister(watchers, "b");
     assert(watchers.watchers.len == 0 && watchers.bytes.len == 0);
     wire.handle = 0;
     rpc::disconnect(wire);
-    lsp::register(watchers,"main",root);
-    assert(lsp::watched(watchers,"/src/foo.rs",1));
-    let count = lsp::watch_patterns.len;
-    for _ in 100 { assert(lsp::watched(watchers,"//src/./bar.rs",2)); }
-    assert(count > 0 && lsp::watch_patterns.len == count);
+    lsp::register(watchers, "main", root);
+    assert(lsp::watched(watchers, "/src/foo.rs", lsp::FileChange.Created));
+    let count = lsp::watch_rules.patterns.len;
+    for _ in 100 { assert(lsp::watched(watchers, "//src/./bar.rs", lsp::FileChange.Changed)); }
+    assert(count > 0 && lsp::watch_rules.patterns.len == count);
 
     // Invalidate a different server's matcher and reuse the arena.
     // The old ticket for /src/*.rs must not point at the new rule.
     var other = lsp::Watchers {};
-    let query,err2 = json::parse("{\"watchers\":[{\"globPattern\":\"**/*.txt\"}]}",doc,decoded);
+    let query, err2 = json::parse("{\"watchers\":[{\"globPattern\":\"**/*.txt\"}]}", doc, decoded);
     assert(err2.len == 0);
-    lsp::register(other,"other",query);
-    assert(lsp::watched(other,"/src/foo.txt",2));
-    lsp::unregister(other,"other");
-    lsp::register(other,"other",query);
-    assert(lsp::watched(other,"/src/test.txt",2));
-    assert(!lsp::watched(watchers,"/src/test.txt",2));
-    assert(lsp::watched(watchers,"/src/saved.rs",1));
+    lsp::register(other, "other", query);
+    assert(lsp::watched(other, "/src/foo.txt", lsp::FileChange.Changed));
+    lsp::unregister(other, "other");
+    lsp::register(other, "other", query);
+    assert(lsp::watched(other, "/src/test.txt", lsp::FileChange.Changed));
+    assert(!lsp::watched(watchers, "/src/test.txt", lsp::FileChange.Changed));
+    assert(lsp::watched(watchers, "/src/saved.rs", lsp::FileChange.Created));
     lsp::reset(other);
     lsp::reset(watchers);
-    assert(lsp::watch_patterns.len == 0 && lsp::watch_cost == 0);
+    assert(lsp::watch_rules.patterns.len == 0 && lsp::watch_rules.cost == 0);
 }
 
 fn test_progress() {
@@ -2912,11 +2969,11 @@ fn test_progress() {
     var decoded: u8[>..] = [];
     let root, _ = json::parse("{\"progressId\":\"1\",\"title\":\"Compile\",\"message\":\"file\",\"percentage\":40}", doc, decoded);
     var message: u8[>..] = [];
-    dap::update_progress(tasks,"progressStart",root,message,1024);
+    dap::update_progress(tasks, dap_types::Event.ProgressStart, root, message, 1024);
     assert(tasks.len == 1 && message == "Debug: Compile - file (40%)");
     message.clear();
-    let end,_ = json::parse("{\"progressId\":\"1\"}",doc,decoded);
-    dap::update_progress(tasks,"progressEnd",end,message,1024);
+    let end, _ = json::parse("{\"progressId\":\"1\"}", doc, decoded);
+    dap::update_progress(tasks, dap_types::Event.ProgressEnd, end, message, 1024);
     assert(tasks.len == 0 && message == "Debug: Compile - file");
     dap::reset_progress(tasks);
 }
@@ -2926,12 +2983,12 @@ fn notify_work(client: lsp::Client&, data: const u8[:]) {
     var decoded: u8[>..] = [];
     let root, err = json::parse(data, nodes, decoded);
     assert(err.len == 0);
-    if json::member(root, "value") == null { assert(svc::create_progress(client.id,root)); }
+    if json::member(root, "value") == null { assert(svc::create_progress(client.id, root)); }
     else { svc::work_done(client, root); }
 }
 
 fn test_work_done() {
-    var first = lsp::Client { id: 401, diagnostic: true, .. };
+    var first = lsp::Client { id: 401, offers: lsp::offer_bit(lsp::Method.DocumentDiagnostic), .. };
     var second = lsp::Client { id: 402, .. };
     svc_pool::set(first.name, "rust");
     svc_pool::set(second.name, "lint");
@@ -2950,7 +3007,7 @@ fn test_work_done() {
     notify_work(second, "{\"token\":5}");
     assert(svc::progress.len == 3 && svc::progress[1].started == started);
     assert(svc::spinner_ms("/lib.rs") >= 0);
-    svc::show_progress = true;
+    svc::preferences.progress = true;
     notify_work(first, "{\"token\":5,\"value\":{\"kind\":\"begin\",\"title\":\"Analysis\",\"message\":\"Checking\",\"percentage\":7}}");
     assert(svc::present() && svc::result.status == "rust:  7% Analysis ⋅ Checking");
     svc::clear_result();
@@ -2965,7 +3022,7 @@ fn test_work_done() {
     notify_work(first, "{\"token\":\"5\",\"value\":{\"kind\":\"end\"}}");
     svc::prompt_active(false);
     assert(svc::progress.len == 2 && event::pending(svc::messages) == 0);
-    svc::show_progress = false;
+    svc::preferences.progress = false;
     notify_work(first, "{\"token\":\"5\",\"value\":{\"kind\":\"end\"}}");
     assert(svc::present() && svc::result.clear_status && svc::result.status.len == 0);
     svc::clear_result();
@@ -3028,10 +3085,10 @@ fn test_symbols() {
     let root, err = json::parse("[{\"name\":\"abc\",\"kind\":12,\"selectionRange\":{\"start\":{\"line\":0,\"character\":3},\"end\":{\"line\":0,\"character\":6}},\"location\":{\"uri\":\"file:///test.rs\",\"range\":{\"start\":{\"line\":0,\"character\":3},\"end\":{\"line\":0,\"character\":6}}}}]", doc, decoded);
     assert(err.len == 0);
     svc::outlined.append(svc::buffer.uri);
-    svc::receive_rows(svc::connections[0], rpc::Request { method: lsp_request::DocumentSymbolRequest, .. }, root);
+    svc::receive_rows(svc::connections[0], rpc::Request { method: lsp::Method.DocumentSymbol, .. }, root);
     assert(svc::result.menu == "function\tabc\t");
     svc::clear_result();
-    svc::receive_rows(svc::connections[0], rpc::Request { method: lsp_request::GotoDefinition, .. },
+    svc::receive_rows(svc::connections[0], rpc::Request { method: lsp::Method.GotoDefinition, .. },
                       json::member(rpc::first(root), "location"));
     assert(svc::result.path == "/test.rs" && svc::result.row == -1 && svc::result.center);
     assert(svc::result.selections[0] == hx::range(6, 3));
@@ -3060,7 +3117,7 @@ fn wait_service(kind: const u8[:], timeout: i64 = 3000) {
         if kind == "response" && svc::busy() { return; }
         if kind == "saved" && svc::result.status == "Saved" { return; }
         if kind == "diagnostics" && svc::diagnostic_records().entries.len == 2 &&
-           svc::hints.items.len == 1 && svc::links.len == 7 { return; }
+           svc::hints.items.len == 1 && svc::link_cache.rows.len == 7 { return; }
         if svc::result.status.len > 0 {
             print("service status: ", svc::result.status);
             svc::result.status.clear();
@@ -3142,13 +3199,13 @@ fn test_language_server(root: const u8[:]) {
                         tui::Split.Horizontal, matched, urls);
     assert(matched.len == 5 && !matched[0] && matched[1] && !matched[2] && matched[3] && matched[4]);
     assert(ends_with(urls, "/second.rs\x00https://example.invalid/\x00"));
-    assert(svc::link_requests.len == 3);
+    assert(svc::resolution.requests.len == 3);
     wait_service("response");
     assert(svc::result.url == svc::buffer.uri && svc::result.split == tui::Split.Horizontal);
     svc::clear_result();
     wait_service("response");
     assert(ends_with(svc::result.url, "/second.rs") && svc::result.split == tui::Split.Horizontal);
-    assert(svc::link_requests.len == 0);
+    assert(svc::resolution.requests.len == 0);
     issue(svc::Command.SignatureHelp);
     assert(svc::result.popup == "pr(input)\n\nShow input");
     issue(svc::Command.Goto { svc::Place.Definition });
@@ -3287,12 +3344,12 @@ fn debug_address_cases() {
         var config = dap::Config {};
         if !dap::parse_address(config, text) { out.append("-\n"); continue; }
         var bytes: u8[..16] = [];
-        let scope = net::address(config.host,bytes);
-        format(out,config.port,"/",scope);
-        for b in bytes { format(out,"/",b as i64); }
+        let scope = net::address(config.host, bytes);
+        format(out, config.port, "/", scope);
+        for b in bytes { format(out, "/", b as i64); }
         out.push('\n');
     }
-    assert(unix::write_all(1,out));
+    assert(unix::write_all(1, out));
 }
 
 fn debug_template_cases() {
@@ -3300,29 +3357,29 @@ fn debug_template_cases() {
     assert(path::working_dir(cwd));
     var input: u8[>..] = [];
     read_stdin(input);
-    for line in split(input,'\n') {
+    for line in split(input, '\n') {
         if line.len == 0 { continue; }
         var nodes: json::WireNode[>..] = [];
         var bytes: u8[>..] = [];
-        let root, err = json::parse(line,nodes,bytes);
+        let root, err = json::parse(line, nodes, bytes);
         assert(err.len == 0);
         var config = dap::Config {};
         config.configured = true;
         config.program.append("test");
         config.transport.append("stdio");
         config.templates.push('[');
-        rpc::value(config.templates,json::member(root,"template"));
+        rpc::value(config.templates, json::member(root, "template"));
         config.templates.push(']');
         var args: u8[>..] = [];
-        cmdline::push_quoted(args,"trial");
-        var item .= rpc::first(json::member(root,"params"));
+        cmdline::push_quoted(args, "trial");
+        var item .= rpc::first(json::member(root, "params"));
         while item {
             let text, valid = json::as_string(item);
             assert(valid);
-            cmdline::push_quoted(args,text);
+            cmdline::push_quoted(args, text);
             item .= item.next;
         }
-        assert(dap::start_params(config,args,false,"",cwd));
+        assert(dap::start_params(config, args, false, "", cwd));
         print(config.params);
     }
 }
@@ -3333,18 +3390,18 @@ fn test_adapter_config() {
     dap::add_param(values, "{2}{2}");
     dap::add_param(values, "four");
     var expanded: u8[>..] = [];
-    assert(!dap::substitute("{0}",values,expanded,15));
+    assert(!dap::substitute("{0}", values, expanded, 15));
     expanded.clear();
-    assert(dap::substitute("{0}",values,expanded,16));
+    assert(dap::substitute("{0}", values, expanded, 16));
     assert(expanded == "fourfourfourfour");
     var c = dap::Config {};
     configure_adapter(c, "rust", "");
     assert(dap::start_params(c, "binary '/bin/demo app'", false, "/test.rs", "/project"));
-    assert(c.request == "launch" && c.params == "{\"cwd\":\"/project\",\"program\":\"/bin/demo app\"}");
+    assert(c.request == dap_types::Command.Launch && c.params == "{\"cwd\":\"/project\",\"program\":\"/bin/demo app\"}");
     var d = dap::Config {};
     configure_adapter(d, "rust", "");
     assert(dap::start_params(d, "127.0.0.1:12345 attach 187", true, "/test.rs", "/project"));
-    assert(d.tcp && d.host == "127.0.0.1" && d.port == 12345 && d.request == "attach");
+    assert(d.tcp && d.host == "127.0.0.1" && d.port == 12345 && d.request == dap_types::Command.Attach);
     assert(d.params == "{\"cwd\":\"/project\",\"pid\":187}");
     var go = dap::Config {};
     configure_adapter(go, "go", "");
@@ -3367,22 +3424,22 @@ fn test_adapter_config() {
 
     var layers = toml::Tree {};
     var err: u8[>..] = [];
-    assert(langconfig::add(layers,"[[language]]\nname='go'\ndebugger={name='prior',command='old',transport='tcp',args=['old'],templates=[]}",err));
+    assert(langconfig::add(layers, "[[language]]\nname='go'\ndebugger={name='prior',command='old',transport='tcp',args=['old'],templates=[]}", err));
     var source: u8[>..] = [];
-    format(source,"[[language]]\nname='go'\n[language.debugger]\nname='fixture'\ntransport='stdio'\ncommand='run'\n",
+    format(source, "[[language]]\nname='go'\n[language.debugger]\nname='fixture'\ntransport='stdio'\ncommand='run'\n",
         "templates=[['local','launch',[['binary','pid','1']],",
         "{'a.b'='{0}',a.b=0x40,flags=[true,nan,1979-05-27]}]]\n");
-    assert(langconfig::add(layers,source,err));
+    assert(langconfig::add(layers, source, err));
     var merged = dap::Config {};
-    dap::configure(merged,"go",layers);
+    dap::configure(merged, "go", layers);
     assert(merged.name == "fixture" && merged.program == "run" && !merged.tcp && !merged.has_port_arg);
     assert(merged.arguments.len == 0 && merged.port_arg.len == 0);
-    assert(dap::start_params(merged,"local 17",false,"/test.go","/project"));
+    assert(dap::start_params(merged, "local 17", false, "/test.go", "/project"));
     assert(merged.params == "{\"cwd\":\"/project\",\"a\":{\"b\":64},\"a.b\":17,\"flags\":[true,null,\"1979-05-27\"]}");
     var invalid = dap::Config {};
-    configure_adapter(invalid,"go","[[language]]\nname='go'\ndebugger={name='incomplete',transport='stdio'}");
-    assert(!dap::start_params(invalid,"",false,"/test.go","/project"));
-    assert(ends_with(invalid.error,"missing field \x60templates\x60\nin \x60debugger\x60\n"));
+    configure_adapter(invalid, "go", "[[language]]\nname='go'\ndebugger={name='incomplete',transport='stdio'}");
+    assert(!dap::start_params(invalid, "", false, "/test.go", "/project"));
+    assert(ends_with(invalid.error, "missing field \x60templates\x60\nin \x60debugger\x60\n"));
 }
 
 fn check_evaluation(expression: const u8[:], expected: const u8[:]) {
@@ -3469,7 +3526,7 @@ fn test_adapter(root: const u8[:]) {
     }
     assert(dap::session().stage == dap::Stage.Running);
     issue(svc::Command.Debug { dap::Command.Pause });
-    assert(svc::menu.items.len == 2 && svc::menu.items[0].col == 2);
+    assert(svc::menu.items.len == 2 && svc::menu.items[0].pause);
     svc::clear_result();
     svc::accept(0);
     wait_service("response");
@@ -3555,7 +3612,7 @@ fn test_breakpoint_revisions() {
     assert(svc::result.error && svc::result.status == "Failed to set breakpoints: None");
     svc::clear_result();
     assert(dap::wire().seq == 4 && dap::session().pending_configuration == 0);
-    assert(rpc::pending(dap::wire())[0].method == "configurationDone");
+    assert(rpc::pending(dap::wire())[0].command == dap_types::Command.ConfigurationDone);
     assert(dap::session().stage == dap::Stage.Running);
     dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":4,\"success\":false}");
     let _ = svc::present();
@@ -3574,7 +3631,7 @@ fn test_breakpoint_revisions() {
     dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":5,\"success\":true,\"body\":{\"breakpoints\":[{\"id\":11,\"line\":5,\"verified\":true},{\"id\":99}]}}");
     assert(!dap::source_sync(a).pending && dap::points.entries[0] == point);
     let _ = svc::present();
-    assert(svc::result.error && starts_with(svc::result.status,"Failed to set breakpoints: "));
+    assert(svc::result.error && starts_with(svc::result.status, "Failed to set breakpoints: "));
     svc::clear_result();
     dap::dispatch("{\"type\":\"event\",\"event\":\"breakpoint\",\"body\":{\"reason\":\"removed\",\"breakpoint\":{\"id\":25}}}");
     assert(dap::points.entries.len == 2 && dap::points.entries[0] == point);
@@ -3591,8 +3648,8 @@ fn test_dap_generation() {
     dap::wire().handle = 1;
     dap::wire().seq = 0;
     dap::begin_stop(5, true);
-    assert(dap::wire().pending.len == 2 && rpc::pending(dap::wire())[0].method == "stackTrace");
-    dap::step(dap_types::Next);
+    assert(dap::wire().pending.len == 2 && rpc::pending(dap::wire())[0].command == dap_types::Command.StackTrace);
+    dap::step(dap_types::Command.Next);
     assert(dap::session().stage == dap::Stage.Resuming);
     dap::begin_stop(7);
     dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":1,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":20,\"name\":\"frame\",\"line\":1,\"column\":1}]}}");
@@ -3616,11 +3673,11 @@ fn test_dap_wire_response() {
     dap::dispatch("{\"type\":\"response\",\"command\":\"stackTrace\",\"request_seq\":1,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":5,\"name\":\"fn\",\"line\":1,\"column\":1},{\"id\":9}]}}");
     assert(dap::session().frames.len == 0 && dap::session().stacks.len == 0 && dap::session().cached_frames.len == 0);
     let _ = svc::present();
-    assert(svc::result.error && starts_with(svc::result.status,"Failed to get stack frames: "));
+    assert(svc::result.error && starts_with(svc::result.status, "Failed to get stack frames: "));
     svc::clear_result();
     dap::stack_trace(7);
     dap::dispatch("{\"type\":\"response\",\"command\":\"stackTrace\",\"request_seq\":2,\"success\":true,\"body\":[1,[[5,\"fn\",null,1,1,null,null,null,null,null,null]]]}");
-    assert(dap::session().selected == 0 && svc_pool::view(dap::frame_pool,dap::session().frames)[0].id == 5);
+    assert(dap::session().selected == 0 && svc_pool::view(dap::frame_pool, dap::session().frames)[0].id == 5);
     let selection = dap::session().generation;
     dap::evaluate("count");
     dap::request_variables();
@@ -3683,7 +3740,6 @@ fn test_background_dap(address: const u8[:], refused: const u8[:], busy: const u
     var config = dap::Config {};
     assert(dap::parse_address(config, address));
     config.name.append("background");
-    config.request.append("launch");
     config.params.append("{\"program\":\"test program\"}");
     for prepared in 2 {
         dap::start_adapter(config, ".");
@@ -3726,7 +3782,7 @@ fn test_background_dap(address: const u8[:], refused: const u8[:], busy: const u
     assert(dap::session().thread == 7 && dap::wire().pending.len == 2);
     dap::select_thread(7);
     assert(dap::wire().pending.len == 2);
-    dap::step(dap_types::Next);
+    dap::step(dap_types::Command.Next);
     assert(dap::session().stage == dap::Stage.Resuming);
     let limit = rpc::now() + 3000;
     while dap::session().selected < 0 && rpc::now() < limit {
@@ -3784,7 +3840,7 @@ fn test_language_filters() {
     lsp::language_features(default_services, "hare", builtin);
     assert(starts_with(builtin.excluded, "code-action\x00completion"));
     var user = toml::Tree {};
-    service_source(user,"[[language]]\nlanguage-servers = [{name='paired', only-features=['hover','completion'], except-features=['hover']}]\nname='foo'\n[language-server.paired]\ncommand='fixture'\n[language-server.paired.environment]\nEXAMPLE='two words'\nN='9'\n");
+    service_source(user, "[[language]]\nlanguage-servers = [{name='paired', only-features=['hover','completion'], except-features=['hover']}]\nname='foo'\n[language-server.paired]\ncommand='fixture'\n[language-server.paired.environment]\nEXAMPLE='two words'\nN='9'\n");
     var paired = lsp::ServerConfig {};
     lsp::configure(user, "paired", paired);
     lsp::language_features(user, "foo", paired);
@@ -3794,11 +3850,12 @@ fn test_language_filters() {
     client.features = lsp::plan_features(paired);
     var required = lsp::ServerConfig {};
     var root_patterns = toml::Tree {};
-    service_source(root_patterns,"[language-server.gopls]\nrequired-root-patterns=['go.mod','go.*']");
+    service_source(root_patterns, "[language-server.gopls]\nrequired-root-patterns=['go.mod','go.*']");
     lsp::configure(root_patterns, "gopls", required);
     assert(required.require_root && required.required_roots == "go.mod\x00go.*\0");
-    assert(!lsp::has_feature(client, "hover") && !lsp::has_feature(client, "diagnostics"));
-    assert(lsp::has_feature(client, "completion"));
+    assert(!lsp::has_feature(client.features, lsp::Feature.Hover) &&
+           !lsp::has_feature(client.features, lsp::Feature.Diagnostics));
+    assert(lsp::has_feature(client.features, lsp::Feature.Completion));
 }
 
 fn check_hover_pages() {
@@ -4172,14 +4229,14 @@ fn test_language_options() {
     svc::lsp_options(false, false, false, false, true, 3);
     assert(lsp::initialize(client, wire));
     assert(queued_contains(wire, "\"snippetSupport\":false"));
-    assert(svc::show_progress && !svc::show_messages && !svc::include_declarations);
+    assert(svc::preferences.progress && !svc::preferences.messages && !svc::preferences.declarations);
     var nodes: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse("[{\"position\":{\"line\":0,\"character\":1},\"label\":[{\"value\":\"a\"},{\"value\":\"💡b\"}],\"paddingLeft\":true,\"paddingRight\":true}]", nodes, decoded);
     assert(err.len == 0);
     svc::update_buffer("", "x́", "text", "/", true);
     lsp::remove_hints(svc::hints, 1);
-    lsp::append_inlay_hints(svc::document(), root, 1, svc::hints, svc::inlay_limit);
+    lsp::append_inlay_hints(svc::document(), root, 1, svc::hints, svc::preferences.inlay_limit);
     assert(svc::hints.labels == " a💡… " && svc::hints.items[0].pos == 0);
     lsp::remove_hints(svc::hints, 1);
     lsp::append_inlay_hints(svc::document(), root, 1, svc::hints, 2);
@@ -4213,17 +4270,17 @@ fn test_word_context() {
         hx::apply_text(text, t);
         hx::apply_text(hx::live, t);
         svc::begin_transaction(false);
-        if svc::current_changes.len > 0 {
+        if svc::exact_changes().len > 0 {
             var old: u8[>..] = [];
             var fresh: u8[>..] = [];
             var edits: diff::Change[>..] = [];
             svc::edit_context(old, fresh, edits);
             word_index::update(old, fresh, edits);
         }
-        svc::refresh_snapshot(hx::live_text(), svc::current_changes, 0, true);
+        svc::refresh_snapshot(hx::live_text(), svc::exact_changes(), 0, true);
         if round % 10 == 9 {
             word_index::adjust(text, -1);
-            assert(word_index::distinct == 0);
+            assert(word_index::words.distinct == 0);
             word_index::adjust(text, 1);
         }
     }
@@ -4242,7 +4299,7 @@ fn test_word_index() {
     word_index::matches("al") { word => out.append(word); };
     assert(out == "alpha");
     word_index::adjust(after, -1);
-    assert(word_index::distinct == 0);
+    assert(word_index::words.distinct == 0);
     // Alternating holes require a repack when longer words replace them.
     var word: u8[>..] = [];
     for i in 40 {
@@ -4260,7 +4317,7 @@ fn test_word_index() {
         format(word, "other", i + 100);
         word_index::adjust_word(word, 1, 256);
     }
-    assert(word_index::distinct == 36 && word_index::labels.len == 248);
+    assert(word_index::words.distinct == 36 && word_index::words.labels.len == 248);
     for i in 40 {
         word.clear();
         format(word, "old", i + 100);
@@ -4273,12 +4330,12 @@ fn test_word_index() {
         assert(word_index::count(word) == 1);
         word_index::adjust_word(word, -1, 256);
     }
-    assert(word_index::distinct == 0 && word_index::labels.len == 0);
+    assert(word_index::words.distinct == 0 && word_index::words.labels.len == 0);
 }
 
 fn test_scratch_words() {
     svc::set_enabled(false);
-    svc::set_completion(true,false,7,true);
+    svc::set_completion(true, false, 7, true);
     svc::sync("", "\n", "markdown", "/", "", -1, 21);
     let first = svc::active_scratch;
     assert(first >= 0 && svc::foreground == -1 && svc::word_threshold() == 4);
@@ -4287,30 +4344,30 @@ fn test_scratch_words() {
     svc::sync("", "shar", "text", "/", "", -1, 22);
     let second = svc::active_scratch;
     assert(first != second && svc::word_threshold() == 7);
-    svc::complete(null,4);
+    svc::complete(null, 4);
     assert(svc::result.menu.len == 0 && word_index::count("sharedFirst") == 0);
     // Saving a scratch under a real name retains the delayed change
     // and all previous word counts, even when it is hidden.
-    svc::sync_hidden("/saved.name","sharedFirst\n","text","/","",false,false,21);
+    svc::sync_hidden("/saved.name", "sharedFirst\n", "text", "/", "", false, false, 21);
     assert(svc::scratch_index(21) == -1 && svc::document_index("/saved.name") == first);
     assert(word_index::count("sharedFirst") == 0);
-    svc::expire_words(word_delay::deadline);
+    svc::expire_words(word_delay::waiting.deadline);
     assert(word_index::count("sharedFirst") == 1);
-    svc::complete(null,4);
+    svc::complete(null, 4);
     assert(svc::result.menu == "sharedFirst\tword");
     svc::clear_result();
     svc::closed("/saved.name");
     assert(word_index::count("sharedFirst") == 0);
 
-    svc::sync_hidden("","sharedNext\n","text","/","",false,false,23);
-    svc::complete(null,4);
+    svc::sync_hidden("", "sharedNext\n", "text", "/", "", false, false, 23);
+    svc::complete(null, 4);
     assert(svc::result.menu == "sharedNext\tword");
     svc::clear_result();
     svc::sync("", "sharedNext\n", "text", "/", "", -1, 23);
     svc::sync("", "sharedLast\n", "text", "/", "", -1, 23);
     assert(word_index::count("sharedNext") == 1 && word_index::count("sharedLast") == 0);
     svc::prune_scratches() { id => id == 22 };
-    assert(svc::scratch_owner() == -1 && word_delay::deadline < 0);
+    assert(svc::scratch_owner() == -1 && word_delay::waiting.deadline < 0);
     assert(word_index::count("sharedNext") == 0 && word_index::count("sharedLast") == 0);
     svc::sync("", "shar", "text", "/", "", -1, 22);
     assert(svc::active_scratch == second && word_index::count("shar") == 1);
@@ -4319,7 +4376,7 @@ fn test_scratch_words() {
     svc::stop();
     svc::set_enabled(true);
     svc::set_completion(true);
-    assert(word_index::distinct == 0);
+    assert(word_index::words.distinct == 0);
 }
 
 fn test_document_words() {
@@ -4349,13 +4406,13 @@ fn test_document_words() {
     assert(svc::result.menu.len == 0 && word_index::count("sharedsecond") == 0);
     svc::stop();
     svc::set_enabled(true);
-    assert(word_index::distinct == 0);
+    assert(word_index::words.distinct == 0);
     var config = toml::Tree {};
-    service_source(config,"[[language]]\nname='custom'\npath-completion=false\n[language.word-completion]\nenable=true\ntrigger-length=6\n");
+    service_source(config, "[[language]]\nname='custom'\npath-completion=false\n[language.word-completion]\nenable=true\ntrigger-length=6\n");
     let w, p, k = svc::completion_options(config, "custom");
     assert(w == 1 && p == 0 && k == 6);
     var word_settings = toml::Tree {};
-    service_source(word_settings,"[[language]]\nname='custom'\npath-completion=true\nword-completion={enable=false,trigger-length=3}");
+    service_source(word_settings, "[[language]]\nname='custom'\npath-completion=true\nword-completion={enable=false,trigger-length=3}");
     let a, b, c = svc::completion_options(word_settings, "custom");
     assert(a == 0 && b == 1 && c == 3);
 }
@@ -4371,7 +4428,6 @@ fn test_spawned_adapter(root: const u8[:], program: const u8[:]) {
     config.arguments.append("slow");
     config.tcp = true;
     config.port_arg.append("--listen 127.0.0.1:{}  --twice={}:{}  ");
-    config.request.append("launch");
     config.params.append("{}");
     assert(dap::connect(config, root));
     assert(dap::session().stage == dap::Stage.Connecting);
@@ -4671,7 +4727,7 @@ fn test_save_options() {
     assert(kinds == "source.organizeImports\xff");
     kinds.clear();
     var no_actions = toml::Tree {};
-    service_source(no_actions,"[[language]]\nname='go'\ncode-actions-on-save=[]");
+    service_source(no_actions, "[[language]]\nname='go'\ncode-actions-on-save=[]");
     svc::configured_save_actions(no_actions, "go", kinds);
     assert(kinds.len == 0);
     assert(svc::action_matches("source.fixAll.test", "source.fixAll"));
@@ -4694,7 +4750,7 @@ fn test_apply_results() {
     c.wire.handle = 100;
     c.client.id = 101;
     c.client.initialized = true;
-    svc_pool::set(c.client.capabilities, "{\"executeCommandProvider\":{\"commands\":[]}}");
+    c.client.offers = lsp::offer_bit(lsp::Method.ExecuteCommand);
     for ok in [false, true] {
         let start = c.wire.packets.len;
         svc::language_request(c, json::member(root, "id"), "workspace/applyEdit", root);
@@ -4897,7 +4953,7 @@ fn test_resolution_debounce() {
     svc::clear_result();
     svc::set_completion(false, false);
     svc::update_buffer("", "pr", "text", "/", true);
-    svc::selections([hx::point(2)],0,false,1);
+    svc::selections([hx::point(2)], 0, false, 1);
     while svc::connections.len < 2 { let _ = svc::allocate_connection(); }
     for i in 2 {
         let c = svc::connections[i];
@@ -4910,7 +4966,7 @@ fn test_resolution_debounce() {
     var decoded: u8[>..] = [];
     let list, err = json::parse("[[{\"label\":\"pr0\"}],[{\"label\":\"pr1\"}]]", nodes, decoded);
     assert(err.len == 0);
-    svc::completions([svc::Response {711,rpc::nth(list,0)}, svc::Response {712,rpc::nth(list,1)}], 2, false);
+    svc::completions([svc::Response {711, rpc::nth(list, 0)}, svc::Response {712, rpc::nth(list, 1)}], 2, false);
     svc::clear_result();
     var docs: u8[>..] = [];
     assert(!svc::completion_documentation(0, docs));
@@ -4945,48 +5001,48 @@ fn test_resolved_completion() {
     test_resolution_debounce();
     svc::clear_result();
     svc::update_buffer("", "pr", "text", "/", true);
-    svc::selections([hx::point(2)],0,false,1);
+    svc::selections([hx::point(2)], 0, false, 1);
     var peer = svc::Process {};
-    let c = svc::Connection { peer.client,peer.wire,peer.files };
+    let c = svc::Connection { peer.client, peer.wire, peer.files };
     c.client.id = 31;
     var nodes: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
-    let root,err = json::parse("[{\"label\":\"pr_longest\",\"kind\":4,\"preselect\":true},{\"label\":\"pr2\",\"kind\":16}]",nodes,decoded);
+    let root, err = json::parse("[{\"label\":\"pr_longest\",\"kind\":4,\"preselect\":true},{\"label\":\"pr2\",\"kind\":16}]", nodes, decoded);
     assert(err.len == 0);
-    svc::complete(root,2,false,31);
-    assert(tui::completion_columns() == [10,11]);
+    svc::complete(root, 2, false, 31);
+    assert(tui::completion_columns() == [10, 11]);
     svc::select_completion(0);
     svc::clear_result();
     var resolved: json::WireNode[>..] = [];
     var bytes: u8[>..] = [];
-    let reply,problem = json::parse("{\"label\":\"pr1\",\"kind\":16,\"documentation\":\"Color #123abc\",\"tags\":[1]}",resolved,bytes);
+    let reply, problem = json::parse("{\"label\":\"pr1\",\"kind\":16,\"documentation\":\"Color #123abc\",\"tags\":[1]}", resolved, bytes);
     assert(problem.len == 0);
     svc::menu.items[0].pending = 9;
-    var request = rpc::Request { id: 8, version: svc::menu.version, context: 1, .. };
-    svc::resolved_preview(c,request,reply);
+    var request = rpc::Request { id: 8, purpose: rpc::Purpose.Automatic, version: svc::menu.version, .. };
+    svc::resolved_preview(c, request, reply);
     assert(svc::result.menu.len == 0 && !svc::menu.items[0].resolved);
     request.id = 9;
-    svc::resolved_preview(c,request,reply);
+    svc::resolved_preview(c, request, reply);
     assert(svc::result.menu == "pr1\tcolor" && svc::result.completion_row == 0);
-    assert(svc::completion_styles() == [0x1123abc,-1]);
-    assert(tui::completion_columns() == [3,7]);
+    assert(svc::completion_styles() == [0x1123abc, -1]);
+    assert(tui::completion_columns() == [3, 7]);
     var preview: u8[>..] = [];
-    let _ = svc::completion_preview(0,preview);
+    let _ = svc::completion_preview(0, preview);
     assert(preview == "pr_longest");
     assert(find(svc::completion_payload(svc::menu.items[0]), "pr1") >= 0);
     preview.clear();
     svc::select_completion(0);
-    let _ = svc::completion_preview(0,preview);
+    let _ = svc::completion_preview(0, preview);
     assert(preview == "pr1");
     svc::clear_result();
     svc::filter_word(2);
-    svc::render_completions(2,true);
+    svc::render_completions(2, true);
     // The resolved response removed preselect. Tied scores now follow
     // the initial sort keys ("pr2", "pr_longest"), even after renaming.
     assert(svc::result.menu == "pr2\tcolor\npr1\tcolor" && svc::result.completion_row == -1);
     assert(svc::menu.items[1].resolved && svc::completion_styles()[1] == 0x1123abc);
     var docs: u8[>..] = [];
-    assert(svc::completion_documentation(1,docs) && docs == "Color #123abc");
+    assert(svc::completion_documentation(1, docs) && docs == "Color #123abc");
     svc::clear_result();
     svc::dismiss();
 }
@@ -5064,19 +5120,19 @@ fn test_completion_widths() {
     var decoded: u8[>..] = [];
     let root, err = json::parse("[{\"label\":\"pr1\",\"kind\":16,\"documentation\":\"#112233\"}]", nodes, decoded);
     assert(err.len == 0);
-    svc::cache_completions([svc::Response { 1,root }], 2);
-    svc::have_word_options = true;
-    svc::partial_words = false;
-    svc::word_options.clear();
-    svc::word_options.append("pr候選列表\x00");
+    svc::cache_completions([svc::Response { 1, root }], 2);
+    svc::word_list.ready = true;
+    svc::word_list.partial = false;
+    svc::word_list.options.clear();
+    svc::word_list.options.append("pr候選列表\x00");
     svc::filter_word(2);
     svc::render_completions(2, false);
-    assert(svc::menu.items.len == 2 && tui::completion_columns() == [10,7]);
-    svc::word_options.clear();
+    assert(svc::menu.items.len == 2 && tui::completion_columns() == [10, 7]);
+    svc::word_list.options.clear();
     svc::filter_word(2);
     svc::render_completions(2, false);
-    assert(svc::menu.items.len == 1 && tui::completion_columns() == [3,7]);
-    svc::have_word_options = false;
+    assert(svc::menu.items.len == 1 && tui::completion_columns() == [3, 7]);
+    svc::word_list.ready = false;
     svc::set_completion(false, false);
     svc::clear_result();
     svc::dismiss();
@@ -5095,10 +5151,10 @@ fn test_completion_pages() {
     for i in 4096 {
         let id = 14095 - i;
         let key = if id == 12000 { "\"preselect\":true," } else { "" };
-        format(source,",{",key,"\"sortText\":\"",id,"\",\"filterText\":\"pr",id,"\",");
+        format(source, ",{", key, "\"sortText\":\"", id, "\",\"filterText\":\"pr", id, "\",");
         if id == 14094 { source.append("\"label\":\"a\\tb\\nc\",\"tags\":[1],"); }
-        else { format(source,"\"label\":\"pr",id,"\","); }
-        format(source,"\"kind\":2,\"documentation\":\"help ",id,"\"}");
+        else { format(source, "\"label\":\"pr", id, "\","); }
+        format(source, "\"kind\":2,\"documentation\":\"help ", id, "\"}");
     }
     source.push(']');
     let root, err = json::parse(source, nodes, decoded);
@@ -5106,17 +5162,17 @@ fn test_completion_pages() {
     svc::complete(root, 2, false, 31);
     assert(svc::menu.paged && svc::menu_ready() && svc::busy() && svc::menu_count() == 4096);
     assert(svc::menu.items.len == 0 && svc::menu.styles.len == 0 && svc::result.menu.len == 0);
-    assert(tui::completion_columns() == [13,10]);
+    assert(tui::completion_columns() == [13, 10]);
     svc::clear_result();
     assert(!svc::menu_ready() && !svc::busy() && svc::filter_active());
     var page: u8[>..] = [];
     var styles: i64[>..] = [];
     svc::completion_page(0, 2, page, styles);
-    assert(page == "pr12000\tmethod\npr10000\tmethod" && styles == [-1,-1]);
+    assert(page == "pr12000\tmethod\npr10000\tmethod" && styles == [-1, -1]);
     page.clear();
     styles.clear();
     svc::completion_page(4094, 4096, page, styles);
-    assert(page == "abc\tmethod\npr14095\tmethod" && styles == [-2,-1]);
+    assert(page == "abc\tmethod\npr14095\tmethod" && styles == [-2, -1]);
     var docs: u8[>..] = [];
     assert(svc::completion_documentation(2048, docs) && docs == "help 12048");
     // Filtering below the threshold publishes the whole list again.
@@ -5127,9 +5183,9 @@ fn test_completion_pages() {
     svc::update_buffer("", "pr", "text", "/", false);
     svc::selections([hx::point(2)], 0, false, 1);
     svc::set_completion(true, false);
-    svc::have_word_options = true;
-    svc::partial_words = false;
-    svc::word_options.append("prlocal\x00");
+    svc::word_list.ready = true;
+    svc::word_list.partial = false;
+    svc::word_list.options.append("prlocal\x00");
     svc::filter_word(2);
     svc::render_completions(2, false);
     assert(svc::menu.paged && svc::menu_count() == 4097 && svc::menu.items.len == 1);
@@ -5140,22 +5196,22 @@ fn test_completion_pages() {
     svc::clear_result();
     svc::select_completion(4095);
     var peer = svc::Process {};
-    let c = svc::Connection { peer.client,peer.wire,peer.files };
+    let c = svc::Connection { peer.client, peer.wire, peer.files };
     c.client.id = 31;
     var resolved: json::WireNode[>..] = [];
     var bytes: u8[>..] = [];
-    let reply, problem = json::parse("{\"label\":\"prfinal\",\"kind\":16,\"documentation\":\"Color #123abc\"}",resolved,bytes);
+    let reply, problem = json::parse("{\"label\":\"prfinal\",\"kind\":16,\"documentation\":\"Color #123abc\"}", resolved, bytes);
     assert(problem.len == 0);
     svc::set_pending(4095, 11);
     assert(svc::menu_item(4095).pending == 11 && svc::menu_item(0).pending == 0);
-    let request = rpc::Request { id: 11, version: svc::menu.version, context: 4096, .. };
+    let request = rpc::Request { id: 11, purpose: rpc::Purpose.Automatic, subject: 4095, version: svc::menu.version, .. };
     svc::resolved_preview(c, request, reply);
     assert(!svc::menu_ready() && svc::result.completion_row == -1);
     assert(svc::menu_item(4095).resolved && svc::menu_item(4095).pending == 0);
     page.clear();
     styles.clear();
     svc::completion_page(4095, 4097, page, styles);
-    assert(page == "prfinal\tcolor\nprlocal\tword" && styles == [0x123abc,-1]);
+    assert(page == "prfinal\tcolor\nprlocal\tword" && styles == [0x123abc, -1]);
     var preview: u8[>..] = [];
     let _ = svc::completion_preview(4095, preview);
     assert(preview == "pr14095");
@@ -5181,24 +5237,24 @@ fn test_large_completion_menu() {
     source.append("[{\"label\":\"hidden界label\",\"kind\":25},");
     for i in 2500 {
         if i > 0 { source.push(','); }
-        format(source,"{\"label\":\"pr",10000+i,"\",\"kind\":2,\"documentation\":\"help ",i,"\"}");
+        format(source, "{\"label\":\"pr", 10000+i, "\",\"kind\":2,\"documentation\":\"help ", i, "\"}");
     }
     source.push(']');
-    let root, err = json::parse(source,nodes,decoded);
+    let root, err = json::parse(source, nodes, decoded);
     assert(err.len == 0);
-    svc::complete(root,2);
+    svc::complete(root, 2);
     assert(svc::menu.items.len == 2500 && svc::menu.data.len == 0);
     assert(svc::completion_styles().len == 2500);
-    assert(tui::completion_columns() == [13,10]);
+    assert(tui::completion_columns() == [13, 10]);
     var docs: u8[>..] = [];
-    assert(svc::completion_documentation(2499,docs) && docs == "help 2499");
+    assert(svc::completion_documentation(2499, docs) && docs == "help 2499");
     var preview: u8[>..] = [];
-    let first,last = svc::completion_preview(2499,preview);
+    let first, last = svc::completion_preview(2499, preview);
     assert(first == 0 && last == 2 && preview == "pr12499");
     let old = svc::menu.revision;
     svc::filter_word(2);
-    svc::render_completions(2,true);
-    assert(svc::menu.revision > old && tui::completion_columns() == [13,10]);
+    svc::render_completions(2, true);
+    assert(svc::menu.revision > old && tui::completion_columns() == [13, 10]);
     assert(svc::menu.items.len == 2500 && svc::menu.data.len == 0);
     // A long prefix narrows to a few options in a large response. Compare
     // retained indices with a fresh scan using the same incremental divisor.
@@ -5251,11 +5307,11 @@ fn test_path_worker(directory: const u8[:]) {
     svc::selections([hx::point(at)], 0, false, 1);
     svc::focus(at, at, at);
     svc::complete(null, at);
-    let child = path_work::pid;
-    assert(child > 0 && svc::awaiting_local_completion() && svc::path_count == 0);
-    svc::have_word_options = true;
-    svc::partial_words = false;
-    for i in 4096 { format(svc::word_options, "bluWord", 10000+i, "\x00"); }
+    let child = path_work::worker.pid;
+    assert(child > 0 && svc::awaiting_local_completion() && svc::listing.count == 0);
+    svc::word_list.ready = true;
+    svc::word_list.partial = false;
+    for i in 4096 { format(svc::word_list.options, "bluWord", 10000+i, "\x00"); }
     svc::filter_word(at);
     svc::render_completions(at, false);
     assert(svc::menu.paged && svc::menu_count() == 4096);
@@ -5264,16 +5320,16 @@ fn test_path_worker(directory: const u8[:]) {
     let original = svc::menu.revision;
     var partial = false;
     while path_work::active() && rpc::now() < deadline {
-        assert(unix::hx_poll(path_work::socket,-1,1,1000) >= 0);
+        assert(unix::hx_poll(path_work::worker.socket, -1, 1, 1000) >= 0);
         svc::poll_local_completions();
         if path_work::active() {
-            if svc::path_options.len > 0 { partial = true; }
-            assert(svc::menu.revision == original && svc::path_count == 0);
+            if svc::listing.options.len > 0 { partial = true; }
+            assert(svc::menu.revision == original && svc::listing.count == 0);
             let first = svc::menu_item(0);
             assert(first.row == 1 && svc::completion_payload(first) == "bluWord10000");
         }
     }
-    assert(partial && unix::hx_wait(child, 0) == -10 && svc::path_count == 4354);
+    assert(partial && unix::hx_wait(child, 0) == -10 && svc::listing.count == 4354);
     assert(svc::result.refresh_menu && svc::menu_count() == 4354+4096);
     var paths = 0;
     var words = 0;
@@ -5295,17 +5351,17 @@ fn test_path_worker(directory: const u8[:]) {
     svc::clear_result();
     svc::set_completion(false, true, 7, true);
     svc::complete(null, at);
-    let canceled = path_work::pid;
-    assert(canceled > 0 && unix::hx_poll(path_work::socket,-1,1,5000) > 0);
+    let canceled = path_work::worker.pid;
+    assert(canceled > 0 && unix::hx_poll(path_work::worker.socket, -1, 1, 5000) > 0);
     svc::poll_local_completions();
-    assert(svc::path_options.len > 0 && svc::path_count == 0);
+    assert(svc::listing.options.len > 0 && svc::listing.count == 0);
     svc::cancel_completion();
     assert(!path_work::active() && !svc::menu_ready());
     svc::complete(null, at);
-    let failed = path_work::pid;
-    assert(failed > 0 && unix::hx_stop(failed,1) == 0);
+    let failed = path_work::worker.pid;
+    assert(failed > 0 && unix::hx_stop(failed, 1) == 0);
     while path_work::active() && rpc::now() < deadline { svc::poll_local_completions(); sleep_ms(1); }
-    assert(!path_work::active() && svc::path_count == 0 && !svc::menu_ready());
+    assert(!path_work::active() && svc::listing.count == 0 && !svc::menu_ready());
     // A held language server and the directory run concurrently. Once
     // the path response arrives, its grace period starts exactly once.
     let index = svc::allocate_connection();
@@ -5315,15 +5371,15 @@ fn test_path_worker(directory: const u8[:]) {
     c.client.initialized = true;
     let group = 22;
     let meta = rpc::Request { version: svc::buffer.version, cursor: at, generation: group, .. };
-    let request = rpc::request(c.wire, lsp_request::Completion, "{}", meta);
+    let request = rpc::request(c.wire, lsp::Method.Completion, "{}", meta);
     assert(request > 0);
-    svc::start_completion_group(group, at, false, false, true);
+    svc::start_completion_group(group, at, rpc::Purpose.Command, false, true);
     assert(path_work::active() && svc::holding_paths() && svc::completion_window.local_due == -1);
     while path_work::active() && rpc::now() < deadline {
-        assert(unix::hx_poll(path_work::socket,-1,1,1000) >= 0);
+        assert(unix::hx_poll(path_work::worker.socket, -1, 1, 1000) >= 0);
         svc::resume_group();
     }
-    assert(svc::holding_paths() && svc::path_count == 4354 && !svc::menu_ready());
+    assert(svc::holding_paths() && svc::listing.count == 4354 && !svc::menu_ready());
     assert(svc::completion_window.local_due > 0);
     svc::completion_window.local_due = 0;
     svc::resume_group();
@@ -5334,10 +5390,10 @@ fn test_path_worker(directory: const u8[:]) {
     rpc::disconnect(c.wire);
     lsp::reset(c.client);
     svc::complete(null, at);
-    let last = path_work::pid;
+    let last = path_work::worker.pid;
     assert(last > 0);
     svc::stop();
-    assert(!path_work::active() && path_work::exited.len == 0);
+    assert(!path_work::active() && path_work::worker.exited.len == 0);
     for pid in [canceled, failed, last] { assert(unix::hx_wait(pid, 0) == -10); }
 }
 
@@ -5351,7 +5407,7 @@ fn test_path_scores() {
     svc::update_buffer("", "./", "text", "/tmp", true);
     svc::cache_paths(0, false, false);
     var file: u8[>..] = [];
-    assert(svc::path_at_cursor(2, svc::path_source, file) == 2);
+    assert(svc::path_at_cursor(2, svc::listing.source, file) == 2);
     for i in 4321 {
         file.clear();
         let stem = if i % 53 == 0 { "Blueberry" }
@@ -5364,14 +5420,14 @@ fn test_path_scores() {
     for label in ["βlu", "Blüe", "b\tlu", "b\nlue", "蓝色", "b́lue", "B_lu", "B2"] {
         svc::add_path(label, 0x8000);
     }
-    svc::path_count = svc::path_options.len;
+    svc::listing.count = svc::listing.options.len;
     var expected: svc::Ranked[>..] = [];
     var matcher = fuzzy::Matcher {};
     var text: u8[>..] = [];
     var display: u8[>..] = [];
     for query in ["", "b", "bl", "blu", "blue", "blue", "blu", "bl", "b", "b2",
                   "b", "b_", "b_l", "B", "Bl", "Blü", "β", "βl", "蓝", "blue", "q", "q", "b"] {
-        let incremental = query.len > svc::filter_text.len && starts_with(query,svc::filter_text);
+        let incremental = query.len > svc::filter.text.len && starts_with(query, svc::filter.text);
         text.clear();
         format(text, "./", query);
         svc::update_buffer("", text, "text", "/tmp", false);
@@ -5383,30 +5439,30 @@ fn test_path_scores() {
         var widths: i64[2] = [0;2];
         var offset = 0;
         expected.clear();
-        for option, i in svc::path_options {
-            let label = svc::path_names[offset..option.end];
+        for option, i in svc::listing.options {
+            let label = svc::listing.names[offset..option.end];
             offset = option.end;
             display.clear();
-            svc::write_label(display,label);
-            widths[0] = max(widths[0],tui::text_width(display,0,4,120));
-            widths[1] = max(widths[1],svc::path_kind(option.mode).len);
-            let raw = fuzzy::score(matcher,label);
+            svc::write_label(display, label);
+            widths[0] = max(widths[0], tui::text_width(display, 0, 4, 120));
+            widths[1] = max(widths[1], svc::path_kind(option.mode).len);
+            let raw = fuzzy::score(matcher, label);
             if raw < 0 { continue; }
             let score = raw / divisor;
             expected.push(svc::Ranked { score, score <= cutoff, false, 1, i as u32, .. });
         }
-        sort(expected) { a,b => svc::better_completion(a,b) };
+        sort(expected) { a, b => svc::better_completion(a, b) };
         assert(svc::menu_count() == expected.len && svc::local_columns == widths);
         for entry, i in expected {
             let item = svc::menu_item(i);
             assert(item.row == 2 && item.start == 2 && item.end == text.len);
-            assert(item.b == svc::path_options[entry.order].end);
+            assert(item.b == svc::listing.options[entry.order].end);
         }
     }
     assert(svc::path_hits.len > 0 && svc::path_filters.len > 0);
-    svc::cache_paths(0,false,false);
+    svc::cache_paths(0, false, false);
     assert(svc::path_hits.len == 0 && svc::path_filters.len == 0);
-    svc::set_completion(false,false);
+    svc::set_completion(false, false);
     svc::dismiss();
     svc::clear_result();
 }
@@ -5424,8 +5480,8 @@ fn test_path_edits() {
     let item = svc::Item { kind: svc::ItemKind.Completion, start: 6, end: 8, row: 2, col: 0x81a0, index: 8, .. };
     svc::begin_menu(pick::Table.Menu, svc::buffer.version, true);
     svc::add_item("foo", item, "foo");
-    svc::path_directory.clear();
-    svc::path_directory.append("/work");
+    svc::listing.directory.clear();
+    svc::listing.directory.append("/work");
     var info: u8[>..] = [];
     assert(svc::completion_documentation(0, info));
     assert(info == "type: \x60file\x60\npermissions: \x60[rw-r-----]\x60\nfull path: \x60/work/foo\x60");
@@ -5478,9 +5534,9 @@ fn test_completion_shifts() {
         }
     }
     verify(false);
-    svc::filter_version = svc::buffer.version;
+    svc::filter.version = svc::buffer.version;
     svc::menu.version = svc::buffer.version;
-    svc::filter_text.append("pr");
+    svc::filter.text.append("pr");
     svc::update_buffer("", after, "text", "/", false);
     svc::selections([hx::point(8), hx::point(17), hx::point(after.len)], 1, false, 1);
     // Failing at the last cursor must leave earlier positions intact.
@@ -5572,9 +5628,9 @@ fn test_signed_threads() {
     dap::wire().seq = 0;
     dap::dispatch("{\"type\":\"event\",\"event\":\"stopped\",\"body\":{\"reason\":\"pause\"}}");
     assert(!dap::session().has_thread && dap::wire().pending.len == 0);
-    dap::begin_stop(-1,true,"breakpoint");
+    dap::begin_stop(-1, true, "breakpoint");
     assert(dap::selected_thread(-1) && dap::wire().pending.len == 2);
-    assert(queued_contains(dap::wire(),"\"threadId\":-1"));
+    assert(queued_contains(dap::wire(), "\"threadId\":-1"));
     dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":1,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":11,\"name\":\"minus\",\"line\":1,\"column\":1}]}}");
     dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":2,\"success\":true,\"body\":{\"threads\":[[-1,\"minus\"],[7,\"other\"]]}}");
     assert(dap::thread_state(7) == "breakpoint" && dap::thread_state(-1) == "breakpoint");
@@ -5592,19 +5648,19 @@ fn test_signed_threads() {
     // A long shared reason must cost one copy, including when a second
     // adapter reports a stop for a thread with the same signed ID.
     var reason: u8[>..] = [];
-    reason.resize(32768,'a');
+    reason.resize(32768, 'a');
     reason.append("🦀");
-    dap::begin_stop(-1,true,reason);
+    dap::begin_stop(-1, true, reason);
     let at = dap::session().stop_reason;
-    for i in 16384 { dap::remember_thread(i-8192,at); }
+    for i in 16384 { dap::remember_thread(i-8192, at); }
     assert(dap::session().thread_states.len == 16384 && dap::reason_pool.items[at].refs == 16385);
-    for i in 8192 { dap::remember_thread(i*2-8192,dap::RUNNING); }
+    for i in 8192 { dap::remember_thread(i*2-8192, dap::RUNNING); }
     assert(dap::reason_pool.items[at].refs == 8193);
     assert(dap::thread_state(-1) == reason && dap::thread_state(0) == "running");
     let parent = dap::current_adapter;
     dap::bind_adapter(dap::reserve_adapter());
     assert(dap::thread_state(-1) == "unknown");
-    dap::begin_stop(-1,false,"entry");
+    dap::begin_stop(-1, false, "entry");
     assert(dap::thread_state(-1) == "entry");
     dap::reset();
     dap::bind_adapter(parent);
@@ -5641,9 +5697,9 @@ fn test_thread_cache() {
     assert(dap::wire().pending.len == 1);
     dap::dispatch("{\"type\":\"event\",\"event\":\"thread\",\"body\":{\"threadId\":6,\"reason\":\"exited\"}}");
     assert(!dap::stopped() && dap::wire().pending.len == 0 && dap::session().stacks.len == 0);
-    dap::step(dap_types::Pause);
+    dap::request_threads(rpc::Purpose.Pause);
     dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":5,\"success\":true,\"body\":{\"threads\":[{\"id\":10,\"name\":\"main\"}]}}");
-    assert(dap::wire().pending.len == 1 && rpc::pending(dap::wire())[0].method == "pause");
+    assert(dap::wire().pending.len == 1 && rpc::pending(dap::wire())[0].command == dap_types::Command.Pause);
     dap::wire().handle = 0;
     dap::session().stage = dap::Stage.Initializing;
     dap::terminate();
@@ -5712,12 +5768,12 @@ fn test_tag_worker() {
     assert(svc::scan.data[beta.a..beta.b] == "Beta");
     svc::stop_tags();
     svc::reap_tags(true);
-    assert(svc::retiring_scans.len == 0 && unix::hx_wait(pid, 0) == -10);
+    assert(svc::tag_search.retiring.len == 0 && unix::hx_wait(pid, 0) == -10);
     svc::clear_result();
 }
 
-fn receive_symbols(root: json::WireNode?, context: i64) {
-    let meta = rpc::Request { method: lsp_request::WorkspaceSymbolRequest, context: context, .. };
+fn receive_symbols(root: json::WireNode?, generation: i64) {
+    let meta = rpc::Request { method: lsp::Method.WorkspaceSymbol, purpose: rpc::Purpose.Query, subject: generation, .. };
     svc::receive_rows(svc::connections[0], meta, root);
 }
 
@@ -5727,17 +5783,17 @@ fn test_dynamic_symbols() {
     svc::sync("/work/main.rs", "one\ntwo\n", "rust", "/work");
     svc::start_workspace_symbols();
     assert(svc::result.dynamic_symbols && svc::result.empty_menu && !svc::result.refresh_menu);
-    let stale = svc::symbol_generation;
+    let stale = svc::symbol_search.generation;
     svc::clear_result();
     svc::workspace_query("two");
-    assert(svc::symbol_generation != stale && svc::symbol_due.deadline > 0);
+    assert(svc::symbol_search.generation != stale && svc::symbol_search.due.deadline > 0);
     var nodes: json::WireNode[>..] = [];
     var decoded: u8[>..] = [];
     let root, err = json::parse("[{\"name\":\"two\",\"kind\":12,\"location\":{\"uri\":\"file:///work/main.rs\",\"range\":{\"start\":{\"line\":1,\"character\":0},\"end\":{\"line\":1,\"character\":3}}}},{\"name\":\"second\",\"kind\":16,\"location\":{\"uri\":\"file:///work/second.rs\",\"range\":{\"start\":{\"line\":2,\"character\":1},\"end\":{\"line\":4,\"character\":0}}}}]", nodes, decoded);
     assert(err.len == 0);
     receive_symbols(root, stale);
     assert(!svc::busy());
-    receive_symbols(root, svc::symbol_generation);
+    receive_symbols(root, svc::symbol_search.generation);
     assert(svc::result.dynamic_symbols && svc::result.preview && svc::result.refresh_menu);
     svc::clear_result();
     var path: u8[>..] = [];
@@ -5749,7 +5805,7 @@ fn test_dynamic_symbols() {
     svc::accept(0);
     assert(svc::result.selections[0] == hx::range(7, 4));
     svc::clear_result();
-    receive_symbols(root, svc::symbol_generation);
+    receive_symbols(root, svc::symbol_search.generation);
     assert(!svc::busy() && svc::menu.items.len == 0);
     svc::closed("/work/main.rs");
     svc::set_enabled(true);
@@ -5868,11 +5924,11 @@ fn test_persistent_diagnostics() {
     assert(svc::diagnostic_options(default_services, "haxe", config) == 4 && config == "haxe\xff");
     config.clear();
     var user = toml::Tree {};
-    service_source(user,"[[language]]\nname='rust'\ndiagnostic-severity='warning'\npersistent-diagnostic-sources=['check']\n");
+    service_source(user, "[[language]]\nname='rust'\ndiagnostic-severity='warning'\npersistent-diagnostic-sources=['check']\n");
     assert(svc::diagnostic_options(user, "rust", config) == 2 && config == "check\xff");
     config.clear();
     var no_sources = toml::Tree {};
-    service_source(no_sources,"[[language]]\nname='rust'\npersistent-diagnostic-sources=[]\n");
+    service_source(no_sources, "[[language]]\nname='rust'\npersistent-diagnostic-sources=[]\n");
     assert(svc::diagnostic_options(no_sources, "rust", config) == 4);
     assert(config.len == 0);
 
@@ -5982,10 +6038,10 @@ fn test_dap_locations() {
     dap::begin_stop(9);
     dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":1,\"success\":true,\"body\":{\"stackFrames\":[{\"id\":18446744073709551615,\"name\":\"frame\",\"line\":1,\"column\":1}]}}");
     dap::request_variables();
-    assert(queued_contains(dap::wire(),"\"frameId\":18446744073709551615"));
+    assert(queued_contains(dap::wire(), "\"frameId\":18446744073709551615"));
     let first = dap::wire().packets.len;
     dap::evaluate("count");
-    assert(queued_contains(dap::wire(),"\"frameId\":18446744073709551615",first));
+    assert(queued_contains(dap::wire(), "\"frameId\":18446744073709551615", first));
     dap::wire().handle = 0;
     dap::reset();
 }
@@ -6023,7 +6079,7 @@ fn test_dap_restarts() {
     dap::wire().seq = 0;
     dap::session().stage = dap::Stage.Launching;
     dap::session().can_restart = true;
-    svc_pool::add(dap::session().request, "attach");
+    dap::session().request = dap_types::Command.Attach;
     svc_pool::add(dap::session().params, "{\"pid\":7}");
     dap::configure_breakpoints();
     assert(dap::session().stage == dap::Stage.Running && dap::wire().pending.len == 0);
@@ -6033,7 +6089,7 @@ fn test_dap_restarts() {
     assert(dap::source_sync(source).pending);
     dap::restart();
     assert(!dap::source_sync(source).pending);
-    assert(dap::wire().pending.len == 1 && rpc::pending(dap::wire())[0].method == "restart");
+    assert(dap::wire().pending.len == 1 && rpc::pending(dap::wire())[0].command == dap_types::Command.Restart);
     assert(queued_contains(dap::wire(), "\"arguments\":{\"pid\":7}"));
     dap::dispatch("{\"type\":\"event\",\"event\":\"initialized\"}");
     dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"success\":true,\"request_seq\":1,\"body\":{\"breakpoints\":[{\"id\":11,\"line\":5,\"verified\":true}]}}");
@@ -6057,12 +6113,12 @@ fn test_dap_restarts() {
 fn dump_status(path: const u8[:], trusted: bool) {
     var out: u8[>..] = [];
     var task = vcs::StatusTask {};
-    vcs::start_status(task,path,trusted);
-    assert(vcs::collect_status(task,true) && task.valid);
+    vcs::start_status(task, path, trusted);
+    assert(vcs::collect_status(task, true) && task.valid);
     vcs::status_rows(task.rows) { change =>
-        format(out,vcs::label(change.staged),"\t",vcs::label(change.unstaged),"\t");
-        for source in [change.from,change.via] { if source.len > 0 { format(out,source," -> "); } }
-        format(out,change.path,"\n");
+        format(out, vcs::label(change.staged), "\t", vcs::label(change.unstaged), "\t");
+        for source in [change.from, change.via] { if source.len > 0 { format(out, source, " -> "); } }
+        format(out, change.path, "\n");
         true
     };
     write_stdout(out);
@@ -6170,11 +6226,11 @@ fn test_background_diffs() {
 fn test_link_ranges() {
     svc::clear_links();
     for span, i in [hx::range(6, 8), hx::range(1, 4), hx::range(3, 6), hx::point(9)] {
-        let start = svc::link_data.len;
-        format(svc::link_data, "file:///", i);
-        svc::links.push(svc::DocumentLink { 1 + i % 2, 0, span.anchor, span.head, start, svc::link_data.len, true });
+        let start = svc::link_cache.data.len;
+        format(svc::link_cache.data, "file:///", i);
+        svc::link_cache.rows.push(svc::DocumentLink { 1 + i % 2, 0, span.anchor, span.head, start, svc::link_cache.data.len, true });
     }
-    svc::link_dirty = true;
+    svc::link_cache.dirty = true;
     var snapshot: hx::Range[>..] = [];
     var current: hx::Range[>..] = [];
     svc::document_link_ranges(0, snapshot);
@@ -6188,7 +6244,7 @@ fn test_link_ranges() {
     svc::clear_links(1, 0);
     svc::document_link_ranges(0, current);
     assert(current.len == 1 && current[0] == hx::range(2, 5));
-    assert(svc::link_data == "file:///1file:///3");
+    assert(svc::link_cache.data == "file:///1file:///3");
     svc::clear_links();
     svc::document_link_ranges(0, current);
     assert(current.len == 0);
@@ -6298,8 +6354,7 @@ fn test_sessions(root: const u8[:]) {
         config.name.append("mock");
         config.program.append(python);
         format(config.arguments, "-B\x00", peer, "\x00adapter", i, "\x00");
-        config.request.append("launch");
-        format(config.params, "{\"index\":", i, "}");
+            format(config.params, "{\"index\":", i, "}");
         dap::start_adapter(config, root);
         let until = rpc::now() + 3000;
         while rpc::now() < until {
@@ -6329,7 +6384,6 @@ fn test_sessions(root: const u8[:]) {
     assert_reusable(rpc::request_pool);
     assert_reusable(rpc::input_pool);
     assert_reusable(rpc::output_pool);
-    assert_reusable(lsp::snapshot_pool);
     assert_reusable(rpc::text_pool);
     assert(rpc::shared_texts.len == 0);
     assert_reusable(svc::association_pool);
@@ -6453,7 +6507,7 @@ fn test_dap_lifecycle() {
     svc::clear_result();
     dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":3,\"success\":true,\"body\":{\"variables\":[{\"name\":\"old\",\"value\":\"42\"}]}}");
     assert(svc::result.popup.len == 0);
-    dap::step(dap_types::Next);
+    dap::step(dap_types::Command.Next);
     dap::activate(1);
     dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":4,\"success\":true}");
     assert(dap::session().stage == dap::Stage.Running);
@@ -6469,14 +6523,14 @@ fn test_dap_lifecycle() {
     dap::set_exceptions(true);
     assert(dap::wire().pending.len == 1 && dap::session().can_terminate && dap::session().can_log);
     dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":6,\"success\":true}");
-    dap::step(dap_types::Continue);
+    dap::step(dap_types::Command.Continue);
     dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":7,\"success\":false,\"message\":\"busy\",\"body\":{\"id\":7}}");
     assert(dap::stopped());
     while event::pending(svc::messages) > 0 { svc::clear_result(); let _ = svc::present(); }
     assert(svc::result.error && svc::result.status == "Failed to resume debugger: Some(Object {\"id\": Number(7)})");
-    svc_pool::add(dap::session().request, "attach");
+    dap::session().request = dap_types::Command.Attach;
     dap::terminate();
-    assert(rpc::pending(dap::wire())[0].method == "terminate");
+    assert(rpc::pending(dap::wire())[0].command == dap_types::Command.Terminate);
     dap::dispatch("{\"type\":\"response\",\"command\":\"\",\"request_seq\":8,\"success\":false,\"message\":\"cannot terminate\"}");
     assert(dap::stopped() && !dap::session().manual_termination);
     dap::wire().handle = 0;
@@ -6620,7 +6674,8 @@ fn test_save_capabilities() {
     let sync = ["", "\"textDocumentSync\":null", "\"textDocumentSync\":0", "\"textDocumentSync\":1",
                 "\"textDocumentSync\":{}", "\"textDocumentSync\":{\"save\":true}",
                 "\"textDocumentSync\":{\"save\":false,\"change\":2}"];
-    let change = [0, 0, 0, 1, 0, 0, 2];
+    let none = lsp::TextSync.None;
+    let change = [none, none, none, lsp::TextSync.Full, none, none, lsp::TextSync.Incremental];
     let save = [false, false, true, true, false, true, false];
     for fields, i in sync {
         var client = lsp::Client {};
@@ -6632,14 +6687,14 @@ fn test_save_capabilities() {
         var bytes: u8[>..] = [];
         let root, _ = json::parse(caps, doc, bytes);
         assert(lsp::initialized(client, wire, root));
-        assert(client.sync_kind == change[i] && client.send_save == save[i] && !client.save_text);
+        assert(client.sync == change[i] && client.send_save == save[i] && !client.save_text);
         assert(lsp::did_open(client, wire, "file:///test", "rust", "old", 1));
-        assert(lsp::did_change(client, wire, "new", 2));
+        assert(lsp::did_change(client, wire, "new", 2, 0, [diff::Change { 0, 3, 0, 3 }], "old"));
         assert(lsp::did_save(client, wire, "new") == save[i]);
         for j in wire.packets.len {
             if rpc::streaming(rpc::packets(wire)[j]) { assert(rpc::fill_snapshot(wire, rpc::packets(wire)[j])); }
         }
-        assert(queued_contains(wire, "didChange") == (change[i] > 0));
+        assert(queued_contains(wire, "didChange") == (change[i] != lsp::TextSync.None));
         assert(queued_contains(wire, "didSave") == save[i]);
         wire.handle = 0;
         rpc::disconnect(wire);
@@ -6647,42 +6702,85 @@ fn test_save_capabilities() {
     }
 }
 
-fn test_incremental_snapshots() {
-    var client = lsp::Client { sync_kind: 2, .. };
-    var second = lsp::Client { sync_kind: 2, .. };
-    var original: u8[>..] = [];
-    original.resize(1024, 'x');
-    lsp::remember_snapshot(client, original);
-    lsp::remember_snapshot(second, "unchanged");
-    // Interleaved insertions, replacements and deletions can move an
-    // unchanged span and later bring the total byte offset back to zero.
-    for step in 160 {
+// What a server makes of the contentChanges of a notification.
+fn follow_changes(text: u8[>..]&, message: const u8[:], encoding: lsp::OffsetEncoding) {
+    var nodes: json::WireNode[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, err = json::parse(message, nodes, decoded);
+    assert(err.len == 0);
+    var item .= rpc::first(json::member(json::member(root, "params"), "contentChanges"));
+    while item {
+        let fresh = rpc::string(item, "text");
+        let range .= json::member(item, "range");
+        var starts: i64[>..] = [];
+        lsp::index_document(text, starts);
+        let doc = lsp::Document { text, starts, encoding };
+        let span = if range { lsp::lsp_range_to_range(doc, lsp::read_range(range)) } else { hx::range(0, text.len) };
         var next: u8[>..] = [];
-        var changes: diff::Change[>..] = [];
-        var p = 0;
-        for i in 7 {
-            let at = (i + 1) * original.len / 8;
-            let end = at + ((i + step * 3) % 7);
-            next.append(original[p..at]);
-            let a = next.len;
-            for k in (3 * i + step + 1) % 7 { next.push(('A' + (i + k + step) % 26) as u8); }
-            changes.push(diff::Change { at, end, a, next.len });
-            p = end;
-        }
-        next.append(original[p..]);
-        if step % 2 == 0 {
-            changes.push(diff::Change { original.len, original.len, next.len, next.len + 1 });
-            next.push('!');
-        }
-        assert(lsp::patch_previous(client, next, changes));
-        assert(svc_pool::view(lsp::snapshot_pool, client.previous) == next);
-        assert(svc_pool::view(lsp::snapshot_pool, second.previous) == "unchanged");
-        original.clear();
-        original.append(next);
+        next.append(text[..span.anchor]);
+        next.append(fresh);
+        next.append(text[span.head..]);
+        text.clear();
+        text.append(next);
+        item .= item.next;
     }
-    lsp::reset(client);
-    lsp::reset(second);
-    assert_reusable(lsp::snapshot_pool);
+}
+
+// The server has to end up with the same text, from the changes alone and
+// from the one range around them.
+fn test_incremental_changes() {
+    var random = rng { 7321 };
+    let parts = ["a", "βc", "\r\n", "\n", "👩‍💻", "x\ty", "\"", "\\"];
+    let fresh = ["", "", "q", "猫", "\r\n", "\n", "one\ntwo", "👋"];
+    for round in 400 {
+        var old: u8[>..] = [];
+        for _ in rand_int(random, 60) { old.append(parts[rand_int(random, parts.len)]); }
+        var text: u8[>..] = [];
+        var removed: u8[>..] = [];
+        var changes: diff::Change[>..] = [];
+        var at = 0;
+        for _ in 1+round % 5 {
+            var from = at+rand_int(random, old.len-at+1);
+            while !lsp::valid_boundary(old, from) { from++; }
+            var past = min(old.len, from+rand_int(random, 9));
+            while !lsp::valid_boundary(old, past) { past++; }
+            text.append(old[at..from]);
+            let a = text.len;
+            text.append(fresh[rand_int(random, fresh.len)]);
+            changes.push(diff::Change { from, past, a, text.len });
+            removed.append(old[from..past]);
+            at = past;
+        }
+        text.append(old[at..]);
+        let last = changes[changes.len-1].b;
+        var starts: i64[>..] = [];
+        lsp::index_document(text, starts);
+        for indexed in [false, true] {
+            let encoding = [lsp::OffsetEncoding.Utf8, lsp::OffsetEncoding.Utf16, lsp::OffsetEncoding.Utf32][round % 3];
+            // The text after the line of the last change may be missing.
+            let near = text[..hx::next_line(text, last)];
+            let rows = starts[..if indexed { starts.len } else { 0 }];
+            var body: u8[>..] = [];
+            body.append("{\"params\":{\"contentChanges\":[{");
+            assert(lsp::changeset_to_changes(body, near, encoding, changes, removed, rows));
+            body.append("}]}}");
+            var copy: u8[>..] = [];
+            copy.append(old);
+            follow_changes(copy, body, encoding);
+            assert(copy == text);
+
+            body.clear();
+            body.append("{\"params\":{\"contentChanges\":[{\"range\":");
+            lsp::write_range(body, lsp::replaced_range(near, encoding, changes, removed, rows));
+            body.append(",\"text\":");
+            rpc::write_string(body, near[changes[0].a..last]);
+            body.append("}]}}");
+            copy.clear();
+            copy.append(old);
+            follow_changes(copy, body, encoding);
+            assert(copy == text);
+        }
+    }
 }
 
 fn test_incremental_stream() {
@@ -6698,12 +6796,11 @@ fn test_incremental_stream() {
     lsp::index_document(text, starts);
     for explicit in [false, true] {
         var wire = rpc::Transport { handle: 1, .. };
-        var client = lsp::Client { initialized: true, sync_kind: 2, encoding: lsp::OffsetEncoding.Utf16, .. };
-        lsp::attach(client, "file:///test", before, 1);
-        let changes = [edit];
-        let edits = if explicit { changes[..] } else { changes[..0] };
-        assert(lsp::did_change(client, wire, text, 2, edits, starts, 2));
-        assert(svc_pool::view(lsp::snapshot_pool, client.previous) == text);
+        var client = lsp::Client { initialized: true, sync: lsp::TextSync.Incremental, encoding: lsp::OffsetEncoding.Utf16, .. };
+        lsp::attach(client, "file:///test", 1);
+        let change = if explicit { edit } else { lsp::single_change(before, text) };
+        let removed = before[change.start..change.end];
+        assert(lsp::did_change(client, wire, text, 2, 2, [change], removed, starts));
         let packet .= rpc::packets(wire)[0];
         assert(packet.text.len == body - prefix.len && rpc::streaming(packet));
         var payload: u8[>..] = [];
@@ -6743,14 +6840,15 @@ fn test_transactions() {
     assert(hx::live_text() == text);
     let before = svc::buffer.version;
     svc::begin_transaction(false);
-    svc::update_buffer("/source", hx::live_text(), "text", "/", false, svc::current_changes, -1, true);
-    svc::changed_to = svc::buffer.version;
+    svc::update_buffer("/source", hx::live_text(), "text", "/", false, svc::exact_changes(), -1, true);
+    svc::delta.to = svc::buffer.version;
     assert(svc::changes_since(before - 1).len == 0 && svc::changes_since(before).len == 4);
     for mode in [lsp::OffsetEncoding.Utf8, lsp::OffsetEncoding.Utf16, lsp::OffsetEncoding.Utf32] {
         let n = if mode == lsp::OffsetEncoding.Utf8 { 4 } else if mode == lsp::OffsetEncoding.Utf16 { 2 } else { 1 };
         var body: u8[>..] = [];
         body.append("[{");
-        assert(lsp::changeset_to_changes(body, old, text, mode, svc::changes_since(before), svc::snapshot_rows()));
+        let changes = svc::changes_since(before);
+        assert(lsp::changeset_to_changes(body, text, mode, changes, svc::delta.removed, svc::snapshot_rows()));
         body.append("}]");
         var nodes: json::WireNode[>..] = [];
         var bytes: u8[>..] = [];
@@ -6777,9 +6875,10 @@ fn test_transactions() {
     svc::record_change(tx);
     hx::apply_text(hx::live, tx);
     svc::begin_transaction(false);
-    assert(svc::current_changes.len == 0);
+    assert(svc::exact_changes().len == 0);
     var fallback: u8[>..] = [];
-    assert(lsp::incremental_change(fallback, "a\r\nb", "a\nb", lsp::OffsetEncoding.Utf16));
+    let change = lsp::single_change("a\r\nb", "a\nb");
+    assert(lsp::changeset_to_changes(fallback, "a\nb", lsp::OffsetEncoding.Utf16, [change], "\r\n"));
     assert(find(fallback, "\"end\":{\"line\":1,\"character\":0}") >= 0);
     assert(ends_with(fallback, "\"text\":\"\\n\""));
 }
@@ -6788,29 +6887,29 @@ fn client_request_cases() {
     var input: u8[>..] = [];
     read_stdin(input);
     var peer = svc::Process {};
-    let c = svc::Connection { peer.client,peer.wire,peer.files };
+    let c = svc::Connection { peer.client, peer.wire, peer.files };
     c.client.id = 1;
-    c.client.diagnostic = true;
-    svc_pool::set(c.client.settings,"{\"a\":{\"b\":42,\"\":false},\"\":1,\"b\":[1,2],\"x.y\":8,\"λ\":null}");
-    svc::show_messages = true;
+    c.client.offers = lsp::offer_bit(lsp::Method.DocumentDiagnostic);
+    svc_pool::set(c.client.settings, "{\"a\":{\"b\":42,\"\":false},\"\":1,\"b\":[1,2],\"x.y\":8,\"λ\":null}");
+    svc::preferences.messages = true;
     c.wire.handle = 1;
-    for line in split(input,'\n') {
+    for line in split(input, '\n') {
         if line.len == 0 { continue; }
         var doc: json::WireNode[>..] = [];
         var decoded: u8[>..] = [];
-        let root,err = json::parse(line,doc,decoded);
+        let root, err = json::parse(line, doc, decoded);
         assert(err.len == 0);
-        if rpc::boolean(root,"reset") { lsp::reset(c.files); }
+        if rpc::boolean(root, "reset") { lsp::reset(c.files); }
         let count = c.wire.packets.len;
-        let method = rpc::string(root,"method");
-        let params .= json::member(root,"params");
-        if method == "window/showMessage" { svc::language_notification(c,method,params); }
-        else { svc::language_request(c,json::member(root,"id"),method,params); }
+        let method = rpc::string(root, "method");
+        let params .= json::member(root, "params");
+        if method == "window/showMessage" { svc::language_notification(c, method, params); }
+        else { svc::language_request(c, json::member(root, "id"), method, params); }
         var row: u8[>..] = [];
         row.push('[');
         if c.wire.packets.len > count {
             let packet = rpc::packet_data(rpc::packets(c.wire)[count]);
-            let split_at = find(packet,"\r\n\r\n");
+            let split_at = find(packet, "\r\n\r\n");
             assert(split_at >= 0);
             row.append(packet[split_at+4..]);
         } else if svc::questions.len > 0 {
@@ -6820,11 +6919,11 @@ fn client_request_cases() {
                 var message: u8[>..] = [];
                 var options: u8[>..] = [];
                 question.choice = i;
-                if i > 0 { svc::read_question(question,message,options,row); }
+                if i > 0 { svc::read_question(question, message, options, row); }
                 else {
                     var action: u8[>..] = [];
-                    svc::read_question(question,message,options,action);
-                    json::format_string(row,message);
+                    svc::read_question(question, message, options, action);
+                    json::format_string(row, message);
                     row.push(',');
                     row.append(action);
                 }
@@ -6833,17 +6932,17 @@ fn client_request_cases() {
             row.push(']');
             svc::answer_question(false);
         } else if svc::result.show_document {
-            json::format_string(row,svc::result.url);
+            json::format_string(row, svc::result.url);
         } else { row.append("null"); }
         var text: u8[>..] = [];
-        let severity,present = event::receive(svc::messages,text);
+        let severity, present = event::receive(svc::messages, text);
         if present {
-            format(row,",[",if severity == event::Severity.Error { 3 } else if severity == event::Severity.Warning { 2 } else { 1 },",");
-            json::format_string(row,text);
+            format(row, ",[", if severity == event::Severity.Error { 3 } else if severity == event::Severity.Warning { 2 } else { 1 }, ",");
+            json::format_string(row, text);
             row.push(']');
         } else { row.append(",null"); }
-        let refresh = event::due(c.client.all_pulls,rpc::now());
-        format(row,",",c.files.watchers.len,",",refresh,"]");
+        let refresh = event::due(c.client.all_pulls, rpc::now());
+        format(row, ",", c.files.watchers.len, ",", refresh, "]");
         print(row);
         svc::clear_result();
     }
@@ -6858,34 +6957,34 @@ fn lsp_progress_cases() {
     var input: u8[>..] = [];
     read_stdin(input);
     var peer = svc::Process {};
-    let c = svc::Connection { peer.client,peer.wire,peer.files };
-    c.client.diagnostic = true;
+    let c = svc::Connection { peer.client, peer.wire, peer.files };
+    c.client.offers = lsp::offer_bit(lsp::Method.DocumentDiagnostic);
     c.wire.handle = 1;
-    for line in split(input,'\n') {
+    for line in split(input, '\n') {
         if line.len == 0 { continue; }
         var doc: json::WireNode[>..] = [];
         var decoded: u8[>..] = [];
-        let root,err = json::parse(line,doc,decoded);
+        let root, err = json::parse(line, doc, decoded);
         assert(err.len == 0);
-        c.client.id = rpc::integer(root,"server");
-        svc_pool::set(c.client.name,if c.client.id == 1 { "rust" } else { "lint" });
-        svc::prompt_active(rpc::boolean(root,"prompt"));
-        svc::show_progress = rpc::boolean(root,"show");
-        let params .= json::member(root,"params");
+        c.client.id = rpc::integer(root, "server");
+        svc_pool::set(c.client.name, if c.client.id == 1 { "rust" } else { "lint" });
+        svc::prompt_active(rpc::boolean(root, "prompt"));
+        svc::preferences.progress = rpc::boolean(root, "show");
+        let params .= json::member(root, "params");
         var reply: i64 = 0;
-        if rpc::boolean(root,"create") {
+        if rpc::boolean(root, "create") {
             let count = c.wire.packets.len;
-            svc::language_request(c,json::member(root,"server"),"window/workDoneProgress/create",params);
+            svc::language_request(c, json::member(root, "server"), "window/workDoneProgress/create", params);
             assert(c.wire.packets.len == count+1);
             let data = rpc::packet_data(rpc::packets(c.wire)[count]);
-            if find(data,"\"error\"") >= 0 {
-                assert(find(data,"\"code\":-32700") >= 0 && find(data,"Malformed method call: window/workDoneProgress/create") >= 0);
+            if find(data, "\"error\"") >= 0 {
+                assert(find(data, "\"code\":-32700") >= 0 && find(data, "Malformed method call: window/workDoneProgress/create") >= 0);
                 reply = -1;
             } else {
-                assert(find(data,"\"result\":null") >= 0);
+                assert(find(data, "\"result\":null") >= 0);
                 reply = 1;
             }
-        } else { svc::language_notification(c,"$/progress",params); }
+        } else { svc::language_notification(c, "$/progress", params); }
         var active = 0;
         var started = false;
         for task in svc::progress {
@@ -6893,13 +6992,13 @@ fn lsp_progress_cases() {
             active++;
             if task.started >= 0 { started = true; }
         }
-        let refresh = event::due(c.client.all_pulls,rpc::now());
+        let refresh = event::due(c.client.all_pulls, rpc::now());
         var status: u8[>..] = [];
-        let _,present = event::receive(svc::messages,status);
+        let _, present = event::receive(svc::messages, status);
         assert(event::pending(svc::messages) == 0);
         var row: u8[>..] = [];
-        format(row,"[",reply,",",active,",",started,",",refresh,",");
-        if present { json::format_string(row,status); } else { row.append("null"); }
+        format(row, "[", reply, ",", active, ",", started, ",", refresh, ",");
+        if present { json::format_string(row, status); } else { row.append("null"); }
         row.push(']');
         print(row);
     }
@@ -6912,13 +7011,13 @@ fn lsp_progress_cases() {
 
 // Read the actual frame and scope references from each outgoing packet.
 fn request_reference(packet: rpc::Packet, key: const u8[:], out: u8[>..]&) {
-    let _,body,ok = split_once(rpc::packet_data(packet),"\r\n\r\n");
+    let _, body, ok = split_once(rpc::packet_data(packet), "\r\n\r\n");
     assert(ok);
     var nodes: json::WireNode[>..] = [];
     var strings: u8[>..] = [];
-    let root,error = json::parse(body,nodes,strings);
+    let root, error = json::parse(body, nodes, strings);
     assert(error.len == 0);
-    rpc::value(out,json::member(json::member(root,"arguments"),key));
+    rpc::value(out, json::member(json::member(root, "arguments"), key));
 }
 
 // Exercise the outgoing editor commands, then compare the bodies of the
@@ -6927,20 +7026,20 @@ fn packet_cases() {
     var input: u8[>..] = [];
     read_stdin(input);
     var counter = 1;
-    for line in split(input,'\n') {
+    for line in split(input, '\n') {
         if line.len == 0 { continue; }
         var doc: json::WireNode[>..] = [];
         var decoded: u8[>..] = [];
-        let root,err = json::parse(line,doc,decoded);
+        let root, err = json::parse(line, doc, decoded);
         assert(err.len == 0);
         let wire .= dap::wire();
         wire.handle = 1;
         wire.seq = counter;
         let s .= dap::session();
         var params: u8[>..] = [];
-        rpc::value(params,json::member(root,"params"));
-        svc_pool::set(s.params,params);
-        svc_pool::set(s.request,if rpc::boolean(root,"launch") { "launch" } else { "attach" });
+        rpc::value(params, json::member(root, "params"));
+        svc_pool::set(s.params, params);
+        s.request = if rpc::boolean(root, "launch") { dap_types::Command.Launch } else { dap_types::Command.Attach };
         s.can_configure = true;
         s.can_restart = true;
         s.can_terminate = true;
@@ -6948,52 +7047,53 @@ fn packet_cases() {
         s.can_condition = true;
         dap::initialized(null);
         dap::configure_breakpoints();
-        let source = dap::ensure_source(rpc::string(root,"file"));
-        var item .= rpc::first(json::member(root,"points"));
+        let source = dap::ensure_source(rpc::string(root, "file"));
+        var item .= rpc::first(json::member(root, "points"));
         while item {
-            let row,_ = json::as_u64(json::member(item,"line"));
-            let col,present = json::as_u64(json::member(item,"column"));
-            let condition = dap::store(dap::points.data,rpc::string(item,"condition"));
-            let log = dap::store(dap::points.data,rpc::string(item,"logMessage"));
+            let row, _ = json::as_u64(json::member(item, "line"));
+            let col, present = json::as_u64(json::member(item, "column"));
+            let condition = dap::store(dap::points.data, rpc::string(item, "condition"));
+            let log = dap::store(dap::points.data, rpc::string(item, "logMessage"));
             dap::points.entries.push(dap::Breakpoint {
-                source:source, line:row-1, column:col, has_column:present, condition:condition, log:log, ..
+                source: source, line: row-1, column: col, has_column: present, condition: condition, log: log, ..
             });
             item .= item.next;
         }
         dap::set_breakpoints(source);
         params.clear();
-        rpc::value(params,json::member(root,"filters"));
-        svc_pool::set(s.exceptions,params[1..params.len-1]);
+        rpc::value(params, json::member(root, "filters"));
+        svc_pool::set(s.exceptions, params[1..params.len-1]);
         s.can_exceptions = true;
         dap::set_exceptions(true);
-        s.thread = rpc::integer(root,"thread");
+        s.thread = rpc::integer(root, "thread");
         s.has_thread = true;
-        dap::thread_picker();
+        dap::request_threads(rpc::Purpose.Command);
         dap::stack_trace(s.thread);
         s.stage = dap::Stage.Paused;
         s.selected = 0;
-        let frame,_ = json::as_u64(json::member(root,"frame"));
-        svc_pool::push(dap::frame_pool,s.frames,dap::Frame {
-            id:frame,name:dap::Field {},path:dap::Field {},line:0,col:0,..
+        let frame, _ = json::as_u64(json::member(root, "frame"));
+        svc_pool::push(dap::frame_pool, s.frames, dap::Frame {
+            id: frame, name: dap::Field {}, path: dap::Field {}, line: 0, col: 0, ..
         });
         dap::request_variables();
-        let reference,_ = json::as_u64(json::member(root,"reference"));
-        assert(dap::fetch_variables(reference,0));
-        dap::evaluate(rpc::string(root,"expr"));
+        let reference, _ = json::as_u64(json::member(root, "reference"));
+        assert(dap::fetch_variables(reference, 0));
+        dap::evaluate(rpc::string(root, "expr"));
         dap::pause_thread(s.thread);
-        for command in ["continue","next","stepIn","stepOut"] {
+        for command in [dap_types::Command.Continue, dap_types::Command.Next,
+                        dap_types::Command.StepIn, dap_types::Command.StepOut] {
             s.stage = dap::Stage.Paused;
             dap::step(command);
         }
         // The configuration round has completed by the time we restart.
-        while wire.pending.len > 0 { let _ = rpc::take_request(wire,rpc::pending(wire)[0].id); }
+        while wire.pending.len > 0 { let _ = rpc::take_request(wire, rpc::pending(wire)[0].id); }
         dap::restart();
         dap::terminate();
         s.stage = dap::Stage.Running;
-        dap::dispatch_event("terminated",root);
+        dap::dispatch_event(dap_types::Event.Terminated, root);
         assert(wire.packets.len == 17);
         for packet in rpc::packets(wire) {
-            let _,body,ok = split_once(rpc::packet_data(packet),"\r\n\r\n");
+            let _, body, ok = split_once(rpc::packet_data(packet), "\r\n\r\n");
             assert(ok);
             print(body);
         }
@@ -7010,13 +7110,13 @@ fn packet_cases() {
 fn variable_cases() {
     var input: u8[>..] = [];
     read_stdin(input);
-    for line in split(input,'\n') {
+    for line in split(input, '\n') {
         if line.len == 0 { continue; }
         var doc: json::WireNode[>..] = [];
         var decoded: u8[>..] = [];
-        let root,err = json::parse(line,doc,decoded);
+        let root, err = json::parse(line, doc, decoded);
         assert(err.len == 0);
-        let id,_ = json::as_u64(json::member(root,"frame"));
+        let id, _ = json::as_u64(json::member(root, "frame"));
         svc::clear_result();
         let wire .= dap::wire();
         wire.handle = 1;
@@ -7024,33 +7124,33 @@ fn variable_cases() {
         dap::session().stage = dap::Stage.Paused;
         dap::session().has_thread = true;
         dap::session().selected = 0;
-        svc_pool::push(dap::frame_pool,dap::session().frames,dap::Frame {
-            id:id, name:dap::Field {}, path:dap::Field {}, line:0, col:0, ..
+        svc_pool::push(dap::frame_pool, dap::session().frames, dap::Frame {
+            id: id, name: dap::Field {}, path: dap::Field {}, line: 0, col: 0, ..
         });
         dap::request_variables();
         var out: u8[>..] = [];
         out.append("[[");
         assert(wire.packets.len == 1);
-        request_reference(rpc::packets(wire)[0],"frameId",out);
-        let scope = rpc::take_request(wire,1);
-        let body .= json::member(root,"scopes");
-        if rpc::nonnull(body) { dap::dispatch_response(scope,body); }
-        else { dap::dispatch_error(scope,"scope unavailable"); }
-        let responses .= json::member(root,"responses");
+        request_reference(rpc::packets(wire)[0], "frameId", out);
+        let scope = rpc::take_request(wire, 1);
+        let body .= json::member(root, "scopes");
+        if rpc::nonnull(body) { dap::dispatch_response(scope, body); }
+        else { dap::dispatch_error(scope, "scope unavailable"); }
+        let responses .= json::member(root, "responses");
         var first = 1;
         while first < wire.packets.len {
             let end = wire.packets.len;
             assert(end-first <= 4);
             for i in first..end {
                 out.push(',');
-                request_reference(rpc::packets(wire)[i],"variablesReference",out);
+                request_reference(rpc::packets(wire)[i], "variablesReference", out);
             }
             for i in end-first {
                 let seq = rpc::packets(wire)[end-i-1].request;
-                let meta = rpc::take_request(wire,seq);
-                let result .= rpc::nth(responses,meta.context);
-                if rpc::nonnull(result) { dap::dispatch_response(meta,result); }
-                else { dap::dispatch_error(meta,"scope unavailable"); }
+                let meta = rpc::take_request(wire, seq);
+                let result .= rpc::nth(responses, meta.subject);
+                if rpc::nonnull(result) { dap::dispatch_response(meta, result); }
+                else { dap::dispatch_error(meta, "scope unavailable"); }
             }
             first = end;
         }
@@ -7059,11 +7159,11 @@ fn variable_cases() {
         var status: u8[>..] = [];
         var failed = false;
         while event::pending(svc::messages) > 0 {
-            let level,_ = event::receive(svc::messages,status);
+            let level, _ = event::receive(svc::messages, status);
             if level == event::Severity.Error { failed = true; }
         }
         if failed { out.append("null"); }
-        else { json::format_string(out,svc::result.popup); }
+        else { json::format_string(out, svc::result.popup); }
         out.push(']');
         print(out);
         wire.handle = 0;
@@ -7076,21 +7176,21 @@ fn variable_cases() {
 fn position_cases() {
     var input: u8[>..] = [];
     read_stdin(input);
-    for line in split(input,'\n') {
+    for line in split(input, '\n') {
         if line.len == 0 { continue; }
         var doc: json::WireNode[>..] = [];
         var decoded: u8[>..] = [];
-        let root,err = json::parse(line,doc,decoded);
+        let root, err = json::parse(line, doc, decoded);
         assert(err.len == 0);
-        let text = rpc::string(root,"text");
-        let body .= json::member(root,"body");
+        let text = rpc::string(root, "text");
+        let body .= json::member(root, "body");
         hx::invalidate_lines();
-        hx::index_lines(text,1);
-        dap::receive_stack(body,9);
-        for frame in svc_pool::view(dap::frame_pool,dap::session().cached_frames) {
-            let r = dap::frame_range(frame,text,1);
-            assert(r == dap::frame_range(frame,text));
-            print(frame.id," ",r.anchor," ",r.head);
+        hx::index_lines(text, 1);
+        dap::receive_stack(body, 9);
+        for frame in svc_pool::view(dap::frame_pool, dap::session().cached_frames) {
+            let r = dap::frame_range(frame, text, 1);
+            assert(r == dap::frame_range(frame, text));
+            print(frame.id, " ", r.anchor, " ", r.head);
         }
         dap::clear_stack();
     }
@@ -7100,35 +7200,35 @@ fn breakpoint_cases() {
     var input: u8[>..] = [];
     read_stdin(input);
     dap::session().stage = dap::Stage.Running;
-    for line in split(input,'\n') {
+    for line in split(input, '\n') {
         if line.len == 0 { continue; }
         var doc: json::WireNode[>..] = [];
         var decoded: u8[>..] = [];
-        let root,err = json::parse(line,doc,decoded);
+        let root, err = json::parse(line, doc, decoded);
         assert(err.len == 0);
-        if rpc::boolean(root,"clear") {
+        if rpc::boolean(root, "clear") {
             dap::points.data.clear();
             dap::points.entries.clear();
             dap::points.sources.clear();
         }
-        let body .= json::member(root,"body");
-        let target,reply = json::as_string(json::member(root,"reply"));
+        let body .= json::member(root, "body");
+        let target, reply = json::as_string(json::member(root, "reply"));
         if reply {
             let index = dap::ensure_source(target);
             let sync .= dap::source_sync(index);
             sync.pending = true;
             sync.requested_revision = dap::points.sources[index].revision;
-            dap::dispatch_response(rpc::Request { id:1, method:dap_types::SetBreakpoints, context:index,
-                                                  generation:sync.generation, .. },body);
-        } else { dap::dispatch_event("breakpoint",body); }
+            dap::dispatch_response(rpc::Request { id: 1, command: dap_types::Command.SetBreakpoints, subject: index,
+                                                  generation: sync.generation, .. }, body);
+        } else { dap::dispatch_event(dap_types::Event.Breakpoint, body); }
         var status: u8[>..] = [];
-        let _,present = event::receive(svc::messages,status);
+        let _, present = event::receive(svc::messages, status);
         assert(event::pending(svc::messages) == 0);
         var row: u8[>..] = [];
         row.push('[');
-        if present && !reply { json::format_string(row,status); } else { row.append("null"); }
+        if present && !reply { json::format_string(row, status); } else { row.append("null"); }
         row.append(",[");
-        var key .= rpc::first(json::member(root,"paths"));
+        var key .= rpc::first(json::member(root, "paths"));
         var index = 0;
         var comma = false;
         while key {
@@ -7137,13 +7237,13 @@ fn breakpoint_cases() {
                 if point.source != source { continue; }
                 if comma { row.push(','); }
                 comma = true;
-                format(row,"[",index,",");
-                if point.has_id { format(row,point.id); } else { row.append("null"); }
-                format(row,",",point.verified,",");
-                if point.has_message { json::format_string(row,dap::field(dap::points.data,point.message)); }
+                format(row, "[", index, ",");
+                if point.has_id { format(row, point.id); } else { row.append("null"); }
+                format(row, ",", point.verified, ",");
+                if point.has_message { json::format_string(row, dap::field(dap::points.data, point.message)); }
                 else { row.append("null"); }
-                format(row,",",point.line,",");
-                if point.has_column { format(row,point.column); } else { row.append("null"); }
+                format(row, ",", point.line, ",");
+                if point.has_column { format(row, point.column); } else { row.append("null"); }
                 row.push(']');
             }
             key .= key.next;
@@ -7159,29 +7259,27 @@ fn thread_cases() {
     var input: u8[>..] = [];
     read_stdin(input);
     dap::session().stage = dap::Stage.Running;
-    for line in split(input,'\n') {
+    for line in split(input, '\n') {
         if line.len == 0 { continue; }
         var doc: json::WireNode[>..] = [];
         var decoded: u8[>..] = [];
-        let root,err = json::parse(line,doc,decoded);
+        let root, err = json::parse(line, doc, decoded);
         assert(err.len == 0);
-        let name = rpc::string(root,"event");
-        let body .= json::member(root,"body");
-        if rpc::boolean(root,"resume") { dap::session().stage = dap::Stage.Resuming; }
-        dap::dispatch_event(name,body);
-        if dap_wire::decode(dap_wire::Tag.ThreadsResponse,root) { dap::receive_threads(root,3); }
+        if rpc::boolean(root, "resume") { dap::session().stage = dap::Stage.Resuming; }
+        dap::receive_event(root);
+        if dap_wire::decode(dap_wire::Tag.ThreadsResponse, root) { dap::receive_threads(root, rpc::Purpose.Refresh); }
         var status: u8[>..] = [];
-        let _,present = event::receive(svc::messages,status);
+        let _, present = event::receive(svc::messages, status);
         assert(event::pending(svc::messages) == 0);
         var row: u8[>..] = [];
         row.push('[');
-        if present { json::format_string(row,status); } else { row.append("null"); }
+        if present { json::format_string(row, status); } else { row.append("null"); }
         row.push(',');
-        if dap::session().has_thread { format(row,dap::session().thread); } else { row.append("null"); }
-        format(row,",",dap::session().thread_states.len,",[");
-        var key .= rpc::first(json::member(root,"ids"));
+        if dap::session().has_thread { format(row, dap::session().thread); } else { row.append("null"); }
+        format(row, ",", dap::session().thread_states.len, ",[");
+        var key .= rpc::first(json::member(root, "ids"));
         while key {
-            json::format_string(row,dap::thread_state(rpc::number(key)));
+            json::format_string(row, dap::thread_state(rpc::number(key)));
             key .= key.next;
             if key { row.push(','); }
         }
@@ -7198,16 +7296,16 @@ fn thread_cases() {
 fn progress_cases() {
     var input: u8[>..] = [];
     read_stdin(input);
-    for line in split(input,'\n') {
+    for line in split(input, '\n') {
         if line.len == 0 { continue; }
         dap::session().stage = dap::Stage.Running;
         dap::dispatch(line);
         var status: u8[>..] = [];
-        let _,present = event::receive(svc::messages,status);
+        let _, present = event::receive(svc::messages, status);
         assert(event::pending(svc::messages) == 0);
         var row: u8[>..] = [];
-        format(row,"[",dap::session().progress.len,",");
-        if present { json::format_string(row,status); } else { row.append("null"); }
+        format(row, "[", dap::session().progress.len, ",");
+        if present { json::format_string(row, status); } else { row.append("null"); }
         row.push(']');
         print(row);
     }
@@ -7216,35 +7314,37 @@ fn progress_cases() {
     assert_reusable(dap::progress_bytes);
 }
 
+let FILE_CHANGES = [lsp::FileChange.Created, lsp::FileChange.Changed, lsp::FileChange.Deleted];
+
 fn file_interest_cases() {
     var input: u8[>..] = [];
     read_stdin(input);
-    for line in split(input,'\n') {
+    for line in split(input, '\n') {
         if line.len == 0 { continue; }
         var nodes: json::WireNode[>..] = [];
         var strings: u8[>..] = [];
-        let root,error = json::parse(line,nodes,strings);
+        let root, error = json::parse(line, nodes, strings);
         assert(error.len == 0);
         var watchers = lsp::Watchers {};
-        var entry .= rpc::first(json::member(root,"events"));
+        var entry .= rpc::first(json::member(root, "events"));
         while entry {
-            let id = rpc::string(entry,"id");
-            if json::member(entry,"watchers") { lsp::register(watchers,id,entry); }
-            else { lsp::unregister(watchers,id); }
+            let id = rpc::string(entry, "id");
+            if json::member(entry, "watchers") { lsp::register(watchers, id, entry); }
+            else { lsp::unregister(watchers, id); }
             entry .= entry.next;
             if entry {
-                for kind in 1..4 { let _ = lsp::watched(watchers,"/src/bin/__missing__.test",kind); }
+                for change in FILE_CHANGES { let _ = lsp::watched(watchers, "/src/bin/__missing__.test", change); }
             }
         }
         var outputs: u8[>..] = [];
-        var path .= rpc::first(json::member(root,"paths"));
+        var path .= rpc::first(json::member(root, "paths"));
         while path {
             let name = rpc::text(path);
-            for directory in [false,true] {
-                outputs.push(if lsp::has_interest(root,name,directory) { '1' } else { '0' });
+            for directory in [false, true] {
+                outputs.push(if lsp::has_interest(root, name, directory) { '1' } else { '0' });
             }
-            for typ in 1..4 {
-                outputs.push(if lsp::watched(watchers,name,typ) { '1' } else { '0' });
+            for change in FILE_CHANGES {
+                outputs.push(if lsp::watched(watchers, name, change) { '1' } else { '0' });
             }
             path .= path.next;
         }
@@ -7256,17 +7356,17 @@ fn file_interest_cases() {
 fn workspace_argument_cases() {
     var input: u8[>..] = [];
     read_stdin(input);
-    for line in split(input,'\n') {
+    for line in split(input, '\n') {
         if line.len == 0 { continue; }
         var nodes: json::WireNode[>..] = [];
         var strings: u8[>..] = [];
-        let root,error = json::parse(line,nodes,strings);
+        let root, error = json::parse(line, nodes, strings);
         assert(error.len == 0);
         var out: u8[>..] = [];
         var problem: u8[>..] = [];
-        if !svc::workspace_arguments(rpc::text(root),out,problem) {
+        if !svc::workspace_arguments(rpc::text(root), out, problem) {
             out.clear();
-            json::format_string(out,problem);
+            json::format_string(out, problem);
         }
         print(out);
     }
@@ -7292,7 +7392,7 @@ fn main() {
         if av[1] == "--path-worker" && av.len == 3 { test_path_worker(av[2]); return; }
         if av[1] == "--transport" && av.len == 3 { test_full_transport(av[2]); return; }
         if av[1] == "--dap-background" && av.len == 5 { test_background_dap(av[2], av[3], av[4]); return; }
-        if av[1] == "--status" { dump_status(av[2],av.len > 3); return; }
+        if av[1] == "--status" { dump_status(av[2], av.len > 3); return; }
         if av[1] == "--hunks" || av[1] == "--changes" { hunk_cases(av[1] == "--changes"); return; }
     }
     var sessions: u8[>..] = [];
@@ -7418,7 +7518,7 @@ fn main() {
     test_format_settings();
     test_save_capabilities();
     test_transactions();
-    test_incremental_snapshots();
+    test_incremental_changes();
     test_incremental_stream();
     print("Service tests passed");
 }
@@ -7426,13 +7526,13 @@ fn main() {
 fn configure_adapter(c: dap::Config&, name: const u8[:], source: const u8[:]) {
     var user = toml::Tree {};
     var err: u8[>..] = [];
-    assert(langconfig::add(user,source,err));
-    dap::configure(c,name,user);
+    assert(langconfig::add(user, source, err));
+    if langconfig::validate(user, c.error) { dap::configure(c, name, user); }
 }
 
 var default_services = toml::Tree {};
 
 fn service_source(user: toml::Tree&, source: const u8[:]) {
     var err: u8[>..] = [];
-    assert(langconfig::add(user,source,err));
+    assert(langconfig::add(user, source, err));
 }

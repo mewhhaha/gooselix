@@ -81,7 +81,7 @@ fn accept_packet(task: DiffTask&, bytes: const u8[:]) -> bool {
         if bytes.len != 4 { return false; }
         let n, _ = binary::read_i32le(bytes, 0);
         if n < -1 || n > MAX_DIFF_LINES { return false; }
-        if n > 0 && !pooled::fits(changes,n,unix::document_limit() / 32) { return false; }
+        if n > 0 && !pooled::fits(changes, n, unix::document_limit() / 32) { return false; }
         task.count = n;
         if n > 0 {
             let allocation = alloc_slice(changes, n);
@@ -109,8 +109,8 @@ fn collect_diff(task: DiffTask&, wait: bool) -> bool {
     while task.count == WAITING_HEADER || task.received < task.count {
         if !wait && budget <= 0 { return false; }
         let n = unix::hx_receive(packet[..], task.fd);
-        if n == -4 { continue; }
-        if n == -11 {
+        if n == unix::EINTR { continue; }
+        if n == unix::EAGAIN {
             if !wait { return false; }
             let _ = unix::hx_poll(task.fd, -1, 1, 25);
             continue;
@@ -119,7 +119,7 @@ fn collect_diff(task: DiffTask&, wait: bool) -> bool {
         budget--;
     }
     let code = unix::wait_child(task.pid, wait);
-    if code == -11 { return false; }
+    if code == unix::EAGAIN { return false; }
     if code != 0 { cancel_diff(task); return true; }
     close_diff_channel(task);
     true

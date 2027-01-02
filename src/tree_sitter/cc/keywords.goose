@@ -1,8 +1,9 @@
-// Words that the C and C++ front ends know. `open_words` interns them in
-// this order, so that a word's number is also its constant below.
+// Words that the C and C++ front ends know: keywords, names of the
+// preprocessor and those of a few functions and types. `open_words` interns
+// them in this order, so that a word's number is also its constant below.
 namespace cc;
 
-let KEYWORDS: const u8[:] = "if else while do for switch case default break continue return goto void char short int long float double signed unsigned _Bool bool struct union enum typedef extern static inline const volatile restrict register auto _Noreturn _Thread_local thread_local _Alignas _Alignof _Atomic _Static_assert static_assert sizeof __attribute__ __attribute __extension__ __inline __inline__ __const __restrict __restrict__ __volatile__ __signed__ typeof __typeof__ __typeof asm __asm__ _Generic __alignof__ __func__ __FUNCTION__ __PRETTY_FUNCTION__ class public private protected template typename namespace using new delete this operator nullptr constexpr noexcept explicit virtual override friend mutable decltype static_cast const_cast reinterpret_cast dynamic_cast true false throw try catch wchar_t defined __VA_ARGS__ __FILE__ __LINE__ __COUNTER__ once __has_include __has_attribute __has_builtin __has_feature __cplusplus";
+let KEYWORDS: const u8[:] = "if else while do for switch case default break continue return goto void char short int long float double signed unsigned _Bool bool struct union enum typedef extern static inline const volatile restrict register auto _Noreturn _Thread_local thread_local _Alignas _Alignof _Atomic _Static_assert static_assert sizeof __attribute__ __attribute __extension__ __inline __inline__ __const __restrict __restrict__ __volatile__ __signed__ typeof __typeof__ __typeof asm __asm__ _Generic __alignof__ __func__ __FUNCTION__ __PRETTY_FUNCTION__ class public private protected template typename namespace using new delete this operator nullptr constexpr noexcept explicit virtual override friend mutable decltype static_cast const_cast reinterpret_cast dynamic_cast true false throw try catch wchar_t defined __VA_ARGS__ __FILE__ __LINE__ __COUNTER__ once __has_include __has_attribute __has_builtin __has_feature __cplusplus include define undef ifdef ifndef elif endif error pragma line warning ident packed __packed__ __builtin_expect __builtin_constant_p __builtin_offsetof __builtin_unreachable __builtin_trap __variable_arguments TSLexer std begin end push_back emplace_back __append __captured __closure";
 
 const KW_IF = 0;
 const KW_ELSE = 1;
@@ -110,4 +111,33 @@ const KW_HAS_ATTRIBUTE = 102;
 const KW_HAS_BUILTIN = 103;
 const KW_HAS_FEATURE = 104;
 const KW_CPLUSPLUS = 105;
-const KEYWORD_COUNT = 106;
+const KW_INCLUDE = 106;
+const KW_DEFINE = 107;
+const KW_UNDEF = 108;
+const KW_IFDEF = 109;
+const KW_IFNDEF = 110;
+const KW_ELIF = 111;
+const KW_ENDIF = 112;
+const KW_ERROR = 113;
+const KW_PRAGMA = 114;
+const KW_LINE_1 = 115;
+const KW_WARNING = 116;
+const KW_IDENT = 117;
+const KW_PACKED = 118;
+const KW_PACKED_1 = 119;
+const KW_BUILTIN_EXPECT = 120;
+const KW_BUILTIN_CONSTANT_P = 121;
+const KW_BUILTIN_OFFSETOF = 122;
+const KW_BUILTIN_UNREACHABLE = 123;
+const KW_BUILTIN_TRAP = 124;
+const KW_VARIABLE_ARGUMENTS = 125;
+const KW_TS_LEXER = 126;
+const KW_STD = 127;
+const KW_BEGIN = 128;
+const KW_END = 129;
+const KW_PUSH_BACK = 130;
+const KW_EMPLACE_BACK = 131;
+const KW_APPEND = 132;
+const KW_CAPTURED = 133;
+const KW_CLOSURE = 134;
+const KEYWORD_COUNT = 135;

@@ -4,6 +4,7 @@
 // the same order, so the picker shows what a search of one file after the
 // other would find. Open documents can change, so the editor searches them.
 namespace editor;
+import binary;
 import core.search.workspace;
 import loader.walk;
 import platform.linux;
@@ -56,10 +57,6 @@ fn put_name(out: u8[>..]&, part: u8, name: const u8[:]) {
     out.append(name);
 }
 
-fn put_number(out: u8[>..]&, value: i64) {
-    for i in 5 { out.push(((value >> (8*i)) & 255) as u8); }
-}
-
 fn search_exit() {
     unix::hx_writer_exit(0);
     abort("search worker did not exit");
@@ -74,7 +71,7 @@ fn receive_or_exit(fd: i64, packet: u8[:]) -> const u8[:] {
     loop {
         let n = unix::hx_receive(packet, fd);
         if n > 0 { return packet[..n]; }
-        if n != -11 && n != -4 { search_exit(); }
+        if n != unix::EAGAIN && n != unix::EINTR { search_exit(); }
         let _ = unix::hx_poll(fd, -1, 1, -1);
     }
 }
@@ -91,8 +88,8 @@ fn search_for_leader(e: const Editor&, s: WorkspaceScan&, name: const u8[:], out
         if !named { put_name(out, FILE, name); named = true; }
         out.push(ROWS);
         out.push(if rows.extend { 1 } else { 0 });
-        put_number(out, rows.first);
-        put_number(out, rows.last);
+        binary::write_u64le(out, rows.first as u64);
+        binary::write_u64le(out, rows.last as u64);
         // Leave room for another name.
         if out.len > SEARCH_PACKET/2 { send_or_exit(fd, out); out.clear(); out.push(0); }
     }
@@ -204,7 +201,7 @@ fn take_bytes(size: i64) -> const u8[:] {
     return leader.packet[leader.at-size..leader.at];
 }
 
-fn take_name() -> const u8[:] { take_bytes(path::number(take_bytes(2), 0, 2)) }
+fn take_name() -> const u8[:] { take_bytes(binary::u16le(take_bytes(2), 0)) }
 
 // The next part that the leader has sent.
 fn next_reply() -> Reply {
@@ -217,10 +214,10 @@ fn next_reply() -> Reply {
         leader.size = n;
     }
     let part = take_bytes(1)[0];
-    if part == FILE { return Reply.File { name:take_name() }; }
-    if part == DOCUMENT { return Reply.Document { name:take_name() }; }
+    if part == FILE { return Reply.File { name: take_name() }; }
+    if part == DOCUMENT { return Reply.Document { name: take_name() }; }
     if part != ROWS { return if part == END { Reply.End } else { Reply.Lost }; }
-    let data = take_bytes(11);
-    let rows = hgrep::Rows { first:path::number(data, 1, 5), last:path::number(data, 6, 5), extend:data[0] == 1 };
-    return Reply.Rows { rows:rows };
+    let data = take_bytes(17);
+    let rows = hgrep::Rows { first: binary::u64le(data, 1) as i64, last: binary::u64le(data, 9) as i64, extend: data[0] == 1 };
+    return Reply.Rows { rows: rows };
 }

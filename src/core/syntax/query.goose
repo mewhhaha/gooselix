@@ -42,10 +42,10 @@ fn kind_name(kind: Kind) -> const u8[:] {
 
 fn bundled_query(language: const u8[:], kind: const u8[:], out: u8[>..]&) -> bool {
     // Helix has no queries for Goose.
-    if language == "goose" && kind == "highlights" { return bundle::read("src/tui/goose_highlights.scm",out); }
+    if language == "goose" && kind == "highlights" { return bundle::read("src/tui/goose_highlights.scm", out); }
     var name: u8[>..] = [];
-    format(name,"runtime/queries/",language,"/",kind,".scm");
-    bundle::read(name,out)
+    format(name, "runtime/queries/", language, "/", kind, ".scm");
+    bundle::read(name, out)
 }
 
 // xtask validates the files of the checkout.
@@ -57,7 +57,7 @@ const QUERY_LIMIT = 4194304;
 // Append only this file's bytes so a broken parent leaves its child intact.
 fn read_source(path: const u8[:], out: u8[>..]&) -> bool {
     let at = out.len;
-    if !disk::prefix(path,QUERY_LIMIT+1-at,out) || !hx::valid_utf8(out[at..]) {
+    if !disk::prefix(path, QUERY_LIMIT+1-at, out) || !hx::valid_utf8(out[at..]) {
         out.pop_n(out.len-at);
         return false;
     }
@@ -71,11 +71,11 @@ fn load_query(language: const u8[:], kind: Kind, out: u8[>..]&) -> bool {
     var path: u8[>..] = [];
     if checkout_queries.len > 0 {
         format(path, checkout_queries, "/", language, "/", kind_name(kind), ".scm");
-        return read_source(path,out);
+        return read_source(path, out);
     }
     var relative: u8[>..] = [];
     format(relative, "queries/", language, "/", kind_name(kind), ".scm");
-    if runtime::locate(relative,path) { return read_source(path,out); }
+    if runtime::locate(relative, path) { return read_source(path, out); }
     bundled_query(language, kind_name(kind), out)
 }
 
@@ -83,7 +83,7 @@ fn load_query(language: const u8[:], kind: Kind, out: u8[>..]&) -> bool {
 // a valid grammar file name. Never interpret it as a relative path.
 fn query_directory(name: const u8[:]) -> bool {
     name.len > 0 && name.len <= 255 && name != "." && name != ".." &&
-    !contains(name,'/') && !contains(name,0)
+    !contains(name, '/') && !contains(name, 0)
 }
 
 // tree_house::read_query expands each match in place, including the
@@ -117,7 +117,7 @@ fn read_query(language: const u8[:], kind: Kind, out: u8[>..]&) -> bool {
         var task = tasks.pop();
         if task.pos < 0 {
             task.pos = source.len;
-            let _ = load_query(task.language,kind,source);
+            let _ = load_query(task.language, kind, source);
             task.end = source.len;
             if source.len > QUERY_LIMIT { return false; }
         } else {
@@ -125,24 +125,24 @@ fn read_query(language: const u8[:], kind: Kind, out: u8[>..]&) -> bool {
             out.push('\n');
         }
         if task.parent < 0 {
-            if find(source[task.pos..task.end],"inherits") < 0 {
+            if find(source[task.pos..task.end], "inherits") < 0 {
                 out.append(source[task.pos..task.end]);
                 continue;
             }
             if inherits.ops.len == 0 {
                 var err: u8[>..] = [];
-                if !hxre::compile(inherits,";+\\s*inherits\\s*:?\\s*([a-z_,()-]+)\\s*",false,false,err) {
+                if !hxre::compile(inherits, ";+\\s*inherits\\s*:?\\s*([a-z_,()-]+)\\s*", false, false, err) {
                     return false;
                 }
             }
-            let hit = hxre::find_match(inherits,machine,source,task.pos,task.end,true);
+            let hit = hxre::find_match(inherits, machine, source, task.pos, task.end, true);
             if hit.start < 0 {
                 out.append(source[task.pos..task.end]);
                 continue;
             }
             out.append(source[task.pos..hit.start]);
             task.pos = hit.end;
-            hxre::capture_slots(machine,hit.trail,inherits.groups.len);
+            hxre::capture_slots(machine, hit.trail, inherits.groups.len);
             task.parent = machine.slots[2];
             task.last = machine.slots[3];
         }

@@ -17,7 +17,7 @@ fn retain_preview(runs: PreviewRun[>..]&, index: i64) {
         let last .= runs[runs.len-1];
         if last.width < 0 && last.first+last.count == index { last.count++; return; }
     }
-    runs.push(PreviewRun { first:index, width:-1, .. });
+    runs.push(PreviewRun { first: index, width: -1, .. });
 }
 
 // Zero-width splits can share their start with the following segment.
@@ -45,7 +45,7 @@ fn append_preview(text: const u8[:], boundaries: GraphemeBoundaryCursor&, r: Ran
             }
         }
     }
-    runs.push(PreviewRun { first:first, width:past-first, .. });
+    runs.push(PreviewRun { first: first, width: past-first, .. });
 }
 
 fn preview_matches(text: const u8[:], source: const Range[:], runs: PreviewRun[>..]&,

@@ -186,6 +186,7 @@ struct Item {
     // A path references the directory snapshot. Other actions own bytes in Menu.data.
     completion_queue: i64 = -1, completion_option: i64 = -1,
     pending: i64 = 0, resolved: bool = false, show_diagnostic: bool = false,
+    pause: bool = false, // stop the chosen thread
 }
 
 // Ranked indices reference the stable sortText order within a provider.
@@ -247,7 +248,7 @@ fn dismiss() {
 }
 
 fn begin_menu(table: pick::Table, version: i64 = -1, completion: bool = false) {
-    if picker_open && !completion { copy_menu(spare_menu,menu); }
+    if picker_open && !completion { copy_menu(spare_menu, menu); }
     dismiss();
     menu.revision += 1;
     menu.version = version;

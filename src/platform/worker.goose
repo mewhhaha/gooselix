@@ -6,7 +6,7 @@ import platform.linux;
 
 fn wait_child(pid: i64, blocking: bool) -> i64 {
     var code = hx_wait(pid, if blocking { 1 } else { 0 });
-    while code == -4 { code = hx_wait(pid, if blocking { 1 } else { 0 }); }
+    while code == EINTR { code = hx_wait(pid, if blocking { 1 } else { 0 }); }
     code
 }
 
@@ -15,8 +15,8 @@ fn retire_child(retiring: i64[>..]&, pid: i64, group: bool = false) {
     // A Git wrapper may have exited while its filter still holds the
     // output socket. Signal the private group before reaping its leader,
     // while the kernel cannot reuse that ID. Fork-only tasks run alone.
-    let stopped = group && hx_stop_group(pid,1) == 0;
-    if wait_child(pid, false) == -11 {
+    let stopped = group && hx_stop_group(pid, 1) == 0;
+    if wait_child(pid, false) == EAGAIN {
         if !stopped { let _ = hx_stop(pid, 1); }
         retiring.push(pid);
     }
@@ -25,7 +25,7 @@ fn retire_child(retiring: i64[>..]&, pid: i64, group: bool = false) {
 fn reap_children(retiring: i64[>..]&, wait: bool = false) {
     var p = 0;
     for pid in retiring {
-        if wait_child(pid, wait) == -11 {
+        if wait_child(pid, wait) == EAGAIN {
             retiring[p] = pid;
             p++;
         }
@@ -39,10 +39,10 @@ fn send_packet(fd: i64, bytes: const u8[:]) -> bool {
     while true {
         let n = hx_send(bytes, fd);
         if n == bytes.len { return true; }
-        if n == -4 { continue; }
-        if n != -11 { return false; }
+        if n == EINTR { continue; }
+        if n != EAGAIN { return false; }
         let ready = hx_poll(fd, -1, 4, 100);
-        if ready < 0 && ready != -4 { return false; }
+        if ready < 0 && ready != EINTR { return false; }
     }
     false
 }

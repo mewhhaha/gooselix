@@ -18,7 +18,7 @@ import core.selection;
 // scalar scan, including its handling of a replacement character.
 fn pair_mark(text: const u8[:], start: i64, end: i64, a: i64, b: i64, forward: bool) -> i64 {
     if a == b {
-        let found,_ = scan_char(text,a,start,end,if forward { 1 } else { -1 });
+        let found, _ = scan_char(text, a, start, end, if forward { 1 } else { -1 });
         return found;
     }
     let left = hxre::leading_byte(a);
@@ -29,11 +29,11 @@ fn pair_mark(text: const u8[:], start: i64, end: i64, a: i64, b: i64, forward: b
     var past = end;
     while from+8 <= past {
         let at = if forward { from } else { past-8 };
-        let word = binary::u64le(text,at);
+        let word = binary::u64le(text, at);
         var bits = lanes::zero(word^x) | lanes::zero(word^y);
         while bits != 0 {
             let lane = if forward { ctz(bits)/8 } else { 7-clz(bits)/8 };
-            let ch = char_at(text,at+lane);
+            let ch = char_at(text, at+lane);
             if ch == a || ch == b { return at+lane; }
             bits ^= (128 as u64) << (lane*8);
         }
@@ -42,7 +42,7 @@ fn pair_mark(text: const u8[:], start: i64, end: i64, a: i64, b: i64, forward: b
     while from < past {
         let at = if forward { from } else { past-1 };
         if text[at] == left || text[at] == right {
-            let ch = char_at(text,at);
+            let ch = char_at(text, at);
             if ch == a || ch == b { return at; }
         }
         if forward { from += 1; } else { past -= 1; }
@@ -55,15 +55,15 @@ fn pair_side_from(text: const u8[:], target: i64, other: i64, start: i64,
     if count > text.len { return -1; }
     var from = if forward { start } else { 0 };
     var past = if forward { text.len } else { start };
-    var needed = max(1,count);
+    var needed = max(1, count);
     while from < past {
-        let at = pair_mark(text,from,past,target,other,forward);
+        let at = pair_mark(text, from, past, target, other, forward);
         if at < 0 { break; }
-        if char_at(text,at) == target {
+        if char_at(text, at) == target {
             needed -= 1;
             if needed == 0 { return at; }
         } else { needed += 1; }
-        if forward { from = next_char(text,at); } else { past = at; }
+        if forward { from = next_char(text, at); } else { past = at; }
     }
     return -1;
 }
@@ -73,8 +73,8 @@ fn find_nth_pair_side(text: const u8[:], open: i64, close: i64, pos: i64,
     if pos < 0 || pos >= text.len { return -1; }
     let target = if forward { close } else { open };
     let other = if forward { open } else { close };
-    if char_at(text,pos) == target { return pos; }
-    return pair_side_from(text,target,other,if forward { next_char(text,pos) } else { pos },count,forward);
+    if char_at(text, pos) == target { return pos; }
+    return pair_side_from(text, target, other, if forward { next_char(text, pos) } else { pos }, count, forward);
 }
 
 // The mixed-bracket stack decides which closers Helix will consider.
@@ -90,18 +90,18 @@ struct OpeningScan {
 
 fn closest_from(text: const u8[:], r: Range, count: i64) -> i64, i64, i64 {
     let origin = lo(r);
-    let second = next_char(text,origin);
-    let last = prev_char(text,hi(r));
-    var openings = [OpeningScan { prior:origin, .. };9];
+    let second = next_char(text, origin);
+    let last = prev_char(text, hi(r));
+    var openings = [OpeningScan { prior: origin, .. };9];
     var stack: u8[>..] = [];
     var p = origin;
     var first = text.len;
     var n = count;
     while p < text.len {
-        let c,q = decode_char(text,p);
+        let c, q = decode_char(text, p);
         let kind = bracket_index(c);
         if kind >= 0 {
-            first = min(first,p);
+            first = min(first, p);
             let open = OPEN_BRACKETS[kind];
             let state .= openings[kind];
             let depth = state.depth;
@@ -119,33 +119,33 @@ fn closest_from(text: const u8[:], r: Range, count: i64) -> i64, i64, i64 {
                     var left = -1;
                     if right >= last && right < text.len {
                         if origin == 0 {
-                            if char_at(text,right) == open { left = right; }
+                            if char_at(text, right) == open { left = right; }
                             else if state.depth > 0 && state.depth <= 2 { left = state.early[state.depth-1]; }
                         } else if depth > 0 {
                             if depth <= 2 { left = state.early[depth-1]; }
                         } else if state.prior > 0 {
                             // Continue just before the last opening found.
                             // Each type traverses the prefix at most once.
-                            left = pair_side_from(text,open,c,state.prior,state.skipped,false);
+                            left = pair_side_from(text, open, c, state.prior, state.skipped, false);
                             state.prior = left;
                             state.skipped = 0;
                         }
                     }
                     if left >= 0 && left <= second {
                         n -= 1;
-                        if n <= 0 { return left,right,first; }
+                        if n <= 0 { return left, right, first; }
                     }
                 }
             }
         }
         p = q;
     }
-    return -1,-1,first;
+    return -1, -1, first;
 }
 
 fn find_closest_pairs(text: const u8[:], r: Range, count: i64) -> i64, i64 {
-    let a,b,_ = closest_from(text,r,count);
-    return a,b;
+    let a, b, _ = closest_from(text, r, count);
+    return a, b;
 }
 
 struct PairFrame { pos: i64, kind: i64, first: i64 = -1 }
@@ -156,18 +156,18 @@ struct PairFrame { pos: i64, kind: i64, first: i64 = -1 }
 fn cross_pairs(text: const u8[:], at: i64&, past: i64, depth: i64&, stack: PairFrame[>..]&,
                next: const i64[:], answers: Range[:]) -> bool {
     while at < past {
-        let c,q = decode_char(text,at);
+        let c, q = decode_char(text, at);
         let kind = bracket_index(c);
         if kind >= 0 {
             if c == OPEN_BRACKETS[kind] {
                 if stack.len >= 131072 { return false; }
-                stack.push(PairFrame { pos:at,kind:kind, .. });
+                stack.push(PairFrame { pos: at, kind: kind, .. });
             } else {
                 if stack.len == 0 || stack[stack.len-1].kind != kind { return false; }
                 let frame = stack.pop();
                 var i = frame.first;
                 while i >= 0 {
-                    answers[i] = range(frame.pos,at);
+                    answers[i] = range(frame.pos, at);
                     i = next[i];
                 }
                 if stack.len < depth { depth = stack.len; }
@@ -186,21 +186,21 @@ fn nested_pairs(text: const u8[:], ranges: const Range[:], count: i64, pairs: Ra
     var stack: PairFrame[>..] = [];
     var answers: Range[>..] = [];
     var next: i64[>..] = [];
-    next.resize(ranges.len,-1);
-    answers.resize(ranges.len,point(-1));
+    next.resize(ranges.len, -1);
+    answers.resize(ranges.len, point(-1));
     var at = 0;
     var depth = 0;
-    for r,i in ranges {
-        if at > lo(r) || !cross_pairs(text,at,lo(r),depth,stack,next,answers) { return false; }
+    for r, i in ranges {
+        if at > lo(r) || !cross_pairs(text, at, lo(r), depth, stack, next, answers) { return false; }
         depth = stack.len;
-        let last = max(lo(r),prev_char(text,hi(r)));
-        if !cross_pairs(text,at,last,depth,stack,next,answers) { return false; }
+        let last = max(lo(r), prev_char(text, hi(r)));
+        if !cross_pairs(text, at, last, depth, stack, next, answers) { return false; }
         if depth >= count {
             next[i] = stack[depth-count].first;
             stack[depth-count].first = i;
         }
     }
-    if !cross_pairs(text,at,text.len,depth,stack,next,answers) { return false; }
+    if !cross_pairs(text, at, text.len, depth, stack, next, answers) { return false; }
     pairs.append(answers);
     return true;
 }
@@ -212,17 +212,17 @@ fn closest_pairs(text: const u8[:], ranges: const Range[:], count: i64, pairs: R
     var saved = point(-1);
     var visited = 0;
     var tried = false;
-    for r,i in ranges {
+    for r, i in ranges {
         let pos = lo(r);
-        if hi(r) > past || next_char(text,pos) >= past {
+        if hi(r) > past || next_char(text, pos) >= past {
             if !tried && visited >= text.len && ranges.len-i >= 8 {
                 tried = true;
-                if nested_pairs(text,ranges[i..],max(1,count),pairs) { return; }
+                if nested_pairs(text, ranges[i..], max(1, count), pairs) { return; }
             }
-            let a,b,first = closest_from(text,r,count);
+            let a, b, first = closest_from(text, r, count);
             visited += (if b >= 0 { b } else { text.len })-pos;
-            saved = range(a,b);
-            past = if pos > 0 && hi(r) <= first && next_char(text,pos) < first { first } else { -1 };
+            saved = range(a, b);
+            past = if pos > 0 && hi(r) <= first && next_char(text, pos) < first { first } else { -1 };
         }
         pairs.push(saved);
     }
@@ -232,7 +232,7 @@ fn closest_pairs(text: const u8[:], ranges: const Range[:], count: i64, pairs: R
 // negative ch requests the closest pair, and (-1, -1) indicates failure.
 fn find_pairs(text: const u8[:], r: Range, ch: i64, count: i64) -> i64, i64 {
     if ch < 0 { return find_closest_pairs(text, r, count); }
-    if next_char(text,0) == text.len || hi(r) >= text.len { return -1, -1; }
+    if next_char(text, 0) == text.len || hi(r) >= text.len { return -1, -1; }
     let open, close = get_pair(ch);
     let p = cursor(text, r);
     var left = -1;
@@ -256,18 +256,18 @@ struct PairCursor { pos: i64, index: i64, next: i64 = -1 }
 // With symmetric delimiters each occurrence simply drops one level.
 fn collect_side(text: const u8[:], cursors: PairCursor[:], pairs: Range[:], target: i64,
                 other: i64, count: i64, forward: bool) {
-    var heads = dictionary<i64,i64> {};
+    var heads = dictionary<i64, i64> {};
     var active = 0;
     var depth = 0;
     var index = if forward { 0 } else { cursors.len-1 };
     var origin = cursors[index].pos;
     var at = origin;
     while at >= 0 {
-        let ch = char_at(text,at);
+        let ch = char_at(text, at);
         if ch == target {
             depth -= 1;
             if active > 0 && heads.contains(depth) {
-                let first .= heads.get_or_insert(depth,-1);
+                let first .= heads.get_or_insert(depth, -1);
                 var current = first;
                 first = -1;
                 while current >= 0 {
@@ -284,7 +284,7 @@ fn collect_side(text: const u8[:], cursors: PairCursor[:], pairs: Range[:], targ
                 if forward { pairs[cursors[index].index].head = at; }
                 else { pairs[cursors[index].index].anchor = at; }
             } else {
-                let first .= heads.get_or_insert(depth-count,-1);
+                let first .= heads.get_or_insert(depth-count, -1);
                 cursors[index].next = first;
                 first = index;
                 active += 1;
@@ -296,9 +296,9 @@ fn collect_side(text: const u8[:], cursors: PairCursor[:], pairs: Range[:], targ
             depth = 0;
             at = origin;
         } else {
-            let from = if forward { next_char(text,at) } else { max(0,origin) };
+            let from = if forward { next_char(text, at) } else { max(0, origin) };
             let past = if !forward { at } else if origin < 0 { text.len } else { origin };
-            at = pair_mark(text,from,past,target,other,forward);
+            at = pair_mark(text, from, past, target, other, forward);
             if at < 0 { at = origin; }
         }
     }
@@ -306,47 +306,28 @@ fn collect_side(text: const u8[:], cursors: PairCursor[:], pairs: Range[:], targ
 
 fn plain_pairs(text: const u8[:], ranges: const Range[:], ch: i64, count: i64, pairs: Range[>..]&) {
     pairs.clear();
-    if ch < 0 { closest_pairs(text,ranges,count,pairs); return; }
+    if ch < 0 { closest_pairs(text, ranges, count, pairs); return; }
     if ranges.len <= 1 {
         for r in ranges {
-            let a,b = find_pairs(text,r,ch,count);
-            pairs.push(range(a,b));
+            let a, b = find_pairs(text, r, ch, count);
+            pairs.push(range(a, b));
         }
         return;
     }
-    pairs.resize(ranges.len,point(-1));
-    if count > text.len || next_char(text,0) == text.len { return; }
-    let open,close = get_pair(ch);
+    pairs.resize(ranges.len, point(-1));
+    if count > text.len || next_char(text, 0) == text.len { return; }
+    let open, close = get_pair(ch);
     var cursors: PairCursor[>..] = [];
-    for r,i in ranges {
+    for r, i in ranges {
         if hi(r) >= text.len { continue; }
-        let pos = cursor(text,r,true);
-        if open == close && (count == 0 || char_at(text,pos) == open) { continue; }
-        cursors.push(PairCursor { pos:pos,index:i, .. });
+        let pos = cursor(text, r, true);
+        if open == close && (count == 0 || char_at(text, pos) == open) { continue; }
+        cursors.push(PairCursor { pos: pos, index: i, .. });
     }
     if cursors.len == 0 { return; }
-    collect_side(text,cursors,pairs,open,close,max(1,count),false);
-    collect_side(text,cursors,pairs,close,open,max(1,count),true);
+    collect_side(text, cursors, pairs, open, close, max(1, count), false);
+    collect_side(text, cursors, pairs, close, open, max(1, count), true);
     for &pair in pairs {
         if pair.anchor < 0 || pair.head < 0 { pair = point(-1); }
     }
-}
-
-// Collect complete pairs atomically. Duplicate delimiter positions would
-// cause two cursor edits to change the same byte.
-fn get_surround_pos(text: const u8[:], ranges: const Range[:], ch: i64,
-                    count: i64, positions: i64[>..]&) -> bool {
-    var result: i64[>..] = [];
-    var seen = dictionary<i64,bool> {};
-    var pairs: Range[>..] = [];
-    plain_pairs(text,ranges,ch,count,pairs);
-    for pair in pairs {
-        let a = pair.anchor;
-        let b = pair.head;
-        if a < 0 || b < 0 || !seen.insert(a,true) || !seen.insert(b,true) { return false; }
-        result.push(a);
-        result.push(b);
-    }
-    positions.append(result);
-    return true;
 }

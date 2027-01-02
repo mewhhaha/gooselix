@@ -105,11 +105,11 @@ fn describe(out: u8[>..]&) {
 // The places of the commands of a custom provider.
 let ACTIONS: const u8[:][4] = ["yank", "paste", "yank-primary", "paste-primary"];
 
-fn provider_option(c: Options&, access: tui::Access, value: const u8[:], out: u8[>..]&) -> bool {
+fn provider_option(c: Options&, access: tui::Access) -> bool {
     match access {
-        Get => { out.append(provider_name(if c.provider == Provider.Detect { detect() } else { c.provider })); },
-        Set => {
-            let provider, known = PROVIDERS.named(value);
+        Get to => { to.out.append(provider_name(if c.provider == Provider.Detect { detect() } else { c.provider })); },
+        Set from => {
+            let provider, known = PROVIDERS.named(from.value);
             if !known { return false; }
             c.provider = provider;
         },
@@ -118,12 +118,12 @@ fn provider_option(c: Options&, access: tui::Access, value: const u8[:], out: u8
 }
 
 // The program of one of the actions.
-fn command_option(c: Options&, data: u8[>..]&, action: i64, access: tui::Access, value: const u8[:], out: u8[>..]&) -> bool {
+fn command_option(c: Options&, data: u8[>..]&, action: i64, access: tui::Access) -> bool {
     match access {
-        Get => { out.append(bytes(data, c.commands[action])); },
-        Set => {
+        Get to => { to.out.append(bytes(data, c.commands[action])); },
+        Set from => {
             let start = data.len;
-            data.append(value);
+            data.append(from.value);
             c.commands[action] = Span { start, data.len };
             c.provider = Provider.Custom;
         },
@@ -131,12 +131,12 @@ fn command_option(c: Options&, data: u8[>..]&, action: i64, access: tui::Access,
     true
 }
 
-fn arguments_option(c: Options&, data: u8[>..]&, action: i64, access: tui::Access, value: const u8[:], out: u8[>..]&) -> bool {
+fn arguments_option(c: Options&, data: u8[>..]&, action: i64, access: tui::Access) -> bool {
     match access {
-        Get => { string_list::write(bytes(data, c.args[action]), out); },
-        Set => {
+        Get to => { string_list::write(bytes(data, c.args[action]), to.out); },
+        Set from => {
             let start = data.len;
-            if !string_list::read(value, data) { return false; }
+            if !string_list::read(from.value, data) { return false; }
             c.args[action] = Span { start, data.len };
             c.provider = Provider.Custom;
         },
@@ -161,7 +161,7 @@ fn execute(program: const u8[:], args: const u8[:], src: const u8[:], out: u8[>.
     }
     var messages: u8[>..] = [];
     let status = proc::run(program, args, "", src, out, messages, mode);
-    if status == -32 { err.append("failed to write to clipboard provider's stdin"); }
+    if status == unix::EPIPE { err.append("failed to write to clipboard provider's stdin"); }
     else if status < 0 { path::os_error(err, status); }
     if status > 0 {
         var message: u8[>..] = [];

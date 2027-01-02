@@ -4,6 +4,7 @@
 namespace svc;
 
 import lsp.state;
+import lsp.preferences;
 import lsp.documents;
 import event.debounce;
 
@@ -22,10 +23,12 @@ struct ViewCursor {
 
 var view_cursors: ViewCursor[>..] = [];
 var hint_timer = event::Debounce {};
-var hints_enabled = false;
 // Servers that finished their initialization, and the ones seen by the queries.
-var ready_servers = 0;
-var known_servers = 0;
+struct ServerGreeting {
+    ready: i64 = 0,
+    known: i64 = 0,
+}
+var greeting = ServerGreeting {};
 
 fn view_cursor(index: i64, view: i64) -> i64 {
     for v, i in view_cursors {
@@ -45,7 +48,7 @@ fn forget_cursors(index: i64) {
 }
 
 fn queue_hint(v: ViewCursor&) {
-    if !hints_enabled { return; }
+    if !preferences.action_hints { return; }
     v.hint = true;
     event::schedule(hint_timer, rpc::now(), 200);
 }
@@ -96,7 +99,7 @@ fn end_cursors() {
     for v in view_cursors {
         if !v.exists { continue; }
         view_cursors[count] = v;
-        view_cursors[count].focused = v.focused && v.view == focus_view && v.document == foreground;
+        view_cursors[count].focused = v.focused && v.view == viewpoint.view && v.document == foreground;
         count++;
     }
     view_cursors.pop_n(view_cursors.len - count);
@@ -105,9 +108,9 @@ fn end_cursors() {
 // A new server answers for the focused split only. The others ask again
 // after their next change.
 fn greet_servers() {
-    if known_servers == ready_servers { return; }
-    known_servers = ready_servers;
-    let at = view_cursor(foreground, focus_view);
+    if greeting.known == greeting.ready { return; }
+    greeting.known = greeting.ready;
+    let at = view_cursor(foreground, viewpoint.view);
     if at < 0 { return; }
     view_cursors[at].highlight = true;
     queue_hint(view_cursors[at]);

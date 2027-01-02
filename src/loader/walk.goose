@@ -38,7 +38,7 @@ fn compressed(name: const u8[:]) -> bool {
     for suffix in ["zip", "gz", "bz2", "zst", "lzo", "sz", "tgz", "tbz2", "lz", "lz4", "lzma", "z", "Z", "xz", "7z", "rar", "cab"] {
         if ext == suffix { return true; }
     }
-    return false;
+    false
 }
 
 // Directory entries are opaque Linux byte strings. Only NUL is safe as
@@ -52,7 +52,7 @@ fn add(out: u8[>..]&, path: const u8[:], directory: bool) {
 // WalkDir reports a followed link to a directory above it as an error.
 fn loops(stack: const Directory[:], meta: path::Metadata) -> bool {
     for frame in stack { if path::same_file(frame.meta, meta) { return true; } }
-    return false;
+    false
 }
 
 struct Entry { kind: u8, start: i64, past: i64 }
@@ -65,7 +65,7 @@ fn read_entries(dir: const u8[:], meta: path::Metadata, out: u8[>..]&, sources: 
     let ok = disk::every_entry_with_type(dir, meta) { name, kind =>
         if names.len+2*entries.len+name.len+2 > room { return false; }
         if name[0] == '.' { note_rules(sources, name); }
-        entries.push(Entry { kind:kind, start:names.len, past:names.len+name.len });
+        entries.push(Entry { kind: kind, start: names.len, past: names.len+name.len });
         names.append(name);
         true
     };
@@ -86,21 +86,21 @@ fn push_dir(r: Rules&, stack: Directory[>..]&, names: u8[>..]&, dir: const u8[:]
     let start = names.len;
     var target: u8[>..] = [];
     if symlink && !path::resolve_target(dir, target) { return false; }
-    var sources = RuleFiles { git:false, jj:false, gitignore:false, ignore:false, helix:false };
+    var sources = RuleFiles { git: false, jj: false, gitignore: false, ignore: false, helix: false };
     if !read_entries(if symlink { target[..] } else { dir }, meta, names, sources) { return false; }
     let rules = r.list.len;
     let patterns = glob::mark(r.patterns);
     let git = directory_rules(r, dir, parent_git, false, sources);
-    stack.push(Directory { path_len:dir.len, meta:meta, names:start, pos:start, end:names.len, git:git,
-                           rules:rules, patterns:patterns });
-    return true;
+    stack.push(Directory { path_len: dir.len, meta: meta, names: start, pos: start, end: names.len, git: git,
+                           rules: rules, patterns: patterns });
+    true
 }
 
 fn linked_inside(pathname: const u8[:], root: const u8[:]) -> bool {
     var absolute: u8[>..] = [];
     if !physical(pathname, absolute) { return true; }
-    return absolute == root || root == "/" ||
-           (absolute.len > root.len && starts_with(absolute, root) && absolute[root.len] == '/');
+    absolute == root || root == "/" ||
+    (absolute.len > root.len && starts_with(absolute, root) && absolute[root.len] == '/')
 }
 
 // Each stack frame owns its appended range in the name and pattern arenas.
@@ -142,7 +142,7 @@ fn flatten_step(w: Walker&) -> bool {
     w.full.append(w.listing);
     if path::directory(w.full) { return true; }
     w.full.pop_n(w.full.len - len);
-    return false;
+    false
 }
 
 fn resolve_root(w: Walker&, root: const u8[:], err: u8[>..]&) -> bool {
@@ -157,7 +157,7 @@ fn resolve_root(w: Walker&, root: const u8[:], err: u8[>..]&) -> bool {
     if w.original != w.base { w.logical.append(w.original); }
     w.full.append(w.base);
     w.offset = if w.base.len == 1 { 1 } else { w.base.len + 1 };
-    return true;
+    true
 }
 
 fn begin(w: Walker&, rules: Rules&, root: const u8[:], err: u8[>..]&) -> bool {
@@ -168,7 +168,7 @@ fn begin(w: Walker&, rules: Rules&, root: const u8[:], err: u8[>..]&) -> bool {
     // A picker beside a file in a missing directory opens without any files.
     let _ = push_dir(rules, w.stack, w.names, w.base, path::metadata(w.base), parent_git);
     w.parent_pending = rules.options.explorer && w.original.len > 1;
-    return true;
+    true
 }
 
 // Directory reads are sorted by name. Resume a depth-first traversal at
@@ -212,7 +212,7 @@ fn advance(w: Walker&, rules: Rules&, out: u8[>..]&, deadline_ns: i64) -> bool {
         if w.full.len > 1 { w.full.push('/'); }
         w.full.append(name);
         // The listing already tells that an entry is a regular file.
-        var meta = if kind == disk::DT_REG { path::Metadata { exists:true, mode:0x8000, .. } }
+        var meta = if kind == disk::DT_REG { path::Metadata { exists: true, mode: 0x8000, .. } }
                    else { path::metadata(w.full, false) };
         let symlink = (meta.mode & 0xF000) == 0xA000;
         if symlink {
@@ -246,7 +246,7 @@ fn advance(w: Walker&, rules: Rules&, out: u8[>..]&, deadline_ns: i64) -> bool {
         }
     }
     if w.files_only.len > 0 { add(out, w.files_only, false); }
-    return false;
+    false
 }
 
 // The picker, explorer and search share one foreground walk. Blocking calls
@@ -267,33 +267,33 @@ fn cancel_files() {
     pending_walk.flattening = false;
     pending_walk.parent_pending = false;
     pending_rules.clear();
-    glob::restore(pending_patterns, glob::Mark { code:0, intervals:0, bytes:0 });
+    glob::restore(pending_patterns, glob::Mark { code: 0, intervals: 0, bytes: 0 });
 }
 
 fn begin_files(root: const u8[:], cfg: const editor::Config&, err: u8[>..]&,
                all_files: bool = false, explorer: bool = false) -> bool {
     cancel_files();
-    pending_walk.opts = options(cfg, explorer);
+    pending_walk.opts = if explorer { cfg.explorer } else { cfg.files };
     pending_walk.opts.all_files = all_files;
-    var rules = Rules { patterns:pending_patterns, list:pending_rules, options:pending_walk.opts };
-    return begin(pending_walk, rules, root, err);
+    var rules = Rules { patterns: pending_patterns, list: pending_rules, options: pending_walk.opts };
+    begin(pending_walk, rules, root, err)
 }
 
 fn next_files(out: u8[>..]&, deadline_ns: i64) -> bool {
-    var rules = Rules { patterns:pending_patterns, list:pending_rules, options:pending_walk.opts };
+    var rules = Rules { patterns: pending_patterns, list: pending_rules, options: pending_walk.opts };
     let pending = advance(pending_walk, rules, out, deadline_ns);
     if !pending { cancel_files(); }
-    return pending;
+    pending
 }
 
 fn enumerate(root: const u8[:], opts: Options, out: u8[>..]&, err: u8[>..]&) -> bool {
     var w = Walker {};
     var patterns = glob::Set {};
     var list: Rule[>..] = [];
-    var rules = Rules { patterns:patterns, list:list, options:opts };
+    var rules = Rules { patterns: patterns, list: list, options: opts };
     if !begin(w, rules, root, err) { return false; }
     let _ = advance(w, rules, out, -1);
-    return true;
+    true
 }
 
 // The command prompt walks a single directory. Directory entries already
@@ -338,12 +338,12 @@ fn completion_entry(w: Walker&, rules: Rules&, name: const u8[:], kind: u8, git:
 // fuzzy scores and sorts unfiltered results after adding directory suffixes.
 fn completion_names(root: const u8[:], directory: bool, out: u8[>..]&, kinds: EntryKind[>..]&,
                     absolute: bool = false) {
-    let opts = Options { parents:true, ignore:true, git_ignore:true, git_global:true,
-                         git_exclude:true, depth:1, helix_ignore:false, .. };
+    let opts = Options { parents: true, ignore: true, git_ignore: true, git_global: true,
+                         git_exclude: true, depth: 1, helix_ignore: false, .. };
     var w = Walker {};
     var patterns = glob::Set {};
     var list: Rule[>..] = [];
-    var rules = Rules { patterns:patterns, list:list, options:opts };
+    var rules = Rules { patterns: patterns, list: list, options: opts };
     var err: u8[>..] = [];
     if !resolve_root(w, root, err) || !path::directory(w.original) { return; }
     // For a bare tilde the root itself also has a nonempty absolute
@@ -362,9 +362,9 @@ fn completion_names(root: const u8[:], directory: bool, out: u8[>..]&, kinds: En
 }
 
 fn files(root: const u8[:], cfg: const editor::Config&, out: u8[>..]&, err: u8[>..]&) -> bool {
-    enumerate(root, options(cfg, false), out, err)
+    enumerate(root, cfg.files, out, err)
 }
 
 fn entries(root: const u8[:], cfg: const editor::Config&, out: u8[>..]&, err: u8[>..]&) -> bool {
-    enumerate(root, options(cfg, true), out, err)
+    enumerate(root, cfg.explorer, out, err)
 }

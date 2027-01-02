@@ -32,9 +32,14 @@ var bytes = slice_pool<u8> {};
 
 fn pending() -> bool { jobs.len > 0 }
 
-fn running() -> bool {
-    for job in jobs { if job.handle > 0 { return true; } }
-    false
+fn watch(w: unix::Wakeups&) {
+    for job in jobs {
+        if job.handle <= 0 { continue; }
+        let child = proc::children[job.handle-1];
+        if !job.output.done { unix::watch(w, child.io); }
+        if !job.errors.done { unix::watch(w, child.err); }
+        if job.output.done && job.errors.done { unix::wake_within(w, 5); }
+    }
 }
 
 fn start(e: const editor::Editor&, command: const u8[:], err: u8[>..]&) -> bool {
@@ -45,7 +50,7 @@ fn start(e: const editor::Editor&, command: const u8[:], err: u8[>..]&) -> bool 
         var empty: u8[>..] = [];
         return editor::shell_output(h, "", "", empty, err);
     }
-    jobs.push(Job { handle:h, .. });
+    jobs.push(Job { handle: h, .. });
     true
 }
 
@@ -76,7 +81,7 @@ fn open_external(url: const u8[:]) -> bool {
     span.move_from(url);
     let at = bytes.items.range_index(span);
     let job .= jobs.push(Job {
-        handle:0, url:Stream { start:at, size:url.len, capacity:url.len, .. }, ..
+        handle: 0, url: Stream { start: at, size: url.len, capacity: url.len, .. }, ..
     });
     if try_opener(job) { return true; }
     remove(jobs.len-1);
@@ -124,7 +129,7 @@ fn read(stream: Stream&, fd: i64, data: u8[>..]&, discard: bool, pipe: bool) -> 
         if !pooled::fits(bytes, capacity, limit, stream.start, stream.capacity) {
             capacity = stream.size+n;
             if !pooled::fits(bytes, capacity, limit, stream.start, stream.capacity) &&
-               !compact(stream, n, limit) { return -27; }
+               !compact(stream, n, limit) { return unix::EFBIG; }
         }
         let start = stream.start;
         let span = realloc_slice(bytes, bytes.items[start..start+stream.capacity], capacity);
@@ -180,14 +185,14 @@ fn pump(job: Job&, data: u8[>..]&) {
         if n < 0 || m < 0 || job.output.size > 268435456 || job.errors.size > 16777216 {
             proc::cancel_group(job.handle);
             job.handle = 0;
-            job.status = -27;
+            job.status = unix::EFBIG;
             return;
         }
         if n+m == 0 { break; }
     }
     if !job.output.done || !job.errors.done { return; }
     let status = unix::hx_wait(child.pid, unix::WAIT_SIGNAL);
-    if status == -11 || status == -4 { return; }
+    if status == unix::EAGAIN || status == unix::EINTR { return; }
     proc::release(job.handle);
     job.handle = 0;
     job.status = status;

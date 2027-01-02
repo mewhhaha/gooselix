@@ -9,7 +9,7 @@ import platform.linux;
 // with CAP_DAC_OVERRIDE, such as root.
 fn readonly(name: const u8[:]) -> bool {
     let status = unix::hx_access(name, 2);
-    status < 0 && status != -2
+    status < 0 && status != unix::ENOENT
 }
 
 fn same(a: path::Metadata, b: path::Metadata) -> bool {
@@ -19,7 +19,7 @@ fn same(a: path::Metadata, b: path::Metadata) -> bool {
 // Read into the destination region. Some regular files, including
 // procfs entries, report a size of zero even when they have content.
 fn open_error(name: const u8[:]) -> i64 {
-    let fd = unix::hx_open(name, 0x800, 0);
+    let fd = unix::hx_open(name, unix::O_NONBLOCK, 0);
     if fd < 0 { return fd; }
     let _ = unix::hx_close(fd);
     0
@@ -41,7 +41,7 @@ fn extend(data: u8[>..]&, size: i64) {
 // Return zero, the error that stopped the read or EFBIG for a document
 // over the size limit. F gets what has been read each time there is more.
 fn read_prefixed<F>(name: const u8[:], meta: path::Metadata, data: u8[>..]&, start: i64&) -> i64 {
-    let fd = unix::hx_open(name, 0x800, 0);
+    let fd = unix::hx_open(name, unix::O_NONBLOCK, 0);
     if fd < 0 { return fd; }
     defer { let _ = unix::hx_close(fd); }
     if meta.size < 0 || meta.size > unix::document_limit() { return TOO_LARGE; }
@@ -64,7 +64,7 @@ fn read_remaining(fd: i64, data: u8[>..]&) -> i64 {
     read_extra(fd, data, start)
 }
 
-let TOO_LARGE = -27;
+let TOO_LARGE = unix::EFBIG;
 let READ_SIZE = 262144;
 
 fn read_extra(fd: i64, data: u8[>..]&, start: i64&) -> i64 {
@@ -87,7 +87,7 @@ fn read_extra(fd: i64, data: u8[>..]&, start: i64&) -> i64 {
 
 fn sync(fd: i64, in_place: bool) -> i64 {
     let code = unix::hx_fsync(fd);
-    if in_place && code == -95 { 0 } else { code } // EOPNOTSUPP
+    if in_place && code == unix::EOPNOTSUPP { 0 } else { code }
 }
 
 fn write(fd: i64, data: const u8[:]) -> i64 {
@@ -95,7 +95,7 @@ fn write(fd: i64, data: const u8[:]) -> i64 {
     while at < data.len {
         let n = unix::hx_write(data[at..], fd);
         if n < 0 { return n; }
-        if n == 0 { return -5; } // EIO
+        if n == 0 { return unix::EIO; }
         at += n;
     }
     0
@@ -106,10 +106,10 @@ fn temporary(name: const u8[:], suffix: const u8[:], tmp: u8[>..]&) -> i64 {
         tmp.clear();
         format(tmp, path::parent(name), "/.gooselix-", unix::hx_pid(), "-", clock_ns(), "-", retry, suffix);
         // O_RDWR | O_CREAT | O_EXCL, private until the write completes.
-        let fd = unix::hx_open(tmp, 194, 384);
-        if fd != -17 { return fd; }
+        let fd = unix::hx_open(tmp, unix::O_RDWR | unix::O_CREAT | unix::O_EXCL, 384);
+        if fd != unix::EEXIST { return fd; }
     }
-    -17
+    unix::EEXIST
 }
 
 fn discard(tmp: const u8[:], expected: path::Metadata) {
@@ -194,7 +194,7 @@ fn in_place(name: const u8[:], data: const u8[:], meta: path::Metadata,
             backup: bool, err: u8[>..]&) -> bool {
     // Open the target without truncation. Back up hard links and indirect
     // symlinks in bounded chunks and restore through the same descriptor.
-    let fd = unix::hx_open(name, if backup { 0x20802 } else { 0x20801 }, 0);
+    let fd = unix::hx_open(name, unix::O_NOFOLLOW | unix::O_NONBLOCK | (if backup { unix::O_RDWR } else { unix::O_WRONLY }), 0);
     if fd < 0 { path::os_error(err, fd); return false; }
     var tmp: u8[>..] = [];
     var copy = -1;
@@ -257,7 +257,7 @@ fn refusal(name: const u8[:], meta: path::Metadata, expected: path::Metadata, fo
 
 // Devices and pipes are written in place. There is nothing to back up.
 fn special(name: const u8[:], data: const u8[:], err: u8[>..]&) -> bool {
-    let fd = unix::hx_open(name, 0x80241, 438); // O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC
+    let fd = unix::hx_open(name, unix::O_WRONLY | unix::O_CREAT | unix::O_TRUNC, 438);
     if fd < 0 { path::os_error(err, fd); return false; }
     var status = write(fd, data);
     if status == 0 { status = sync(fd, true); }
@@ -268,7 +268,7 @@ fn special(name: const u8[:], data: const u8[:], err: u8[>..]&) -> bool {
 }
 
 fn write_new(name: const u8[:], data: const u8[:], err: u8[>..]&) -> bool {
-    let fd = unix::hx_open(name, 193, 438);
+    let fd = unix::hx_open(name, unix::O_WRONLY | unix::O_CREAT | unix::O_EXCL, 438);
     if fd < 0 { path::os_error(err, fd); return false; }
     let created = path::descriptor(fd);
     var status = write(fd, data);
@@ -289,7 +289,7 @@ fn save(name: const u8[:], data: const u8[:], expected: path::Metadata,
         // The parent check precedes writability. If lookup fails on
         // the final component, Helix checks access before opening it.
         let parent, status = path::metadata_result(path::parent(name));
-        if !parent.exists && status != -2 {
+        if !parent.exists && status != unix::ENOENT {
             if force { path::os_error(err, status); }
             else { err.append(MISSING_PARENT); }
         } else {
@@ -317,8 +317,8 @@ fn save(name: const u8[:], data: const u8[:], expected: path::Metadata,
 // LSP CreateFile has a distinct lifecycle. The new empty file exists
 // immediately, while any following text edits remain in the editor.
 fn create_empty(file: const u8[:], overwrite: bool) -> i64 {
-    // O_WRONLY | O_CREAT | O_NONBLOCK | O_CLOEXEC, then O_TRUNC or O_EXCL.
-    let fd = unix::hx_open(file, 0x80841 | (if overwrite { 0x200 } else { 0x80 }), 438);
+    let create = unix::O_WRONLY | unix::O_CREAT | unix::O_NONBLOCK;
+    let fd = unix::hx_open(file, create | (if overwrite { unix::O_TRUNC } else { unix::O_EXCL }), 438);
     if fd < 0 { return fd; }
     unix::hx_close(fd)
 }
@@ -326,7 +326,7 @@ fn create_empty(file: const u8[:], overwrite: bool) -> i64 {
 // Bounded reads for previews. wtime's standalone host supplies ordinary
 // whole-file reads. The editor host also supports streaming from an fd.
 fn prefix(name: const u8[:], limit: i64, data: u8[>..]&) -> bool {
-    let fd = unix::hx_open(name, 0, 0);
+    let fd = unix::hx_open(name, unix::O_RDONLY, 0);
     if fd < 0 { return false; }
     defer { let _ = unix::hx_close(fd); }
     var buf: u8[32768] = [0;32768];

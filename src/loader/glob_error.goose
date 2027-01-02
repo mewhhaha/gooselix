@@ -9,12 +9,12 @@ fn class_error(pattern: const u8[:], pos: i64&, out: u8[>..]&) -> bool {
     var range = false;
     while at < pattern.len {
         let c = pattern[at];
-        let next = hx::next_char(pattern,at);
+        let next = hx::next_char(pattern, at);
         if c == ']' && low >= 0 { pos = next; return false; }
         if range {
-            if hx::char_at(pattern,low) > hx::char_at(pattern,at) {
-                let first = pattern[low..hx::next_char(pattern,low)];
-                format(out,"invalid range; '",first,"' > '",pattern[at..next],"'");
+            if hx::char_at(pattern, low) > hx::char_at(pattern, at) {
+                let first = pattern[low..hx::next_char(pattern, low)];
+                format(out, "invalid range; '", first, "' > '", pattern[at..next], "'");
                 return true;
             }
             range = false;
@@ -31,7 +31,7 @@ fn describe_error(pattern: const u8[:], out: u8[>..]&) {
     while p < pattern.len {
         let c = pattern[p];
         p += 1;
-        if c == '[' { if class_error(pattern,p,out) { return; } }
+        if c == '[' { if class_error(pattern, p, out) { return; } }
         else if c == '{' { depth += 1; }
         else if c == '}' {
             depth -= 1;
@@ -49,6 +49,6 @@ fn describe_error(pattern: const u8[:], out: u8[>..]&) {
 }
 
 fn explain(pattern: const u8[:], out: u8[>..]&) {
-    format(out,"error parsing glob '",pattern,"': ");
-    describe_error(pattern,out);
+    format(out, "error parsing glob '", pattern, "': ");
+    describe_error(pattern, out);
 }

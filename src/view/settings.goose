@@ -5,13 +5,20 @@ import std;
 import stdx.named;
 import binary;
 import core.chars;
-import loader.toml;
 import view.graphics;
 import view.layout_options;
 import view.setting_names;
 
-// Get appends to the output, Set reads the value.
-enum Access { Get, Set }
+// Reads a setting as text, or writes it.
+enum Access { Get { out: u8[>..]& }, Set { value: const u8[:] } }
+
+// Goose cannot tell that VALUE is no part of TARGET, so copy it first.
+fn replace_value(target: u8[>..]&, value: const u8[:]) {
+    var fresh: u8[>..] = [];
+    fresh.append(value);
+    target.clear();
+    target.append(fresh);
+}
 
 fn setting_row(name: const u8[:]) -> NamedSetting {
     for row in SETTINGS { if row.name == name { return row; } }
@@ -21,22 +28,22 @@ fn setting_row(name: const u8[:]) -> NamedSetting {
 
 fn setting_named(name: const u8[:]) -> Setting { setting_row(name).setting }
 
-fn flag(target: bool&, access: Access, value: const u8[:], out: u8[>..]&) -> bool {
+fn flag(target: bool&, access: Access) -> bool {
     match access {
-        Get => { out.append(if target { "true" } else { "false" }); },
-        Set => {
-            if value != "true" && value != "false" { return false; }
-            target = value == "true";
+        Get to => { to.out.append(if target { "true" } else { "false" }); },
+        Set from => {
+            if from.value != "true" && from.value != "false" { return false; }
+            target = from.value == "true";
         },
     }
     true
 }
 
-fn integer(target: i64&, access: Access, value: const u8[:], out: u8[>..]&, lo: i64, hi: i64) -> bool {
+fn integer(target: i64&, access: Access, lo: i64, hi: i64) -> bool {
     match access {
-        Get => { format(out, target); },
-        Set => {
-            let n, ok = parse_int(value);
+        Get to => { format(to.out, target); },
+        Set from => {
+            let n, ok = parse_int(from.value);
             if !ok || n < lo || n > hi { return false; }
             target = n;
         },
@@ -45,11 +52,11 @@ fn integer(target: i64&, access: Access, value: const u8[:], out: u8[>..]&, lo: 
 }
 
 // One of the values that have a name.
-fn choice<T>(target: T&, known: const Named<T>[:], access: Access, value: const u8[:], out: u8[>..]&) -> bool {
+fn choice<T>(target: T&, known: const Named<T>[:], access: Access) -> bool {
     match access {
-        Get => { for item in known { if item.value == target { out.append(item.name); } } },
-        Set => {
-            let chosen, valid = known.named(value);
+        Get to => { for item in known { if item.value == target { to.out.append(item.name); } } },
+        Set from => {
+            let chosen, valid = known.named(from.value);
             if !valid { return false; }
             target = chosen;
         },
@@ -80,34 +87,34 @@ let LINE_NUMBERS: Named<bool>[2] = [Named { "absolute", false }, Named { "relati
 
 // Whitespace and indent markers deserialize as a Rust char. A wide
 // scalar is valid, while a cluster made of several scalars is not.
-fn character(target: u8[..16]&, access: Access, value: const u8[:], out: u8[>..]&) -> bool {
+fn character(target: u8[..16]&, access: Access) -> bool {
     match access {
-        Get => { out.append(target); },
-        Set => {
-            if value.len == 0 || value.len > 4 { return false; }
-            let ch, after = hx::decode_char(value, 0);
-            if after != value.len || (ch == 0xfffd && after == 1) { return false; }
+        Get to => { to.out.append(target); },
+        Set from => {
+            if from.value.len == 0 || from.value.len > 4 { return false; }
+            let ch, after = hx::decode_char(from.value, 0);
+            if after != from.value.len || (ch == 0xfffd && after == 1) { return false; }
             target.clear();
-            target.append(value);
+            target.append(from.value);
         },
     }
     true
 }
 
-fn rulers(v: Options&, data: u8[>..]&, access: Access, value: const u8[:], out: u8[>..]&) -> bool {
+fn rulers(v: Options&, data: u8[>..]&, access: Access) -> bool {
     match access {
-        Get => {
+        Get to => {
             let bytes = layout_value(v.layout, data, LAYOUT_RULERS, bytes_of(v.rulers));
-            out.push('[');
+            to.out.push('[');
             for i in bytes.len/2 {
-                if i > 0 { out.append(", "); }
-                format(out, binary::u16le(bytes, 2*i));
+                if i > 0 { to.out.append(", "); }
+                format(to.out, binary::u16le(bytes, 2*i));
             }
-            out.push(']');
+            to.out.push(']');
         },
-        Set => {
+        Set from => {
             var columns: u16[>..] = [];
-            if !ruler_values(value, columns) { return false; }
+            if !ruler_values(from.value, columns) { return false; }
             v.ruler = 0;
             v.ruler_language = -1;
             v.rulers.clear();
@@ -119,91 +126,85 @@ fn rulers(v: Options&, data: u8[>..]&, access: Access, value: const u8[:], out: 
     true
 }
 
-fn whitespace(v: Options&, access: Access, value: const u8[:], out: u8[>..]&) -> bool {
+fn whitespace(v: Options&, access: Access) -> bool {
     match access {
-        Get => { out.append(if v.whitespace { "all" } else { "none" }); },
-        Set => {
-            if value != "all" && value != "none" { return false; }
-            v.whitespace = value == "all";
+        Get to => { to.out.append(if v.whitespace { "all" } else { "none" }); },
+        Set from => {
+            if from.value != "all" && from.value != "none" { return false; }
+            v.whitespace = from.value == "all";
         },
     }
     true
 }
 
-fn whitespace_kind(v: Options&, at: i64, access: Access, value: const u8[:], out: u8[>..]&) -> bool {
+fn whitespace_kind(v: Options&, at: i64, access: Access) -> bool {
     match access {
-        Get => { out.append(if show_whitespace(v, at) { "all" } else { "none" }); },
-        Set => {
-            if value != "all" && value != "none" { return false; }
-            v.render_whitespace[at] = if value == "all" { 1 } else { 0 };
+        Get to => { to.out.append(if show_whitespace(v, at) { "all" } else { "none" }); },
+        Set from => {
+            if from.value != "all" && from.value != "none" { return false; }
+            v.render_whitespace[at] = if from.value == "all" { 1 } else { 0 };
         },
     }
     true
 }
 
 // Variable length values are in data.
-fn view_option(v: Options&, data: u8[>..]&, setting: Setting, access: Access, value: const u8[:], out: u8[>..]&) -> bool {
+fn view_option(v: Options&, data: u8[>..]&, setting: Setting, access: Access) -> bool {
     let status .= v.status;
     let diagnostics .= v.diagnostics;
     match setting {
-        StatuslineLeft => layout_list(v.layout, data, LAYOUT_LEFT, status.left, STATUS_ELEMENTS, access, value, out),
-        StatuslineCenter => layout_list(v.layout, data, LAYOUT_CENTER, status.center, STATUS_ELEMENTS, access, value,
-                                        out),
-        StatuslineRight => layout_list(v.layout, data, LAYOUT_RIGHT, status.right, STATUS_ELEMENTS, access, value, out),
-        StatuslineDiagnostics => layout_list(v.layout, data, LAYOUT_DIAGNOSTICS, status.diagnostics, STATUS_SEVERITIES, access, value, out),
+        StatuslineLeft => layout_list(v.layout, data, LAYOUT_LEFT, status.left, STATUS_ELEMENTS, access),
+        StatuslineCenter => layout_list(v.layout, data, LAYOUT_CENTER, status.center, STATUS_ELEMENTS, access),
+        StatuslineRight => layout_list(v.layout, data, LAYOUT_RIGHT, status.right, STATUS_ELEMENTS, access),
+        StatuslineDiagnostics => layout_list(v.layout, data, LAYOUT_DIAGNOSTICS, status.diagnostics, STATUS_SEVERITIES, access),
         StatuslineWorkspaceDiagnostics =>
-            layout_list(v.layout, data, LAYOUT_WORKSPACE, status.workspace_diagnostics, STATUS_SEVERITIES, access,
-                        value, out),
-        StatuslineSeparator => layout_text(v.layout, data, LAYOUT_SEPARATOR, status.separator, access, value, out),
-        StatuslineModeNormal => layout_text(v.layout, data, LAYOUT_NORMAL, status.normal, access, value, out),
-        StatuslineModeInsert => layout_text(v.layout, data, LAYOUT_INSERT, status.insert, access, value, out),
-        StatuslineModeSelect => layout_text(v.layout, data, LAYOUT_SELECT, status.select, access, value, out),
-        GuttersLayout => {
-            if !layout_list(v.layout, data, LAYOUT_GUTTERS, v.gutters, GUTTERS, access, value, out) { return false; }
-            if access != Access.Get { v.line_numbers = true; }
-            return true;
-        },
-        Rulers => rulers(v, data, access, value, out),
-        SoftWrapWrapIndicator => layout_text(v.layout, data, LAYOUT_MARKER, v.wrap_indicator, access, value, out),
-        SoftWrapEnable => flag(v.soft_wrap, access, value, out),
-        SoftWrapWrapAtTextWidth => flag(v.wrap_at_text_width, access, value, out),
-        SoftWrapMaxWrap => integer(v.max_wrap, access, value, out, 0, 65535),
-        SoftWrapMaxIndentRetain => integer(v.max_indent_retain, access, value, out, 0, 65535),
-        EndOfLineDiagnostics => choice(diagnostics.end_of_line, DIAGNOSTIC_FILTERS, access, value, out),
-        InlineDiagnosticsCursorLine => choice(diagnostics.cursor_line, DIAGNOSTIC_FILTERS, access, value, out),
-        InlineDiagnosticsOtherLines => choice(diagnostics.other_lines, DIAGNOSTIC_FILTERS, access, value, out),
-        InlineDiagnosticsMinDiagnosticWidth => integer(diagnostics.min_diagnostic_width, access, value, out, 0, 65535),
-        InlineDiagnosticsPrefixLen => integer(diagnostics.prefix_len, access, value, out, 0, 65535),
-        InlineDiagnosticsMaxWrap => integer(diagnostics.max_wrap, access, value, out, 0, 65535),
+            layout_list(v.layout, data, LAYOUT_WORKSPACE, status.workspace_diagnostics, STATUS_SEVERITIES, access),
+        StatuslineSeparator => layout_text(v.layout, data, LAYOUT_SEPARATOR, status.separator, access),
+        StatuslineModeNormal => layout_text(v.layout, data, LAYOUT_NORMAL, status.normal, access),
+        StatuslineModeInsert => layout_text(v.layout, data, LAYOUT_INSERT, status.insert, access),
+        StatuslineModeSelect => layout_text(v.layout, data, LAYOUT_SELECT, status.select, access),
+        GuttersLayout => layout_list(v.layout, data, LAYOUT_GUTTERS, v.gutters, GUTTERS, access),
+        Rulers => rulers(v, data, access),
+        SoftWrapWrapIndicator => layout_text(v.layout, data, LAYOUT_MARKER, v.wrap_indicator, access),
+        SoftWrapEnable => flag(v.soft_wrap, access),
+        SoftWrapWrapAtTextWidth => flag(v.wrap_at_text_width, access),
+        SoftWrapMaxWrap => integer(v.max_wrap, access, 0, 65535),
+        SoftWrapMaxIndentRetain => integer(v.max_indent_retain, access, 0, 65535),
+        EndOfLineDiagnostics => choice(diagnostics.end_of_line, DIAGNOSTIC_FILTERS, access),
+        InlineDiagnosticsCursorLine => choice(diagnostics.cursor_line, DIAGNOSTIC_FILTERS, access),
+        InlineDiagnosticsOtherLines => choice(diagnostics.other_lines, DIAGNOSTIC_FILTERS, access),
+        InlineDiagnosticsMinDiagnosticWidth => integer(diagnostics.min_diagnostic_width, access, 0, 65535),
+        InlineDiagnosticsPrefixLen => integer(diagnostics.prefix_len, access, 0, 65535),
+        InlineDiagnosticsMaxWrap => integer(diagnostics.max_wrap, access, 0, 65535),
         WhitespaceRender => {
-            if !whitespace(v, access, value, out) { return false; }
-            if access != Access.Get { for &shown in v.render_whitespace { shown = -1; } }
+            if !whitespace(v, access) { return false; }
+            match access { Get => {}, Set => { for &shown in v.render_whitespace { shown = -1; } }, }
             return true;
         },
-        WhitespaceRenderDefault => whitespace(v, access, value, out),
-        WhitespaceRenderOne kind => whitespace_kind(v, kind.at, access, value, out),
-        WhitespaceCharacter kind => character(v.whitespace_characters[kind.at], access, value, out),
-        IndentGuidesRender => flag(v.indent_guides, access, value, out),
-        IndentGuidesCharacter => character(v.indent_character, access, value, out),
-        IndentGuidesSkipLevels => integer(v.indent_skip_levels, access, value, out, 0, 255),
-        CursorSmearEnabled => flag(v.cursor_smear, access, value, out),
-        CursorSmearMaxDistance => integer(v.smear_max_distance, access, value, out, 0, 65535),
-        CursorSmearFrameRate => integer(v.smear_frame_rate, access, value, out, 0, 65535),
-        CursorShapeInsert => choice(v.cursor_insert, CURSOR_SHAPES, access, value, out),
-        CursorShapeNormal => choice(v.cursor_normal, CURSOR_SHAPES, access, value, out),
-        CursorShapeSelect => choice(v.cursor_select, CURSOR_SHAPES, access, value, out),
-        LineNumber => choice(v.relative, LINE_NUMBERS, access, value, out),
-        Cursorline => flag(v.cursorline, access, value, out),
-        Cursorcolumn => flag(v.cursorcolumn, access, value, out),
-        ColorModes => flag(v.color_modes, access, value, out),
-        TrueColor => flag(v.true_color, access, value, out),
-        Undercurl => flag(v.undercurl, access, value, out),
-        RainbowBrackets => flag(v.rainbow_brackets, access, value, out),
-        LspDisplayColorValues => flag(v.color_values, access, value, out),
-        LspDisplayColorSwatches => flag(v.color_swatches, access, value, out),
-        Bufferline => choice(v.bufferline, BUFFERLINES, access, value, out),
-        PopupBorder => choice(v.popup_border, POPUP_BORDERS, access, value, out),
-        KittyKeyboardProtocol => choice(v.kitty_keyboard_protocol, KEYBOARD_PROTOCOLS, access, value, out),
+        WhitespaceRenderDefault => whitespace(v, access),
+        WhitespaceRenderOne kind => whitespace_kind(v, kind.at, access),
+        WhitespaceCharacter kind => character(v.whitespace_characters[kind.at], access),
+        IndentGuidesRender => flag(v.indent_guides, access),
+        IndentGuidesCharacter => character(v.indent_character, access),
+        IndentGuidesSkipLevels => integer(v.indent_skip_levels, access, 0, 255),
+        CursorSmearEnabled => flag(v.cursor_smear, access),
+        CursorSmearMaxDistance => integer(v.smear_max_distance, access, 0, 65535),
+        CursorSmearFrameRate => integer(v.smear_frame_rate, access, 0, 65535),
+        CursorShapeInsert => choice(v.cursor_insert, CURSOR_SHAPES, access),
+        CursorShapeNormal => choice(v.cursor_normal, CURSOR_SHAPES, access),
+        CursorShapeSelect => choice(v.cursor_select, CURSOR_SHAPES, access),
+        LineNumber => choice(v.relative, LINE_NUMBERS, access),
+        Cursorline => flag(v.cursorline, access),
+        Cursorcolumn => flag(v.cursorcolumn, access),
+        ColorModes => flag(v.color_modes, access),
+        TrueColor => flag(v.true_color, access),
+        Undercurl => flag(v.undercurl, access),
+        RainbowBrackets => flag(v.rainbow_brackets, access),
+        LspDisplayColorValues => flag(v.color_values, access),
+        LspDisplayColorSwatches => flag(v.color_swatches, access),
+        Bufferline => choice(v.bufferline, BUFFERLINES, access),
+        PopupBorder => choice(v.popup_border, POPUP_BORDERS, access),
+        KittyKeyboardProtocol => choice(v.kitty_keyboard_protocol, KEYBOARD_PROTOCOLS, access),
         _ => false,
     }
 }

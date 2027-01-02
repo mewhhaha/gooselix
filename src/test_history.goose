@@ -11,24 +11,24 @@ import view.jump;
 
 fn generate(seed: rng&, text: const u8[:], t: hx::Transaction&) {
     hx::reset(t);
-    let insert = ["","q","12","\n","β","🐈","XY","👩‍💻","é","\r\n","\t","xyz"];
+    let insert = ["", "q", "12", "\n", "β", "🐈", "XY", "👩‍💻", "é", "\r\n", "\t", "xyz"];
     var left = 0;
-    for _ in 1+rand_int(seed,5) {
-        let start = hx::floor_grapheme(text,left+rand_int(seed,text.len-left+1));
+    for _ in 1+rand_int(seed, 5) {
+        let start = hx::floor_grapheme(text, left+rand_int(seed, text.len-left+1));
         var end = start;
-        for _ in rand_int(seed,4) { end = hx::next_grapheme(text,end); }
-        hx::change(t,start,end,insert[rand_int(seed,insert.len)]);
+        for _ in rand_int(seed, 4) { end = hx::next_grapheme(text, end); }
+        hx::change(t, start, end, insert[rand_int(seed, insert.len)]);
         left = end;
     }
-    assert(hx::prepare(t,text.len));
+    assert(hx::prepare(t, text.len));
 }
 
 fn batch(seed: rng&) {
     var text: u8[>..] = [];
-    for _ in rand_int(seed,5) { text.append("a_β\n🙂\t👩‍💻猫\r\n"); }
-    var ranges: hx::Range[>..] = [hx::point(0),hx::range(text.len,0)];
+    for _ in rand_int(seed, 5) { text.append("a_β\n🙂\t👩‍💻猫\r\n"); }
+    var ranges: hx::Range[>..] = [hx::point(0), hx::range(text.len, 0)];
     var primary = 1;
-    hx::ensure_invariants(text,ranges,primary);
+    hx::ensure_invariants(text, ranges, primary);
     var before: u8[>..] = [];
     before.append(text);
     var old_ranges: hx::Range[>..] = [];
@@ -37,12 +37,12 @@ fn batch(seed: rng&) {
     var h = hx::History {};
     var b = hx::new_history(h);
     var t = hx::Transaction {};
-    for _ in 1+rand_int(seed,24) {
-        generate(seed,text,t);
-        hx::record(h,b,text,ranges,primary,t);
-        hx::apply_changes(text,ranges,primary,t);
+    for _ in 1+rand_int(seed, 24) {
+        generate(seed, text, t);
+        hx::record(h, b, text, ranges, primary, t);
+        hx::apply_changes(text, ranges, primary, t);
     }
-    hx::checkpoint(h,b,ranges,primary);
+    hx::checkpoint(h, b, ranges, primary);
     if !hx::modified(b) { assert(text == before); return; }
     assert(h.steps.len == 1);
     var after: u8[>..] = [];
@@ -68,48 +68,48 @@ fn batch(seed: rng&) {
     old = 0;
     fresh = 0;
     loop {
-        assert(hx::committed_byte(h,h.steps[0],after,c,old) == fresh);
+        assert(hx::committed_byte(h, h.steps[0], after, c, old) == fresh);
         if old == before.len { break; }
-        old = hx::next_char(before,old);
-        if fresh < after.len { fresh = hx::next_char(after,fresh); }
+        old = hx::next_char(before, old);
+        if fresh < after.len { fresh = hx::next_char(after, fresh); }
     }
-    assert(hx::travel(h,b,text,ranges,primary,-1));
+    assert(hx::travel(h, b, text, ranges, primary, -1));
     assert(text == before && primary == old_primary && ranges == old_ranges);
-    assert(hx::travel(h,b,text,ranges,primary,1));
+    assert(hx::travel(h, b, text, ranges, primary, 1));
     assert(text == after && primary == new_primary && ranges == new_ranges);
 }
 
 fn counted_travel() {
     var text: u8[>..] = "x";
-    var ranges: hx::Range[>..] = [hx::range(0,1)];
+    var ranges: hx::Range[>..] = [hx::range(0, 1)];
     var primary = 0;
     var h = hx::History {};
     var b = hx::new_history(h);
-    for value in ["a","b"] {
+    for value in ["a", "b"] {
         var t = hx::Transaction {};
-        hx::change(t,0,0,value);
-        hx::record(h,b,text,ranges,primary,t);
-        hx::apply_changes(text,ranges,primary,t);
-        hx::checkpoint(h,b,ranges,primary);
+        hx::change(t, 0, 0, value);
+        hx::record(h, b, text, ranges, primary, t);
+        hx::apply_changes(text, ranges, primary, t);
+        hx::checkpoint(h, b, ranges, primary);
     }
-    let undone,full = hx::travel_steps(h,b,text,ranges,primary,-3) { t, starts, before => };
+    let undone, full = hx::travel_steps(h, b, text, ranges, primary, -3) { t, starts, before => };
     assert(undone && !full && text == "x");
-    let empty,done = hx::travel_steps(h,b,text,ranges,primary,-1) { t, starts, before => };
+    let empty, done = hx::travel_steps(h, b, text, ranges, primary, -1) { t, starts, before => };
     assert(!empty && !done && text == "x");
-    let redo,complete = hx::travel_steps(h,b,text,ranges,primary,2) { t, starts, before => };
+    let redo, complete = hx::travel_steps(h, b, text, ranges, primary, 2) { t, starts, before => };
     assert(redo && complete && text == "bax");
-    let moved,reached = hx::travel_steps(h,b,text,ranges,primary,-1,true) { t, starts, before => };
+    let moved, reached = hx::travel_steps(h, b, text, ranges, primary, -1, true) { t, starts, before => };
     assert(moved && reached && text == "ax");
-    let later,all = hx::travel_steps(h,b,text,ranges,primary,100000000,true) { t, starts, before => };
+    let later, all = hx::travel_steps(h, b, text, ranges, primary, 100000000, true) { t, starts, before => };
     assert(later && !all && text == "bax");
-    assert(hx::travel(h,b,text,ranges,primary,-1));
+    assert(hx::travel(h, b, text, ranges, primary, -1));
     var t = hx::Transaction {};
-    hx::change(t,0,0,"c");
-    hx::record(h,b,text,ranges,primary,t);
-    hx::apply_changes(text,ranges,primary,t);
+    hx::change(t, 0, 0, "c");
+    hx::record(h, b, text, ranges, primary, t);
+    hx::apply_changes(text, ranges, primary, t);
     assert(b.pending && text == "cax");
-    assert(!hx::travel(h,b,text,ranges,primary,1) && b.pending && text == "cax");
-    assert(hx::travel(h,b,text,ranges,primary,-1) && !b.pending && text == "ax");
+    assert(!hx::travel(h, b, text, ranges, primary, 1) && b.pending && text == "cax");
+    assert(hx::travel(h, b, text, ranges, primary, -1) && !b.pending && text == "ax");
 }
 
 fn cancelled_branch() {
@@ -119,41 +119,41 @@ fn cancelled_branch() {
     var h = hx::History {};
     var b = hx::new_history(h);
     var t = hx::Transaction {};
-    hx::change(t,0,0,"original");
-    hx::record(h,b,text,ranges,primary,t);
-    hx::apply_changes(text,ranges,primary,t);
-    hx::checkpoint(h,b,ranges,primary);
-    assert(hx::travel(h,b,text,ranges,primary,-1));
+    hx::change(t, 0, 0, "original");
+    hx::record(h, b, text, ranges, primary, t);
+    hx::apply_changes(text, ranges, primary, t);
+    hx::checkpoint(h, b, ranges, primary);
+    assert(hx::travel(h, b, text, ranges, primary, -1));
     for _ in 80 {
         hx::reset(t);
-        hx::change(t,0,0,"a");
-        hx::record(h,b,text,ranges,primary,t);
-        hx::apply_changes(text,ranges,primary,t);
+        hx::change(t, 0, 0, "a");
+        hx::record(h, b, text, ranges, primary, t);
+        hx::apply_changes(text, ranges, primary, t);
         hx::reset(t);
-        hx::delete(t,0,1);
-        hx::record(h,b,text,ranges,primary,t);
-        hx::apply_changes(text,ranges,primary,t);
+        hx::delete(t, 0, 1);
+        hx::record(h, b, text, ranges, primary, t);
+        hx::apply_changes(text, ranges, primary, t);
     }
-    hx::checkpoint(h,b,ranges,primary);
+    hx::checkpoint(h, b, ranges, primary);
     assert(!hx::modified(b) && h.steps.len == 1 && h.revisions.len == 2);
-    assert(hx::travel(h,b,text,ranges,primary,1) && text == "original");
+    assert(hx::travel(h, b, text, ranges, primary, 1) && text == "original");
 }
 
 fn jumps() {
     var list = editor::JumpList {};
     for i in 45 {
-        let n = editor::remember(list,1,i%2,[hx::point(i)],0);
+        let n = editor::remember(list, 1, i%2, [hx::point(i)], 0);
         assert(n == (if i >= 30 { 1 } else { 0 }));
     }
     assert(list.entries.len == 30 && list.current == 30);
-    assert(editor::next_jump(list,1,1,1,[hx::point(45)],0) == -1);
-    assert(editor::next_jump(list,-3,1,1,[hx::point(45)],0) == 26);
+    assert(editor::next_jump(list, 1, 1, 1, [hx::point(45)], 0) == -1);
+    assert(editor::next_jump(list, -3, 1, 1, [hx::point(45)], 0) == 26);
     assert(editor::stored_ranges(list.entries[26])[0].head == 42);
-    editor::forget_jumps(list,1);
+    editor::forget_jumps(list, 1);
     assert(list.entries.len == 15 && list.current == 13);
     assert(editor::stored_ranges(list.entries[13])[0].head == 42);
-    assert(editor::next_jump(list,-30,1,0,[hx::point(42)],0) == -1);
-    assert(editor::next_jump(list,1,1,0,[hx::point(42)],0) == 14);
+    assert(editor::next_jump(list, -30, 1, 0, [hx::point(42)], 0) == -1);
+    assert(editor::next_jump(list, 1, 1, 0, [hx::point(42)], 0) == 14);
     editor::clear_jumps(list);
 }
 

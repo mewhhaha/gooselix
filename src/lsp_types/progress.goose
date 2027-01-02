@@ -3,6 +3,7 @@
 namespace lsp;
 
 import lsp.jsonrpc;
+import stdx.named;
 
 struct ProgressToken {
     name: const u8[:] = "",
@@ -10,48 +11,46 @@ struct ProgressToken {
     numeric: bool = false,
 }
 
-fn progress_token(params: json::WireNode?, create: bool) -> ProgressToken,bool {
-    if !rpc::layout(params,if create { 1 } else { 2 }) { return ProgressToken {},false; }
-    let token .= rpc::field(params,"token",0);
-    let name,string = json::as_string(token);
-    if string { return ProgressToken { name:name, .. },true; }
-    let id,numeric = json::as_i64(token);
-    return ProgressToken { number:id,numeric:true, .. },numeric && id >= -2147483648 && id <= 2147483647;
+fn progress_token(params: json::WireNode?, create: bool) -> ProgressToken, bool {
+    if !rpc::layout(params, if create { 1 } else { 2 }) { return ProgressToken {}, false; }
+    let token .= rpc::field(params, "token", 0);
+    let name, string = json::as_string(token);
+    if string { return ProgressToken { name: name, .. }, true; }
+    let id, numeric = json::as_i64(token);
+    return ProgressToken { number: id, numeric: true, .. }, numeric && id >= -2147483648 && id <= 2147483647;
 }
 
+enum Stage { Begin, Report, End, Invalid }
+
+let STAGES = [Named<Stage> {"begin", Stage.Begin}, Named<Stage> {"report", Stage.Report}, Named<Stage> {"end", Stage.End}];
+
 // Internally tagged Serde enums also accept a numeric variant index.
-fn progress_kind(value: json::WireNode?) -> const u8[:] {
-    let tag .= json::member(value,"kind");
-    let number,numeric = json::as_i64(tag);
-    if numeric {
-        if number == 0 { return "begin"; }
-        if number == 1 { return "report"; }
-        if number == 2 { return "end"; }
-        return "";
-    }
-    rpc::text(tag)
+fn progress_stage(value: json::WireNode?) -> Stage {
+    let tag .= json::member(value, "kind");
+    let number, numeric = json::as_i64(tag);
+    if numeric { return if number >= 0 && number < STAGES.len { STAGES[number].value } else { Stage.Invalid }; }
+    let stage, known = named(STAGES, rpc::text(tag));
+    if known { stage } else { Stage.Invalid }
 }
 
 // Validate the whole tagged variant before mutating the progress map.
 // An end notification only consumes the optional message. Extra fields are ignored.
-fn progress_value(params: json::WireNode?) -> json::WireNode?,const u8[:] {
-    let value .= rpc::field(params,"value",1);
-    let kind = progress_kind(value);
-    let message .= json::member(value,"message");
-    let _,text = json::as_string(message);
-    if !text && rpc::nonnull(message) { return null,""; }
-    if kind == "end" { return value,kind; }
-    if kind == "begin" {
-        let _,title = json::as_string(json::member(value,"title"));
-        if !title { return null,""; }
-    } else if kind != "report" { return null,""; }
-    let cancel .= json::member(value,"cancellable");
-    let _,boolean = json::as_bool(cancel);
-    if !boolean && rpc::nonnull(cancel) { return null,""; }
-    let percentage .= json::member(value,"percentage");
-    if rpc::nonnull(percentage) {
-        let number,valid = json::as_i64(percentage);
-        if !valid || number < 0 || number > 4294967295 { return null,""; }
-    }
-    return value,kind;
+fn progress_value(params: json::WireNode?) -> json::WireNode?, Stage {
+    let value .= rpc::field(params, "value", 1);
+    let stage = progress_stage(value);
+    if !rpc::string_field(json::member(value, "message")) { return value, Stage.Invalid; }
+    let valid = match stage {
+        Begin => rpc::string_field(json::member(value, "title"), true) && progress_options(value),
+        Report => progress_options(value),
+        End => true,
+        Invalid => false,
+    };
+    return value, if valid { stage } else { Stage.Invalid };
+}
+
+fn progress_options(value: json::WireNode?) -> bool {
+    let percentage .= json::member(value, "percentage");
+    let number, whole = json::as_i64(percentage);
+    rpc::bool_field(json::member(value, "cancellable")) &&
+        (!rpc::nonnull(percentage) || (whole && number >= 0 && number <= 4294967295))
 }

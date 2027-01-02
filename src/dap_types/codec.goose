@@ -6,37 +6,44 @@ import dap_types.records;
 import lsp.jsonrpc;
 
 fn scalar(tag: Tag, n: json::WireNode?) -> bool {
-    if tag == Tag.Json { return n != null; }
-    if tag == Tag.Unit { return !rpc::nonnull(n); }
-    if tag == Tag.Text || tag == Tag.Path { let _,ok = json::as_string(n); return ok; }
-    if tag == Tag.Boolean { let _,ok = json::as_bool(n); return ok; }
-    if tag == Tag.Unsigned || tag == Tag.Unsigned64 || tag == Tag.Unsigned32 || tag == Tag.Byte {
-        let v,ok = json::as_u64(n);
-        if !ok { return false; }
-        if tag == Tag.Byte { return v <= 255; }
-        if tag == Tag.Unsigned32 { return v <= 0xFFFFFFFF; }
-        return true;
+    match tag {
+        Json => { n != null },
+        Unit => { !rpc::nonnull(n) },
+        Text => { rpc::string_field(n, true) },
+        Path => { rpc::string_field(n, true) },
+        Boolean => { let _, ok = json::as_bool(n); ok },
+        Unsigned => { unsigned(n, 0xFFFFFFFFFFFFFFFF) },
+        Unsigned64 => { unsigned(n, 0xFFFFFFFFFFFFFFFF) },
+        Unsigned32 => { unsigned(n, 0xFFFFFFFF) },
+        Byte => { unsigned(n, 255) },
+        ThreadId => { let _, ok = json::as_i64(n); ok },
+        Signed32 => { let v, ok = json::as_i64(n); ok && v >= -2147483648 && v <= 2147483647 },
+        ModuleId => { let _, ok = json::as_i64(n); ok || rpc::string_field(n, true) },
+        ConnectionType => { let name = rpc::text(n); name == "launch" || name == "attach" },
+        Environment => { environment(n) },
+        _ => { false },
     }
-    if tag == Tag.ThreadId || tag == Tag.Signed32 || tag == Tag.ModuleId {
-        let v,ok = json::as_i64(n);
-        if tag == Tag.Signed32 { return ok && v >= -2147483648 && v <= 2147483647; }
-        if tag == Tag.ModuleId && !ok { let _,text = json::as_string(n); return text; }
-        return ok;
+}
+
+fn unsigned(n: json::WireNode?, limit: u64) -> bool {
+    let value, ok = json::as_u64(n);
+    ok && value <= limit
+}
+
+fn environment(n: json::WireNode?) -> bool {
+    if !rpc::object(n) { return false; }
+    var entry .= rpc::first(n);
+    while entry {
+        if !rpc::string_field(entry) { return false; }
+        entry .= entry.next;
     }
-    if tag == Tag.ConnectionType {
-        let name = rpc::text(n);
-        return name == "launch" || name == "attach";
-    }
-    if tag == Tag.Environment {
-        if !rpc::object(n) { return false; }
-        var entry .= rpc::first(n);
-        while entry {
-            if !rpc::string_field(entry) { return false; }
-            entry .= entry.next;
-        }
-        return true;
-    }
-    false
+    true
+}
+
+// Nothing if the tag is not that of a record.
+fn record(tag: Tag) -> const Record? {
+    for &item in RECORDS { if item.tag == tag { return item; } }
+    null
 }
 
 // A successful read gives callers one representation for map and sequence
@@ -50,31 +57,29 @@ recursive fn decode(tag: Tag, n: json::WireNode?, optional: bool = false,
         if !rpc::array(n) { return false; }
         var item .= rpc::first(n);
         while item {
-            if !decode(tag,item,false,false,depth+1) { return false; }
+            if !decode(tag, item, false, false, depth+1) { return false; }
             item .= item.next;
         }
         return true;
     }
-    let spec,record = fields(tag);
-    if !record {
-        return scalar(tag,n);
-    }
+    let spec .= record(tag);
+    guard spec else { return scalar(tag, n); }
     guard n else { return false; }
     let positional = rpc::array(n);
     if !positional && !rpc::object(n) { return false; }
     var child .= rpc::first(n);
-    for f in spec {
-        let value .= if positional { child } else { json::member(n,f.key) };
+    for f in spec.fields {
+        let value .= if positional { child } else { json::member(n, f.key) };
         if positional {
             guard child else { return false; }
             child.key = f.key;
             child .= child.next;
         }
-        if !decode(f.tag,value,f.presence != Presence.Required,f.many,depth+1) { return false; }
+        if !decode(f.tag, value, f.presence != Presence.Required, f.many, depth+1) { return false; }
     }
     if positional {
         if child { return false; }
-        n.val = json::WireValue.Obj { count:spec.len };
+        n.val = json::WireValue.Obj { count: spec.fields.len };
     }
     true
 }
@@ -86,7 +91,7 @@ recursive fn encode(tag: Tag, n: json::WireNode?, out: u8[>..]&, many: bool = fa
         out.push('[');
         var item .= rpc::first(n);
         while item {
-            encode(tag,item,out);
+            encode(tag, item, out);
             item .= item.next;
             if item { out.push(','); }
         }
@@ -94,24 +99,21 @@ recursive fn encode(tag: Tag, n: json::WireNode?, out: u8[>..]&, many: bool = fa
         return;
     }
     if tag == Tag.ModuleId {
-        let value,numeric = json::as_i64(n);
-        if numeric { format(out,"\"",value,"\""); return; }
+        let value, numeric = json::as_i64(n);
+        if numeric { format(out, "\"", value, "\""); return; }
     }
-    let spec,record = fields(tag);
-    if !record {
-        rpc::value(out,n);
-        return;
-    }
+    let spec .= record(tag);
+    guard spec else { rpc::value(out, n); return; }
     out.push('{');
     var comma = false;
-    for f in spec {
-        let value .= json::member(n,f.key);
+    for f in spec.fields {
+        let value .= json::member(n, f.key);
         if f.presence == Presence.Optional && !rpc::nonnull(value) { continue; }
         if comma { out.push(','); }
         comma = true;
-        json::format_string(out,f.key);
+        json::format_string(out, f.key);
         out.push(':');
-        if rpc::nonnull(value) { encode(f.tag,value,out,f.many); }
+        if rpc::nonnull(value) { encode(f.tag, value, out, f.many); }
         else { out.append("null"); }
     }
     out.push('}');

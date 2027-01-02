@@ -28,40 +28,40 @@ fn scalar_count(text: const u8[:]) -> i64 {
     var i = 0;
     while i < text.len {
         if i+8 <= text.len {
-            let ascii = ctz(binary::u64le(text,i) & 0x8080808080808080)/8;
+            let ascii = ctz(binary::u64le(text, i) & 0x8080808080808080)/8;
             n += ascii;
             i += ascii;
             if ascii == 8 { continue; }
         }
         n += 1;
-        i = next_char(text,i);
+        i = next_char(text, i);
     }
     return n;
 }
 
 // Continue the longest matching token, e.g. /// in a Rust documentation line.
 fn comment_match(text: const u8[:], line: i64, tokens: const u8[:]) -> const u8[:], bool {
-    if tokens.len == 0 { return "",false; }
-    let end = next_line(text,line);
-    let first = skip_space(text,line,end);
-    if first >= end { return "",false; }
-    let n = comments::leader(text[first..end],tokens);
-    if n < 0 { return "",false; }
-    return text[first..first+n],true;
+    if tokens.len == 0 { return "", false; }
+    let end = next_line(text, line);
+    let first = skip_space(text, line, end);
+    if first >= end { return "", false; }
+    let n = comments::leader(text[first..end], tokens);
+    if n < 0 { return "", false; }
+    return text[first..first+n], true;
 }
 
 fn get_comment_token(text: const u8[:], line: i64, tokens: const u8[:]) -> const u8[:] {
-    let token,_ = comment_match(text,line,tokens);
+    let token, _ = comment_match(text, line, tokens);
     return token;
 }
 
 fn next_comment_line(text: const u8[:], ranges: const Range[:], lines: SelectedLines&) -> i64, i64, i64 {
     while true {
-        let start = selected_line(text,ranges,lines);
-        if start < 0 { return -1,-1,-1; }
+        let start = selected_line(text, ranges, lines);
+        if start < 0 { return -1, -1, -1; }
         let end = lines.limit-get_line_ending(text[start..lines.limit]).len;
-        let first = skip_space(text,start,end);
-        if first < end { return start,first,end; }
+        let first = skip_space(text, start, end);
+        if first < end { return start, first, end; }
     }
 }
 
@@ -76,7 +76,7 @@ fn toggle_line_comments(text: const u8[:], ranges: const Range[:], token: const 
     var margin = 1;
     var count = 0;
     while true {
-        let start,first,end = next_comment_line(text,ranges,lines);
+        let start, first, end = next_comment_line(text, ranges, lines);
         if start < 0 { break; }
         count += 1;
         if t.budget.bytes >= 0 && count > t.budget.edits-t.edits.len {
@@ -91,20 +91,20 @@ fn toggle_line_comments(text: const u8[:], ranges: const Range[:], token: const 
     if count == 0 { return; }
     var prefix: u8[>..] = [];
     if !commented {
-        if !edit_fits(t,count*(leader.len+1)) { return; }
+        if !edit_fits(t, count*(leader.len+1)) { return; }
         prefix.append(leader);
         prefix.push(' ');
     }
     lines = SelectedLines {};
     while true {
-        let start,first,_ = next_comment_line(text,ranges,lines);
+        let start, first, _ = next_comment_line(text, ranges, lines);
         if start < 0 { break; }
         if commented {
-            delete(t,first,first+leader.len+margin);
+            delete(t, first, first+leader.len+margin);
         } else {
             var p = start;
-            for _ in column { p = next_char(text,p); }
-            change(t,p,p,prefix);
+            for _ in column { p = next_char(text, p); }
+            change(t, p, p, prefix);
         }
     }
 }
@@ -118,14 +118,14 @@ struct BlockComment {
 }
 
 fn find_block_comment(text: const u8[:], r: Range, tokens: const u8[:]) -> BlockComment {
-    let start = skip_space(text,lo(r),hi(r));
-    let end = trim_space_end(text,start,hi(r));
+    let start = skip_space(text, lo(r), hi(r));
+    let end = trim_space_end(text, start, hi(r));
     var part = BlockComment { start: start, end: end, .. };
     if start == end { return part; }
     var at = 0;
     while at < tokens.len {
-        let left = token_list::next(tokens,at);
-        let right = token_list::next(tokens,at);
+        let left = token_list::next(tokens, at);
+        let right = token_list::next(tokens, at);
         if left.len + right.len > end-start { continue; }
         // Helix takes the closing slice from one character past the
         // saturating subtraction of its length from the last index.
@@ -154,28 +154,28 @@ struct CommentRanges {
 
 fn next_comment_range(text: const u8[:], ranges: const Range[:], split: bool, it: CommentRanges&) -> Range, bool {
     if !split {
-        if it.index >= ranges.len { return point(0),false; }
+        if it.index >= ranges.len { return point(0), false; }
         it.index += 1;
-        return ranges[it.index-1],true;
+        return ranges[it.index-1], true;
     }
     if it.trailing >= 0 {
         let p = it.trailing;
         it.trailing = -1;
-        return point(p),true;
+        return point(p), true;
     }
-    if it.next == -2 { it.next = selected_line(text,ranges,it.lines); }
+    if it.next == -2 { it.next = selected_line(text, ranges, it.lines); }
     let start = it.next;
-    if start < 0 { return point(0),false; }
+    if start < 0 { return point(0), false; }
     let end = it.lines.limit;
-    it.next = selected_line(text,ranges,it.lines);
+    it.next = selected_line(text, ranges, it.lines);
     if end > start && text[end-1] == '\n' && it.next != end { it.trailing = end; }
-    return range(start,end),true;
+    return range(start, end), true;
 }
 
 fn split_lines_of_selection(text: const u8[:], ranges: const Range[:], result: Range[>..]&) {
     var it = CommentRanges {};
     while true {
-        let r,ok = next_comment_range(text,ranges,true,it);
+        let r, ok = next_comment_range(text, ranges, true, it);
         if !ok { break; }
         result.push(r);
     }
@@ -186,9 +186,9 @@ fn find_block_comments(text: const u8[:], ranges: const Range[:], tokens: const 
     var it = CommentRanges {};
     var found = false;
     while true {
-        let r,ok = next_comment_range(text,ranges,split,it);
+        let r, ok = next_comment_range(text, ranges, split, it);
         if !ok { break; }
-        let part = find_block_comment(text,r,tokens);
+        let part = find_block_comment(text, r, tokens);
         if part.start >= part.end { continue; }
         if !part.matched { return false; }
         found = true;
@@ -201,8 +201,8 @@ fn create_block_comment_transaction(text: const u8[:], ranges: const Range[:], t
     // An explicitly empty list uses the default pair for insertion only.
     let defaults = if tokens.len == 0 { comments::DEFAULT_BLOCKS } else { tokens };
     var at = 0;
-    let left = token_list::next(defaults,at);
-    let right = token_list::next(defaults,at);
+    let left = token_list::next(defaults, at);
+    let right = token_list::next(defaults, at);
     var prefix: u8[>..] = [];
     var suffix: u8[>..] = [];
     prefix.append(left);
@@ -211,9 +211,9 @@ fn create_block_comment_transaction(text: const u8[:], ranges: const Range[:], t
     suffix.append(right);
     var it = CommentRanges {};
     while t.failure == EditFailure.None {
-        let r,ok = next_comment_range(text,ranges,split,it);
+        let r, ok = next_comment_range(text, ranges, split, it);
         if !ok { break; }
-        let b = find_block_comment(text,r,tokens);
+        let b = find_block_comment(text, r, tokens);
         if remove {
             if !b.matched { continue; }
             var a = b.start + b.open_len;
@@ -243,8 +243,8 @@ fn create_block_comment_transaction(text: const u8[:], ranges: const Range[:], t
 
 fn toggle_block_comments(text: const u8[:], ranges: const Range[:], tokens: const u8[:],
                          t: Transaction&, split: bool = false) {
-    let remove = find_block_comments(text,ranges,tokens,split);
-    create_block_comment_transaction(text,ranges,tokens,split,remove,true,t);
+    let remove = find_block_comments(text, ranges, tokens, split);
+    create_block_comment_transaction(text, ranges, tokens, split, remove, true, t);
 }
 
 struct CommentStyle {
@@ -264,24 +264,24 @@ fn comment_command(text: const u8[:], ranges: const Range[:], kind: CommentKind,
     let tokens = if style.has_blocks { style.blocks } else { comments::DEFAULT_BLOCKS };
     let line_only = style.has_line && !style.has_blocks;
     if !line_only && kind == CommentKind.Block {
-        toggle_block_comments(text,ranges,tokens,t);
+        toggle_block_comments(text, ranges, tokens, t);
         return;
     }
     if line_only || kind == CommentKind.Line {
         if !style.has_line && style.has_blocks {
-            toggle_block_comments(text,ranges,tokens,t,true);
+            toggle_block_comments(text, ranges, tokens, t, true);
             if t.selection.len > 0 { t.primary = 0; }
             return;
         }
-    } else if find_block_comments(text,ranges,tokens,true) {
-        create_block_comment_transaction(text,ranges,tokens,true,true,false,t);
+    } else if find_block_comments(text, ranges, tokens, true) {
+        create_block_comment_transaction(text, ranges, tokens, true, true, false, t);
         return;
-    } else if find_block_comments(text,ranges,tokens,false) {
-        create_block_comment_transaction(text,ranges,tokens,false,true,false,t);
+    } else if find_block_comments(text, ranges, tokens, false) {
+        create_block_comment_transaction(text, ranges, tokens, false, true, false, t);
         return;
     } else if !style.has_line && style.has_blocks {
-        create_block_comment_transaction(text,ranges,tokens,true,false,false,t);
+        create_block_comment_transaction(text, ranges, tokens, true, false, false, t);
         return;
     }
-    if !style.has_line || style.line.len > 0 { toggle_line_comments(text,ranges,style.line,t); }
+    if !style.has_line || style.line.len > 0 { toggle_line_comments(text, ranges, style.line, t); }
 }

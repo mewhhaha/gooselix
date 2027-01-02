@@ -21,7 +21,7 @@ fn resolve_piece(piece: const u8[:], c: NewlineCursor&, targets: const NewlineEn
     while c.index < targets.len {
         let target = targets[c.index];
         while c.ordinal < target.ordinal && p < piece.len {
-            p = next_char(piece,p);
+            p = next_char(piece, p);
             c.ordinal += 1;
         }
         if c.ordinal < target.ordinal { break; }
@@ -37,7 +37,7 @@ fn resolve_newline_group(text: const u8[:], ranges: const Range[:], t: Transacti
                          first: i64, past: i64, offset: i64,
                          targets: NewlineEndpoint[>..]&, aligned: bool) {
     targets.clear();
-    let start = min(lo(ranges[first]),t.edits[first].start);
+    let start = min(lo(ranges[first]), t.edits[first].start);
     var byte = start;
     var ordinal = 0;
     var bytes_added = offset;
@@ -54,27 +54,27 @@ fn resolve_newline_group(text: const u8[:], ranges: const Range[:], t: Transacti
         let b = a+scalar_count(text[lo(r)..hi(r)]);
         let anchor = if r.anchor <= r.head { a } else { b };
         let head = if r.anchor <= r.head { b } else { a };
-        let slide = if cursor(text,r,aligned) > r.anchor { 0 } else { shift };
-        targets.push(NewlineEndpoint { ordinal:anchor+added+slide, endpoint:i*2 });
-        targets.push(NewlineEndpoint { ordinal:head+added+shift, endpoint:i*2+1 });
+        let slide = if cursor(text, r, aligned) > r.anchor { 0 } else { shift };
+        targets.push(NewlineEndpoint { ordinal: anchor+added+slide, endpoint: i*2 });
+        targets.push(NewlineEndpoint { ordinal: head+added+shift, endpoint: i*2+1 });
         added += shift+scalar_count(t.data[op.a+local..op.b]);
         bytes_added += (op.b-op.a)-(op.end-op.start);
         byte = hi(r);
         ordinal = b;
     }
-    sort(targets) { a,b => a.ordinal < b.ordinal };
+    sort(targets) { a, b => a.ordinal < b.ordinal };
     // Visit the old spans and the replacement spans in their new order,
     // without materializing another document or rescanning shared spans.
-    var c = NewlineCursor { byte:start+offset, .. };
+    var c = NewlineCursor { byte: start+offset, .. };
     byte = start;
     for i in first..t.edits.len {
         let op = t.edits[i];
-        resolve_piece(text[byte..op.start],c,targets,t.selection);
-        resolve_piece(t.data[op.a..op.b],c,targets,t.selection);
+        resolve_piece(text[byte..op.start], c, targets, t.selection);
+        resolve_piece(t.data[op.a..op.b], c, targets, t.selection);
         if c.index == targets.len { return; }
         byte = op.end;
     }
-    resolve_piece(text[byte..],c,targets,t.selection);
+    resolve_piece(text[byte..], c, targets, t.selection);
     // Keep distinct out-of-bounds positions until the final normalization.
     while c.index < targets.len {
         let target = targets[c.index];
@@ -92,18 +92,18 @@ fn resolve_newlines(text: const u8[:], ranges: const Range[:], t: Transaction&, 
     var group_offset = 0;
     var first = 0;
     var affected = false;
-    for r,i in ranges {
+    for r, i in ranges {
         let op = t.edits[i];
         if i > 0 && op.start >= hi(ranges[i-1]) {
-            if affected { resolve_newline_group(text,ranges,t,first,i,group_offset,targets,aligned); }
+            if affected { resolve_newline_group(text, ranges, t, first, i, group_offset, targets, aligned); }
             first = i;
             group_offset = offset;
             affected = false;
         }
         offset += (op.b-op.a)-(op.end-op.start);
         let crosses_suffix = t.selection[i].head != r.head+offset && hi(r) > op.end;
-        let anchor_deleted = r.anchor > op.start && cursor(text,r,aligned) > r.anchor;
+        let anchor_deleted = r.anchor > op.start && cursor(text, r, aligned) > r.anchor;
         if i != first || crosses_suffix || anchor_deleted { affected = true; }
     }
-    if affected { resolve_newline_group(text,ranges,t,first,ranges.len,group_offset,targets,aligned); }
+    if affected { resolve_newline_group(text, ranges, t, first, ranges.len, group_offset, targets, aligned); }
 }

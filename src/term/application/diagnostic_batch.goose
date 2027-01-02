@@ -100,7 +100,7 @@ fn version(params: json::WireNode?) -> i64, bool {
 
 fn include(batch: Batch&, keys: Key[..64]&, names: u8[>..]&, root: json::WireNode?) -> bool {
     if rpc::classify(root) != rpc::Kind.Notification ||
-       rpc::string(root, "method") != lsp_notification::PublishDiagnostics { return false; }
+       rpc::string(root, "method") != lsp::wire_name(lsp::Notification.PublishDiagnostics) { return false; }
     let params .= json::member(root, "params");
     let file = rpc::string(params, "uri");
     let revision, ok = version(params);

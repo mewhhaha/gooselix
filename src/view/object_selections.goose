@@ -51,7 +51,7 @@ fn remember_expansion(e: Editor&, ranges: const hx::Range[:], primary: i64) {
     let view = e.tree.focus;
     if ranges.len > selection_limit()-e.syntax_ranges.len { clear_expansions(e, view); }
     if ranges.len > selection_limit()-e.syntax_ranges.len { return; }
-    e.syntax_stack.push(Expansion { view:view, start:e.syntax_ranges.len, count:ranges.len, primary:primary });
+    e.syntax_stack.push(Expansion { view: view, start: e.syntax_ranges.len, count: ranges.len, primary: primary });
     append_characters(active_text(e), ranges, e.syntax_ranges);
 }
 

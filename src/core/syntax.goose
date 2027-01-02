@@ -33,7 +33,7 @@ var file_types = FileTypes {};
 var matcher = glob::Set {};     // for all of them
 // Own the keys. A config reload can replace the source arena, and
 // retaining slices into it would leave the previous index dangling.
-struct Entry { start:i64, end:i64, id:i64, next:i64 }
+struct Entry { start: i64, end: i64, id: i64, next: i64 }
 root struct Index {
     generation: i64 = -1,
     heads: i64[1024] = [0;1024], // one more than the place in entries
@@ -69,50 +69,50 @@ fn insert(index: Index&, word: const u8[:], id: i64) {
     let bucket = (hash(word) & 1023) as i64;
     let start = index.bytes.len;
     index.bytes.append(word);
-    index.entries.push(Entry { start:start,end:index.bytes.len,id:id,next:index.heads[bucket] });
+    index.entries.push(Entry { start: start, end: index.bytes.len, id: id, next: index.heads[bucket] });
     index.heads[bucket] = index.entries.len;
 }
 
 fn insert_all(index: Index&, words: const u8[:], id: i64) {
     var at = 0;
-    while at < words.len { insert(index,token_list::next(words,at),id); }
+    while at < words.len { insert(index, token_list::next(words, at), id); }
 }
 
 // FileType::deserialize prepends "*/" to relative glob patterns.
 // globset's default '*' and '?' may consume path separators, so both
 // the added prefix and the user-supplied pattern see the entire path.
-fn compile_file_type(g: glob::Set&, pattern: const u8[:], id: i64) -> FileTypeGlob,bool {
-    let relative = !starts_with(pattern,"/") && !starts_with(pattern,"*/");
+fn compile_file_type(g: glob::Set&, pattern: const u8[:], id: i64) -> FileTypeGlob, bool {
+    let relative = !starts_with(pattern, "/") && !starts_with(pattern, "*/");
     let length = pattern.len+(if relative { 2 } else { 0 });
     var actual: u8[>..] = [];
     if relative { actual.append("*/"); }
     actual.append(pattern);
     var full = true;
     // A literal filename or a simple suffix needs only the basename.
-    let suffix = actual[min(2,actual.len)..];
-    if starts_with(actual,"*/") && suffix.len > 0 {
+    let suffix = actual[min(2, actual.len)..];
+    if starts_with(actual, "*/") && suffix.len > 0 {
         full = false;
-        for c,i in suffix {
+        for c, i in suffix {
             if (i > 0 && c == '*') || c == '?' || c == '[' || c == '{' || c == '}' ||
                     c == '/' || c == '\\' { full = true; break; }
         }
     }
-    let code,ok = glob::compile_set(g,if full { actual } else { suffix },glob::Mode.Default);
-    return FileTypeGlob { pattern:code, full:full, language:id, length:length, .. },ok;
+    let code, ok = glob::compile_set(g, if full { actual } else { suffix }, glob::Mode.Default);
+    return FileTypeGlob { pattern: code, full: full, language: id, length: length, .. }, ok;
 }
 
 fn pair_hash(a: u8, b: u8) -> i64 { ((a as i64)*131 ^ b) & 511 }
 
 fn index_glob(pattern: const u8[:], id: i64) {
-    var entry,ok = compile_file_type(matcher,pattern,id);
+    var entry, ok = compile_file_type(matcher, pattern, id);
     if !ok { return; }
-    let literal,suffix = glob::required_literal(matcher,entry.pattern);
+    let literal, suffix = glob::required_literal(matcher, entry.pattern);
     let index = file_types.globs.len;
     if literal.len < 2 {
         entry.next = file_types.unindexed;
         file_types.unindexed = index;
     } else {
-        let n = pair_hash(literal[literal.len-2],literal[literal.len-1]);
+        let n = pair_hash(literal[literal.len-2], literal[literal.len-1]);
         if suffix {
             entry.next = file_types.suffixes[n];
             file_types.suffixes[n] = index;
@@ -153,13 +153,13 @@ fn index_file_types() {
     for &head in file_types.suffixes { head = -1; }
     for &head in file_types.fragments { head = -1; }
     file_types.unindexed = -1;
-    glob::restore(matcher,glob::Mark { code:0,intervals:0,bytes:0 });
+    glob::restore(matcher, glob::Mark { code: 0, intervals: 0, bytes: 0 });
     for n in language_count() {
         let id = configured_id(n);
         let lang = language(id);
-        insert_all(by_extension,lang.extensions,id);
+        insert_all(by_extension, lang.extensions, id);
         var at = 0;
-        while at < lang.globs.len { index_glob(token_list::next(lang.globs,at),id); }
+        while at < lang.globs.len { index_glob(token_list::next(lang.globs, at), id); }
     }
 }
 
@@ -187,26 +187,26 @@ var shebang_regex = hxre::Program {};
 
 // An explicit but unregistered interpreter suppresses a fallback
 // injection.language property. Keep that case distinct from no match.
-fn shebang_marker(text: const u8[:]) -> i64,bool {
-    if !starts_with(text,"#!") { return -1,false; }
+fn shebang_marker(text: const u8[:]) -> i64, bool {
+    if !starts_with(text, "#!") { return -1, false; }
     if shebang_regex.ops.len == 0 {
         // helix_core::syntax::Loader::language_for_shebang. The env
         // option list only applies after a directory separator.
         let pattern = "\\A#!\\s*(?:\\S*[/\\\\](?:env\\s+(?:\\-\\S+\\s+)*)?)?([^\\s\\.\\d]+)";
         var err: u8[>..] = [];
-        if !hxre::compile(shebang_regex,pattern,false,false,err) { return -1,false; }
+        if !hxre::compile(shebang_regex, pattern, false, false, err) { return -1, false; }
     }
     var machine = hxre::Machine {};
-    let hit = hxre::find_match(shebang_regex,machine,text,0,text.len,true);
-    if hit.start < 0 { return -1,false; }
-    hxre::capture_slots(machine,hit.trail,shebang_regex.groups.len);
+    let hit = hxre::find_match(shebang_regex, machine, text, 0, text.len, true);
+    if hit.start < 0 { return -1, false; }
+    hxre::capture_slots(machine, hit.trail, shebang_regex.groups.len);
     index_shebangs();
-    return lookup(by_shebang,text[machine.slots[2]..machine.slots[3]]),true;
+    return lookup(by_shebang, text[machine.slots[2]..machine.slots[3]]), true;
 }
 
 // Path::extension skips trailing separators and current-directory
 // components. File type globs above it use the original path bytes.
-fn filename_extension(name: const u8[:]) -> const u8[:],bool {
+fn filename_extension(name: const u8[:]) -> const u8[:], bool {
     var end = name.len;
     while end > 0 {
         if name[end-1] == '/' { end -= 1; }
@@ -215,9 +215,9 @@ fn filename_extension(name: const u8[:]) -> const u8[:],bool {
     }
     // An extension of "" matches "file." but not "file", "." or "..".
     let file = path::basename(name[..end]);
-    let dot = path::last_separator(file,'.');
-    if dot < 1 || file == ".." { return "",false; }
-    return file[dot+1..],true;
+    let dot = path::last_separator(file, '.');
+    if dot < 1 || file == ".." { return "", false; }
+    return file[dot+1..], true;
 }
 
 // GlobSet reports matches in definition order. max_by_key takes
@@ -234,17 +234,17 @@ fn match_candidates(first: i64, best: i64&, name: const u8[:], file: const u8[:]
 }
 
 fn detect(name: const u8[:], text: const u8[:]) -> i64 {
-    if name.len == 0 && !starts_with(text,"#!") { return -1; }
+    if name.len == 0 && !starts_with(text, "#!") { return -1; }
     index_file_types();
     let file = path::basename(name);
     var found = -1;
     match_candidates(file_types.unindexed, found, name, file);
     if name.len >= 2 {
-        let tail = pair_hash(name[name.len-2],name[name.len-1]);
+        let tail = pair_hash(name[name.len-2], name[name.len-1]);
         match_candidates(file_types.suffixes[tail], found, name, file);
         file_types.searches += 1;
         for i in 1..name.len {
-            let n = pair_hash(name[i-1],name[i]);
+            let n = pair_hash(name[i-1], name[i]);
             if file_types.fragments[n] >= 0 && file_types.visited[n] != file_types.searches {
                 file_types.visited[n] = file_types.searches;
                 match_candidates(file_types.fragments[n], found, name, file);
@@ -252,11 +252,11 @@ fn detect(name: const u8[:], text: const u8[:]) -> i64 {
         }
     }
     if found >= 0 { return file_types.globs[found].language; }
-    let ext,present = filename_extension(name);
+    let ext, present = filename_extension(name);
     if present {
-        let id = lookup(by_extension,ext);
+        let id = lookup(by_extension, ext);
         if id >= 0 { return id; }
     }
-    let interpreter,_ = shebang_marker(text);
+    let interpreter, _ = shebang_marker(text);
     interpreter
 }

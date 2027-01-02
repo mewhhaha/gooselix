@@ -242,10 +242,10 @@ fn invert_ranges(ranges: Interval[>..]&, base: i64, limit: i64) {
     let end = ranges.len;
     for i in base..end {
         let span = ranges[i];
-        if start < span.low { ranges.push(Interval { low:start, high:span.low }); }
+        if start < span.low { ranges.push(Interval { low: start, high: span.low }); }
         start = span.high;
     }
-    if start < limit { ranges.push(Interval { low:start, high:limit }); }
+    if start < limit { ranges.push(Interval { low: start, high: limit }); }
     replace_ranges(ranges, base, end);
 }
 
@@ -273,7 +273,7 @@ fn combine_ranges(ranges: Interval[>..]&, base: i64, mid: i64, op: Test) {
                      else if op == Test.Subtract { left && !right } else { left != right };
         if accept && start < 0 { start = at; }
         else if !accept && start >= 0 {
-            ranges.push(Interval { low:start, high:at });
+            ranges.push(Interval { low: start, high: at });
             start = -1;
         }
     }
@@ -290,7 +290,7 @@ fn fold_ranges(ranges: Interval[>..]&, base: i64, ascii_only: bool) {
             var other = regex_ucd::FOLD_TO[k];
             while other != ch {
                 if (other < span.low || other >= span.high) && (!ascii_only || other < 128) {
-                    ranges.push(Interval { low:other, high:other+1 });
+                    ranges.push(Interval { low: other, high: other+1 });
                 }
                 other = next_fold(other) as i32;
             }
@@ -306,7 +306,7 @@ fn property_ranges(ranges: Interval[>..]&, prop: i64, limit: i64) {
         let end = regex_ucd::OFFSETS[prop+1];
         while i < end && regex_ucd::BOUNDARIES[i] < limit {
             let high: i64 = regex_ucd::BOUNDARIES[i+1];
-            ranges.push(Interval { low:regex_ucd::BOUNDARIES[i], high:min(limit, high) });
+            ranges.push(Interval { low: regex_ucd::BOUNDARIES[i], high: min(limit, high) });
             i += 2;
         }
     } else {
@@ -315,11 +315,11 @@ fn property_ranges(ranges: Interval[>..]&, prop: i64, limit: i64) {
             let inside = regex_ucd::AGE[i] <= -prop;
             if inside && start < 0 { start = ch; }
             if !inside && start >= 0 {
-                ranges.push(Interval { low:start, high:ch });
+                ranges.push(Interval { low: start, high: ch });
                 start = -1;
             }
         }
-        if start >= 0 { ranges.push(Interval { low:start, high:limit }); }
+        if start >= 0 { ranges.push(Interval { low: start, high: limit }); }
     }
 }
 
@@ -347,14 +347,14 @@ recursive fn compile_class(members: const Member[:], index: i64, flags: i64, ran
                     if (seen[at]&bit) != 0 { i = item.next; continue; }
                     if (seen[at] & (1 << ((key^1)&63))) != 0 {
                         ranges.pop_n(ranges.len-base);
-                        ranges.push(Interval { low:0, high:limit });
+                        ranges.push(Interval { low: 0, high: limit });
                         break;
                     }
                     seen[at] |= bit;
                 }
             }
             if item.kind == Test.Range && !item.invert && (flags & IGNORE_CASE) == 0 {
-                if item.a <= item.b { ranges.push(Interval { low:item.a, high:item.b+1 }); }
+                if item.a <= item.b { ranges.push(Interval { low: item.a, high: item.b+1 }); }
             } else {
                 compile_class(members, i, flags, ranges);
             }
@@ -375,7 +375,7 @@ recursive fn compile_class(members: const Member[:], index: i64, flags: i64, ran
     } else {
         var insensitive = (flags & IGNORE_CASE) != 0;
         if m.kind == Test.Range {
-            if m.a <= m.b { ranges.push(Interval { low:m.a, high:m.b+1 }); }
+            if m.a <= m.b { ranges.push(Interval { low: m.a, high: m.b+1 }); }
         } else if m.kind == Test.Property {
             property_ranges(ranges, m.a, if (flags & ASCII) != 0 { 128 } else { limit });
             if m.a >= WORD && m.a <= ANY { insensitive = false; }
@@ -385,7 +385,7 @@ recursive fn compile_class(members: const Member[:], index: i64, flags: i64, ran
                 if posix_matches(m.a, ch) {
                     if start < 0 { start = ch; }
                 } else if start >= 0 {
-                    ranges.push(Interval { low:start, high:ch });
+                    ranges.push(Interval { low: start, high: ch });
                     start = -1;
                 }
             }
@@ -437,7 +437,7 @@ fn compile_classes(p: Program&) -> bool {
             let first = p.ranges.len;
             compile_class(p.members, index, op.flags, p.ranges);
             if p.ranges.len > MAX_RANGES { fail_size(p); return false; }
-            var set = CharSet { first:first, past:p.ranges.len, .. };
+            var set = CharSet { first: first, past: p.ranges.len, .. };
             for span in p.ranges[first..] {
                 if span.low >= 128 { break; }
                 for ch in span.low..min(128, span.high) { set.mask[ch>>6] |= 1 << (ch&63); }

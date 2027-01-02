@@ -113,11 +113,11 @@ fn prepare_build(output: const u8[:], base: const u8[:], stamp: const u8[:],
     format(name, base, ".build-lock");
     // O_WRONLY | O_CREAT | O_NOFOLLOW | O_NONBLOCK. The host adds
     // O_CLOEXEC. The advisory flock itself is blocking.
-    let fd = unix::hx_open(name, 0x20841, 438);
+    let fd = unix::hx_open(name, unix::O_WRONLY | unix::O_CREAT | unix::O_NONBLOCK | unix::O_NOFOLLOW, 438);
     if fd < 0 { return -1, false; }
     if !path::regular(path::descriptor(fd)) { let _ = unix::hx_close(fd); return -1, false; }
     var rc = unix::hx_lock(fd, 2);
-    while rc == -4 { rc = unix::hx_lock(fd, 2); }
+    while rc == unix::EINTR { rc = unix::hx_lock(fd, 2); }
     if rc < 0 || current_build(output, stamp_path, stamp) {
         let _ = unix::hx_close(fd);
         return -1, rc == 0;
@@ -131,7 +131,7 @@ fn prepare_build(output: const u8[:], base: const u8[:], stamp: const u8[:],
 fn publish_build(tmp: const u8[:], output: const u8[:], stamp_path: const u8[:],
                  stamp: const u8[:]) -> bool {
     let rc = unix::hx_unlink(stamp_path);
-    if (rc < 0 && rc != -2) || unix::hx_replace(tmp, output) != 0 {
+    if (rc < 0 && rc != unix::ENOENT) || unix::hx_replace(tmp, output) != 0 {
         let _ = unix::hx_unlink(tmp);
         return false;
     }
@@ -230,7 +230,7 @@ root struct Outcomes {
 fn settle(results: Outcomes&, grammar: i64, kind: u8, text: const u8[:]) {
     let a = results.text.len;
     results.text.append(text);
-    results.list.push(Outcome { grammar:grammar, kind:kind, a:a, b:results.text.len });
+    results.list.push(Outcome { grammar: grammar, kind: kind, a: a, b: results.text.len });
 }
 
 fn work(fd: i64, action: const u8[:], source: const Source&, sources: const u8[:], dest: const u8[:]) {
@@ -275,7 +275,7 @@ fn run_parallel(action: const u8[:], plan: const Plan&, chosen: const i64[:],
             // compiler do not end the whole command.
             let pid = unix::hx_writer_start(fd[..]);
             if pid == 0 { work(fd[0], action, source, sources, dest); }
-            if pid > 0 { active.push(Job { pid:pid, fd:fd[0], grammar:i }); continue; }
+            if pid > 0 { active.push(Job { pid: pid, fd: fd[0], grammar: i }); continue; }
             var problem: u8[>..] = [];
             let kind = run_one(action, source, sources, dest, problem);
             settle(results, i, kind, problem);
@@ -284,7 +284,7 @@ fn run_parallel(action: const u8[:], plan: const Plan&, chosen: const i64[:],
         var keep = 0;
         for job in active {
             let code = unix::hx_wait(job.pid, if count == 1 { 1 } else { 0 });
-            if code == -11 || code == -4 { active[keep] = job; keep += 1; }
+            if code == unix::EAGAIN || code == unix::EINTR { active[keep] = job; keep += 1; }
             else { collect(job, code, results); }
         }
         active.pop_n(count-keep);

@@ -8,7 +8,6 @@ import lsp.state;
 import dap.progress;
 import dap.threads;
 
-namespace msg = dap_types;
 
 enum Stage { Offline, Connecting, Initializing, Launching, Configuring, Running, Paused, Resuming, Ending }
 
@@ -38,7 +37,7 @@ struct Session {
     name: svc_pool::Span = svc_pool::Span {}, cwd: svc_pool::Span = svc_pool::Span {},
     host: svc_pool::Span = svc_pool::Span {}, port: i64 = 0,
     launcher: i64 = 0, deadline: i64 = 0, retry: i64 = 0, delay: i64 = 10,
-    request: svc_pool::Span = svc_pool::Span {}, params: svc_pool::Span = svc_pool::Span {},
+    request: dap_types::Command = dap_types::Command.Launch, params: svc_pool::Span = svc_pool::Span {},
     can_terminate: bool = false, can_restart: bool = false, can_configure: bool = false,
     can_condition: bool = false, can_log: bool = false, can_exceptions: bool = false,
     exceptions: svc_pool::Span = svc_pool::Span {},
@@ -118,7 +117,8 @@ fn answer_parent(success: bool, reason: const u8[:]) {
     if session().parent < 0 || session().reverse_seq < 0 { return; }
     let slot .= adapters[session().parent];
     if slot.state.stage != Stage.Offline {
-        let _ = reply_to(slot.transport, session().reverse_seq, msg::StartDebugging, success,
+        let command = dap_types::wire_name(dap_types::Command.StartDebugging);
+        let _ = reply_to(slot.transport, session().reverse_seq, command, success,
                          if success { "{\"success\":true}" } else { reason });
     }
     session().reverse_seq = -1;
@@ -135,7 +135,6 @@ fn start_child(incoming: json::WireNode?) {
         let _ = reply(wire(), incoming, false, "Child debugger requires a TCP parent");
         return;
     }
-    let command = rpc::string(args, "request");
     let config .= json::member(args, "configuration");
     let index = reserve_adapter();
     let child .= adapters[index].state;
@@ -147,7 +146,8 @@ fn start_child(incoming: json::WireNode?) {
     // to redirect the client or name a new executable.
     svc_pool::add(child.host, svc_pool::bytes(session().host));
     child.port = session().port;
-    svc_pool::add(child.request, command);
+    let attaches = rpc::string(args, "request") == "attach";
+    child.request = if attaches { dap_types::Command.Attach } else { dap_types::Command.Launch };
     var params: u8[>..] = [];
     rpc::value(params, config);
     svc_pool::set(child.params, params);
@@ -208,10 +208,10 @@ fn invalidate_stop() {
     invalidate();
 }
 
-fn thread_state(thread: i64) -> const u8[:] { lookup_thread(current_adapter,thread) }
+fn thread_state(thread: i64) -> const u8[:] { lookup_thread(current_adapter, thread) }
 
 fn remember_thread(thread: i64, reason: i64) {
-    record_thread(current_adapter,session().thread_states,thread,reason);
+    record_thread(current_adapter, session().thread_states, thread, reason);
 }
 
 fn selected_thread(thread: i64) -> bool { session().has_thread && session().thread == thread }
@@ -223,7 +223,7 @@ fn forget_stack(thread: i64) {
     var index = 0;
     while index < wire().pending.len {
         let r = rpc::pending(wire())[index];
-        if r.method == msg::StackTrace && r.context == thread { let _ = rpc::cancel(wire(), r.id, false); }
+        if r.command == dap_types::Command.StackTrace && r.subject == thread { let _ = rpc::cancel(wire(), r.id, false); }
         else { index++; }
     }
 }
@@ -270,7 +270,6 @@ fn reset() {
     svc_pool::release(svc_pool::byte_pool, session().cwd);
     svc_pool::release(svc_pool::byte_pool, session().host);
     session().port = 0;
-    svc_pool::release(svc_pool::byte_pool, session().request);
     svc_pool::release(svc_pool::byte_pool, session().params);
     session().can_condition = false;
     session().can_log = false;
@@ -280,7 +279,7 @@ fn reset() {
     session().can_restart = false;
     svc_pool::release(svc_pool::byte_pool, session().exceptions);
     session().has_thread = false;
-    reset_threads(current_adapter,session().thread_states);
+    reset_threads(current_adapter, session().thread_states);
     reset_progress(session().progress);
     session().pending_configuration = 0;
     session().configured_notice = false;
@@ -312,7 +311,7 @@ fn begin_shutdown(batch: rpc::Closing[>..]&) {
         bind_adapter(adapters.len - index - 1);
         if !running() { continue; }
         release_launcher();
-        batch.push(rpc::Closing { wire:wire(), launcher:session().launcher, .. });
+        batch.push(rpc::Closing { wire: wire(), launcher: session().launcher, .. });
         session().launcher = 0;
     }
     release_terminals();
@@ -347,7 +346,7 @@ fn initialize() -> bool {
     params.append("\"supportsStartDebuggingRequest\":");
     json::format_bool(params, session().port > 0);
     params.append(",\"supportsProgressReporting\":true,\"supportsInvalidatedEvent\":false}");
-    return request(wire(), msg::Initialize, params) > 0 && rpc::flush(wire());
+    return request(wire(), dap_types::Command.Initialize, params) > 0 && rpc::flush(wire());
 }
 
 fn connect(config: const Config&, directory: const u8[:]) -> bool {
@@ -356,7 +355,7 @@ fn connect(config: const Config&, directory: const u8[:]) -> bool {
     reset();
     svc_pool::add(session().name, config.name);
     svc_pool::add(session().cwd, cwd);
-    svc_pool::add(session().request, config.request);
+    session().request = config.request;
     svc_pool::add(session().params, config.params);
     if !config.tcp {
         if !rpc::start(wire(), config.program, config.arguments, cwd) { return false; }
@@ -506,8 +505,7 @@ fn initialized(body: json::WireNode?) {
     capabilities(body);
     if session().parent < 0 { activate(current_adapter); }
     session().stage = Stage.Launching;
-    let command = if svc_pool::bytes(session().request) == msg::Attach { msg::Attach } else { msg::Launch };
-    let _ = request(wire(), command, svc_pool::bytes(session().params));
+    let _ = request(wire(), session().request, svc_pool::bytes(session().params));
 }
 
 fn resume() {
@@ -516,44 +514,47 @@ fn resume() {
     // Selecting a thread of a running target loads its stack again.
     if session().stage == Stage.Running && !session().has_thread { return; }
     session().stage = Stage.Running;
-    if session().has_thread { remember_thread(session().thread,RUNNING); }
+    if session().has_thread { remember_thread(session().thread, RUNNING); }
     session().has_thread = false;
     clear_stack();
 }
 
-fn resumes(command: const u8[:]) -> bool {
-    command == msg::StepIn || command == msg::StepOut || command == msg::Next ||
-    command == msg::Continue
+fn resumes(command: dap_types::Command) -> bool {
+    match command { StepIn => true, StepOut => true, Next => true, Continue => true, _ => false }
 }
 
-fn stop_scoped(command: const u8[:]) -> bool {
-    command == msg::StackTrace || command == msg::Threads || resumes(command)
+fn launches(command: dap_types::Command) -> bool {
+    command == dap_types::Command.Launch || command == dap_types::Command.Attach
 }
 
-fn request_generation(command: const u8[:]) -> i64 {
-    if stop_scoped(command) { return session().stop_generation; }
-    if command == msg::Scopes || command == msg::Variables { return session().variables_generation; }
-    return session().generation;
+fn request_generation(command: dap_types::Command) -> i64 {
+    match command {
+        StackTrace => session().stop_generation,
+        Threads => session().stop_generation,
+        Scopes => session().variables_generation,
+        Variables => session().variables_generation,
+        _ => if resumes(command) { session().stop_generation } else { session().generation },
+    }
 }
 
-fn guarded(command: const u8[:], args: const u8[:], context: i64 = 0) -> bool {
-    let generation = request_generation(command);
-    let meta = rpc::Request { context: context, generation: generation, .. };
-    return request(wire(), command, args, meta) > 0;
+fn guarded(command: dap_types::Command, args: const u8[:], subject: i64 = 0) -> bool {
+    let meta = rpc::Request { subject: subject, generation: request_generation(command), .. };
+    request(wire(), command, args, meta) > 0
 }
 
-fn thread_picker() {
-    let _ = guarded(msg::Threads, "{}", 1);
+fn request_threads(purpose: rpc::Purpose) {
+    let meta = rpc::Request { purpose: purpose, generation: session().stop_generation, .. };
+    let _ = request(wire(), dap_types::Command.Threads, "{}", meta);
 }
 
 fn stack_trace(thread: i64) {
     for pending in rpc::pending(wire()) {
-        if pending.method == msg::StackTrace && pending.context == thread &&
+        if pending.command == dap_types::Command.StackTrace && pending.subject == thread &&
            pending.generation == session().stop_generation { return; }
     }
     var params: u8[>..] = [];
     format(params, "{\"threadId\":", thread, "}");
-    let _ = guarded(msg::StackTrace, params, thread);
+    let _ = guarded(dap_types::Command.StackTrace, params, thread);
 }
 
 fn begin_stop(thread: i64, all_stopped: bool = false, reason: const u8[:] = "unknown", present: bool = true) {
@@ -566,24 +567,20 @@ fn begin_stop(thread: i64, all_stopped: bool = false, reason: const u8[:] = "unk
     clear_stack();
     session().stage = Stage.Paused;
     session().stop_reason = stop_reason(reason);
-    if present { remember_thread(thread,session().stop_reason); }
+    if present { remember_thread(thread, session().stop_reason); }
     if session().has_thread { stack_trace(session().thread); }
-    if all_stopped { let _ = guarded(msg::Threads, "{}", 3); }
+    if all_stopped { request_threads(rpc::Purpose.Refresh); }
 }
 
 fn pause_thread(thread: i64) {
     var params: u8[>..] = [];
     format(params, "{\"threadId\":", thread, "}");
-    let _ = guarded(msg::Pause, params);
+    let _ = guarded(dap_types::Command.Pause, params);
 }
 
-fn step(command: const u8[:]) {
-    if command != msg::Pause && !session().has_thread {
+fn step(command: dap_types::Command) {
+    if !session().has_thread {
         svc::status("Currently active thread is not stopped. Switch the thread.", event::Severity.Error);
-        return;
-    }
-    if command == msg::Pause {
-        let _ = guarded(msg::Threads, "{}", 2);
         return;
     }
     var params: u8[>..] = [];
@@ -597,9 +594,9 @@ fn reset_session_requests() {
     var i = 0;
     while i < wire().pending.len {
         let r = rpc::pending(wire())[i];
-        let launch = r.method == msg::Launch || r.method == msg::Attach;
+        let launch = launches(r.command);
         if launch { answer_parent(false, STREAM_CLOSED); }
-        if launch || r.method == msg::SetBreakpoints || r.method == msg::ConfigurationDone {
+        if launch || r.command == dap_types::Command.SetBreakpoints || r.command == dap_types::Command.ConfigurationDone {
             let _ = rpc::cancel(wire(), r.id, false);
         } else { i++; }
     }
@@ -625,7 +622,7 @@ fn restart() {
     reset_session_requests();
     var args: u8[>..] = [];
     args.append(svc_pool::bytes(session().params));
-    let _ = request(wire(), msg::Restart, args);
+    let _ = request(wire(), dap_types::Command.Restart, args);
 }
 
 fn set_exceptions(enabled: bool) {
@@ -634,7 +631,7 @@ fn set_exceptions(enabled: bool) {
     params.append("{\"filters\":[");
     if enabled { params.append(svc_pool::bytes(session().exceptions)); }
     params.append("]}");
-    let _ = request(wire(), msg::SetExceptionBreakpoints, params);
+    let _ = request(wire(), dap_types::Command.SetExceptionBreakpoints, params);
 }
 
 fn evaluate(expression: const u8[:]) {
@@ -647,7 +644,7 @@ fn evaluate(expression: const u8[:]) {
     json::format_string(params, expression);
     format(params, ",\"frameId\":", svc_pool::view(frame_pool, session().frames)[session().selected].id);
     params.push('}');
-    let _ = guarded(msg::Evaluate, params);
+    let _ = guarded(dap_types::Command.Evaluate, params);
 }
 
 fn terminate() {
@@ -660,14 +657,14 @@ fn terminate() {
     reset_session_requests();
     if session().can_terminate {
         // The adapter reports the end of the debuggee with a terminated event.
-        let _ = request(wire(), msg::Terminate, "{\"restart\":false}");
+        let _ = request(wire(), dap_types::Command.Terminate, "{\"restart\":false}");
         return;
     }
     // The fork forgets this session and leaves the program running.
     if wire().gone { reset(); return; }
     session().manual_termination = true;
     session().stage = Stage.Ending;
-    let _ = request(wire(), msg::Disconnect, if svc_pool::bytes(session().request) == msg::Launch {
+    let _ = request(wire(), dap_types::Command.Disconnect, if session().request == dap_types::Command.Launch {
         "{\"terminateDebuggee\":true}"
     } else { "{\"terminateDebuggee\":false}" });
 }
