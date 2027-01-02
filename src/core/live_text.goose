@@ -398,11 +398,13 @@ fn text_around(d: LiveText&, r: Range) -> const u8[:], i64 {
 }
 
 fn aligned_range(d: LiveText&, r: Range) -> Range {
-    var text, base = lines_around(d, hi(r));
+    let text, base = lines_around(d, hi(r));
     let at = hi(r)-base;
     let end = base+(if r.anchor == r.head { next_grapheme(text, at) } else { ceil_grapheme(text, at) });
-    if base > 0 && lo(r) <= base { text, base = lines_around(d, lo(r)); }
-    let start = base+floor_grapheme(text, lo(r)-base);
+    let start = if base == 0 || lo(r) > base { base+floor_grapheme(text, lo(r)-base) } else {
+        let above, first = lines_around(d, lo(r));
+        first+floor_grapheme(above, lo(r)-first)
+    };
     var result = with_direction(range(start, end), r.head >= r.anchor);
     if result.anchor == r.anchor { result.old_col = r.old_col; result.old_row = r.old_row; }
     result
