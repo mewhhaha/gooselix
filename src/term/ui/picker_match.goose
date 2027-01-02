@@ -16,9 +16,11 @@ inline fn precedes(a: Match, b: Match) -> bool {
 enum RankKey { Index, Length, Score }
 
 inline fn rank_byte(item: Match, key: RankKey, shift: i64) -> i64 {
-    if key == RankKey.Score { return 255-((item.score >> shift)&255); }
-    if key == RankKey.Index { return (item.idx >> shift)&255; }
-    return (item.length >> shift)&255;
+    match key {
+        Score => 255-((item.score >> shift)&255),
+        Index => (item.idx >> shift)&255,
+        Length => (item.length >> shift)&255,
+    }
 }
 
 // A stable radix pass counts each digit, turns the histogram into
@@ -71,6 +73,19 @@ fn next_digit(state: RankState&) {
 
 const RANK_SLICE = 8192;
 
+// Find the digits that differ. False if a row has a negative key.
+fn inspect(matches: const Match[:], first: Match, state: RankState&) -> bool {
+    for item in matches {
+        if item.idx < 0 || item.score < 0 || item.length < 0 { return false; }
+        if item.idx < state.prior { state.ordered = false; }
+        state.prior = item.idx;
+        state.changes[0] |= item.idx ^ first.idx;
+        state.changes[1] |= item.length ^ first.length;
+        state.changes[2] |= item.score ^ first.score;
+    }
+    true
+}
+
 // Each round touches at most RANK_SLICE rows, including allocation
 // and copying after an odd number of passes. A pending sort owns both
 // buffers until the next round or cancellation.
@@ -80,49 +95,42 @@ fn rank_step(matches: Match[>..]&, scratch: Match[>..]&, state: RankState&, dead
         return false;
     }
     let size = matches.len;
-    while true {
+    loop {
         let a = state.at;
         let b = if deadline_ns > 0 { min(a+RANK_SLICE, size) } else { size };
-        if state.phase == RankPhase.Inspect {
-            let first = matches[0];
-            for item in matches[a..b] {
-                if item.idx < 0 || item.score < 0 || item.length < 0 {
+        let key = if state.digit < 8 { RankKey.Index } else if state.digit < 16 { RankKey.Length } else { RankKey.Score };
+        let shift = state.digit%8*8;
+        match state.phase {
+            Inspect => {
+                if !inspect(matches[a..b], matches[0], state) {
                     sort(matches) { x, y => precedes(x, y) };
                     return false;
                 }
-                if item.idx < state.prior { state.ordered = false; }
-                state.prior = item.idx;
-                state.changes[0] |= item.idx ^ first.idx;
-                state.changes[1] |= item.length ^ first.length;
-                state.changes[2] |= item.score ^ first.score;
-            }
-            if b == size {
-                if state.ordered { state.changes[0] = 0; }
-                next_digit(state);
-            }
-        } else if state.phase == RankPhase.Copy {
-            matches[a..b].move_from(scratch[a..b]);
-            if b == size { scratch.clear(); return false; }
-        } else {
-            let key = if state.digit < 8 { RankKey.Index }
-                      else if state.digit < 16 { RankKey.Length } else { RankKey.Score };
-            let shift = state.digit%8*8;
-            if state.phase == RankPhase.Count {
+                if b == size {
+                    if state.ordered { state.changes[0] = 0; }
+                    next_digit(state);
+                }
+            },
+            Count => {
                 if scratch.len < b { scratch.resize(b, matches[0]); }
-                if state.swapped { rank_counts(scratch[a..b], key, shift, state.counts[..]); }
-                else { rank_counts(matches[a..b], key, shift, state.counts[..]); }
+                rank_counts(if state.swapped { scratch[a..b] } else { matches[a..b] }, key, shift, state.counts[..]);
                 if b == size {
                     rank_starts(state.counts[..]);
                     state.phase = RankPhase.Fill;
                 }
-            } else {
+            },
+            Fill => {
                 if state.swapped { rank_fill(scratch[a..b], matches[..], key, shift, state.counts[..]); }
                 else { rank_fill(matches[a..b], scratch[..], key, shift, state.counts[..]); }
                 if b == size {
                     state.swapped = !state.swapped;
                     next_digit(state);
                 }
-            }
+            },
+            Copy => {
+                matches[a..b].move_from(scratch[a..b]);
+                if b == size { scratch.clear(); return false; }
+            },
         }
         if state.phase == RankPhase.Copy && !state.swapped { scratch.clear(); return false; }
         state.at = if b == size { 0 } else { b };
@@ -290,13 +298,19 @@ fn publish_step(rows: RankedRows&, choices: const u8[:], candidates: i64[>..]&,
         publish(choices, rows.matches[candidates.len..end], candidates, filtered);
         if deadline_ns > 0 && end > selected && end < rows.matches.len && clock_ns() >= deadline_ns {
             rows.publishing = true;
-            rows.pending = true;
             return true;
         }
     }
     rows.publishing = false;
     rows.pending = false;
     return false;
+}
+
+// Score the next rows into the matches or into the batch for them.
+fn score_more(rows: RankedRows&, matcher: fuzzy::Matcher&, choices: const u8[:], out: Match[>..]&, deadline_ns: i64) {
+    let at, row = score_rows(matcher, choices, rows.next_byte, rows.row, out, deadline_ns);
+    rows.next_byte = at;
+    rows.row = row;
 }
 
 // Score at most one time slice of a large immutable choice snapshot.
@@ -321,45 +335,27 @@ fn filter_step(choices: const u8[:], query: const u8[:], candidates: i64[>..]&,
         filtered.clear();
     }
     rows.size = choices.len;
+    // Every return before the last row is published leaves work.
+    rows.pending = true;
     if rows.publishing {
         return publish_step(rows, choices, candidates, filtered, deadline_ns, selected);
     }
-    if rows.rescore >= 0 && narrow_rows(rows, streamed_matcher, choices, deadline_ns) {
-        rows.pending = true;
-        return true;
-    }
+    if rows.rescore >= 0 && narrow_rows(rows, streamed_matcher, choices, deadline_ns) { return true; }
     let first = candidates.len == 0;
+    if first { score_more(rows, streamed_matcher, choices, rows.matches, deadline_ns); }
+    else { score_more(rows, streamed_matcher, choices, rows.added, deadline_ns); }
+    if rows.next_byte < choices.len { return true; }
+    let ranked = streamed_matcher.atoms.len > 0;
+    let until = if rows.matches.len+rows.added.len > RANK_SLICE { deadline_ns } else { 0 };
     if first {
-        let at, row = score_rows(streamed_matcher, choices, rows.next_byte, rows.row, rows.matches, deadline_ns);
-        rows.next_byte = at;
-        rows.row = row;
-    } else {
-        let at, row = score_rows(streamed_matcher, choices, rows.next_byte, rows.row, rows.added, deadline_ns);
-        rows.next_byte = at;
-        rows.row = row;
-    }
-    rows.pending = rows.next_byte < choices.len;
-    if rows.pending { return true; }
-    if first {
-        let until = if rows.matches.len > RANK_SLICE { deadline_ns } else { 0 };
-        if streamed_matcher.atoms.len > 0 && rank_step(rows.matches, rows.added, rows.ranker, until) {
-            rows.pending = true;
-            return true;
-        }
+        if ranked && rank_step(rows.matches, rows.added, rows.ranker, until) { return true; }
         rows.ranker = RankState {};
         return publish_step(rows, choices, candidates, filtered, until, selected);
     }
-    if rows.added.len == 0 { return false; }
-    let until = if rows.matches.len+rows.added.len > RANK_SLICE { deadline_ns } else { 0 };
-    if streamed_matcher.atoms.len > 0 {
-        if rows.merge.old < 0 && rank_step(rows.added, rows.scratch, rows.ranker, until) {
-            rows.pending = true;
-            return true;
-        }
-        if merge_rows(rows.matches, rows.added, rows.merge, until) {
-            rows.pending = true;
-            return true;
-        }
+    if rows.added.len == 0 { rows.pending = false; return false; }
+    if ranked {
+        if rows.merge.old < 0 && rank_step(rows.added, rows.scratch, rows.ranker, until) { return true; }
+        if merge_rows(rows.matches, rows.added, rows.merge, until) { return true; }
         if rows.merge.old == 0 { filtered.clear(); }
         else { filtered.pop_n(rows.merge.removed); }
         candidates.pop_n(candidates.len-rows.merge.old);
@@ -367,7 +363,7 @@ fn filter_step(choices: const u8[:], query: const u8[:], candidates: i64[>..]&,
         rows.merge = MergeState {};
     } else { rows.matches.append(rows.added); }
     rows.added.clear();
-    return publish_step(rows, choices, candidates, filtered, until, selected);
+    publish_step(rows, choices, candidates, filtered, until, selected)
 }
 
 // Call with reset for a new source, and without reset for complete rows

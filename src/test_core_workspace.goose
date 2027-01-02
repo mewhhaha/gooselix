@@ -362,9 +362,9 @@ fn check_leader(root: const u8[:]) {
             e.choice_data.clear();
             e.picker_pattern.clear();
             e.picker_pattern.append(pattern);
-            editor::scan_alone = !helped;
+            editor::scan.alone = !helped;
             assert(editor::start_scan(e));
-            editor::scan_started = 0;
+            editor::scan.started = 0;
             var led = false;
             while editor::scan_files(e, clock_ns()+1000000) { led = led || editor::leader.fd >= 0; }
             assert(led == (helped && cpu::parallelism() > 1));
@@ -383,7 +383,7 @@ fn check_leader(root: const u8[:]) {
         }
         // A query that replaces this one stops the leader at any point.
         assert(editor::start_scan(e));
-        editor::scan_started = 0;
+        editor::scan.started = 0;
         for _ in rand_int(seed, 8) { let _ = editor::scan_files(e, clock_ns()+500000); }
         editor::cancel_scan();
         assert(editor::leader.fd < 0);

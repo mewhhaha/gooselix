@@ -278,8 +278,8 @@ fn probe_window(p: const hxre::Program&, m: hxre::Machine&, text: const u8[:],
         let at = max(start, floor_char(text, end-state.span));
         if state.iter.resume < 0 { state.iter = hxre::Iter { at:at, .. }; }
         let hit = hxre::scan_match(p, m, text, state.iter, state.past, false, deadline);
-        if hit.start == -2 { return false; }
-        if hit.start >= 0 { first = hit.start; break; }
+        if hit.paused() { return false; }
+        if hit.found() { first = hit.start; break; }
         state.past = at+state.width-1;
         state.span *= 2;
     }
@@ -316,7 +316,7 @@ fn reverse_until(cache: ReverseSearchCache&, p: const hxre::Program&, m: hxre::M
         // Until collection completes a cancelled scan cannot be reused.
         cache.end = -1;
         let width = disjoint_width(p);
-        if state.last.start >= 0 {
+        if state.last.found() {
             if width > 0 {
                 cache_hit(cache, state.last);
                 cache.end = end;
@@ -332,7 +332,7 @@ fn reverse_until(cache: ReverseSearchCache&, p: const hxre::Program&, m: hxre::M
     }
     if state.phase == ReversePhase.Seed {
         let hit = hxre::next_match(p, m, text, state.iter, end, false, deadline);
-        if hit.start == -2 { return hit; }
+        if hit.paused() { return hit; }
         if hit.start == state.last.start && hit.end == state.last.end { cache_hit(cache, hit); }
         else {
             clear_reverse(cache);
@@ -342,19 +342,19 @@ fn reverse_until(cache: ReverseSearchCache&, p: const hxre::Program&, m: hxre::M
         state.phase = ReversePhase.Collect;
     }
     if state.phase == ReversePhase.Probe && !probe_window(p, m, text, start, end, state, deadline) {
-        return hxre::Hit { start:-2, .. };
+        return hxre::Hit { start:hxre::PAUSED, .. };
     }
     var steps = 0;
     while state.iter.at <= state.past {
         let hit = hxre::next_match(p, m, text, state.iter, state.past, false, deadline);
-        if hit.start == -2 { return hit; }
-        if hit.start < 0 { break; }
+        if hit.paused() { return hit; }
+        if !hit.found() { break; }
         state.last = hit;
         if !wrapped { cache_hit(cache, hit); }
         if deadline > 0 {
             steps++;
             if steps == 256 {
-                if clock_ns() >= deadline { return hxre::Hit { start:-2, .. }; }
+                if clock_ns() >= deadline { return hxre::Hit { start:hxre::PAUSED, .. }; }
                 steps = 0;
             }
         }
@@ -375,7 +375,7 @@ fn last_match(p: const hxre::Program&, m: hxre::Machine&, text: const u8[:],
     var last = hxre::Hit {};
     while it.at <= end {
         let hit = hxre::next_match(p, m, text, it, end, false);
-        if hit.start < 0 { break; }
+        if !hit.found() { break; }
         last = hit;
     }
     return last;
@@ -572,8 +572,8 @@ fn motion_hit(text: const u8[:], program: const hxre::Program&, machine: hxre::M
             let end = if state.wrapped { text.len } else { state.origin };
             hit = reverse_until(cache, program, machine, text, start, end, state.wrapped, state.scan, deadline);
         }
-        if hit.start == -2 { return hit; }
-        if hit.start >= 0 {
+        if hit.paused() { return hit; }
+        if hit.found() {
             if state.wrapped { search_wrapped = true; }
             return hit;
         }
@@ -663,13 +663,13 @@ fn scan_selection_ranges<F>(text: const u8[:], ranges: const Range[:], state: Se
             state.emitted++;
         } else {
             let hit = hxre::next_match(search_program, search_machine, text, state.iter, end, false, deadline_ns);
-            if hit.start == -2 { return MatchProgress.Pending; }
+            if hit.paused() { return MatchProgress.Pending; }
             if action == RegexAction.Keep || action == RegexAction.Remove {
-                if (hit.start >= 0) != (action == RegexAction.Remove) {
+                if hit.found() != (action == RegexAction.Remove) {
                     F(r, state.index);
                     state.emitted++;
                 }
-            } else if hit.start >= 0 {
+            } else if hit.found() {
                 if action == RegexAction.Split {
                     if state.emitted >= limit { return MatchProgress.Overflow; }
                     F(range(state.segment, hit.start), -1);
@@ -896,7 +896,7 @@ fn substitute(text: const u8[:], pattern: const u8[:], replacement: const u8[:],
     var count = 0;
     while it.at <= text.len {
         let hit = hxre::next_match(p, m, text, it, text.len, p.groups.len > 1);
-        if hit.start < 0 { break; }
+        if !hit.found() { break; }
         out.append(text[copied..hit.start]);
         append_replacement(p, m, text, hit, replacement, out);
         copied = hit.end;

@@ -16,6 +16,9 @@ root struct WorkspaceScan {
     names: u8[>..] = [],
     next: i64 = 0,
     walking: bool = false,
+    started: i64 = 0,
+    // No other processes help, as it would not work.
+    alone: bool = false,
     // The file that is being searched, if any, and its name from the root.
     file: u8[>..] = [],
     name: u8[>..] = [],
@@ -34,6 +37,9 @@ root struct WorkspaceScan {
     ref_start: i64 = -1,
     prior_choices: i64 = 0,
     prior_targets: i64 = 0,
+    // The file that the last rows of the leader belong to.
+    led_file: u8[>..] = [],
+    led_name: u8[>..] = [],
 }
 
 var workspace_regex = hxre::Program {};

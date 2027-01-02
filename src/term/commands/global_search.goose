@@ -18,8 +18,6 @@ import term.ui.picker_match;
 var scan = WorkspaceScan {};
 // The editor searches alone for this long. Most searches end before.
 const SEARCH_ALONE_NS = 4000000;
-var scan_started: i64 = 0;
-var scan_alone = false;
 
 fn reset_published(e: Editor&) {
     e.picker_total = 0;
@@ -55,7 +53,7 @@ fn start_scan(e: Editor&) -> bool {
     var err: u8[>..] = [];
     if !walk::begin_files(e.picker_root, e.config, err, true) { pick::query_failed(err); return false; }
     scan.walking = true;
-    scan_started = clock_ns();
+    scan.started = clock_ns();
     return true;
 }
 
@@ -94,26 +92,22 @@ fn record_match(e: Editor&, s: WorkspaceScan&, file: const u8[:], name: const u8
     e.targets.push(Choice { a:s.ref_start, b:e.choice_data.len, row:rows.first, last_row:rows.last, .. });
 }
 
-// The names of the file that the leader's rows belong to.
-var reported_name: u8[>..] = [];
-var reported_file: u8[>..] = [];
-
 // True if the leader had something. A file that is open now is searched
 // here, since its text can differ from the one on the disk.
 fn take_reply(e: Editor&, s: WorkspaceScan&) -> bool {
     match next_reply() {
         Empty => { return false; },
         File r => {
-            reported_name.clear();
-            reported_name.append(r.name);
-            reported_file.clear();
-            path::join(e.picker_root, r.name, reported_file);
+            s.led_name.clear();
+            s.led_name.append(r.name);
+            s.led_file.clear();
+            path::join(e.picker_root, r.name, s.led_file);
             s.ref_start = -1;
-            if document_id(e, reported_file) >= 0 { reported_file.clear(); open_search_file(e, s, r.name); }
+            if document_id(e, s.led_file) >= 0 { s.led_file.clear(); open_search_file(e, s, r.name); }
         },
         Document r => { open_search_file(e, s, r.name); },
         Rows r => {
-            if reported_file.len > 0 { record_match(e, s, reported_file, reported_name, r.rows); }
+            if s.led_file.len > 0 { record_match(e, s, s.led_file, s.led_name, r.rows); }
         },
         End => { stop_search_leader(); },
         Lost => {
@@ -123,7 +117,7 @@ fn take_reply(e: Editor&, s: WorkspaceScan&) -> bool {
             e.choices.clear();
             e.targets.clear();
             e.choice_data.clear();
-            scan_alone = true;
+            s.alone = true;
             let _ = start_scan(e);
         }
     }
@@ -143,7 +137,7 @@ fn search_socket(e: const Editor&) -> i64 {
 // Zero deadline drains a scan for noninteractive key sequences.
 fn scan_files(e: Editor&, deadline: i64) -> bool {
     refresh_search_source(e, scan);
-    let late = deadline > 0 && !scan_alone && clock_ns()-scan_started >= SEARCH_ALONE_NS;
+    let late = deadline > 0 && !scan.alone && clock_ns()-scan.started >= SEARCH_ALONE_NS;
     // Most files are small. Look at the clock after a few of them.
     const ROUND = 16;
     var steps = 0;
@@ -152,15 +146,15 @@ fn scan_files(e: Editor&, deadline: i64) -> bool {
         if scan.file.len > 0 {
             let rows, more = next_search_rows(e, scan, deadline);
             if more { read_search_chunk(scan); }
-            else if rows.first == -2 { return true; }
-            else if rows.first < 0 { end_search_file(scan); }
+            else if rows.paused() { return true; }
+            else if !rows.found() { end_search_file(scan); }
             else { record_match(e, scan, scan.file, scan.name, rows); }
         } else if leader.fd >= 0 {
             if take_reply(e, scan) { continue; }
             if deadline > 0 { return true; }
             let _ = unix::hx_poll(leader.fd, -1, 1, -1);
         } else if scan.next < scan.names.len {
-            if late { scan_alone = !start_search_leader(e, scan); }
+            if late { scan.alone = !start_search_leader(e, scan); }
             if leader.fd < 0 { open_search_file(e, scan, next_search_name(scan)); }
         } else if scan.walking {
             scan.names.clear();

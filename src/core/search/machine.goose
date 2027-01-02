@@ -7,7 +7,13 @@ import core.search.program;
 
 struct Thread { pc: i64, start: i64, trail: i64 = -1, until: i64 = -1 }
 struct Capture { slot: i64, pos: i64, prev: i64 }
+// A match, if it starts anywhere.
 struct Hit { start: i64 = -1, end: i64 = -1, trail: i64 = -1 }
+
+// The start of a hit if the clock ran out first. The same call goes on.
+const PAUSED = -2;
+fn found(hit: Hit) -> bool { hit.start >= 0 }
+fn paused(hit: Hit) -> bool { hit.start == PAUSED }
 
 // How the matcher goes through the text, and what it does when it resumes.
 enum Phase { Fresh, Threads, Window, Forward, Backward, Captures }

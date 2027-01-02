@@ -87,7 +87,7 @@ fn search_for_leader(e: const Editor&, s: WorkspaceScan&, name: const u8[:], out
     while s.file.len > 0 {
         let rows, more = next_search_rows(e, s, 0);
         if more { read_search_chunk(s); continue; }
-        if rows.first < 0 { end_search_file(s); return; }
+        if !rows.found() { end_search_file(s); return; }
         if !named { put_name(out, FILE, name); named = true; }
         out.push(ROWS);
         out.push(if rows.extend { 1 } else { 0 });

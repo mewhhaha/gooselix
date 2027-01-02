@@ -555,14 +555,14 @@ fn prepare_one(m: Matcher&, label: const u8[:], atom: Atom) -> bool {
     m.bonus.clear();
     if m.glyphs.len == 0 { m.glyphs.resize(64, Glyph {}); }
     let base = if m.paths { 128 } else { 0 };
-    var prior = ascii_classes[base + (if m.paths { '/' } else { ' ' })];
+    var prior = ascii_table.classes[base + (if m.paths { '/' } else { ' ' })];
     var ascii_bases = true;
     var p = 0;
     while p < label.len {
         let byte = label[p];
         var category: u8 = 0;
         if byte < 128 {
-            category = ascii_classes[base+byte];
+            category = ascii_table.classes[base+byte];
             m.chars.push(byte);
             m.normalized.push(if atom.fold && byte >= 'A' && byte <= 'Z' { byte+32 } else { byte });
             if p+1 == label.len || label[p+1] < 128 {
@@ -586,7 +586,7 @@ fn prepare_one(m: Matcher&, label: const u8[:], atom: Atom) -> bool {
             if (byte&192) != 128 && hx::single_scalar_after(label, next, slot.attrs) { p = next; }
             else { p = hx::next_grapheme(label, p, true); }
         }
-        m.bonus.push(ascii_weights[base/2+8*prior+category]);
+        m.bonus.push(ascii_table.weights[base/2+8*prior+category]);
         prior = category;
     }
     ascii_bases
@@ -594,28 +594,32 @@ fn prepare_one(m: Matcher&, label: const u8[:], atom: Atom) -> bool {
 
 // Derive the ASCII lookups from the Unicode scorer so path separators
 // and boundary weights have one definition.
-var ascii_classes: u8[256] = [0;256];
-var ascii_weights: u8[128] = [0;128];
-var ascii_ready = false;
+struct AsciiTables {
+    // The second half is for paths.
+    classes: u8[256] = [0;256],
+    weights: u8[128] = [0;128],
+    ready: bool = false,
+}
+var ascii_table = AsciiTables {};
 
 fn init_ascii() {
-    if ascii_ready { return; }
+    if ascii_table.ready { return; }
     let kinds = [Class.Space, Class.NonWord, Class.Delimiter, Class.Lower, Class.Upper, Class.Letter, Class.Number];
     for p in 2 {
         for c in 128 {
-            ascii_classes[p*128+c] = class_index(c, p == 1);
+            ascii_table.classes[p*128+c] = class_index(c, p == 1);
         }
         for left, i in kinds {
-            for right, j in kinds { ascii_weights[p*64+i*8+j] = bonus_for(left, right, p == 1) as u8; }
+            for right, j in kinds { ascii_table.weights[p*64+i*8+j] = bonus_for(left, right, p == 1) as u8; }
         }
     }
-    ascii_ready = true;
+    ascii_table.ready = true;
 }
 
 inline fn weight(label: const u8[:], at: i64, paths: bool) -> i64 {
     let base = if paths { 128 } else { 0 };
     let left = if at > 0 { label[at-1] } else if paths { '/' } else { ' ' };
-    return ascii_weights[base/2+8*ascii_classes[base+left]+ascii_classes[base+label[at]]];
+    return ascii_table.weights[base/2+8*ascii_table.classes[base+left]+ascii_table.classes[base+label[at]]];
 }
 
 // The next eight bytes of a label. Zeros follow its end.

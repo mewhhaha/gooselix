@@ -27,7 +27,7 @@ import core.search.program;
 fn enqueue(p: const Program&, m: Machine&, text: const u8[:], at: i64,
            initial: Thread, capture: bool) {
     var thread = initial;
-    while true {
+    loop {
         while m.seen[thread.pc] != m.epoch {
             m.seen[thread.pc] = m.epoch;
             let op = p.ops[thread.pc];
@@ -195,7 +195,7 @@ fn scan_run(p: const Program&, text: const u8[:], it: Iter&, end: i64, deadline_
                 it.state = count;
                 it.best = best;
                 it.sliding = sliding;
-                return Hit { start:-2, .. };
+                return Hit { start:PAUSED, .. };
             }
             check = at+1024;
         }
@@ -228,7 +228,7 @@ fn scan_run(p: const Program&, text: const u8[:], it: Iter&, end: i64, deadline_
         }
         if at == end { break; }
         if count == run.high {
-            if best.start >= 0 { break; }
+            if best.found() { break; }
             sliding = true;
             continue;
         }
@@ -239,7 +239,7 @@ fn scan_run(p: const Program&, text: const u8[:], it: Iter&, end: i64, deadline_
         if eligible && (byte || text[at] < 128 || next > at+1) && consumes(p, op, ch) {
             count += 1;
         } else {
-            if best.start >= 0 { break; }
+            if best.found() { break; }
             count = 0;
         }
         at = next;
@@ -276,12 +276,12 @@ fn scan_nfa(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
             if clock_ns() >= deadline_ns {
                 it.resume = at;
                 it.best = best;
-                return Hit { start:-2, .. };
+                return Hit { start:PAUSED, .. };
             }
             check = at + stride;
         }
         if m.queue.len == 0 && at > last_start { break; }
-        if best.start < 0 && at <= last_start && (!replay || at == it.span.start) {
+        if !best.found() && at <= last_start && (!replay || at == it.span.start) {
             if !replay && m.queue.len == 0 && at < end {
                 let next, ready = next_start(p, text, it, at, end);
                 if next < 0 { break; }
@@ -326,7 +326,7 @@ fn scan_nfa(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
         }
         if at == end || following <= at { break; }
         let live = m.queue.len - active;
-        if live == 0 && (best.start >= 0 || replay) { break; }
+        if live == 0 && (best.found() || replay) { break; }
         for i in live { m.queue[i] = m.queue[active + i]; }
         m.queue.pop_n(active);
         if capture { compact_captures(m, best, p.groups.len); }
@@ -430,8 +430,8 @@ fn count_try(m: Machine&, from: i64, start: i64, read: i64) {
 
 fn is_idle(s: State) -> bool { s.first == s.past }
 
-// The first match from it.at. Its start is -1 if it is not known, or -2 at
-// the deadline.
+// The first match from it.at. Its end can be known before its start. It is
+// paused at the deadline.
 fn scan_forward(p: const Program&, m: Machine&, text: const u8[:], it: Iter&, end: i64, deadline_ns: i64) -> Hit {
     let resumed = it.phase == Phase.Forward;
     var at = if resumed { it.resume } else { it.at };
@@ -446,7 +446,7 @@ fn scan_forward(p: const Program&, m: Machine&, text: const u8[:], it: Iter&, en
             if clock_ns() >= deadline_ns {
                 it.best = Hit { start:origin, end:best, .. };
                 suspend(it, Phase.Forward, at, row);
-                return Hit { start:-2, .. };
+                return Hit { start:PAUSED, .. };
             }
             check = at+QUANTUM;
         }
@@ -539,7 +539,7 @@ fn scan_backward(p: const Program&, m: Machine&, text: const u8[:], it: Iter&, d
             if clock_ns() >= deadline_ns {
                 it.best.start = best;
                 suspend(it, Phase.Backward, at, row);
-                return -2;
+                return PAUSED;
             }
             check = at-QUANTUM;
         }
@@ -625,7 +625,7 @@ fn scan_literal(p: const Program&, text: const u8[:], it: Iter&, end: i64, deadl
             it.sighted = false;
             return Hit { start:it.sought, end:it.sought+p.needles[0].past-p.needles[0].first, .. };
         }
-        if deadline_ns > 0 && clock_ns() >= deadline_ns { return Hit { start:-2, .. }; }
+        if deadline_ns > 0 && clock_ns() >= deadline_ns { return Hit { start:PAUSED, .. }; }
     }
 }
 
@@ -692,8 +692,8 @@ fn next_match(p: const Program&, m: Machine&, text: const u8[:], it: Iter&,
               end: i64, capture: bool, deadline_ns: i64 = 0) -> Hit {
     while it.at <= end {
         let hit = scan_match(p, m, text, it, end, capture, deadline_ns);
-        if hit.start == -2 { return hit; }
-        if hit.start < 0 { break; }
+        if hit.paused() { return hit; }
+        if !hit.found() { break; }
         if hit.start == hit.end {
             it.at = if hit.end >= end { end + 1 } else { hx::next_char(text, hit.end) };
             if hit.end == it.last_end { continue; }

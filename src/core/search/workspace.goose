@@ -188,6 +188,9 @@ struct Scan {
 
 struct Rows { first: i64 = -1, last: i64 = -1, extend: bool = false }
 
+fn found(rows: Rows) -> bool { rows.first >= 0 }
+fn paused(rows: Rows) -> bool { rows.first == hxre::PAUSED }
+
 fn compile(p: hxre::Program&, pattern: const u8[:], smart_case: bool) -> bool {
     var err: u8[>..] = [];
     // grep-regex builds an alternation of noncapturing groups. The
@@ -271,12 +274,12 @@ fn verify_lines(s: Scan&, text: const u8[:], deadline_ns: i64) -> bool, bool {
 // can cancel by discarding this cursor, or resume with a new deadline.
 fn find_rows(p: const hxre::Program&, m: hxre::Machine&, text: const u8[:],
              s: Scan&, multiple: bool, deadline_ns: i64) -> Rows {
-    let pending = Rows { first:-2, .. };
-    if s.hit.start < 0 {
+    let pending = Rows { first:hxre::PAUSED, .. };
+    if !s.hit.found() {
         if s.strip_bom && s.offset == 0 && starts_with(text, "\xef\xbb\xbf") { s.offset = 3; }
         if s.offset >= text.len { return Rows {}; }
         var hit = hxre::resume_match(p, m, text[s.offset..], s.it, deadline_ns);
-        if hit.start < 0 { return Rows { first:hit.start, .. }; }
+        if !hit.found() { return Rows { first:hit.start, .. }; }
         hit.start += s.offset;
         hit.end += s.offset;
         if multiple {
@@ -330,10 +333,10 @@ fn next_rows(p: const hxre::Program&, m: hxre::Machine&, text: const u8[:],
              s: Scan&, multiple: bool, deadline_ns: i64) -> Rows {
     if !s.invalid { return find_rows(p, m, text, s, multiple, deadline_ns); }
     if s.stopped { return Rows {}; }
-    while true {
+    loop {
         let rows = find_rows(p, m, text, s, multiple, deadline_ns);
-        if rows.first == -2 { return rows; }
-        if rows.first < 0 {
+        if rows.paused() { return rows; }
+        if !rows.found() {
             s.stopped = true;
             s.rejected = rows.first == -3;
             if s.rejected && rows.extend { return Rows {}; }
@@ -345,7 +348,7 @@ fn next_rows(p: const hxre::Program&, m: hxre::Machine&, text: const u8[:],
             s.pending = rows;
             if previous.first >= 0 { return previous; }
         }
-        if deadline_ns > 0 && clock_ns() >= deadline_ns { return Rows { first:-2, .. }; }
+        if deadline_ns > 0 && clock_ns() >= deadline_ns { return Rows { first:hxre::PAUSED, .. }; }
     }
 }
 
@@ -358,7 +361,7 @@ fn scan_block(p: const hxre::Program&, m: hxre::Machine&, d: Decoder&, text: u8[
     s.invalid = d.invalid;
     let rows = next_rows(p, m, text[..end], s, multiple, deadline_ns);
     if rows.first != -1 || d.done || s.rejected { return rows, false; }
-    if !drain(d, text, s, deadline_ns) { return Rows { first:-2, .. }, false; }
+    if !drain(d, text, s, deadline_ns) { return Rows { first:hxre::PAUSED, .. }, false; }
     return Rows {}, true;
 }
 
@@ -368,13 +371,13 @@ fn scan_block(p: const hxre::Program&, m: hxre::Machine&, d: Decoder&, text: u8[
 fn view_rows(p: const hxre::Program&, m: hxre::Machine&, d: Decoder&, text: const u8[:],
              s: Scan&, multiple: bool, deadline_ns: i64) -> Rows {
     d.encoding = Input.Utf8;
-    while true {
+    loop {
         if d.done || d.ready > d.origin {
             let bytes = text[d.origin..d.ready];
             s.invalid = d.invalid;
             let rows = next_rows(p, m, bytes, s, multiple, deadline_ns);
             if rows.first != -1 || d.done || s.rejected { return rows; }
-            if !count_to(s, bytes, bytes.len, deadline_ns) { return Rows { first:-2, .. }; }
+            if !count_to(s, bytes, bytes.len, deadline_ns) { return Rows { first:hxre::PAUSED, .. }; }
             d.origin = d.ready;
             s = Scan { row:s.row, strip_bom:false, .. };
         }
@@ -385,7 +388,7 @@ fn view_rows(p: const hxre::Program&, m: hxre::Machine&, d: Decoder&, text: cons
             d.done = true;
             d.ready = if limit >= 0 { limit } else { end };
         }
-        if deadline_ns > 0 && clock_ns() >= deadline_ns { return Rows { first:-2, .. }; }
+        if deadline_ns > 0 && clock_ns() >= deadline_ns { return Rows { first:hxre::PAUSED, .. }; }
     }
     return Rows {};
 }
