@@ -380,11 +380,15 @@ fn lines_around(d: LiveText&, pos: i64) -> const u8[:], i64 {
     }
 }
 
+fn covers(d: LiveText&, r: Range) -> bool {
+    let text, base = lines_around(d, hi(r));
+    base == 0 || (lo(r) > base && text.len <= REACH)
+}
+
 // The same for all of a range. What lies far away is the whole text.
 fn text_around(d: LiveText&, r: Range) -> const u8[:], i64 {
-    let text, base = lines_around(d, hi(r));
-    if base > 0 && (lo(r) <= base || text.len > REACH) { return whole_text(d), 0; }
-    return text, base;
+    if covers(d, r) { return lines_around(d, hi(r)); }
+    return whole_text(d), 0;
 }
 
 fn aligned_range(d: LiveText&, r: Range) -> Range {
