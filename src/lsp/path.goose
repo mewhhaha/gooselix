@@ -121,7 +121,7 @@ fn expand_path_variables(text: const u8[:], out: u8[>..]&) {
 // Return the byte gap in the original spelling, including percent-encoded
 // characters. Directory comparison uses decoded, expanded, normalized paths.
 fn path_at_cursor(cursor: i64, folder: u8[>..]&, filename: u8[>..]&) -> i64 {
-    let source = completion::path_prefix(snapshot_text(), cursor);
+    let source = completion::path_prefix(snapshot_through(cursor), cursor);
     if source.len == 0 { return -1; }
     var raw: u8[>..] = [];
     if starts_with(source, "file://") {

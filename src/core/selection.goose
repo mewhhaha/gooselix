@@ -40,10 +40,10 @@ fn contains_range(a: Range, b: Range) -> bool { lo(a) <= lo(b) && hi(a) >= hi(b)
 fn contains_selection(outer: const Range[:], inner: const Range[:]) -> bool {
     var i = 0;
     for r in inner {
-        while i < outer.len && hi(outer[i]) <= lo(r) && lo(outer[i]) != lo(r) { i += 1; }
-        if i >= outer.len || !contains_range(outer[i],r) { return false; }
+        while i < outer.len && hi(outer[i]) <= lo(r) && lo(outer[i]) != lo(r) { i++; }
+        if i >= outer.len || !contains_range(outer[i], r) { return false; }
     }
-    return true;
+    true
 }
 fn contains_pos(r: Range, pos: i64) -> bool { lo(r) <= pos && pos < hi(r) }
 
@@ -57,9 +57,9 @@ fn line_range(text: const u8[:], r: Range, revision: i64 = -1) -> i64, i64 {
     // A grapheme cannot cross LF. The final included byte is on
     // the same line as the preceding grapheme, including for CRLF.
     let end = max(start, hi(r)-1);
-    let row = line_number(text,start,revision);
-    if end == start { return row,row; }
-    if lines_indexed(text.len,revision) { return row,line_number(text,end,revision); }
+    let row = line_number(text, start, revision);
+    if end == start { return row, row; }
+    if lines_indexed(text.len, revision) { return row, line_number(text, end, revision); }
     return row, row + line_number(text[start..end], end - start);
 }
 
@@ -71,23 +71,23 @@ fn grapheme_aligned(text: const u8[:], r: Range) -> Range {
         result.old_col = r.old_col;
         result.old_row = r.old_row;
     }
-    return result;
+    result
 }
 
 fn min_width_1(text: const u8[:], r: Range) -> Range {
     var result = r;
     if r.anchor == r.head { result.head = next_grapheme(text, r.head); }
-    return result;
+    result
 }
 
 // Set aligned only for selections that already passed ensure_invariants.
 fn cursor(text: const u8[:], r: Range, aligned: bool = false) -> i64 {
-    if r.head > r.anchor { return prev_grapheme(text,r.head,aligned); }
-    return clamp(r.head, 0, text.len);
+    if r.head > r.anchor { return prev_grapheme(text, r.head, aligned); }
+    clamp(r.head, 0, text.len)
 }
 
 fn is_single_grapheme(text: const u8[:], r: Range, aligned: bool = false) -> bool {
-    r.anchor != r.head && next_grapheme(text,lo(r),aligned) == hi(r)
+    r.anchor != r.head && next_grapheme(text, lo(r), aligned) == hi(r)
 }
 
 fn put_cursor(text: const u8[:], r: Range, pos: i64, extend: bool, aligned: bool = false) -> Range {
@@ -96,10 +96,10 @@ fn put_cursor(text: const u8[:], r: Range, pos: i64, extend: bool, aligned: bool
     // When the cursor crosses the anchor, preserve the original anchor
     // grapheme by switching the anchor to its opposite edge.
     var anchor = r.anchor;
-    if r.head >= r.anchor && p < r.anchor { anchor = next_grapheme(text,r.anchor,aligned); }
-    else if r.head < r.anchor && p >= r.anchor { anchor = prev_grapheme(text,r.anchor,aligned); }
-    if anchor <= p { return range(anchor,next_grapheme(text,p,aligned)); }
-    return range(anchor, p);
+    if r.head >= r.anchor && p < r.anchor { anchor = next_grapheme(text, r.anchor, aligned); }
+    else if r.head < r.anchor && p >= r.anchor { anchor = prev_grapheme(text, r.anchor, aligned); }
+    if anchor <= p { return range(anchor, next_grapheme(text, p, aligned)); }
+    range(anchor, p)
 }
 
 // Compact a sorted array in place. The original primary may be merged into
@@ -112,7 +112,7 @@ fn compact_ranges(ranges: Range[>..]&, primary: i64&, original: Range, adjacent:
             ranges[write - 1] = merge(ranges[write - 1], r);
         } else {
             ranges[write] = r;
-            write += 1;
+            write++;
         }
         if r.anchor == original.anchor && r.head == original.head { primary = write - 1; }
     }
@@ -141,14 +141,14 @@ fn ensure_invariants(text: const u8[:], ranges: Range[>..]&, primary: i64&) {
         if ranges.len == 1 { r = grapheme_aligned(text, min_width_1(text, r)); continue; }
         let first = lo(r);
         let last = hi(r);
-        let a,_ = boundary_bounds(text,state,first);
+        let a, _ = boundary_bounds(text, state, first);
         var b = last;
-        if first == last { b = boundary_next(text,state,last); }
+        if first == last { b = boundary_next(text, state, last); }
         else {
-            let _,end = boundary_bounds(text,state,last);
+            let _, end = boundary_bounds(text, state, last);
             b = end;
         }
-        let aligned = with_direction(range(a,b),r.anchor <= r.head);
+        let aligned = with_direction(range(a, b), r.anchor <= r.head);
         if r.anchor != aligned.anchor { r.old_col = -1; r.old_row = 0; }
         r.anchor = aligned.anchor;
         r.head = aligned.head;
@@ -172,7 +172,7 @@ fn merge_consecutive_ranges(ranges: Range[>..]&, primary: i64&) {
 // Split all selected lines before their terminators. Empty lines have a
 // point at the terminator. A trailing newline does not add a final point.
 fn split_on_newline(text: const u8[:], ranges: Range[>..]&, primary: i64&) {
-    let _ = split_lines_bounded(text,ranges,primary,text.len+1);
+    let _ = split_lines_bounded(text, ranges, primary, text.len+1);
 }
 
 fn split_lines_bounded(text: const u8[:], ranges: Range[>..]&, primary: i64&, limit: i64) -> bool {
@@ -198,7 +198,7 @@ fn split_lines_bounded(text: const u8[:], ranges: Range[>..]&, primary: i64&, li
     ranges.append(result);
     primary = 0;
     normalize(ranges, primary);
-    return true;
+    true
 }
 
 // Unique starts of the lines touched by normalized ranges. Scan forward
@@ -209,23 +209,23 @@ fn selected_line(text: const u8[:], ranges: const Range[:], it: SelectedLines&) 
     while it.index < ranges.len {
         let r = ranges[it.index];
         if hi(r) < it.limit || (hi(r) == it.limit && lo(r) < it.limit) {
-            it.index += 1;
+            it.index++;
             continue;
         }
-        let p = if lo(r) < it.limit { it.limit } else { line_start(text,lo(r)) };
-        if p == it.previous { it.index += 1; continue; }
+        let p = if lo(r) < it.limit { it.limit } else { line_start(text, lo(r)) };
+        if p == it.previous { it.index++; continue; }
         it.previous = p;
-        it.limit = next_line(text,p);
-        if it.limit <= p || it.limit >= hi(r) { it.index += 1; }
+        it.limit = next_line(text, p);
+        if it.limit <= p || it.limit >= hi(r) { it.index++; }
         return p;
     }
-    return -1;
+    -1
 }
 
 fn selected_line_starts(text: const u8[:], ranges: const Range[:], starts: i64[>..]&) {
     var it = SelectedLines {};
-    while true {
-        let start = selected_line(text,ranges,it);
+    loop {
+        let start = selected_line(text, ranges, it);
         if start < 0 { break; }
         starts.push(start);
     }

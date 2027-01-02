@@ -71,8 +71,8 @@ fn textobject_word(text: const u8[:], r: Range, around: bool, long: bool) -> Ran
 // the following body. Selections in the same paragraph share both scans.
 fn textobject_paragraphs(text: const u8[:], ranges: Range[:], around: bool, count: i64,
                          revision: i64 = -1, aligned: bool = true) {
-    var left = MotionWindow { forward:false, to_end:false, kind:PARAGRAPH, .. };
-    var right = MotionWindow { forward:true, to_end:false, kind:PARAGRAPH, .. };
+    var left = MotionWindow { target: Target.Paragraph, forward: false, .. };
+    var right = MotionWindow { target: Target.Paragraph, forward: true, .. };
     var line = LineCursor {};
     for i in ranges.len {
         let index = ranges.len-1-i;

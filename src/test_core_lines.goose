@@ -170,6 +170,26 @@ fn checkpoint_tests(seed: rng&) {
     hx::invalidate_lines();
 }
 
+// A file that is read in parts has the same index as a complete text.
+fn read_in_parts() {
+    var random = rng { s: 5117 };
+    for round in 64 {
+        var text: u8[>..] = [];
+        for _ in rand_int(random, 40000) { text.push(if rand_int(random, 20) == 0 { '\n' } else { 'a' }); }
+        hx::invalidate_lines();
+        var read = 0;
+        while read < text.len && round%8 > 0 {
+            read = min(text.len, read+1+rand_int(random, 9000));
+            hx::index_start(text[..read]);
+        }
+        let revision = 31000+round;
+        hx::index_lines(text, revision);
+        verify(text, revision, random);
+        assert(hx::line_count(text, revision) == hx::line_count(text));
+    }
+    hx::invalidate_lines();
+}
+
 // Each repeated unit is seven graphemes and twelve display cells. Jump
 // back outside the dense window and verify every kind of lookup against
 // those exact offsets, including points inside tabs and wide characters.
@@ -304,6 +324,7 @@ fn equality_tests() {
 }
 
 fn main() {
+    read_in_parts();
     equality_tests();
     distant_columns();
     shifted_chunks();

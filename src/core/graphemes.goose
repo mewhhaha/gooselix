@@ -9,7 +9,7 @@ import core.unicode_tables;
 
 fn tab_width_at(col: i64, tab_width: i64) -> i64 {
     let width = max(tab_width, 1);
-    return width - col % width;
+    width - col % width
 }
 
 fn grapheme_attrs(ch: i64) -> i64 {
@@ -17,7 +17,7 @@ fn grapheme_attrs(ch: i64) -> i64 {
     if ch == '\r' { return ucd::GCB_CR; }
     if ch == '\n' { return ucd::GCB_LF; }
     if ch < 32 || ch == 127 { return ucd::GCB_CONTROL; }
-    return ucd::GCB_OTHER;
+    ucd::GCB_OTHER
 }
 
 // GB9c. The Indic linker must itself be preceded by a consonant, allowing
@@ -31,7 +31,7 @@ fn indic_conjunct_before(text: const u8[:], pos: i64) -> bool {
         if incb == ucd::INCB_LINKER { linker = true; }
         else if incb != ucd::INCB_EXTEND { return linker && incb == ucd::INCB_CONSONANT; }
     }
-    return false;
+    false
 }
 
 // GB11. The ZWJ is the scalar at zwj, not part of the lookbehind.
@@ -42,13 +42,13 @@ fn pictograph_before(text: const u8[:], zwj: i64) -> bool {
         let attrs = grapheme_attrs(char_at(text, p));
         if (attrs & 15) != ucd::GCB_EXTEND { return (attrs & 64) != 0; }
     }
-    return false;
+    false
 }
 
 fn regional_indicator(text: const u8[:], pos: i64) -> bool {
     // U+1F1E6 through U+1F1FF share the first three UTF-8 bytes.
-    return pos >= 0 && pos+4 <= text.len && text[pos] == 0xF0 && text[pos+1] == 0x9F &&
-           text[pos+2] == 0x87 && text[pos+3] >= 0xA6 && text[pos+3] <= 0xBF;
+    pos >= 0 && pos+4 <= text.len && text[pos] == 0xF0 && text[pos+1] == 0x9F &&
+    text[pos+2] == 0x87 && text[pos+3] >= 0xA6 && text[pos+3] <= 0xBF
 }
 
 // GB12/GB13. A known boundary in an RI run is preceded by an even
@@ -56,7 +56,7 @@ fn regional_indicator(text: const u8[:], pos: i64) -> bool {
 fn odd_ri_before(text: const u8[:], pos: i64, origin: i64 = 0) -> bool {
     var p = pos;
     while p >= origin+4 && regional_indicator(text,p-4) { p -= 4; }
-    return ((pos-p) & 4) != 0;
+    ((pos-p) & 4) != 0
 }
 
 fn is_grapheme_boundary(text: const u8[:], pos: i64, origin: i64 = 0, extended: bool = true) -> bool {
@@ -91,7 +91,7 @@ fn is_grapheme_boundary(text: const u8[:], pos: i64, origin: i64 = 0, extended: 
     if a == ucd::GCB_REGIONAL_INDICATOR && b == ucd::GCB_REGIONAL_INDICATOR {
         return !odd_ri_before(text, pos, origin);
     }
-    return true;
+    true
 }
 
 fn next_grapheme(text: const u8[:], pos: i64, aligned: bool = false, extended: bool = true) -> i64 {
@@ -107,7 +107,7 @@ fn next_grapheme(text: const u8[:], pos: i64, aligned: bool = false, extended: b
     var p = next_char(text, floor_char(text, pos));
     let origin = if aligned { pos } else { 0 };
     while p < text.len && !is_grapheme_boundary(text,p,origin,extended) { p = next_char(text, p); }
-    return p;
+    p
 }
 
 fn prev_grapheme(text: const u8[:], pos: i64, aligned: bool = false, extended: bool = true) -> i64 {
@@ -124,27 +124,27 @@ fn prev_grapheme(text: const u8[:], pos: i64, aligned: bool = false, extended: b
     let origin = if aligned && pos >= 8 && regional_indicator(text,pos) &&
                     regional_indicator(text,pos-4) { pos-8 } else { 0 };
     while p > 0 && !is_grapheme_boundary(text,p,origin,extended) { p = prev_char(text, p); }
-    return p;
+    p
 }
 
 fn floor_grapheme(text: const u8[:], pos: i64) -> i64 {
     let p = clamp(pos, 0, text.len);
     if is_grapheme_boundary(text, p) { return p; }
-    return prev_grapheme(text, p);
+    prev_grapheme(text, p)
 }
 
 fn ceil_grapheme(text: const u8[:], pos: i64) -> i64 {
     let p = clamp(pos, 0, text.len);
     if is_grapheme_boundary(text, p) { return p; }
-    return next_grapheme(text, p);
+    next_grapheme(text, p)
 }
 
 fn offset_graphemes(text: const u8[:], pos: i64, delta: i64, aligned: bool = false) -> i64 {
     var p = clamp(pos, 0, text.len);
     var n = delta;
-    while n > 0 && p < text.len { p = next_grapheme(text,p,aligned || n != delta); n -= 1; }
-    while n < 0 && p > 0 { p = prev_grapheme(text,p,aligned || n != delta); n += 1; }
-    return p;
+    while n > 0 && p < text.len { p = next_grapheme(text, p, aligned || n != delta); n--; }
+    while n < 0 && p > 0 { p = prev_grapheme(text, p, aligned || n != delta); n++; }
+    p
 }
 
 // Helix's batched GraphemeBoundaryCursor. Adjacent endpoints often lie
@@ -173,7 +173,7 @@ fn batch_floor(text: const u8[:], state: GraphemeBoundaryCursor&, pos: i64) -> i
     let start = at-((at-state.ri_first)&4);
     // GB9b can attach Prepend scalars to the first pair only.
     if start == state.ri_first { return floor_grapheme(text,start); }
-    return start;
+    start
 }
 
 fn boundary_bounds(text: const u8[:], state: GraphemeBoundaryCursor&, pos: i64) -> i64, i64 {
@@ -201,7 +201,7 @@ fn boundary_previous(text: const u8[:], state: GraphemeBoundaryCursor&, pos: i64
     if state.previous < start { return state.previous; }
     state.current = start;
     state.previous = prev_grapheme(text,start,true);
-    return state.previous;
+    state.previous
 }
 
 fn boundary_next(text: const u8[:], state: GraphemeBoundaryCursor&, pos: i64) -> i64 {
@@ -211,7 +211,7 @@ fn boundary_next(text: const u8[:], state: GraphemeBoundaryCursor&, pos: i64) ->
         state.previous = pos;
         state.current = next_grapheme(text,pos,true);
     }
-    return state.current;
+    state.current
 }
 
 // Helix pins unicode-width 0.1.12. This version sums scalar widths and
@@ -236,7 +236,8 @@ inline fn display_cell(text: const u8[:], pos: i64, column: i64, tab_width: i64,
     let first = text[pos];
     if first < 128 && (pos+1 == text.len || text[pos+1] < 128) {
         let after = if first == '\r' && pos+1 < text.len && text[pos+1] == '\n' { pos+2 } else { pos+1 };
-        return DisplayCell { after, if first == '\t' { tab_width_at(column,tab_width) } else { 1 }, char_is_word(first) };
+        let width = if first == '\t' { tab_width_at(column, tab_width) } else { 1 };
+        return DisplayCell { after, width, char_is_word(first) };
     }
     let ch,next = decode_char(text,pos);
     let attr = unicode_attrs(ch);
@@ -323,7 +324,7 @@ fn grapheme_width(text: const u8[:], pos: i64, col: i64, tab_width: i64, after: 
     if text[pos] == '\t' { return tab_width_at(col, tab_width); }
     if text[pos] < 128 { return 1; }
     let end = if after > pos && after <= text.len { after } else { next_grapheme(text,pos) };
-    return max(1,unicode_span_width(text,pos,end));
+    max(1, unicode_span_width(text, pos, end))
 }
 
 // Raw UnicodeWidthStr::width is also used for prompt windows. A leading
@@ -341,5 +342,5 @@ fn unicode_span_width(text: const u8[:], pos: i64, end: i64) -> i64 {
         }
         p = following;
     }
-    return width;
+    width
 }

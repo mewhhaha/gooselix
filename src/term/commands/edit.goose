@@ -22,9 +22,10 @@ fn exit_select(e: Editor&) {
 }
 
 fn yank(e: Editor&, name: i64, primary_only: bool, joined: bool, sep: const u8[:]) -> bool {
+    let text = near_text(e);
     var values = reg::Values {};
-    if primary_only { reg::add(values,hx::fragment(active_text(e),e.ranges[e.primary])); }
-    else { for r in e.ranges { reg::add(values,hx::fragment(active_text(e),r)); } }
+    if primary_only { reg::add(values,hx::fragment(text,e.ranges[e.primary])); }
+    else { for r in e.ranges { reg::add(values,hx::fragment(text,r)); } }
     if joined {
         var line: u8[>..] = [];
         let limit = unix::document_limit();
@@ -56,11 +57,12 @@ fn yank_to_register(e: Editor&, name: i64, primary: bool, joined: bool, sep: con
 }
 
 fn linewise(e: const Editor&) -> bool {
+    let text = near_text(e);
     for r in e.ranges {
         let start = hx::lo(r);
         let end = hx::hi(r);
-        if start != hx::line_start(active_text(e),start) || !contains(active_text(e)[start..end],'\n') { return false; }
-        if end < active_text(e).len && active_text(e)[end-1] != '\n' { return false; }
+        if start != hx::line_start(text,start) || !contains(text[start..end],'\n') { return false; }
+        if end < hx::live.size && text[end-1] != '\n' { return false; }
     }
     return true;
 }
@@ -107,6 +109,7 @@ fn normalize_endings(src: const u8[:], newline: const u8[:], out: u8[>..]&) {
 }
 
 fn paste(e: Editor&, values: const reg::Values&, action: Paste, repeat: i64) {
+    let text = near_text(e);
     if values.items.len == 0 { return; }
     // In Insert mode a paste stores the edits before it. A replacement does not.
     if e.mode == Mode.Insert && action != Paste.Replace { checkpoint(e); }
@@ -140,13 +143,13 @@ fn paste(e: Editor&, values: const reg::Values&, action: Paste, repeat: i64) {
             continue;
         }
         var pos = 0;
-        if action == Paste.Cursor { pos = hx::cursor(active_text(e),r,true); }
+        if action == Paste.Cursor { pos = hx::cursor(text,r,true); }
         else {
             pos = if action == Paste.Before { hx::lo(r) } else { hx::hi(r) };
             if lines {
                 let at = if action == Paste.Before { pos } else { max(hx::lo(r),pos-1) };
-                let _ = hx::seek_line(active_text(e),line,at,e.docs[e.doc].revision);
-                pos = if action == Paste.Before { line.start } else { min(line.lf+1,active_text(e).len) };
+                let _ = hx::seek_line(text,line,at,e.docs[e.doc].revision);
+                pos = if action == Paste.Before { line.start } else { min(line.lf+1,hx::live.size) };
             }
         }
         let start = pos+t.offset;
@@ -176,13 +179,14 @@ fn paste_register(e: Editor&, name: i64, action: Paste, repeat: i64) {
 }
 
 fn replace_char(e: Editor&, ch: i64) {
+    let source = near_text(e);
     var t = hx::Transaction {};
     t.budget = edit_budget(e,false);
     var unit: u8[>..] = [];
     if ch == '\n' { unit.append(eol(e.docs[e.doc])); }
     else { push_utf8(unit,ch); }
     for r in e.ranges {
-        let text = hx::fragment(active_text(e),r);
+        let text = hx::fragment(source,r);
         var pos = 0;
         var count = 0;
         while pos < text.len { pos = hx::next_grapheme(text,pos,true); count += 1; }
@@ -196,11 +200,12 @@ fn replace_char(e: Editor&, ch: i64) {
 }
 
 fn transform_case(e: Editor&, case: hx::LetterCase) {
+    let text = near_text(e);
     var t = hx::Transaction {};
     t.budget = edit_budget(e,false);
     for r in e.ranges {
         let a = t.data.len;
-        if !hx::case_bounded(hx::fragment(active_text(e),r),case,t.data,t.budget.bytes) {
+        if !hx::case_bounded(hx::fragment(text,r),case,t.data,t.budget.bytes) {
             t.failure = hx::EditFailure.Document;
             break;
         }
@@ -237,7 +242,7 @@ fn reverse_contents(e: Editor&) {
 fn toggle_comments(e: Editor&, style: hx::CommentKind) {
     var t = hx::Transaction {};
     t.budget = edit_budget(e,false);
-    hx::toggle_comments(active_text(e),e.ranges,e.primary,style,e.docs[e.doc].language,t,e.docs[e.doc].revision);
+    hx::toggle_comments(near_text(e),e.ranges,e.primary,style,e.docs[e.doc].language,t,e.docs[e.doc].revision);
     let _ = apply(e,t);
     exit_select(e);
 }

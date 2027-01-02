@@ -258,14 +258,16 @@ fn check_open_buffers() {
     e.docs.push(editor::Document { path:"/project/a.rs", revision:1, .. });
     e.docs.push(editor::Document { path:"/project/b.rs", revision:2, .. });
     e.doc = 0;
-    hx::live.bytes.append("hit\n");
+    var text: u8[>..] = "hit\n";
     for i in 12 {
-        hx::live.bytes.resize((i+1)*hgrep::BLOCK-2, 'x');
-        hx::live.bytes.append("🌱\nhit\n");
+        text.resize((i+1)*hgrep::BLOCK-2, 'x');
+        text.append("🌱\nhit\n");
     }
+    hx::load_text(hx::live, text, unix::document_limit());
     for pattern in ["hit", "🌱", "^hit", "hit\\nx+", "(?s)hit.*x"] { check_view(pattern, editor::active_text(e)); }
-    hx::live.bytes.push(0);
-    hx::live.bytes.append("hit\n");
+    text.push(0);
+    text.append("hit\n");
+    hx::load_text(hx::live, text, unix::document_limit());
     check_view("hit", editor::active_text(e));
     check_view("^hit", editor::active_text(e));
 
@@ -288,7 +290,7 @@ fn check_open_buffers() {
         e.picker_published = e.choices.len;
         e.candidates.push(prior);
         e.docs[id].revision += 10;
-        if id == e.doc { hx::live.bytes.clear(); hx::live.bytes.append("x\nhit\n"); }
+        if id == e.doc { hx::load_text(hx::live, "x\nhit\n", unix::document_limit()); }
         else { editor::store_text(e.docs[..], id, "x\ny\nhit\n"); }
         editor::refresh_search_source(e, s);
         assert(e.targets.len == prior && e.candidates.len == 0 && e.filtered.len == 0);

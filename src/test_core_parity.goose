@@ -53,6 +53,8 @@ fn regex_error(pattern: const u8[:], crlf: bool, out: u8[>..]&) {
     if !hxre::compile(p,pattern,false,crlf,err) { out.append(if p.size_error { "size" } else { "parse" }); }
 }
 
+let WORDS = [hx::Words.Word, hx::Words.Long, hx::Words.Sub];
+
 // Groups of four directions and endpoints for normal, long and subwords,
 // followed by horizontal, vertical and paragraph moves / extensions.
 fn movement(op: i64, data: const u8[:], text: const u8[:], out: u8[>..]&) {
@@ -61,7 +63,7 @@ fn movement(op: i64, data: const u8[:], text: const u8[:], out: u8[>..]&) {
     let r = hx::range(number(aa),number(bb));
     let n = number(cc);
     var result = hx::point(0);
-    if op < 12 { result = hx::move_word(text,r,n,op%4 < 2,op%2 == 1,op/4,false); }
+    if op < 12 { result = hx::move_word(text,r,n,op%4 < 2,op%2 == 1,WORDS[op/4],false); }
     else {
         let delta = if op%4 < 2 { n } else { -n };
         let extend = op%2 == 1;
@@ -130,8 +132,8 @@ fn batches(op: i64, data: const u8[:], text: const u8[:], out: u8[>..]&) {
     var primary = ranges_from(tail,ranges);
     hx::ensure_invariants(text,ranges,primary);
     let extend = op%2 == 1;
-    if op < 12 { hx::move_words(text,ranges,n,op%4 < 2,extend,op/4,false); }
-    else if op < 24 { hx::move_words(text,ranges,n,op%4 < 2,extend,op/4-3,true); }
+    if op < 12 { hx::move_words(text,ranges,n,op%4 < 2,extend,WORDS[op/4],false); }
+    else if op < 24 { hx::move_words(text,ranges,n,op%4 < 2,extend,WORDS[op/4-3],true); }
     else if op < 28 { hx::move_ranges_horizontally(text,ranges,if op%4 < 2 { n } else { -n },extend); }
     else if op < 32 { hx::move_paragraphs(text,ranges,if op%4 < 2 { n } else { -n },extend); }
     else if op < 36 { hx::textobject_words(text,ranges,extend,op >= 34); }

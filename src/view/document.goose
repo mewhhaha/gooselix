@@ -104,7 +104,7 @@ fn display_options(c: const Config&, doc: const Document&) -> tui::Options {
     opts.indent_width = if doc.indent == 0 { doc.tab_width } else { doc.indent };
     opts.revision = doc.revision;
     language_options(opts,doc.language,c.layout_bytes);
-    return opts;
+    opts
 }
 
 // Editor panes and picker previews use the same per-language overrides.
@@ -148,12 +148,12 @@ fn eol(doc: const Document&) -> const u8[:] { if doc.crlf { "\r\n" } else { "\n"
 
 fn comment_token(doc: const Document&) -> const u8[:] {
     if doc.language < 0 { return ""; }
-    return syntax::language(doc.language).comment;
+    syntax::language(doc.language).comment
 }
 
 fn comment_tokens(doc: const Document&) -> const u8[:] {
     if doc.language < 0 { return ""; }
-    return syntax::language(doc.language).comment_tokens;
+    syntax::language(doc.language).comment_tokens
 }
 
 fn load_pairs(pairs: const u8[:], out: hx::Pair[>..]&) {
@@ -170,7 +170,7 @@ fn load_pairs(pairs: const u8[:], out: hx::Pair[>..]&) {
 }
 
 fn stored_ranges(s: ViewState) -> hx::Range[:] {
-    return range_pool.items[s.start..s.end];
+    range_pool.items[s.start..s.end]
 }
 
 fn store_selection(state: ViewState&, ranges: const hx::Range[:], primary: i64) {
@@ -190,7 +190,7 @@ fn release_state(state: ViewState&) {
 }
 
 fn stored_text(doc: const Document&) -> const u8[:] {
-    return text_pool.items[doc.start..doc.end];
+    text_pool.items[doc.start..doc.end]
 }
 
 fn release_text(doc: Document&) {

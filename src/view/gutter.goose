@@ -12,6 +12,10 @@ fn count_digits(n: i64) -> i64 {
     count
 }
 
+fn last_line_empty(text: const u8[:], opts: const Options&) -> bool {
+    if opts.unseen > 0 { opts.last_empty } else { text.len == 0 || text[text.len-1] == '\n' }
+}
+
 fn gutter_width(lines: i64, last_empty: bool, width: i64, opts: const Options&) -> i64 {
     if !opts.line_numbers { return 0; }
     let numbered = if last_empty { lines - 1 } else { lines };

@@ -197,7 +197,17 @@ fn check_key(input: const u8[:], expected: const u8[:]) {
     assert(n == input.len && key == expected);
 }
 
+fn edit_views(tree: tui::Tree&, views: editor::ViewState[:], edit: hx::Transaction&, revision: i64) {
+    var text: u8[>..] = [];
+    text.append(hx::live_text());
+    let old = hx::Replaced { text };
+    assert(hx::prepare(edit, text.len));
+    editor::map_view_positions(tree, views, 2, old, edit, revision);
+    hx::apply_text(hx::live, edit);
+}
+
 fn test_view_positions() {
+    hx::load_text(hx::live, "a\nb\nc\nd\n", 1000);
     var tree = tui::Tree {};
     let left = tui::split(tree,2,true);
     let active = tui::split(tree,2,true);
@@ -214,11 +224,12 @@ fn test_view_positions() {
     // active view's first byte must leave that view before the insertion.
     var edit = hx::Transaction {};
     hx::change(edit,0,2,"");
-    editor::map_view_positions(tree,views,2,"a\nb\nc\nd\n",edit,751);
+    edit_views(tree, views, edit, 751);
     hx::reset(edit);
     hx::change(edit,2,2,"X\n");
-    editor::map_view_positions(tree,views,2,"b\nc\nd\n",edit,751);
-    editor::finish_view_positions(tree,views,2,"b\nX\nc\nd\n",752);
+    edit_views(tree, views, edit, 751);
+    assert(hx::live_text() == "b\nX\nc\nd\n");
+    editor::finish_view_positions(tree, views, 2, 752);
     assert(tree.nodes[active].vp.top == 1 && tree.nodes[left].vp.top == 3);
     assert(views[1].vp.top == 0 && tree.nodes[hidden].vp.top == 18);
 
@@ -226,14 +237,16 @@ fn test_view_positions() {
     // that exact byte for subsequent soft-wrap changes and transactions.
     hx::reset(edit);
     hx::change(edit,5,6,"");
-    editor::map_view_positions(tree,views,2,"b\nX\nc\nd\n",edit,752);
-    editor::finish_view_positions(tree,views,2,"b\nX\ncd\n",753);
+    edit_views(tree, views, edit, 752);
+    assert(hx::live_text() == "b\nX\ncd\n");
+    editor::finish_view_positions(tree, views, 2, 753);
     assert(tree.nodes[left].vp.top == 2 && tree.nodes[left].vp.anchor.byte == 5);
     assert(views[0].vp.anchor == tree.nodes[left].vp.anchor);
     hx::reset(edit);
     hx::change(edit,4,4,"\n");
-    editor::map_view_positions(tree,views,2,"b\nX\ncd\n",edit,753);
-    editor::finish_view_positions(tree,views,2,"b\nX\n\ncd\n",754);
+    edit_views(tree, views, edit, 753);
+    assert(hx::live_text() == "b\nX\n\ncd\n");
+    editor::finish_view_positions(tree, views, 2, 754);
     assert(tree.nodes[left].vp.top == 3 && tree.nodes[left].vp.anchor.byte == 6);
 }
 

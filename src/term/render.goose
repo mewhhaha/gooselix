@@ -106,7 +106,7 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
         selected = svc::completion_preview(e.completion_selected,replacement,edits,ranges);
     }
     if focused {
-        let row = if clip { hx::line_number(active_text(e),cursor(e),doc.revision) } else { -1 };
+        let row = if clip { hx::line_number(hx::live, cursor(e), doc.revision) } else { -1 };
         svc::decorate(f,doc.path,view,node.vp.top,height,row);
         if e.labels.len > 0 { tui::jump_labels(f,active_text(e),e.labels,e.alphabet); }
         if edits.len > 0 {
@@ -117,14 +117,19 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
                                        file,e.mode,true,true,opts,edits,replacement,ranges,selected,doc.path);
             return;
         }
-        tui::draw_view(f,node.area,e.tree.nodes[view].vp,active_text(e),e.ranges,e.primary,
+        let text = if opts.cursorcolumn { near_text(e) } else { text_through(e, hx::hi(e.ranges[e.primary])) };
+        note_unseen(opts, text);
+        tui::draw_view(f,node.area,e.tree.nodes[view].vp,text,e.ranges,e.primary,
                        file,e.mode,modified,true,opts,doc.path);
     } else {
         let index = state_index(e,view,id);
         var fallback: hx::Range[1] = [hx::point(0)];
         let own = if index < 0 { fallback[..] } else { stored_ranges(e.views[index]) };
         let primary = if index < 0 { 0 } else { e.views[index].primary };
-        let text = if e.doc == id { active_text(e)[..] } else { stored_text(doc) };
+        let here = e.doc == id;
+        let text = if here && edits.len == 0 { view_text(e, node.vp, if own.len > 0 { hx::hi(own[clamp(primary, 0, own.len-1)]) } else { 0 }) }
+                   else if here { active_text(e) } else { stored_text(doc) };
+        if here { note_unseen(opts, text); }
         let row = if clip && primary >= 0 && primary < own.len {
             hx::line_number(text,hx::cursor(text,own[primary]),doc.revision)
         } else { -1 };

@@ -364,6 +364,10 @@ struct Options {
     syntax: bool = true,
     language: i64 = AUTO_LANGUAGE,
     revision: i64 = -1,
+    // Bytes of the document after the text that is given with these options,
+    // and whether its last line is empty.
+    unseen: i64 = 0,
+    last_empty: bool = false,
     rainbow_brackets: bool = false,
     register: i64 = 0,
     follow_cursor: bool = true,

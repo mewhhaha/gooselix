@@ -55,7 +55,7 @@ fn fixture(s: const u8[:]) {
     // Upstream AppBuilder opens the file before injecting the annotated text.
     let id = editor::new_buffer(e,rpc::string(root,"file"),"");
     editor::switch(e,id);
-    hx::live.bytes.append(rpc::string(root,"input"));
+    hx::load_text(hx::live, rpc::string(root, "input"), unix::document_limit());
     hx::index_lines(editor::active_text(e),e.docs[id].revision);
     e.docs[id].modified_since_accessed = editor::active_text(e).len > 0;
     var r .= rpc::first(json::member(root,"ranges"));
