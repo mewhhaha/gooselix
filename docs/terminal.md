@@ -159,7 +159,7 @@ as `�`. The document keeps its original bytes.
 Ordinary keys that are already there share one frame for up to 8 ms of key
 handling. Mouse, focus and paste events get separate frames.
 In Insert mode, letters, digits and underscores that wait together are
-[one edit](../src/term/application/event_batch.goose) if no key binding,
+[one edit](../src/term/application/read_ahead.goose) if no key binding,
 completion menu, macro recording or language server has to see the text
 in between.
 Prompts, completion menus and pickers also render between keys, so a page

@@ -33,6 +33,7 @@ import term.handlers.shell;
 import term.commands.typed;
 import term.application.handlers;
 import term.application.event_batch;
+import term.application.read_ahead;
 import term.input;
 import term.commands.edit;
 import term.commands.insert;

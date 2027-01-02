@@ -4,7 +4,7 @@ import term.render;
 import term.ui.formatter;
 import tui.buffer;
 import term.application;
-import term.application.event_batch;
+import term.application.read_ahead;
 import term.application.handlers;
 import term.configuration;
 import term.input;
