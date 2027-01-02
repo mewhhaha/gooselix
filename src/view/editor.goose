@@ -249,6 +249,9 @@ root struct Editor {
     last_count: i64 = 1,
     insert_command: keys::Command = keys::Command.Insert { keys::Insert.NormalMode },
     last_insert: u8[>..] = [],
+    // Letters that were typed right after the key that is handled now. What
+    // is still here afterwards was inserted together with it.
+    typed_ahead: u8[>..] = [],
     insert_changes: CompletionChange[>..] = [],
     insert_text: u8[>..] = [],
     insert_count: i64 = 1,

@@ -29,7 +29,10 @@ fn trigger_completion(e: Editor&, only_character: bool = false) {
     if !svc::typed_letters(text, at-base, e.config.trigger_len) { return; }
     if e.completion_due < 0 {
         if svc::awaiting_completion() || svc::awaiting_local_completion() { return; }
-        e.completion_pos = at;
+        // Of several letters, the first that makes the word long enough counts.
+        var first = at-e.typed_ahead.len;
+        while first < at && !svc::typed_letters(text, first-base, e.config.trigger_len) { first += 1; }
+        e.completion_pos = first;
         e.completion_view = e.tree.focus;
         e.completion_fast = false;
     }

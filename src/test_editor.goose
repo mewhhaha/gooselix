@@ -104,6 +104,67 @@ fn interactive_insert_tests() {
     }
 }
 
+// Keys that wait for the editor must do what they do one after the other.
+fn type_through(source: const u8[:], settings: const u8[:], keys: const u8[:], append: bool, apart: bool,
+                out: u8[>..]&) {
+    var config = editor::Config {};
+    var err: u8[>..] = [];
+    assert(config::load(config, settings, err));
+    var history = hx::History {};
+    var registers = reg::Registers {};
+    var e = editor::Editor { config: config, history: history, registers: registers, .. };
+    editor::init(e);
+    editor::switch(e, editor::new_buffer(e, "", source));
+    var frame = tui::Frame {};
+    var pos = 0;
+    e.ranges.clear();
+    while pos < source.len {
+        let after = hx::next_grapheme(source, pos, true);
+        e.ranges.push(hx::range(pos, after));
+        pos = hx::next_grapheme(source, after, true);
+    }
+    e.ranges.push(hx::point(source.len));
+    editor::normalize(e);
+    editor::insert_mode(e, append);
+    e.last_insert.clear();
+    var input = editor::TerminalEvents {};
+    for from in 0..(if apart { keys.len } else { 1 }) {
+        input.bytes.append(if apart { keys[from..from+1] } else { keys });
+        input.pending = true;
+        while input.pending { let _ = editor::process_input(e, frame, input, true); }
+    }
+    assert(!e.error);
+    format(out, editor::active_text(e), "|", e.last_insert, "|", e.completion_pos, e.completion_due >= 0, e.primary);
+    for r in e.ranges { format(out, " ", r.anchor, ":", r.head); }
+    editor::normal_mode(e);
+    editor::travel(e, -1);
+    format(out, "|", editor::active_text(e));
+    editor::release(e);
+}
+
+fn typed_ahead_tests() {
+    var rng = 77;
+    for source in ["", "abc def", "'' x \r\n\"", "\xcc\x81x\n\xcc\x81", "🇦🇧🇨🇨🇦\r\n🇧🇨", "क्‍क् कक", "\xd8\x80\xd8\x80x\xd8\x80a",
+                   "a\nb\nc\n"] {
+        for settings in ["", "[editor]\ncompletion-trigger-len = 4\n", "[keys.insert]\nj = { k = \"normal_mode\" }\n",
+                         "[keys.insert]\nb = \"insert_newline\"\n", "[editor.auto-pairs]\n'a' = 'z'\n"] {
+            for round in 12 {
+                var keys: u8[>..] = [];
+                for _ in 1+round*2 {
+                    rng = (rng*1103515245+12345) & 0x7fffffff;
+                    keys.push("abcjkz_9 (\"."[(rng >> 16)%(if round%2 == 0 { 8 } else { 12 })]);
+                }
+                var alone: u8[>..] = [];
+                var together: u8[>..] = [];
+                type_through(source, settings, keys, round%3 == 0, true, alone);
+                type_through(source, settings, keys, round%3 == 0, false, together);
+                if alone != together { print(keys, "\n", alone, "\n", together); }
+                assert(alone == together);
+            }
+        }
+    }
+}
+
 fn repeat_motion_tests() {
     // At the start of the buffer, [p keeps flipping the first range.
     // Alt-. must preserve that alternation, even for an enormous count.
@@ -882,6 +943,7 @@ fn main() {
     macro_input_tests();
     completion_capacity_tests();
     interactive_insert_tests();
+    typed_ahead_tests();
     repeat_motion_tests();
     search_cycle_tests();
     preview_selection_tests();

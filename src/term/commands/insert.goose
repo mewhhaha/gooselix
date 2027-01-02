@@ -162,6 +162,37 @@ fn insert_char(e: Editor&, ch: i64, n: i64 = 1) {
     }
 }
 
+// A letter and those that wait behind it.
+fn insert_typed(e: Editor&, ch: i64) {
+    if e.typed_ahead.len > 0 && insert_letters(e, ch) {
+        e.last_insert.append(e.typed_ahead);
+        return;
+    }
+    e.typed_ahead.clear();
+    insert_char(e, ch);
+}
+
+// One edit for several letters. False without an edit if the first one could
+// change the grapheme at a cursor or if they do not fit.
+fn insert_letters(e: Editor&, ch: i64) -> bool {
+    var t = hx::Transaction {};
+    t.budget = edit_budget(e, true);
+    let size = e.typed_ahead.len+1;
+    if !hx::edit_fits(t, size*e.ranges.len, e.ranges.len) { return false; }
+    let attrs = hx::grapheme_attrs(ch);
+    for r in e.ranges {
+        let text, base = text_around(e, r);
+        let at = hx::cursor(text, shifted(r, -base), true);
+        if !stable_target(text, at, attrs, hx::char_at(text, at)) { return false; }
+        let first = t.data.len;
+        t.data.push(ch as! u8);
+        t.data.append(e.typed_ahead);
+        t.selection.push(shifted(ordinary_insert(r, base+at, size), t.offset));
+        hx::change_from(t, base+at, base+at, first);
+    }
+    apply(e, t)
+}
+
 // As in Transaction::change_by_and_with_selection, first map the selection
 // through its own edit, then account for earlier cursors' changes.
 fn insert_one(e: Editor&, ch: i64) -> bool {
