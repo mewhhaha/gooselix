@@ -12,6 +12,14 @@ import view.setting_names;
 // Reads a setting as text, or writes it.
 enum Access { Get { out: u8[>..]& }, Set { value: const u8[:] } }
 
+// Goose cannot tell that VALUE is no part of TARGET, so copy it first.
+fn replace_value(target: u8[>..]&, value: const u8[:]) {
+    var fresh: u8[>..] = [];
+    fresh.append(value);
+    target.clear();
+    target.append(fresh);
+}
+
 fn setting_row(name: const u8[:]) -> NamedSetting {
     for row in SETTINGS { if row.name == name { return row; } }
     for row in MORE_SETTINGS { if row.name == name { return row; } }

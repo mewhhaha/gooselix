@@ -36,8 +36,8 @@ fn random_edits(seed: rng&, source: const u8[:], text: const u8[:], at: i64, t: 
 fn check_pieces(d: const hx::LiveText&, text: const u8[:]) {
     assert(d.size == text.len);
     assert(bytes::same(hx::front_text(d), text[..d.front]));
-    assert(d.start+d.front <= d.bytes.len);
-    if d.rest.len > 0 { assert(d.bytes[d.start+d.front-1] == '\n'); }
+    assert(d.start+d.front <= hx::slot_bytes(d.slot).len);
+    if d.rest.len > 0 { assert(hx::slot_bytes(d.slot)[d.start+d.front-1] == '\n'); }
     var at = d.front;
     var past = d.start+d.front;
     for i in d.rest.len {
@@ -73,7 +73,7 @@ fn check_readers(d: hx::LiveText&, text: const u8[:], pos: i64, revision: i64) {
 
 fn random_steps(sample: i64) {
     var seed = rng { s: (7001+sample) as u64 };
-    var d = hx::LiveText { divide_at: sample%3*100000, .. };
+    var d = hx::LiveText { slot: 1, divide_at: sample%3*100000, .. };
     var source: u8[>..] = [];
     rows(seed, 200000, source);
     var text: u8[>..] = [];
@@ -122,7 +122,7 @@ fn random_steps(sample: i64) {
 
 // Typing at one place moves only bytes near it.
 fn stays_divided() {
-    var d = hx::LiveText {};
+    var d = hx::LiveText { slot: 1, .. };
     var text: u8[>..] = [];
     while text.len < 4*hx::LARGE_TEXT { text.append("0123456789abcde\n"); }
     hx::load_text(d, text, 2*text.len);

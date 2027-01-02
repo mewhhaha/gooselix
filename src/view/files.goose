@@ -47,7 +47,7 @@ fn read_document(e: Editor&, name: const u8[:], meta: path::Metadata, preferred:
         fail(e, "File exceeds the document size limit for this build");
         return false;
     }
-    let active = slot == hx::live_slot;
+    let active = slot == hx::live.slot;
     var start = if slot >= 0 { hx::head_room(meta.size, unix::document_limit()) } else { 0 };
     var valid = 0;
     let status = disk::read_prefixed(name, meta, text, start) { part =>
@@ -70,7 +70,7 @@ fn read_document(e: Editor&, name: const u8[:], meta: path::Metadata, preferred:
                else { "Could not decode file with the requested encoding" });
         return false;
     }
-    if slot >= 0 { hx::adopt_bytes(hx::slot(slot), start, unix::document_limit()); }
+    if slot >= 0 { hx::adopt_slot(slot, start, unix::document_limit()); }
     true
 }
 
@@ -88,11 +88,11 @@ fn load_document(e: Editor&, file: const u8[:]) -> i64 {
     let preferred = ec::charset(settings);
     // Read the first file and large ones directly into the place where they
     // are active later.
-    let slot = if !meta.exists { -1 } else if e.docs.len == 0 && e.doc < 0 { hx::live_slot }
+    let slot = if !meta.exists { -1 } else if e.docs.len == 0 && e.doc < 0 { hx::live.slot }
                else if meta.size >= hx::LARGE_TEXT { hx::free_slot() } else { -1 };
     if slot >= 0 {
         svc::keep_shared(slot);
-        if !read_document(e, name, meta, preferred, hx::slot(slot).bytes, label, bom, slot) { return -1; }
+        if !read_document(e, name, meta, preferred, hx::slot_bytes(slot), label, bom, slot) { return -1; }
     } else if meta.exists {
         if !read_document(e, name, meta, preferred, text, label, bom) { return -1; }
     } else {
@@ -100,7 +100,7 @@ fn load_document(e: Editor&, file: const u8[:]) -> i64 {
         let crlf = if ending >= 0 { ending == 1 } else { e.config.line_ending == LineEnding.Crlf };
         text.append(if crlf { "\r\n" } else { "\n" });
     }
-    let id = new_buffer(e, name, if slot >= 0 { hx::whole_text(hx::slot(slot)) } else { text[..] }, slot, settings);
+    let id = new_buffer(e, name, if slot >= 0 { hx::slot_text(slot) } else { text[..] }, slot, settings);
     if id < 0 { return -1; }
     hxlog::record(hxlog::INFO, "helix_view::document", if meta.exists { "Opened " } else { "New file " }, name);
     let doc .= e.docs[id];

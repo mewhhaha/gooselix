@@ -584,7 +584,7 @@ fn new_buffer(e: Editor&, name: const u8[:], text: const u8[:], slot: i64 = -1,
     doc.editor_config = settings;
     doc.crlf = e.config.line_ending == LineEnding.Crlf;
     detect(doc, text);
-    if slot == hx::live_slot {
+    if slot == hx::live.slot {
         assert(id == 0 && e.doc < 0);
         e.doc = id;
     } else if slot >= 0 {
@@ -696,10 +696,10 @@ fn switch_text(e: Editor&, old: i64, doc: i64) {
     let stays = old >= 0 && next >= 0 && hx::live.size >= hx::LARGE_TEXT;
     if stays { e.docs[old].slot = hx::park_text(e.docs[old].revision); }
     else if old >= 0 { store_text(e.docs[..], old, active_text(e)); }
-    svc::detach_text(if stays { hx::live_slot } else { -1 });
+    svc::detach_text(if stays { hx::live.slot } else { -1 });
     if stays || waiting >= 0 { hx::use_slot(next); }
     if waiting < 0 {
-        svc::keep_shared(hx::live_slot);
+        svc::keep_shared(hx::live.slot);
         hx::load_text(hx::live, pooled_text(e.docs[doc]), unix::document_limit());
     }
     release_text(e.docs[doc]);

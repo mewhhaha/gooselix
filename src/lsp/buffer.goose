@@ -58,7 +58,7 @@ var changed_to: i64 = -1;
 // Callers can hold this slice while they read the rows, so copying and
 // indexing may only extend the arrays.
 inline fn snapshot_text() -> const u8[:] {
-    if buffer.slot >= 0 { return hx::front_text(hx::slot(buffer.slot)); }
+    if buffer.slot >= 0 { return hx::slot_text(buffer.slot); }
     if !buffer.live || buffer.copied { return buffer.copy[..]; }
     if pending_changes.len == 0 { return hx::live_text(); }
     copy_snapshot();
@@ -94,7 +94,7 @@ fn copy_snapshot() {
 }
 
 inline fn live_byte(at: i64) -> u8 {
-    if at < hx::live.front { hx::live.bytes[hx::live.start+at] } else { hx::text_between(hx::live, at, at+1)[0] }
+    if at < hx::live.front { hx::slot_bytes(hx::live.slot)[hx::live.start+at] } else { hx::text_between(hx::live, at, at+1)[0] }
 }
 
 // As lsp::valid_boundary.
@@ -215,7 +215,7 @@ fn forget_steps() {
 // The editor calls this before every change of its text. A command can
 // make many of them before the next sync.
 fn record_change(t: const hx::Transaction&) {
-    if t.edits.len > 0 { keep_shared(hx::live_slot); }
+    if t.edits.len > 0 { keep_shared(hx::live.slot); }
     if !buffer.live || buffer.lost || t.edits.len == 0 { return; }
     var merged: diff::Change[>..] = [];
     compose_history(pending_changes, t.edits, merged);
@@ -238,16 +238,16 @@ fn detach_text(slot: i64) {
     if !buffer.live { return; }
     if slot >= 0 && !buffer.copied && pending_changes.len == 0 {
         buffer.slot = slot;
-        hx::slot(slot).shared = true;
+        hx::parked[slot].shared = true;
     } else if !buffer.copied { copy_snapshot(); }
     buffer.live = false;
 }
 
 // Before the text in a slot changes, copy the snapshots that are still there.
 fn keep_shared(slot: i64) {
-    if !hx::slot(slot).shared { return; }
-    hx::slot(slot).shared = false;
-    let text = hx::front_text(hx::slot(slot));
+    if !hx::parked[slot].shared { return; }
+    hx::parked[slot].shared = false;
+    let text = hx::slot_text(slot);
     if buffer.slot == slot {
         buffer.copy.clear();
         buffer.copy.append(text);

@@ -106,7 +106,11 @@ fn layout_list<T>(layout: Layout&, data: u8[>..]&, slot: i64, small: u8[..64]&,
 fn layout_text(layout: Layout&, data: u8[>..]&, slot: i64, small: u8[..64]&, access: Access) -> bool {
     match access {
         Get to => { to.out.append(layout_value(layout, data, slot, small)); },
-        Set from => { save_layout(layout, data, slot, small, from.value); },
+        Set from => {
+            var text: u8[>..] = [];
+            text.append(from.value);
+            save_layout(layout, data, slot, small, text);
+        },
     }
     true
 }

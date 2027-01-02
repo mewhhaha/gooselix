@@ -56,11 +56,10 @@ import term.ui.overlay;
 import term.ui.prompt;
 import term.ui.select;
 
-fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
-    let node = e.tree.nodes[view];
-    let id = node.doc;
+// The options of a view with what its statusline and gutter show.
+fn pane_options(e: Editor&, f: const tui::Frame&, view: i64) -> tui::Options {
+    let id = e.tree.nodes[view].doc;
     let doc = e.docs[id];
-    ts::bind_document(id, doc.revision);
     let focused = view == e.tree.focus;
     var opts = display_options(e.config, doc);
     opts.diagnostic_view = (view << 32) | id;
@@ -92,6 +91,16 @@ fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
     if branch.len <= opts.branch.cap { opts.branch.append(branch); }
     // An open prompt keeps the register that its command took.
     opts.register = if e.register >= 0 && !prompting(e) { e.register } else { 0 };
+    opts
+}
+
+fn render_pane(e: Editor&, f: tui::Frame&, view: i64) {
+    let node = e.tree.nodes[view];
+    let id = node.doc;
+    let doc = e.docs[id];
+    ts::bind_document(id, doc.revision);
+    let focused = view == e.tree.focus;
+    var opts = pane_options(e, f, view);
     var short: u8[>..] = [];
     let file = path::display(doc.path, e.cwd, short);
     let modified = hx::modified(doc.branch);
@@ -236,6 +245,48 @@ fn render_menu(e: Editor&, f: tui::Frame&, anchor: tui::Cursor) {
     e.picker_page = max(1, f.list_area.height);
 }
 
+fn render_prompt(e: Editor&, f: tui::Frame&) {
+    option_labels(e);
+    var history = reg::Values {};
+    if e.prompt.len == 0 {
+        let name = prompt_register_id(e);
+        if name >= 0 { read_register(e, name, history, 1); }
+    }
+    var docs: u8[>..] = [];
+    if e.prompt_kind == Prompt.Command { command_documentation(e.prompt, docs); }
+    tui::prompt_suggestions(f, e.prompt_options, e.prompt_complete, docs, e.prompt_styles, e.prompt_ends, e.prompt_width);
+    tui::prompt(f, e.prompt_label, e.prompt, e.prompt_pos, reg::get(history, 0),
+                is_regex_prompt(e.prompt_kind), e.config.view.cursor_insert);
+}
+
+fn render_message(e: Editor&, f: tui::Frame&) {
+    var pending: u8[>..] = [];
+    let callback = e.pending != keys::Waiting.None || e.labels.len > 0;
+    if e.count > 0 && !callback { format(pending, e.count); }
+    tui::pending_keys(pending, if callback { e.pending_keys[..] } else { e.prefix[..] }, e.sticky);
+    let restricted = restricted_for_doc(e, e.doc);
+    if e.status.len > 0 { tui::message(f, e.status, e.error, pending, restricted, e.recording); }
+    else { tui::message(f, "", false, pending, restricted, e.recording); }
+}
+
+fn render_completion(e: Editor&, f: tui::Frame&) {
+    var docs: u8[>..] = [];
+    let documented = svc::completion_documentation(e.completion_selected, docs);
+    let columns = tui::completion_columns();
+    if svc::menu.paged {
+        let count = svc::menu_count();
+        let first, end = tui::menu_page(f, count, e.completion_selected);
+        var page: u8[>..] = [];
+        var styles: i64[>..] = [];
+        svc::completion_page(first, end, page, styles);
+        tui::completion(f, page, e.completion_selected, docs, styles, columns, svc::menu.revision, first, count, documented);
+    } else {
+        tui::completion(f, e.completion_items, e.completion_selected, docs, svc::completion_styles(),
+                        columns, svc::menu.revision, 0, -1, documented);
+    }
+    e.completion_height = max(1, f.list_area.height);
+}
+
 fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
     tui::terminal_options(e.config.view);
     tui::frame_layout(f, e.config.view.layout, e.config.layout_bytes);
@@ -264,27 +315,7 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
     let anchor = f.cursor;
     svc::end_views();
     render_info(e, f);
-    if prompting(e) {
-        option_labels(e);
-        var history = reg::Values {};
-        if e.prompt.len == 0 {
-            let name = prompt_register_id(e);
-            if name >= 0 { read_register(e, name, history, 1); }
-        }
-        var docs: u8[>..] = [];
-        if e.prompt_kind == Prompt.Command { command_documentation(e.prompt, docs); }
-        tui::prompt_suggestions(f, e.prompt_options, e.prompt_complete, docs, e.prompt_styles, e.prompt_ends, e.prompt_width);
-        tui::prompt(f, e.prompt_label, e.prompt, e.prompt_pos, reg::get(history, 0),
-                    is_regex_prompt(e.prompt_kind), e.config.view.cursor_insert);
-    } else {
-        var pending: u8[>..] = [];
-        let callback = e.pending != keys::Waiting.None || e.labels.len > 0;
-        if e.count > 0 && !callback { format(pending, e.count); }
-        tui::pending_keys(pending, if callback { e.pending_keys[..] } else { e.prefix[..] }, e.sticky);
-        let restricted = restricted_for_doc(e, e.doc);
-        if e.status.len > 0 { tui::message(f, e.status, e.error, pending, restricted, e.recording); }
-        else { tui::message(f, "", false, pending, restricted, e.recording); }
-    }
+    if prompting(e) { render_prompt(e, f); } else { render_message(e, f); }
     let under = !e.popup_over && picking(e);
     if e.popup.len > 0 && under { render_popup(e, f, anchor); }
     render_questions(e, f, 0);
@@ -297,23 +328,7 @@ fn render(e: Editor&, f: tui::Frame&, cols: i64, rows: i64, out: u8[>..]&) {
         render_picker(e, f, true);
         f.cursor = prompt;
         raise_layer(e);
-    } else if e.completion {
-        var docs: u8[>..] = [];
-        let documented = svc::completion_documentation(e.completion_selected, docs);
-        let columns = tui::completion_columns();
-        if svc::menu.paged {
-            let count = svc::menu_count();
-            let first, end = tui::menu_page(f, count, e.completion_selected);
-            var page: u8[>..] = [];
-            var styles: i64[>..] = [];
-            svc::completion_page(first, end, page, styles);
-            tui::completion(f, page, e.completion_selected, docs, styles, columns, svc::menu.revision, first, count, documented);
-        } else {
-            tui::completion(f, e.completion_items, e.completion_selected, docs, svc::completion_styles(),
-                            columns, svc::menu.revision, 0, -1, documented);
-        }
-        e.completion_height = max(1, f.list_area.height);
-    }
+    } else if e.completion { render_completion(e, f); }
     render_questions(e, f, 1);
     if e.popup.len > 0 && !under && (!e.completion || e.popup_kind == tui::PopupKind.Signature) {
         render_popup(e, f, anchor);

@@ -195,13 +195,13 @@ fn release_state(state: ViewState&) {
 fn pooled_text(doc: const Document&) -> const u8[:] { text_pool.items[doc.start..doc.end] }
 
 fn stored_text(doc: const Document&) -> const u8[:] {
-    if doc.slot >= 0 { hx::front_text(hx::slot(doc.slot)) } else { pooled_text(doc) }
+    if doc.slot >= 0 { hx::slot_text(doc.slot) } else { pooled_text(doc) }
 }
 
 fn release_text(doc: Document&) {
     if doc.start != doc.end { free_slice(text_pool, text_pool.items[doc.start..doc.end]); }
     doc.end = doc.start;
-    if doc.slot >= 0 { hx::slot(doc.slot).parked = false; doc.slot = -1; }
+    if doc.slot >= 0 { hx::parked[doc.slot].used = false; doc.slot = -1; }
 }
 
 // A fragmented pool can run out of contiguous space even when all live

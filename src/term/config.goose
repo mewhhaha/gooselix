@@ -52,7 +52,7 @@ fn unsigned(c: editor::Config&, setting: tui::Setting, target: i64&, access: tui
 fn text_field(target: u8[>..]&, access: tui::Access) -> bool {
     match access {
         Get to => { to.out.append(target); },
-        Set from => { target.clear(); target.append(from.value); },
+        Set from => tui::replace_value(target, from.value),
     }
     true
 }
@@ -234,8 +234,7 @@ fn option(c: editor::Config&, setting: tui::Setting, access: tui::Access) -> boo
                 Get to => { to.out.append(c.labels); },
                 Set from => {
                     if !unique_alphabet(from.value) { return false; }
-                    c.labels.clear();
-                    c.labels.append(from.value);
+                    tui::replace_value(c.labels, from.value);
                 },
             }
             return true;

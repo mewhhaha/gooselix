@@ -44,7 +44,8 @@ fn read_own(path: const u8[:], out: u8[>..]&) {
     let _ = unix::hx_close(fd);
 }
 
-struct Variable { name: const u8[:], value: const u8[:] }
+// Where a variable lies in ENVIRONMENT.
+struct Variable { start: i64, equals: i64, end: i64 }
 var environment: u8[>..] = [];
 var variables: Variable[>..] = [];
 
@@ -52,13 +53,17 @@ var variables: Variable[>..] = [];
 fn env(name: const u8[:], out: u8[>..]&) -> bool {
     if environment.len == 0 {
         read_own("/proc/self/environ", environment);
+        var start = 0;
         for entry in split(environment, '\0') {
-            let variable, value, found = split_once(entry, '=');
-            if found { variables.push(Variable { variable, value }); }
+            let variable, _, found = split_once(entry, '=');
+            if found { variables.push(Variable { start, start+variable.len, start+entry.len }); }
+            start += entry.len+1;
         }
     }
     for variable in variables {
-        if variable.name == name { out.append(variable.value); return true; }
+        if environment[variable.start..variable.equals] != name { continue; }
+        out.append(environment[variable.equals+1..variable.end]);
+        return true;
     }
     false
 }

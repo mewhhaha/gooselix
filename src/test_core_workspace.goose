@@ -351,8 +351,8 @@ fn check_leader(root: const u8[:]) {
         e.docs.push(editor::Document { path: file, revision: 1, .. });
     }
     e.doc = 0;
-    hx::live.bytes.clear();
-    hx::live.bytes.append("open hit\n");
+    hx::slot_bytes(0).clear();
+    hx::slot_bytes(0).append("open hit\n");
     for id in 1..3 { editor::store_text(e.docs[..], id, "x\nhit hit\n🌱\n"); }
     var choices: u8[>..] = [];
     var data: u8[>..] = [];

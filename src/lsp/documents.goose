@@ -228,7 +228,7 @@ fn release_bytes(span: SavedSpan) {
 }
 
 fn stored(span: TextSpan) -> const u8[:] {
-    if span.slot >= 0 { hx::front_text(hx::slot(span.slot)) } else { document_text.items[span.a..span.b] }
+    if span.slot >= 0 { hx::slot_text(span.slot) } else { document_text.items[span.a..span.b] }
 }
 
 fn release_bytes(span: TextSpan) {
