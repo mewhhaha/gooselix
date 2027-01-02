@@ -211,9 +211,8 @@ fn prefix_bonus(start: i64, enabled: bool) -> i64 {
     if enabled { max(0, 8-3*start/2) } else { 0 }
 }
 
-fn contiguous(hay: const i64[:], bonuses: const i64[:], needle: const i64[:], kind: Kind,
-              trace: bool, matches: i64[>..]&, paths: bool, prefer: bool, base: i64 = 0,
-              classified: const i64[:] = []) -> i64 {
+fn contiguous(m: Matcher&, hay: const i64[:], bonuses: const i64[:], needle: const i64[:], kind: Kind,
+              trace: bool, base: i64 = 0, classified: const i64[:] = []) -> i64 {
     var a = 0;
     var end = hay.len;
     if (kind == Kind.Prefix || kind == Kind.Exact) && !hx::char_is_space(needle[0]) {
@@ -229,44 +228,44 @@ fn contiguous(hay: const i64[:], bonuses: const i64[:], needle: const i64[:], ki
     for i in a..limit {
         if (start < 0 || bonuses[i] > bonuses[start]) && hay[i..i + needle.len] == needle {
             start = i;
-            if bonuses[i] >= (if paths { 8 } else { 10 }) { break; }
+            if bonuses[i] >= (if m.paths { 8 } else { 10 }) { break; }
         }
     }
     if start < 0 { return -1; }
     if classified.len > 0 {
-        return calculate_score(classified, bonuses, needle, start, start+needle.len, trace, matches, prefer);
+        return calculate_score(m, classified, bonuses, needle, start, start+needle.len, trace);
     }
-    if trace { for j in needle.len { matches.push(start+j); } }
+    if trace { for j in needle.len { m.positions.push(start+j); } }
     var cell = Score { value:16 + 2 * bonuses[start], bonus:bonuses[start] };
     for i in 1..needle.len { cell = consecutive(cell, bonuses[start + i]); }
     let single = needle.len == 1 && hay.len > 1 && kind == Kind.Substring;
-    return cell.value + prefix_bonus(base+start, prefer && !single);
+    return cell.value + prefix_bonus(base+start, m.prefer_prefix && !single);
 }
 
 // Very long inputs use a forward subsequence scan followed by a backward
 // pass to remove unnecessary leading gaps, just like Nucleo's greedy path.
-fn greedy(hay: const i64[:], bonus: const i64[:], needle: const i64[:], end: i64,
-          trace: bool, matches: i64[>..]&, prefer: bool, base: i64 = 0) -> i64 {
+fn greedy(m: Matcher&, hay: const i64[:], bonus: const i64[:], needle: const i64[:], end: i64,
+          trace: bool, base: i64 = 0) -> i64 {
     var start = end;
     var n = needle.len;
     while n > 0 {
         start -= 1;
         if hay[start] == needle[n - 1] { n -= 1; }
     }
-    return calculate_score(hay, bonus, needle, start, end, trace, matches, prefer, base);
+    return calculate_score(m, hay, bonus, needle, start, end, trace, base);
 }
 
-fn calculate_score(hay: const i64[:], bonus: const i64[:], needle: const i64[:],
-                   start: i64, end: i64, trace: bool, matches: i64[>..]&, prefer: bool, base: i64 = 0) -> i64 {
+fn calculate_score(m: Matcher&, hay: const i64[:], bonus: const i64[:], needle: const i64[:],
+                   start: i64, end: i64, trace: bool, base: i64 = 0) -> i64 {
     var cell = Score { value:16 + 2 * bonus[start], bonus:bonus[start] };
-    if trace { matches.push(start); }
+    if trace { m.positions.push(start); }
     var n = 1;
     var gap = false;
     for i in start + 1..end {
         if hay[i] == needle[n] {
             if gap { cell = Score { value:cell.value + 16 + bonus[i], bonus:bonus[i] }; }
             else { cell = consecutive(cell, bonus[i]); }
-            if trace { matches.push(i); }
+            if trace { m.positions.push(i); }
             n += 1;
             if n == needle.len { break; }
             gap = false;
@@ -275,7 +274,7 @@ fn calculate_score(hay: const i64[:], bonus: const i64[:], needle: const i64[:],
             gap = true;
         }
     }
-    return cell.value + prefix_bonus(base+start, prefer);
+    return cell.value + prefix_bonus(base+start, m.prefer_prefix);
 }
 
 // nucleo-matcher 0.3.1 lays out the prefiltered label, bonuses, row
@@ -289,12 +288,11 @@ fn fits_matrix(width: i64, count: i64, ascii: bool) -> bool {
     return scores + (width+1-count)*(8+count) <= 130*1024;
 }
 
-fn optimal(hay: const i64[:], bonus: const i64[:], needle: const i64[:], row: Score[>..]&,
-           trace: bool, parents: i64[>..]&, matches: i64[>..]&, paths: bool,
-           prefer: bool, base: i64 = 0, ascii: bool = true) -> i64 {
+fn optimal(m: Matcher&, hay: const i64[:], bonus: const i64[:], needle: const i64[:],
+           trace: bool, base: i64 = 0, ascii: bool = true) -> i64 {
     if hay.len < needle.len { return -1; }
     if hay.len == needle.len || needle.len == 1 {
-        return contiguous(hay, bonus, needle, Kind.Substring, trace, matches, paths, prefer, base);
+        return contiguous(m, hay, bonus, needle, Kind.Substring, trace, base);
     }
     // A linear prefilter rejects most labels without building any matrix.
     var p = 0;
@@ -308,35 +306,35 @@ fn optimal(hay: const i64[:], bonus: const i64[:], needle: const i64[:], row: Sc
     // A matched prefix at a maximal boundary receives the highest
     // possible score for each character. Tracebacks still need a tie
     // break between equal scores, so only skip the matrix for scoring.
-    if !trace && p == needle.len && base == 0 && bonus[0] == (if paths { 9 } else { 10 }) {
-        return needle.len*(16+bonus[0])+bonus[0]+prefix_bonus(0, prefer);
+    if !trace && p == needle.len && base == 0 && bonus[0] == (if m.paths { 9 } else { 10 }) {
+        return needle.len*(16+bonus[0])+bonus[0]+prefix_bonus(0, m.prefer_prefix);
     }
     var end = hay.len;
     while end > p && hay[end-1] != needle[needle.len-1] { end -= 1; }
     if end-start == needle.len {
-        return contiguous(hay, bonus, needle, Kind.Substring, trace, matches, paths, prefer, base);
+        return contiguous(m, hay, bonus, needle, Kind.Substring, trace, base);
     }
     if !fits_matrix(end-start, needle.len, ascii) {
-        return greedy(hay, bonus, needle, p, trace, matches, prefer, base);
+        return greedy(m, hay, bonus, needle, p, trace, base);
     }
-    return matrix(hay[start..end], bonus[start..end], needle, row, trace, parents, matches, prefer, base+start);
+    return matrix(m, hay[start..end], bonus[start..end], needle, trace, base+start);
 }
 
-fn matrix(hay: const i64[:], bonus: const i64[:], needle: const i64[:], row: Score[>..]&,
-          trace: bool, parents: i64[>..]&, matches: i64[>..]&, prefer: bool, base: i64) -> i64 {
-    if trace { parents.resize(hay.len*needle.len, -1); }
-    row.clear();
+fn matrix(m: Matcher&, hay: const i64[:], bonus: const i64[:], needle: const i64[:],
+          trace: bool, base: i64) -> i64 {
+    if trace { m.parents.resize(hay.len*needle.len, -1); }
+    m.row.clear();
     for ch, i in hay {
         if ch == needle[0] {
             // Twice the bonus keeps half-point gaps until the last step.
             let initial = if base == 0 { 16 } else { 14 };
-            let extra = if prefer { max(0, initial-base-i)/2 } else { 0 };
-            row.push(Score { value:16 + 2 * bonus[i] + extra, bonus:bonus[i] });
+            let extra = if m.prefer_prefix { max(0, initial-base-i)/2 } else { 0 };
+            m.row.push(Score { value:16 + 2 * bonus[i] + extra, bonus:bonus[i] });
         }
-        else { row.push(Score {}); }
+        else { m.row.push(Score {}); }
     }
     for k in 1..needle.len {
-        var diagonal = row[k - 1];
+        var diagonal = m.row[k - 1];
         var gap = -1;
         var gap_start = -1;
         for i in k..hay.len {
@@ -349,27 +347,27 @@ fn matrix(hay: const i64[:], bonus: const i64[:], needle: const i64[:], row: Sco
                     next.bonus = bonus[i];
                     previous = gap_start;
                 }
-                if trace { parents[k*hay.len+i] = previous; }
+                if trace { m.parents[k*hay.len+i] = previous; }
             }
             if gap >= 0 { gap = max(0, gap - 1); }
             if diagonal.value >= 0 && diagonal.value-3 > gap {
                 gap = diagonal.value-3;
                 gap_start = i-1;
             }
-            diagonal = row[i];
-            row[i] = next;
+            diagonal = m.row[i];
+            m.row[i] = next;
         }
     }
     var best = -1;
     var at = -1;
     for i in needle.len - 1..hay.len {
-        if row[i].value >= best { best = row[i].value; at = i; }
+        if m.row[i].value >= best { best = m.row[i].value; at = i; }
     }
     if trace && best >= 0 {
         var k = needle.len-1;
         while k >= 0 {
-            matches.push(base+at);
-            if k > 0 { at = parents[k*hay.len+at]; }
+            m.positions.push(base+at);
+            if k > 0 { at = m.parents[k*hay.len+at]; }
             k -= 1;
         }
     }
@@ -400,7 +398,7 @@ fn unicode_substring(m: Matcher&, needle: const i64[:], trace: bool) -> i64 {
     }
     if start < 0 { return -1; }
     if !single && m.classified.len > 0 {
-        return calculate_score(m.classified, m.bonus, needle, start, start+needle.len, trace, m.positions, m.prefer_prefix);
+        return calculate_score(m, m.classified, m.bonus, needle, start, start+needle.len, trace);
     }
     if trace { for j in needle.len { m.positions.push(start+j); } }
     if single { return 16+2*best; }
@@ -421,10 +419,10 @@ fn literal_score(m: Matcher&, atom: Atom, needle: const i64[:], ascii: bool, tra
         while first < needle.len && !hx::char_is_lowercase(needle[first]) { first += 1; }
         if first >= 2 && first < needle.len {
             let end = m.chars.len - needle.len + first;
-            return contiguous(m.chars[..end], m.bonus, needle, atom.kind, trace, m.positions, m.paths, m.prefer_prefix);
+            return contiguous(m, m.chars[..end], m.bonus, needle, atom.kind, trace);
         }
     }
-    return contiguous(m.normalized, m.bonus, needle, atom.kind, trace, m.positions, m.paths, m.prefer_prefix, 0, m.classified);
+    return contiguous(m, m.normalized, m.bonus, needle, atom.kind, trace, 0, m.classified);
 }
 
 // Nucleo's prefilter and exact matcher apply simple folding directly.
@@ -447,16 +445,15 @@ fn class_match(m: Matcher&, needle: const i64[:], trace: bool) -> i64 {
     while b > a && m.normalized[b-1] != needle[needle.len-1] { b -= 1; }
     if b-a < needle.len { return -1; }
     if b-a == needle.len {
-        return contiguous(m.normalized, m.bonus, needle, Kind.Substring, trace, m.positions,
-                          m.paths, m.prefer_prefix, 0, m.classified);
+        return contiguous(m, m.normalized, m.bonus, needle, Kind.Substring, trace, 0, m.classified);
     }
     // The prefilter uses simple folding. Matrix entries use the
     // class-sensitive form, so the first eligible match can move right
     // without changing the prefix bonus's original starting column.
     if fits_matrix(b-a, needle.len, false) {
-        return matrix(m.classified[a..b], m.bonus[a..b], needle, m.row, trace, m.parents, m.positions, m.prefer_prefix, a);
+        return matrix(m, m.classified[a..b], m.bonus[a..b], needle, trace, a);
     }
-    return optimal(m.classified, m.bonus, needle, m.row, trace, m.parents, m.positions, m.paths, m.prefer_prefix, 0, false);
+    return optimal(m, m.classified, m.bonus, needle, trace, 0, false);
 }
 
 // Score short ASCII patterns by visiting only matching cells. The gap
@@ -748,8 +745,8 @@ fn ascii_atom(m: Matcher&, label: const u8[:], atom: Atom) -> i64 {
         m.normalized.push(if atom.fold && byte >= 'A' && byte <= 'Z' { byte+32 } else { byte });
     }
     let needle = m.needle[atom.start..atom.end];
-    if linear { return greedy(m.normalized, m.bonus, needle, past-span.first, false, m.positions, m.prefer_prefix, span.first); }
-    return optimal(m.normalized, m.bonus, needle, m.row, false, m.parents, m.positions, m.paths, m.prefer_prefix, span.first);
+    if linear { return greedy(m, m.normalized, m.bonus, needle, past-span.first, false, span.first); }
+    return optimal(m, m.normalized, m.bonus, needle, false, span.first);
 }
 
 // Most paths are ASCII and lack a letter of some atom. Return -2 if the
@@ -786,7 +783,7 @@ fn byte_score(m: Matcher&, label: const u8[:], trace: bool) -> i64 {
         prior = kind;
     }
     m.length = label.len;
-    optimal(m.normalized, m.bonus, m.needle, m.row, trace, m.parents, m.positions, false, true)
+    optimal(m, m.normalized, m.bonus, m.needle, trace)
 }
 
 // A caller that has just split on LF can set single_line. An isolated CR
@@ -837,7 +834,7 @@ fn score(m: Matcher&, label: const u8[:], trace: bool = false, single_line: bool
         } else if atom.kind == Kind.Fuzzy && m.classified.len > 0 {
             class_match(m, needle, trace)
         } else if atom.kind == Kind.Fuzzy {
-            optimal(m.normalized, m.bonus, needle, m.row, trace, m.parents, m.positions, m.paths, m.prefer_prefix, 0, ascii)
+            optimal(m, m.normalized, m.bonus, needle, trace, 0, ascii)
         } else { literal_score(m, atom, needle, ascii, trace) };
         if atom.invert == (value >= 0) { return -1; }
         if value > 0 { total += value; }

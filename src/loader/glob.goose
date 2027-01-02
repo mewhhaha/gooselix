@@ -5,6 +5,7 @@ namespace glob;
 
 import std;
 import core.chars;
+import stdx.path;
 
 // Glob::new uses byte wildcards that may span path separators.
 // The builder used by each other subsystem sets its own options.
@@ -72,6 +73,11 @@ fn byte_range(g: Set&, low: const u8[:], high: const u8[:]) -> bool {
     return true;
 }
 
+// The range from the character at LOWER to the one at UPPER.
+fn char_span(g: Set&, pattern: const u8[:], lower: i64, upper: i64) -> bool {
+    byte_range(g, pattern[lower..hx::next_char(pattern, lower)], pattern[upper..hx::next_char(pattern, upper)])
+}
+
 fn read_set_class(g: Set&, pattern: const u8[:], pos: i64&, unclosed: bool&, mode: Mode, fold_ascii: bool) -> bool {
     let start = g.intervals.len;
     var at = pos;
@@ -83,7 +89,7 @@ fn read_set_class(g: Set&, pattern: const u8[:], pos: i64&, unclosed: bool&, mod
     while !unclosed && at < pattern.len {
         let c = pattern[at];
         if c == ']' && lower >= 0 {
-            if !byte_range(g, pattern[lower..hx::next_char(pattern, lower)], pattern[upper..hx::next_char(pattern, upper)]) { return false; }
+            if !char_span(g, pattern, lower, upper) { return false; }
             if range_end { g.intervals.push(Interval { low:'-', high:'-' }); }
             // Validate ranges before folding. [A-z] includes the
             // punctuation between Z and a, while [a-Z] is invalid.
@@ -106,7 +112,7 @@ fn read_set_class(g: Set&, pattern: const u8[:], pos: i64&, unclosed: bool&, mod
             range_end = false;
         } else if c == '-' && lower >= 0 { range_end = true; }
         else {
-            if lower >= 0 && !byte_range(g, pattern[lower..hx::next_char(pattern, lower)], pattern[upper..hx::next_char(pattern, upper)]) { return false; }
+            if lower >= 0 && !char_span(g, pattern, lower, upper) { return false; }
             lower = at;
             upper = at;
         }
@@ -284,11 +290,6 @@ fn in_class(g: const Set&, inst: Instruction, ch: i64) -> bool {
     return inst.negated;
 }
 
-fn unit(name: const u8[:], p: i64) -> i64, i64 {
-    if p == name.len { return -1, p; }
-    return name[p], p+1;
-}
-
 fn path_end(name: const u8[:], suffix: const u8[:]) -> bool {
     if !ends_with(name, suffix) { return false; }
     return name.len == suffix.len || name[name.len-suffix.len-1] == '/';
@@ -301,19 +302,18 @@ fn simple_match(bytes: const u8[:], pattern: Pattern, name: const u8[:]) -> bool
     let right = bytes[pattern.middle..pattern.stop];
     if name.len < left.len+right.len || !ends_with(name, right) { return false; }
     let end = name.len-right.len;
-    if pattern.fast == Fast.Basename {
-        var i = end;
-        while i > 0 && name[i-1] != '/' { i -= 1; }
-        return starts_with(name[i..end], left);
+    match pattern.fast {
+        Basename => starts_with(name[path::last_separator(name[..end], '/')+1..end], left),
+        Subpath => starts_with(name, left) || starts_below(name[..end], left),
+        Component => starts_with(name, left) && !contains(name[left.len..end], '/'),
+        _ => starts_with(name, left),
     }
-    if pattern.fast == Fast.Subpath {
-        if starts_with(name, left) { return true; }
-        for i in end-left.len {
-            if name[i] == '/' && starts_with(name[i+1..end], left) { return true; }
-        }
-        return false;
-    }
-    return starts_with(name, left) && (pattern.fast == Fast.Span || !contains(name[left.len..end], '/'));
+}
+
+// True if some directory of the path has the rest start with TEXT.
+fn starts_below(name: const u8[:], text: const u8[:]) -> bool {
+    for c, i in name { if c == '/' && starts_with(name[i+1..], text) { return true; } }
+    false
 }
 
 // A successful match must contain this byte sequence. The second
@@ -348,13 +348,18 @@ fn matches(g: Set&, pattern: Pattern, name: const u8[:]) -> bool {
             if !ends_with(name, literal) { return false; }
         } else if find(name, literal) < 0 { return false; }
     }
+    run_program(g, pattern, name)
+}
+
+// Keep all instructions that the name can have led to.
+fn run_program(g: Set&, pattern: Pattern, name: const u8[:]) -> bool {
     let separator = pattern.mode != Mode.Default;
     while g.seen.len < pattern.end - pattern.start { g.seen.push(0); }
     g.current.clear();
     g.current.push(pattern.start);
-    var p = 0;
-    while g.current.len > 0 {
-        let ch, q = unit(name, p);
+    for p in name.len+1 {
+        let ch: i64 = if p < name.len { name[p] } else { -1 };
+        let inside = ch >= 0 && (!separator || ch != '/');
         g.generation += 1;
         g.next.clear();
         var i = 0;
@@ -364,27 +369,21 @@ fn matches(g: Set&, pattern: Pattern, name: const u8[:]) -> bool {
             if g.seen[pc - pattern.start] == g.generation { continue; }
             g.seen[pc - pattern.start] = g.generation;
             let ins = g.code[pc];
-            if ins.op == Op.End {
-                if ch < 0 { return true; }
-            } else if ins.op == Op.Split {
-                g.current.push(pc + 1);
-                g.current.push(ins.a);
-            } else if ins.op == Op.Jump { g.current.push(ins.a); }
-            else if ins.op == Op.Star || ins.op == Op.Recursive {
-                g.current.push(pc + 1);
-                if ch >= 0 && (!separator || ch != '/' || ins.op == Op.Recursive) { g.next.push(pc); }
-            } else if ins.op == Op.Dir {
-                g.current.push(pc + 2);
-                g.current.push(pc + 1);
-            } else if ins.op == Op.DirBody {
-                if ch >= 0 { g.next.push(if ch == '/' { pc - 1 } else { pc }); }
-            } else if ch >= 0 && ((ins.op == Op.Literal && ins.a == ch) ||
-                      (ins.op == Op.Any && (!separator || ch != '/')) || (ins.op == Op.Class && in_class(g, ins, ch))) {
-                g.next.push(pc + 1);
+            match ins.op {
+                Never => {},
+                End => { if ch < 0 { return true; } },
+                Split => { g.current.push(pc + 1); g.current.push(ins.a); },
+                Jump => { g.current.push(ins.a); },
+                Star => { g.current.push(pc + 1); if inside { g.next.push(pc); } },
+                Recursive => { g.current.push(pc + 1); if ch >= 0 { g.next.push(pc); } },
+                Dir => { g.current.push(pc + 2); g.current.push(pc + 1); },
+                DirBody => { if ch >= 0 { g.next.push(if ch == '/' { pc - 1 } else { pc }); } },
+                Any => { if inside { g.next.push(pc + 1); } },
+                Literal => { if ins.a == ch { g.next.push(pc + 1); } },
+                Class => { if ch >= 0 && in_class(g, ins, ch) { g.next.push(pc + 1); } },
             }
         }
-        if ch < 0 { break; }
-        p = q;
+        if g.next.len == 0 { break; }
         g.current.clear();
         g.current.append(g.next);
     }
