@@ -3,8 +3,11 @@ import stdx.bundle;
 import stdx.path;
 import core.editor_config;
 import loader.editorconfig;
-import loader.toml;
+import loader.toml_display;
+import loader.toml_grammar;
+import loader.toml_scalar;
 import loader.toml_tree;
+import loader.toml_value;
 import stdx.json_tree;
 import loader.glob;
 import view.document;
@@ -80,27 +83,33 @@ fn test_toml_integer() {
 }
 
 fn test_toml_strings() {
-    var raw: u8[>..] = [];
-    assert(toml::decode("\"\"\"\r\nabc\\ \t\r\n   123\"\"\"", raw) && raw == "abc123");
-    raw.clear();
-    assert(toml::decode("\"\"\"\"quote\"\"\"\"", raw) && raw == "\"quote\"");
-    raw.clear();
-    assert(toml::decode("'''''abc'''''", raw) && raw == "''abc''");
-    raw.clear();
-    assert(toml::decode("\"\\e\\xFF\\u2605\\U0001fabf\"", raw) && raw == "\x1bÿ★🪿");
-    for invalid in ["\"bad\\u+012\"", "\"bad\\x-4\"", "'abc\r'", "\"\"\"\\   \"\"\"", "'\x7f'"] {
-        raw.clear();
-        assert(!toml::decode(invalid, raw));
+    var t = toml::Tree {};
+    for pair in [["\"\"\"\r\nabc\\ \t\r\n   123\"\"\"", "abc123"], ["\"\"\"\"quote\"\"\"\"", "\"quote\""],
+                 ["'''''abc'''''", "''abc''"], [" \"\\e\\xFF\\u2605\\U0001fabf\" ", "\x1bÿ★🪿"]] {
+        assert(toml::text(t, toml::value(t, pair[0])) == pair[1]);
     }
-    let text = "\xef\xbb\xbf[editor] # test\r\n\"scrolloff\" = 5";
-    var r = toml::Reader {};
-    assert(toml::next(text, r) && r.header && r.section == "editor");
-    assert(toml::next(text, r) && r.key == "scrolloff" && text[r.start..r.end] == "5");
-    assert(!toml::next(text, r) && !r.error);
+    for invalid in ["", "1 2", "[1] # x", "\"bad\\u+012\"", "\"bad\\x-4\"", "'abc\r'", "\"\"\"\\   \"\"\"", "'\x7f'"] {
+        assert(toml::value(t, invalid) < 0);
+    }
+    var bom = toml::Tree {};
+    let root = toml::document(bom, "\xef\xbb\xbf[editor] # test\r\n\"scrolloff\" = 5");
+    assert(toml::unsigned(bom, toml::member(bom, toml::member(bom, root, "editor"), "scrolloff")) == 5);
     for invalid in ["[editor] mouse=true", "x. = 2", "x y = 2", "\"\"\"a\"\"\" = 1",
                     "# \x01", "# \xff", "[editor]\rmouse=true"] {
-        var reader = toml::Reader {};
-        assert(!toml::next(invalid, reader) && reader.error);
+        var bad = toml::Tree {};
+        assert(toml::document(bad, invalid) < 0);
+    }
+}
+
+// What breaks the grammar is reported before an earlier duplicate, which is
+// reported before an invalid string in a later line.
+fn test_toml_faults() {
+    for pair in [["a=1\na=2\nb=]", "missing array opening"], ["a=1\na=2\n\"\x01\"=3", "duplicate key"],
+                 ["a=1\na='\x01'", "invalid literal string"], ["a=1\na=2\nb=[", "unclosed array"],
+                 ["a=1\na.b=2", "cannot extend value of type integer with a dotted key"]] {
+        var t = toml::Tree {};
+        assert(toml::document(t, pair[0]) < 0);
+        assert(starts_with(t.fault.message, pair[1]));
     }
 }
 
@@ -133,10 +142,9 @@ fn test_toml_tree() {
     assert(id == 0);
     let empty = toml::member(multiline, toml::member(multiline, id, "a"), "");
     assert(empty > 0 && multiline.entries[empty].count == 3);
-    let x = multiline.entries[toml::member(multiline, empty, "x")].number;
-    let y = multiline.entries[toml::member(multiline, empty, "y")].number;
-    let z = multiline.entries[toml::member(multiline, empty, "z")].number;
-    assert(x != x && y != y && z < -1e300);
+    var written: u8[>..] = [];
+    toml::display(multiline, empty, written);
+    assert(written == "{ x = NaN, y = NaN, z = -inf }");
 
     for invalid in ["a=1e309", "a=-1e800", "a=\n1", "a={x= #no value\n}", "a={x\n.y=1}",
                     "a=1\na=2", "[a]\n[a]", "a.b=1\n[a]", "a={b=1,b=2}", "a={}\na.x=1", "a=1\na.b=1",
@@ -177,7 +185,7 @@ fn test_toml_merge() {
     let later = toml::document(shallow, "x={a=2}\ny=3");
     toml::merge(shallow, prior, later, 1);
     assert(toml::member(shallow, toml::member(shallow, prior, "x"), "b") < 0);
-    assert(shallow.entries[toml::member(shallow, prior, "y")].value == 3);
+    assert(toml::unsigned(shallow, toml::member(shallow, prior, "y")) == 3);
 }
 
 // Every bundled file must read back as it is in the checkout.
@@ -198,6 +206,7 @@ fn main() {
     test_bundle();
     test_toml_integer();
     test_toml_strings();
+    test_toml_faults();
     test_toml_tree();
     test_toml_merge();
     test_globs();

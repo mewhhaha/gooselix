@@ -81,7 +81,6 @@ fn configure(c: Config&, language: const u8[:], t: const toml::Tree&) {
         c.has_port_arg = builtin.port_arg.len > 0;
         c.absolute_paths = builtin.absolute_paths;
     } else {
-        if !langconfig::validate(t, c.error) { return; }
         c.configured = true;
         c.name.append(toml::text(t, toml::field(t, id, "name", 0)));
         c.transport.append(toml::text(t, toml::field(t, id, "transport", 1)));

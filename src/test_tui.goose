@@ -1571,7 +1571,7 @@ fn test_large_layout() {
     var out: u8[>..] = [];
     var left: u8[>..] = ['['];
     var gutters: u8[>..] = ['['];
-    var rulers: u8[>..] = [];
+    var rulers: u8[>..] = ['['];
     var normal: u8[>..] = [];
     for _ in 70 {
         left.append("'register',");
@@ -1581,7 +1581,7 @@ fn test_large_layout() {
     }
     left.append("'mode']");
     gutters.append("'line-numbers']");
-    rulers.append("13");
+    rulers.append("13]");
     normal.append("END");
     // Install in reverse offset order to exercise the neighboring spans.
     assert(tui::view_option(opts, data, tui::Setting.Rulers, tui::Access.Set, rulers, out));

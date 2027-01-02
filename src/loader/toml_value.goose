@@ -10,23 +10,31 @@ fn first(t: const Tree&, id: i64) -> i64 {
 }
 
 fn is_table(t: const Tree&, id: i64) -> bool {
-    id >= 0 && id < t.entries.len && table(t.entries[id].kind)
+    id >= 0 && id < t.entries.len && table(t.entries[id].value)
 }
 
 fn is_array(t: const Tree&, id: i64) -> bool {
-    id >= 0 && id < t.entries.len && array_kind(t.entries[id].kind)
+    id >= 0 && id < t.entries.len && array_kind(t.entries[id].value)
+}
+
+// The position of the decoded string in Tree.data. A date is a string, too.
+fn string_span(t: const Tree&, id: i64) -> Span, bool {
+    if id < 0 || id >= t.entries.len { return Span {}, false; }
+    match t.entries[id].value {
+        Text s => { return s.at, true; },
+        Datetime s => { return s.at, true; },
+        _ => { return Span {}, false; },
+    }
 }
 
 fn is_string(t: const Tree&, id: i64) -> bool {
-    if id < 0 || id >= t.entries.len { return false; }
-    let kind = t.entries[id].kind;
-    kind == Kind.Text || kind == Kind.Datetime
+    let _, found = string_span(t, id);
+    found
 }
 
 fn text(t: const Tree&, id: i64) -> const u8[:] {
-    if !is_string(t, id) { return ""; }
-    let entry .= t.entries[id];
-    t.data[entry.value..entry.value+entry.count]
+    let at, _ = string_span(t, id);
+    t.data[at.start..at.end]
 }
 
 fn text(t: const Tree&, id: i64, key: const u8[:]) -> const u8[:] {
@@ -34,14 +42,13 @@ fn text(t: const Tree&, id: i64, key: const u8[:]) -> const u8[:] {
 }
 
 fn flag(t: const Tree&, id: i64) -> i64 {
-    if id < 0 || id >= t.entries.len || t.entries[id].kind != Kind.Bool { return -1; }
-    t.entries[id].value
+    if id < 0 || id >= t.entries.len { return -1; }
+    match t.entries[id].value { Bool b => if b.v { 1 } else { 0 }, _ => -1, }
 }
 
 fn unsigned(t: const Tree&, id: i64, limit: i64 = 9223372036854775807) -> i64 {
-    if id < 0 || id >= t.entries.len || t.entries[id].kind != Kind.Integer { return -1; }
-    let n = t.entries[id].value;
-    if n < 0 || n > limit { -1 } else { n }
+    if id < 0 || id >= t.entries.len { return -1; }
+    match t.entries[id].value { Integer n => if n.v > limit { -1 } else { max(n.v, -1) }, _ => -1, }
 }
 
 // Serde accepts an ordered sequence in the same field order as the
@@ -58,24 +65,20 @@ fn field(t: const Tree&, id: i64, key: const u8[:], position: i64) -> i64 {
 
 fn tokens(t: const Tree&, id: i64, out: u8[>..]&) -> bool {
     if !is_array(t, id) { return false; }
-    var i = first(t, id);
-    while i >= 0 {
-        if !is_string(t, i) { return false; }
-        token_list::add(out, text(t, i));
-        i = t.entries[i].next;
-    }
+    each(t, id) { item =>
+        if !is_string(t, item) { return false; }
+        token_list::add(out, text(t, item));
+    };
     true
 }
 
 fn strings(t: const Tree&, id: i64, out: u8[>..]&, sep: u8) -> bool {
     if !is_array(t, id) { return false; }
-    var i = first(t, id);
-    while i >= 0 {
-        if !is_string(t, i) { return false; }
-        if i != first(t, id) { out.push(sep); }
-        out.append(text(t, i));
-        i = t.entries[i].next;
-    }
+    each(t, id) { item =>
+        if !is_string(t, item) { return false; }
+        if item != first(t, id) { out.push(sep); }
+        out.append(text(t, item));
+    };
     true
 }
 
@@ -88,10 +91,6 @@ fn record(t: const Tree&, id: i64, size: i64, fields: const u8[:] = "") -> bool 
     if is_array(t, id) { return t.entries[id].count <= size; }
     if !is_table(t, id) { return false; }
     if fields.len == 0 { return true; }
-    var i = first(t, id);
-    while i >= 0 {
-        if !known_field(fields, name(t, i)) { return false; }
-        i = t.entries[i].next;
-    }
+    each(t, id) { item => if !known_field(fields, name(t, item)) { return false; } };
     true
 }

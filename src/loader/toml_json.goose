@@ -8,19 +8,24 @@ import stdx.serde;
 
 recursive fn write_json(t: const Tree&, id: i64, out: u8[>..]&) {
     if id < 0 { out.append("null"); return; }
-    let entry = t.entries[id];
-    if is_string(t, id) { json::format_string(out, text(t, id)); return; }
-    if entry.kind == Kind.Integer { format(out, entry.value); return; }
-    if entry.kind == Kind.Float { serde::float_value(out, entry.number); return; }
-    if entry.kind == Kind.Bool { json::format_bool(out, entry.value == 1); return; }
-    let map = table(entry.kind);
-    out.push(if map { '{' } else { '[' });
-    var i = entry.first;
-    while i >= 0 {
-        if i != entry.first { out.push(','); }
-        if map { json::format_key(out, name(t, i)); }
-        write_json(t, i, out);
-        i = t.entries[i].next;
+    match t.entries[id].value {
+        Text _ => { json::format_string(out, text(t, id)); },
+        Datetime _ => { json::format_string(out, text(t, id)); },
+        Integer n => { format(out, n.v); },
+        Float n => { serde::float_value(out, n.v); },
+        Bool b => { json::format_bool(out, b.v); },
+        Array => { json_items(t, id, false, out); },
+        Tables => { json_items(t, id, false, out); },
+        _ => { json_items(t, id, true, out); },
     }
+}
+
+recursive fn json_items(t: const Tree&, id: i64, map: bool, out: u8[>..]&) {
+    out.push(if map { '{' } else { '[' });
+    each(t, id) { item =>
+        if item != first(t, id) { out.push(','); }
+        if map { json::format_key(out, name(t, item)); }
+        write_json(t, item, out);
+    };
     out.push(if map { '}' } else { ']' });
 }

@@ -6,11 +6,14 @@ namespace langconfig;
 import stdx.path;
 import loader.toml_tree;
 import loader.language_config;
+import loader.language_schema;
 import platform.linux;
 
 struct ProjectSource { first: i64, past: i64, end: i64 }
 
 var loaded = false;
+// Whether validate() has accepted the snapshot without any project file.
+var checked = false;
 var user_snapshot = toml::Tree {};
 var projects: ProjectSource[>..] = [];
 var project_bytes: u8[>..] = [];
@@ -20,12 +23,12 @@ fn copy_tree(dest: toml::Tree&, src: const toml::Tree&) {
     dest.entries.append(src.entries);
     dest.data.clear();
     dest.data.append(src.data);
-    dest.limit = src.limit;
 }
 
-fn publish(user: const toml::Tree&) {
+fn publish(user: const toml::Tree&, valid: bool) {
     copy_tree(user_snapshot, user);
     loaded = true;
+    checked = valid;
 }
 
 fn clear_projects() {
@@ -64,15 +67,15 @@ fn service_project(cwd: const u8[:], file: const u8[:], out: u8[>..]&) -> i64 {
     id
 }
 
+// Services must never see a partially valid command or environment.
 fn service_config(t: toml::Tree&, cwd: const u8[:], file: const u8[:],
                   trusted: bool, err: u8[>..]&) -> bool {
     // Standalone service tools have no editor startup or reload event.
-    if !loaded { return read(t, cwd, file, trusted, err); }
+    if !loaded { return read(t, cwd, file, trusted, err) && validate(t, err); }
     copy_tree(t, user_snapshot);
-    if !trusted { return true; }
     var path: u8[>..] = [];
-    let id = service_project(cwd, file, path);
-    if id < 0 { return true; }
+    let id = if trusted { service_project(cwd, file, path) } else { -1 };
+    if id < 0 { checked = checked || validate(t, err); return checked; }
     let entry = projects[id];
-    add(t, project_bytes[entry.past..entry.end], err)
+    add(t, project_bytes[entry.past..entry.end], err) && validate(t, err)
 }

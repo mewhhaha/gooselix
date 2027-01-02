@@ -3,7 +3,6 @@
 namespace tui;
 import stdx.named;
 import std;
-import loader.toml;
 import binary;
 import view.layout_options;
 import core.chars;

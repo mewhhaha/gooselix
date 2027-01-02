@@ -25,7 +25,6 @@ import term.commands.shell;
 import term.config;
 import term.config.load;
 import term.keymap;
-import loader.toml;
 import term.commands.edit;
 import term.commands.insert;
 import term.commands.movement;

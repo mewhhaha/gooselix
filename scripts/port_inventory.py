@@ -30,7 +30,7 @@ MOVED = {
     "event/cpu": "term/application term/terminal",
     "event/runtime": "term/application lsp/services",
     "loader/config": "core/syntax/config core/syntax/languages term/configuration",
-    "loader/lib": "term/configuration loader/toml stdx/path",
+    "loader/lib": "term/configuration loader/toml_grammar stdx/path",
     "loader/main": "loader/grammar_build main",
     "lsp_types/code_action": "lsp_types/responses lsp/action lsp/action_hint",
     "lsp_types/document_highlight": "lsp_types/responses lsp/commands lsp/decorations",

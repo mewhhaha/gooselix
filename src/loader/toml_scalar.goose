@@ -4,6 +4,28 @@ namespace toml;
 import std;
 import math;
 
+// TOML 1.1 uses signed 64-bit integers. Signs and leading zeros are
+// decimal-only syntax rules. Separators must be between two digits.
+fn integer(raw: const u8[:]) -> i64, bool {
+    if raw.len == 0 { return 0, false; }
+    var base = 10;
+    if starts_with(raw, "0x") { base = 16; }
+    else if starts_with(raw, "0o") { base = 8; }
+    else if starts_with(raw, "0b") { base = 2; }
+    let signed = raw[0] == '-' || raw[0] == '+';
+    let first = if base != 10 { 2 } else if signed { 1 } else { 0 };
+    if first >= raw.len || (base == 10 && raw[first] == '0' && first+1 != raw.len) { return 0, false; }
+    if parse_digit(raw[first], base) < 0 { return 0, false; }
+    let digits = if base == 10 { raw } else { raw[first..] };
+    if !contains(digits, '_') { return parse_int(digits, base); }
+    var normalized: u8[>..] = [];
+    for ch, i in digits {
+        if ch != '_' { normalized.push(ch); }
+        else if i+1 == digits.len || parse_digit(digits[i+1], base) < 0 { return 0, false; }
+    }
+    parse_int(normalized, base)
+}
+
 fn decimal_digits(raw: const u8[:], at: i64) -> i64 {
     if at >= raw.len || !ascii::is_digit(raw[at]) { return -1; }
     var p = at+1;

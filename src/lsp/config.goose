@@ -36,9 +36,8 @@ fn language_config(cwd: const u8[:], file: const u8[:], trusted: bool, user: tom
     user.entries.clear();
     user.data.clear();
     var err: u8[>..] = [];
-    if !langconfig::service_config(user, cwd, file, trusted, err) || !langconfig::validate(user, err) {
-        // The editor reports invalid files during startup and reload. A
-        // service must never see a partially parsed command or environment.
+    if !langconfig::service_config(user, cwd, file, trusted, err) {
+        // The editor reports invalid files during startup and reload.
         user.entries.clear();
         user.data.clear();
     }

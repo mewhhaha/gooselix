@@ -65,25 +65,30 @@ fn bare_key(key: const u8[:]) -> bool {
 }
 
 recursive fn display(t: const Tree&, id: i64, out: u8[>..]&) {
-    let entry = t.entries[id];
-    if entry.kind == Kind.Datetime { out.append(text(t, id)); return; }
-    if is_string(t, id) { quoted(text(t, id), out); return; }
-    if entry.kind == Kind.Integer { format(out, entry.value); return; }
-    if entry.kind == Kind.Float { serde::rust_float(out, entry.number); return; }
-    if entry.kind == Kind.Bool { out.append(if entry.value == 1 { "true" } else { "false" }); return; }
-    let map = table(entry.kind);
-    if map && entry.first < 0 { out.append("{}"); return; }
+    match t.entries[id].value {
+        Datetime _ => { out.append(text(t, id)); },
+        Text _ => { quoted(text(t, id), out); },
+        Integer n => { format(out, n.v); },
+        Float n => { serde::rust_float(out, n.v); },
+        Bool b => { out.append(if b.v { "true" } else { "false" }); },
+        Array => { display_items(t, id, false, out); },
+        Tables => { display_items(t, id, false, out); },
+        _ => { display_items(t, id, true, out); },
+    }
+}
+
+recursive fn display_items(t: const Tree&, id: i64, map: bool, out: u8[>..]&) {
+    let first = first(t, id);
+    if map && first < 0 { out.append("{}"); return; }
     out.append(if map { "{ " } else { "[" });
-    var i = entry.first;
-    while i >= 0 {
-        if i != entry.first { out.append(", "); }
+    each(t, id) { item =>
+        if item != first { out.append(", "); }
         if map {
-            let key = name(t, i);
+            let key = name(t, item);
             if bare_key(key) { out.append(key); } else { quoted_key(key, out); }
             out.append(" = ");
         }
-        display(t, i, out);
-        i = t.entries[i].next;
-    }
+        display(t, item, out);
+    };
     out.append(if map { " }" } else { "]" });
 }

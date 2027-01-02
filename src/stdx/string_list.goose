@@ -4,7 +4,7 @@
 // is never present in UTF-8, and reject that item at the OS boundary.
 namespace string_list;
 import json;
-import loader.toml;
+import loader.toml_grammar;
 import loader.toml_tree;
 import loader.toml_value;
 
@@ -21,25 +21,16 @@ fn add(out: u8[>..]&, item: const u8[:]) {
 
 fn read(t: const toml::Tree&, id: i64, out: u8[>..]&) -> bool {
     if !toml::is_array(t, id) { return false; }
-    var i = toml::first(t, id);
-    while i >= 0 {
-        if !toml::is_string(t, i) { return false; }
-        add(out, toml::text(t, i));
-        i = t.entries[i].next;
-    }
+    toml::each(t, id) { item =>
+        if !toml::is_string(t, item) { return false; }
+        add(out, toml::text(t, item));
+    };
     true
 }
 
 fn read(raw: const u8[:], out: u8[>..]&) -> bool {
-    let source = trim(raw);
-    if source.len < 2 || source[0] != '[' || source[source.len-1] != ']' { return false; }
-    for value in toml::elements(source) {
-        let start = out.len;
-        if !toml::decode(value, out) { return false; }
-        for &c in out[start..] { if c == 0 { c = 255; } }
-        out.push(0);
-    }
-    true
+    var t = toml::Tree {};
+    read(t, toml::value(t, raw), out)
 }
 
 fn write(data: const u8[:], out: u8[>..]&) {

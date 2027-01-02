@@ -9,12 +9,12 @@ fn spaces(out: u8[>..]&, count: i64) {
     for _ in count { out.push(' '); }
 }
 
-fn explain(text: const u8[:], at: Span, message: const u8[:], out: u8[>..]&) {
-    let target = min(at.start, max(0, text.len-1));
+fn explain(text: const u8[:], start: i64, end: i64, message: const u8[:], out: u8[>..]&) {
+    let target = min(start, max(0, text.len-1));
     let first = rfind(text[..target], "\n")+1;
     var line = 1;
     for c in text[..first] { if c == '\n' { line += 1; } }
-    var column = at.start-target;
+    var column = start-target;
     var p = first;
     while p < target { p = hx::next_char(text, p); column += 1; }
     // The crate counts bytes when the fault begins at a wide character.
@@ -30,12 +30,12 @@ fn explain(text: const u8[:], at: Span, message: const u8[:], out: u8[>..]&) {
     out.push('|');
     spaces(out, column+1);
     out.push('^');
-    for _ in min(at.end-at.start, content.len-column)-1 { out.push('^'); }
+    for _ in min(end-start, content.len-column)-1 { out.push('^'); }
     format(out, "\n", message, "\n");
 }
 
 // Why document() rejected the text.
 fn explain_fault(t: const Tree&, text: const u8[:], out: u8[>..]&) {
     if t.fault.start < 0 { out.append("The document is not valid UTF-8 or is too large\n"); return; }
-    explain(text, Span { t.fault.start, t.fault.end }, t.fault.message, out);
+    explain(text, t.fault.start, t.fault.end, t.fault.message, out);
 }

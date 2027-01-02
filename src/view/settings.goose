@@ -5,7 +5,6 @@ import std;
 import stdx.named;
 import binary;
 import core.chars;
-import loader.toml;
 import view.graphics;
 import view.layout_options;
 import view.setting_names;

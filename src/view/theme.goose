@@ -172,7 +172,7 @@ fn color_from_text(name: const u8[:], err: u8[>..]&) -> i32 {
 }
 
 // A date is not a string here, although it also keeps its spelling.
-fn is_text(t: const toml::Tree&, id: i64) -> bool { t.entries[id].kind == toml::Kind.Text }
+fn is_text(t: const toml::Tree&, id: i64) -> bool { toml::plain_string(t, id) }
 
 fn parse_color(palette: const Theme&, t: const toml::Tree&, id: i64, err: u8[>..]&) -> i32 {
     if !is_text(t, id) { err.append("Unrecognized value: "); toml::display(t, id, err); return INHERIT; }
