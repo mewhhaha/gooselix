@@ -168,6 +168,8 @@ fn literal_plan(p: Program&, expression: i64) {
 const MEASURED = 1024*1024;
 const SAMPLES = 4;
 const SAMPLE = 4096;
+// Bytes of a needle that are compared as probes.
+const TRIED = 12;
 
 fn bytes_like(counts: const i32[256]&, byte: u8, fold: u8) -> i64 {
     if fold == 0 { counts[byte] } else { counts[byte]+counts[byte & ~fold] }
@@ -200,11 +202,11 @@ fn measure_probes(literal: const u8[:], folds: const u8[:], text: const u8[:], c
     var order: i64[>..] = [];
     for i in min(literal.len,64) { order.push(i); }
     sort(order) { a,b => bytes_like(counts,literal[a],folds[a]) < bytes_like(counts,literal[b],folds[b]) };
-    let rare = order[..min(order.len,5)];
+    let rare = order[..min(order.len,TRIED)];
     let a = rare[0];
     let alone = bytes_like(counts,literal[a],folds[a]);
     if alone <= RARE || rare.len == 1 { return a,a,alone; }
-    var together: i64[5] = [0;5];
+    var together: i64[TRIED] = [0;TRIED];
     for k in SAMPLES {
         let first = k*(text.len/SAMPLES);
         for at in first..min(first+SAMPLE,text.len-64) {
@@ -263,31 +265,39 @@ inline fn both_words(text: const u8[:], at: i64, q: const Probe&) -> u64 {
     first_word(text,at,q) | ((binary::u64le(text,at+q.b) | q.second_fold) ^ q.second)
 }
 
+const STRIDE = 32;
+
+// True if no byte of four words is zero.
+inline fn none_zero(x: u64, y: u64, z: u64, w: u64) -> bool {
+    const LOW: u64 = 0x7f7f7f7f7f7f7f7f;
+    // A zero byte in any word leaves a gap.
+    (((x & LOW)+LOW) | x) & (((y & LOW)+LOW) | y) & (((z & LOW)+LOW) | z) & (((w & LOW)+LOW) | w) | LOW ==
+        0xffffffffffffffff
+}
+
 // The start of the 32 bytes that may have a probe, or a place after LAST-24.
 fn skip_words(text: const u8[:], start: i64, last: i64, q: const Probe&) -> i64 {
-    const LOW: u64 = 0x7f7f7f7f7f7f7f7f;
     var at = start;
-    if q.a == q.b {
+    let a, b = q.a, q.b;
+    let first, first_fold = q.first, q.first_fold;
+    let second, second_fold = q.second, q.second_fold;
+    if a == b {
         while at+24 <= last {
-            let x = first_word(text,at,q);
-            let y = first_word(text,at+8,q);
-            let z = first_word(text,at+16,q);
-            let w = first_word(text,at+24,q);
-            // A zero byte in any word leaves a gap.
-            if ((((x & LOW)+LOW) | x) & (((y & LOW)+LOW) | y) & (((z & LOW)+LOW) | z) & (((w & LOW)+LOW) | w) | LOW) !=
-               0xffffffffffffffff { return at; }
-            at += 32;
+            let s = text[at+a..][..STRIDE];
+            if !none_zero((binary::u64le(s,0) | first_fold) ^ first, (binary::u64le(s,8) | first_fold) ^ first,
+                          (binary::u64le(s,16) | first_fold) ^ first, (binary::u64le(s,24) | first_fold) ^ first) { return at; }
+            at += STRIDE;
         }
         return at;
     }
     while at+24 <= last {
-        let x = both_words(text,at,q);
-        let y = both_words(text,at+8,q);
-        let z = both_words(text,at+16,q);
-        let w = both_words(text,at+24,q);
-        if ((((x & LOW)+LOW) | x) & (((y & LOW)+LOW) | y) & (((z & LOW)+LOW) | z) & (((w & LOW)+LOW) | w) | LOW) !=
-           0xffffffffffffffff { return at; }
-        at += 32;
+        let s = text[at+a..][..STRIDE];
+        let t = text[at+b..][..STRIDE];
+        if !none_zero(((binary::u64le(s,0) | first_fold) ^ first) | ((binary::u64le(t,0) | second_fold) ^ second),
+                      ((binary::u64le(s,8) | first_fold) ^ first) | ((binary::u64le(t,8) | second_fold) ^ second),
+                      ((binary::u64le(s,16) | first_fold) ^ first) | ((binary::u64le(t,16) | second_fold) ^ second),
+                      ((binary::u64le(s,24) | first_fold) ^ first) | ((binary::u64le(t,24) | second_fold) ^ second)) { return at; }
+        at += STRIDE;
     }
     at
 }
